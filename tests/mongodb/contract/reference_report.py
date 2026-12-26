@@ -284,10 +284,11 @@ def await_window(measured, observed):
     return [{**row, "maxTimeMS": limit}]
 
 
-def server_summary(plans, report, registry, sites=None, credits=None):
+def server_summary(plans, report, registry, sites=None, credits=None, *, skipped_histories=()):
     tasks = [p for _, group in run.deployments(plans) for p in group]
     total = sum(len(p.steps) for p in tasks)
-    require(not report["inapplicable"] and report["histories"] == len(tasks) and report["steps"] == total
+    require(report["inapplicable"] == list(skipped_histories) and report["histories"] == len(tasks)
+            and report["steps"] == total
             and report["additionalReplicaBootstraps"] == len(tasks) - len(plans)
             and report["deploymentHistories"] == dict(Counter(p.profile for p in tasks)), "wrong deployment schedule")
     index = {p.name: p for p in plans}
@@ -516,14 +517,15 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             **{k: report[k] for k in expected if report.get(k)}}
 
 
-def audit_one(key, plans, report, registry, hashes, sites=None, credits=None):
+def audit_one(key, plans, report, registry, hashes, sites=None, credits=None, *, skipped_histories=()):
     target, suite = key
     require(report["suite"] == suite and report["target"] == target, "wrong evidence source")
     require(report["historySHA256"] == {p.name: hashes[p.name] for p in plans}, "stale selection")
     reviews = contract.mandatory_reviews(plans, registry)
     require(report["mandatoryReviews"] == reviews, "inconsistent outstanding requirements")
-    if target == "mongodb":
-        result = server_summary(plans, report, registry, sites, credits)
+    if target == "mongodb" or (suite == "core-v1" and target in ("memory", "durable")):
+        require(not skipped_histories or target == "memory", "only memory can exclude restart histories")
+        result = server_summary(plans, report, registry, sites, credits, skipped_histories=skipped_histories)
         require(report["offlineChecks"]["tests"] > 0, "missing offline checks")
         if contract.native_required(plans):
             runtime, = contract.local_cases()[contract.driver_runtime.SUITE]

@@ -49,10 +49,14 @@ def delta(before, after):
     return {k: delta(before[k], v) if type(v) is dict else v - before[k] for k, v in after.items()}
 
 
+def private_fixture(deployment, plan):
+    return (deployment.profile == plan.profile and deployment.target in ("mongodb", "memory", "durable")
+            and type(deployment.port) is int and 0 < deployment.port < 65536
+            and deployment.trust == deployment.data / "transport" / "ca.pem")
+
+
 def observe(deployment, plan, adapter):
-    if (not model.registered(plan) or deployment.profile != plan.profile or deployment.target != "mongodb"
-            or type(deployment.port) is not int or not 0 < deployment.port < 65536
-            or deployment.trust != deployment.data / "transport" / "ca.pem"):
+    if not model.registered(plan) or not private_fixture(deployment, plan):
         raise ValueError("registered private SCRAM deployment required")
     from pymongo import MongoClient
     from pymongo.errors import PyMongoError

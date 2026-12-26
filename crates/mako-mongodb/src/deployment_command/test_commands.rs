@@ -342,6 +342,7 @@ impl Action {
             let name = match code {
                 24 => Some("LockTimeout"),
                 91 => Some("ShutdownInProgress"),
+                251 => Some("NoSuchTransaction"),
                 11601 => Some("Interrupted"),
                 _ => None,
             };

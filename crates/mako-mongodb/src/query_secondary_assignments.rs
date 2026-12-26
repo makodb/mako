@@ -275,6 +275,9 @@ impl Collector<'_> {
                 let Some(field) = self.names.iter().position(|name| name.as_bytes() == path) else {
                     return Ok(true);
                 };
+                if super::secondary::positional_fetch(value, path, scope.is_some()) {
+                    return Ok(true);
+                }
                 let multikey = self.paths[field]
                     .iter()
                     .any(|p| scope.as_ref().is_none_or(|scope| *p >= scope.length));

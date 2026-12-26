@@ -331,23 +331,9 @@ impl Sort {
             }
             return self.visit(parts, best, numeric_positions, check_indexed_arrays);
         }
-        // A numeric component selects a position only when that position
-        // exists. Object fields with the same name then make the path ambiguous.
         for part in &parts {
-            if numeric_positions
-                && !part.done
-                && array_position(part.path, array).is_some()
-                && array.iter().any(|value| {
-                    value
-                        .as_document()
-                        .is_some_and(|document| document.contains_key(&part.path[0]))
-                })
-            {
-                let mut message = b"Ambiguous field name found in array (do not use numeric field names in embedded elements in an array), field: '".to_vec();
-                message.extend_from_slice(part.path[0].as_bytes());
-                message.extend_from_slice(b"' for array: ");
-                crate::bson_diagnostic::array_object(&mut message, array)?;
-                return Err(Error::from_bytes(16746, "Location16746", message));
+            if numeric_positions && !part.done {
+                checked_array_position(part.path, array)?;
             }
         }
         let positions_only = numeric_positions
@@ -412,10 +398,39 @@ impl Sort {
     }
 }
 
+pub(crate) fn array_offset(component: &[u8]) -> Option<usize> {
+    match component {
+        b"0" => Some(0),
+        [b'1'..=b'9', ..] => std::str::from_utf8(component).ok()?.parse().ok(),
+        _ => None,
+    }
+}
+
 fn array_position(path: &[bson::FieldName], array: &[Bson]) -> Option<usize> {
-    let head = path.first()?;
-    let index: usize = head.parse().ok()?;
-    (index < array.len() && index.to_string() == *head).then_some(index)
+    array_offset(path.first()?.as_bytes()).filter(|index| *index < array.len())
+}
+
+/// A numeric component selects a position only when that position exists.
+/// An object field of the same name on any member makes the prefix ambiguous.
+pub(crate) fn checked_array_position(
+    path: &[bson::FieldName],
+    array: &[Bson],
+) -> Result<Option<usize>> {
+    let position = array_position(path, array);
+    if position.is_some()
+        && array.iter().any(|value| {
+            value
+                .as_document()
+                .is_some_and(|document| document.contains_key(&path[0]))
+        })
+    {
+        let mut message = b"Ambiguous field name found in array (do not use numeric field names in embedded elements in an array), field: '".to_vec();
+        message.extend_from_slice(path[0].as_bytes());
+        message.extend_from_slice(b"' for array: ");
+        crate::bson_diagnostic::array_object(&mut message, array)?;
+        return Err(Error::from_bytes(16746, "Location16746", message));
+    }
+    Ok(position)
 }
 
 struct Record {

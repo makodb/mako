@@ -195,13 +195,8 @@ def catalog(plans):
             "assertions": dict(counts)}
 
 
-def register(plans):
+def schedule(plans):
     import run
-    items = obligations()
-    names = {n for b in items.values() for n in b["histories"]}
-    bodies = {p.name: p for p in plans if p.name in names}
-    require(names == bodies.keys() and all(p.name in names | INIT for p in plans), "incorrect prerequisites")
-    registry = contract.rulebook()
     profiles = defaultdict(Counter)
     for profile, group in run.deployments(plans):
         for p in group:
@@ -210,6 +205,15 @@ def register(plans):
             row["steps"] += len(p.steps)
             row["calls"] += sum("api" in s.request for s in p.steps)
             row["setups"] += int(p.name in INIT)
+    return dict(profiles)
+
+
+def register(plans):
+    items = obligations()
+    names = {n for b in items.values() for n in b["histories"]}
+    bodies = {p.name: p for p in plans if p.name in names}
+    require(names == bodies.keys() and all(p.name in names | INIT for p in plans), "incorrect prerequisites")
+    registry = contract.rulebook()
     index = {}
     for key, item in items.items():
         selected = [bodies[n] for n in item["histories"]]
@@ -225,7 +229,7 @@ def register(plans):
     return {"version": 2, "requiredProfiles": index,
             "behaviorCounts": {a: sum(k.startswith(a + ".") for k in index) for a in AREAS},
             "primaryRules": len(required), "comparisons": sorted(other),
-            "schedule": dict(profiles), "setup": sorted(set(manifest) - names),
+            "schedule": schedule(plans), "setup": sorted(set(manifest) - names),
             "historySHA256": manifest, "selection": locations(plans), "inventory": catalog(bodies.values())}
 
 
@@ -259,9 +263,9 @@ def decisions(index, registry):
                 require(rows[key]["controls"] in step["require"], f"missing primary for {key}")
 
 
-def clean(report, comparisons):
+def clean(report, comparisons, *, skipped=()):
     """Never substitute a supplemental verdict for a missing primary observation."""
-    require(report["wholeSuite"] is True and not report["inapplicable"]
+    require(report["wholeSuite"] is True and report["inapplicable"] == list(skipped)
             and not report["failures"] and not report["blocked"] and not report["sourceReviews"]
             and not report["mandatoryReviews"] and report["passedSteps"] == report["steps"]
             and report["passedHistories"] == report["histories"], "incomplete V1 evidence")

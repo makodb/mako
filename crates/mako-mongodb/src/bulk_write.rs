@@ -329,6 +329,56 @@ impl Context {
         let (database, collection) = request.namespaces[request.operations[group.start].namespace];
         let _timer = crate::server_admin::WriteTimer::start(database, collection);
         let mut serialization_error = None;
+        // Retryable statements, transactions and special collection paths
+        // keep their per-statement execution and bookkeeping. Only combine
+        // ordinary inserts sharing the same namespace.
+        if group.len() > 1
+            && request.deadline.is_none()
+            && self.worker.transaction_number().is_none()
+            && !crate::replica::active()
+            && !crate::router::active()
+            && database != "local"
+            && !collection.starts_with("system.")
+            && self
+                .engine
+                .store
+                .write_series(&mut self.worker, database, collection)
+                .is_ok_and(|series| series.is_none())
+        {
+            // This phase spans multiple storage batches. Avoid attributing
+            // the entire phase to any single document in currentOp.
+            let _phase = crate::operation::PhaseScope::enter(
+                "bulkWrite",
+                database,
+                collection,
+                doc! {"insert": request.operations[group.start].namespace as i32},
+            )?;
+            let documents = group.map(|i| {
+                let doc = request.operations[i]
+                    .document
+                    .get_document("document")
+                    .unwrap();
+                (i, doc)
+            });
+            let completed = self.insert_documents(
+                (database, collection),
+                request.ordered,
+                documents,
+                request.bypass_timestamps,
+                request.bypass_validation,
+                |index, result| {
+                    if serialization_error.is_none() {
+                        let outcome = result.map(|()| Outcome {
+                            count: 1,
+                            modified: 0,
+                            inserted: None,
+                        });
+                        serialization_error = replies.append(index, "insert", outcome).err();
+                    }
+                },
+            )?;
+            return serialization_error.map_or(Ok(completed), Err);
+        }
         let mut can_continue = true;
         for index in group {
             let outcome = self.bulk_operation(request, &request.operations[index], context);
@@ -532,5 +582,73 @@ impl Context {
                 inserted: None,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check_batch(id: Bson, code: i32) {
+        for ordered in [true, false] {
+            let mut cx = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();
+            let reply = cx.execute(
+                &doc! {
+                    "bulkWrite": 1, "$db": "admin", "ordered": ordered, "errorsOnly": false,
+                    "nsInfo": [{"ns": "db.a"}, {"ns": "db.b"}],
+                    "ops": [
+                        {"insert": 0, "document": {"_id": 1}},
+                        {"insert": 0, "document": {"_id": 2}},
+                        {"insert": 0, "document": {"_id": id.clone()}},
+                        {"insert": 0, "document": {"_id": 4}},
+                        {"insert": 1, "document": {"_id": 5}},
+                    ]
+                },
+                1,
+            );
+            assert_eq!(reply.get_i32("nInserted"), Ok(if ordered { 2 } else { 4 }));
+            assert_eq!(reply.get_i32("nErrors"), Ok(1));
+            let rows = reply
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap();
+            assert_eq!(rows.len(), if ordered { 3 } else { 5 });
+            for (i, row) in rows.iter().enumerate() {
+                let item = row.as_document().unwrap();
+                assert_eq!(item.get_i32("idx"), Ok(i as i32));
+                if i == 2 {
+                    assert_eq!(item.get_i32("code"), Ok(code));
+                } else {
+                    assert_eq!(item.get_i32("n"), Ok(1));
+                }
+            }
+            for (name, expected) in [
+                ("a", if ordered { vec![1, 2] } else { vec![1, 2, 4] }),
+                ("b", if ordered { vec![] } else { vec![5] }),
+            ] {
+                let found = cx.execute(&doc! {"find": name, "sort": {"_id": 1}, "$db": "db"}, 1);
+                let batch = found
+                    .get_document("cursor")
+                    .unwrap()
+                    .get_array("firstBatch")
+                    .unwrap();
+                let ids: Vec<_> = batch
+                    .iter()
+                    .map(|d| d.as_document().unwrap().get_i32("_id").unwrap())
+                    .collect();
+                assert_eq!(ids, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn grouped_duplicate_preserves_indices_and_ordered_prefix_across_namespaces() {
+        check_batch(Bson::Int32(1), 11000);
+    }
+
+    #[test]
+    fn invalid_identifier_reports_its_position_after_the_valid_prefix() {
+        check_batch(Bson::Array(vec![]), 53);
     }
 }

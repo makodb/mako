@@ -2134,7 +2134,7 @@ impl DocumentTransaction<'_> {
             .metadata(database, collection, true)?
             .expect("created collection");
         self.validate_document(database, collection, &metadata, None, &ordered)?;
-        self.insert_encoded(database, collection, &metadata, &ordered, &value)?;
+        self.insert_encoded(database, collection, &metadata, &ordered, &value, None)?;
         Ok(id)
     }
 
@@ -2145,11 +2145,12 @@ impl DocumentTransaction<'_> {
         metadata: &Collection,
         ordered: &Document,
         value: &[u8],
+        append: Option<&mut identifier_index::Append>,
     ) -> Result<()> {
         self.writable_record(database, collection, ordered)?;
         let id = ordered.get("_id").expect("prepared identifier");
         let namespace = metadata.id;
-        let Some((key, generation)) = self.key_for_insert(metadata, id)? else {
+        let Some((key, generation)) = self.key_for_insert(metadata, id, append.is_some())? else {
             let key = if metadata.collation().is_some() && !metadata.clustered() {
                 let _scope = metadata.ordering()?.enter();
                 crate::collation::comparison_value(id)?
@@ -2163,9 +2164,10 @@ impl DocumentTransaction<'_> {
             ));
         };
         crate::cluster_parameters::validate_record(database, collection, ordered)?;
-        if Tree::new(&mut self.inner, self.table, metadata.identifier, false)
-            .root()?
-            .is_none()
+        if append.is_none()
+            && Tree::new(&mut self.inner, self.table, metadata.identifier, false)
+                .root()?
+                .is_none()
         {
             let (start, upper) = scan_range(&namespace, None)?;
             if !self
@@ -2184,8 +2186,13 @@ impl DocumentTransaction<'_> {
         self.inner.insert(self.table, &key, value)?;
         self.inner
             .put(self.table, &record_generation_key(&key)?, &generation)?;
-        Tree::primary(&mut self.inner, self.table, metadata, false)?.insert(ordered, &key)?;
+        if append.is_none() {
+            Tree::primary(&mut self.inner, self.table, metadata, false)?.insert(ordered, &key)?;
+        }
         self.index_record(database, collection, metadata, ordered, &key, None)?;
+        if let Some(append) = append {
+            append.push_record(key);
+        }
         self.journal.insert(database, collection, metadata, ordered);
         self.touch_collection(&metadata.id)
     }

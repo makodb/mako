@@ -2245,6 +2245,15 @@ def verify_runtime(adapter):
 
 
 def run(args):
+    if args.suite == "core-v1" and args.target in ("memory", "durable") and not args.case:
+        import implementation_v1
+        code, path = evaluate(args, return_path=True)
+        if code in (0, 3):
+            audit = implementation_v1.audit(path, args.target)
+            print(f"V1 {audit['verdict']}, {sum(audit['passedBehaviors'].values())} behaviors, "
+                  f"{len(audit['pendingDurable'])} pending durable checks")
+            return
+        raise SystemExit(code)
     code = evaluate(args)
     if code:
         raise SystemExit(code)
@@ -2257,7 +2266,7 @@ def evaluate(args, checked=None, *, return_path=False):
     if checked is not None and checked != (version, harness):
         raise RuntimeError("specification or harness changed between MongoDB suites")
     plans = selected(args.suite, args.case)
-    if args.suite in ("core-v1", *contract.PRIVATE_SUITES, *contract.OBSERVER_SUITES) and args.target != "mongodb":
+    if args.suite in (*contract.PRIVATE_SUITES, *contract.OBSERVER_SUITES) and args.target != "mongodb":
         raise ValueError(f"{args.suite} requires a private MongoDB replica fixture")
     excluded = []
     if args.target != "mongodb":
@@ -2289,6 +2298,9 @@ def evaluate(args, checked=None, *, return_path=False):
         "mandatoryReviews": mandatory_reviews,
         "deploymentHistories": dict(Counter(p.profile for p in scheduled)),
     }
+    if args.suite == "core-v1" and args.target != "mongodb":
+        import implementation_v1
+        report["implementationSHA256"] = implementation_v1.source_id()
     with tempfile.TemporaryDirectory(prefix="mongo-driver-") as tools:
         binary = targets.binary_for(args.target, args.offline)
         if args.target != "mongodb":
@@ -2360,6 +2372,8 @@ def evaluate(args, checked=None, *, return_path=False):
                 guards.callback(logger.removeFilter, protect_background_log)
             report.update(evaluate_groups(args.target, binary, groups, adapter))
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)
+    if "implementationSHA256" in report and report["implementationSHA256"] != implementation_v1.source_id():
+        raise RuntimeError("implementation changed during the run")
     if version != contract.contract_id():
         raise RuntimeError("specification changed during the run")
     if harness != contract.harness_id():

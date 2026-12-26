@@ -88,6 +88,9 @@ def command_line():
     model.add_argument("--case", help="one driver-model case")
     v1 = actions.add_parser("core-v1", help="derive the core register or verify a complete reference run")
     v1.add_argument("--report", help="reconcile the full saved MongoDB and C driver report")
+    impl = actions.add_parser("implementation-v1", help="verify a saved compatibility layer run against V1")
+    impl.add_argument("target", choices=["memory", "durable"])
+    impl.add_argument("--report", required=True, help="complete core-v1 implementation report")
     audit = actions.add_parser("reference-report", help="verify complete MongoDB and private driver reports")
     crud = actions.add_parser("crud-report", help="verify a complete CRUD argument report and print paired Markdown")
     crud.add_argument("--report", required=True, help="saved crud-arguments report")
@@ -518,6 +521,9 @@ def main():
         else:
             build_driver.build(args.offline)
             print(json.dumps(build_driver.audit(), indent=2))
+    elif args.action == "implementation-v1":
+        import implementation_v1
+        implementation_v1.main(args.report, args.target)
     elif args.action == "core-v1":
         import core_v1
         core_v1.main(args.report)

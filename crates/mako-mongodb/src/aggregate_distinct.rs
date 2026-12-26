@@ -33,7 +33,10 @@ impl Pipeline {
         let Some((key, last)) = group.distinct_key() else {
             return Ok(None);
         };
-        if choice.filtered
+        // Numeric expression components map over document fields. Seeking
+        // one row per positional key can return duplicate group keys.
+        if crate::index_key::positional_path(key.as_bytes())
+            || choice.filtered
             || choice.competition.is_some()
             || self.source_metadata.requested()
             || query.trivially_false()

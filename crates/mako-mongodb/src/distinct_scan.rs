@@ -335,6 +335,11 @@ impl Request<'_> {
         index: &Index,
         plan: &crate::secondary_bounds::Plan,
     ) -> Result<Option<usize>> {
+        // Distinct expands the selected terminal array. An empty array
+        // contributes no values, while its positional key is undefined.
+        if crate::index_key::positional_path(self.key) {
+            return Ok(None);
+        }
         let field = index
             .spec
             .get_document("key")

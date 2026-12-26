@@ -12,6 +12,12 @@ mod hashed_tests;
 
 pub(crate) type MultikeyPaths = Vec<BTreeSet<usize>>;
 
+pub(crate) fn positional_path(path: &[u8]) -> bool {
+    path.split(|byte| *byte == b'.')
+        .skip(1)
+        .any(|part| crate::sort::array_offset(part).is_some())
+}
+
 pub(crate) struct Keys {
     pub values: BTreeSet<Vec<u8>>,
     pub multikey: MultikeyPaths,
@@ -35,6 +41,7 @@ enum Cursor<'a> {
     Object(Option<&'a Document>, usize),
     Value(Option<&'a Bson>),
     Array(&'a Vec<Bson>, usize),
+    Selected(&'a Bson, usize),
 }
 
 impl Pattern {
@@ -260,10 +267,27 @@ impl Pattern {
     }
 
     fn resolve<'a>(&self, field: usize, cursor: Cursor<'a>) -> Cursor<'a> {
-        let Cursor::Object(mut object, mut offset) = cursor else {
-            return cursor;
-        };
         let path = &self.fields[field].0;
+        let (mut object, mut offset) = match cursor {
+            Cursor::Object(object, offset) => (object, offset),
+            Cursor::Selected(value, offset) => {
+                // A terminal positional selection retains a nested array as
+                // one key. An empty array still has the undefined key.
+                if let Bson::Array(array) = value {
+                    if array.is_empty() {
+                        return Cursor::Value((offset == path.len()).then_some(&Bson::Undefined));
+                    }
+                    if offset < path.len() {
+                        return Cursor::Array(array, offset);
+                    }
+                }
+                if offset == path.len() {
+                    return Cursor::Value(Some(value));
+                }
+                (value.as_document(), offset)
+            }
+            _ => return cursor,
+        };
         while let Some(document) = object {
             let Some(value) = document.get(&path[offset]) else {
                 break;
@@ -346,20 +370,20 @@ impl Pattern {
         visitor: &mut impl FnMut(Vec<u8>, &[Cursor<'_>]) -> Result<bool>,
     ) -> Result<bool> {
         let mut array: Option<(&Vec<Bson>, &bson::FieldName)> = None;
+        let mut expanding = false;
         for (field, cursor) in cursors.iter_mut().enumerate() {
             *cursor = self.resolve(field, *cursor);
-            if let Cursor::Array(values, offset) = cursor {
+            if let Cursor::Array(values, offset) = *cursor {
                 if self.hashed.is_some() {
                     let mut message = b"Error: hashed indexes do not currently support array values. Found array at path: ".to_vec();
                     message.extend_from_slice(
-                        self.fields[field].0[..*offset].join_names(".").as_bytes(),
+                        self.fields[field].0[..offset].join_names(".").as_bytes(),
                     );
                     return Err(Error::from_bytes(16766, "Location16766", message));
                 }
-                paths[field].insert(*offset - 1);
-                let component = &self.fields[field].0[*offset - 1];
+                let component = &self.fields[field].0[offset - 1];
                 if let Some((other, previous)) = array {
-                    if !std::ptr::eq(other, *values) {
+                    if !std::ptr::eq(other, values) {
                         let mut message = b"cannot index parallel arrays [".to_vec();
                         message.extend_from_slice(component.as_bytes());
                         message.extend_from_slice(b"] [");
@@ -368,15 +392,15 @@ impl Pattern {
                         return Err(Error::from_bytes(171, "CannotIndexParallelArrays", message));
                     }
                 }
-                array = Some((*values, component));
-                if self.fields[field]
-                    .0
-                    .get(*offset)
-                    .is_some_and(|part| part.bytes().all(|byte| byte.is_ascii_digit()))
-                {
-                    return Err(Error::unsupported(
-                        "numeric index path components through arrays are not implemented",
-                    ));
+                array = Some((values, component));
+                let remaining = &self.fields[field].0[offset..];
+                if let Some(position) = crate::sort::checked_array_position(remaining, values)? {
+                    // Keep this component fixed if a sibling fans out across
+                    // the same array. Only an actual expansion is multikey.
+                    *cursor = Cursor::Selected(&values[position], offset + 1);
+                } else {
+                    paths[field].insert(offset - 1);
+                    expanding = true;
                 }
             }
         }
@@ -405,6 +429,9 @@ impl Pattern {
             }
             return visitor(key, &cursors);
         };
+        if !expanding {
+            return self.expand(cursors, paths, visitor);
+        }
         // An empty terminal array has an undefined key; an empty array before
         // the end of a path has a missing field. Nested terminal arrays remain
         // values rather than being recursively flattened.
@@ -473,6 +500,85 @@ mod tests {
 
     use super::*;
     use bson::doc;
+
+    #[test]
+    fn positional_index_selects_whole_values_and_tracks_only_expanded_arrays() {
+        fn check(path: &str, row: Document, expected: Vec<Bson>, multikey: &[usize]) {
+            let pattern = Pattern::new(&doc! {"key": {path: 1}}).unwrap();
+            let keys = pattern.keys_with_paths(&row).unwrap();
+            let values = expected
+                .iter()
+                .map(|value| crate::ordered_key::encode(value).unwrap())
+                .collect::<BTreeSet<_>>();
+            assert_eq!(keys.values, values, "{path}: {row:?}");
+            assert_eq!(
+                keys.multikey[0],
+                multikey.iter().copied().collect(),
+                "{path}: {row:?}"
+            );
+        }
+        check(
+            "a.0",
+            doc! {"a":[[3,5], [5,7]]},
+            vec![bson::bson!([3, 5])],
+            &[],
+        );
+        check("a.0.1", doc! {"a":[[3,5], [5,7]]}, vec![5.into()], &[]);
+        check("a.0", doc! {"a":[[]]}, vec![Bson::Undefined], &[]);
+        check("a.0.0", doc! {"a":[[]]}, vec![Bson::Null], &[]);
+        check("a.0", doc! {"a":[]}, vec![Bson::Null], &[0]);
+        check(
+            "a.0.b",
+            doc! {"a":[[{"b":1},{"b":2}]]},
+            vec![1.into(), 2.into()],
+            &[1],
+        );
+        check(
+            "a.0.b",
+            doc! {"a":[{"b":[1,2]}]},
+            vec![1.into(), 2.into()],
+            &[2],
+        );
+        check("a.2", doc! {"a":[{"2":5}]}, vec![5.into()], &[0]);
+        check("a.00", doc! {"a":[{"00":5}]}, vec![5.into()], &[0]);
+        check("a.-1", doc! {"a":[{"-1":5}]}, vec![5.into()], &[0]);
+        check("a.0", doc! {"a":{"0":5}}, vec![5.into()], &[]);
+    }
+
+    #[test]
+    fn positional_prefix_must_be_unambiguous_even_when_child_is_missing() {
+        let pattern = Pattern::new(&doc! {"key": {"a.0.missing": 1}}).unwrap();
+        for row in [doc! {"a":[{"0":1}]}, doc! {"a":[1,{"0":2}]}] {
+            assert_eq!(pattern.keys(&row).unwrap_err().code, 16746);
+        }
+        let nested = Pattern::new(&doc! {"key": {"a.0.1":1}}).unwrap();
+        assert_eq!(
+            nested.keys(&doc! {"a":[[{"1":1},2]]}).unwrap_err().code,
+            16746
+        );
+    }
+
+    #[test]
+    fn positional_key_is_fixed_across_sibling_expansion() {
+        let pattern = Pattern::new(&doc! {"key":{"a.0.b":1,"a.c":1}}).unwrap();
+        let row = doc! {"a":[{"b":1,"c":2},{"b":3,"c":4}]};
+        let keys = pattern.keys_with_paths(&row).unwrap();
+        assert_eq!(keys.multikey, vec![BTreeSet::new(), BTreeSet::from([0])]);
+        let tuples: Vec<_> = keys
+            .values
+            .iter()
+            .map(|key| pattern.document_for_key(&row, key).unwrap())
+            .collect();
+        assert_eq!(
+            tuples,
+            vec![doc! {"a.0.b":1,"a.c":2}, doc! {"a.0.b":1,"a.c":4}]
+        );
+        let independent = Pattern::new(&doc! {"key":{"a":1,"b.0":1}}).unwrap();
+        assert_eq!(
+            independent.keys(&doc! {"a":[1],"b":[2]}).unwrap_err().code,
+            171
+        );
+    }
 
     #[test]
     fn array_path_metadata_matches_reference_explain() {

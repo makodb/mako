@@ -290,9 +290,10 @@ impl DocumentTransaction<'_> {
         &mut self,
         metadata: &Collection,
         id: &Bson,
+        appending: bool,
     ) -> Result<Option<(Vec<u8>, [u8; 12])>> {
         if metadata.sequenced() {
-            if identifier_key(&mut self.inner, self.table, metadata, id)?.is_some() {
+            if !appending && identifier_key(&mut self.inner, self.table, metadata, id)?.is_some() {
                 return Ok(None);
             }
             let generation = self.allocate_record_id()?;

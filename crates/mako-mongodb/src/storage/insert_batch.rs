@@ -4,6 +4,9 @@
 use super::*;
 use crate::insert::Prepared;
 
+#[cfg(test)]
+mod tests;
+
 impl Store {
     /// True means the group committed. False asks the command to retry its
     /// already prepared documents individually in the requested order.
@@ -34,6 +37,22 @@ impl Store {
             for (_, prepared) in group {
                 tx.validate_document(database, collection, &metadata, None, prepared.document())?;
             }
+            // Only ordinary sequenced collections have independent record
+            // addresses and no eviction while we defer the primary index.
+            let mut append = if group.len() > 1
+                && metadata.sequenced()
+                && !metadata.clustered()
+                && !metadata.options.contains_key("timeseries")
+            {
+                let ids = group
+                    .iter()
+                    .map(|(_, row)| row.document().get("_id").expect("prepared identifier"));
+                Tree::primary(&mut tx.inner, tx.table, &metadata, false)
+                    .and_then(|mut tree| tree.prepare_append(ids))
+                    .inspect_err(|_| failed_reservation = true)?
+            } else {
+                None
+            };
             for (_, prepared) in group {
                 let document = prepared.document();
                 let value = crate::codec::encode(document)?;
@@ -44,7 +63,19 @@ impl Store {
                         "document exceeds 16 MiB",
                     ));
                 }
-                tx.insert_encoded(database, collection, &metadata, document, &value)
+                tx.insert_encoded(
+                    database,
+                    collection,
+                    &metadata,
+                    document,
+                    &value,
+                    append.as_mut(),
+                )
+                .inspect_err(|_| failed_reservation = true)?;
+            }
+            if let Some(append) = append {
+                Tree::primary(&mut tx.inner, tx.table, &metadata, false)
+                    .and_then(|mut tree| tree.finish_append(append))
                     .inspect_err(|_| failed_reservation = true)?;
             }
             // A commit or publication failure can have an uncertain outcome.

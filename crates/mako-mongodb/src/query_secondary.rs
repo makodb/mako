@@ -1,7 +1,7 @@
 //! Secondary bounds retain the identity of the innermost object elemMatch.
 //! Separate clauses with equal paths do not identify the same array element.
 use super::{Condition, Expression, Query};
-use crate::{error::Result, index_bounds::Bounds};
+use crate::{error::Result, index_bounds::Bounds, index_key::positional_path};
 use bson::FieldPath;
 use std::collections::BTreeSet;
 
@@ -216,6 +216,7 @@ impl Query {
                             .as_ref()
                             .is_none_or(|paths| !paths[i].is_empty());
                         !field.hashed
+                            && !positional_fetch(condition, field.name.as_bytes(), false)
                             && condition_exact(condition, multikey, count)
                             && field.logical.intersect(&bounds) == field.logical
                     } else {
@@ -264,7 +265,10 @@ impl Query {
                     if let (Some(field), Some(bounds)) =
                         (field, super::bounds::secondary_condition(condition, false)?)
                     {
-                        if !field.hashed && field.logical.intersect(&bounds) == field.logical {
+                        if !field.hashed
+                            && !positional_fetch(condition, field.name.as_bytes(), false)
+                            && field.logical.intersect(&bounds) == field.logical
+                        {
                             Expression::Always(true)
                         } else {
                             value.clone()
@@ -390,6 +394,25 @@ struct Context<'a> {
     hashed: bool,
 }
 
+/// A positional key can hold an entire array and omit missing branches
+/// encountered by the matcher on sibling documents. Member and null bounds
+/// would then skip matches, even on an index with no multikey paths.
+pub(super) fn positional_fetch(value: &Condition, path: &[u8], scoped: bool) -> bool {
+    fn needs_document(value: &Condition) -> bool {
+        match value {
+            Condition::And(children) | Condition::In(children) => {
+                children.iter().any(needs_document)
+            }
+            Condition::Compare(_, bson::Bson::Null | bson::Bson::MinKey | bson::Bson::MaxKey)
+            | Condition::Internal(_, _)
+            | Condition::ElemValue(_)
+            | Condition::Not(_) => true,
+            _ => false,
+        }
+    }
+    (scoped || needs_document(value)) && positional_path(path)
+}
+
 // Scalar comparisons that cannot involve a string have the same ordered
 // encoding for every locale. Other clauses remain FETCH predicates.
 pub(super) fn independent(value: &Condition) -> bool {
@@ -425,7 +448,9 @@ impl Context<'_> {
                 let Some((path, mut op, bound)) = expr.index_comparison() else {
                     return Ok(FieldBounds::default());
                 };
-                if path.join_names(".") != *self.field {
+                // Expression paths map over documents and treat numbers as
+                // field names. A positional index cannot constrain them.
+                if path.join_names(".") != *self.field || positional_path(self.field.as_bytes()) {
                     return Ok(FieldBounds::default());
                 }
                 // Missing fields share the null index key, but sort below
@@ -501,6 +526,7 @@ impl Context<'_> {
             }
             _ if path != self.field.as_bytes() => Ok(FieldBounds::default()),
             _ if !self.same_order && !independent(value) => Ok(FieldBounds::default()),
+            _ if positional_fetch(value, path, scope.is_some()) => Ok(FieldBounds::default()),
             _ if self.hashed => Ok(FieldBounds {
                 bounds: hashed_condition(value, self.sparse)?,
                 scope: scope.clone(),
@@ -634,4 +660,53 @@ fn union(children: Vec<FieldBounds>) -> FieldBounds {
         bounds: Some(Bounds::empty()),
         scope: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secondary_bounds::Plan;
+    use crate::secondary_scan::{index_order, Index};
+    use bson::doc;
+
+    #[test]
+    fn positional_bounds_retain_scalar_ranges_and_fetch_member_predicates() {
+        let index = Index {
+            id: [0; 12],
+            spec: doc! {"key":{"a.0":1},"name":"pos"},
+            paths: Some(vec![BTreeSet::new()]),
+            wildcard: None,
+        };
+        for filter in [
+            doc! {"a.0":{"$elemMatch":{"$eq":5}}},
+            doc! {"a.0":{"$elemMatch":{"$in":[5]}}},
+            doc! {"a":{"$elemMatch":{"0":5}}},
+            doc! {"a.0":null},
+            doc! {"a.0":{"$in":[null,5]}},
+            doc! {"$expr":{"$eq":["$a.0",5]}},
+        ] {
+            let query = Query::parse(&filter).unwrap();
+            assert!(
+                query
+                    .secondary_index_bounds(&index, 0)
+                    .unwrap()
+                    .bounds
+                    .is_none(),
+                "{filter:?}"
+            );
+            let plan = Plan::new(&index, &query).unwrap();
+            assert_eq!(plan.components[0].logical, Bounds::all(), "{filter:?}");
+            assert!(!query.count_secondary_exact(&plan, &index).unwrap());
+        }
+        let query = Query::parse(&doc! {"a.0":{"$gte":3,"$lt":5}}).unwrap();
+        let plan = Plan::new(&index, &query).unwrap();
+        assert_ne!(plan.components[0].logical, Bounds::all());
+        assert_ne!(plan.components[0].logical, Bounds::empty());
+        let sort = crate::sort::Sort::parse(&doc! {"a.0":1}).unwrap().unwrap();
+        assert_eq!(index_order(&index, &sort, &plan).unwrap(), None);
+        let query = Query::parse(&doc! {"$and":[{"a.0":5},{"a.0":{"$ne":null}}]}).unwrap();
+        let plan = Plan::new(&index, &query).unwrap();
+        assert!(plan.components[0].logical.is_point());
+        assert!(!query.count_secondary_exact(&plan, &index).unwrap());
+    }
 }

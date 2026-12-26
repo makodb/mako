@@ -2,12 +2,18 @@ import unittest
 from dataclasses import replace
 
 import contract
+import driver
 import run
 from mongo80 import bulk_counts as b, stable_client
 from mongo80.terms import BulkGenerated, Long, ObjectId, Unsupported, Violation, check
 
 
 class BulkCounts(unittest.TestCase):
+    def test_watchdog_covers_split_and_unsplit_batches_only(self):
+        for p in stable_client.ordinary(b.clients()):
+            self.assertEqual(driver.command_timeout(p), 300)
+            self.assertEqual(driver.command_timeout(replace(p, steps=p.steps[:1])), 10)
+
     def test_generated_insert_sequence(self):
         x, y = (ObjectId(bytes([i]) * 12) for i in (1, 2))
 

@@ -152,6 +152,36 @@ fn routed_transaction_labels_depend_on_the_phase_and_allow_explicit_override() {
 }
 
 #[test]
+fn commit_fault_preserves_no_such_transaction_and_the_requested_retry_label() {
+    let point = Control::default();
+    let commit = doc! {"commitTransaction":1, "txnNumber":1_i64, "autocommit":false, "$db":"admin"};
+    for label in [
+        "UnknownTransactionCommitResult",
+        "TransientTransactionError",
+    ] {
+        let setup = config(
+            bson::bson!({"times":1}),
+            doc! {"failCommands":["commitTransaction"], "errorCode":251, "errorLabels":[label]},
+        );
+        point.configure(&setup, None, false).unwrap();
+        let Decision::Reply(reply) = point.before(&commit, None, false).unwrap() else {
+            panic!("expected an injected commit failure");
+        };
+        assert_eq!(reply.get_f64("ok"), Ok(0.0));
+        assert_eq!(reply.get_i32("code"), Ok(251));
+        assert_eq!(reply.get_str("codeName"), Ok("NoSuchTransaction"));
+        assert_eq!(
+            reply.get_array("errorLabels").unwrap(),
+            &[Bson::from(label)]
+        );
+        assert!(matches!(
+            point.before(&commit, None, false).unwrap(),
+            Decision::Proceed(None)
+        ));
+    }
+}
+
+#[test]
 fn discovery_controls_match_only_the_legacy_hello_alias_and_named_application() {
     for (configured, actual) in [("isMaster", "ismaster"), ("ismaster", "isMaster")] {
         let point = Control::default();

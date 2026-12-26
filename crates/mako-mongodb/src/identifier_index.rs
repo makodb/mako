@@ -10,10 +10,13 @@ use crate::{
 use bson::{doc, oid::ObjectId, Bson, Document};
 use std::cmp::Ordering;
 
+mod append;
 mod check;
 mod unique;
 mod validate;
 mod wildcard;
+
+pub(crate) use append::Append;
 
 type Id = [u8; 12];
 const NIL: Id = [0; 12];
@@ -48,6 +51,16 @@ struct Entry {
 }
 
 impl Entry {
+    fn primary(key: &[u8], record: &[u8]) -> Self {
+        Self {
+            clustered_len: 0,
+            prefix: key[..key.len().min(PREFIX)].to_vec(),
+            complete: key.len() <= PREFIX,
+            record: record.to_vec(),
+            ordinal: None,
+        }
+    }
+
     fn logical<'a>(&self, key: &'a [u8]) -> Result<&'a [u8]> {
         let end = key
             .len()
@@ -691,15 +704,28 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
     pub fn insert(&mut self, document: &Document, record: &[u8]) -> Result<()> {
         let key = self.identifier_key(document.get("_id").ok_or_else(invalid)?)?;
         let mut root = self.root()?.ok_or_else(invalid)?;
-        let entry = Entry {
-            clustered_len: 0,
-            prefix: key[..key.len().min(PREFIX)].to_vec(),
-            complete: key.len() <= PREFIX,
-            record: record.to_vec(),
-            ordinal: None,
-        };
+        let entry = Entry::primary(&key, record);
         root.id = self.insert_at(root.id, &key, &entry, 0)?;
         self.save_root(&root)
+    }
+
+    fn create_node(&mut self, entry: &Entry, left: Id, right: Id) -> Result<Id> {
+        let id = loop {
+            let candidate = ObjectId::new().bytes();
+            if candidate != NIL && self.get(&self.key(NODE_KIND, Some(candidate)))?.is_none() {
+                break candidate;
+            }
+        };
+        self.save_entry(id, entry)?;
+        self.save_node(
+            id,
+            Node {
+                left,
+                right,
+                height: 1,
+            },
+        )?;
+        Ok(id)
     }
 
     fn insert_at(&mut self, id: Id, key: &[u8], entry: &Entry, depth: usize) -> Result<Id> {
@@ -707,22 +733,7 @@ impl<'borrow, 'worker> Tree<'borrow, 'worker> {
             return Err(invalid());
         }
         if id == NIL {
-            let id = loop {
-                let candidate = ObjectId::new().bytes();
-                if candidate != NIL && self.get(&self.key(NODE_KIND, Some(candidate)))?.is_none() {
-                    break candidate;
-                }
-            };
-            self.save_entry(id, entry)?;
-            self.save_node(
-                id,
-                Node {
-                    left: NIL,
-                    right: NIL,
-                    height: 1,
-                },
-            )?;
-            return Ok(id);
+            return self.create_node(entry, NIL, NIL);
         }
         let mut node = self.node(id)?;
         match self.compare(id, key)? {

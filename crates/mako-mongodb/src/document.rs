@@ -2119,6 +2119,95 @@ impl Context {
         self.first_batch(cursor, batch, more)
     }
 
+    /// Insert consecutive documents in bounded transactions. A rolled-back
+    /// group retries its prepared documents in order, preserving generated
+    /// identifiers. Only a reported item error can stop an ordered write.
+    fn insert_documents<'a>(
+        &mut self,
+        namespace: (&str, &str),
+        ordered: bool,
+        documents: impl Iterator<Item = (usize, &'a Document)>,
+        bypass: bool,
+        bypass_validation: bool,
+        mut report: impl FnMut(usize, Result<()>),
+    ) -> Result<bool> {
+        let (database, collection) = namespace;
+        let mut documents = documents.peekable();
+        while documents.peek().is_some() {
+            let mut group = Vec::new();
+            let mut bytes = 0;
+            let mut preparation_error = None;
+            for (index, document) in documents.by_ref() {
+                match self.engine.store.prepare_insert(document, bypass) {
+                    Ok(prepared) => {
+                        bytes += prepared.bytes;
+                        group.push((index, prepared));
+                    }
+                    Err(error) => {
+                        preparation_error = Some((index, error));
+                        break;
+                    }
+                }
+                if group.len() >= crate::insert::GROUP_DOCUMENTS
+                    || bytes >= crate::insert::GROUP_BYTES
+                {
+                    break;
+                }
+            }
+            if group.len() > 1
+                && self.engine.store.insert_group(
+                    &mut self.worker,
+                    database,
+                    collection,
+                    &group,
+                    bypass_validation,
+                )?
+            {
+                for (index, _) in &group {
+                    report(*index, Ok(()));
+                }
+                group.clear();
+            }
+            for entry in &group {
+                let index = entry.0;
+                match self.engine.store.insert_group(
+                    &mut self.worker,
+                    database,
+                    collection,
+                    std::slice::from_ref(entry),
+                    bypass_validation,
+                ) {
+                    Ok(_) => {
+                        report(index, Ok(()));
+                    }
+                    Err(error) => {
+                        if matches!(error.code, 50 | 11600) {
+                            return Err(error);
+                        }
+                        if error.code == 11601 {
+                            return Err(Error::new(
+                                11601,
+                                "Interrupted",
+                                "operation was interrupted",
+                            ));
+                        }
+                        report(index, Err(error));
+                        if ordered {
+                            return Ok(false);
+                        }
+                    }
+                }
+            }
+            if let Some((index, error)) = preparation_error {
+                report(index, Err(error));
+                if ordered {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     fn insert(&mut self, command: &Document) -> Result<Document> {
         let write_request::Request {
             database,
@@ -2151,75 +2240,17 @@ impl Context {
         }
         let mut inserted = 0;
         let mut errors = Vec::new();
-        let mut documents = documents.into_iter().enumerate().peekable();
-        'writes: while documents.peek().is_some() {
-            let mut group = Vec::new();
-            let mut bytes = 0;
-            let mut preparation_error = None;
-            for (index, document) in documents.by_ref() {
-                match self.engine.store.prepare_insert(document, bypass) {
-                    Ok(prepared) => {
-                        bytes += prepared.bytes;
-                        group.push((index, prepared));
-                    }
-                    Err(error) => {
-                        preparation_error = Some((index, error));
-                        break;
-                    }
-                }
-                if group.len() >= crate::insert::GROUP_DOCUMENTS
-                    || bytes >= crate::insert::GROUP_BYTES
-                {
-                    break;
-                }
-            }
-            if group.len() > 1
-                && self.engine.store.insert_group(
-                    &mut self.worker,
-                    database,
-                    collection,
-                    &group,
-                    bypass_validation,
-                )?
-            {
-                inserted += group.len() as i64;
-                group.clear();
-            }
-            for entry in &group {
-                let index = entry.0;
-                match self.engine.store.insert_group(
-                    &mut self.worker,
-                    database,
-                    collection,
-                    std::slice::from_ref(entry),
-                    bypass_validation,
-                ) {
-                    Ok(_) => inserted += 1,
-                    Err(error) => {
-                        if matches!(error.code, 50 | 11600) {
-                            return Err(error);
-                        }
-                        if error.code == 11601 {
-                            return Err(Error::new(
-                                11601,
-                                "Interrupted",
-                                "operation was interrupted",
-                            ));
-                        }
-                        errors.push(write_error(index, error, errors.len()));
-                        if ordered {
-                            break 'writes;
-                        }
-                    }
-                }
-            }
-            if let Some((index, error)) = preparation_error {
-                errors.push(write_error(index, error, errors.len()));
-                if ordered {
-                    break;
-                }
-            }
-        }
+        self.insert_documents(
+            (database, collection),
+            ordered,
+            documents.into_iter().enumerate(),
+            bypass,
+            bypass_validation,
+            |index, result| match result {
+                Ok(()) => inserted += 1,
+                Err(error) => errors.push(write_error(index, error, errors.len())),
+            },
+        )?;
         if acknowledged {
             write_response(inserted, errors, None)
         } else {

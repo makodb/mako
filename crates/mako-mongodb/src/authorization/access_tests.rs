@@ -214,13 +214,17 @@ fn localhost_exception_depends_on_socket_and_first_account_state() {
     let admin = doc! {"createUser":"first","roles":["root"],"pwd":"example-only","$db":"admin"};
     let local = "127.0.0.1:27017".parse().unwrap();
     let remote = "192.0.2.1:52112".parse().unwrap();
-    let mut hello = doc! {"hello":1,"client":{"address":"127.0.0.1"},"$db":"admin"};
+    let mut hello = doc! {"hello":1,"client":{
+        "driver":{"name":"test","version":"1"}, "os":{"type":"unknown"},
+        "address":"127.0.0.1"
+    },"$db":"admin"};
     ctx.authentication.socket(remote, local);
     assert_eq!(ctx.execute(&hello, 1).get_f64("ok"), Ok(1.0));
     assert_eq!(ctx.execute(&admin, 1).get_i32("code"), Ok(13));
     ctx.authentication.socket(local, local);
     assert_eq!(ctx.execute(&admin, 1).get_f64("ok"), Ok(1.0));
     assert_eq!(ctx.execute(&admin, 1).get_i32("code"), Ok(13));
+    hello.remove("client");
     hello.insert("saslSupportedMechs", "admin.first");
     assert_eq!(
         ctx.execute(&hello, 1)

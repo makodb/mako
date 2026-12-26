@@ -16,9 +16,7 @@ import scram_target
 
 def observe(deployment, plan, adapter):
     if (not any(same_pattern(plan, p) for p in model.histories())
-            or deployment.profile != plan.profile or deployment.target != "mongodb"
-            or type(deployment.port) is not int or not 0 < deployment.port < 65536
-            or deployment.trust != deployment.data / "transport" / "ca.pem"):
+            or not scram_target.private_fixture(deployment, plan)):
         raise ValueError("private reconnect fixture required")
     from pymongo import MongoClient
     from pymongo.errors import PyMongoError

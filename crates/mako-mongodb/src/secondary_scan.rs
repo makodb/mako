@@ -677,6 +677,11 @@ pub(crate) fn index_order(
     let mut reverse = None;
     let mut position = 0;
     for (path, ascending) in &sort.fields {
+        // A selected empty array sorts as an array, but its positional
+        // index key is undefined. Use document sort keys for this case.
+        if path.len() > 1 && crate::sort::array_offset(path.last().unwrap().as_bytes()).is_some() {
+            return Ok(None);
+        }
         let name = path.join_names(".");
         // A scalar equality field is constant in the output documents. A
         // multikey point can be skipped in the index prefix, but is not a

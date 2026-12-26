@@ -3,16 +3,45 @@
 from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import contract
 import run
 import scram_target
-from mongo80 import scram_prose as model
+import targets
+from mongo80 import replica, scram_prose as model
 from mongo80.terms import Violation, check
 
 
 class Mechanisms(unittest.TestCase):
+    def test_application_backends_use_ordinary_authenticated_listener(self):
+        for target in ("memory", "durable"):
+            with self.subTest(target=target), TemporaryDirectory() as root, \
+                    patch.object(targets.transport, "arguments", return_value=["--auth", "--tlsMode", "requireTLS"]) as tls, \
+                    patch.object(targets.subprocess, "Popen", side_effect=OSError) as start:
+                with self.assertRaises(OSError), targets.server(target, "binary", Path(root), replica.AUTH_SINGLE):
+                    self.fail("fixture started despite unavailable binary")
+                tls.assert_called_once_with(Path(root), client=False)
+                args, = start.call_args.args
+                self.assertEqual(args[-3:], ["--auth", "--tlsMode", "requireTLS"])
+                self.assertNotIn("enableTestCommands=1", args)
+
+    def test_only_registered_target_and_matching_private_trust(self):
+        plan = model.histories()[0]
+        base = dict(profile=plan.profile, port=27017, data=Path("data"), trust=Path("data/transport/ca.pem"))
+        for target in ("memory", "durable", "mongodb"):
+            fixture = dict(base, target=target)
+            self.assertTrue(scram_target.private_fixture(SimpleNamespace(**fixture), plan))
+            for invalid in ({"target": "unknown"}, {"profile": "standalone"}, {"trust": Path("other.pem")},
+                            {"port": 0}, {"port": True}):
+                deployment = SimpleNamespace(**{**fixture, **invalid})
+                with self.assertRaises(ValueError):
+                    scram_target.observe(deployment, plan, None)
+
     def test_both_paths_cover_the_matrix_in_isolation(self):
         histories = model.histories()
         self.assertEqual(len({p.name for p in histories}), 28)

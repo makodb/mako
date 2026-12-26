@@ -791,6 +791,11 @@ def inputs(plan):
 
 
 def command_timeout(plan):
+    # The generated-key boundary programs include 100,000 durable inserts
+    # and a full readback. Their obligations specify no latency threshold.
+    # Keep this watchdog separate from all user-specified timeout tests.
+    if any("client.bulk_count" in s.rules for s in plan.steps):
+        return 300
     if any("client.bulk_duplicates" in s.rules or "client.fault_bulk_duplicates" in s.rules for s in plan.steps):
         return 120  # Up to 100001 individually decoded duplicate key errors.
     if type(plan) is cursor_outage_client.Iteration:

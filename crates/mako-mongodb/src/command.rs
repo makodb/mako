@@ -2,6 +2,8 @@ use crate::error::{Error, Result};
 use crate::{MAX_BSON_BYTES, MAX_MESSAGE_BYTES, MAX_WRITE_BATCH_SIZE};
 use bson::{doc, Bson, DateTime, Document};
 
+mod client_metadata;
+
 pub(crate) fn bson_type_name(value: &Bson) -> &'static str {
     element_name(value.element_type())
 }
@@ -227,6 +229,9 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
     crate::request_metadata::validate_database(&request.database)?;
     match name.as_str() {
         Some("hello") | Some("isMaster") | Some("ismaster") => {
+            if let Some(client) = command.get("client") {
+                client_metadata::validate(client)?;
+            }
             let compressors = crate::compression::requested(command)?;
             crate::request_metadata::comment_size(command)?;
             // A modern hello probes for load balancing support. An ordinary
