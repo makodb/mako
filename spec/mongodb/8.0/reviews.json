@@ -1191,6 +1191,20 @@
       ],
       "reason": "CMAP describes an error carrying the pool address and the original reason. The write label applies on the failed checkout even when the binding exposes only the paused state. Check the more specific diagnostic independently."
     },
+    "client.oidc_file_test_c": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_file_test"
+      ],
+      "reason": "The provider specification requires a file read. The test integration in the C release returns no credential. Measure authentication failure separately from the published success case."
+    },
+    "client.oidc_file_both_c": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_file_both"
+      ],
+      "reason": "The driver specification selects the Azure file first. Two successive assignments in the C release allow AWS to override Azure when both variables are set. Score both paths against the same SASL payload."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

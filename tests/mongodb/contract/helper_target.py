@@ -450,6 +450,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if plan.suite == contract.pool_preparation.SUITE:
         import preparation_target
         return preparation_target.observe(ports, plan.steps[0].request)
+    if plan.suite == contract.oidc_files.SUITE:
+        import oidc_files_target
+        return oidc_files_target.observe(port, plan, adapter)
     if plan.suite == contract.retry_budget.SUITE:
         import retry_budget_target
         return retry_budget_target.observe(ports, plan.steps[0].request)

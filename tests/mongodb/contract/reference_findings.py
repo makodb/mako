@@ -407,6 +407,9 @@ TOPICS = (
     ("SCRAM authentication on new connections",
      "client.scram_reconnect_same_sha1 client.scram_reconnect_same_sha256 client.scram_reconnect_mechanisms "
      "client.scram_reconnect_rotate client.scram_reconnect_refresh"),
+    ("OIDC test and Kubernetes file providers",
+     "client.oidc_file_test client.oidc_file_test_c client.oidc_file_aks client.oidc_file_eks "
+     "client.oidc_file_both client.oidc_file_both_c client.oidc_file_refresh"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

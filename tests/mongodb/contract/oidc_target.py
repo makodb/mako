@@ -114,6 +114,9 @@ class Peer:
         check(ok(isWritablePrimary=True), command(self.application, {"hello": 1, "client": metadata, "$db": "admin"}), {})
         self.client.sendall(wire.answer(first, 1, reply, greeting=hello["opcode"] == 2004))
 
+    def check_credential(self, doc):
+        credential(doc, self.number, False)
+
     def handle(self, issue, transcript):
         raw = loss.frame(self.client)
         if raw is None:
@@ -128,7 +131,7 @@ class Peer:
         if verb == "saslStart":
             if not self.reuse:
                 self.number += 1
-            credential(doc, self.number, False)
+            self.check_credential(doc)
             self.reuse = False
             if self.refuse_refresh and self.number == 2:
                 reply = {"ok": 0.0, "code": 18, "codeName": "AuthenticationFailed",

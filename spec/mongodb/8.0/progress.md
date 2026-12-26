@@ -14973,6 +14973,17 @@ keys and value shapes. The fixture cannot observe private cache
 hits. All six reports replayed, two manifests agreed and 4,086
 offline checks passed. No Mako run.
 
+**Check OIDC file selection and reauthentication**
+(`761f1119fef5763a`, 23,610 histories, 5,844 rules, 2,810 documents).
+The two individual Kubernetes file cases and the updated file
+after error 391 matched the published rules. With both variables
+present, the C driver selected AWS before Azure. Its test provider
+returned no credential. Both independent C predictions matched.
+All 163 other OIDC protocol steps passed. The peer received local
+labels only. No external provider was contacted. Both reports
+replayed, two manifests agreed and 4,090 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

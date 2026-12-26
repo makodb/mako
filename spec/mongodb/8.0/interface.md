@@ -19044,6 +19044,25 @@ fixture. Record public counters and authenticated users only.
 Successful authentication does not prove a cache hit or establish
 the private storage representation.
 
+### OIDC file selection and reauthentication
+
+The [file provider cases](mongo80/oidc_files.py) place only
+fixture labels in temporary files and set the environment of the
+private driver process. Check the SASL payload at the closed peer.
+Pass only fixed find requests to MongoDB Community. For a real
+server error 391, require a fresh label from the changed file, a
+second authentication and one retry of the application read.
+Never send a label to MongoDB or write its contents to the report.
+
+For the test integration and the two-variable Kubernetes case,
+evaluate two source predictions independently. The driver
+specification requires use of the test file and gives the Azure
+file priority over AWS. The pinned C release has an empty test
+callback and assigns the AWS path last. Keep both comparisons
+visible even when the application read succeeds. Only the model
+selects the default service account path. No real service account,
+Evergreen token generation or provider identity service is used.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

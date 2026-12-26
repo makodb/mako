@@ -721,7 +721,7 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
 def record_failure(target, failures, plan, index, step, error, *, continued=False, terminal=False):
     # Never print or persist account payloads, even for malformed replies.
     sensitive = (plan.profile == oidc.PROFILE or plan.profile in replica.TLS
-                 or getattr(plan, "suite", None) == contract.oidc_human.SUITE) or any(
+                 or getattr(plan, "suite", None) in (contract.oidc_human.SUITE, contract.oidc_files.SUITE)) or any(
         s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
     reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
     if plan.profile in replica.VAULT_PROFILES:
@@ -961,6 +961,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["ocspStaples"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.scram_reconnect.SUITE:
                     report["scramReconnects"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.oidc_files.SUITE:
+                    report["oidcFiles"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1946,6 +1948,7 @@ def empty_counts():
             "ocspPaths": [],
             "ocspStaples": [],
             "scramReconnects": [],
+            "oidcFiles": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2092,6 +2095,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "ocspPaths",
                       "ocspStaples",
                       "scramReconnects",
+                      "oidcFiles",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
