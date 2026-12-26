@@ -1,4 +1,20 @@
 {
+  "Proxy client configuration and hello": {
+    "kind": "Observer",
+    "rules": [
+      "client.socks_hello"
+    ],
+    "decision": "Require the published successful client to reach the private server through the proxy, with the expected database endpoint in the command events.",
+    "check": "Separate negotiation, forwarding and hello. Repeat the options form and its URI control in isolation, keeping the original selection distinct."
+  },
+  "Built-in OIDC providers with in-memory responses": {
+    "kind": "Observer",
+    "rules": [
+      "client.oidc_provider_both"
+    ],
+    "decision": "The published Kubernetes selection algorithm gives the Azure file priority. The C release prediction on a separate client cannot give the PyMongo case credit.",
+    "check": "With only synthetic files and no remote service, compare each variable alone with both together. Record the file category independently of the command status."
+  },
   "Preferred bucket boundaries": {
     "kind": "Boundary",
     "rules": [
@@ -44,6 +60,7 @@
   "Fractional sample size": {
     "kind": "Boundary",
     "rules": [
+      "client.sample_fraction",
       "sample.fraction"
     ],
     "decision": "The manual calls size an integer. The public zero and negative cases supply no conversion for a positive fraction.",

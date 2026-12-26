@@ -16,6 +16,11 @@ class Exceptions(unittest.TestCase):
                                  {**self.b, "suite": "c", "comparison": {"matched": True, "rule": "y"}}]}}
         self.notes = {"issue": dict(kind="State", rules=["x", "y"], decision="Rule.", check="Check.")}
 
+    def test_proxy_and_provider_are_distinct_observations(self):
+        for key, title in (("client.socks_hello", "Proxy client configuration and hello"),
+                           ("client.oidc_provider_both", "Built-in OIDC providers with in-memory responses")):
+            self.assertEqual(report.refs.classify("helper", [key], {key: {}}), (title, [key]))
+
     def test_notes_well_formed(self):
         notes = json.loads(report.NOTES.read_bytes(), object_pairs_hook=assertion_evidence.unique)
         self.assertEqual({n["kind"] for n in notes.values()}, set(report.GROUPS))
