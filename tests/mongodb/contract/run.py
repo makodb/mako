@@ -1989,13 +1989,46 @@ def private_socks_group(profile, group):
             and group[1].suite == contract.socks_prose.SUITE)
 
 
+def process_wide_observation(group):
+    """A patched resolver and process-wide log handlers must not see another fixture's sockets."""
+    suites = (contract.srv_rescans.SUITE, contract.srv_validators.SUITE, contract.pool_logging.SUITE,
+              contract.pool_preparation.SUITE, contract.selection_waiters.SUITE)
+    return any(type(plan) is driver_helpers.Program and plan.suite in suites for plan in group)
+
+
+def private_observer_group(profile, group):
+    """These programs use a private deployment and a separate client process per observation."""
+    if not group or type(group[-1]) is not driver_helpers.Program or group[-1].profile != profile:
+        return False
+    plan = group[-1]
+    if profile == "standalone":
+        return len(group) == 1 and plan.suite in (contract.handshake_helpers.SUITE, contract.metadata_updates.SUITE)
+    if profile == fail_points.PROFILE:
+        if len(group) != 1:
+            return False
+        if plan.suite == contract.oidc_providers.SUITE:
+            return True
+    else:
+        setups = {server_routers.PROFILE: server_routers.INIT, server_faults.PROFILE: server_faults.INIT}
+        if len(group) != 2 or profile not in setups or group[0].name != setups[profile]:
+            return False
+    if plan.suite == contract.generic_commands.SUITE:
+        return plan.steps[0].request.get("observer") == "node"
+    return (plan.suite in (contract.trace_prose.SUITE, contract.trace_fields.SUITE,
+                           contract.trace_cursors.SUITE, contract.trace_errors.SUITE, contract.retry_origin.SUITE)
+            and plan.steps[0].request.get("observer") == "java")
+
+
 def evaluate_groups(target, binary, groups, adapter):
     """Overlap isolated deployments while preserving each group's schedule."""
     moves, controls, timers, private, voting = [], [], [], [], []
+    exclusive = []
     waits = {"expiry.await", "sampler.purge", *retention.WAITS}
     for i, (profile, group) in enumerate(groups):
         alone = profile in replica.ROUTED and len(group) == 2 and group[0].name == replica.SETUPS[profile]
-        if any(private_replacement(h) for h in group):
+        if target == "mongodb" and process_wide_observation(group):
+            exclusive.append(i)
+        elif any(private_replacement(h) for h in group):
             if not alone:
                 raise ValueError("long replacement requires a private router")
             # A timed conversion can have an additional range deletion
@@ -2007,7 +2040,8 @@ def evaluate_groups(target, binary, groups, adapter):
         elif (alone or profile in (replica.AUTH_REPLICA, replica.AUTH_SINGLE)
               or (target == "mongodb" and (profile in contract.ocsp_prose.PROFILES
                                            or private_session_group(profile, group)
-                                           or private_socks_group(profile, group)))):
+                                           or private_socks_group(profile, group)
+                                           or private_observer_group(profile, group)))):
             private.append(i)
         elif profile == replica.VOTERS:
             voting.append(i)
@@ -2030,7 +2064,7 @@ def evaluate_groups(target, binary, groups, adapter):
 
     moves.sort(key=lambda i: not any("dedicated.cleanup" in step.rules
                                      for h in groups[i][1] for step in h.steps))
-    background = set(moves + controls + timers + private + voting)
+    background = set(moves + controls + timers + private + voting + exclusive)
     # The largest C driver groups each start a process per history. Keep
     # one on the calling thread and let the other independent deployments
     # use bounded workers. Never split a group or change its execution order.
@@ -2050,6 +2084,10 @@ def evaluate_groups(target, binary, groups, adapter):
         for i in range(len(groups)):
             evaluate(i)
     else:
+        # A temporary SRV resolver rejects even ordinary loopback lookups.
+        # Restore it before starting any concurrent readiness probes.
+        for i in exclusive:
+            evaluate(i)
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(evaluate, i) for i in (*moves, *controls, *timers, *batches)]
             # Bound voting deployments to six data processes in total,

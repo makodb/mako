@@ -14995,6 +14995,15 @@ All three reports replayed, two manifests agreed and 4,094
 offline checks passed. Only mock provider data was used.
 No Mako run.
 
+**Isolate process-wide observer changes and overlap independent clients**
+(`1f8b8084353eab9e`, 23,619 histories, 5,857 rules, 2,810 documents).
+The combined driver helper run finished all 5,129 steps in
+1,018 seconds. All SRV rescans passed and no deployment was
+blocked. Of 97 differences, two involved proxies. All 186 proxy
+steps passed in isolation. Both runs of the foreground command
+case matched the C interpretation. All three reports replayed.
+Two manifests agreed and 4,098 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
