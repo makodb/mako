@@ -678,6 +678,14 @@
         "client.txn_local_state"
       ]
     },
+    "client.grid_metadata_261": {
+      "kind": "driver",
+      "reason": "The GridFS upload contract requires omission when metadata is absent. The 2.6.1 stream creation path copies the initialized options metadata and the save path writes an empty document. Compare the same stored row and keep explicit empty and nonempty inputs as controls.",
+      "related": [
+        "client.grid_metadata_absent",
+        "client.grid_close_record"
+      ]
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

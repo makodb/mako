@@ -3,6 +3,15 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+/* bson_append_now_utc samples whole seconds. The monitored BSON dates use
+ * milliseconds, so sample both endpoints independently at that precision. */
+static void observe_date(bson_t *output, const char *key) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) ||
+        !BSON_APPEND_DATE_TIME(output, key, (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000)) exit(2);
+}
 
 void destroy_grid(grid_state_t *grid) {
     destroy_caller(&grid->caller);
@@ -220,6 +229,7 @@ bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req,
         subdoc(req, "opts", &opts);
         grid->stream = mongoc_gridfs_bucket_open_upload_stream_with_id(
             grid->bucket, file_id(req, &it), text(req, "filename"), &opts, &err);
+        if (bson_has_field(req, "observeUploadClock")) observe_date(output, "openedAt");
         grid->upload = true;
         ok = grid->stream != NULL;
         bson_destroy(&opts);
@@ -277,7 +287,15 @@ bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req,
     } else if (!strcmp(api, "mongoc_gridfs_bucket_abort_upload") && grid->upload) {
         ok = mongoc_gridfs_bucket_abort_upload(grid->stream);
     } else if (!strcmp(api, "mongoc_stream_close")) {
+        bool clock = bson_has_field(req, "observeUploadClock");
+        if (clock) {
+            if (!grid->stream || !grid->upload) exit(2);
+            /* Separate the opening date from even a zero-byte completion. */
+            mongoc_usleep_default_impl(10000, NULL);
+            observe_date(output, "closeStartedAt");
+        }
         int status = mongoc_stream_close(grid->stream);
+        if (clock) observe_date(output, "closeFinishedAt");
         BSON_APPEND_INT32(output, "status", status);
         ok = status == 0;
     } else if (!strcmp(api, "mongoc_gridfs_bucket_stream_error")) {

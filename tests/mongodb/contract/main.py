@@ -248,6 +248,7 @@ def command_line():
                                           "grid-streams", "grid-saves", "grid-partial", "grid-blocks",
                                           "grid-rejection", "grid-abort",
                                           "grid-catalog", "grid-numbers",
+                                          "grid-clock",
                                           "node-admin",
                                           "log-rotation",
                                           "log-diagnostics",

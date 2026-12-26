@@ -52,6 +52,7 @@ from mongo80 import driver_helpers
 from mongo80 import handshake_env
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
 from mongo80 import grid_abort, grid_catalog, grid_numbers
+from mongo80 import grid_clock
 from mongo80 import grid_client, grid_copy, grid_edits, grid_files, grid_ids, grid_partial, grid_removal, grid_streams
 from mongo80 import grid_rejection
 from mongo80 import runner_grid
@@ -1449,6 +1450,10 @@ def validate(plans, rules, layer="wire"):
             {"keepUploadId", "useUploadId"}.intersection(s.request) or grid_abort.RULE in s.rules for s in plan.steps))
         if aborted_upload and not grid_abort.registered(plan):
             raise ValueError("invalid GridFS abort schedule")
+        if layer == "client" and (plan.name.startswith(grid_clock.PREFIX) or any(
+                grid_clock.OPTION in s.request or grid_clock.TIME in s.rules for s in plan.steps)):
+            if not grid_clock.registered(plan):
+                raise ValueError("invalid GridFS clock observation")
         if session_method and not session_methods.approved(plan):
             raise ValueError("invalid session method schedule")
         primary_move = layer == "client" and (plan.name.startswith(api_primary.PREFIX)
@@ -3575,6 +3580,8 @@ def _suites():
     file_clients.extend(copy_aborts)
     aborted_files = grid_abort.histories()
     file_clients.extend(aborted_files)
+    timed_files = grid_clock.histories()
+    file_clients.extend(timed_files)
     clients.extend(file_clients)
     file_ids = list(stable_client.ordinary(grid_ids.histories()))
     clients.extend(file_ids)
@@ -4231,6 +4238,7 @@ def _suites():
             "voter-maintenance": [voters.bootstrap(), voters.maintenance()],
             "voter-sync": [voters.bootstrap(), voters.sync_primary()],
             grid_abort.SUITE: aborted_files,
+            grid_clock.SUITE: timed_files,
             "gridfs": [legacy_file, file_errors, *file_clients, *file_ids, grid_restart, *retry_downloads],
             grid_copy.SUITE: file_transfers,
             grid_catalog.SUITE: grid_catalogs,

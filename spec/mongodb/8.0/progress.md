@@ -14380,6 +14380,16 @@ all 23 release predictions matched and subsequent state checks passed.
 Transaction defaults matched all 20 steps. Both manifests agreed, both
 reports replayed and 3,878 offline checks passed. No Mako run.
 
+**Bracket the GridFS completion time and distinguish omitted metadata**
+(`e20c150108250265`, 22,878 histories, 5,383 rules, 2,774 documents).
+The [driver review](driver-review.md) covers 1,666 of 3,857 flagged
+lines. All twelve streams persisted an uploadDate within the close
+interval. Writes after close failed and the bytes stayed intact. Of 211
+steps four differed on missing metadata. All four C release checks
+matched an empty document. The catalog matched 398 of 398 steps and
+none of four independent probes. Both reports replayed, both manifests
+agreed and 3,881 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
