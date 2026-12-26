@@ -307,6 +307,9 @@ TOPICS = (
      "client.monitor_deadline_stream_unset client.monitor_deadline_stream_limited "
      "client.monitor_deadline_roundtrip_unset client.monitor_deadline_roundtrip_limited "
      "client.monitor_deadline_both_unset client.monitor_deadline_both_limited"),
+    ("Socket deadlines and partial replies",
+     "client.socket_clock_encoder client.socket_clock_written client.socket_clock_parts "
+     "client.socket_clock_patient client.socket_clock_none client.socket_clock_plain"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

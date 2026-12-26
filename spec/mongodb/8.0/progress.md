@@ -14816,6 +14816,17 @@ The streaming monitor and its round-trip monitor used separate
 connections. The report replayed, two manifests agreed and 3,997
 offline checks passed. No Mako run.
 
+**Track a deadline across construction, writing and segmented reads**
+(`8bff9f686a8382df`, 23,448 histories, 5,669 rules, 2,777 documents).
+Four of six PyMongo cases matched. Under a 285 ms deadline the
+segmented reply timed out after two completed socket reads. The
+longer and unset controls received the whole reply. With a 460 ms
+encoding delay the request was sent after the deadline. With the
+same pause on return from writing, two zero-timeout reads completed
+and the API returned the available reply. Both discrepancies remain.
+The report replayed, two manifests agreed and 4,001 offline checks
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

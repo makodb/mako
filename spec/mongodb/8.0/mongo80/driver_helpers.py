@@ -332,6 +332,7 @@ def histories():
     from . import pool_lifetime
     from . import logical_end
     from . import monitor_deadlines
+    from . import socket_deadlines
     from . import read_deadlines, retry_budget, socks_prose
     from . import trace_cursors, trace_errors, trace_fields, trace_prose, trace_tree
     from . import background_auth, catalog_enumeration, lag_prose, ocsp_prose, scram_prose, secondary_seeds, uuid_binary
@@ -352,6 +353,7 @@ def histories():
             *pool_lifetime.histories(),
             *logical_end.histories(),
             *monitor_deadlines.histories(),
+            *socket_deadlines.histories(),
             *retry_budget.histories(),
             *generic_commands.histories(), *dbrefs.histories(), *lag_prose.histories(), *uuid_binary.histories(),
             *catalog_enumeration.registered(), *ocsp_prose.histories(), *scram_prose.histories(),

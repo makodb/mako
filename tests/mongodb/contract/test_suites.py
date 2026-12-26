@@ -150,6 +150,7 @@ class SuiteTests(unittest.TestCase):
                             "pool-lifetime": helpers,
                             "end-session": helpers,
                             "monitor-deadlines": helpers,
+                            "socket-deadlines": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,
