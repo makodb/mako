@@ -1047,6 +1047,11 @@ def connection_string(port, plan, trust):
         if (plan.read_level, plan.write) != ("local", 1) or plan.profile not in ("replica", replica.STORE):
             raise ValueError("invalid aggregate concern profile")
         uri += f"&readConcernLevel={plan.read_level}&w={plan.write}"
+    from mongo80 import api_uri
+    if api_uri.selected(plan):
+        extra = api_uri.option_text(plan)
+        if extra:
+            uri += "&" + extra
     if any("compressorOffer" in s.request for s in plan.steps):
         from mongo80 import compression_ping
         if (plan.profile not in compression_ping.ENABLED or trust is not None

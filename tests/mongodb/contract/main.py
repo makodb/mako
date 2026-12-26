@@ -156,6 +156,7 @@ def command_line():
                                           "crud-programs",
                                           "api-programs",
                                           "api-ping",
+                                          "api-uri",
                                           "handshake-env",
                                           "handshake-agents",
                                           "apm",

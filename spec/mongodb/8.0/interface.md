@@ -11902,6 +11902,29 @@ sequence, including a shorter sequence when cleanup is disputed.
 Predicates concerned only with replies gain no event evidence.
 Redacted commands without observable fields retain the redaction rule.
 
+### Stable API settings in connection strings
+
+The [versioned API specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/versioned-api/versioned-api.md#L147-L158)
+keeps the declaration in application code. The
+[connection string rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/connection-string-spec.md#L173-L184)
+requires a warning for each unsupported key. Test `serverApi`,
+`serverApiVersion`, `apiVersion`, `apiStrict` and
+`apiDeprecationErrors` individually. Repeat with all three
+command keys together, once using a conflicting version and false
+values and once using mixed case and true values. Include a baseline
+without extra keys.
+
+For each connection string try no application declaration, v1
+alone, strict true, deprecation errors true, both flags false
+and both true. The adapter counts [unsupported query key warnings](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-uri.c#L1138-L1145)
+during client construction. Check a database ping and a subsequent
+collection read in the same client. Only the programmatic options
+can appear on the started commands. An unset flag must be absent.
+This suite (`api-uri`) observes application commands. The private
+handshake checks remain separate.
+
+### Version one command membership
+
 [API version 1](mongo80/stable.py) is independent of server version 8.0.
 Resolve command membership by role using the
 [Stable API changelog](https://www.mongodb.com/docs/v8.0/reference/stable-api-changelog/).

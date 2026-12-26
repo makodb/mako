@@ -13923,6 +13923,14 @@ produced code 6371205. The three other fields retained the count.
 All 277 count control steps and all 234 cursor control steps passed.
 Three reports replayed. No Mako run.
 
+**Stable API declarations and unsupported URI options**
+(`b0b0a7d514f88f64`, 21,464 histories, 5,198 rules, 2,758 documents).
+Both manifests agreed and 3,736 tests passed. All 48
+[URI and API setting combinations](interface.md#stable-api-settings-in-connection-strings)
+matched in 136 steps, including the initial warning counts.
+The ping and driver setting controls passed 11 and 917 steps.
+All three reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

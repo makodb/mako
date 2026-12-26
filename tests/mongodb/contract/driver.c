@@ -43,6 +43,7 @@ typedef struct {
  * which is reserved exclusively for framed BSON observations. */
 static _Thread_local bool warned;
 static _Thread_local bool unsupported_compressor;
+static _Thread_local int32_t unsupported_uri_options;
 static _Thread_local bool revoked_certificate;
 static _Thread_local bool required_staple;
 static _Thread_local bool logged_error;
@@ -52,6 +53,7 @@ static void driver_log(mongoc_log_level_t level, const char *domain, const char 
     if (level == MONGOC_LOG_LEVEL_WARNING) {
         warned = true;
         if (strstr(message, "Unsupported compressor in URI option")) unsupported_compressor = true;
+        if (strstr(message, "Unsupported URI option at query position ")) ++unsupported_uri_options;
     }
     if (level == MONGOC_LOG_LEVEL_ERROR) {
         logged_error = true;
@@ -1311,6 +1313,7 @@ int main(int argc, char **argv) {
     actor_t actors[3] = {0};
     pool_observer_t *pool = pooled ? pool_begin(x509_pool) : NULL;
     if (!pooled) actors[0].client = mongoc_client_new(argv[1]);
+    const int32_t initial_uri_warnings = unsupported_uri_options;
     monitor_t monitor = {0};
     command_probe_t probe = {0};
     command_log_t logs = {0};
@@ -1333,6 +1336,9 @@ int main(int argc, char **argv) {
             actor = &actors[bson_iter_int32(&it)];
         }
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
+        if (bson_has_field(req, "apiUriOptions")) {
+            BSON_APPEND_INT32(&result, "unsupportedUriOptions", initial_uri_warnings);
+        }
         if (bson_has_field(req, "compressorOffer")) {
             BSON_APPEND_BOOL(&result, "unsupportedCompressor", unsupported_compressor);
         }

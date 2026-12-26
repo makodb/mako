@@ -70,7 +70,7 @@ from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
-from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
+from mongo80 import api_peer, api_programs, api_uri, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_callbacks, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import log_limits
@@ -1817,6 +1817,8 @@ def validate(plans, rules, layer="wire"):
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER, *boundaries.DEPTH_CONTROLS):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if layer == "client" and api_uri.selected(plan):
+            api_uri.option_text(plan)
         if plan.name.removeprefix("driver-") == api_read_fields.EMPTY_INPUT:
             from mongo80.terms import same_pattern
             if not same_pattern(plan, api_read_fields.empty_sources(driver=layer == "client")):
@@ -3495,6 +3497,8 @@ def _suites():
     clients.extend(api_published)
     api_pings = list(api_peer.histories())
     clients.extend(api_pings)
+    api_connections = list(api_uri.histories())
+    clients.extend(api_connections)
     environments = handshake_env.histories()
     clients.extend(environments)
     agents = handshake_env.agent_histories()
@@ -4423,6 +4427,7 @@ def _suites():
             "crud-programs": promoted,
             "api-programs": api_published,
             "api-ping": api_pings,
+            api_uri.SUITE: api_connections,
             handshake_env.SUITE: environments,
             "handshake-agents": agents,
             "apm": command_callbacks,
