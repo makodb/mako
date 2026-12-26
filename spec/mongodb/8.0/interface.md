@@ -17811,6 +17811,17 @@ report the corresponding identifier. For all four calls find the
 row by its original fields and compare its identifier with the
 monitored one.
 
+For [insertMany](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/doc/mongoc_collection_insert_many.rst#L35-L41)
+exercise ordered and unordered batches of three. Omit the identifier
+on either side of a document whose identifier appears second. Require
+two distinct ObjectIds in the first field of the outer documents. The
+[driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L958-L961)
+allows a supplied identifier to move to the front. The pinned
+[C implementation](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-write-command.c#L55-L68)
+copies that document unchanged, so check the original order there.
+Read back by ascending sequence, matching each identifier to the
+monitored position without constraining field order in storage.
+
 The [first two prose tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L13-L67)
 check [error details](mongo80/insert_details.py). For a numeric value
 in a string field, require a command success with a code 121 item

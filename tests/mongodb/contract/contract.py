@@ -1374,7 +1374,7 @@ def validate(plans, rules, layer="wire"):
                 ) and not transaction_defaults.registered(plan):
             raise ValueError(f"invalid transaction collection default in {plan.name}")
         if layer == "client" and (plan.name.startswith(("driver-generated_", "driver-cb_generated_")) or any(
-                {generated_ids.WRITE, generated_ids.READ}.intersection(s.rules)
+                {generated_ids.WRITE, generated_ids.READ, generated_ids.MIXED, generated_ids.STORED}.intersection(s.rules)
                 for s in plan.steps)) and not generated_ids.registered(plan):
             raise ValueError(f"invalid generated identifier in {plan.name}")
         if layer == "client" and (plan.name.startswith(bulk_namespace.PREFIX) or any(

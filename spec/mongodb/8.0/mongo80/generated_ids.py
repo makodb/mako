@@ -6,6 +6,8 @@ from .terms import Bind, Contains, Kind, Long, OrderedDocument, Ref, same_patter
 
 WRITE = "client.id_first"
 READ = "client.id_stored"
+MIXED = "client.id_mixed"
+STORED = "client.id_mixed_stored"
 DOC = {"z": "source", "a": 2}
 ID = Ref("generatedId", Kind.OBJECT_ID)
 
@@ -63,8 +65,29 @@ def collection(opts):
     return ClientHistory("driver-" + b.name, (*b.calls, *reader.calls))
 
 
+def many(ordered):
+    c = Client("generated_many_" + ("ordered" if ordered else "unordered"))
+    left = {"seq": 1, **DOC}
+    middle = {"seq": 2, "_id": 12, **DOC}
+    right = {"seq": 3, **DOC}
+    first, last = Ref("leftId", Kind.OBJECT_ID), Ref("rightId", Kind.OBJECT_ID)
+
+    def added(doc, ref):
+        return OrderedDocument({"_id": Bind(ref.name, ref.kind, fresh=True), **doc})
+
+    sent = [added(left, first), OrderedDocument(middle), added(right, last)]
+    c.call("insert_many", {"documents": [left, middle, right], "opts": {"ordered": ordered}},
+           ("client.batch", MIXED), [{"insert": c.collection, "ordered": ordered, "documents": sent}],
+           reply=Contains({"insertedCount": 3}, ("writeErrors", "writeConcernErrors")))
+    c.call("find_with_opts", {"filter": {}, "opts": {"sort": {"seq": 1}}}, ("client.find", STORED),
+           [{"find": c.collection, "filter": {}, "sort": {"seq": 1}}],
+           rows=[{"_id": first, **left}, middle, {"_id": last, **right}])
+    return c.finish()
+
+
 def histories():
-    yield from stable_client.ordinary([single(), client_bulk(), collection(False), collection(True)])
+    yield from stable_client.ordinary([single(), client_bulk(), collection(False), collection(True),
+                                       many(True), many(False)])
 
 
 def registered(plan):

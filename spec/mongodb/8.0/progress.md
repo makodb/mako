@@ -14211,6 +14211,16 @@ Collection bulk and published CRUD also passed all 485 and 345
 steps. All three reports replayed, both manifests agreed and all
 3,832 offline checks passed. No Mako run.
 
+**Mixed supplied and generated insert identifiers**
+(`494ea41c93c6807f`, 22,209 histories, 5,309 rules, 2,772 documents).
+Two [insertMany batches](mongo80/generated_ids.py) require distinct
+ObjectIds around a supplied integer. Verify command field order and
+bind each identifier across readback. Add the corresponding CRUD
+prose to the checks on other insert helpers and on error details
+and offsets. Generated identifiers, insert validation and collection
+bulk passed 42, five and 485 steps. All reports replayed, both
+manifests agreed and all 3,833 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
