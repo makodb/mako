@@ -15,7 +15,7 @@ KINDS = {
     "dispute": "The named rules include an independent prediction for a disputed interpretation.",
     "open": "This behavior still needs an executable specification or applicable evidence.",
     "other version": "Only a version or protocol outside the 8.0 profile is involved.",
-    "design": "The text concerns public API design, type choices or documentation.",
+    "design": "The text concerns API design, types, documentation or test infrastructure.",
     "context": "Definitions, explanatory material or instructions to the test author.",
 }
 CANDIDATES = ("modalLines", "fencedModalLines")
@@ -87,12 +87,15 @@ def load(rules):
 
 def counts(rows):
     stats = Counter()
+    groups = Counter()
     for doc in rows:
         for entry in doc["groups"]:
             stats[entry["status"]] += len(entry["lines"])
+            groups[entry["status"]] += 1
     return {"files": len(rows), "reviewed": sum(bool(d["groups"]) for d in rows),
             "total": sum(len(d["lines"]) for d in rows), "fenced": sum(len(d["fenced"]) for d in rows),
-            "classified": sum(stats.values()), "status": {k: stats[k] for k in KINDS}}
+            "classified": sum(stats.values()), "status": {k: stats[k] for k in KINDS},
+            "entries": sum(groups.values()), "byEntry": {k: groups[k] for k in KINDS}}
 
 
 def summary(data):
@@ -103,6 +106,10 @@ def summary(data):
            f"The total includes {data['fenced']} lines in code blocks. "
            "A line can contain more than one requirement or just part of one. "
            "Review status is separate from execution and pass rates.")
+    groups = data["byEntry"]
+    yield (f"Of {data['entries']:,} review entries, {groups['open']} are open, "
+           f"{groups['partial']} are partial and {groups['dispute']} record a dispute. "
+           "See the [source breakdown](driver-review.md#review-queue) for the individual decisions.")
     yield ""
 
 
@@ -121,20 +128,21 @@ def markdown(rows):
     stats = counts(rows)
     yield "# Driver requirement review"
     yield ""
-    yield (f"The [ledger](driver-review.json) classifies {stats['classified']:,} of {stats['total']:,} "
-           f"candidate lines from the [pinned driver sources](README.md#driver-specification-sources). "
-           f"{stats['total'] - stats['classified']:,} still need line review. "
-           "This count measures the review queue. Some sentences span several lines, some lines include "
-           "multiple duties and requirements without uppercase terms are outside this index.")
+    yield (f"The [ledger](driver-review.json) groups {stats['classified']:,} of {stats['total']:,} "
+           f"candidate lines in {stats['reviewed']} of {stats['files']} documents into {stats['entries']:,} "
+           "review entries. Each entry covers related lines in one "
+           "[pinned driver source](README.md#driver-specification-sources). "
+           "Entries vary in scope and can overlap across documents. Requirements without uppercase "
+           "terms are outside this index.")
     yield ""
     yield (f"The [scanner](../../../tests/mongodb/contract/driver_scope.py) includes {stats['fenced']} "
            "lines in code blocks. It excludes headings and change logs. A complete document review here "
            "means every candidate has a disposition. It cannot establish conformance.")
     yield ""
-    yield "| Status | Lines | Meaning |"
-    yield "|---|---:|---|"
+    yield "| Status | Entries | Lines | Meaning |"
+    yield "|---|---:|---:|---|"
     for k, note in KINDS.items():
-        yield f"| {k} | {stats['status'][k]:,} | {note} |"
+        yield f"| {k} | {stats['byEntry'][k]:,} | {stats['status'][k]:,} | {note} |"
     yield ""
     yield ("The rules link these observations to the [registry](rules.json). Consult the "
            "[reference audit](validation/README.md) at its stated revision for measured outcomes. "
@@ -142,13 +150,25 @@ def markdown(rows):
     yield ""
     yield "## Review queue"
     yield ""
-    yield "| Source | Kind | Lines | In code | Reviewed |"
-    yield "|---|---|---:|---:|---:|"
-    for doc in sorted(rows, key=lambda d: (bool(d["groups"]), -len(d["lines"]), d["source"])):
+    yield ("Open, partial and disputed counts refer to entries. Follow each review link for "
+           "the scope of the outstanding work and links to the original lines.")
+    yield ""
+    yield "| Source | Kind | Lines | In code | Reviewed lines | Entries | Open | Partial | Disputed |"
+    yield "|---|---|---:|---:|---:|---:|---:|---:|---:|"
+    def order(doc):
+        by_entry = counts([doc])["byEntry"]
+        return bool(doc["groups"]), -by_entry["open"], -by_entry["partial"], -by_entry["dispute"], doc["source"]
+
+    for doc in sorted(rows, key=order):
         name = doc["source"]
         url = f"https://github.com/mongodb/specifications/blob/{driver_scope.REVISION}/source/{name}"
         n = len(doc["lines"])
-        yield f"| [{name}]({url}) | {doc['kind']} | {n} | {len(doc['fenced'])} | {n if doc['groups'] else 0} |"
+        by_entry = counts([doc])["byEntry"]
+        anchor = re.sub(r"[^a-z0-9_-]", "", name.lower())
+        review_link = f"[{len(doc['groups'])}](#{anchor})" if doc["groups"] else "0"
+        yield (f"| [{name}]({url}) | {doc['kind']} | {n} | {len(doc['fenced'])} | "
+               f"{n if doc['groups'] else 0} | {review_link} | {by_entry['open']} | "
+               f"{by_entry['partial']} | {by_entry['dispute']} |")
     for doc in rows:
         if not doc["groups"]:
             continue

@@ -365,7 +365,15 @@ claims that require an unavailable feature separately identified.
 Audit obligations outside named test sections as well. A missing
 citation needs review even if a related operation already passes.
 
-The [driver review queue](driver-review.md#review-queue) counts each
+The first pass through the [driver review queue](driver-review.md#review-queue)
+accounts for 3,857 flagged lines in 92 documents. At this checkpoint
+1,038 review entries include 319 with executable cases, 380 partial,
+87 open, 35 with competing predictions and 217 about context, design
+or another version. Several entries can refer to the same
+missing behavior. Use the live table to pick work by
+source and check the named rules against the corresponding audit.
+
+The table counts each
 document with uppercase normative language. It includes comments on
 types, method parameters and options inside code blocks. The ledger
 distinguishes executable cases, partial coverage, source disputes,

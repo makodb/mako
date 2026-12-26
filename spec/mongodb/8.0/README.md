@@ -956,6 +956,12 @@ remaining conditions and name the relevant rule IDs. The review
 checker validates these links, requires an independent rule for a
 dispute and rejects duplicate, missing or unrelated line numbers.
 The JSON coverage report includes a separate `driverReview` summary.
+Use `status` for line counts and `byEntry` to count each grouped
+decision once. The [queue](driver-review.md#review-queue) links to
+the remaining work by document. Initial classification covers all
+flagged lines. Partial coverage and open behavior still require work.
+The [case review](completion.md#driver-prose-and-source-review) also
+records type and name checks on the pinned runner inputs.
 Regenerate the table with the pinned inventory and rule registry.
 
 ```sh

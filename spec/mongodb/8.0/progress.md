@@ -14529,6 +14529,18 @@ unchanged. All 239 focused MongoDB steps passed and both reports
 replayed. Two manifests agreed and 3,914 offline checks passed.
 No Mako run.
 
+**Finish the driver text review and separate entry counts from verdicts**
+(`7bc41d989dd68506`, 23,152 histories, 5,437 rules, 2,776 documents).
+All [3,857 flagged lines](driver-review.md) in 92 documents now
+have a disposition. The 1,038 entries include 319 with scoped cases,
+380 partial, 87 open, 35 disputed and 217 about context, design or
+other versions. Each document links to its remaining work. The
+manifest was unchanged. Eighteen of 21 OIDC examples passed. Two
+constructors succeeded without a callback or application request and
+one diagnostic did not identify the prohibited setting. The report
+replayed, two manifests agreed and 3,914 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

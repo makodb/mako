@@ -22,6 +22,11 @@ class DriverReview(unittest.TestCase):
         stats = review.counts(result)
         self.assertEqual((stats["total"], stats["classified"], stats["fenced"]), (3, 3, 1))
         self.assertEqual(stats["status"]["dispute"], 1)
+        self.assertEqual(stats["status"]["case"], 2)
+        self.assertEqual(stats["byEntry"]["case"], 1)
+        self.assertEqual(stats["byEntry"]["dispute"], 1)
+        self.assertEqual(stats["entries"], 2)
+        self.assertIn("[2](#exmd)", review.render(result))
         self.assertEqual(before, self.log)
         self.assertIn("#L3-L4", review.link("ex.md", [1, 3, 4]))
 
@@ -46,6 +51,10 @@ class DriverReview(unittest.TestCase):
         stats = review.counts(rows)
         self.assertEqual((stats["files"], stats["total"], stats["fenced"]), (92, 3857, 246))
         self.assertEqual(stats["classified"], sum(len(r["lines"]) for r in rows if r["groups"]))
+        self.assertEqual(stats["reviewed"], stats["files"])
+        self.assertEqual(stats["classified"], stats["total"])
+        self.assertEqual(stats["entries"], sum(stats["byEntry"].values()))
+        self.assertEqual(stats["entries"], sum(len(r["groups"]) for r in rows))
         pinned = {r["source"]: r for r in rows}
         for name, prose, fenced in (("crud/crud.md", 44, 91), ("crud/bulk-write.md", 59, 11),
                                     ("find_getmore_killcursors_commands/find_getmore_killcursors_commands.md", 31, 0)):
