@@ -13950,6 +13950,15 @@ difference also matched separate programs. The comparison index
 now verifies these local pairs. All four private reports replayed.
 No Mako run.
 
+**Extended JSON reader limits and query forms**
+(`acbcf03de193a567`, 21,543 histories, 5,207 rules, 2,759 documents).
+Both manifests agreed and 18 focused tests passed. The
+[private reader programs](interface.md#dbrefs-and-extended-json)
+matched 121 of 126 calls. The five public differences on numeric
+`$type`, integer range and depth each matched the independently
+specified release diagnostic on identical input. The four nearby
+controls also passed. The private report replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

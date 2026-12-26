@@ -86,6 +86,37 @@ def nested(depth):
     return Binary(raw)
 
 
+def reader_release():
+    """Check distinct outcomes on identical JSON bytes and controls on nearby legal forms."""
+    def rejected(label, rule, text, message, *, inspect=True):
+        options = {"inspectDocument": True} if inspect else {}
+        value = {"accepted": False, "message": message}
+        return history(label + "_261", call("init_from_json", "client.ejson_" + rule,
+                                            value, json=text, **options))
+
+    yield rejected("type-int", "type_261", '{"zipCode":{"$type":2}}', 'Unexpected integer 2 in type "binary"')
+    yield read("type-int-wrapper", "type_261", {"zipCode": {"$type": {"$numberInt": "2"}}},
+               {"zipCode": {"$type": 2}})
+    for n in (-2**63 - 1, 2**63):
+        yield rejected("overflow" + str(n), "range_261", '{"v":' + str(n) + '}',
+                       f'Number "{n}" is out of range')
+        yield read("fraction" + str(n), "range_261", '{"v":' + str(n) + '.0}', {"v": float(n)})
+
+    # A chain with 99 object frames may end in {}. Opening its next key needs frame 100.
+    limit = 99
+    for depth in (limit, 100, 200):
+        prefix = '{"x":'
+        text = prefix * (depth - 1) + '{}' + '}' * (depth - 1)
+        label = "parse-depth-" + str(depth)
+        if depth == limit:
+            yield history(label, call("init_from_json", "client.ejson_depth_261",
+                                      {"accepted": True, "document": nested(depth)}, json=text))
+        else:
+            position = (limit - 1) * len(prefix) + 1
+            diagnostic = f'Got parse error at """, position {position}: "LEVELS_EXCEEDED"'
+            yield rejected(label, "depth_261", text, diagnostic, inspect=False)
+
+
 def histories():
     # The numeric Python subtype and the canonical example's quoted hexadecimal subtype differ.
     result = [read("printed", "printed", form(0x80), native(0x80)),

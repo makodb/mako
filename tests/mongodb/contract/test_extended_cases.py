@@ -76,6 +76,35 @@ class ExtendedExamples(unittest.TestCase):
         extended_cases.project({"inspectDepth": True}, wrong)
         self.assertIsNone(wrong["value"])
 
+    def test_reader_predictions_have_identical_inputs_and_distinct_diagnostics(self):
+        programs = list(model.reader_release())
+        errors = [p for p in programs if p.name.endswith("_261")]
+        self.assertEqual((len(programs), len(errors)), (9, 5))
+        for program in errors:
+            name = program.name.removeprefix("bson-ejson-").removesuffix("_261")
+            step, = program.steps
+            self.assertEqual(step.request, self.steps[name].request)
+            expected = step.expect.fields["value"]
+            self.assertFalse(expected["accepted"])
+            with self.assertRaises(Violation):
+                check(self.steps[name].expect.fields["value"], expected, {})
+            with self.assertRaises(Violation):
+                check(expected, {"accepted": False, "message": "other"}, {})
+            if name.startswith("parse-depth-"):
+                self.assertEqual(step.request["json"][491:494], '"x"')
+                self.assertIn('position 491', expected["message"])
+
+    def test_reader_legal_neighbors_preserve_bson_types(self):
+        controls = {p.name.removeprefix("bson-ejson-"): p.steps[0].expect.fields["value"]["document"]
+                    for p in model.reader_release() if not p.name.endswith("_261")}
+        self.assertEqual(controls["parse-depth-99"], model.nested(99))
+        check(controls["type-int-wrapper"], {"zipCode": {"$type": 2}}, {})
+        with self.assertRaises(Violation):
+            check(controls["type-int-wrapper"], {"zipCode": {"$type": Long(2)}}, {})
+        for n in (-2**63 - 1, 2**63):
+            self.assertIs(type(controls["fraction" + str(n)]["v"]), float)
+            self.assertEqual(controls["fraction" + str(n)]["v"], float(n))
+
     def test_reviewed_c_boundary(self):
         render = model.histories()[1]
         request = extended_cases.prepare(render).steps[0].request

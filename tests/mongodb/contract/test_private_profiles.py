@@ -18,7 +18,7 @@ def programs():
                 entries[case.name] = (suite, case, *case.compile())
     for suite, group in contract.local_cases().items():
         if suite in ("uri-parser", "uri-release", "uri-controls", "socket-calls", "uri-settings", "dns-order",
-                     "bson-time"):
+                     "bson-time", "bson-prose"):
             for plan in group:
                 entries[plan.name] = (suite, None, plan, ())
     return entries
@@ -48,7 +48,7 @@ class PrivateProfilesTest(unittest.TestCase):
             profiles.peer_relation(public, (suite, case, plan, ({"ok": 0}, *script[1:])))
 
     def test_local_program_pairs_bind_inputs_and_one_differing_result(self):
-        counts = {"dns-order": 4, "uri-settings": 4, "bson-time": 1}
+        counts = {"dns-order": 4, "uri-settings": 4, "bson-time": 1, "bson-prose": 5}
         for key, count in counts.items():
             pairs = [p for p in profiles.comparisons(self.entries, {})["pairs"] if p["suite"] == key]
             self.assertEqual(len(pairs), count)

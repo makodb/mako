@@ -14,7 +14,7 @@ class BsonCorpusProse(unittest.TestCase):
     def test_coverage_and_c_signature_set(self):
         ps = contract.local_cases()[model.SUITE]
         calls = [s for p in ps for s in p.steps]
-        self.assertEqual((len(ps), len(calls)), (75, 117))
+        self.assertEqual((len(ps), len(calls)), (84, 126))
         decl = sources.rows("bson_prose_api")
         self.assertEqual(len(decl), 17)
         self.assertEqual({r["name"] for r in decl}, {s.request["api"] for s in calls})

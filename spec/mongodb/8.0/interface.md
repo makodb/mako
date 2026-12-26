@@ -6911,6 +6911,18 @@ their binary64 value and checks the top-level key sequence separately.
 The relaxed epoch example includes a zero fractional part, which
 the conversion table recommends omitting.
 
+For five disputed reads, the [2.6.1 C reader](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/bson/bson-json.c)
+supplies a second prediction on the identical input. A bare 2 after
+`$type` is read as an invalid binary subtype. A nested `$numberInt`
+allows the same query to parse. Unquoted integers one unit outside
+the signed 64-bit range produce errors. Adding the fraction `.0`
+selects binary64. The [parser stack](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/jsonsl/jsonsl.c#L154-L163)
+has room for 99 nested objects ending in an empty object, including
+the root. Opening another key consumes a frame too. Both deeper
+examples therefore have the same predicted error position. These
+diagnostics are specific to the C release and each public prediction
+retains its own verdict.
+
 The [subtype inventory](inventory/extended_binary.jsonl) records a
 discrepancy in the [example](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/extended-json/extended-json.md#canonical-extended-json-example).
 Python's numeric argument 80 represents hexadecimal 50. The printed
