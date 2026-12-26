@@ -1,8 +1,8 @@
 {
   "atlas-sfp-testing/atlas-sfp-testing.md": [
-    {"lines":[10,63,94],"status":"open","rules":[],"note":"The proxy-specific connection and authentication matrix requires the corresponding hosted cluster."},
+    {"lines":[10,63,94],"status":"partial","rules":["client.proxy_anonymous","client.proxy_scram","client.proxy_x509","client.proxy_version","client.proxy_zlib","client.proxy_cleanup"],"note":"Run all seven client variations over a local TCP relay with end-to-end TLS. Inspect identities, database commands, API version, compression and CRUD. Actual Atlas Secure Frontend Processor validation requires a provisioned cluster."},
     {"lines":[16,17],"status":"context","rules":[],"note":"The introduction defines the requirement keywords."},
-    {"lines":[57,59],"status":"design","rules":[],"note":"Distinct per-run collection names and unconditional teardown apply to the hosted test fixture."}
+    {"lines":[57,59],"status":"partial","rules":["client.proxy_cleanup"],"note":"Each local application case uses a fresh collection with teardown in a finally block. Verify catalog absence and test teardown after a client error. The hosted fixture remains conditional."}
   ],
   "auth/auth.md": [
     {"lines":[15,16],"status":"context","rules":[],"note":"Convention for interpreting uppercase words in the authentication specification."},

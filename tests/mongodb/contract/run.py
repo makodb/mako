@@ -913,6 +913,9 @@ def execute(target, plans, deployment, report, adapter):
                 elif plan.suite == contract.session_identities.SUITE:
                     import identity_target
                     actual = identity_target.observe(deployment, plan, tools.driver)
+                elif plan.suite == contract.sfp_connectivity.SUITE:
+                    import sfp_target
+                    actual = sfp_target.observe(deployment, plan, tools.driver)
                 elif plan.suite == contract.scram_reconnect.SUITE:
                     import reconnect_target
                     actual = reconnect_target.observe(deployment, plan, tools.driver)
@@ -985,6 +988,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["awsConversations"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.aws_refresh.SUITE:
                     report["awsRefresh"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.sfp_connectivity.SUITE:
+                    report["proxyClients"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1682,6 +1687,13 @@ def deployment_groups(plans):
             for plan in group:
                 yield profile, [plan]
             continue
+        if profile == replica.AUTH_MATRIX:
+            allowed = {p.name: p for p in contract.sfp_connectivity.histories()}
+            if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in group):
+                raise ValueError("invalid private TLS application matrix")
+            for p in group:
+                yield profile, [p]
+            continue
         if profile == replica.AUTH_SINGLE:
             allowed = {p.name: p for p in (*contract.monitoring_programs(), *contract.scram_prose.histories(),
                                            *contract.foreground_checks.histories(),
@@ -1989,6 +2001,7 @@ def empty_counts():
             "oidcProviders": [],
             "awsConversations": [],
             "awsRefresh": [],
+            "proxyClients": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2190,6 +2203,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "oidcProviders",
                       "awsConversations",
                       "awsRefresh",
+                      "proxyClients",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

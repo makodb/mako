@@ -26,7 +26,8 @@ class Proxy(socketserver.BaseRequestHandler):
             server.total += 1
         try:
             with socket.create_connection((HOST, port), timeout=5) as upstream:
-                upstream.sendall(header(self.client_address, self.request.getsockname()))
+                if not server.passthrough:
+                    upstream.sendall(header(self.client_address, self.request.getsockname()))
                 upstream.settimeout(10)
                 self.request.settimeout(10)
                 pair = {self.request: upstream, upstream: self.request}
@@ -45,13 +46,16 @@ class Proxy(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def listener(members, *, dns_fixture=False):
+def listener(members, *, dns_fixture=False, passthrough=False):
     if (type(members) is not tuple or len(members) not in (1, 2) or len(set(members)) != len(members)
             or any(type(port) is not int or not 0 < port < 65536 for port in members)):
         raise ValueError("one or two distinct private listener ports required")
     if dns_fixture and members != (27050, 27051):
         raise ValueError("expected the two DNS fixture listeners")
+    if type(passthrough) is not bool or passthrough and (dns_fixture or len(members) != 1):
+        raise ValueError("TLS relay requires one private listener")
     with socketserver.ThreadingTCPServer((HOST, 8000 if dns_fixture else 0), Proxy) as server:
+        server.passthrough = passthrough
         server.members = members
         server.lock = threading.Lock()
         server.closed = threading.Event()

@@ -62,6 +62,7 @@ import oidc_files_target
 import oidc_providers_target
 import aws_target
 import aws_refresh_target
+import sfp_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -495,6 +496,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "awsConversations": aws_target.summarize(
                 report.get("awsConversations", []), tasks, observed, report.get("publishedChecks", [])),
             "awsRefresh": aws_refresh_target.summarize(report.get("awsRefresh", []), tasks, observed),
+            "proxyClients": sfp_target.summarize(report.get("proxyClients", []), tasks, observed),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(

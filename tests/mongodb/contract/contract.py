@@ -294,6 +294,7 @@ from mongo80 import oidc_files
 from mongo80 import oidc_providers
 from mongo80 import aws_conversation
 from mongo80 import aws_refresh
+from mongo80 import sfp_connectivity
 from mongo80 import budget_options, budget_sessions, catalog_deadlines, read_deadlines, retry_budget
 from mongo80 import catalog_enumeration, enumerate_collections, ocsp_prose, scram_prose, secondary_seeds
 from mongo80 import description_times, server_choice
@@ -4335,6 +4336,7 @@ def _suites():
             oidc_providers.SUITE: [p for p in helpers if p.suite == oidc_providers.SUITE],
             aws_conversation.SUITE: [p for p in helpers if p.suite == aws_conversation.SUITE],
             aws_refresh.SUITE: [p for p in helpers if p.suite == aws_refresh.SUITE],
+            sfp_connectivity.SUITE: [p for p in helpers if p.suite == sfp_connectivity.SUITE],
             retry_budget.SUITE: [p for p in helpers if p.suite == retry_budget.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],

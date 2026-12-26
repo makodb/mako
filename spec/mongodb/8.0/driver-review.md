@@ -7,11 +7,11 @@ The [scanner](../../../tests/mongodb/contract/driver_scope.py) includes 246 line
 | Status | Entries | Lines | Meaning |
 |---|---:|---:|---|
 | case | 369 | 970 | The named rules exercise the stated slice. Check the audit for outcomes. |
-| partial | 412 | 1,712 | The note identifies a remaining behavior or limitation alongside applicable cases. |
+| partial | 414 | 1,717 | The note identifies a remaining behavior or limitation alongside applicable cases. |
 | dispute | 38 | 104 | The named rules include an independent prediction for a disputed interpretation. |
-| open | 1 | 3 | This behavior still needs an executable specification or applicable evidence. |
+| open | 0 | 0 | This behavior still needs an executable specification or applicable evidence. |
 | other version | 14 | 41 | Only a version or protocol outside the 8.0 profile is involved. |
-| design | 130 | 772 | The text concerns API design, types, documentation or test infrastructure. |
+| design | 129 | 770 | The text concerns API design, types, documentation or test infrastructure. |
 | context | 74 | 255 | Definitions, explanatory material or instructions to the test author. |
 
 The rules link these observations to the [registry](rules.json). Consult the [reference audit](validation/README.md) at its stated revision for measured outcomes. Regenerate with `bash scripts/test_mongodb.sh driver-review`.
@@ -22,7 +22,6 @@ Open, partial and disputed counts refer to entries. Follow each review link for 
 
 | Source | Kind | Lines | In code | Reviewed lines | Entries | Open | Partial | Disputed |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| [atlas-sfp-testing/atlas-sfp-testing.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md) | infrastructure | 7 | 0 | 7 | [3](#atlas-sfp-testingatlas-sfp-testingmd) | 1 | 0 | 0 |
 | [unified-test-format/unified-test-format.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md) | specification | 446 | 0 | 446 | [82](#unified-test-formatunified-test-formatmd) | 0 | 52 | 0 |
 | [auth/auth.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/auth.md) | specification | 220 | 0 | 220 | [36](#authauthmd) | 0 | 26 | 2 |
 | [connection-monitoring-and-pooling/connection-monitoring-and-pooling.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-monitoring-and-pooling/connection-monitoring-and-pooling.md) | specification | 152 | 14 | 152 | [31](#connection-monitoring-and-poolingconnection-monitoring-and-poolingmd) | 0 | 22 | 0 |
@@ -63,6 +62,7 @@ Open, partial and disputed counts refer to entries. Follow each review link for 
 | [socks5-support/socks5.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/socks5-support/socks5.md) | specification | 21 | 0 | 21 | [5](#socks5-supportsocks5md) | 0 | 3 | 0 |
 | [transactions-convenient-api/transactions-convenient-api.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/transactions-convenient-api.md) | specification | 35 | 1 | 35 | [8](#transactions-convenient-apitransactions-convenient-apimd) | 0 | 3 | 0 |
 | [uri-options/uri-options.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/uri-options/uri-options.md) | specification | 16 | 0 | 16 | [7](#uri-optionsuri-optionsmd) | 0 | 3 | 0 |
+| [atlas-sfp-testing/atlas-sfp-testing.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md) | infrastructure | 7 | 0 | 7 | [3](#atlas-sfp-testingatlas-sfp-testingmd) | 0 | 2 | 0 |
 | [auth/tests/mongodb-oidc.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md) | tests | 12 | 0 | 12 | [3](#authtestsmongodb-oidcmd) | 0 | 2 | 0 |
 | [bson-objectid/objectid.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-objectid/objectid.md) | specification | 13 | 0 | 13 | [6](#bson-objectidobjectidmd) | 0 | 2 | 0 |
 | [dbref/dbref.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/dbref/dbref.md) | specification | 42 | 0 | 42 | [12](#dbrefdbrefmd) | 0 | 2 | 0 |
@@ -119,9 +119,9 @@ Open, partial and disputed counts refer to entries. Follow each review link for 
 
 | Source lines | Status | Interpretation and scope | Rules |
 |---|---|---|---|
-| [10](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L10), [63](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L63), [94](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L94) | open | The proxy-specific connection and authentication matrix requires the corresponding hosted cluster. | — |
+| [10](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L10), [63](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L63), [94](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L94) | partial | Run all seven client variations over a local TCP relay with end-to-end TLS. Inspect identities, database commands, API version, compression and CRUD. Actual Atlas Secure Frontend Processor validation requires a provisioned cluster. | `client.proxy_anonymous`, `client.proxy_scram`, `client.proxy_x509`, `client.proxy_version`, `client.proxy_zlib`, `client.proxy_cleanup` |
 | [16–17](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L16-L17) | context | The introduction defines the requirement keywords. | — |
-| [57](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L57), [59](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L59) | design | Distinct per-run collection names and unconditional teardown apply to the hosted test fixture. | — |
+| [57](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L57), [59](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L59) | partial | Each local application case uses a fresh collection with teardown in a finally block. Verify catalog absence and test teardown after a client error. The hosted fixture remains conditional. | `client.proxy_cleanup` |
 
 ## auth/auth.md
 

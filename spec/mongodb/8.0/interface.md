@@ -19204,6 +19204,34 @@ holds a lock during some endpoint fetches, while the published
 manual-cache rule permits concurrent misses. The expiry and race
 examples are conditional model checks.
 
+### Connectivity through a private TLS relay
+
+The [SFP test plan](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L53-L116)
+defines a hosted prerequisite and seven client configurations. The
+[local matrix](mongo80/sfp_connectivity.py) exercises the common
+assertions with libmongoc. Run `--suite sfp-connectivity`. The
+[relay](../../../tests/mongodb/contract/balance_proxy.py) forwards
+the TLS stream to one private MongoDB process. It never terminates
+TLS. Only a provisioned Atlas SFP cluster can establish the hosted
+result.
+
+Send `ping` and `connectionStatus` to admin. Require success and
+an empty user array without credentials. For SCRAM-SHA-256 and
+MONGODB-X509 require the single fixture identity on that connection.
+Use a new collection per authenticated case, insert one tagged
+document and require the same document from a single-batch find.
+The control client drops the collection even on application failure.
+Check catalog absence after a normal return.
+
+Run both mechanisms with default settings, zlib and Server API 1
+separately. Inspect version presence on every application command.
+The [observer](../../../tests/mongodb/contract/sfp_target.py) measures
+the private server's zlib decompressor input before and after the
+client session. Only the compressor variation should advance that
+counter. This is a check across the session, without per-message
+attribution. Retain only command and database names, API versions,
+user counts and predicate results in the report.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

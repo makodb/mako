@@ -437,6 +437,9 @@ TOPICS = (
      "client.aws_incomplete client.aws_region client.aws_host client.aws_nonce"),
     ("AWS refresh after rotation or rejection",
      "client.aws_dynamic client.aws_uncached client.aws_rejected"),
+    ("Local TLS connectivity matrix for the Atlas SFP test plan",
+     "client.proxy_anonymous client.proxy_scram client.proxy_x509 client.proxy_version "
+     "client.proxy_zlib client.proxy_cleanup"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

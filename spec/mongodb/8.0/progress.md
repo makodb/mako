@@ -15103,6 +15103,15 @@ give no credit to the 1,616 gated sites. Both manifests agreed and
 4,144 offline checks passed. Both focused reports replayed, with
 294 passing OIDC and required API steps. No Mako run.
 
+**Exercise all seven SFP client configurations over a private TLS relay**
+(`95089d07a6bf2738`, 23,734 histories, 5,905 rules, 2,811 documents).
+All seven local configurations passed. Check authentication, commands,
+server API, zlib and cleanup. The hosted Atlas environment remains
+conditional. The separate balanced pool suite reproduced three
+differences. Both manifests agreed, both reports replayed and
+4,148 offline checks passed. All 1,038 driver review groups now
+have a disposition, including 414 partial and 38 disputed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

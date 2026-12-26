@@ -652,6 +652,11 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
         args.extend(["--setParameter", "maxBSONDepth=" + str(boundaries.DEPTH_CONTROLS[profile])])
     elif profile == "no-scripting":
         args.append("--noscripting")
+    elif profile == replica.AUTH_MATRIX:
+        if target != "mongodb":
+            raise ValueError("private TLS application matrix requires MongoDB")
+        args.extend(["--networkMessageCompressors", "zlib"])
+        args.extend(transport.arguments(data, client=True))
     elif profile in ("secure", replica.X509, replica.AUTH_SINGLE):
         if profile == replica.AUTH_SINGLE:
             if target != "mongodb":

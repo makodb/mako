@@ -50,7 +50,8 @@ REOPEN = {"replica", STORE, SHARDS}
 CERTS = "tls-files"
 X509 = "certificate-users"
 AUTH_SINGLE = "auth-standalone"
-TLS = {"secure", SECURE, SECURE_ROUTER, CERTS, X509, AUTH_REPLICA, AUTH_SINGLE, AUTH_BALANCED}
+AUTH_MATRIX = "tls-client-matrix"
+TLS = {"secure", SECURE, SECURE_ROUTER, CERTS, X509, AUTH_REPLICA, AUTH_SINGLE, AUTH_BALANCED, AUTH_MATRIX}
 MEMBER = Ref("member")
 PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
                     "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",
