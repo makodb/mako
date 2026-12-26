@@ -14806,6 +14806,16 @@ C destructor frees its handle and is not a repeatable operation.
 All 378 steps including setup passed, the report replayed, both
 manifests agreed and 3,994 offline checks passed. No Mako run.
 
+**Separate client deadlines from heartbeats and round-trip measurements**
+(`d12dc68aa0d62da3`, 23,442 histories, 5,663 rules, 2,777 documents).
+All eight PyMongo cases passed. The relay delayed intact polling,
+streaming and round-trip measurement replies for 460 ms. Monitoring
+continued on the same connections even with a 220 ms client limit.
+The application find carried a positive budget in each limited case.
+The streaming monitor and its round-trip monitor used separate
+connections. The report replayed, two manifests agreed and 3,997
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

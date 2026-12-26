@@ -893,6 +893,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["poolLifetime"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.logical_end.SUITE:
                     report["sessionDisposal"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.monitor_deadlines.SUITE:
+                    report["monitorLimits"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1813,6 +1815,7 @@ def empty_counts():
             "poolQueue": [],
             "poolLifetime": [],
             "sessionDisposal": [],
+            "monitorLimits": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -1938,6 +1941,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "poolQueue",
                       "poolLifetime",
                       "sessionDisposal",
+                      "monitorLimits",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

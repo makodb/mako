@@ -302,6 +302,11 @@ TOPICS = (
      "client.logical_end_node_read client.logical_end_node_starting "
      "client.logical_end_node_active client.logical_end_node_commit client.logical_end_node_abort "
      "client.logical_end_node_abort_error"),
+    ("Independent heartbeat and RTT timeouts",
+     "client.monitor_deadline_poll_unset client.monitor_deadline_poll_limited "
+     "client.monitor_deadline_stream_unset client.monitor_deadline_stream_limited "
+     "client.monitor_deadline_roundtrip_unset client.monitor_deadline_roundtrip_limited "
+     "client.monitor_deadline_both_unset client.monitor_deadline_both_limited"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

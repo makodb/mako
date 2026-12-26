@@ -130,6 +130,7 @@ def command_line():
                                           "pool-queue",
                                           "pool-lifetime",
                                           "end-session",
+                                          "monitor-deadlines",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

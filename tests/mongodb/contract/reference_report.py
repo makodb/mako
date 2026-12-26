@@ -35,6 +35,7 @@ import session_budget_target
 import queue_target
 import lifetime_target
 import logical_end_target
+import monitor_budget_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -432,6 +433,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
                 report.get("poolQueue", []), tasks, observed, report.get("publishedChecks", [])),
             "poolLifetime": lifetime_target.summarize(report.get("poolLifetime", []), tasks, observed),
             "sessionDisposal": logical_end_target.summarize(report.get("sessionDisposal", []), tasks, observed),
+            "monitorLimits": monitor_budget_target.summarize(report.get("monitorLimits", []), tasks, observed),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(
