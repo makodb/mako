@@ -7886,6 +7886,30 @@ separate, narrower domain. Covered plans involving missing index
 keys and projections mixing nested syntax with dots inside a nested
 object are outside these cases.
 
+### First matching element in a find projection
+
+Evaluate each projected `$elemMatch` independently on the original
+array. Return a one-element array containing the complete first match
+in input order. Retain the row and omit the field when it is missing,
+is not an array or has no matching element. Honor the other projection
+flags, including explicit removal of `_id`. When one element field
+is selected, it follows the ordinary projected fields. The two-field
+fixture checks both selections without imposing their relative order.
+
+For the empty document condition and the disjunction of two empty
+conditions, skip scalars and accept the first document or array.
+For the three DBRef predicates, compare the named member literally.
+Return the reference with `$ref`, `$id` and `$db` in that order.
+These fixtures use string identifiers.
+
+The [31 release examples](inventory/element_cases.jsonl) supply input
+and expected output independently. The [generator](mongo80/element_cases.py)
+checks model predictions against each example before running the
+raw commands and C driver calls. The final multi-row example splits
+the cursor across batches. The C test also checks a row missing
+the projected array. A full read verifies the source rows after each
+projection.
+
 ### Array sort keys
 
 The [sort key model](mongo80/sort_keys.py) associates each candidate

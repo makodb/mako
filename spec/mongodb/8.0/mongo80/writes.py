@@ -27,6 +27,10 @@ def stored_key(name, root):
 
 def validate(value, *, stored=False, root=True):
     if type(value) is dict:
+        if stored and not root and tuple(value) == ("$ref", "$id", "$db"):
+            require(all(type(v) is str and v and "\0" not in v for v in value.values()),
+                    "ordered DBRef with string identity")
+            return
         for key, item in value.items():
             if stored:
                 stored_key(key, root)

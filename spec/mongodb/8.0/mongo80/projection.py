@@ -1,8 +1,9 @@
 """Find and findAndModify projections, including array operators and computed paths."""
 
 from . import collated_values, collation, project_paths, query
-from .predicate import condition, predicate
-from .terms import LastField, OneOf, require
+from .paths import Matches
+from .predicate import LOGIC, condition, predicate
+from .terms import LastField, OneOf, OrderedDocument, require
 
 
 def flag(value):
@@ -92,13 +93,49 @@ def positional(selector, target, rules):
 
 
 def element(spec, rules):
-    require(type(spec) is dict and spec, "explicit element condition")
+    require(type(spec) is dict, "element condition")
     rules.add("projection.element")
-    if all(k.startswith("$") for k in spec):
+    if not spec or (set(spec) == {"$or"} and type(spec["$or"]) is list and spec["$or"]
+                    and all(type(branch) is dict and not branch for branch in spec["$or"])):
+        rules.add("projection.empty_element")
+        return lambda item: type(item) in (dict, list)
+    if len(spec) == 1 and next(iter(spec)) in ("$id", "$ref", "$db"):
+        key, value = next(iter(spec.items()))
+        require(type(value) is str, "literal DBRef member")
+        rules.add("projection.reference")
+        return lambda item: type(item) is dict and item.get(key) == value
+    if all(k.startswith("$") and k not in LOGIC for k in spec):
         matches = condition(spec, rules)
-        return lambda item: matches([item])
+        return lambda item: matches(Matches.element(item))
     matches = predicate(spec, rules)
     return lambda item: type(item) is dict and matches(item)
+
+
+def elements(rows, spec, ordinary, rules):
+    tests = {query.simple(k): element(v["$elemMatch"], rules) for k, v in spec.items() if k not in ordinary}
+    require("_id" not in tests, "element projection on a non-identity field")
+    retain = {v for k, v in ordinary.items() if k != "_id"}
+    require(len(retain) <= 1, "one mode for ordinary fields")
+    exclude = retain == {0}
+    rules.add("query.project")
+    rules.add("projection.several" if len(tests) > 1 else "projection.order")
+    results = []
+    for row in rows:
+        base = {k: v for k, v in row.items() if k not in tests and ordinary.get(k, exclude or k == "_id")}
+        for key, matches in tests.items():
+            if type(row.get(key)) is not list:
+                rules.add("projection.nonarray")
+                continue
+            for item in row[key]:
+                if matches(item):
+                    ref = type(item) is dict and tuple(item) == ("$ref", "$id", "$db")
+                    base[key] = [OrderedDocument(item) if ref else item]
+                    break
+        if len(tests) == 1 and next(iter(tests)) in base:
+            results.append(LastField(base, next(iter(tests))))
+        else:
+            results.append(base)
+    return results
 
 
 def collated_sort(rows, spec, rules, mode):
@@ -149,6 +186,8 @@ def apply(rows, spec, selector, rules, mode=None, *, scope=None):
     extra = spec.keys() - ordinary.keys()
     if not extra:
         return query.project(rows, ordinary, rules)
+    if not mode and all(type(spec[k]) is dict and set(spec[k]) == {"$elemMatch"} for k in extra):
+        return elements(rows, spec, ordinary, rules)
     require(len(extra) == 1 and (not mode or next(iter(extra)).endswith(".$")),
             "one array projection with simple comparison or collated position")
     key, = extra
@@ -172,35 +211,21 @@ def apply(rows, spec, selector, rules, mode=None, *, scope=None):
                 for out, row in zip(base, rows, strict=True)]
 
     require(len(path) == 1 and all(v or k == "_id" for k, v in ordinary.items()), "inclusion with array")
-    if is_positional:
-        require(flag(expr) and expr, "positional inclusion")
-        if mode:
-            require(field in selector and not scope, "one collated position from the matched array")
-            matches = collation.element_match(selector[field], mode, rules)
-            rules.add("collation.array_position")
+    require(is_positional and flag(expr) and expr, "positional inclusion")
+    if mode:
+        require(field in selector and not scope, "one collated position from the matched array")
+        matches = collation.element_match(selector[field], mode, rules)
+        rules.add("collation.array_position")
 
-            def choose(row):
-                selected = [item for item in row[field] if matches(item)]
-                require(selected, "collated match required")
-                return selected[:1]
-        else:
-            choose = positional(selector, field, rules)
+        def choose(row):
+            selected = [item for item in row[field] if matches(item)]
+            require(selected, "collated match required")
+            return selected[:1]
     else:
-        query.fields(expr, ["$elemMatch"])
-        matches = element(expr["$elemMatch"], rules)
-        rules.add("projection.order")
+        choose = positional(selector, field, rules)
 
     results = []
     for row in rows:
         base = {k: v for k, v in row.items() if ordinary.get(k, k == "_id")}
-        if is_positional:
-            results.append({**base, field: choose(row)})
-        else:
-            require(type(row.get(field)) is list, "present array for element projection")
-            for value in row[field]:
-                if matches(value):
-                    results.append(LastField({**base, field: [value]}, field))
-                    break
-            else:
-                results.append(base)
+        results.append({**base, field: choose(row)})
     return results

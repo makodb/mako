@@ -13931,6 +13931,14 @@ matched in 136 steps, including the initial warning counts.
 The ping and driver setting controls passed 11 and 917 steps.
 All three reports replayed. No Mako run.
 
+**First matching element in find projections**
+(`b02cdeacd5b104b1`, 21,528 histories, 5,203 rules, 2,759 documents).
+Both manifests agreed and 3,741 tests passed. The
+[31 published examples and cursor continuation](interface.md#first-matching-element-in-a-find-projection)
+passed 193 steps on raw commands and C calls. Three controls
+passed 926 steps with all 168 independent covered index
+differences retained. All four reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

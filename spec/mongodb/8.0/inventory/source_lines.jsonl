@@ -2144,6 +2144,7 @@
 {"source": "release/jstests/core/query/distinct/distinct_syntax.js", "lines": 50}
 {"source": "release/jstests/core/query/dotted_path_in_null.js", "lines": 19}
 {"source": "release/jstests/core/query/double_decimal_compare.js", "lines": 34}
+{"source": "release/jstests/core/query/elemmatch/elemmatch_projection.js", "lines": 166}
 {"source": "release/jstests/core/query/expr/expr.js", "lines": 323}
 {"source": "release/jstests/core/query/expr/expr_valid_positions.js", "lines": 19}
 {"source": "release/jstests/core/query/find/find_getmore_cmd.js", "lines": 91}
