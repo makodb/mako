@@ -51,7 +51,8 @@ class AdminOptionTests(unittest.TestCase):
         self.assertEqual([r["command"]["force"] for r in requests], [False, False])
         self.assertEqual([r["command"]["maxTimeMS"] for r in requests], [Binary(b"wrong"), 30000])
         separate = self.client["config_force"]
-        self.assertEqual(set(driver.ADMIN_CONFIGS), {calls.name, separate.name})
+        self.assertEqual({name for name in driver.ADMIN_CONFIGS if name.startswith("driver-admin_type_")},
+                         {calls.name, separate.name})
         self.assertEqual([run.independent_tail(separate, i) for i in range(1, 7)],
                          [False, False, True, True, True, False])
         fixed = [resolve(s.request, bound)["command"] for s in separate.steps if s.command == "replSetReconfig"]

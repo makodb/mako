@@ -1195,7 +1195,8 @@ BOUND_CURSORS = ("driver-capped_type_getMore_", "driver-capped_type_killCursors_
                  "driver-api_stable_cursor_one", "driver-api_stable_cursor_mixed", "driver-api_stable_stream_")
 
 
-ADMIN_CONFIGS = ("driver-admin_type_config", "driver-admin_type_config_force")
+ADMIN_CONFIGS = ("driver-admin_type_config", "driver-admin_type_config_force",
+                 "driver-topology_force_term", "driver-topology_force_omitted")
 PRIMARY_CONTROL = "driver-topology_repeat_primary_client"
 
 
@@ -1241,9 +1242,10 @@ def live_primary_control(binary, port, plan, bindings):
 
 def live_admin_config(binary, port, plan, bindings):
     """Only the registered one-voter tag changes use a live config version."""
-    from mongo80 import admin_option_pairs as admin, stable_client
+    from mongo80 import admin_option_pairs as admin, secondary_reconfiguration, stable_client
     from mongo80.terms import same_pattern
-    expected = stable_client.ordinary([admin.history(f, driver=True) for f in (admin.config, admin.config_force)])
+    expected = (*stable_client.ordinary([admin.history(f, driver=True) for f in (admin.config, admin.config_force)]),
+                *secondary_reconfiguration.histories(driver=True))
     if not any(same_pattern(plan, p) for p in expected):
         raise ValueError("expected the single-voter configuration control")
     return _bound_calls(binary, port, plan, bindings)

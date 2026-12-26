@@ -1959,8 +1959,9 @@ the primary-preferred read preference. On a standalone it is absent.
   replica for the force test. Both requests there have the same
   original version plus one and the same tags. Check the initial
   version after rejection and the increment after the valid change.
-  Only these registered C batches may use a returned version for
-  reconfiguration. No later result changes either request.
+  Only these registered C batches and the [secondary controls](#reconfiguration-on-a-secondary)
+  may use a returned version for reconfiguration. No later result
+  changes either request.
 * Start with two explicit defaults. Preserve both update timestamps
   and both values across five rejections. Set majority defaults,
   read them back from storage and cache and check an ordinary write.
@@ -2695,6 +2696,27 @@ to sync from self, a maintenance toggle on the primary and an unforced
 step-down without an electable replacement. Check writability and member
 state after each refusal. The [three-member profile](#three-voting-members)
 exercises a successful handoff.
+
+### Reconfiguration on a secondary
+
+Run `--suite secondary-reconfiguration` only on the disposable
+one-voter fixtures. The [schedules](mongo80/secondary_reconfiguration.py)
+require a committed configuration, a stepdown and a secondary state.
+Submit the same one-tag change twice, changing only the boolean
+`force` field. The [release test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/replsets/reconfig.js#L46-L55)
+requires error 10107 without force and success with force on a
+secondary. Check that the rejection preserved the old configuration.
+
+Read the new configuration twice. Require the requested tag and the
+same int32 version on each read. The
+[documented version increase](https://www.mongodb.com/docs/v8.0/tutorial/reconfigure-replica-set-with-unavailable-members/)
+must take it past the proposed revision. No specific jump is required.
+Whether the proposal supplies a term or omits it,
+[the term must be absent](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/replsets/reconfig_ignores_term_field.js#L26-L43)
+after the forced change. Release the freeze before teardown.
+The separate binary type check retains its rejection requirement.
+These histories cover no data recovery, rollback or multi-member
+commitment guarantee.
 
 ### Forced stepdown on a single member
 

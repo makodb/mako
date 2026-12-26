@@ -156,6 +156,7 @@ from mongo80 import crypt_commands, oidc, queryable
 from mongo80 import record_replication
 from mongo80 import await_commit, initial_sync, member_discovery, replica_options
 from mongo80 import forced_stepdown, partition_source, reshard_recovery, retry_timeouts, sync_chaining
+from mongo80 import secondary_reconfiguration
 from mongo80 import index_progress, isolation_client
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import named_concerns, routed_concerns, routed_isolation
@@ -2192,6 +2193,13 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             if not any(same_pattern(plan, sample) for sample in forced_stepdown.histories()):
                 raise ValueError("invalid forced stepdown schedule")
+        if (plan.name.removeprefix("driver-").startswith("topology_force_")
+                or any(rule.startswith("reconfigure.") or rule == secondary_reconfiguration.CLIENT
+                       for step in plan.steps for rule in step.rules)):
+            from mongo80.terms import same_pattern
+            expected = secondary_reconfiguration.histories(driver=layer == "client")
+            if not any(same_pattern(plan, sample) for sample in expected):
+                raise ValueError("invalid secondary reconfiguration schedule")
         bound = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
         if type(plan) is descriptions.View:
             bound[descriptions.ADDRESS.name] = descriptions.ADDRESS.kind
@@ -2935,6 +2943,8 @@ def _suites():
     replica_controls = monitored_replica.history(driver=False)
     members.append(replica_controls)
     forced = forced_stepdown.histories()
+    reconfig_wire = list(secondary_reconfiguration.histories(driver=False))
+    rs.extend(reconfig_wire)
     rs.extend(members)
     log_admin = list(oplog.histories())
     rs.extend(log_admin)
@@ -3561,6 +3571,8 @@ def _suites():
     clients.extend(default_rejections)
     topology_clients = list(stable_client.ordinary(topology.clients()))
     clients.extend(topology_clients)
+    reconfig_clients = list(secondary_reconfiguration.histories(driver=True))
+    clients.extend(reconfig_clients)
     log_clients = list(stable_client.ordinary(oplog.clients()))
     clients.extend(log_clients)
     role_clients = list(stable_client.ordinary(role_cases.clients()))
@@ -4327,6 +4339,7 @@ def _suites():
             default_admission.SUITE: [default_errors, *default_endpoints, *default_rejections],
             "topology": members + topology_clients + [replica_events],
             forced_stepdown.SUITE: forced,
+            secondary_reconfiguration.SUITE: reconfig_wire + reconfig_clients,
             "oplog": log_admin + log_clients + log_restarts,
             "roles": roles + role_clients + [role_restart],
             builtin_roles.SUITE: builtin + builtin_clients,

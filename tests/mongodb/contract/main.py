@@ -201,6 +201,7 @@ def command_line():
                                           "session-gridfs", "session-watch", "session-bulk", "session-checkout",
                                           "session-support", "session-cleanup", "session-prose",
                                           "topology", "forced-stepdown", "oplog", "sessions", "session-access",
+                                          "secondary-reconfiguration",
                                           "write-block", "profiling", *(m.SUITE for m in contract.OPTION_TYPES.values()),
                                           *(m.SUITE for m in contract.API_OPTIONS),
                                           "builtin-roles", "cursor-roles",

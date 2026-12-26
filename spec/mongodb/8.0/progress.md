@@ -14002,6 +14002,15 @@ gap suite 151 of 155 steps matched. Four differences on the first
 occupied point of a second partition and five independent prediction
 differences remain. Both reports replayed. No Mako run.
 
+**Reconfiguration on a secondary**
+(`daac6724c65ce194`, 21,758 histories, 5,227 rules, 2,767 documents).
+Both manifests agreed and all 3,762 offline tests passed. All 64
+[secondary reconfiguration](interface.md#reconfiguration-on-a-secondary)
+steps matched, including both force values and both term variants.
+Stepdown and topology controls passed 201 steps. In the administrative
+suite 224 of 232 steps matched. The two binary force inputs and six
+later observations still differ. All four reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
