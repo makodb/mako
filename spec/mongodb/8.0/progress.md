@@ -14065,6 +14065,15 @@ option definitions with no external Python path. All 28 focused tests
 passed. The two frozen revisions reconciled 3,376 and 3,386 stable
 sites respectively. No endpoint run.
 
+**Discovery and driver audit**
+([21,416 histories at `7d8cd2afcc`](validation/README.md#discovery-and-driver-programs)).
+The frozen contract `7cfbc08ddc90d437` had 5,197 rules and 3,733
+offline checks. All 72 selections finished. Every MongoDB step had
+a verdict. Of 155,542 primary steps, 154,588 matched and 954 differed.
+Of 4,482 private programs, 4,275 matched. All nine derived indexes
+reproduced byte for byte. Keep later changes, including API enforcement
+and replica discovery, separate from this result. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

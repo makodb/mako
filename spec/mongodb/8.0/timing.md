@@ -307,6 +307,36 @@ Use the [configured cleanup checks](interface.md#automatic-evacuation-of-one-ran
 when debugging the shorter delay. Retain the default schedules
 in the full run.
 
+## December 26 full run
+
+The [discovery audit](validation/README.md#discovery-and-driver-programs)
+at `7d8cd2afcc` ran from 00:45 to 02:19 UTC on December 26. This
+time the invocation included exactly the 27 MongoDB selections.
+
+| Part of the invocation | Seconds |
+|---|---:|
+| Compilation and discovery | 99.066 |
+| 3,733 offline checks | 54.285 |
+| Main MongoDB suite | 2,354.009 |
+| Queryable encryption | 656.336 |
+| Driver helpers | 693.089 |
+| Preset resharding | 303.436 |
+| Chained replication | 270.178 |
+| Other 22 selections | 995.798 |
+| Remaining setup, orchestration and shutdown | 207.193 |
+| **Total** | **5,633.390** |
+
+The 45 private C selections took 165.760 seconds in parallel.
+Do not add this to the total. The later report verification
+and writing of the specification are separate.
+
+Of the main run's 1,226 deployment groups, 23 took over five
+minutes each. Those 12 router and 11 two-shard groups accounted
+for 10,116 of 15,614 seconds of combined work. The longest three
+again involved data movement and cleanup on two shards. The groups
+overlap in time. The main suite took 39 minutes 14 seconds on
+the clock. Continue to use focused selections between full audits.
+
 ## Reading historical checks
 
 The comparison tools read the root specification and its Python

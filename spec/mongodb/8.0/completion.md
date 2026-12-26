@@ -257,6 +257,14 @@ Of 150,810 MongoDB steps, 149,845 matched, 920 failed and 45 had
 no verdict after an interruption. All 45 were exercised on repeat.
 Of 3,300 private C programs, 3,239 matched.
 
+The [discovery audit](validation/README.md#discovery-and-driver-programs)
+at `7d8cd2afcc` covers 21,416 histories and 5,197 rules. All 155,542
+MongoDB steps received verdicts. There were 954 primary differences
+and 207 differing private C programs. Use the
+[checkpoint](validation/discovery-checkpoint.md) for the remaining
+questions and the [comparison](validation/discovery-changes.md) to
+distinguish recurring differences from additions and edits.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

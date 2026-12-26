@@ -354,6 +354,12 @@ at `6699c1660c` covers 19,578 histories. MongoDB passed 149,845
 of 150,810 steps. The C driver passed 3,239 of 3,300 programs.
 Keep the 45 unchecked positions separate from the isolated repeats.
 
+The [discovery audit](../../spec/mongodb/8.0/validation/README.md#discovery-and-driver-programs)
+at `7d8cd2afcc` covers 21,416 histories. MongoDB matched 154,588
+of 155,542 primary steps. The C driver matched 4,275 of 4,482 private
+programs. All 72 selections finished and every MongoDB step received
+a verdict.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

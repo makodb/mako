@@ -2,8 +2,10 @@
 
 ## Latest full audit
 
-See [Driver prose and DNS deployments](#driver-prose-and-dns-deployments)
-at `6699c1660c` for the latest complete set of selections.
+See [Discovery and driver programs](#discovery-and-driver-programs)
+at `7d8cd2afcc` for the latest complete set of selections.
+The [checkpoint](discovery-checkpoint.md) summarizes rule coverage,
+command and option evidence and the remaining first differences.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1128,6 +1130,91 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Discovery and driver programs
+
+The [audit](discovery-options.json) covers 21,416 distinct histories
+at `7d8cd2afcc647802406dd3125ead0b2132ba2538`, contract `7cfbc08ddc90d437`,
+harness `8d53705c02845f82`. The 72 selections used MongoDB Community
+8.0.38 and libmongoc 2.6.1. All 3,733 offline checks passed. The
+[invocation took 93 minutes 53 seconds](../timing.md#december-26-full-run).
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,760 / 16,226 | 134,400 / 135,298 |
+| 26 supplemental | 2,181 / 2,237 | 20,188 / 20,244 |
+| 45 private C | 4,275 / 4,482 | Separate driver checks |
+
+Setup and repeated histories can contribute to several selections.
+All 155,542 MongoDB steps received verdicts. There were 154,588
+matches and 954 differences. The [comparison index](discovery-findings.md)
+accounts for every difference. The first difference in each of
+522 histories is tabulated in the [checkpoint](discovery-checkpoint.md).
+On 390 of those steps a second prediction matched. For 40 neither
+matched and 92 had no second verdict. The latter two categories
+cover 43 topics. Another 432 differences occurred later in those
+histories. A second match cannot erase a conflict or identify its cause.
+
+Of 5,197 scheduled rules, 4,700 matched at every site, 276 at some
+sites and 221 at none. The table counts rules by the channel where
+they lack credit. No rule had a deficit in more than one channel
+on this revision. Several rules can depend on the same failed call.
+
+| Channel with differences | Some sites passed | None passed |
+|---|---:|---:|
+| Primary MongoDB steps | 218 | 69 |
+| Independent predictions on the same observations | 30 | 133 |
+| Private driver programs | 28 | 19 |
+| Total | 276 | 221 |
+
+All 2,662 independent predictions received a verdict. Only 1,233
+matched. These include competing interpretations, so there is no
+single expected pass rate. Of 6,303 [published assertion sites](discovery-assertions.json)
+with verdicts, 6,294 matched. The nine differences concern load
+balancers (six) and discovery and monitoring (three). Another
+2,400 sites were gated and two ignored. The gated sites need other
+versions (731), follow an explicit skip (53) or depend on unavailable
+features (1,616). Control cases have their own results.
+
+Of the 12,735 private C calls, 12,437 matched, 197 differed, ten
+were interrupted at the peer and 91 required a missing URI handle.
+The [private index](discovery-private.md) verifies 197 pairs of
+programs against the manifest. Both passed in two pairs and only
+the release-specific program passed in 195. Twelve failed programs
+have no pair on this revision.
+
+The [command results](discovery-commands.md) include raw rejection
+and a required C event for all 158 active names. There are 154
+commands with a successful reply and a verified exit for `shutdown`.
+The three auditing commands still lack a successful reply.
+The [option results](discovery-coverage.md) cover 460 paths.
+Of these 455 have a successful reply, three have a clean exit
+and two need Enterprise auditing. See the [strict fields](discovery-fields.md)
+and [stable fields](discovery-accepted.md) for API version one.
+The C driver has a passing event for all 320 operator roles.
+There is raw success for 319. The expression use of `$vectorSearch`
+has no raw success. These are individual examples. Every command
+remains partial.
+
+The [comparison with the previous audit](discovery-changes.md)
+shows 1,838 added histories, 55 edited and none removed. The two
+runs share 899 failed MongoDB positions and 61 failed C programs
+on identical histories. Eight earlier differences on identical
+histories did not recur. The edited histories have 13 differences
+in each run. New histories account for 42 MongoDB differences and
+146 C differences. These counts describe observations on two
+different versions of the test harness.
+
+To check the indexes from the repository root, run
+
+```sh
+base=spec/mongodb/8.0/validation/discovery
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles checkpoint_report
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 7d8cd2afcc "$base-options.json"
+done
+python3 tests/mongodb/contract/reference_changes.py 6699c1660c spec/mongodb/8.0/validation/prose-options.json 7d8cd2afcc "$base-options.json"
 ```
 
 ## Driver prose and DNS deployments

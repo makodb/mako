@@ -9,6 +9,15 @@ for measured coverage, then check the [milestones](completion.md#milestones)
 and the [remaining limits](interface.md#domain-and-obligations-still-open).
 Focused results on later revisions appear in the [progress log](progress.md).
 
+The [December 26 checkpoint](validation/discovery-checkpoint.md) at
+`7d8cd2afcc` covers 5,197 rules. Of these 4,700 passed at every
+scheduled site, 276 at some and 221 at none. Every MongoDB step
+has a verdict. The [43 topics](validation/discovery-checkpoint.md#topics-without-a-matching-second-prediction-on-the-first-difference)
+identify the 132 first differences without a matching alternate
+prediction. [Other differences](validation/discovery-findings.md)
+and [gated assertions](validation/discovery-assertions.json) remain
+open. No command is certified complete.
+
 This directory is the boundary between published MongoDB behavior and
 the Mako implementation. See the [roadmap](../../../docs/architecture/mongodb-8-roadmap.md)
 for milestones, scope and the rule for handling disagreements.
