@@ -13902,6 +13902,17 @@ Both earlier predictions missed the two combined Z cases. Separate
 on all 22 fresh invocations including the repeated projections and
 null or missing input. All six reports replayed. No Mako run.
 
+**Numeric metadata in existing GridFS files**
+(`c647fb216876ff61`, 21,372 histories, 5,191 rules, 2,758 documents).
+Both manifests agreed and 3,730 offline tests passed. The
+[numeric representation suite](interface.md#numeric-metadata-in-existing-gridfs-files)
+passed 938 steps. Of 38 independent GridFS requirements, 36 differed
+on opening a non-Int32 chunk size and two on reading a positive
+Decimal128 length. Rewriting just the metadata widths restored
+ordinary downloads in all controls. Existing file, stream and catalog
+checks passed 537, 440 and 398 steps, with four separate catalog
+differences. All four reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

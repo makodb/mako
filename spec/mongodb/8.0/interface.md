@@ -14746,6 +14746,40 @@ descending upload dates, a skip of one, a limit of three,
 `allowDiskUse`. A separate batch size of two gives two continuations.
 An unknown metadata path returns an empty cursor.
 
+### Numeric metadata in existing GridFS files
+
+The [GridFS file format](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L138-L144)
+recommends an Int64 length and an Int32 chunk size for new files.
+Readers must also handle other numeric representations in existing
+records. Test the sixteen ordered pairs of Int32, Int64, integral
+Double and integral Decimal128. Use a chunk size of three and
+files of zero, six and seven bytes. The last two exercise a full
+and partial final chunk. Include a zero byte, a high byte, a
+metadata document and an extra application field.
+
+Check the [C bucket reader](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-gridfs-bucket.c#L361-L409)
+independently of that interoperability requirement. The first
+difference can occur at open or at the initial read.
+
+| Stored representation | 2.6.1 prediction | Independent GridFS check |
+|---|---|---|
+| Chunk size other than Int32 | Corrupt file error at open | Successful open |
+| Int32 chunk size and positive Decimal128 length | Immediate EOF without a chunks query | Ordered query and first three bytes |
+| Remaining pairs | Ordinary stream with exact data | Shared result |
+
+The [typed Int32 accessor](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/bson/bson-iter.c#L1232-L1242)
+returns zero on another type. The [length accessor](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/bson/bson-iter.c#L1295-L1312)
+accepts both integer widths and Double but defaults to zero for
+Decimal128. A zero length gives the [empty-file path](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-gridfs-bucket-file.c#L218-L223).
+
+The `grid-numbers` suite checks the complete files record and
+all chunks before and after the operation. Where the representations
+differ, set just the two numeric fields to the recommended types,
+open the same file again and check the stream through EOF. Recheck
+both collections. A successful read after that change supplies no
+credit for the original representation. The cases exclude fractional
+sizes, negative values and out-of-range lengths.
+
 ### Legacy GridFS file handles
 
 The [file model](mongo80/grid_files.py) uses the seven upload inputs

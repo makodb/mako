@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `615c4f22353c35d7`. Regenerate with `coverage --matrix`.
+Snapshot `c647fb216876ff61`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -113,7 +113,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 11503 | 29 | 36131 | 0 | 6 | 1 | 39711 | 0 | 7164 | 30569 | 1 | 114 |
+| standalone | 11551 | 29 | 36131 | 0 | 6 | 1 | 40649 | 0 | 7164 | 31105 | 1 | 114 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 79 | 0 | 90 | 0 | 0 | 0 | 1401 | 0 | 86 | 551 | 0 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 | 0 |
@@ -185,6 +185,8 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.grid_files_status_api` has 16 independent public checks alongside `client.grid_files_status_261`. The generic stream contract requires zero on success and minus one with errno on failure. Both GridFS callbacks directly return the file save boolean and the buffered stream forwards that integer. Check stored records and errors independently for successful and rejected updates.
 - `client.grid_no_delete` has 11 independent public checks alongside `client.grid_live_abort`. The public specification distinguishes insert rejection from an aborted source. The pinned helper invokes abort inside its copy loop but preserves orphaned chunks on close. Check the command sequence independently from the stored rows.
 - `client.grid_nonempty` has 2 independent public checks alongside `client.grid_catalog_probe`. The driver specification tests for an empty files collection. The C probe filters for an identifier equal to one. Measure whether any index work follows when an existing file has a different identifier.
+- `client.grid_other_length` has 2 independent public checks alongside `client.grid_length_reader`. A positive integral Decimal128 byte count is an alternative numeric representation of the same length. Contrast the required file download with the C length accessor's zero default, including whether it queries any chunks.
+- `client.grid_other_size` has 36 independent public checks alongside `client.grid_size_reader`. The GridFS specification requires support for numeric widths in old records. The pinned C bucket reader accesses chunkSize as Int32. Test a successful open and the typed reader rejection on the same lookup.
 - `client.grid_preserve_prefix` has 11 independent public checks alongside `client.grid_abort_rows`. Without further writes, accepted chunks should survive an insert error. The 2.6.1 abort path deletes only the failed file's chunks. A first-insert rejection can satisfy the state predicate despite a forbidden delete. A final short chunk rejected during close is an independent control.
 - `client.grid_unique` has 1 independent public check alongside `client.grid_catalog_probe`. The specified chunks index is unique. The C helper checks its key pattern only. Compare creation events when a basic index with that pattern already exists.
 - `client.grid_unique_read` has 1 independent public check alongside `client.grid_catalog_read`. The unique constraint in the GridFS specification and the key-only check in C predict different catalogs. A separate control adds the unique index under a distinct name.
@@ -554,10 +556,10 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 280 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 370 | 0 | 0 | 0 | 21 | 6 | 447 | 173 | 551 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1544 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11399 | 0 | 14 | 13 | 5680 | 331 | 19725 | 1237 | 13716 | 22/22 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1544 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11399 | 0 | 14 | 13 | 5680 | 331 | 19725 | 1237 | 14127 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 931 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 671 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5953 | 0 | 8 | 24 | 616 | 158 | 8580 | 369 | 7778 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2303 | 16/16 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 671 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5953 | 0 | 8 | 24 | 616 | 158 | 8580 | 369 | 7858 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2348 | 16/16 |
 
 ### Replication Commands
 

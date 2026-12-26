@@ -465,6 +465,20 @@
       ],
       "reason": "The server-selection document requires code 160 below 90. The release parser tests accept zero and require rejection of minus one without an exact code. Check both positions independently of the connection-string sentinel."
     },
+    "client.grid_other_size": {
+      "kind": "driver",
+      "related": [
+        "client.grid_size_reader"
+      ],
+      "reason": "The GridFS specification requires support for numeric widths in old records. The pinned C bucket reader accesses chunkSize as Int32. Test a successful open and the typed reader rejection on the same lookup."
+    },
+    "client.grid_other_length": {
+      "kind": "driver",
+      "related": [
+        "client.grid_length_reader"
+      ],
+      "reason": "A positive integral Decimal128 byte count is an alternative numeric representation of the same length. Contrast the required file download with the C length accessor's zero default, including whether it queries any chunks."
+    },
     "date.signed_columns": {
       "kind": "interpretation",
       "related": [

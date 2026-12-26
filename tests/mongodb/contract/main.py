@@ -238,7 +238,7 @@ def command_line():
                                           "gridfs", "grid-ids", "grid-retries", "grid-copy", "grid-files", "grid-edits",
                                           "grid-streams", "grid-saves", "grid-partial", "grid-blocks",
                                           "grid-rejection", "grid-abort",
-                                          "grid-catalog",
+                                          "grid-catalog", "grid-numbers",
                                           "node-admin",
                                           "log-rotation",
                                           "log-diagnostics",
