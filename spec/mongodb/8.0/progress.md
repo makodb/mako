@@ -14984,6 +14984,17 @@ labels only. No external provider was contacted. Both reports
 replayed, two manifests agreed and 4,090 offline checks passed.
 No Mako run.
 
+**Check local OIDC provider requests and failure diagnostics**
+(`1f8b8084353eab9e`, 23,619 histories, 5,857 rules, 2,810 documents).
+The Python binding matched eight of nine provider cases. It
+selected the AWS file with both inputs present. Four provider
+errors stopped before authentication but omitted the fixture
+response body. The C file controls matched three of five, with
+both C alternatives confirmed. The human flow matched 18 of 21.
+All three reports replayed, two manifests agreed and 4,094
+offline checks passed. Only mock provider data was used.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -410,6 +410,12 @@ TOPICS = (
     ("OIDC test and Kubernetes file providers",
      "client.oidc_file_test client.oidc_file_test_c client.oidc_file_aks client.oidc_file_eks "
      "client.oidc_file_both client.oidc_file_both_c client.oidc_file_refresh"),
+    ("Built-in OIDC providers with in-memory responses",
+     "client.oidc_provider_test client.oidc_provider_both client.oidc_provider_azure "
+     "client.oidc_provider_azure_user client.oidc_provider_gcp client.oidc_provider_azure_error "
+     "client.oidc_provider_gcp_error client.oidc_provider_gcp_exception client.oidc_provider_azure_exception "
+     "client.oidc_provider_azure_error_body client.oidc_provider_gcp_error_body "
+     "client.oidc_provider_azure_exception_body client.oidc_provider_gcp_exception_body"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

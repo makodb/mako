@@ -1205,6 +1205,34 @@
       ],
       "reason": "The driver specification selects the Azure file first. Two successive assignments in the C release allow AWS to override Azure when both variables are set. Score both paths against the same SASL payload."
     },
+    "client.oidc_provider_azure_error_body": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_provider_azure_error"
+      ],
+      "reason": "The Azure callback must surface the body of a non-success response. Test the body independently from stopping before authentication when the fixture supplies the HTTP response object."
+    },
+    "client.oidc_provider_azure_exception_body": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_provider_azure_exception"
+      ],
+      "reason": "The Azure callback must surface the body of a non-success response. Test the body independently from stopping before authentication when the fixture supplies an exception from the HTTP layer."
+    },
+    "client.oidc_provider_gcp_error_body": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_provider_gcp_error"
+      ],
+      "reason": "The Google callback must surface the body of a non-success response. Test the body independently from stopping before authentication when the fixture supplies the HTTP response object."
+    },
+    "client.oidc_provider_gcp_exception_body": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_provider_gcp_exception"
+      ],
+      "reason": "The Google callback must surface the body of a non-success response. Test the body independently from stopping before authentication when the fixture supplies an exception from the HTTP layer."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

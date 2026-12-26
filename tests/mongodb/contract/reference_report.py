@@ -57,6 +57,7 @@ import ocsp_target
 import staple_target
 import reconnect_target
 import oidc_files_target
+import oidc_providers_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -482,6 +483,8 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "scramReconnects": reconnect_target.summarize(report.get("scramReconnects", []), tasks, observed),
             "oidcFiles": oidc_files_target.summarize(
                 report.get("oidcFiles", []), tasks, observed, report.get("publishedChecks", [])),
+            "oidcProviders": oidc_providers_target.summarize(
+                report.get("oidcProviders", []), tasks, observed, report.get("publishedChecks", [])),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(

@@ -171,6 +171,7 @@ class SuiteTests(unittest.TestCase):
                             "ocsp-staples": helpers,
                             "scram-reconnect": helpers,
                             "oidc-files": helpers,
+                            "oidc-providers": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

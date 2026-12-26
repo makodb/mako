@@ -19063,6 +19063,25 @@ visible even when the application read succeeds. Only the model
 selects the default service account path. No real service account,
 Evergreen token generation or provider identity service is used.
 
+### Independent OIDC provider checks
+
+The [provider cases](mongo80/oidc_providers.py) run the pinned
+PyMongo client in a separate process. Restrict its network access
+to the private peer and supply test files or in-memory HTTP
+responses. No metadata service or cloud account participates.
+Only fixed reads go to MongoDB Community. These checks exercise
+the driver callback and client protocol. They do not establish
+hosted identity validation.
+
+Check the method, header values, decoded query fields and a
+positive timeout of at most 60 seconds. Distinguish a resource
+with and without a principal. Check extraction from the Azure
+JSON response and the Google text body at the peer. For a 503
+response or an HTTP exception carrying the same body, require
+the operation to fail without sending credentials or a read.
+Check inclusion of the error body independently. Host selection
+and equality with the callback's exact remaining time are open.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

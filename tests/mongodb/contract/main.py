@@ -152,6 +152,7 @@ def command_line():
                                           "ocsp-staples",
                                           "scram-reconnect",
                                           "oidc-files",
+                                          "oidc-providers",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",
