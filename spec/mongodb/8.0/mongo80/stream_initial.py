@@ -1,15 +1,17 @@
-"""Observe the cached position before consuming a nonempty change-stream firstBatch."""
+"""Open from earlier positions and forward competing positions to the server."""
 
-from . import stable_client, stream_positions
+from . import stable_client, stream_deferred, stream_positions
 from .stream_client import WatchClient
 from .streams import Change, event
-from .terms import Bind, Kind, Long, Ref, same_pattern
+from .terms import Bind, Kind, Long, Ref, require, same_pattern
 
 PREFIX = "driver-stream_initial_"
 REOPEN = "client.stream_initial_open"
 BEFORE = "client.stream_initial_token"
 REPLAY = "client.stream_initial_replay"
-RULES = (REOPEN, BEFORE, REPLAY)
+FORWARD = "client.stream_conflict_options"
+REJECT = "client.stream_conflict_reply"
+RULES = (REOPEN, BEFORE, REPLAY, FORWARD, REJECT)
 OPTIONS = ("startAfter", "resumeAfter", "startAtOperationTime")
 MARK = Ref("previousEvent", Kind.TOKEN)
 TIME = Ref("previousTime", Kind.LOGICAL_TIME)
@@ -63,9 +65,38 @@ def history(option):
     return c.finish()
 
 
+def conflict(scope, positions):
+    require(scope in stream_deferred.SCOPES and type(positions) is tuple
+            and len(positions) in (2, 3) and len(set(positions)) == len(positions)
+            and set(positions).issubset(OPTIONS), "distinct initial positions on one watch")
+    suffix = "".join(str(OPTIONS.index(key)) for key in positions)
+    c = WatchClient("initial_conflict_" + scope + "_" + suffix)
+    previous(c)
+    c.lsid = Ref("newSession")
+    c.token = None
+    index = len(c.calls)
+    c.watch(scope=scope, invalid=True)
+    stage = {key: TIME if key == "startAtOperationTime" else MARK for key in positions}
+    stream_deferred.opening(c, index, FORWARD, stage=stage)
+    # The release tests specify codes for pairs, without defining precedence
+    # when every option is supplied. Keep the reported code for that case.
+    code = None
+    if len(positions) == 2:
+        code = 40674 if "startAtOperationTime" in stage else 50865
+    stream_deferred.rejected(c, code, rule=REJECT)
+    return c.finish()
+
+
+def conflicts():
+    positions = [(a, b) for a in OPTIONS for b in OPTIONS if a != b] + [OPTIONS]
+    return stable_client.ordinary(conflict(scope, pair)
+                                  for scope in stream_deferred.SCOPES for pair in positions)
+
+
 def histories():
     yield from stable_client.ordinary(history(option) for option in OPTIONS)
 
 
 def registered(plan):
-    return any(same_pattern(plan, p) for p in histories())
+    available = conflicts() if plan.name.startswith(PREFIX + "conflict_") else histories()
+    return any(p.name == plan.name and same_pattern(plan, p) for p in available)

@@ -3955,6 +3955,28 @@ instead starts after the original event. In each case consume
 the whole first batch without starting a continuation and finish
 at the corresponding post-batch token.
 
+#### Competing positions and watch comments
+
+Use the same insert to supply the token and time for
+[conflicting positions](mongo80/stream_initial.py). Pass each pair
+of the three options in both argument orders to the collection,
+database and client helpers. Also pass all three together. Check
+that one aggregate carries every supplied position. Require server
+code 50865 for two tokens and 40674 for a timestamp and one token,
+as in the [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/document_source_change_stream_test.cpp#L519-L599).
+For three positions, require agreement between the error code and
+the server reply. Those tests do not define which error wins.
+In every case iteration returns no change, sends no new command and
+preserves the same code, diagnostic and reply before destruction.
+
+The [comment matrix](mongo80/stream_comments.py) covers one value
+of each BSON type and a separate omission at each scope. Open
+without a user pipeline. Insert and read two changes in separate
+batches. Only the opening call takes options. Check the top-level
+comment on the aggregate and both continuations. A null value
+must remain present. The change stream stage has no comment.
+This exercises the MongoDB 8.0 branch of the driver requirements.
+
 [Cases 17 and 18](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/tests/README.md#L231-L236)
 start with `startAfter` and an insert filter. In two
 [live histories](mongo80/stream_expired.py) use `killCursors` to

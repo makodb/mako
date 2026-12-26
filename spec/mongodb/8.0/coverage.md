@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `abb7b027b8277e75`. Regenerate with `coverage --matrix`.
+Snapshot `68262001dde20a9e`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -102,7 +102,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | queryable-encryption | 320 | 0 | 4 | 0 | 0 | 0 | 6949 | 41 | 214 | 2439 | 0 | 0 |
 | rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 0 | 150 | 0 | 0 |
-| replica | 2041 | 8 | 9446 | 0 | 0 | 9 | 8909 | 0 | 769 | 5578 | 22 | 0 |
+| replica | 2128 | 8 | 9446 | 0 | 0 | 9 | 10148 | 0 | 769 | 6253 | 22 | 0 |
 | replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | router | 682 | 0 | 6506 | 25 | 0 | 0 | 1501 | 0 | 24 | 1035 | 2 | 0 |
 | sampled-queries | 10 | 0 | 96 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -513,7 +513,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `getClusterParameter` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 2 | 0 | 55 | 6 | 20 | — |
 | `getDefaultRWConcern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 99 | 0 | 36 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 37 | 1 | 0 | 20 | 0 | 7 | 76 | 271 | 5 | 37 | 2/2 |
 | `getParameter` | partial | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 37 | 30 | 2 | 28 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 137 | 0 | 1 | 1 | 68 | 38 | 385 | 9 | 62 | 2/2 |
-| `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 90 | 0 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 134 | 0 | 0 | 4 | 21 | 1 | 252 | 3 | 158 | 2/2 |
+| `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 90 | 0 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 134 | 0 | 0 | 4 | 21 | 1 | 252 | 3 | 245 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 5 | 8 | 2 | 2/2 |
 | `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 1332 | 9 | 167 | 0 | 2 | 32 | 0 | 0 | 0 | 0 | 0 | 1081 | 0 | 0 | 0 | 339 | 7 | 2964 | 11 | 1807 | 4/4 |
 | `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 8 | 0 | 0 | 0 | 3 | 3 | 3 | 0 | 0 | 32 | 0 | 0 | 0 | 1 | 0 | 45 | 10 | 131 | 4/4 |
@@ -537,7 +537,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | ping-both | ping-snappy | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 24 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 6 | 0 | 0 | 72 | 407 | 0 | 363 | 27 | 13 | 51 | 0 | 0 | 0 | 62 | 0 | 7768 | 0 | 0 | 4 | 384 | 41 | 6655 | 2598 | 7399 | 12/12 |
+| `aggregate` | partial | 24 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 6 | 0 | 0 | 72 | 407 | 0 | 363 | 27 | 13 | 51 | 0 | 0 | 0 | 62 | 0 | 7768 | 0 | 0 | 4 | 384 | 41 | 6655 | 2598 | 7507 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 135 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 380 | 0 | 0 | 0 | 43 | 14 | 499 | 97 | 243 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 330 | 0 | 0 | 0 | 15 | 14 | 389 | 47 | 340 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 83 | 0 | 0 | 0 | 16 | 0 | 46 | 69 | 73 | 15/15 |
@@ -594,7 +594,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | ping-both | ping-snappy | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 2 | 0 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 359 | 0 | 64 | 3 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 439 | 0 | 0 | 14 | 292 | 4 | 1040 | 359 | 1258 | 4/4 |
+| `getMore` | partial | 2 | 0 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 359 | 0 | 64 | 3 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 439 | 0 | 0 | 14 | 292 | 4 | 1040 | 359 | 1411 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -611,9 +611,9 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 245 | 0 | 0 | 0 | 0 | 0 | 231 | 81 | 344 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 378 | 0 | 0 | 0 | 21 | 6 | 455 | 173 | 616 | 10/10 |
-| `find` | partial | 10 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 14 | 15 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1701 | 5 | 1618 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11881 | 0 | 14 | 13 | 5684 | 332 | 20283 | 1279 | 15084 | 22/22 |
+| `find` | partial | 10 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 14 | 15 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1701 | 5 | 1618 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11881 | 0 | 14 | 13 | 5684 | 332 | 20283 | 1279 | 15171 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 987 | 15/15 |
-| `insert` | partial | 10 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1349 | 2 | 739 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6305 | 0 | 8 | 24 | 616 | 160 | 9020 | 369 | 8798 | 6/6 |
+| `insert` | partial | 10 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1349 | 2 | 739 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6305 | 0 | 8 | 24 | 616 | 160 | 9020 | 369 | 9038 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2035 | 0 | 4 | 0 | 506 | 6 | 2633 | 184 | 2441 | 16/16 |
 
 ### Replication Commands
@@ -898,7 +898,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 ### Driver requirement review
 
 The [line review](driver-review.md) accounts for 3,857 of 3,857 candidate lines in 92 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
-Of 1,038 review entries, 0 are open, 408 are partial and 38 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
+Of 1,038 review entries, 0 are open, 406 are partial and 38 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
 
 ### CRUD driver signatures
 

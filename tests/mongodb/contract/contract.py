@@ -330,6 +330,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_deferred
+from mongo80 import stream_comments
 from mongo80 import aggregate_stream
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import session_atomic, session_catalog, session_commands, session_methods, session_namespaces
@@ -3979,6 +3980,8 @@ def _suites():
     event_clients = list(stable_client.ordinary([*stream_client.histories(), *stream_image_client.histories()]))
     position_clients = list(stream_positions.histories())
     position_clients.extend(stream_initial.histories())
+    position_clients.extend(stream_initial.conflicts())
+    position_clients.extend(stream_comments.histories())
     position_clients.extend(stream_expired.histories())
     event_clients.extend(position_clients)
     deferred_streams = stream_deferred.histories()

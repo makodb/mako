@@ -45,15 +45,15 @@ def opening(c, index, rule, *, stage=None, inherited=None, override=None):
     c.calls[index] = replace(call, request=inputs, rules=(rule, *rules), expect=result)
 
 
-def rejected(c, code=None):
+def rejected(c, code=None, *, rule=ERROR):
     c.calls.pop()  # Replace the generic failure check with a linked server reply.
     reply = Contains({"ok": Number(0), "code": Ref("rejectedCode") if code is None else code,
                       "errmsg": Kind.NONEMPTY})
-    c.stream("change_stream_error_document", ERROR, hasError=True,
+    c.stream("change_stream_error_document", rule, hasError=True,
              code=Bind("rejectedCode", Kind.POSITIVE) if code is None else code,
              domain="server", message=Bind("openingMessage", Kind.NONEMPTY), reply=Bind("openingReply", reply))
-    c.stream("change_stream_next", ERROR, success=False, absent=("event",))
-    c.stream("change_stream_error_document", ERROR, hasError=True,
+    c.stream("change_stream_next", rule, success=False, absent=("event",))
+    c.stream("change_stream_error_document", rule, hasError=True,
              code=Ref("rejectedCode") if code is None else code,
              domain="server", message=Ref("openingMessage"), reply=Ref("openingReply"))
 

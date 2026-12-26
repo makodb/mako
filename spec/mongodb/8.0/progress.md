@@ -15177,6 +15177,15 @@ differed. Four reports replayed, the manifests agreed and 4,173
 offline tests passed. The review now has 375 case groups, 408
 partial and 38 disputed. No Mako run.
 
+**Check watch conflicts and BSON comments across scopes**
+(`68262001dde20a9e`, 23,889 histories, 5,927 rules, 2,811 documents).
+The [position and comment cases](interface.md#competing-positions-and-watch-comments)
+cover collection, database and deployment watches. The two live
+selections matched all 1,588 steps in 123 histories, including
+21 conflict and 66 comment programs. Both reports replayed, the
+manifests agreed and 4,176 offline tests passed. The driver review
+has 377 case groups, 406 partial and 38 disputed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
