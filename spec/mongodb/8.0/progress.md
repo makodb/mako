@@ -15004,6 +15004,15 @@ steps passed in isolation. Both runs of the foreground command
 case matched the C interpretation. All three reports replayed.
 Two manifests agreed and 4,098 offline checks passed. No Mako run.
 
+**Separate version restrictions on key rewrapping**
+(`238e8418fea55149`, 23,619 histories, 5,858 rules, 2,810 documents).
+The historical method error applies to libmongocrypt 1.5.0 and
+1.5.1. The pinned C driver requires at least 1.21.0 for the
+feature. Check both version policies offline and read the loaded
+version at a successful rewrap. All 2,215 key vault steps passed
+with 1.21.3 in 132 seconds. The report replayed, two manifests
+agreed and 4,100 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

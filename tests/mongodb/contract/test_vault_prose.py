@@ -54,6 +54,27 @@ class EncryptionExamples(unittest.TestCase):
             if i == 3:
                 self.assertEqual(stores[0].request["document"]["_id"], 1)
 
+    def test_rewrap_versions_and_feature_availability(self):
+        from mongo80.terms import Unsupported
+        check_version = vault_prose.rewrap_policy
+        for version in ((1, 5, 0), (1, 5, 1)):
+            self.assertEqual(check_version(version, c_driver=False), "method-error")
+            self.assertEqual(check_version(version, c_driver=True), "feature-unavailable")
+        for version in ((1, 5, 2), (1, 20, 99)):
+            self.assertEqual(check_version(version, c_driver=False), "no-version-objection")
+            self.assertEqual(check_version(version, c_driver=True), "feature-unavailable")
+        self.assertEqual(check_version((1, 21, 0), c_driver=True), "no-version-objection")
+        for version in ((), (1, 5, True), (-1, 0, 1), "1.5.0"):
+            with self.assertRaises(Unsupported):
+                check_version(version, c_driver=False)
+
+    def test_rewrap_identifies_the_runtime_on_the_actual_call(self):
+        call, = (s for p in self.vault for s in p.steps if vault_prose.VERSION in s.rules)
+        self.assertEqual(call.request["api"], "mongoc_client_encryption_rewrap_many_datakey")
+        self.assertIs(call.request["observeCryptVersion"], True)
+        self.assertEqual(call.expect.fields["cryptVersion"], sources.ORIGINS["libmongocrypt"]["version"])
+        self.assertIs(call.expect.fields["success"], True)
+
     def test_rewrap_cache_and_cold_read(self):
         plan, missing = self.vault[3:5]
         calls = [s for s in plan.steps if s.request["api"] == "mongoc_client_encryption_decrypt"]

@@ -12,6 +12,8 @@ INDEX = "client.vault_alias_index"
 CONFLICT = "client.vault_alias_conflict"
 REPEAT = "client.vault_alias_repeat"
 REWRAP = "client.vault_prose_rewrap"
+VERSION = "client.vault_rewrap_version"
+PINNED = (1, 21, 3)
 PROVIDER = "client.vault_required_provider"
 COLD = "client.vault_cold_rewrap"
 ALIAS = "client.vault_prose_alias"
@@ -88,9 +90,25 @@ def second(call):
     return replace(call, request={**call.request, "clientSlot": 1, "secondEncryption": True})
 
 
+def rewrap_policy(version, *, c_driver):
+    """Separate the historical method restriction from the current C build prerequisite."""
+    require(type(version) is tuple and len(version) == 3
+            and all(type(n) is int and n >= 0 for n in version) and type(c_driver) is bool,
+            "a release triple and an implementation flag")
+    if c_driver and version < (1, 21, 0):
+        return "feature-unavailable"
+    if version in ((1, 5, 0), (1, 5, 1)):
+        return "method-error"
+    return "no-version-objection"
+
+
 def rewrap(master):
     create, key = v.generated(0)
     rotate, updated = w.rewrap({}, "local", key)
+    require(rewrap_policy(PINNED, c_driver=True) == "no-version-objection", "supported rewrap dependency")
+    version = ".".join(map(str, PINNED))
+    rotate = replace(rotate, rules=(*rotate.rules, VERSION), request={**rotate.request, "observeCryptVersion": True},
+                     expect=replace(rotate.expect, fields={**rotate.expect.fields, "cryptVersion": version}))
     decrypt = dict(value=PAYLOAD, expect={"value": "test"})
     steps = [
         *v.setup([], master), *create, *encrypt(key, "test", REWRAP),

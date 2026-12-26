@@ -853,6 +853,9 @@ static bool rewrap_operation(const char *method, const bson_t *req, bson_t *out,
         } else if (bson_has_field(req, "masterKey") || (provider && !local_name(provider))) {
             exit(2);
         }
+        if (bson_has_field(req, "observeCryptVersion")) {
+            BSON_APPEND_UTF8(out, "cryptVersion", mongocrypt_version(NULL));
+        }
         bool ok = mongoc_client_encryption_rewrap_many_datakey(encryption, &filter, provider, target, rewrap, error);
         if (bson_has_field(req, "missingProvider")) {
             BSON_APPEND_BOOL(out, "invalidEncryptionArgument", error->domain == MONGOC_ERROR_CLIENT &&

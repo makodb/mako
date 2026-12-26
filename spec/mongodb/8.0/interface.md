@@ -19082,6 +19082,17 @@ the operation to fail without sending credentials or a read.
 Check inclusion of the error body independently. Host selection
 and equality with the callback's exact remaining time are open.
 
+### Version requirements for key rewrapping
+
+The [rewrap policy](mongo80/vault_prose.py) distinguishes two
+decisions. A driver exposing rewrap with libmongocrypt 1.5.0 or
+1.5.1 must report an error. The pinned C driver requires at least
+1.21.0 to build this feature. Its older-version branch is therefore
+unavailable. Check the boundary versions offline. At the successful
+local rewrap call, require the loaded library to report 1.21.3 and
+keep the existing write and cold decryption checks. This run gives
+no live credit to the historical error branch.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

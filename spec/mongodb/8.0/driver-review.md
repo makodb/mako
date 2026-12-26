@@ -6,10 +6,10 @@ The [scanner](../../../tests/mongodb/contract/driver_scope.py) includes 246 line
 
 | Status | Entries | Lines | Meaning |
 |---|---:|---:|---|
-| case | 367 | 968 | The named rules exercise the stated slice. Check the audit for outcomes. |
+| case | 368 | 969 | The named rules exercise the stated slice. Check the audit for outcomes. |
 | partial | 402 | 1,635 | The note identifies a remaining behavior or limitation alongside applicable cases. |
 | dispute | 36 | 95 | The named rules include an independent prediction for a disputed interpretation. |
-| open | 16 | 98 | This behavior still needs an executable specification or applicable evidence. |
+| open | 15 | 97 | This behavior still needs an executable specification or applicable evidence. |
 | other version | 14 | 41 | Only a version or protocol outside the 8.0 profile is involved. |
 | design | 129 | 765 | The text concerns API design, types, documentation or test infrastructure. |
 | context | 74 | 255 | Definitions, explanatory material or instructions to the test author. |
@@ -22,8 +22,8 @@ Open, partial and disputed counts refer to entries. Follow each review link for 
 
 | Source | Kind | Lines | In code | Reviewed lines | Entries | Open | Partial | Disputed |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| [client-side-encryption/client-side-encryption.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md) | specification | 103 | 1 | 103 | [27](#client-side-encryptionclient-side-encryptionmd) | 5 | 16 | 0 |
 | [auth/auth.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/auth.md) | specification | 220 | 0 | 220 | [36](#authauthmd) | 4 | 23 | 1 |
+| [client-side-encryption/client-side-encryption.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md) | specification | 103 | 1 | 103 | [27](#client-side-encryptionclient-side-encryptionmd) | 4 | 16 | 0 |
 | [client-side-encryption/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/tests/README.md) | tests | 43 | 0 | 43 | [7](#client-side-encryptiontestsreadmemd) | 2 | 3 | 0 |
 | [unified-test-format/unified-test-format.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md) | specification | 446 | 0 | 446 | [82](#unified-test-formatunified-test-formatmd) | 1 | 51 | 0 |
 | [crud/bulk-write.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md) | specification | 70 | 11 | 70 | [25](#crudbulk-writemd) | 1 | 4 | 2 |
@@ -361,7 +361,7 @@ Open, partial and disputed counts refer to entries. Follow each review link for 
 | [1093](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1093) | case | Check explicit results against the prescribed BSON binary subtype and decryption outcomes. | `client.vault_explicit`, `client.qe_explicit` |
 | [1147](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1147), [1149–1150](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1149-L1150) | partial | Use the unique partial index, conflicting names and ordinary key operations. Additional missing-index behavior remains open. | `client.vault_alias_index`, `client.vault_alias_conflict`, `client.vault_alias_repeat`, `client.vault_names` |
 | [1221](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1221) | partial | Check published endpoint fields and local failures. End-to-end provider resolution is separate. | `client.kms_token_fields`, `client.kms_aws_fields` |
-| [1249](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1249) | open | Validate the dependency-version gate for rewrap using a supported version fixture. | — |
+| [1249](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1249) | case | Check the linked library version at a successful rewrap on C 2.6.1, which requires 1.21.0 or newer. The method errors for 1.5.0 and 1.5.1 have policy tests only. Those releases cannot satisfy this C build. | `client.vault_rewrap_version`, `client.vault_prose_rewrap`, `client.vault_cold_rewrap` |
 | [1260–1261](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1260-L1261) | partial | Require a provider for the rewrap master key and check local rewrap options. Additional remote provider shapes remain open. | `client.vault_required_provider`, `client.vault_master_field`, `client.vault_rewrap` |
 | [1494](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1494), [1513](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1513) | partial | Use an integrated C build for explicit operations and version inspection. Internal handle cardinality needs instrumentation. | `client.vault_lifetime`, `client.qe_library`, `client.vault_explicit` |
 | [1497](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1497), [1521–1522](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md#L1521-L1522) | design | Internal data lifetime recommendations and conditional integration with the library log interface. | — |
