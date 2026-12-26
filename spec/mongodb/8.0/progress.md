@@ -15093,6 +15093,16 @@ their bounds. All 8,266 primary queryable steps passed in 164.051
 seconds. Four independent predictions differed as before. Both
 reports replayed and 4,138 offline checks passed. No Mako run.
 
+**Account for the original unified test environment**
+(`5626eeb720c13434`, 23,727 histories, 5,899 rules, 2,811 documents).
+The [environment audit](environments.md) traces all 1,629 cases.
+No Serverless-only condition remains. The original notice retires
+that test plan. The 39 local CSFLE histories cover 147 assertions
+without certifying the upstream environment. Another 375 controls
+give no credit to the 1,616 gated sites. Both manifests agreed and
+4,144 offline checks passed. Both focused reports replayed, with
+294 passing OIDC and required API steps. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

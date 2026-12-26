@@ -349,6 +349,12 @@ history before running the corresponding live check.
 
 ### Driver prose and source review
 
+The [environment tables](environments.md) separate local evidence,
+upstream deployment requirements and C runner exclusions. Of 414
+in-range, unskipped CSFLE cases, 39 have local histories and 375
+have separate controls. None certifies execution with an upstream
+analyzer. The historical Atlas Serverless suite has been retired.
+
 The [unified case index](inventory/unified.jsonl) records 7,850 entity
 declarations across 1,629 isolated cases in 435 files. Counts include
 repeated file setup for each test, dynamic entities and saved results.

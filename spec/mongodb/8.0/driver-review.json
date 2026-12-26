@@ -993,8 +993,8 @@
     {"lines":[58,84],"status":"case","rules":["client.select_frequencies"],"note":"Check in-window distributions with exact zero and one frequency bounds."}
   ],
   "serverless-testing/README.md": [
-    {"lines":[15,19,20,21,28,40,48,51,57,58,62],"status":"design","rules":[],"note":"Hosted instance lifetime, runner configuration, authenticated URI and credential management apply to the Atlas test environment."},
-    {"lines":[74,77,91,96,100,106,107],"status":"open","rules":[],"note":"The hosted suite, analyzer selection and proxy-specific eligibility matrix require their own deployment. Community evidence cannot establish these results."}
+    {"lines":[15,19,20,21,28,40,48,51,57,58,62],"status":"design","rules":[],"note":"The obsolescence notice at lines 3–11 retires this Atlas Serverless test infrastructure, including provisioning, credentials and teardown. No deployment evidence is claimed."},
+    {"lines":[74,77,91,96,100,106,107],"status":"design","rules":[],"note":"The suite selection, analyzer and routing directions are historical under lines 3–11. Unified format lines 335–348 retain an optional condition. See environments.md for every current file and case. This retirement does not cover Atlas SFP."}
   ],
   "sessions/driver-sessions.md": [
     {"lines":[16,704,712],"status":"case","rules":["client.session_gossip","client.generic_gossip"],"note":"Enable cluster-time gossip when a deployment supplies cluster time and distinguish the client and session values."},
