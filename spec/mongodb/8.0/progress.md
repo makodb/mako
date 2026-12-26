@@ -15013,6 +15013,16 @@ version at a successful rewrap. All 2,215 key vault steps passed
 with 1.21.3 in 132 seconds. The report replayed, two manifests
 agreed and 4,100 offline checks passed. No Mako run.
 
+**Check ordered write sizes before automatic encryption**
+(`c0a9ee86298a2728`, 23,635 histories, 5,865 rules, 2,811 documents).
+For the plain local schema, the collection API stored a single
+2,100,000 byte field. Client bulkWrite refused it before analysis,
+matching the separate C size check. Both APIs split larger pairs
+and preserved all rows. The two independent schema warning checks
+differed. Library diagnostics did not count. The key vault report
+replayed with 2,294 of 2,295 primary steps passing. Two manifests
+agreed and 4,108 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

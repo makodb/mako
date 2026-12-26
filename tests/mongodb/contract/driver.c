@@ -3,6 +3,7 @@
  * work (including cursor iteration and command monitoring) uses libmongoc. */
 #include "driver.h"
 #ifdef MONGODB_ENCRYPTION_ADAPTER
+void automatic_batch(mongoc_client_t *client, const bson_t *req, bson_t *out);
 bool vault_closed(void);
 void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor, const bson_t *req, bson_t *out);
 void vault_observe(const bson_t *req, bson_t *out);
@@ -1573,6 +1574,11 @@ int main(int argc, char **argv) {
             invoke_oidc(actor->client, req, &result);
             BSON_APPEND_BOOL(&result, "loggedError", logged_error);
 #ifdef MONGODB_ENCRYPTION_ADAPTER
+        } else if (bson_has_field(req, "automaticBatch")) {
+            if (actor != actors || pooled || actor->session || !vault_closed()) return 2;
+            warned = false;
+            automatic_batch(actor->client, req, &result);
+            BSON_APPEND_BOOL(&result, "warned", warned);
         } else if (bson_has_field(req, "vault") || bson_has_field(req, "queryable")) {
             if (pooled || actor->session || (actor != actors && (actor != actors + 1 ||
                 !bson_has_field(req, "vault") || bson_has_field(req, "queryable")))) return 2;

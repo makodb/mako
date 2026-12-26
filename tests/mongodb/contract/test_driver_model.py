@@ -64,7 +64,7 @@ class DriverModelTests(unittest.TestCase):
                     binary = driver.vault_build.ADAPTER if encrypted else "driver"
                     self.assertEqual(driver.compile_adapter(tmp, True, encryption=encrypted), Path(tmp) / binary)
                     self.assertCountEqual(linked, [p.name for p in driver.HOME.glob("driver*.c")
-                                                   if encrypted or p.name != "driver_vault.c"])
+                                                   if encrypted or p.name not in ("driver_vault.c", "driver_batch.c")])
                     self.assertEqual(linked[0], "driver.c")
                 self.assertEqual(list(Path(tmp).iterdir()), [])
 

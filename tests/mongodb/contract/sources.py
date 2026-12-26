@@ -34,6 +34,7 @@ CRYPT_SOURCES = ("libmongocrypt/src/mongocrypt.h",
                  "libmongocrypt/src/mongocrypt-kms-ctx-private.h",
                  "libmongocrypt/src/mongocrypt-kms-ctx.c",
                  "libmongocrypt/src/mongocrypt-opts.c",
+                 "libmongocrypt/test/data/mongocryptd-reply-no-encryption-needed.json",
                  "libmongocrypt/test/test-mongocrypt-ctx-encrypt.c")
 RELEASE_FILE = re.compile(r"release/(?:src/mongo/[\w./-]+\.idl|jstests/[\w./-]+\.(?:js|json)"
                           r"|src/mongo/(?:[\w-]+/)*[\w-]+_test\.cpp|src/mongo/bson/bson_depth\.h"

@@ -1233,6 +1233,20 @@
       ],
       "reason": "The Google callback must surface the body of a non-success response. Test the body independently from stopping before authentication when the fixture supplies an exception from the HTTP layer."
     },
+    "client.batch_bulk_large_c": {
+      "kind": "driver",
+      "related": [
+        "client.batch_single_write"
+      ],
+      "reason": "The general single-write exception and the pinned C client bulk operation check predict opposite results. Compare the local size error and absence of any command separately."
+    },
+    "client.batch_schema_warning": {
+      "kind": "driver",
+      "related": [
+        "client.batch_local_schema"
+      ],
+      "reason": "The driver rule requires a warning for a local schema without encrypted fields. Observe diagnostics independently of the success of each write."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

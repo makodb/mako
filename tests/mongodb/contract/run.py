@@ -1112,6 +1112,21 @@ def execute(target, plans, deployment, report, adapter):
                             deployment.transition(step)
                         check_public_result(plan, index, step, advance(), env, report, passed)
                         report["passedSteps"] += 1
+            elif type(plan) is key_vault.Program and step.request.get("automaticBatch") is True:
+                import automatic_target
+                native = adapter.driver if isinstance(adapter, Adapters) else adapter
+                index = 1
+                actual = automatic_target.observe(native, deployment.port, plan)
+                report["automaticBatches"].append({"history": plan.name, "sample": actual})
+                try:
+                    check_public_result(plan, index, step, actual, env, report, passed)
+                    report["passedSteps"] += 1
+                except Violation as error:
+                    if type(step) is not ComparedCall:
+                        raise
+                    report["sourceReviews"].append({"history": plan.name, "step": index, "rule": step.review.rule,
+                                                    "matched": wire.comparison(step.review, actual)})
+                    record_failure(target, failures, plan, index, step, error, terminal=True)
             elif type(plan) in (queryable.Program, key_vault.Program):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 with driver.live_encryption(native, deployment.port, plan, env) as advance:
@@ -1951,6 +1966,7 @@ def empty_counts():
             "ocspPaths": [],
             "ocspStaples": [],
             "scramReconnects": [],
+            "automaticBatches": [],
             "oidcFiles": [],
             "oidcProviders": [],
             "retryBudgets": [], "stalenessSamples": []}
@@ -2137,6 +2153,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "ocspPaths",
                       "ocspStaples",
                       "scramReconnects",
+                      "automaticBatches",
                       "oidcFiles",
                       "oidcProviders",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):

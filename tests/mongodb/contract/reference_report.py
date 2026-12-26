@@ -56,6 +56,7 @@ import identity_target
 import ocsp_target
 import staple_target
 import reconnect_target
+import automatic_target
 import oidc_files_target
 import oidc_providers_target
 import retry_budget_target
@@ -481,6 +482,8 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "ocspPaths": ocsp_target.summarize(report.get("ocspPaths", []), tasks, observed),
             "ocspStaples": staple_target.summarize(report.get("ocspStaples", []), tasks, observed),
             "scramReconnects": reconnect_target.summarize(report.get("scramReconnects", []), tasks, observed),
+            "automaticBatches": automatic_target.summarize(
+                report.get("automaticBatches", []), tasks, observed, report.get("publishedChecks", [])),
             "oidcFiles": oidc_files_target.summarize(
                 report.get("oidcFiles", []), tasks, observed, report.get("publishedChecks", [])),
             "oidcProviders": oidc_providers_target.summarize(

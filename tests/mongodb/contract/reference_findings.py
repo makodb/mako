@@ -240,6 +240,9 @@ TOPICS = (
     ("DNS resolution before URI option conflicts", "client.uri_dns_order"),
     ("Deadline without a selectable server", "client.timeout_no_server"),
     ("Tailable cursor deadline and collection type", "client.timeout_tail_block client.timeout_tail_ordinary"),
+    ("Automatic ordered write batching and local schema diagnostics",
+     "client.batch_automatic client.batch_single_write client.batch_bulk_budget client.batch_bulk_large_c "
+     "client.batch_ordinary client.batch_local_schema client.batch_schema_warning"),
     ("Key rewrap version requirement", "client.vault_rewrap_version"),
     ("Local key vault deadlines", "client.timeout_vault_create client.timeout_vault_encrypt client.timeout_vault_decrypt"),
     ("Human OIDC options in connection strings", "client.oidc_human_uri client.oidc_srv_uri"),

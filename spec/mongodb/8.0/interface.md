@@ -19093,6 +19093,26 @@ local rewrap call, require the loaded library to report 1.21.3 and
 keep the existing write and cold decryption checks. This run gives
 no live credit to the historical error branch.
 
+### Automatic encryption and ordered write sizes
+
+The collection and client bulk interfaces each receive the same ordered
+inserts. A local analysis peer checks the plain object schema, namespace,
+identifiers and filler, then returns the public no-encryption-needed reply.
+The C driver and libmongocrypt run normally. Each program starts on an
+empty one-voter deployment. Command events and an independent read of
+the stored rows must agree with the predicted batches. Reports retain
+identifiers after checking every byte of the filler.
+
+The published 2 MiB rule preserves a larger single-document allowance.
+For the C client bulk API, a separate predicate expects the local size
+error if the first operation cannot fit. With this namespace and default
+options the C formula allows 2,096,028 bytes of filler for one insert.
+Check one byte above it as well. For equal pairs the C code charges the
+namespace when first added. Test the last fitting pair and the first
+split. Keep missing schema warnings separate from load diagnostics.
+These examples cover automatic batching and the local schema branch.
+They do not exercise an Enterprise analyzer or encrypted-field expansion.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have
