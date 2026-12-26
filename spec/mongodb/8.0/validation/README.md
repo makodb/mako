@@ -1168,6 +1168,13 @@ on this revision. Several rules can depend on the same failed call.
 | Private driver programs | 28 | 19 |
 | Total | 276 | 221 |
 
+The [rule index](discovery-rules.md) links each of the 497 rules to a
+missed location and any decision in the ledger. Of the 221 without a
+passing site, 155 have a direct decision, 34 are mentioned in another
+decision and 32 have neither link. The 8,831 missed rule checks share
+observations. They are counted independently of the number of failed
+steps, predictions and programs.
+
 All 2,662 independent predictions received a verdict. Only 1,233
 matched. These include competing interpretations, so there is no
 single expected pass rate. Of 6,303 [published assertion sites](discovery-assertions.json)
@@ -1210,7 +1217,7 @@ To check the indexes from the repository root, run
 
 ```sh
 base=spec/mongodb/8.0/validation/discovery
-for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles checkpoint_report
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles checkpoint_report rule_report
 do
   python3 tests/mongodb/contract/"$tool".py --revision 7d8cd2afcc "$base-options.json"
 done

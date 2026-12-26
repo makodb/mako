@@ -14074,6 +14074,14 @@ Of 4,482 private programs, 4,275 matched. All nine derived indexes
 reproduced byte for byte. Keep later changes, including API enforcement
 and replica discovery, separate from this result. No Mako run.
 
+**Rules without full evidence**
+([21,416 audited histories](validation/discovery-rules.md),
+revision `7d8cd2afcc`). Reconciled 8,831 missed rule checks across
+497 rules against their original locations and totals. Of the 221
+rules with no passing evidence, 32 have no direct or related decision
+in the frozen ledger. All 32 focused reporting tests passed and two
+hash seeds reproduced the same index. No endpoint run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

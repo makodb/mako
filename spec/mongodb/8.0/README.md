@@ -16,7 +16,8 @@ has a verdict. The [43 topics](validation/discovery-checkpoint.md#topics-without
 identify the 132 first differences without a matching alternate
 prediction. [Other differences](validation/discovery-findings.md)
 and [gated assertions](validation/discovery-assertions.json) remain
-open. No command is certified complete.
+open. See [each rule without full evidence](validation/discovery-rules.md)
+for a missed example and any linked decision. No command is certified complete.
 
 This directory is the boundary between published MongoDB behavior and
 the Mako implementation. See the [roadmap](../../../docs/architecture/mongodb-8-roadmap.md)
