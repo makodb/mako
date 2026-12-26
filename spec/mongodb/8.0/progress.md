@@ -14837,6 +14837,17 @@ Node reported two failed events. These controlled Community errors
 establish no positive search service behavior. The report replayed,
 two manifests agreed and 4,005 offline checks passed. No Mako run.
 
+**Compare structured pool logs with the prescribed connection fields**
+(`418e5df39a3017fe`, 23,476 histories, 5,701 rules, 2,777 documents).
+PyMongo matched six of twelve primary checks. On idle and stale
+closure both independent lifecycle checks passed, with different
+reason strings. The constructor rejected a zero idle or wait limit
+alone and the joint zero case. A zero maximum size was logged, a
+zero minimum was omitted. The timed checkout, handshake, shutdown,
+network error, explicit settings and level checks retain their own
+evidence. The report replayed, two manifests agreed and 4,011 offline
+checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

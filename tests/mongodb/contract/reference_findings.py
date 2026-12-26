@@ -326,6 +326,11 @@ TOPICS = (
      "client.search_helper_node_update client.search_helper_node_drop "
      "client.search_helper_node_drop_missing client.search_helper_node_all "
      "client.search_helper_node_named client.search_helper_node_list_missing"),
+    ("Structured connection logs",
+     "client.pool_log_default client.pool_log_options client.pool_log_zero client.pool_log_info "
+     "client.pool_log_idle client.pool_log_stale client.pool_log_disconnect "
+     "client.pool_log_timeout client.pool_log_zero_idle client.pool_log_zero_wait "
+     "client.pool_log_zero_size client.pool_log_zero_minimum"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

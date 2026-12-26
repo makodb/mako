@@ -152,6 +152,7 @@ class SuiteTests(unittest.TestCase):
                             "monitor-deadlines": helpers,
                             "socket-deadlines": helpers,
                             "search-helpers": helpers,
+                            "pool-logging": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

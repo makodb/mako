@@ -133,6 +133,7 @@ def command_line():
                                           "monitor-deadlines",
                                           "socket-deadlines",
                                           "search-helpers",
+                                          "pool-logging",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

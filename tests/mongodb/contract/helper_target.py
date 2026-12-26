@@ -417,6 +417,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if plan.suite == contract.search_helpers.SUITE:
         import search_helper_target
         return search_helper_target.observe(ports, plan.steps[0].request, node)
+    if plan.suite == contract.pool_logging.SUITE:
+        import pool_logging_target
+        return pool_logging_target.observe(ports, plan.steps[0].request)
     if plan.suite == contract.retry_budget.SUITE:
         import retry_budget_target
         return retry_budget_target.observe(ports, plan.steps[0].request)

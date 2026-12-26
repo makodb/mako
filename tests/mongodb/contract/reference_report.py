@@ -38,6 +38,7 @@ import logical_end_target
 import monitor_budget_target
 import socket_budget_target
 import search_helper_target
+import pool_logging_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -439,6 +440,8 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "socketClock": socket_budget_target.summarize(report.get("socketClock", []), tasks, observed),
             "searchCalls": search_helper_target.summarize(
                 report.get("searchCalls", []), tasks, observed, report.get("publishedChecks", [])),
+            "poolMessages": pool_logging_target.summarize(
+                report.get("poolMessages", []), tasks, observed, report.get("publishedChecks", [])),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(
