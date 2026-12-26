@@ -3,7 +3,7 @@ import unittest
 
 import contract
 import driver
-from mongo80 import routed_txn, transaction_selection as sample
+from mongo80 import distinct_priming, routed_txn, transaction_selection as sample
 from mongo80.terms import Bind, Ref, Violation, check
 
 
@@ -11,6 +11,7 @@ class RouterSelection(unittest.TestCase):
     def test_selection_from_same_session_after_commit(self):
         plans = contract.compile_plans(sample.SUITE)
         self.assertEqual(plans, [routed_txn.bootstrap(), *sample.histories()])
+        self.assertEqual(contract.compile_plans("distinct-priming"), [routed_txn.bootstrap(), *distinct_priming.histories()])
         for plan, transaction in zip(plans[1:], [True, False], strict=True):
             starts = [s.expect.fields["events"][0] for s in plan.steps if s.command == "find"]
             commits = [s.expect.fields["events"][0] for s in plan.steps if s.command == "commitTransaction"]
@@ -48,6 +49,39 @@ class RouterSelection(unittest.TestCase):
                           dict(result, reads=49), dict(result, readHosts=["b", "b"])):
                 with self.assertRaises(Violation):
                     check(last, wrong, identity)
+
+    def test_each_router_precedes_transaction_on_separate_client(self):
+        plans = distinct_priming.histories()
+        self.assertEqual(len(plans), 4)
+        for plan in plans:
+            first, second, read = [s for s in plan.steps if s.command == "distinct"]
+            offset = plan.steps.index(first)
+            self.assertEqual(plan.steps.index(second), offset + 1)
+            self.assertTrue(all(s.request.get("clientSlot") == 1 for s in plan.steps[:offset + 3]))
+            self.assertEqual(plan.steps[offset + 2].request["api"], "mongoc_server_descriptions_destroy_all")
+            self.assertTrue(all("clientSlot" not in s.request for s in plan.steps[offset + 3:]))
+            self.assertEqual(plan.steps[offset + 3].request["api"], "mongoc_client_start_session")
+            initial = first.request["primeRouter"]
+            self.assertEqual(initial, int(plan.name.endswith("reverse")))
+            self.assertEqual(second.request["primeRouter"], 1 - initial)
+            a, b = [s.expect.fields["events"][0] for s in (first, second)]
+            self.assertEqual([a["host"], b["host"]], [sample.ROUTERS[initial], sample.ROUTERS[1 - initial]])
+            bindings = {}
+            check(a["server"], 21, bindings)
+            with self.assertRaises(Violation):
+                check(b["server"], 21, bindings)
+            check(b["server"], 34, bindings)
+            for event in (a, b):
+                self.assertTrue({"txnNumber", "startTransaction", "autocommit"} <= set(event["command"].absent))
+            transaction = read.expect.fields["events"][0]["command"].fields
+            self.assertTrue(transaction["startTransaction"])
+            self.assertIs(transaction["autocommit"], False)
+            self.assertEqual(transaction["query"], {"x": {"$gte": 8}} if initial else {})
+            altered = replace(second, request={**second.request, "primeRouter": initial})
+            for replacement in ((), (altered,), (replace(second, request={**second.request, "clientSlot": 2}),)):
+                steps = (*plan.steps[:offset + 1], *replacement, *plan.steps[offset + 2:])
+                with self.assertRaisesRegex(ValueError, "unregistered distinct priming"):
+                    driver.connection_string((27027, 27028), replace(plan, steps=steps), None)
 
     def test_two_distinct_mongoses_and_exact_program(self):
         plan = sample.history(True)

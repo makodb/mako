@@ -14583,6 +14583,16 @@ still differed. All reports replayed, two manifests agreed and 3,923
 offline checks passed. The [driver review](driver-review.md) has 81
 open entries. No Mako run.
 
+**Prepare both routers before distinct in a transaction**
+(`eb1e5b9e1c7bb626`, 23,227 histories, 5,459 rules, 2,776 documents).
+On a two-router cluster a separate client sent distinct outside any
+transaction to each discovered endpoint. The application then checked
+distinct values and committed or aborted on its chosen router. Both
+orders passed. The new selection, transaction controls and client
+lifetime checks matched 628 of 628 steps in 22 histories. The three
+reports replayed, two manifests agreed and 3,924 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -35,7 +35,7 @@ from mongo80 import server_discovery, server_faults, server_recovery, server_ret
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80 import session_methods
-from mongo80 import transaction_selection
+from mongo80 import transaction_selection, distinct_priming
 from mongo80 import session_fork, session_preference, session_reuse
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import cursor_outage_client
@@ -1009,7 +1009,10 @@ def connection_string(port, plan, trust):
         uri = uri.replace("/?", "/" + database + "?", 1)
         if source is not None:
             uri += "&authSource=" + quote(source, safe="")
-    if plan.name.startswith(transaction_selection.PREFIX) or any(
+    if distinct_priming.selected(plan):
+        if not distinct_priming.registered(plan):
+            raise ValueError("unregistered distinct priming")
+    elif plan.name.startswith(transaction_selection.PREFIX) or any(
             {"sampleRouters", "observeTxnHost"}.intersection(s.request) for s in plan.steps):
         if not transaction_selection.registered(plan):
             raise ValueError("unregistered transaction selection")

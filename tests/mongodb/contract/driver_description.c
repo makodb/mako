@@ -112,13 +112,22 @@ bool invoke_description(mongoc_client_t *client, description_state_t *state,
             success = state->current != NULL;
         }
     } else if (!strcmp(api, "mongoc_client_command_simple_with_server_id") &&
-               bson_has_field(req, "observeSelected")) {
-        if (state->id && !state->current) {
+               (bson_has_field(req, "observeSelected") || bson_has_field(req, "primeRouter"))) {
+        uint32_t id = state->id;
+        bson_iter_t it;
+        if (bson_iter_init_find(&it, req, "primeRouter")) {
+            if (!BSON_ITER_HOLDS_INT32(&it) || !state->have_array || state->count != 2 ||
+                bson_iter_int32(&it) < 0 || bson_iter_int32(&it) > 1) exit(2);
+            description_t *sd = state->array[bson_iter_int32(&it)];
+            if (strcmp(mongoc_server_description_type(sd), "Mongos")) exit(2);
+            id = mongoc_server_description_id(sd);
+        }
+        if (id && !state->current) {
             bson_error_t error = {0};
             bson_t cmd, reply;
             subdoc(req, "command", &cmd);
             success = mongoc_client_command_simple_with_server_id(
-                client, text(req, "database"), &cmd, NULL, state->id, &reply, &error);
+                client, text(req, "database"), &cmd, NULL, id, &reply, &error);
             BSON_APPEND_DOCUMENT(output, "reply", &reply);
             if (!success) BSON_APPEND_UTF8(output, "error", error.message);
             bson_destroy(&cmd);

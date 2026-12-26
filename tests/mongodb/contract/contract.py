@@ -34,7 +34,7 @@ from mongo80 import dedicated, dedicated_auto, dedicated_load, dedicated_ranges,
 from mongo80 import drain_last, jumbo, metadata_indexes, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import transaction_backoff, transaction_timeout
-from mongo80 import transaction_defaults, transaction_selection
+from mongo80 import transaction_defaults, transaction_selection, distinct_priming
 from mongo80 import transaction_rejections
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
@@ -1477,7 +1477,10 @@ def validate(plans, rules, layer="wire"):
                                              or any(api_primary.OBSERVER in s.rules for s in plan.steps))
         if primary_move and not api_primary.registered(plan):
             raise ValueError("invalid two-shard API primary move")
-        watch = layer == "client" and not (catalog_txn or count_view or qe or session_method
+        priming = layer == "client" and distinct_priming.selected(plan)
+        if priming and not distinct_priming.registered(plan):
+            raise ValueError(f"invalid distinct priming in {plan.name}")
+        watch = layer == "client" and not priming and not (catalog_txn or count_view or qe or session_method
                                            or aborted_upload or primary_move) and (
                                        plan.name.startswith("driver-stream_published_")
                                        or any(watch_rules.intersection(s.rules)
@@ -1557,6 +1560,8 @@ def validate(plans, rules, layer="wire"):
                        same_pattern(plan, transfer_handoff.bootstrap()) or same_pattern(plan, router_watches().get(plan.name)))
             if not allowed:
                 raise ValueError(f"invalid transfer handoff in {plan.name}")
+        elif priming:
+            pass  # Already checked both distinct targets and their order.
         elif layer == "client" and (plan.name.startswith(transaction_selection.PREFIX) or any(
                 {"sampleRouters", "observeTxnHost"}.intersection(s.request)
                 or {transaction_selection.DISCOVER, transaction_selection.NEW,
@@ -1820,7 +1825,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid forked session schedule")
         elif direct_client and plan.name.startswith(session_reuse.PREFIX):
             check_session_order(plan)
-        elif direct_client and not session_method:
+        elif direct_client and not session_method and not priming:
             if not error_program and not discovery and plan not in client_lifetime.histories():
                 raise ValueError(f"invalid single-client lifetime in {plan.name}")
         elif layer == "client" and any(
@@ -1853,7 +1858,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View
                                     or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
-            if (not plan.name.startswith(transaction_selection.PREFIX)
+            if (not priming and not plan.name.startswith(transaction_selection.PREFIX)
                     and not member_scan.approved(plan)
                     and plan not in descriptions.clients() and plan not in stable_client.ordinary(cursor_client.affinity())
                     and plan not in discovery_log_cases()):
@@ -2332,7 +2337,10 @@ def validate(plans, rules, layer="wire"):
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
                 logins = local_logins[step.router if cache_session else 0]
-                if session_method:
+                if priming:
+                    if type(slot) is not int or slot != 1:
+                        raise ValueError("invalid internal client for distinct")
+                elif session_method:
                     second = {session_methods.FOREIGN, session_gridfs.HANDLES, session_watch.INVALID,
                               session_bulk.INVALID}
                     if type(slot) is not int or slot != 1 or not second.intersection(step.rules):
@@ -4118,6 +4126,8 @@ def _suites():
     clients.extend(paired_router_clients)
     transaction_samples = transaction_selection.histories()
     clients.extend(transaction_samples)
+    prepared_distinct = distinct_priming.histories()
+    clients.extend(prepared_distinct)
     pins = pinning_cases()
     clients.extend(pins)
     placement_clients = list(stable_client.ordinary(placement_cases.clients()))
@@ -4621,6 +4631,7 @@ def _suites():
             socket_timeouts.SUITE: socket_profiles,
             "primary-change": elections,
             "runner-programs": runner_programs,
+            "distinct-priming": [routed_txn.bootstrap(), *prepared_distinct],
             "runner-crud": runner_crud_plans,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
