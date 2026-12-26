@@ -18944,6 +18944,37 @@ hostname verification before a driver greeting. A trust failure
 alone cannot satisfy a hostname mismatch. No external lookup is
 needed for the mismatched name.
 
+### Unknown reply sections
+
+The [reply tests](mongo80/reply_sections.py) pass unchanged ping
+requests to the local server. At the C client boundary, compare an
+unchanged reply with two cases containing an unrecognized payload
+type, once in the first section and once following a complete
+body. In both cases require a protocol error and a failed callback.
+The client must close the socket while still running, before
+the test submits the next operation. Then another ping must succeed
+on a new connection. In the control both pings must use the same
+socket. This evidence concerns client handling of a reply.
+
+### Waiting for minimum pool size in a unified test
+
+The [pool initialization cases](mongo80/pool_preparation.py) model
+the runner's setup phase with real PyMongo pool and heartbeat
+callbacks. The pinned C test runner skips minimum population tests.
+When both a positive minimum and a wait limit are set, discover all
+fixture endpoints and count distinct ready connection IDs per
+data-bearing pool. A closed connection no longer counts, and a
+clear resets its pool. Waiting must finish within the client's
+millisecond budget. Suppress connection and discovery setup events
+and logs before delivering test observations.
+
+Require two ready connections in each of two router pools and in
+a separate standalone case. Block connection creation in another
+case. It must report a setup timeout at 1,800 ms and issue no
+application ping. With no wait option or a zero minimum, skip the
+wait and observe a normal checkout for the ping. A mixed topology
+with a non-data-bearing member has a synthetic runner test only.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

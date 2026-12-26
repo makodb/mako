@@ -145,6 +145,8 @@ def command_line():
                                           "overload-options",
                                           "prewrite-labels",
                                           "service-certificates",
+                                          "reply-sections",
+                                          "pool-preparation",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

@@ -678,6 +678,10 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_DOCUMENT(output, "reply", &reply);
         if (!ok && database) {
             bson_t issue = BSON_INITIALIZER;
+            if (bson_has_field(req, "section") && bson_has_field(req, "observeAttempts")) {
+                BSON_APPEND_BOOL(&issue, "invalidReply", error.domain == MONGOC_ERROR_PROTOCOL &&
+                                                           error.code == MONGOC_ERROR_PROTOCOL_INVALID_REPLY);
+            }
             if (bson_has_field(req, "loginCase")) {
                 BSON_APPEND_BOOL(&issue, "authenticationError", error.domain == MONGOC_ERROR_CLIENT &&
                                                                error.code == MONGOC_ERROR_CLIENT_AUTHENTICATE);

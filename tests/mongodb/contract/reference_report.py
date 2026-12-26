@@ -50,6 +50,8 @@ import foreground_target
 import overload_option_target
 import prewrite_target
 import service_cert_target
+import reply_sections_target
+import preparation_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -467,6 +469,8 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "prewriteLabels": prewrite_target.summarize(
                 report.get("prewriteLabels", []), tasks, observed, report.get("publishedChecks", [])),
             "serviceCertificates": service_cert_target.summarize(report.get("serviceCertificates", []), tasks, observed),
+            "replySections": reply_sections_target.summarize(report.get("replySections", []), tasks, observed),
+            "poolPreparation": preparation_target.summarize(report.get("poolPreparation", []), tasks, observed),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(

@@ -284,6 +284,8 @@ from mongo80 import foreground_checks
 from mongo80 import overload_options
 from mongo80 import prewrite_labels
 from mongo80 import service_certificates
+from mongo80 import reply_sections
+from mongo80 import pool_preparation
 from mongo80 import budget_options, budget_sessions, catalog_deadlines, read_deadlines, retry_budget
 from mongo80 import catalog_enumeration, enumerate_collections, ocsp_prose, scram_prose, secondary_seeds
 from mongo80 import description_times, server_choice
@@ -4312,6 +4314,8 @@ def _suites():
             overload_options.SUITE: [p for p in helpers if p.suite == overload_options.SUITE],
             prewrite_labels.SUITE: [p for p in helpers if p.suite == prewrite_labels.SUITE],
             service_certificates.SUITE: [p for p in helpers if p.suite == service_certificates.SUITE],
+            reply_sections.SUITE: [p for p in helpers if p.suite == reply_sections.SUITE],
+            pool_preparation.SUITE: [p for p in helpers if p.suite == pool_preparation.SUITE],
             retry_budget.SUITE: [p for p in helpers if p.suite == retry_budget.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],

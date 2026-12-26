@@ -97,6 +97,7 @@ def selected(suite, case):
                                contract.retry_origin.SUITE,
                                contract.scan_cooldown.SUITE,
                                contract.prewrite_labels.SUITE,
+                               contract.pool_preparation.SUITE,
                                contract.retry_budget.SUITE,
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
                                contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
@@ -939,6 +940,10 @@ def execute(target, plans, deployment, report, adapter):
                     report["prewriteLabels"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.service_certificates.SUITE:
                     report["serviceCertificates"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.reply_sections.SUITE:
+                    report["replySections"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.pool_preparation.SUITE:
+                    report["poolPreparation"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1915,6 +1920,8 @@ def empty_counts():
             "overloadOptions": [],
             "prewriteLabels": [],
             "serviceCertificates": [],
+            "replySections": [],
+            "poolPreparation": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2055,6 +2062,8 @@ def evaluate_groups(target, binary, groups, adapter):
                       "overloadOptions",
                       "prewriteLabels",
                       "serviceCertificates",
+                      "replySections",
+                      "poolPreparation",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

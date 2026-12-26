@@ -164,6 +164,8 @@ class SuiteTests(unittest.TestCase):
                             "overload-options": helpers,
                             "prewrite-labels": helpers,
                             "service-certificates": helpers,
+                            "reply-sections": helpers,
+                            "pool-preparation": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

@@ -388,6 +388,13 @@ TOPICS = (
     ("TLS service names",
      "client.service_certificate_dns client.service_certificate_address "
      "client.service_certificate_mismatch"),
+    ("Unknown reply sections",
+     "client.reply_sections_ordinary client.reply_sections_unknown "
+     "client.reply_sections_trailing"),
+    ("Pre-test connection requirements",
+     "client.pool_preparation_single client.pool_preparation_routers "
+     "client.pool_preparation_timeout client.pool_preparation_omitted "
+     "client.pool_preparation_zero"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "
