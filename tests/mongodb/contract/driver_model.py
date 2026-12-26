@@ -18,6 +18,7 @@ import driver_tail
 import grid_indices
 import loss
 import peer_calls
+from mongo80 import bulk_cleanup
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
 from mongo80 import index_controls
@@ -291,7 +292,9 @@ class Peer(socketserver.BaseRequestHandler):
                     elif peer.stream_fallback:
                         verify_command(message, event, limits, peer.bindings,
                                        ("aggregate", "find", "getMore", "killCursors", "endSessions"))
-                    elif peer.bulk:
+                    elif peer.bulk_cleanup and event["name"] != "bulkWrite":
+                        verify_command(message, event, limits, peer.bindings, ("getMore", "killCursors"))
+                    elif peer.bulk or peer.bulk_cleanup:
                         verify_bulk(message, event, limits, peer.bindings)
                     elif peer.grid:
                         if event["name"] == "delete":
@@ -518,6 +521,7 @@ def exercise(binary, case, plan, replies):
         peer.grid = peer.inspect_indices or isinstance(
             case, (grid_removal.Case, grid_streams.Case, grid_partial.Case, grid_rejection.Case))
         peer.bulk = isinstance(case, bulk_failures.Case)
+        peer.bulk_cleanup = isinstance(case, bulk_cleanup.Case)
         peer.write_error = isinstance(case, (write_responses.Case, client_errors.Case))
         peer.silent_hint = isinstance(case, silent_hints.Case)
         peer.bindings = {}
@@ -604,6 +608,10 @@ def exercise(binary, case, plan, replies):
         return {"requests": peer.received, "replies": 0}
     if peer.write_error:
         return {"requests": peer.received, "errorReplies": len(replies)}
+    if peer.bulk_cleanup:
+        if set(bindings) != {f"bulkRequest{i}" for i in range(3)} or peer.bindings:
+            raise Violation("missing bulk request identifier pair")
+        return {"requests": peer.received, "events": len(events)}
     if peer.bulk:
         if bindings != peer.bindings:
             raise Violation("generated identifier in event differs from sent operation")

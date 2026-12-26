@@ -15147,6 +15147,15 @@ aggregate stream controls passed all 30 steps. Both reports replayed,
 the two manifests agreed and 4,164 offline checks passed. The driver
 review now has 372 case groups and 411 partial groups. No Mako run.
 
+**Keep bulk write page and cleanup errors distinct**
+(`319f83055d51093b`, 23,794 histories, 5,919 rules, 2,811 documents).
+The [C cleanup programs](interface.md#client-bulk-error-programs)
+matched all four cases. Together with earlier controls, seven
+private calls and 27 live MongoDB steps passed. All three reports
+replayed, the two manifests agreed and 4,167 offline checks passed.
+The 373 driver case groups describe the exercised portions only.
+410 groups remain partial and 38 disputed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

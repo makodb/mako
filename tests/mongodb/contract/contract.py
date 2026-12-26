@@ -306,6 +306,7 @@ from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import limit_cases, setter_mapping
+from mongo80 import bulk_cleanup
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
 from mongo80 import bulk_namespace, bulk_payload, bulk_silent
@@ -2673,6 +2674,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  retry_selection.SUITE: (retry_selection, set(retry_selection.METHODS)),
                  "count": (estimated, {"count"}),
                  "bulk-errors": (bulk_failures, {"bulkWrite"}),
+                 bulk_cleanup.SUITE: (bulk_cleanup, {"bulkWrite", "getMore", "killCursors"}),
                  "write-errors": (retry_errors, {"insert", "delete", "update", "findAndModify", "endSessions"}),
                  "error-api": (client_errors, {"insert"}),
                  "grid-removal": (grid_removal, {"listIndexes", "createIndexes", "find", "delete"}),

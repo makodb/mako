@@ -13735,6 +13735,25 @@ modifier assignment counts zero under both readings.
 
 ### Client bulk error programs
 
+The [cleanup programs](mongo80/bulk_cleanup.py) in
+`driver-model --suite bulk-cleanup` exercise the
+[two error paths](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L812-L838)
+on a private peer. In a verbose two-insert batch report an inserted
+count of two and one individual confirmation. Confirm index 0 for
+ordered and index 1 for unordered execution. Return code 8 on the
+continuation. Accept cleanup in the control and return code 43 on
+the same live cursor in the other case.
+
+Require the summary and only the confirmed insertion under its
+original index. Keep the getMore error and its full reply in the
+[C exception](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-bulkwrite.c#L1956-L1979).
+Check exactly three commands, each with a matching
+[start and completion](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L57-L64).
+On failed cleanup require the second failure reply on its own event.
+This is evidence of delivery through command monitoring. It establishes
+neither a second error field in the public result nor successful release
+of the cursor by the server.
+
 The [published errors](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/client-bulkWrite-errors.json)
 exercise three kinds of failure. In the [executable model](mongo80/bulk_failures.py),
 the caller's original zero-based operation index is stable throughout.

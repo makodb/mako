@@ -426,6 +426,7 @@ TOPICS = (
     ("OIDC test and Kubernetes file providers",
      "client.oidc_file_test client.oidc_file_test_c client.oidc_file_aks client.oidc_file_eks "
      "client.oidc_file_both client.oidc_file_both_c client.oidc_file_refresh"),
+    ("Bulk write result cursor cleanup", "client.bulk_cleanup_control client.bulk_cleanup_failed"),
     ("Built-in OIDC providers with in-memory responses",
      "client.oidc_provider_test client.oidc_provider_both client.oidc_provider_azure "
      "client.oidc_provider_azure_user client.oidc_provider_gcp client.oidc_provider_azure_error "
@@ -824,6 +825,8 @@ def collect(report, files):
     require(set(comparisons) == {key for key, r in rules.items() if "publishedAgainst" in r},
             "missing public requirement")
     expected = {(target, suite) for target, suites in MINIMUM.items() for suite in suites}
+    if "client.bulk_cleanup_failed" in rules:
+        expected.add(("driver-model", "bulk-cleanup"))
     if "client.uri_control_context" in rules:
         expected.add(("driver-model", "uri-controls"))
     for rule, key in (("client.vector_const_view", "bson-vectors"), ("client.bson_duplicates", "bson-prose"),

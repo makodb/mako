@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `a00773736b74cd39`. Regenerate with `coverage --matrix`.
+Snapshot `319f83055d51093b`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -898,7 +898,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 ### Driver requirement review
 
 The [line review](driver-review.md) accounts for 3,857 of 3,857 candidate lines in 92 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
-Of 1,038 review entries, 0 are open, 411 are partial and 38 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
+Of 1,038 review entries, 0 are open, 410 are partial and 38 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
 
 ### CRUD driver signatures
 
@@ -1072,11 +1072,12 @@ Local C programs select 133 additional libmongoc entry points and 43 libbson fun
 | uri-typed | 25 | 49 | 4 |
 
 
-The separate `driver-model` check has 284 cases covering 91 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 288 cases covering 93 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
 | api | `mongoc_database_command_simple, mongoc_client_set_server_api` | 10 |
+| bulk-cleanup | `mongoc_bulkwrite_execute` | 4 |
 | bulk-errors | `mongoc_bulkwrite_execute` | 3 |
 | commit | `mongoc_client_session_with_transaction` | 12 |
 | concern-events | `mongoc_collection_insert_one, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 1 |
