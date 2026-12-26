@@ -14430,6 +14430,16 @@ The library suite matched 4,126 of 4,262 calls. MongoDB matched all
 189 pool settings steps. Both reports replayed, two manifests agreed
 and 3,890 offline checks passed. No Mako run.
 
+**Measure effective discovery settings before the first connection**
+(`57d20f987e5ac3f2`, 23,003 histories, 5,400 rules, 2,775 documents).
+The [driver review](driver-review.md) covers 2,230 of 3,857 flagged
+lines. All 33 new programs matched. Read single-client and pool
+defaults, explicit overrides and effective zero values before checkout.
+The library suite matched 4,225 of 4,361 calls. MongoDB matched all 63
+heartbeat and topology steps. The first harness snapshot was invalidated
+by a test correction. The rerun passed 3,893 offline checks, replayed all
+three reports and used two agreeing manifests. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

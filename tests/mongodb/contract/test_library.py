@@ -14,7 +14,7 @@ class LibraryCalls(unittest.TestCase):
         cls.plans = {s.name.removeprefix("driver-library-"): s for s in library.histories()}
 
     def test_declared_surface_and_replacements(self):
-        self.assertEqual(len(self.plans), 18)
+        self.assertEqual(len(self.plans), 51)
         names = {step.request["api"] for plan in self.plans.values() for step in plan.steps}
         declarations = {r["name"]: r for r in sources.rows("functions")}
         self.assertTrue(names <= declarations.keys())

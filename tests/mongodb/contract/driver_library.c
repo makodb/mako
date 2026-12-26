@@ -222,7 +222,8 @@ static bool scan_call(const char *api, const bson_t *req, bson_t *out) {
 }
 
 bool library_query(const char *api, const bson_t *req, bson_t *out) {
-    if (bson_has_field(req, "discoveryFixture") || bson_has_field(req, "topologyProbe"))
+    if (bson_has_field(req, "discoveryFixture") || bson_has_field(req, "topologyProbe") ||
+        bson_has_field(req, "initialSettings"))
         return discovery_query(api, req, out);
     if (bson_has_field(req, "selectionFixture") || bson_has_field(req, "rttFixture"))
         return selection_query(api, req, out);

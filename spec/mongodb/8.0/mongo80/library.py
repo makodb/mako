@@ -77,7 +77,7 @@ def scan(once):
 
 
 def histories():
-    from . import encryption_options
+    from . import discovery_defaults, encryption_options
     return [program("handshake", call("handshake_data_append", HANDSHAKE, True,
                                      driverName="contract", driverVersion="1.0.0", platform="adapter")),
             program("log", *logging()), program("default-log", *routes()),
@@ -85,4 +85,5 @@ def histories():
                     call("rand_add", RANDOM, size=32, entropy=0.0), call("rand_status", RANDOM, 1)),
             program("path", *stream()), program("once", *scan(True)), program("wait", *scan(False)),
             program("default-scan", *scan(None)),
+            *discovery_defaults.histories(),
             *encryption_options.histories()]

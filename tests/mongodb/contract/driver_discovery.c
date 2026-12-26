@@ -5,6 +5,7 @@
 
 #define MONGOC_COMPILATION
 #include <mongoc/mongoc-client-private.h>
+#include <mongoc/mongoc-client-pool-private.h>
 #include <mongoc/mongoc-topology-description-apm-private.h>
 #include <mongoc/mongoc-topology-private.h>
 #undef MONGOC_COMPILATION
@@ -307,7 +308,47 @@ static bool topology_query(const char *api, const bson_t *req, bson_t *out) {
     return true;
 }
 
+/* Read the settings of an unopened client or an empty pool. No checkout,
+ * monitor start, simulated server reply or wall-clock inference is involved. */
+static bool initial_settings(const char *api, const bson_t *req, bson_t *out) {
+    const bool pooled = !strcmp(api, "mongoc_client_pool_new");
+    const bool parse = !strcmp(api, "mongoc_uri_new");
+    if (!pooled && !parse && strcmp(api, "mongoc_client_new_from_uri")) return false;
+    const char *address = text(req, "initialSettings");
+    static const char base[] = "mongodb://127.0.0.1/";
+    if (strncmp(address, base, sizeof base - 1)) return false;
+    mongoc_uri_t *uri = mongoc_uri_new(address);
+    if (parse) {
+        bool ok = BSON_APPEND_BOOL(out, "value", uri != NULL);
+        if (uri) mongoc_uri_destroy(uri);
+        return ok;
+    }
+    if (!uri) return false;
+    mongoc_client_pool_t *pool = pooled ? mongoc_client_pool_new(uri) : NULL;
+    mongoc_client_t *client = pooled ? NULL : mongoc_client_new_from_uri(uri);
+    mongoc_uri_destroy(uri);
+    if (!pool && !client) return false;
+    mongoc_topology_t *topology = pool ? _mongoc_client_pool_get_topology(pool) : client->topology;
+    mc_shared_tpld snapshot = mc_tpld_take_ref(topology);
+    bson_t value = BSON_INITIALIZER;
+    BSON_APPEND_BOOL(&value, "single", topology->single_threaded);
+    BSON_APPEND_BOOL(&value, "tryOnce", topology->server_selection_try_once);
+    BSON_APPEND_INT64(&value, "heartbeatMS", snapshot.ptr->heartbeat_msec);
+    BSON_APPEND_INT64(&value, "minimumMS", topology->min_heartbeat_frequency_msec);
+    BSON_APPEND_INT64(&value, "thresholdMS", topology->local_threshold_msec);
+    BSON_APPEND_INT64(&value, "selectionMS", topology->server_selection_timeout_msec);
+    BSON_APPEND_INT64(&value, "connectMS", topology->connect_timeout_msec);
+    if (client) BSON_APPEND_INT64(&value, "socketMS", client->cluster.socketcheckintervalms);
+    mc_tpld_drop_ref(&snapshot);
+    bool ok = BSON_APPEND_DOCUMENT(out, "value", &value);
+    bson_destroy(&value);
+    if (pool) mongoc_client_pool_destroy(pool);
+    if (client) mongoc_client_destroy(client);
+    return ok;
+}
+
 bool discovery_query(const char *api, const bson_t *req, bson_t *out) {
+    if (bson_has_field(req, "initialSettings")) return initial_settings(api, req, out);
     if (bson_has_field(req, "topologyProbe")) return topology_query(api, req, out);
     if (!discovery_handles_closed()) return false;
     bool owned = !strcmp(api, "mongoc_topology_description_new_copy");
