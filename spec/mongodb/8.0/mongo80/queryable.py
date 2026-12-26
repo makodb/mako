@@ -157,6 +157,11 @@ def applies(plan):
     # fixture. They have a separate, exact registration in vault_programs.
     if type(plan) is vault.Program and plan.profile == replica.VAULT_FAULTS:
         return False
+    # The KMS constructor uses the same API with automatic analysis
+    # disabled. Its complete input is checked by vault_programs.
+    if (type(plan) is vault.Program and plan.profile == vault.PROFILE and len(plan.steps) == 1
+            and plan.steps[0].request.get("kmsTLS") is True):
+        return False
     return plan.profile == PROFILE or isinstance(plan, Program) or any(
         "queryable" in s.request or s.request.get("api") == ENABLE or s.request.get("api", "").startswith(OPTS)
         for s in plan.steps)

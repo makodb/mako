@@ -176,6 +176,19 @@ def check_public_result(plan, index, step, actual, env, report, passed):
     passed.update(rules)
 
 
+def check_vault_observation(target, plan, index, step, actual, env, report, passed):
+    """Keep the independent predicate for a fully decoded, terminal C result."""
+    try:
+        check_public_result(plan, index, step, actual, env, report, passed)
+        report["passedSteps"] += 1
+    except Violation as error:
+        if type(plan) is not key_vault.Program or type(step) is not ComparedCall or not terminal_review(plan, index):
+            raise
+        report["sourceReviews"].append({"history": plan.name, "step": index, "rule": step.review.rule,
+                                        "matched": wire.comparison(step.review, actual)})
+        record_failure(target, report["failures"], plan, index, step, error, terminal=True)
+
+
 def example_verdict(plans, report):
     planned = [example_site(plan, i, step) for plan in plans for i, step in enumerate(plan.steps, 1)
                if type(step) is PublishedCall]
@@ -1118,21 +1131,12 @@ def execute(target, plans, deployment, report, adapter):
                 index = 1
                 actual = automatic_target.observe(native, deployment.port, plan)
                 report["automaticBatches"].append({"history": plan.name, "sample": actual})
-                try:
-                    check_public_result(plan, index, step, actual, env, report, passed)
-                    report["passedSteps"] += 1
-                except Violation as error:
-                    if type(step) is not ComparedCall:
-                        raise
-                    report["sourceReviews"].append({"history": plan.name, "step": index, "rule": step.review.rule,
-                                                    "matched": wire.comparison(step.review, actual)})
-                    record_failure(target, failures, plan, index, step, error, terminal=True)
+                check_vault_observation(target, plan, index, step, actual, env, report, passed)
             elif type(plan) in (queryable.Program, key_vault.Program):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 with driver.live_encryption(native, deployment.port, plan, env) as advance:
                     for index, step in enumerate(plan.steps, 1):
-                        check_public_result(plan, index, step, advance(), env, report, passed)
-                        report["passedSteps"] += 1
+                        check_vault_observation(target, plan, index, step, advance(), env, report, passed)
             elif type(plan) is cursor_outage_client.Program:
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 for port, segment in cursor_clients(plan, deployment):

@@ -1254,6 +1254,13 @@
       ],
       "reason": "The declaration and the C API require strings. The spawning prose shows a numeric second argument. Check that reading independently from the typed rejection."
     },
+    "client.kms_tls_message": {
+      "kind": "driver",
+      "related": [
+        "client.kms_tls_required"
+      ],
+      "reason": "The published TLS requirement gives a distinct message for disabling TLS. C rejects the option name via its general prohibition before processing the value."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

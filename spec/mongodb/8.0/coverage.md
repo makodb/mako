@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `e1677bb89980552d`. Regenerate with `coverage --matrix`.
+Snapshot `f1d26fb617583f2e`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -90,7 +90,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | depth-hundred | 8 | 0 | 38 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | depth-minimum | 4 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | historical-series | 1 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
-| key-vault-replica | 87 | 0 | 4 | 0 | 0 | 0 | 1785 | 0 | 48 | 470 | 0 | 0 |
+| key-vault-replica | 113 | 0 | 4 | 0 | 0 | 0 | 1811 | 0 | 48 | 470 | 0 | 0 |
 | key-vault-write-concern | 10 | 0 | 4 | 0 | 0 | 0 | 190 | 0 | 0 | 60 | 0 | 0 |
 | log-rename | 19 | 0 | 36 | 0 | 0 | 0 | 41 | 0 | 0 | 41 | 0 | 0 |
 | log-reopen | 8 | 0 | 37 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -223,6 +223,7 @@ The ledger retains 27 primary rules after 64 missed checks at their cited audits
 - `client.input_year_equivalent` has 3 independent public checks alongside `client.input_year_controls`. Check the corresponding server interpretation through the monitored C aggregate. Require identical request events, controls and row order on the two readings.
 - `client.input_zone_equivalent` has 9 independent public checks alongside `client.input_zone_controls`. Check the corresponding server interpretation through the monitored C aggregate. Require identical request events, controls and row order on the two readings.
 - `client.key_context_base` has 4 independent public checks alongside `client.key_context`. The public libmongocrypt header lists the four base names for the KMS provider getter. The linked release returns the provider identifier including its configured name. Check both readings on the same pending context for each named provider, before any network request.
+- `client.kms_tls_message` has 4 independent public checks alongside `client.kms_tls_required`. The published TLS requirement gives a distinct message for disabling TLS. C rejects the option name via its general prohibition before processing the value.
 - `client.limit_effect` has 3 independent public checks alongside `client.option_pair`. The simple command helper must preserve the submitted BSON. Compare the complete started events, call statuses and individual replies for the execution reading. The original error and readbacks still have their own verdicts.
 - `client.limit_open` has 3 independent public checks alongside `client.limit_batches`. The published four-row example predicts a live id on a full continuation at the limit. The C loop follows the actual id. In the open case the release calculation asks for one last document and must obtain no more rows.
 - `client.manual_leading` has 8 independent public checks alongside `client.round_leading`. The monitored cursor checks the two rounding interpretations on the same reply. The full event sequence and both numerical controls must pass under either interpretation.
@@ -802,7 +803,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,389 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,380 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -893,7 +894,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 ### Driver requirement review
 
 The [line review](driver-review.md) accounts for 3,857 of 3,857 candidate lines in 92 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
-Of 1,038 review entries, 11 are open, 404 are partial and 37 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
+Of 1,038 review entries, 10 are open, 405 are partial and 37 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
 
 ### CRUD driver signatures
 

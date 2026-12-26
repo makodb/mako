@@ -240,6 +240,9 @@ TOPICS = (
     ("DNS resolution before URI option conflicts", "client.uri_dns_order"),
     ("Deadline without a selectable server", "client.timeout_no_server"),
     ("Tailable cursor deadline and collection type", "client.timeout_tail_block client.timeout_tail_ordinary"),
+    ("KMS TLS options and required diagnostics",
+     "client.kms_tls_status client.kms_tls_secure client.kms_tls_required client.kms_tls_message "
+     "client.kms_tls_allowlist"),
     ("Automatic analysis child arguments, retries and suppression",
      "client.analysis_spawn client.analysis_args_type client.analysis_integer_example client.analysis_bypass "
      "client.analysis_required client.analysis_retry client.analysis_selection"),

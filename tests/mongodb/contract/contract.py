@@ -1296,13 +1296,13 @@ def queryable_programs():
 
 
 def vault_programs():
-    from mongo80 import automatic_batches, auxiliary_process
+    from mongo80 import automatic_batches, auxiliary_process, kms_tls
     from mongo80 import decrypt_events, kms, rotation_failure, rotation_filters
     from mongo80 import vault_explicit, vault_prose, vault_rotation, vault_writes
     rows = sources.rows("vault_keys")
     examples = sources.rows("vault_prose")
     return [*key_vault.histories(rows), *vault_explicit.histories(rows), kms.invalid_local(rows),
-            *automatic_batches.histories(), *auxiliary_process.histories(),
+            *automatic_batches.histories(), *auxiliary_process.histories(), *kms_tls.histories(),
             *vault_rotation.histories(rows), *rotation_filters.histories(rows), *rotation_failure.histories(rows),
             *vault_prose.histories(examples), *vault_writes.histories(rows), *decrypt_events.histories(examples)]
 

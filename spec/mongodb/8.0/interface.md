@@ -19131,6 +19131,20 @@ rejection and the example's reading as separate predictions. The
 loaded-library case and default 10-second timers have conditional
 rules only. The local child does not perform Enterprise query analysis.
 
+### KMS TLS construction
+
+Check automatic and explicit encryption options against the same KMIP
+map. Include a named provider. Empty maps and boolean OCSP endpoint
+options have positive cases. Requests to disable TLS, trust checks or
+revocation have negative cases. The primary predicate for disabling
+TLS requires the distinct message in the specification. The C parser
+checks option names against an allowlist and predicts its own
+diagnostic even for two values that leave verification enabled.
+
+The constructor programs never request a key or connect to a provider.
+They prove no TLS handshake or certificate property. The automatic
+fixture disables automatic encryption to avoid a separate analyzer.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

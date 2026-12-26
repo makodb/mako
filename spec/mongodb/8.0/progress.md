@@ -15034,6 +15034,16 @@ redirection. The key vault report replayed with the existing
 single bulk difference. Two manifests agreed and 4,114 offline
 checks passed. No Mako run.
 
+**Distinguish C KMS option checks from TLS requirements**
+(`f1d26fb617583f2e`, 23,673 histories, 5,877 rules, 2,811 documents).
+Both encryption constructors rejected attempts to disable TLS.
+Across four cases the C implementation returned its general
+insecure-option message instead of the specific required message.
+All four separate C predictions matched. The 22 other constructor
+cases passed, including named providers. The key vault report
+replayed with 2,480 of 2,485 steps passing. Two manifests agreed
+and 4,118 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

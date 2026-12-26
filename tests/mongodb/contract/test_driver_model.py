@@ -65,7 +65,8 @@ class DriverModelTests(unittest.TestCase):
                     self.assertEqual(driver.compile_adapter(tmp, True, encryption=encrypted), Path(tmp) / binary)
                     self.assertCountEqual(linked, [p.name for p in driver.HOME.glob("driver*.c")
                                                    if encrypted or p.name not in (
-                                                       "driver_vault.c", "driver_batch.c", "driver_spawn.c")])
+                                                       "driver_vault.c", "driver_batch.c", "driver_spawn.c",
+                                                       "driver_kms.c")])
                     self.assertEqual(linked[0], "driver.c")
                 self.assertEqual(list(Path(tmp).iterdir()), [])
 

@@ -106,7 +106,8 @@ def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=Fa
     ]
     if encryption:
         cflags.append("-DMONGODB_ENCRYPTION_ADAPTER")
-        sources.extend((HOME / "driver_vault.c", HOME / "driver_batch.c", HOME / "driver_spawn.c"))
+        sources.extend((HOME / "driver_vault.c", HOME / "driver_batch.c", HOME / "driver_spawn.c",
+                        HOME / "driver_kms.c"))
     # The temporary build is private to this invocation. Keep the link
     # order stable even when translation units finish out of order.
     with tempfile.TemporaryDirectory(dir=directory) as work:
