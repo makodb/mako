@@ -122,6 +122,19 @@
     "window.covariance_single"
   ],
   "retained": {
+    "client.oidc_provider_both": {
+      "kind": "requirement",
+      "audit": "reviewed",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.oidc_file_aks",
+        "client.oidc_file_eks",
+        "client.oidc_file_both_c"
+      ],
+      "reason": "The Kubernetes driver algorithm selects the Azure file before the AWS fallback. Keep this prediction for PyMongo even though the combined local fixture selected the AWS label. The linked single-file and release controls use libmongoc and cannot establish PyMongo conformance."
+    },
     "client.budget_negative_collection": {
       "kind": "requirement",
       "audit": "monitors",

@@ -41,8 +41,9 @@ class Peer(human.Peer):
 def application(case, port):
     with TemporaryDirectory() as tmp:
         env = {"PYTHONPATH": str(sources.SPEC), "CARGO_TARGET_DIR": str(sources.CACHE.parent)}
-        if case in ("both", "test"):
-            files.populate(Path(tmp), ["aws", "azure"] if case == "both" else ["test"], env)
+        paths = {"aks": ["azure"], "eks": ["aws"], "both": ["aws", "azure"], "test": ["test"]}
+        if case in paths:
+            files.populate(Path(tmp), paths[case], env)
         command = [sys.executable, "-B", str(Path(child.__file__)), case, str(port)]
         result = subprocess.run(command, env=env, capture_output=True, timeout=16)
         if result.returncode:

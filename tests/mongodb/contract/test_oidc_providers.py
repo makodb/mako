@@ -59,13 +59,21 @@ class Providers(unittest.TestCase):
             target.observe(27018, req)
 
     def test_only_the_priority_file_matches(self):
-        plan = model.history("both")
-        sample = {"result": "ok", "wire": ["saslStart", "find"], "labels": ["azure"],
+        self.check_file("both", "azure", "aws")
+
+    def test_single_file_controls_use_their_own_label(self):
+        self.check_file("aks", "azure", "aws")
+        self.check_file("eks", "aws", "azure")
+
+    def check_file(self, case, label, other):
+        plan = model.history(case)
+        self.assertEqual(plan.steps[0].request["properties"], {"ENVIRONMENT": "k8s"})
+        sample = {"result": "ok", "wire": ["saslStart", "find"], "labels": [label],
                   "requests": [], "reportedBody": False}
         records = [{"history": plan.name, "sample": sample}]
         observed = [(plan.name, 1, None)]
         target.summarize(records, [plan], observed, [])
-        for bad in (["aws"], [], ["unknown"]):
+        for bad in ([other], [], ["unknown"]):
             sample["labels"] = bad
             with self.assertRaises(ValueError):
                 target.summarize(records, [plan], observed, [])

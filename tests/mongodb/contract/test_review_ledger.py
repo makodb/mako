@@ -13,7 +13,7 @@ import sources
 class ReviewTests(unittest.TestCase):
     def test_retained_checks_reconcile_to_the_published_group(self):
         data = review_ledger.audit(contract.rulebook())["retained"]
-        sizes = {"bindings": 22, "interfaces": 5, "monitors": 31}
+        sizes = {"bindings": 22, "interfaces": 5, "monitors": 31, "reviewed": 1}
         self.assertEqual({d["audit"] for d in data.values()}, set(sizes))
         for audit, count in sizes.items():
             with self.subTest(audit=audit):
@@ -34,14 +34,21 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual({k: (d["checks"], d["suite"]) for k, d in data.items()
                           if d["audit"] == audit}, expected)
 
-    def test_monitor_decisions_retain_the_original_failed_helpers(self):
+    def test_decisions_retain_the_original_failed_helpers(self):
+        for prefix in ("monitors", "reviewed"):
+            with self.subTest(audit=prefix):
+                self.check_helpers(prefix)
+
+    def check_helpers(self, prefix):
         data = review_ledger.audit(contract.rulebook())["retained"]
-        audit = json.loads((sources.SPEC / "validation/monitors-options.json").read_bytes())
+        audit = json.loads((sources.SPEC / "validation" / (prefix + "-options.json")).read_bytes())
         failures, = [s["failures"] for s in audit["suites"] if s["suite"] == "driver-helpers"]
         gaps = audit["ruleEvidence"]["gaps"]
         for key, decision in data.items():
-            if decision["audit"] != "monitors":
+            if decision["audit"] != prefix:
                 continue
+            self.assertEqual(decision["suite"], "driver-helpers")
+            self.assertEqual(decision["checks"], 1)
             gap = gaps[key]
             self.assertEqual(gap["channels"], {"steps": 1})
             self.assertEqual(gap["passed"], 0)

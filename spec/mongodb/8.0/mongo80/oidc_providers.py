@@ -8,14 +8,16 @@ from .terms import Contains, require
 
 
 SUITE = "oidc-providers"
-CASES = ("test", "both", "azure", "azure_user", "gcp", "azure_error", "gcp_error", "azure_exception", "gcp_exception")
+KUBERNETES = {"aks": "azure", "eks": "aws", "both": "azure"}
+CASES = ("test", *KUBERNETES, "azure", "azure_user", "gcp", "azure_error",
+         "gcp_error", "azure_exception", "gcp_exception")
 RESOURCE = "urn:fixture/resource?key=a&b=c"
 USERNAME = "fixture-id"
 
 
 def history(case):
     require(case in CASES, "registered OIDC provider case")
-    provider = "k8s" if case == "both" else case.split("_")[0]
+    provider = "k8s" if case in KUBERNETES else case.split("_")[0]
     properties = {"ENVIRONMENT": provider}
     metadata = provider in ("azure", "gcp")
     if metadata:
@@ -24,7 +26,7 @@ def history(case):
     req = {"case": case, "properties": properties, "username": USERNAME if case == "azure_user" else None,
            "database": oidc.DB, "collection": oidc.COLL, "command": oidc.FIND}
     response = {"result": "error" if error else "ok", "wire": [] if error else ["saslStart", "find"],
-                "labels": [] if error else ["azure" if case == "both" else provider],
+                "labels": [] if error else [KUBERNETES.get(case, provider)],
                 "requests": [{"method": "GET", "query": True, "headers": True, "bounded": True}] if metadata else []}
     name = "oidc_provider_" + case
     key = "client." + name

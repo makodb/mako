@@ -15156,6 +15156,17 @@ replayed, the two manifests agreed and 4,167 offline checks passed.
 The 373 driver case groups describe the exercised portions only.
 410 groups remain partial and 38 disputed. No Mako run.
 
+**Keep Kubernetes file precedence separate from provider success**
+(`730a482d6806971c`, 23,796 histories, 5,921 rules, 2,811 documents).
+Both single-file PyMongo controls selected the expected label. With
+both files available the read succeeded but the driver selected the
+AWS label. The [source decision](reviews.json) keeps the Azure-first
+requirement. The [frozen rule index](validation/reviewed-rules.md)
+retains its failed comparison. Ten of eleven steps matched and all
+four separate diagnostics differed. The focused report replayed,
+both manifests agreed and 4,171 offline checks passed. The private
+files contain fixture labels only. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
