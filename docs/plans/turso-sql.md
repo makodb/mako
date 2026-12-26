@@ -153,6 +153,15 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
+The [application and storage specification](../../sql/verification/README.md)
+covers all 135 exported application functions. Run `bash ci/sql.sh formal`
+to check contract coverage, the logical storage and transaction proofs, the
+production STO protocol composition and the semantic mutations. The
+[verification record](../testing/turso-sql/formal.md) separates proof results
+from implementation conformance. The C probe confirms authorizer refusal and
+the loss of SQL NULL in `sqlite3_get_table`. Full C implementation refinement
+and the SQL compatibility and native recovery tests remain separate work.
+
 [SQLite's original Tcl regressions](../testing/turso-sql/sqlite-tcl.md)
 now run against the production adapter on the shared KV mock. The first
 50-file survey matched 2,294 of 2,921 stock assertions, with 200 failures

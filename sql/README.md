@@ -6,6 +6,12 @@ schema records and cookies belong to Mako transactions. Turso's memory database
 provides execution buffers and temporary processing; its database/WAL files do
 not store authoritative user data.
 
+Run `SQL_BUILD_DIR=/build bash ci/sql.sh formal` in the build container to
+check the [SQLite application contracts and storage proofs](verification/README.md).
+This mode runs independently of the frontend build. See the
+[verification record and C probe](../docs/testing/turso-sql/formal.md)
+for the boundaries of the proofs and known differences.
+
 Prepare the pinned frontend with `python3 scripts/sql/prepare_turso.py`. Build
 and test inside the Mako build container. Start SQL development with the
 production adapter over the reusable in-memory KV provider:

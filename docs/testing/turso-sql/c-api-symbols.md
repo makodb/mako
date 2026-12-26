@@ -23,6 +23,11 @@ expanding typedefs. All 192 shared declarations now match on the tested
 target. The [header checks](header-types.md) cover C11 and C++17 function
 pointers and all 77 extended result codes.
 
+The [formal application specification](../../../sql/verification/README.md)
+covers every exported application symbol. The [C probe](formal.md#two-observed-implementation-differences)
+demonstrates why an export and a matching prototype alone cannot establish
+compatibility for `sqlite3_set_authorizer` and `sqlite3_get_table`.
+
 ## Unsupported application functions
 
 Mako SQL leaves the following nine SQLite functions unsupported because

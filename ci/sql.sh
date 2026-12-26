@@ -67,6 +67,17 @@ if ! grep -q '^rustc 1.97.1 ' "$run_dir/compiler.log"; then
     exit 1
 fi
 
+if [[ "${1:-core}" == formal ]]; then
+    if [[ $# != 1 ]]; then
+        echo 'Usage: bash ci/sql.sh formal' >&2
+        exit 2
+    fi
+    run formal python3 -B scripts/sql/verify_spec.py --output "$run_dir/spec" \
+        --cache "$sql_build_dir/mako-upper/proof-tools"
+    cat "$run_dir/formal.log"
+    exit 0
+fi
+
 # The edit/test loop uses the installed frontend and one combined feature set.
 # Keep patch reconstruction, oracle builds and native qualification in other modes.
 if [[ "${1:-core}" == dev ]]; then
@@ -427,6 +438,6 @@ SUMMARY
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {dev [test-filter]|dev-corpus [paths...] [--filter pattern]...|dev-c-fixtures [suite...]|dev-tcl [file.test ...]|adapter-model-tcl [file.test ...]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {formal|dev [test-filter]|dev-corpus [paths...] [--filter pattern]...|dev-c-fixtures [suite...]|dev-tcl [file.test ...]|adapter-model-tcl [file.test ...]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"
