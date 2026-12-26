@@ -14221,6 +14221,18 @@ and offsets. Generated identifiers, insert validation and collection
 bulk passed 42, five and 485 steps. All reports replayed, both
 manifests agreed and all 3,833 offline checks passed. No Mako run.
 
+**Preserve error details across commands in one collection bulk**
+(`2538e3d49bd8b393`, 22,211 histories, 5,310 rules, 2,772 documents).
+For [ordered and unordered writes](mongo80/collection_validation.py)
+require the exact bound error payloads and messages at the original
+positions. Inspect the attempted command groups and read back every
+surviving change. Link the name requirements to their typed handle
+and BSON string checks, keeping unsupported C string inputs separate.
+Insert validation, collection bulk, name validation and both namespace
+selections passed 53, 485, 34, 612 and 680 steps. All five reports
+replayed. Both manifests agreed and all 3,835 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

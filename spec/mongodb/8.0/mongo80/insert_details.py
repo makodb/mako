@@ -1,12 +1,12 @@
 """CRUD prose 1 and 2. Preserve complete error information across the C API."""
 
-from . import bulk_counts, server_faults, stable_client
+from . import bulk_counts, collection_validation, server_faults, stable_client
 from .client import Call, Client, event
 from .terms import Bind, Contains, Kind, Number, Ref, TextIncludes, ok, same_pattern
 
 SUITE = "crud/prose/insert"
 WRITE = "client.validation_info"
-SETUP = "client.validator_string"
+SETUP = collection_validation.SETUP
 CONCERN = "client.fault_insert_info"
 WC = {"code": 100, "codeName": "UnsatisfiableWriteConcern", "errmsg": "Not enough data-bearing nodes",
       "errInfo": {"writeConcern": {"w": 2, "wtimeout": 0, "provenance": "clientSupplied"}}}
@@ -47,6 +47,8 @@ def validation():
 
 
 def registered(plan):
+    if plan.name.startswith(collection_validation.PREFIX):
+        return any(same_pattern(p, plan) for p in collection_validation.histories())
     return same_pattern(validation(), plan)
 
 

@@ -267,6 +267,7 @@ from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bu
 from mongo80 import bulk_namespace, bulk_payload, bulk_silent
 from mongo80 import adaptive_retries, retry_members, retry_pool, retry_sequences, router_retries
 from mongo80 import generated_ids, insert_details, stream_recovery, stream_router_faults
+from mongo80 import collection_validation
 from mongo80 import name_calls, name_validation, namespace_errors
 from mongo80 import bulk_split_errors, bulk_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
@@ -1365,8 +1366,9 @@ def validate(plans, rules, layer="wire"):
                  name_validation.BUCKET_NAME, name_validation.BUCKET_SIZE, name_validation.BUCKET_FILE}.intersection(s.rules)
                 for s in plan.steps)) and not name_validation.registered(plan):
             raise ValueError(f"invalid namespace check in {plan.name}")
-        if layer == "client" and (plan.name == "driver-insert_validation_info" or any(
-                {insert_details.WRITE, insert_details.SETUP}.intersection(s.rules)
+        if layer == "client" and (plan.name == "driver-insert_validation_info" or
+                plan.name.startswith(collection_validation.PREFIX) or any(
+                {insert_details.WRITE, insert_details.SETUP, collection_validation.CHECK}.intersection(s.rules)
                 for s in plan.steps)) and not insert_details.registered(plan):
             raise ValueError(f"invalid insert validation in {plan.name}")
         if layer == "client" and (plan.name.startswith(transaction_defaults.PREFIX) or any(
@@ -1796,6 +1798,7 @@ def validate(plans, rules, layer="wire"):
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
                                                 *message_sections.histories(),
                                                 *generated_ids.histories(),
+                                                *collection_validation.histories(),
                                                 *monitored_batch_cases(), *command_log_cases(), *selection_cases(),
                                                 *literal_key_cases(), *update_cases(), *silent_hint_cases(), *runner_crud_cases(),
                                                 *concern_error_cases(), *published_retry_cases(), *overload_cases())}
@@ -3907,7 +3910,7 @@ def _suites():
     clients.extend(handle_calls)
     generated_calls = list(generated_ids.histories())
     clients.extend(generated_calls)
-    insert_validation = [insert_details.validation()]
+    insert_validation = [insert_details.validation(), *collection_validation.histories()]
     clients.extend(insert_validation)
     name_checks = list(name_validation.histories())
     name_checks.extend(name_calls.histories())

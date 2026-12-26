@@ -888,7 +888,7 @@ def connection_string(port, plan, trust):
             raise ValueError("client pool requires one private port")
     controls = {"failPointControl", "defaultClient", "observeServerReplies", "poolOptions", "controlFixture"}
     controls.update(("routerController", "observeAttemptPorts", "afterAttempt", "observeAttemptMembers"))
-    if any("client.validation_info" in s.rules for s in plan.steps):
+    if any({"client.validation_info", "client.collection_validation"}.intersection(s.rules) for s in plan.steps):
         from mongo80 import insert_details
         if (type(port) is not int or not 0 < port < 65536 or trust is not None
                 or not insert_details.registered(plan)):

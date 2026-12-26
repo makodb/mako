@@ -17831,6 +17831,23 @@ error array must preserve that document. Find no row, then successfully
 insert a string using the same key. On a separate private test server
 inject a single code 100 write concern error. Check its specified
 concern, timeout and provenance in both the event and the C reply.
+
+For [collection bulk validation](mongo80/collection_validation.py)
+use the same validator. Submit two valid inserts, then a valid update
+and two invalid updates. Queue a final valid and invalid insert. The
+[write error mapping](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1912-L1925)
+applies separately to every command. At each failed item bind the
+nonempty message and entire error information document. Require
+the same code, message and opaque payload in the corresponding C
+entry. Only the index changes by the number of operations in earlier
+commands. No reconstruction from a subset of fields is sufficient.
+
+With ordering, local update index one becomes global index three.
+The second error and the last command must be absent. Without ordering
+the two local update errors become indexes three and four. The last
+insert error at local index one becomes index six. In both cases
+require one modification. Read back the two initial rows and, only
+in the unordered case, the third valid insertion.
 Require a failed call with a positive insert count. Disable the fault
 and read back that row.
 
@@ -17847,6 +17864,10 @@ default verbosity. These are six command paths through the C API.
 
 [Case 17](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L682-L703)
 separates [database and collection names](mongo80/name_validation.py).
+The [name validation rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L100-L111)
+require an error before joining a dotted database to a collection
+when that would make the components ambiguous. Preserve complete
+names including embedded NUL bytes where the input type permits them.
 For the database `foo.bar` and collection `coll`, both client and
 database collection getters return handles. Require an invalid
 namespace error before dispatch on insert. A count in `foo` must
