@@ -4,6 +4,8 @@ from dataclasses import replace
 import unittest
 
 import contract
+import ledger
+import option_evidence
 import run
 from mongo80 import rotation, rotation_bson, rotation_option_pairs, stable_client
 from mongo80.log_records import diagnostic_commands
@@ -21,8 +23,48 @@ class RotationBson(unittest.TestCase):
         self.assertTrue(run.terminal_review(plan, len(plan.steps)))
         with self.assertRaises(Violation):
             check(reject.expect, {"ok": 1}, {})
-        self.assertEqual(list(stable_client.ordinary(rotation_bson.programs())),
-                         run.selected("log-comments", None))
+        selected = run.selected("log-comments", None)
+        self.assertEqual([*rotation_bson.histories(), *stable_client.ordinary(rotation_bson.programs())], selected)
+        groups = list(run.deployments(selected))
+        self.assertEqual(len(groups), 40)
+        self.assertTrue(all(len(group) == 1 for _, group in groups))
+
+    def test_external_archive_and_raw_record_are_bound_to_the_registered_call(self):
+        wire = list(rotation_bson.histories())
+        driver = list(rotation_bson.programs())
+        self.assertEqual(len(wire), 20)
+        for w, c in zip(wire, driver, strict=True):
+            step = w.steps[3]
+            call = c.steps[2]
+            self.assertEqual(w.profile, c.profile)
+            self.assertEqual(rotation_bson.action(call).request, step.request)
+            self.assertEqual("log.reopen" in rotation_bson.action(call).rules, w.profile == rotation.REOPEN)
+            self.assertEqual("log.rename" in step.rules, w.profile == rotation.RENAME)
+            self.assertTrue(run.independent_tail(w, 4))
+            self.assertFalse(run.independent_tail(w, 2))
+            altered = replace(step, request={k: v for k, v in step.request.items() if k != "comment"})
+            changed = replace(w, steps=(*w.steps[:3], altered, *w.steps[4:]))
+            self.assertFalse(run.independent_tail(changed, 4))
+            with self.assertRaisesRegex(ValueError, "private log"):
+                contract.validate([changed], contract.rulebook())
+
+    def test_generic_controls_cannot_satisfy_the_string_option(self):
+        plans = list(rotation_bson.histories())
+        counts, commands = ledger.options(plans, "logRotate")
+        self.assertEqual(counts["genericRotationComments"], 16)
+        cell, = [c for c in commands["logRotate"]["fields"] if c["path"] == "comment"]
+        self.assertEqual((cell["occurrences"], cell["genericOccurrences"]), (4, 16))
+        entries = {"logRotate": {"fields": [cell]}}
+        def evidence(rows):
+            return option_evidence.collect(entries, {"logRotate": [(p.steps[3],
+                {"suite": "all", "history": p.name, "profile": p.profile, "step": 4, "verified": True})
+                for p in rows]})
+        self.assertEqual(evidence(plans), evidence(p for p in plans if type(p.steps[3].request["comment"]) is str))
+        binary = plans[2].steps[3]
+        for bad in (replace(binary, rules=()), replace(binary, request={**binary.request, "comment": 17}),
+                    replace(binary, expect=ok(extra=1))):
+            with self.assertRaisesRegex(ValueError, "expected string"):
+                ledger.options([replace(plans[2], steps=(bad,))])
 
     def test_reject_missing_duplicate_or_altered_records(self):
         for p in rotation_bson.programs():
@@ -33,15 +75,19 @@ class RotationBson(unittest.TestCase):
                 cmd["comment"] = {"$binary": {"subType": "00", "base64": "d3Jvbmc="}}
             valid = line(cmd)
             file = replace(NEW, content=valid.encode())
-            after = replace(AFTER, files={FILE: file, STAMP: OLD})
+            archive, other = ((rotation.ARCHIVE, STAMP) if p.profile == rotation.REOPEN
+                              else (STAMP, rotation.ARCHIVE))
+            after = replace(AFTER, files={FILE: file, archive: OLD})
             rotation_bson.verify(rotate, BEFORE, after)
+            with self.assertRaises(Violation):
+                rotation_bson.verify(rotate, BEFORE, replace(after, files={FILE: file, other: OLD}))
             check(p.steps[3].expect.fields["reply"], {"ok": 1, "totalLinesWritten": 1, "log": [valid]}, {})
             for invalid in (b"", file.content + b"\n" + file.content,
                             line({k: v for k, v in cmd.items() if k != "comment"}).encode(),
                             line({**cmd, "comment": 0 if type(comment) is bool else False}).encode()):
                 with self.assertRaises(Violation):
                     bad = replace(file, content=invalid)
-                    rotation_bson.verify(rotate, BEFORE, replace(after, files={FILE: bad, STAMP: OLD}))
+                    rotation_bson.verify(rotate, BEFORE, replace(after, files={FILE: bad, archive: OLD}))
 
     def test_exact_binary_and_width(self):
         request = {"logRotate": 1, "comment": Binary(b"wrong"), "$db": "admin"}

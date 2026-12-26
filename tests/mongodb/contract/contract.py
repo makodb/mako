@@ -2148,7 +2148,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("unexpected audit precondition")
         if plan.profile in rotation.MODES or any(s.command == "logRotate" for s in plan.steps):
             from mongo80.terms import same_pattern
-            allowed = ((*rotation.histories(), *rotation.diagnostics(), operational_options.rotate(),
+            allowed = ((*rotation.histories(), *rotation.diagnostics(), *rotation_bson.histories(),
+                        operational_options.rotate(),
                         rotation_option_pairs.logging()) if layer == "wire" else
                        tuple(stable_client.ordinary([rotation.client(), *rotation_bson.programs()])))
             if not any(p.name == plan.name and same_pattern(plan, p) for p in allowed):
@@ -3273,6 +3274,8 @@ def _suites():
     plans.extend(rotations)
     rotation_diagnostics = rotation.diagnostics()
     plans.extend(rotation_diagnostics)
+    raw_rotations = list(rotation_bson.histories())
+    plans.extend(raw_rotations)
     reloads = certificates.histories()
     plans.extend(reloads)
     shutdowns = lifecycle.histories()
@@ -4389,7 +4392,7 @@ def _suites():
             "node-admin": [*admin_actions, *admin_clients],
             "log-rotation": [*rotations, *rotation_clients],
             "log-diagnostics": list(rotation_diagnostics),
-            "log-comments": bson_rotations,
+            "log-comments": raw_rotations + bson_rotations,
             "certificates": [*reloads, *cert_clients],
             "shutdown": [*shutdowns, clean_restart, shutdown_denied],
             "audit": [*audits, audit_denied, audit_unavailable],

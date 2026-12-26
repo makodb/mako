@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 
 from mongo80 import command_aliases, fields, legacy_hello, prepared, shard_analysis, syntax
+from mongo80 import rotation_bson
 from mongo80.terms import Contains, Number
 import sources
 
@@ -179,6 +180,11 @@ def options(plans, only=None):
                             negatives.discard((name, index, path))
                             item["invalidOccurrences"] = item.get("invalidOccurrences", 0) + 1
                             totals["invalidOccurrences"] += 1
+                        elif rotation_bson.generic_only(step, path):
+                            if label != "string" or found != [False]:
+                                raise ValueError("unexpected logRotate comment declaration")
+                            item["genericOccurrences"] = item.get("genericOccurrences", 0) + 1
+                            totals["genericRotationComments"] += 1
                         elif fields.omitted_find_document(step, path):
                             if found != [False] or step.expect.fields.get("ok") != Number(1):
                                 raise ValueError(f"invalid find null omission at {path}")

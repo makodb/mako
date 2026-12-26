@@ -16995,15 +16995,29 @@ reply. A successful response under that interpretation gives no
 credit for either file condition. Preserve both the command mismatch
 and any failed file check on that last request.
 
-The [C cases](mongo80/rotation_bson.py) exercise the generic reading
-on a fresh server in rename mode. Run `--suite log-comments`. For
+The [raw and C cases](mongo80/rotation_bson.py) exercise the generic
+reading on fresh servers. Cross both file modes with both command
+paths in `--suite log-comments`. For
 each selector (`server` or integer one), supply a string, binary
 subtype zero, false, null or integer zero. Enable full diagnostic
-sampling with slowms minus one. Check that the C command event
-preserves the exact type and value. After all four simple calls on
-this client, check that exactly one rename preserved the old bytes.
-The new file and the global buffer must each contain one diagnostic
-rotation with that comment. The archived tail may contain none.
+sampling with slowms minus one. In rename mode require a timed UTC
+archive. In reopen mode move the active file externally before the raw
+rotation or before starting the four-call C program. Keep the archive
+at the chosen name. Require a distinct new file in both modes.
+
+The raw path first checks a tagged find in the active file. Check the
+rotation in the new file, a later write and both ordered diagnostics
+in the global buffer. The C path checks the started event, result and
+global buffer before inspecting the files. On either path require
+exactly one structured rotation command in each of the new file and
+the buffer, with the exact selector and the supplied comment. Require
+none in the archived tail. A passing diagnostic has no bearing on
+comment visibility under default settings.
+
+The manual string row counts four string controls. The 16 registered
+non-string wire cases appear as `genericOccurrences` in the field
+inventory. They earn no positive or negative credit for that row. A
+different type, expectation or command still needs its own declaration.
 
 Use [Relaxed Extended JSON](https://www.mongodb.com/docs/v8.0/reference/log-messages/)
 in the log. For these values the only wrapper is

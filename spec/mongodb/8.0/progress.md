@@ -15129,6 +15129,15 @@ hypothesis and fail the strict reading. Both fractional commands
 succeeded despite the integer rule. All three reports replayed,
 the two manifests agreed and 4,159 offline checks passed. No Mako run.
 
+**Check typed comments in both log rotation modes**
+(`b1e454e9907f43f4`, 23,776 histories, 5,912 rules, 2,811 documents).
+All 200 raw and C [typed comment checks](interface.md#bson-comments-during-file-rotation)
+and the 48 prior diagnostic steps passed. Four missing default comments
+and the binary rejection disagreement remain. Only the four string
+controls in the new raw matrix can count toward the manual string
+row. All four selections replayed, the two manifests agreed and
+4,161 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

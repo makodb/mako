@@ -121,7 +121,15 @@ def client():
     return replace(simple_commands("rotate_all", "client.log_rotate", [command]), profile=RENAME)
 
 
+TAG = 'rotation "sample" / Δ'
+
+
 def diagnostic(profile, selector, tagged):
+    name = f"{profile}-diagnostic-{selector}-" + ("tagged" if tagged else "plain")
+    return recording(profile, selector, name, {"comment": TAG} if tagged else {})
+
+
+def recording(profile, selector, name, annotation, *rules):
     """Expose command logging without changing the default rotation checks."""
     def settings(threshold):
         reply = ok(was=Number(0, True), slowms=Number(threshold, True), sampleRate=Number(1.0))
@@ -129,19 +137,15 @@ def diagnostic(profile, selector, tagged):
 
     begin = admin("log.threshold", {"profile": 0, "slowms": -1, "sampleRate": 1.0}, settings(100))
     current = admin("log.threshold", {"profile": -1}, settings(-1))
-    tag = 'rotation "sample" / Δ'
-    control = admin("log.preview", {"find": "rotation_control", "comment": tag},
+    control = admin("log.preview", {"find": "rotation_control", "comment": TAG},
                     ok(cursor=Contains({"ns": "admin.rotation_control", "id": Long(0), "firstBatch": []})))
-    request = {"logRotate": selector}
-    if tagged:
-        request["comment"] = tag
+    request = {"logRotate": selector, **annotation}
     rotate = admin("log." + MODES[profile], request, ok())
-    rotate = replace(rotate, rules=(*rotate.rules, "log.diagnostic"))
+    rotate = replace(rotate, rules=(*rotate.rules, "log.diagnostic", *rules))
     activity = admin("log.activity", {"ping": 1}, ok())
     size = Bind("rotationLines", Kind.NONNEGATIVE)
     sequence = RotationEntries(Ref(size.name), (control.request, rotate.request))
     records = admin("log.sequence", {"getLog": "global"}, ok(totalLinesWritten=size, log=sequence))
-    name = f"{profile}-diagnostic-{selector}-" + ("tagged" if tagged else "plain")
     return History(name, (begin, current, control, rotate, activity, records), profile)
 
 

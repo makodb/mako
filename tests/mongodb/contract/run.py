@@ -680,7 +680,8 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         return index in (3, 4) and same_pattern(plan, api_exclusions.primary())
     if plan.profile in rotation.MODES:
         if {"log.preview", "log.diagnostic"}.intersection(step.rules):
-            return any(p.name == plan.name and same_pattern(plan, p) for p in rotation.diagnostics())
+            return any(p.name == plan.name and same_pattern(plan, p)
+                       for p in (*rotation.diagnostics(), *rotation_bson.histories()))
         return ("log.comment" in step.rules and index == len(plan.steps) - 1
                 and any(same_pattern(plan, p) for p in rotation.histories()))
     if "chunk.clear_hashed" in step.rules:
@@ -1188,7 +1189,10 @@ def execute(target, plans, deployment, report, adapter):
                         report["passedSteps"] += 1
             elif "api" in step.request:
                 if logging:
-                    before = log_target.prepare(deployment, step)
+                    # No process intervention between C calls. For reopen,
+                    # move the file before the entire private program starts.
+                    action = rotation_bson.action(plan.steps[2]) if plan.name.startswith(rotation_bson.PREFIX) else step
+                    before = log_target.prepare(deployment, action)
                 port = deployment.ports if multi else deployment.router_port if routed else deployment.port
                 if session_preference.routed(plan):
                     port = deployment.session_port(plan)
@@ -1214,7 +1218,7 @@ def execute(target, plans, deployment, report, adapter):
                     safe_to_reuse = controls_disabled(plan, observations)
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
                     if logging and plan.name.startswith(rotation_bson.PREFIX):
-                        if rotation_bson.ROTATE in step.rules:
+                        if step.command == "logRotate":
                             rotation_bson.verify(step, before, log_target.capture(deployment))
                     elif logging:
                         rotation.verify(step, before, log_target.capture(deployment))

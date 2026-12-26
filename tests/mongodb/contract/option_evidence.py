@@ -10,7 +10,7 @@ import contract_export
 import matrix
 from mongo80 import fields, legacy_hello, operator_trials, prepared, search_option_pairs, search_service, shard_analysis
 from mongo80 import bson_types, certificates, dynamic_option_pairs, voters
-from mongo80 import ddl_backup, replica, reshard_recovery
+from mongo80 import ddl_backup, replica, reshard_recovery, rotation_bson
 from mongo80.terms import BsonLimit, Code, Contains, Number, OneOf, ProcessExit, Step, same_pattern
 
 
@@ -164,7 +164,7 @@ def collect(manual, sites, *, audited=True):
             if step.command != command or (audited and type(site.get("verified")) is not bool):
                 raise ValueError("inconsistent option evidence")
             present = {path for path in paths if not fields.omitted_find_document(step, path)
-                       and fields.values(step.request, path)}
+                       and fields.values(step.request, path) and not rotation_bson.generic_only(step, path)}
             if not present:
                 continue
             kind = matrix.outcome(step.expect)
