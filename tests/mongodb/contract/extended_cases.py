@@ -35,11 +35,18 @@ def prepare(plan):
     return replace(plan, steps=tuple(render(step) for step in plan.steps))
 
 
+def reference_keys(doc):
+    reference = doc.get("link")
+    return list(reference) if type(reference) is dict else None
+
+
 def project(req, row):
     value = row["value"]
     if req.get("inspectDocument") and value["accepted"]:
         doc = bsoncodec.decode(value["document"].data)
         row["value"] = {"accepted": True, "document": doc, "keys": list(doc)}
+        if req.get("inspectReference"):
+            row["value"]["referenceKeys"] = reference_keys(doc)
     elif "renderDocument" in req:
         # Equivalent decimal spellings may round to the same finite double.
         # Keep the type wrapper and its string requirement; reject duplicate keys.
@@ -49,7 +56,10 @@ def project(req, row):
                 for field in item["object"]:
                     if field[0] == "$numberDouble" and type(field[1]) is str:
                         field[1] = repr(float(field[1]))
-        row["value"] = {"json": normalized, "keys": list(json.loads(value))}
+        doc = json.loads(value)
+        row["value"] = {"json": normalized, "keys": list(doc)}
+        if req.get("inspectReference"):
+            row["value"]["referenceKeys"] = reference_keys(doc)
     elif req.get("inspectDepth"):
         depth = 1
         doc = json.loads(value)

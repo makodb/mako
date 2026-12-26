@@ -14320,6 +14320,16 @@ satisfied the separate rounding-toward-zero prediction. All three
 reports replayed, both manifests agreed and 3,857 offline checks passed.
 No Mako run.
 
+**Distinguish Extended JSON binary and DBRef handling**
+(`f943e9f5452f94f0`, 22,718 histories, 5,346 rules, 2,774 documents).
+The [driver review](driver-review.md) covers 951 of 3,857 flagged lines.
+All 44 added C checks agreed on Base64 padding and embedded reference
+handling. Across the suite 3,950 of 3,963 calls matched. The separate
+typed observer matched 32 of 33 steps against MongoDB. Its implicit
+decoder still accepted a null database as a typed reference. Both
+reports replayed, both manifests agreed and 3,859 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

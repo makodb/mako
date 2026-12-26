@@ -30,7 +30,7 @@
     {"lines":[235,240,248],"status":"case","rules":["client.bson_null_keys"],"note":"Exercise embedded NUL rejection in names and regex inputs at construction and compare permitted string data."},
     {"lines":[286],"status":"case","rules":["client.bson_duplicates","client.bson_duplicate_find","client.bson_duplicate_validate","client.bson_duplicate_json"],"note":"Preserve duplicate names as raw bytes for iteration, lookup, rebuild, validation and JSON comparison."},
     {"lines":[389],"status":"case","rules":["client.corpus_decode_error"],"note":"Require errors on the corpus's non-Boolean payloads, including byte value two."},
-    {"lines":[393],"status":"partial","rules":["client.corpus_canonical","client.corpus_parse_error"],"note":"Check the canonical binary string and selected malformed inputs. A paired omitted-padding rejection needs a direct case."}
+    {"lines":[393],"status":"case","rules":["client.ejson_padding","client.ejson_unpadded"],"note":"Check empty and one-, two- and three-byte payloads at two subtypes. Omit required padding in paired rejection cases and check both generator formats."}
   ],
   "bson-decimal128/decimal128.md": [
     {"lines":[13,65],"status":"case","rules":["wire.decimal","client.decimal","binary.corpus_storage"],"note":"Check signed zero, scale and nonfinite payload bits as BID through command, cursor and restart."},
@@ -157,6 +157,20 @@
     {"lines":[2465,2468,2472],"status":"partial","rules":["client.preferred_output"],"note":"Check inherited preference and concerns for a writing aggregate. Secondary choice, a single selection attempt and routing across all applicable topologies need separate evidence."},
     {"lines":[2495,2516],"status":"partial","rules":["client.explain_time","client.explain"],"note":"Exercise explain time limits through command APIs. This does not establish dedicated helper support or documentation for every option."}
   ],
+  "dbref/dbref.md": [
+    {"lines":[16,17],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
+    {"lines":[29,31,34],"status":"case","rules":["client.dbref_basic","client.ejson_reference"],"note":"Identify required reference and identifier positions, then the optional database. Check a typed identifier and the key sequence."},
+    {"lines":[83,89,99,103,107,124,131,135],"status":"design","rules":[],"note":"Model classes, inheritance, constructors, implicit conversion controls and explicit methods depend on the driver. Keep them separate from direct C BSON parsing."},
+    {"lines":[91,92,95,96],"status":"case","rules":["client.dbref_type","client.dbref_names","client.dbref_identity"],"note":"Require string names without namespace validation. Exercise optional database and diverse identifier values on the model constructor."},
+    {"lines":[112,113,116,117],"status":"case","rules":["client.dbref_basic","client.dbref_missing","client.dbref_type","client.dbref_extra","client.dbref_identity"],"note":"Check the implicit decoder's field requirements, extra values and BSON-typed identifiers. Distinguish null and absent identifiers."},
+    {"lines":[121,122],"status":"partial","rules":["client.dbref_missing","client.dbref_type","client.dbref_null_db"],"note":"Check ordinary-document fallback for invalid implicit references. Explicit decoding failure needs a separate applicable API."},
+    {"lines":[140,141,142,143],"status":"case","rules":["client.dbref_reorder","client.dbref_extra","client.ejson_reference"],"note":"Require the reserved fields first in model output and preserve relative order of additional fields. Check already ordered input in the direct C renderer."},
+    {"lines":[153,158,217,220,222],"status":"context","rules":[],"note":"The test instructions depend on a driver's encoding and decoding capabilities and describe how to construct the documents."},
+    {"lines":[161],"status":"case","rules":["client.dbref_basic"],"note":"Exercise the four basic valid reference forms with and without database names."},
+    {"lines":[171],"status":"case","rules":["client.dbref_extra"],"note":"Include nested fields, dollar-prefixed extras and dotted names in the typed observer."},
+    {"lines":[184,250],"status":"case","rules":["client.dbref_reorder","client.ejson_reference_shape"],"note":"Check model reordering during encoding. Keep a control showing the original order when directly parsing an embedded document."},
+    {"lines":[196,202,203,206,211,212],"status":"partial","rules":["client.dbref_missing","client.dbref_type","client.dbref_null_db","client.ejson_reference_shape"],"note":"Inspect implicit fallback and direct BSON treatment of missing and mistyped fields. No explicit model conversion error is claimed for the C document reader."}
+  ],
   "enumerate-collections/enumerate-collections.md": [
     {"lines":[14,15,23],"status":"context","rules":[],"note":"Interpret normative wording and the generic client label."},
     {"lines":[93],"status":"dispute","rules":["client.list_collections_pages","client.list_collections_pages_261"],"note":"The collection enumeration document forbids repeating the inherited comment. Compare the release cursor rule that attaches a comment on each continuation."},
@@ -178,6 +192,24 @@
     {"lines":[132],"status":"design","rules":[],"note":"A total-size output is optional and is separate from checking the individual database sizes."},
     {"lines":[160,161,163,166,168],"status":"design","rules":["client.inventory_names"],"note":"Returning database handles is optional. The C names result exercises nameOnly, without establishing inherited settings on a separate handle-returning API."},
     {"lines":[172],"status":"case","rules":["client.inventory_databases","client.inventory_names"],"note":"Exercise primary selection under a secondary preference and the direct-secondary exception for both results."}
+  ],
+  "extended-json/extended-json.md": [
+    {"lines":[17,18],"status":"context","rules":[],"note":"Apply the stated normative vocabulary for Extended JSON."},
+    {"lines":[57,271,272,274,280],"status":"case","rules":["client.ejson_canonical","client.ejson_relaxed","client.corpus_canonical","client.corpus_relaxed"],"note":"Exercise explicit canonical and relaxed generators and compare the mixed example and corpus forms."},
+    {"lines":[62,283],"status":"partial","rules":["client.ejson_canonical","client.ejson_reference"],"note":"Check input field order on the mixed document and nested reference order separately. Normalized wrapper comparison does not prove every wrapper's output order."},
+    {"lines":[74,75],"status":"case","rules":["client.ejson_hex","client.ejson_subtype"],"note":"Accept upper-case input digits and check generated hexadecimal subtypes against the two numeric interpretations of the example."},
+    {"lines":[100],"status":"case","rules":["client.ejson_reference","client.dbref_extra"],"note":"Inspect embedded key order on C input and both C output forms. Compare typed ObjectId, optional database and non-alphabetic extras."},
+    {"lines":[133,134,137],"status":"case","rules":["client.ejson_printed","client.ejson_relaxed_input","client.corpus_degenerate"],"note":"Parse both standard formats and the specified alternate spellings. Language-specific format switches are optional."},
+    {"lines":[140,161],"status":"partial","rules":["client.ejson_query","client.ejson_type_261"],"note":"Check regular-expression and type query filters. The release-specific integer handling remains separate. A configurable parser mode is not established by the default API."},
+    {"lines":[175,276],"status":"partial","rules":["client.ejson_read_depth","client.ejson_write_depth","client.ejson_depth_261"],"note":"Test published nesting recommendations and compare the C release depth limits and diagnostics."},
+    {"lines":[181,184],"status":"case","rules":["client.ejson_order","client.ejson_hex"],"note":"Vary wrapper order on binary, timestamp, scoped code and regular-expression inputs."},
+    {"lines":[192,193,202,203],"status":"case","rules":["client.ejson_ordinary","client.ejson_reference_shape"],"note":"Retain malformed DBRef lookalikes and unrelated dollar-prefixed documents with typed fields and their original order."},
+    {"lines":[197,200],"status":"case","rules":["client.ejson_reject","client.ejson_unpadded"],"note":"Reject incomplete wrappers, invalid value types and missing required Base64 padding."},
+    {"lines":[212,213,215,216],"status":"partial","rules":["client.ejson_integer","client.ejson_number","client.ejson_overflow","client.ejson_range_261"],"note":"Check integer width and nonintegral number tokens. At signed int64 overflow compare the required double with the separate release diagnostic."},
+    {"lines":[263,264],"status":"case","rules":["client.ejson_uuid","client.ejson_reject","client.corpus_parse_error"],"note":"Read lower- and upper-case UUIDs as subtype four and reject malformed UUID forms."},
+    {"lines":[288,290],"status":"design","rules":[],"note":"Mapping a native language type to its corresponding BSON type concerns a separate codec interface."},
+    {"lines":[295,301,304,305],"status":"design","rules":[],"note":"Format names and deprecation policy for generic methods concern public API design."},
+    {"lines":[317],"status":"context","rules":["client.ejson_query","client.ejson_ordinary"],"note":"Use the query ambiguity guidance when interpreting dollar-prefixed values."}
   ],
   "find_getmore_killcursors_commands/find_getmore_killcursors_commands.md": [
     {"lines":[15,16,36],"status":"context","rules":[],"note":"The terminology and code documentation guidance apply to readers of the specification."},

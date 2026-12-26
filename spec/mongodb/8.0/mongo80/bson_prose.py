@@ -72,5 +72,6 @@ def duplicates():
 
 
 def histories():
-    from . import extended_json
-    return [keys(), strings(), *duplicates(), *extended_json.histories(), *extended_json.reader_release()]
+    from . import extended_json, json_details
+    return [keys(), strings(), *duplicates(), *extended_json.histories(), *extended_json.reader_release(),
+            *json_details.histories()]
