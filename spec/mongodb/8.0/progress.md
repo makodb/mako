@@ -14399,6 +14399,17 @@ opening error across next. Both reports replayed with all 205 opening
 and 144 position steps matched. The two manifests agreed and 3,884
 offline checks passed. No Mako run.
 
+**Compare read preference wire requirements with the tag array declaration**
+(`b848fd391499075d`, 22,969 histories, 5,395 rules, 2,775 documents).
+The [driver review](driver-review.md) covers 1,917 of 3,857 flagged
+lines. For four primary-eligible modes both find and count accepted
+unknown fields. All 20 strict failures involved empty lists or mixed
+lists including a wildcard. All 20 permissive predictions matched.
+Both primary wildcard controls matched the release compatibility test
+and differed from strict omission. The tag suite matched 180 of 200
+steps and request metadata matched 176 of 177. Both reports replayed,
+both manifests agreed and 3,887 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

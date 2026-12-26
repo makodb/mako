@@ -86,6 +86,8 @@ def specification(files, report):
 # Each title is paired with server or driver rules for the behavior.
 # A position without a recognized rule stays visible in its own group.
 TOPICS = (
+    ("Read preference tag structure", "shared.preference_shape shared.tags_nonempty shared.tags_document "
+     "shared.primary_wildcard shared.preference_extra"),
     ("Absent GridFS metadata", "client.grid_metadata_absent"),
     ("Transaction option diagnostics", "client.txn_local_read client.txn_local_write "
      "client.txn_local_preference client.txn_local_unack"),

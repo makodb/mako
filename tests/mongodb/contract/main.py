@@ -318,6 +318,7 @@ def command_line():
                                           "cursor-metrics",
                                           "index-replies",
                                           "request-metadata",
+                                          "preference-tags",
                                           "hello-fields",
                                           "legacy-fields",
                                           "scan-resume",

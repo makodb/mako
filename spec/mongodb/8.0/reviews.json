@@ -686,6 +686,27 @@
         "client.grid_close_record"
       ]
     },
+    "shared.primary_without_tags": {
+      "kind": "interpretation",
+      "related": [
+        "shared.primary_wildcard"
+      ],
+      "reason": "The public server test accepts a wildcard as an exception. The driver wire grammar forbids all primary tags. Read the same reply under each interpretation."
+    },
+    "shared.tags_no_filter": {
+      "kind": "interpretation",
+      "related": [
+        "shared.tags_nonempty"
+      ],
+      "reason": "The wire shape requires a nonempty array or absence. The candidate algorithm treats an empty list as no constraint and the release IDL does not set a minimum length."
+    },
+    "shared.tags_array": {
+      "kind": "interpretation",
+      "related": [
+        "shared.tags_document"
+      ],
+      "reason": "The wire grammar requires documents throughout the array. The server IDL does not declare an element type. Compare the permissive reading in the presence of one wildcard on a topology with an eligible primary."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

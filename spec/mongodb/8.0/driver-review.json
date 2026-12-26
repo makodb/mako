@@ -417,11 +417,20 @@
     {"lines":[298,300,325,326],"status":"case","rules":["client.uri_dns_seeds"],"note":"Use closed answer sets and check the actual initial seed roster or the allowed distinct subsets."},
     {"lines":[332,335,339],"status":"case","rules":["client.uri_dns_options","client.uri_dns_reject"],"note":"Inspect parsed and resolved settings on accepted inputs and construction failure on published invalid cases."}
   ],
+  "max-staleness/max-staleness-tests.md": [
+    {"lines":[52],"status":"case","rules":["client.lag_cadence","client.lag_last_write"],"note":"Measure a configured heartbeat and successive observed write dates."},
+    {"lines":[113],"status":"context","rules":[],"note":"Directs where the subsequent server-side tests should be implemented."},
+    {"lines":[117,129,135],"status":"case","rules":["shared.lag_reject"],"note":"Check primary with 120 seconds and secondary with 89 seconds, requiring code 160 for the latter."},
+    {"lines":[125],"status":"dispute","rules":["shared.lag_width","shared.lag_value"],"note":"Test the two-integer-type restriction separately from the numeric IDL reading."}
+  ],
   "max-staleness/max-staleness.md": [
     {"lines":[9,92],"status":"case","rules":["client.select_max_primary","client.select_max_secondary","client.select_max_routed"],"note":"Check staleness with and without a primary. Separate replica selection from the direct and routed cases."},
     {"lines":[18,19],"status":"context","rules":[],"note":"Interpret the normative keywords of the staleness specification."},
     {"lines":[49,50,57,59],"status":"case","rules":["client.select_max_invalid","client.uri_lag_default"],"note":"Check URI parsing, the disabled value and rejection with primary preference. Include lower bounds from the heartbeat and 90-second minimum."},
     {"lines":[309],"status":"design","rules":["client.prefs_valid"],"note":"Configuration at several ownership levels is optional. Preserve the available C handle controls."}
+  ],
+  "max-staleness/tests/README.md": [
+    {"lines":[44,45,48],"status":"case","rules":["client.select_max_invalid","client.select_max_primary","client.select_max_secondary","client.select_max_routed"],"note":"Evaluate invalid fixtures and verify candidate sets with or without a known primary."}
   ],
   "message/OP_MSG.md": [
     {"lines":[12,13],"status":"context","rules":[],"note":"Use the document's normative vocabulary for these protocol requirements."},
@@ -555,6 +564,52 @@
     {"lines":[284,285],"status":"case","rules":["client.command_cursor_implicit","client.command_cursor_tail"],"note":"Return one row per advance and refresh a live cursor on exhaustion of the buffered rows."},
     {"lines":[306],"status":"design","rules":[],"note":"Contradictory initial command and cursor settings are a documentation question."},
     {"lines":[310,311,312],"status":"case","rules":["client.command_cursor_close"],"note":"Attempt cleanup of an open handle and release the implicit session and pinned connection."}
+  ],
+  "server-selection/server-selection-tests.md": [
+    {"lines":[11],"status":"case","rules":["client.prefs_valid","client.uri_lag_primary","client.select_max_invalid"],"note":"Check invalid preferences both on construction and during candidate selection."},
+    {"lines":[18],"status":"case","rules":["client.select_average","client.select_average_scaled","client.select_avg_float"],"note":"Test initial measurements and weighted updates at the original and scaled precision."},
+    {"lines":[25,27],"status":"open","rules":[],"note":"Negative readings and resetting the average on disconnect require distinct inputs."},
+    {"lines":[47,48,51],"status":"case","rules":["client.select_suitable","client.select_writes","client.select_deprioritized"],"note":"Use the declared expected window and the prescribed list of deprioritized addresses."},
+    {"lines":[149,184],"status":"partial","rules":["client.select_suitable","client.select_nearest"],"note":"Cover the allowed candidates. A live random draw from the specified three-member replica set is separate."},
+    {"lines":[190,195,201],"status":"case","rules":["client.select_frequencies","client.helper_router_load"],"note":"Use mocked operation counts with repeated selections and measure two live routers with one delayed."},
+    {"lines":[246],"status":"design","rules":[],"note":"Conditional on the driver offering an application-defined selector hook."}
+  ],
+  "server-selection/server-selection.md": [
+    {"lines":[14,15,51],"status":"context","rules":[],"note":"Interpretation of normative keywords and language-specific data models."},
+    {"lines":[223,227,235],"status":"partial","rules":["client.uri_options","client.helper_router_load","client.selection_unreachable"],"note":"Exercise client selection timeouts and a configured latency window. Full default, alias and scope checks remain open."},
+    {"lines":[230,247,248,270,303,470,479,485,656,784,969,985],"status":"design","rules":[],"note":"Legacy names, optional APIs, builder and documentation guidance, logging type choices and threading constraints on API exposure."},
+    {"lines":[252,255,261],"status":"open","rules":[],"note":"Compare single scans to repeated scans at the default, enabled and disabled values of serverSelectionTryOnce."},
+    {"lines":[285,775,776,778,924],"status":"open","rules":[],"note":"Check the five-second idle boundary, ping failure, Unknown transition and one more selection on a single-threaded client."},
+    {"lines":[333,476],"status":"case","rules":["client.prefs_mode","client.scope_uri_options","client.scope_database","client.session_read_router"],"note":"Configure and copy read preferences and dispatch all five modes."},
+    {"lines":[370,373,375,396],"status":"case","rules":["client.uri_lag_default","client.lag_omit","client.select_max_invalid","client.select_max_primary","client.select_max_secondary","client.select_max_routed"],"note":"Exercise disabled lag, invalid primary limits, both minima and staleness with and without a primary."},
+    {"lines":[389],"status":"case","rules":["shared.lag_reject"],"note":"Router rejection of explicit primary and positive staleness at both integer widths."},
+    {"lines":[391,393,565],"status":"dispute","rules":["shared.lag_positive","shared.seconds","shared.lag_width","shared.lag_value"],"note":"Compare zero, minus one, the minimum and integral numeric representations with driver router requirements."},
+    {"lines":[429,443,446],"status":"case","rules":["client.prefs_valid","client.select_suitable","client.sdam_read_tagged","client.prefs_tags"],"note":"Cover primary incompatibility, first matching tag list, no match and empty list behavior."},
+    {"lines":[465,466,467,468,471],"status":"partial","rules":["client.prefs_hedge","client.prefs_valid","client.session_read_router"],"note":"Check copied, absent and invalid hedge options. Runtime warnings, builder semantics and every wire form are separate questions."},
+    {"lines":[508,509,815],"status":"partial","rules":["client.session_read_router","client.fault_lb_preference","client.lag_forward","client.lag_omit"],"note":"Cover all modes through a router, a secondaryPreferred load balancer read and seconds forwarding. More balanced-mode and option combinations remain."},
+    {"lines":[514,515,520,521,522,523,525,526,532,804],"status":"other version","rules":[],"note":"Legacy OP_QUERY data-command forms and SecondaryOk flags are outside the 8.0 application protocol."},
+    {"lines":[552,567,569,570],"status":"partial","rules":["shared.preference","shared.preference_shape","shared.preference_extra","client.session_read_router"],"note":"Check mode spellings, hedge type, primary restrictions and ignored unknown fields. Duplicate names need distinct raw encodings."},
+    {"lines":[560],"status":"dispute","rules":["shared.primary_wildcard","shared.primary_without_tags","shared.preference"],"note":"The release's backwards-compatible primary wildcard example conflicts with the field-absence reading."},
+    {"lines":[562,563],"status":"dispute","rules":["shared.tags_nonempty","shared.tags_no_filter","shared.tags_document","shared.tags_array"],"note":"Compare the strict wire shape with empty-list eligibility and the less restrictive declaration of an array."},
+    {"lines":[580],"status":"case","rules":["client.select_writes","client.secondary_seed_direct"],"note":"Exercise write selection and a server-side failure when the only direct target is a secondary."},
+    {"lines":[585,587,588,591],"status":"partial","rules":["client.generic_nearest","client.generic_primary","client.generic_standalone","client.router"],"note":"Observe explicit and implicit generic command preferences. A hierarchy of conflicting object defaults needs separate precedence checks."},
+    {"lines":[601,607,608,609,611,612,619,620,621,623,642],"status":"partial","rules":["client.index_drop","client.list_collections_names","client.session_read_prefs","client.preferred_output"],"note":"Check representative command-specific helpers with preferences. Selection precedence for each command and each topology remains incomplete."},
+    {"lines":[669,670,675,676,680],"status":"partial","rules":["client.selection_tags","client.selection_unreachable","client.member_selection"],"note":"Exercise selection timeouts and partial seed lists. Deliberately delayed monitors and nonblocking primaryPreferred fallback require separate clocks."},
+    {"lines":[683],"status":"open","rules":[],"note":"Bound simultaneous selection waiters relative to application threads or wait queue configuration."},
+    {"lines":[689,690,694],"status":"partial","rules":["client.select_frequencies","client.helper_router_load"],"note":"Check load under imposed operation counts and a slow live router. Exact counter maintenance and waiter wakeups remain unobserved."},
+    {"lines":[731],"status":"partial","rules":["client.lag_cadence","client.member_selection"],"note":"Check scan results and a monitoring cadence. Single-thread rescan boundaries between operations remain open."},
+    {"lines":[803,807,808],"status":"partial","rules":["client.generic_standalone","client.member_direct","client.member_read"],"note":"Check standalone omission and direct member reads. Additional explicit direct-member modes remain open."},
+    {"lines":[848,852],"status":"case","rules":["client.select_deprioritized"],"note":"Test preferred-mode fallback with a deprioritized member."},
+    {"lines":[854,856],"status":"partial","rules":["client.generic_primary","client.generic_nearest","client.stream_member_open"],"note":"Cover primary omission and non-primary OP_MSG. OP_QUERY data commands are out of profile."},
+    {"lines":[875,904,912],"status":"case","rules":["client.select_suitable","client.select_nearest","client.select_frequencies","client.helper_router_load"],"note":"Exercise latency filtering, nearest reads and in-window selection with load."},
+    {"lines":[882,884,887,890],"status":"partial","rules":["client.select_average","client.select_average_scaled","client.select_avg_float","client.helper_heartbeat_rtt"],"note":"Check first and weighted round trips and live measurements. A reset and first measurement after reconnect need explicit pairing."},
+    {"lines":[972,975,1303],"status":"case","rules":["client.router_pin","client.router_owner","client.helper_router_load"],"note":"Observe sharded transaction pinning and unpinning alongside concurrent ordinary selection across routers."},
+    {"lines":[982,991,995,997,1002,1007,1021,1026,1032,1042,1047,1052,1062,1067,1075,1080],"status":"partial","rules":["client.selection_chosen","client.selection_tags","client.selection_unreachable","client.selection_bulk_timeout"],"note":"Check selection events for success, wait and failure, including one wait per operation. The complete field matrix across operations remains open."},
+    {"lines":[1013,1034,1054,1082],"status":"design","rules":[],"note":"Separate unstructured rendering guidance from the structured C log records."}
+  ],
+  "server-selection/tests/README.md": [
+    {"lines":[53,54],"status":"case","rules":["client.select_suitable","client.select_writes"],"note":"Compare complete candidate and latency windows for reads and writes."},
+    {"lines":[58,84],"status":"case","rules":["client.select_frequencies"],"note":"Check in-window distributions with exact zero and one frequency bounds."}
   ],
   "sessions/driver-sessions.md": [
     {"lines":[16,704,712],"status":"case","rules":["client.session_gossip","client.generic_gossip"],"note":"Enable cluster-time gossip when a deployment supplies cluster time and distinguish the client and session values."},

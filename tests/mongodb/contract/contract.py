@@ -147,6 +147,7 @@ from mongo80 import date_readings
 from mongo80 import pipeline_constraints
 from mongo80 import date_directives, round_boundaries, zone_arguments, zone_precedence
 from mongo80 import request_metadata
+from mongo80 import preference_tags
 from mongo80 import hello_fields
 from mongo80 import legacy_fields
 from mongo80 import scan_resume
@@ -3404,6 +3405,8 @@ def _suites():
     plans.extend(index_replies_wire)
     request_metadata_wire = list(request_metadata.histories())
     plans.extend(request_metadata_wire)
+    tag_wire = list(preference_tags.histories())
+    plans.extend(tag_wire)
     hello_fields_wire = list(hello_fields.histories())
     plans.extend(hello_fields_wire)
     legacy_fields_wire = list(legacy_fields.histories())
@@ -4369,6 +4372,7 @@ def _suites():
             cursor_metrics.SUITE: cursor_metrics_wire,
             index_replies.SUITE: index_replies_wire,
             request_metadata.SUITE: request_metadata_wire,
+            preference_tags.SUITE: tag_wire,
             hello_fields.SUITE: hello_fields_wire,
             legacy_fields.SUITE: legacy_fields_wire,
             scan_resume.SUITE: [*scan_resume_wire, scan_restart],
