@@ -1,0 +1,14 @@
+{
+  "reference_version": "8.0.38",
+  "description": "Exact write diagnostic lengths and hashes, truncation at the third error, nested error BSON and full reply limits, unordered write persistence, query optimizer context depth and truncation boundaries. Runtime find contexts and the broader protocol audit remain open.",
+  "focused_comparisons": 342,
+  "sources": {
+    "probe_cast_error_commands_v1.json": "371d9244d1f228cada377496bc49114337e5f51ddea73f1a71f2c433d1ae740f",
+    "probe_cast_error_writes_v1.json": "0dc2e574d5796c30b8ff42ac8258e5e3ffdc0b6d3e1817a910165b4a48afee38",
+    "probe_cast_error_writes_v2.json": "deb8c8f52af4ba33b2ebefaa013f72c94b22baff862c54c25792b644e69735f9",
+    "probe_write_reply_v1.json": "ec42c11d2476cf5affafcbfb3c267795439c276df16716738bb3a63191662f58",
+    "probe_write_reply_subtype_v1.json": "30fe5307dab70fb27f7aa3c2c8aee104e6bcb087bc8de591342f3151a1aa5458",
+    "probe_query_error_context_v1.json": "f7dd11aa8d16d899d712b315c7c5c44e4c8244d1930646d019b4e5b4ea22e89f",
+    "write_reply_focused_v3_observations.json": "5362694b439f736b5e530b0d91b7927a82ff27a52ad40d176369d9cf772a2658"
+  }
+}

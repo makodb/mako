@@ -1,0 +1,38 @@
+{
+  "reference": "MongoDB 8.0.38",
+  "candidate_sha256": "0417c2a97e7e1d4506c5f1e0a5dae0744dda6b3c72242c7688a42e59813a53d4",
+  "reference_sources": [
+    "https://www.mongodb.com/docs/v8.0/reference/command/distinct/",
+    "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/distinct.cpp",
+    "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/bson/bsonobjbuilder.h"
+  ],
+  "captures": {
+    "probe_distinct_v1.json": "aac86fbcf910d1427b3c4b64fb2683e7dae31cce8757a6ed730ab9fdd61e8ec5",
+    "probe_distinct_indexes_v1.json": "dd3ada07596149818df79f2b8f5c2287ea8f75f48f5af3b039c441be6573162f",
+    "probe_distinct_types_v1.json": "58c4a312750123807a53fd4cf592d7701e864a8d0e337c5df2da6b2e06f0a6e9",
+    "distinct_baseline_v1_observations.json": "202eb9e55cd377158e152d0a6500665cd32c06994bd2902dd4fbba09d545d028",
+    "distinct_focused_v1_observations.json": "d3d74a902c819f1890349bef59bb0ff1e7fde3d13f25a0d1eb6fe83b2ff8eeb9",
+    "distinct_edges_v1_observations.json": "e7d1069f23f12be9e3171971c2757fffc2f34937ef91427c322fd55bcf90ec43",
+    "distinct_focused_v3_observations.json": "52abbd7266f9979b3045d5c73f4a7f4d7e8d1c2b8455541b707355da1c840c04",
+    "distinct_edges_v3_observations.json": "3b2bd17cab750fc4f20ce623f308d369704f6390de1b12e6ebcd0301f2741667"
+  },
+  "fixture": {
+    "path": "crates/mako-mongodb/tests/fixtures/distinct_paths.tsv",
+    "rows": 168,
+    "sha256": "4dcecabef10f10f39d1e3579c2606a4918d0b76b073f2aafb0fd6045c2e76dac",
+    "generator_sha256": "9e7a529cf9f57f661d40772faced58b0cab2904f634d4a644da4d0249b6a6f6f"
+  },
+  "passing": {
+    "focused_python": 2565,
+    "regression_python": 24687,
+    "rust": 202,
+    "node": 50
+  },
+  "failure_history": [
+    "Old V6 binary returns CommandNotFound in all 1837 baseline scenarios.",
+    "V1 passes 1584 indexed reads and 32 numeric updates; 5 basic diagnostic, 10 nested-array traversal, 160 validation/help and 1 response-limit differences remain.",
+    "V2 fails Clippy because the new test module precedes production items; no V2 binary was produced.",
+    "V3 moves the test module, corrects parser/extraction/diagnostics and counts OP_MSG buffer framing; all 2565 focused cases pass, including 14 additional response-boundary cases."
+  ],
+  "remaining": "General competing plans, index skipping, yielding/cancellation, other collations/index families, legacy BSON and full namespace/options/resource audits remain incomplete."
+}

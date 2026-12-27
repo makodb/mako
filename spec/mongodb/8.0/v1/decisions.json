@@ -1,0 +1,30 @@
+{
+  "client.crud_sort_item": {
+    "controls": "client.crud_many_sort",
+    "basis": "MongoDB's updateOne_sort.js rejects sort on a multi statement at command level. libmongoc 2.6.1 reports command errors in errorReplies and emits the item array only when it contains an error."
+  },
+  "client.cursor_adjusted": {
+    "controls": "client.cursor_limit",
+    "basis": "The C 2.6.1 find_with_opts path transmits the explicit equal options. The newer CRUD requirement to increment batchSize is scored independently on both a populated and an empty result."
+  },
+  "client.limit_open": {
+    "controls": "client.limit_batches",
+    "basis": "On the ordered _id scans the cursor reaches a terminal zero at the limit. The C cursor advances through buffered rows without fetching past that zero. A live final handle would trigger another getMore under the alternative."
+  },
+  "client.setter_mapping": {
+    "controls": "client.setter_find",
+    "basis": "The C cursor setters preserve explicit zero and set singleBatch on a negative limit without filling in batchSize. The legacy transformation agrees on the omitted-option control."
+  },
+  "cursor.full_limit": {
+    "controls": "cursor.limit_exhaust",
+    "basis": "For these ordered _id scans over an ordinary collection apply hard-limit exhaustion at the final row. The manual's singleBatch and smaller-batch controls remain separate. The driver's general live-handle statement also covers blocking sorts, which these requests do not need."
+  },
+  "session.refresh_missing": {
+    "controls": "session.refresh_visible",
+    "basis": "The pinned 8.0.38 refresh_sessions_command.js counts refreshed novel identifiers. Require one local and one synchronized record even for the repeated input. Retain the manual no-match reading on both listings."
+  },
+  "txn.catalog_automatic": {
+    "controls": "txn.catalog_attribution",
+    "basis": "After a prior create in the same transaction require Boolean typing when the optional attribution field appears, catalog counts and visibility on both commit and abort. The public statement-specific false assertion is a separate, stricter check."
+  }
+}

@@ -1,12 +1,12 @@
 use crate::command::{digest, put_u64, Decoder};
 use crate::layout::{Snapshot, Store as RocksBlobs};
+use crate::replication::{Part, Segment, STAGING};
 use crate::transaction::{Adapter, Key, KeyMeta, RangeState};
 use crate::{
     core, mutex, ApplyOutcome, Command, CommandBody, Error, Outcome, OutcomeKind, Position,
     RequestId, Result, Worker,
 };
-use mako_rocksdb_store::Durability;
-use mako_rocksdb_store::{BlobOp, Blobs};
+use mako_rocksdb_store::{BlobOp, Blobs, BlockLayout, Durability};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,7 @@ pub struct Database {
     pub(crate) public: PathBuf,
     pub(crate) group: u64,
     pub(crate) sync_writes: bool,
+    pub(crate) block_layout: BlockLayout,
     pub(crate) distributed: bool,
     pub(crate) generation: RwLock<Generation>,
     pub(crate) retired: Mutex<Vec<Generation>>,
@@ -71,7 +72,18 @@ impl Database {
     /// writes on power/machine crash; reopening or installing the opposite mode
     /// is rejected rather than upgrading weak history to durable history.
     pub fn open(path: impl AsRef<Path>, group: u64, sync_writes: bool) -> Result<Arc<Self>> {
-        Self::open_mode(path.as_ref(), group, sync_writes, false, None)
+        Self::open_with_layout(path, group, sync_writes, BlockLayout::Default)
+    }
+
+    /// Select packing for newly written SST blocks. This changes neither the
+    /// logical storage format nor the durability contract of existing data.
+    pub fn open_with_layout(
+        path: impl AsRef<Path>,
+        group: u64,
+        sync_writes: bool,
+        block_layout: BlockLayout,
+    ) -> Result<Arc<Self>> {
+        Self::open_mode(path.as_ref(), group, sync_writes, false, None, block_layout)
     }
     /// Separate format profile for externally decided distributed STO effects.
     pub fn open_distributed(
@@ -79,7 +91,14 @@ impl Database {
         group: u64,
         sync_writes: bool,
     ) -> Result<Arc<Self>> {
-        Self::open_mode(path.as_ref(), group, sync_writes, true, None)
+        Self::open_mode(
+            path.as_ref(),
+            group,
+            sync_writes,
+            true,
+            None,
+            BlockLayout::Default,
+        )
     }
     /// Open or adopt native families with stable application table identities.
     /// Adoption scans existing rows and initializes metadata without changing
@@ -92,7 +111,14 @@ impl Database {
     ) -> Result<Arc<Self>> {
         let mut tables = tables.to_vec();
         tables.sort_by_key(|t| t.id);
-        let db = Self::open_mode(path.as_ref(), group, sync_writes, true, Some(&tables))?;
+        let db = Self::open_mode(
+            path.as_ref(),
+            group,
+            sync_writes,
+            true,
+            Some(&tables),
+            BlockLayout::Default,
+        )?;
         for table in &tables {
             if db.lookup_table(&table.name)?.as_ref() != Some(table) {
                 return Err(Error::Corruption("column-family schema mismatch".into()));
@@ -107,6 +133,7 @@ impl Database {
         sync_writes: bool,
         distributed: bool,
         tables: Option<&[Table]>,
+        block_layout: BlockLayout,
     ) -> Result<Arc<Self>> {
         let crate::directory::Opened {
             root,
@@ -114,7 +141,7 @@ impl Database {
             name,
             rocks,
             lock: root_lock,
-        } = crate::directory::open(path, group, sync_writes, distributed, tables)?;
+        } = crate::directory::open(path, group, sync_writes, distributed, tables, block_layout)?;
         let expected = format_bytes(group, sync_writes);
         let opposite = format_bytes(group, !sync_writes);
         let format = rocks.get(FORMAT)?.ok_or_else(|| {
@@ -177,6 +204,7 @@ impl Database {
             public,
             group,
             sync_writes,
+            block_layout,
             distributed,
             generation: RwLock::new(Generation { name, rocks }),
             retired: Mutex::new(Vec::new()),
@@ -195,6 +223,19 @@ impl Database {
     }
     pub fn group(&self) -> u64 {
         self.group
+    }
+
+    /// Flush committed state while serialized with application. For a
+    /// filesystem snapshot, pin the flushed generation's files until release.
+    /// The caller must exclude writes and generation changes during the backup.
+    pub fn flush(&self, retain_files: bool) -> Result<Option<crate::FileRetention>> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_serving()?;
+        let rocks = self.rocks();
+        rocks.native.flush()?;
+        Ok(retain_files
+            .then(|| rocks.native.retain_files())
+            .transpose()?)
     }
     pub fn attach_worker(self: &Arc<Self>) -> Result<Worker> {
         self.ensure_serving()?;
@@ -374,13 +415,25 @@ impl Database {
             })
             .transpose()
     }
-    pub fn apply(&self, position: Position, bytes: &[u8]) -> Result<ApplyOutcome> {
+    fn ensure_local_apply(&self) -> Result<()> {
         if self.distributed {
             return Err(Error::InvalidState(
                 "distributed profile requires external apply",
             ));
         }
-        let command = match Command::decode(bytes) {
+        Ok(())
+    }
+    pub fn apply(&self, position: Position, bytes: &[u8]) -> Result<ApplyOutcome> {
+        self.ensure_local_apply()?;
+        self.apply_command(position, bytes, crate::MAX_COMMAND_BYTES)
+    }
+    fn apply_command(
+        &self,
+        position: Position,
+        bytes: &[u8],
+        limit: usize,
+    ) -> Result<ApplyOutcome> {
+        let command = match Command::decode_with_limit(bytes, limit) {
             Ok(command) => command,
             Err(error) => {
                 self.fence();
@@ -391,24 +444,39 @@ impl Database {
             self.fence();
             return Err(Error::WrongGroup);
         }
-        self.apply_record(position, Some((&command, bytes)))
+        self.apply_record(position, Some((&command, bytes)), None)
+    }
+
+    /// Apply one entry returned by `replication_frames`. A nonterminal entry
+    /// advances the durable prefix without publishing a request outcome.
+    pub fn apply_replication_frame(
+        &self,
+        position: Position,
+        bytes: &[u8],
+    ) -> Result<ApplyOutcome> {
+        self.ensure_local_apply()?;
+        match Segment::parse(self.group, bytes) {
+            Ok(None) => self.apply_command(position, bytes, crate::MAX_REPLICATED_BYTES),
+            Ok(Some(frame)) => self.apply_record(position, None, Some(frame)),
+            Err(error) => {
+                self.fence();
+                Err(error)
+            }
+        }
     }
     pub fn advance_applied(&self, position: Position) -> Result<ApplyOutcome> {
-        if self.distributed {
-            return Err(Error::InvalidState(
-                "distributed profile requires external apply",
-            ));
-        }
-        self.apply_record(position, None)
+        self.ensure_local_apply()?;
+        self.apply_record(position, None, None)
     }
     fn apply_record(
         &self,
         position: Position,
         command: Option<(&Command, &[u8])>,
+        frame: Option<Segment<'_>>,
     ) -> Result<ApplyOutcome> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_serving()?;
-        let result = self.apply_locked(position, command);
+        let result = self.apply_locked(position, command, frame);
         if result.is_err() {
             self.fence();
         }
@@ -418,21 +486,31 @@ impl Database {
         &self,
         position: Position,
         command: Option<(&Command, &[u8])>,
+        frame: Option<Segment<'_>>,
     ) -> Result<ApplyOutcome> {
         if position.index == 0 || position.term == 0 {
             return Err(Error::InvalidCommand("zero Raft position"));
         }
         let rocks = self.rocks();
         let previous = read_position(&rocks)?;
-        let hash = digest(command.map_or(&[][..], |(_, bytes)| bytes));
+        // Replay checks bind the exact log entry. The STO decision must
+        // instead match the hash of the original certified command.
+        let physical = digest(
+            frame
+                .as_ref()
+                .map_or_else(|| command.map_or(&[][..], |(_, bytes)| bytes), |f| f.bytes),
+        );
+        let hash = frame.as_ref().map_or(physical, |f| f.hash);
         let mut entry = position.term.to_be_bytes().to_vec();
-        entry.extend_from_slice(&hash);
+        entry.extend_from_slice(&physical);
         if position.index <= previous.index {
             if rocks.get(&entry_key(position.index))?.as_deref() != Some(entry.as_slice()) {
                 return Err(Error::Corruption("conflicting replay position".into()));
             }
             let outcome = command
-                .map(|(command, _)| self.outcome(command.request))
+                .map(|(command, _)| command.request)
+                .or_else(|| frame.as_ref().and_then(Segment::outcome))
+                .map(|request| self.outcome(request))
                 .transpose()?
                 .flatten();
             return Ok(ApplyOutcome {
@@ -455,10 +533,34 @@ impl Database {
             return Err(Error::Corruption("regressing applied term".into()));
         }
         let mut batch = Vec::<(Vec<u8>, Option<Cow<'_, [u8]>>)>::new();
+        let decoded;
+        let command = if let Some(frame) = frame {
+            let pending = if frame.offset == 0 {
+                None
+            } else {
+                rocks.get(STAGING)?
+            };
+            match frame.append(position, previous, pending)? {
+                Part::Prefix(prefix) => {
+                    batch.push((STAGING.to_vec(), Some(prefix.into())));
+                    None
+                }
+                Part::Complete(full) => {
+                    batch.push((STAGING.to_vec(), None));
+                    decoded = full;
+                    Some(&decoded)
+                }
+            }
+        } else {
+            if previous.term != position.term && previous.index > 0 {
+                batch.push((STAGING.to_vec(), None));
+            }
+            command.map(|(command, _)| command)
+        };
         let mut duplicate = false;
         let mut published = Vec::<(Key, u64)>::new();
         let mut data_generation = None;
-        let outcome = if let Some((command, _)) = command {
+        let outcome = if let Some(command) = command {
             if let Some(existing) = rocks.get(&outcome_key(command.request))? {
                 let (old_hash, outcome) = decode_outcome(command.request, &existing)?;
                 if hash != old_hash {

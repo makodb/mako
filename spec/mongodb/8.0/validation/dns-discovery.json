@@ -1,0 +1,249 @@
+{
+  "binarySHA256": {
+    "driver-live-dns": "b24b2729bb48510a1f703a4d2d1f50a228c7f64ca7979ea401f9dfc2868a63fb",
+    "mongod": "ef7e49b6b3fd6ba2a7214d0592ce073badf8bddbc5e966c83ad5e41dc34af0b2",
+    "mongos": "54be24f88ea683a1b7fc1d2b789370a21fbe0c0101ab406bb3ebc3516a26cb15"
+  },
+  "counts": {
+    "auth/tcp/load-balanced/pool": {
+      "SRV": 8,
+      "TXT": 7,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 9,
+      "rejected": 5,
+      "rosters": 4
+    },
+    "auth/tcp/load-balanced/single": {
+      "SRV": 8,
+      "TXT": 7,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 9,
+      "rejected": 5,
+      "rosters": 4
+    },
+    "auth/tcp/replica-set/pool": {
+      "SRV": 46,
+      "TXT": 44,
+      "initial": 30,
+      "pinged": 22,
+      "programs": 54,
+      "rejected": 24,
+      "rosters": 24
+    },
+    "auth/tcp/replica-set/single": {
+      "SRV": 44,
+      "TXT": 42,
+      "initial": 28,
+      "pinged": 22,
+      "programs": 52,
+      "rejected": 24,
+      "rosters": 22
+    },
+    "auth/tcp/sharded/pool": {
+      "SRV": 4,
+      "TXT": 4,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 4,
+      "rejected": 0,
+      "rosters": 4
+    },
+    "auth/tcp/sharded/single": {
+      "SRV": 4,
+      "TXT": 4,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 4,
+      "rejected": 0,
+      "rosters": 4
+    },
+    "auth/udp/load-balanced/pool": {
+      "SRV": 8,
+      "TXT": 7,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 9,
+      "rejected": 5,
+      "rosters": 4
+    },
+    "auth/udp/load-balanced/single": {
+      "SRV": 8,
+      "TXT": 7,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 9,
+      "rejected": 5,
+      "rosters": 4
+    },
+    "auth/udp/replica-set/pool": {
+      "SRV": 46,
+      "TXT": 44,
+      "initial": 30,
+      "pinged": 22,
+      "programs": 54,
+      "rejected": 24,
+      "rosters": 24
+    },
+    "auth/udp/replica-set/single": {
+      "SRV": 44,
+      "TXT": 42,
+      "initial": 28,
+      "pinged": 22,
+      "programs": 52,
+      "rejected": 24,
+      "rosters": 22
+    },
+    "auth/udp/sharded/pool": {
+      "SRV": 4,
+      "TXT": 4,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 4,
+      "rejected": 0,
+      "rosters": 4
+    },
+    "auth/udp/sharded/single": {
+      "SRV": 4,
+      "TXT": 4,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 4,
+      "rejected": 0,
+      "rosters": 4
+    },
+    "noauth/tcp/load-balanced/pool": {
+      "SRV": 8,
+      "TXT": 7,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 9,
+      "rejected": 5,
+      "rosters": 4
+    },
+    "noauth/tcp/load-balanced/single": {
+      "SRV": 8,
+      "TXT": 7,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 9,
+      "rejected": 5,
+      "rosters": 4
+    },
+    "noauth/tcp/replica-set/pool": {
+      "SRV": 46,
+      "TXT": 44,
+      "initial": 30,
+      "pinged": 22,
+      "programs": 54,
+      "rejected": 24,
+      "rosters": 24
+    },
+    "noauth/tcp/replica-set/single": {
+      "SRV": 44,
+      "TXT": 42,
+      "initial": 28,
+      "pinged": 22,
+      "programs": 52,
+      "rejected": 24,
+      "rosters": 22
+    },
+    "noauth/tcp/sharded/pool": {
+      "SRV": 4,
+      "TXT": 4,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 4,
+      "rejected": 0,
+      "rosters": 4
+    },
+    "noauth/tcp/sharded/single": {
+      "SRV": 4,
+      "TXT": 4,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 4,
+      "rejected": 0,
+      "rosters": 4
+    },
+    "noauth/udp/load-balanced/pool": {
+      "SRV": 8,
+      "TXT": 7,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 9,
+      "rejected": 5,
+      "rosters": 4
+    },
+    "noauth/udp/load-balanced/single": {
+      "SRV": 8,
+      "TXT": 7,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 9,
+      "rejected": 5,
+      "rosters": 4
+    },
+    "noauth/udp/replica-set/pool": {
+      "SRV": 46,
+      "TXT": 44,
+      "initial": 30,
+      "pinged": 22,
+      "programs": 54,
+      "rejected": 24,
+      "rosters": 24
+    },
+    "noauth/udp/replica-set/single": {
+      "SRV": 44,
+      "TXT": 42,
+      "initial": 28,
+      "pinged": 22,
+      "programs": 52,
+      "rejected": 24,
+      "rosters": 22
+    },
+    "noauth/udp/sharded/pool": {
+      "SRV": 4,
+      "TXT": 4,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 4,
+      "rejected": 0,
+      "rosters": 4
+    },
+    "noauth/udp/sharded/single": {
+      "SRV": 4,
+      "TXT": 4,
+      "initial": 4,
+      "pinged": 4,
+      "programs": 4,
+      "rejected": 0,
+      "rosters": 4
+    }
+  },
+  "driver": "2.6.1",
+  "harnessSHA256": "16685d54425f297638cb2a5188cef5001b0ce44e0bcc11d4f655b3f1fc018e6e",
+  "manifestSHA256": "44e6df5c67801b5434d5b97498deab55c4ba398649df1f2ab1939dcbf3981c2f",
+  "mongodb": "8.0.38",
+  "specSHA256": "008a7b6a645d7dcd193dd1fa36ccee10c976883006c85bf320b99464b5505f71",
+  "total": {
+    "SRV": 456,
+    "TXT": 432,
+    "initial": 296,
+    "pinged": 240,
+    "programs": 528,
+    "rejected": 232,
+    "rosters": 248
+  },
+  "wheels": [
+    {
+      "sha256": "9d87dbf0e7ce9cf1b1d3ba6afb29fb947fbeb682232d3a497a5569a5c3913e84",
+      "version": "4.20.3"
+    },
+    {
+      "sha256": "01d9bbc4a2d76bf0db7c1f729812ded6d912bd318d3b1cf81d30c0f845dbf3af",
+      "version": "2.8.0"
+    }
+  ]
+}

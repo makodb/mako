@@ -1,0 +1,2785 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "9f5c1d5fd5ea2066921d90f6e5e702f0e6e47ad8",
+  "candidate_version": "v2",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-date-to-string-v2",
+  "candidate_sha256": "5877c26269b7e60c561b44d34e8527f7da6ab69528861ad0e257a5cc9c50ddd1",
+  "validation": {
+    "rust_tests": 363,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 50740,
+    "focused_runtime": {
+      "exit": 0,
+      "checks": 50754,
+      "results": {
+        "protocol_cases": 14,
+        "date_to_string_contexts": 7420,
+        "date_to_string_values": 8064,
+        "date_to_string_parser": 520,
+        "date_to_string_formats": 4080,
+        "date_to_string_timezones": 10080,
+        "date_to_string_options": 6192,
+        "date_to_string_raw": 2496,
+        "date_to_string_updates": 128,
+        "date_to_string_boundaries": 10464,
+        "date_to_string_precision": 1296
+      }
+    },
+    "regression_runtime": {
+      "exit": 0,
+      "checks": 211440,
+      "results": {
+        "protocol_cases": 14,
+        "date_part_values": 4950,
+        "date_part_timezones": 13056,
+        "date_part_parser": 9576,
+        "date_part_contexts": 21600,
+        "date_part_updates": 896,
+        "date_part_options": 8748,
+        "date_part_null_contexts": 4320,
+        "array_arities": 600,
+        "date_part_parse_orders": 2688,
+        "expression_cast_fixtures": 17954,
+        "expression_planner_depth": 975,
+        "expression_planner_operators": 8100,
+        "expression_planner_phase": 1512,
+        "expression_planner_queries": 1836,
+        "expression_planner_precedence": 360,
+        "expression_iteration_parser": 3672,
+        "expression_iteration_names": 294,
+        "expression_iteration_parse_order": 288,
+        "expression_iteration_values": 9504,
+        "expression_iteration_scope": 135,
+        "expression_iteration_order": 1521,
+        "expression_iteration_folding": 729,
+        "expression_iteration_limits_argument": 2043,
+        "expression_iteration_api": 1572,
+        "date_from_parts_values": 3280,
+        "date_from_parts_parser": 672,
+        "date_from_parts_timezones": 5304,
+        "date_from_parts_precision": 1728,
+        "date_from_parts_contexts": 7920,
+        "date_from_parts_updates": 96,
+        "date_from_parts_boundaries": 3600,
+        "date_from_parts_parse_orders": 768,
+        "date_from_parts_options": 4104,
+        "distinct_commands": 221,
+        "distinct_indexes": 1584,
+        "distinct_numeric_updates": 32,
+        "distinct_paths": 168,
+        "distinct_validation": 528,
+        "distinct_response_limits": 32,
+        "distinct_query_plans": 16320,
+        "date_from_string_values": 4800,
+        "date_from_string_parser": 528,
+        "date_from_string_formats": 6624,
+        "date_from_string_timezones": 5700,
+        "date_from_string_options": 6192,
+        "date_from_string_boundaries": 8712,
+        "date_from_string_contexts": 11760,
+        "date_from_string_updates": 128,
+        "date_from_string_raw": 3120,
+        "date_from_string_symbols": 576
+      }
+    },
+    "group_boundary_runtime": {
+      "exit": 0,
+      "checks": 7963,
+      "results": {
+        "protocol_cases": 14,
+        "legacy_bson_expressions": 69,
+        "group_bson_types": 468,
+        "group_execution_expressions": 5808,
+        "group_execution_boundaries": 1232,
+        "group_execution_cursors": 96,
+        "group_context_execution": 72,
+        "source_memory": 138,
+        "source_memory_types": 66
+      }
+    },
+    "distinct_targeted_python": 270129,
+    "repeated_protocol_checks": 28,
+    "node_scenarios": 77
+  },
+  "source_binding": {
+    "native_manifest": "date-to-string-native-v2-inputs.json",
+    "runtime_manifests": [
+      "date-to-string-focused-v2-inputs.json",
+      "date-to-string-runtime-v2-inputs.json",
+      "date-to-string-group-runtime-v2-inputs.json",
+      "date-to-string-node-all-v2_inputs.json"
+    ],
+    "registration": "date-to-string-registration-v2.json",
+    "native_reuse": "Only Python import/call registrations and the already validated Node scenario were added after validation. Native inputs and all test bodies remain identical.",
+    "isolated_snapshot": "date-to-string-candidate-v2-snapshot.json",
+    "promotion": "date-to-string-candidate-v2-promotion.json"
+  },
+  "retained_baselines": [
+    {
+      "label": "date-to-string-value-baseline-v2",
+      "cases": 8064,
+      "differences": 8064,
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff"
+    },
+    {
+      "label": "date-to-string-parser-baseline-v1",
+      "cases": 520,
+      "differences": 520,
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff"
+    },
+    {
+      "label": "date-to-string-format-baseline-v1",
+      "cases": 4080,
+      "differences": 4080,
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff"
+    },
+    {
+      "label": "date-to-string-timezone-baseline-v1",
+      "cases": 10080,
+      "differences": 10080,
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff"
+    },
+    {
+      "label": "date-to-string-option-baseline-v1",
+      "cases": 6192,
+      "differences": 6192,
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff"
+    },
+    {
+      "label": "date-to-string-context-baseline-v1",
+      "cases": 7420,
+      "differences": 7420,
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff"
+    },
+    {
+      "label": "date-to-string-raw-baseline-v1",
+      "cases": 2496,
+      "differences": 2496,
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff"
+    },
+    {
+      "label": "date-to-string-update-baseline-v1",
+      "cases": 128,
+      "differences": 128,
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff"
+    },
+    {
+      "label": "date-to-string-boundary-baseline-v1",
+      "cases": 10464,
+      "differences": 10464,
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff"
+    },
+    {
+      "label": "date-to-string-precision-baseline-v1",
+      "cases": 1296,
+      "differences": 1296,
+      "source_commit": "fde0f5c5b6cac845422181751ecae1a155b49106",
+      "binary_sha256": "fe9df70a387acaf3cf7bc39fae2089c619cb0394cf91f4df21a746ddefa0cdff"
+    }
+  ],
+  "prior_candidate_attempts": [
+    {
+      "version": "v1",
+      "native": {
+        "exit": 0,
+        "files": 891,
+        "steps": [
+          {
+            "command": [
+              "cargo",
+              "test",
+              "--manifest-path",
+              "crates/Cargo.toml",
+              "-p",
+              "mako-mongodb-calendar",
+              "--all-targets",
+              "--locked",
+              "--offline"
+            ],
+            "exit": 0
+          },
+          {
+            "command": [
+              "cargo",
+              "test",
+              "--manifest-path",
+              "crates/Cargo.toml",
+              "-p",
+              "mako-mongodb",
+              "-p",
+              "mako-mongodb-compression",
+              "-p",
+              "mako-mongodb-decimal",
+              "-p",
+              "sto-rocksdb",
+              "--all-targets",
+              "--locked",
+              "--offline"
+            ],
+            "exit": 0
+          },
+          {
+            "command": [
+              "cargo",
+              "test",
+              "--manifest-path",
+              "crates/Cargo.toml",
+              "-p",
+              "pcre2",
+              "--lib",
+              "--locked",
+              "--offline"
+            ],
+            "exit": 0
+          },
+          {
+            "command": [
+              "cargo",
+              "clippy",
+              "--manifest-path",
+              "crates/Cargo.toml",
+              "-p",
+              "mako-mongodb",
+              "-p",
+              "mako-mongodb-compression",
+              "-p",
+              "mako-mongodb-decimal",
+              "-p",
+              "mako-mongodb-calendar",
+              "-p",
+              "sto-rocksdb",
+              "-p",
+              "mrx-rocks",
+              "--all-targets",
+              "--locked",
+              "--offline",
+              "--no-deps",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "exit": 0
+          },
+          {
+            "command": [
+              "cargo",
+              "build",
+              "--manifest-path",
+              "crates/Cargo.toml",
+              "-p",
+              "mako-mongodb",
+              "--bin",
+              "mako-mongodb",
+              "--locked",
+              "--offline"
+            ],
+            "exit": 0
+          }
+        ],
+        "binary": "mako-mongodb-date-to-string-v1",
+        "sha256": "ba5db720a5e9bf11ad8994004d78078fe7dc986833405899d789dd7085eea592"
+      },
+      "focused": {
+        "exit": 1,
+        "checks": 40674,
+        "results": {
+          "protocol_cases": 14,
+          "date_to_string_contexts": 7420,
+          "date_to_string_values": 8064,
+          "date_to_string_parser": 520,
+          "date_to_string_formats": 4080,
+          "date_to_string_timezones": null,
+          "date_to_string_options": 6192,
+          "date_to_string_raw": 2496,
+          "date_to_string_updates": 128,
+          "date_to_string_boundaries": 10464,
+          "date_to_string_precision": 1296
+        }
+      },
+      "node-probe": {
+        "exit": 0,
+        "scenarios": 1
+      },
+      "analysis": {
+        "candidate_build": {
+          "exit": 0,
+          "files": 891,
+          "steps": [
+            {
+              "command": [
+                "cargo",
+                "test",
+                "--manifest-path",
+                "crates/Cargo.toml",
+                "-p",
+                "mako-mongodb-calendar",
+                "--all-targets",
+                "--locked",
+                "--offline"
+              ],
+              "exit": 0
+            },
+            {
+              "command": [
+                "cargo",
+                "test",
+                "--manifest-path",
+                "crates/Cargo.toml",
+                "-p",
+                "mako-mongodb",
+                "-p",
+                "mako-mongodb-compression",
+                "-p",
+                "mako-mongodb-decimal",
+                "-p",
+                "sto-rocksdb",
+                "--all-targets",
+                "--locked",
+                "--offline"
+              ],
+              "exit": 0
+            },
+            {
+              "command": [
+                "cargo",
+                "test",
+                "--manifest-path",
+                "crates/Cargo.toml",
+                "-p",
+                "pcre2",
+                "--lib",
+                "--locked",
+                "--offline"
+              ],
+              "exit": 0
+            },
+            {
+              "command": [
+                "cargo",
+                "clippy",
+                "--manifest-path",
+                "crates/Cargo.toml",
+                "-p",
+                "mako-mongodb",
+                "-p",
+                "mako-mongodb-compression",
+                "-p",
+                "mako-mongodb-decimal",
+                "-p",
+                "mako-mongodb-calendar",
+                "-p",
+                "sto-rocksdb",
+                "-p",
+                "mrx-rocks",
+                "--all-targets",
+                "--locked",
+                "--offline",
+                "--no-deps",
+                "--",
+                "-D",
+                "warnings"
+              ],
+              "exit": 0
+            },
+            {
+              "command": [
+                "cargo",
+                "build",
+                "--manifest-path",
+                "crates/Cargo.toml",
+                "-p",
+                "mako-mongodb",
+                "--bin",
+                "mako-mongodb",
+                "--locked",
+                "--offline"
+              ],
+              "exit": 0
+            }
+          ],
+          "binary": "mako-mongodb-date-to-string-v1",
+          "sha256": "ba5db720a5e9bf11ad8994004d78078fe7dc986833405899d789dd7085eea592"
+        },
+        "runtime_exit": 1,
+        "cases": 50740,
+        "differences": 12,
+        "groups": [
+          {
+            "check": "date_to_string_values",
+            "cases": 8064,
+            "differences": [],
+            "capture_sha256": "4546c4443f27fddcd042e647d4386ab65f585a29c98e88b8d497cf76c8cb522a"
+          },
+          {
+            "check": "date_to_string_parser",
+            "cases": 520,
+            "differences": [],
+            "capture_sha256": "900f427056f28dc398af55d9b9eb865102b6783a2ef45605343c3d62f3e3218b"
+          },
+          {
+            "check": "date_to_string_formats",
+            "cases": 4080,
+            "differences": [],
+            "capture_sha256": "488641c26a78231fcf5ebea4a358a9b2dfadd8254fedc423fe7f36f91f2e96de"
+          },
+          {
+            "check": "date_to_string_timezones",
+            "cases": 10080,
+            "differences": [
+              {
+                "case": [
+                  16,
+                  3,
+                  true,
+                  "group",
+                  "field",
+                  0
+                ],
+                "actual": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ],
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ]
+                ],
+                "expected": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "Executor error during getMore :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "cursor id <CURSOR_ID> not found",
+                      "code": 43,
+                      "codeName": "CursorNotFound"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  16,
+                  3,
+                  true,
+                  "group",
+                  "field",
+                  101
+                ],
+                "actual": [
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ]
+                ],
+                "expected": [
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "PlanExecutor error during aggregation :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  16,
+                  3,
+                  true,
+                  "group_key",
+                  "field",
+                  0
+                ],
+                "actual": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ],
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ]
+                ],
+                "expected": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "Executor error during getMore :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "cursor id <CURSOR_ID> not found",
+                      "code": 43,
+                      "codeName": "CursorNotFound"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  16,
+                  3,
+                  true,
+                  "group_key",
+                  "field",
+                  101
+                ],
+                "actual": [
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ]
+                ],
+                "expected": [
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "PlanExecutor error during aggregation :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  19,
+                  3,
+                  false,
+                  "group",
+                  "field",
+                  0
+                ],
+                "actual": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ],
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ]
+                ],
+                "expected": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "Executor error during getMore :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "cursor id <CURSOR_ID> not found",
+                      "code": 43,
+                      "codeName": "CursorNotFound"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  19,
+                  3,
+                  false,
+                  "group",
+                  "field",
+                  101
+                ],
+                "actual": [
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ]
+                ],
+                "expected": [
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "PlanExecutor error during aggregation :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  19,
+                  3,
+                  false,
+                  "group_key",
+                  "field",
+                  0
+                ],
+                "actual": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ],
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ]
+                ],
+                "expected": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "Executor error during getMore :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "cursor id <CURSOR_ID> not found",
+                      "code": 43,
+                      "codeName": "CursorNotFound"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  19,
+                  3,
+                  false,
+                  "group_key",
+                  "field",
+                  101
+                ],
+                "actual": [
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ]
+                ],
+                "expected": [
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "PlanExecutor error during aggregation :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  19,
+                  3,
+                  true,
+                  "group",
+                  "field",
+                  0
+                ],
+                "actual": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ],
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ]
+                ],
+                "expected": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "Executor error during getMore :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "cursor id <CURSOR_ID> not found",
+                      "code": 43,
+                      "codeName": "CursorNotFound"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  19,
+                  3,
+                  true,
+                  "group",
+                  "field",
+                  101
+                ],
+                "actual": [
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ]
+                ],
+                "expected": [
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "PlanExecutor error during aggregation :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  19,
+                  3,
+                  true,
+                  "group_key",
+                  "field",
+                  0
+                ],
+                "actual": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ],
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ]
+                ],
+                "expected": [
+                  [
+                    true,
+                    "date_to_string_timezone_probe.samples",
+                    []
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "Executor error during getMore :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ],
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "cursor id <CURSOR_ID> not found",
+                      "code": 43,
+                      "codeName": "CursorNotFound"
+                    }
+                  ]
+                ]
+              },
+              {
+                "case": [
+                  19,
+                  3,
+                  true,
+                  "group_key",
+                  "field",
+                  101
+                ],
+                "actual": [
+                  [
+                    false,
+                    "date_to_string_timezone_probe.samples",
+                    [
+                      "080000000a720000"
+                    ]
+                  ]
+                ],
+                "expected": [
+                  [
+                    "error",
+                    {
+                      "ok": 0.0,
+                      "errmsg": "PlanExecutor error during aggregation :: caused by :: $dateToString parameter 'timezone' must be a valid timezone",
+                      "code": 4997908,
+                      "codeName": "Location4997908"
+                    }
+                  ]
+                ]
+              }
+            ],
+            "capture_sha256": "3457e4d936ac62bf1efa12e73616454ed1c0fa0aed47e73cecb475d96f4d6af5"
+          },
+          {
+            "check": "date_to_string_options",
+            "cases": 6192,
+            "differences": [],
+            "capture_sha256": "dc91be952a27dd74b3dd2350c93e1b4b502f4d93ea81abfed18f5971fca9d73a"
+          },
+          {
+            "check": "date_to_string_contexts",
+            "cases": 7420,
+            "differences": [],
+            "capture_sha256": "38ff6da5638305a238114ae62588beaeea63b2ab8b3ad99df8f86af2a7ff2e0e"
+          },
+          {
+            "check": "date_to_string_raw",
+            "cases": 2496,
+            "differences": [],
+            "capture_sha256": "9c0448c48694bf7924f5eb7535d7027e36ac05e96e3e4d0461dfa0e04a93f2de"
+          },
+          {
+            "check": "date_to_string_updates",
+            "cases": 128,
+            "differences": [],
+            "capture_sha256": "6540d7a37642613765ab376efbcada75108ef35fc1a0f7120b3bc5b171179cd8"
+          },
+          {
+            "check": "date_to_string_boundaries",
+            "cases": 10464,
+            "differences": [],
+            "capture_sha256": "3f5e98a1ae65adf20daf20bd5c32fecb3f43267f5b9cd54aecfb391f8a089c66"
+          },
+          {
+            "check": "date_to_string_precision",
+            "cases": 1296,
+            "differences": [],
+            "capture_sha256": "323c06651bdd0f09db8dbfa4c044c57ed130b38654ca132ecb36ac12dbf1af24"
+          }
+        ]
+      }
+    }
+  ],
+  "calendar_formatter": {
+    "fixture_rows": 1618,
+    "fixture_outcomes": {
+      "string": 1510,
+      "range": 108
+    },
+    "fixture_sha256": "f986a9fc01d9cb7a00b4f3ddb16d74e7576cb832750ba69c3e60369eb237cf6c",
+    "literal_bytes": "NUL and invalid UTF-8 bytes are preserved.",
+    "offset_precision": "Calendar fields floor negative timestamps; formatting offset lookup truncates milliseconds toward zero.",
+    "native_default": "Dynamic native timezones preserve the default Z suffix. Constant non-UTC zones omit it.",
+    "range_errors": "Classic formatting reports component error18537. Native formatting yields missing after fallback validation succeeds; an empty dynamic timezone instead reports4997908 when formatting fails."
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1618650,
+    "node_scenarios": 77
+  },
+  "independent_full_run": {
+    "source": "9f5c1d5fd5ea2066921d90f6e5e702f0e6e47ad8",
+    "status_at_checkpoint": "running",
+    "expected_python_including_24_safety": 1567910,
+    "expected_node_scenarios": 76,
+    "covers_this_change": false
+  },
+  "limitations": [
+    "Remaining optimizer combinations, resource limits, cancellation, collation, cursor/catalog lifetime and distributed execution audits remain open.",
+    "The calendar adapter is validated on the current Linux 64-bit build; other platforms remain unaudited."
+  ],
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_date_to_string_focused_v1.py": {
+      "sha256": "5bfd609e6ee08616a398651fad50e13146ab111600da3bf7907e9b08124f107a",
+      "bytes": 2548
+    },
+    "analyze_date_to_string_focused_v2.py": {
+      "sha256": "aa7a08268275bc4acedccdf2a8bde2c6ffa990531860ec22283df9acf6e3bd77",
+      "bytes": 2548
+    },
+    "apply_date_to_string_v1.py": {
+      "sha256": "c77b7db3b6edbc38add4f2d6bcf9ef48dc52c5beb2e4df48501feb36fd9caf2e",
+      "bytes": 7973
+    },
+    "build_date_to_string_library_v1.py": {
+      "sha256": "717332340ad17cb0a47ef6856b6f9ca5839cd87f7229eda5b4738121cecb48c8",
+      "bytes": 1738
+    },
+    "build_date_to_string_library_v2.py": {
+      "sha256": "66b477bfcd41756cd95ac4dbdf6f7789862ae697eedb573ae3240dcac82f4eef",
+      "bytes": 1738
+    },
+    "check_date_to_string_calendar_prototype_v1.py": {
+      "sha256": "dcb073d3199bd0f693bb4166062248faa6dbc0f62f0b7473ce32583900c22dad",
+      "bytes": 3199
+    },
+    "check_date_to_string_library_v1.py": {
+      "sha256": "d1a036c0e2574e6a543814967d82291cf0707694fc1c36299dc2598985a994b2",
+      "bytes": 5708
+    },
+    "closed-evidence-relocation-v31.json": {
+      "sha256": "aa9ba0f46cd90079b7d14f01b39f1c966e083162262866ab478b3371bbedce73",
+      "bytes": 46094
+    },
+    "closed-evidence-relocation-v32.json": {
+      "sha256": "76db178d4e6d702e56ef25db77fa0272e61ad9102a6773aca8ef72951a56b9ee",
+      "bytes": 50878
+    },
+    "commit_date_to_string_host_v1.py": {
+      "sha256": "5e110404327c10475c8b8e3104696a0f3221be1edea63e67fbe121c85b3f4684",
+      "bytes": 2462
+    },
+    "create_date_to_string_fixture_v1.py": {
+      "sha256": "dcbd8d4b841f8d849c6fcdeae655944a2e04e6652a5a0a0b502494caf1239822",
+      "bytes": 1549
+    },
+    "date-from-string-commit-v4.json": {
+      "sha256": "6fc5608a71092b5fca028f9a6bbb7df63900d549be781709b4209e0c1521a854",
+      "bytes": 998
+    },
+    "date-from-string-final-source-v4.json": {
+      "sha256": "2efa3b6165e0282648ca720aa94077229d4a6afe201bcf1cbc86df00c31572ff",
+      "bytes": 175991
+    },
+    "date-from-string-final-source-v4.zip": {
+      "sha256": "26accb01f9aef4cf6a06529ccab14ea8a05938ecd11a85b414dc6e73007bd1df",
+      "bytes": 11468030
+    },
+    "date-library-reference-v1-date_time_support.cpp": {
+      "sha256": "f1f8f7b41ee6d8dd521a3e2c2f574f41a0ebe866cce5fb49b5c5c0d6eeda0556",
+      "bytes": 56912
+    },
+    "date-to-string-application-v1.json": {
+      "sha256": "1abaafd884317f839ffa215f96176ef84f52c2e83af8e8bf0a11d2be18fd221d",
+      "bytes": 6206
+    },
+    "date-to-string-boundary-baseline-v1-analysis.json": {
+      "sha256": "00327760bb853cb4145fe6d11fe9c22198190a7052ea736accd925e1b00a03c7",
+      "bytes": 7099986
+    },
+    "date-to-string-boundary-baseline-v1-inputs.json": {
+      "sha256": "87c3e06ed730522e25a089ae843c1d00bd7aad01b653ac425bd2d7fb4c87520c",
+      "bytes": 169166
+    },
+    "date-to-string-boundary-baseline-v1-observations.json": {
+      "sha256": "16272054c79dd6ab27cb8e592b21e359936550f47eea246de654f03084d92e8f",
+      "bytes": 11021987
+    },
+    "date-to-string-boundary-baseline-v1-result.json": {
+      "sha256": "d695c4abd9ef095cea83edc8b9ff1a78c285b374d2a2cc60d24fe9a329e5d7de",
+      "bytes": 34
+    },
+    "date-to-string-boundary-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-boundary-baseline-v1-source.zip": {
+      "sha256": "ed8fcbf5439cb55342b7a5ceae4eff09e2fdb2184eda3806a696c94d940b54ca",
+      "bytes": 1471517
+    },
+    "date-to-string-boundary-reference-v1-inputs.json": {
+      "sha256": "bf9184a98a40001a71766e19426e03651a5191dd9580192219dbded12862ade3",
+      "bytes": 62275
+    },
+    "date-to-string-boundary-reference-v1-observations.json": {
+      "sha256": "4ddfee907fae009962d92faf7317726360e5fb4eba7e8418e7beed6cadb1ca86",
+      "bytes": 15084643
+    },
+    "date-to-string-boundary-reference-v1-result.json": {
+      "sha256": "64817ed2f2ac46e31dd5ccc45d605727db40ac70cae00fcedaa4643b2872f373",
+      "bytes": 34
+    },
+    "date-to-string-boundary-reference-v1-server.log": {
+      "sha256": "b5ac65ea37c41efa9df3bc2a091926387bf29ed7068c642b6cdb6ae004299d72",
+      "bytes": 19020507
+    },
+    "date-to-string-calendar-prototype-v1-inputs.json": {
+      "sha256": "f88d53ae4b3833acbf9170683fe8306bc4f2402430a0594f7268541958a405f1",
+      "bytes": 2024
+    },
+    "date-to-string-calendar-prototype-v1-result.json": {
+      "sha256": "1bc1bb27fffeb83f75b546cdd777b5cc9542dcbe4de91743b23ea7e777b1d6ff",
+      "bytes": 226
+    },
+    "date-to-string-calendar-prototype-v1.log": {
+      "sha256": "86f0093b00b4e826ad0b1686d53e467cd2ea0d4ccbf009c4c0e21f555659c6bc",
+      "bytes": 667
+    },
+    "date-to-string-calendar-prototype-v1/calendar-tests": {
+      "sha256": "461508b0bde1402b5a59cb38191128891df1bb5d22d71d76815a1b8cc696c677",
+      "bytes": 7456856
+    },
+    "date-to-string-calendar-prototype-v1/src/bridge.c": {
+      "sha256": "edef283bf77d469d5f594b199d6f180c05c4efdf5e0d87f747d9b3fa2db407eb",
+      "bytes": 10216
+    },
+    "date-to-string-calendar-prototype-v1/src/formatting.rs": {
+      "sha256": "3af0410e021e41f3686f4925afad5540db5a5f36ac323253e6e2bd216bcd42ba",
+      "bytes": 4997
+    },
+    "date-to-string-calendar-prototype-v1/src/lib.rs": {
+      "sha256": "ef148cc8135302fc202a7fb3af9b7c62c7ffc112d3a06f4a1efd7a5906228a23",
+      "bytes": 9056
+    },
+    "date-to-string-calendar-prototype-v1/src/parsing.rs": {
+      "sha256": "7390f66c0edc18b35b9ad8884031ea71e2878717f031b65fcd3c91cd0dd970f9",
+      "bytes": 9180
+    },
+    "date-to-string-calendar-prototype-v1/tests/fixtures/from_parts.tsv": {
+      "sha256": "1fd68a435a79f4e6f53bc0a9836e998752104f705bd14c25b54d07b9282863eb",
+      "bytes": 65667
+    },
+    "date-to-string-calendar-prototype-v1/tests/fixtures/from_string.tsv": {
+      "sha256": "bcd10fb480b520caf37c127636281a810211bcd850fa572b02890466cea16c50",
+      "bytes": 40618
+    },
+    "date-to-string-calendar-prototype-v1/tests/fixtures/parts.tsv": {
+      "sha256": "3a19bd5aff038ddb597aeb02998785955161ee60d464816952827e2a27289122",
+      "bytes": 17727
+    },
+    "date-to-string-calendar-prototype-v1/tests/fixtures/to_string.tsv": {
+      "sha256": "f986a9fc01d9cb7a00b4f3ddb16d74e7576cb832750ba69c3e60369eb237cf6c",
+      "bytes": 166546
+    },
+    "date-to-string-candidate-v2-link-correction.json": {
+      "sha256": "91ff7b6b9c92a91b919cf19f7a16ef401783c6b95b5cee2d79c65154249c9a9b",
+      "bytes": 310
+    },
+    "date-to-string-candidate-v2-promotion.json": {
+      "sha256": "fcab74d344e02ada3087cb8379133d466acadfae3fbba8c9c962a6a9f65b633d",
+      "bytes": 5151
+    },
+    "date-to-string-candidate-v2-snapshot-attempt1-failure.json": {
+      "sha256": "d22fe8e1065cfabd08be9137f129d14af79974ae11d724b96c95779a96b2866f",
+      "bytes": 323
+    },
+    "date-to-string-candidate-v2-snapshot-attempt2-failure.json": {
+      "sha256": "9af6b5defb5326392a0cca24f709473261a3e34d1e737ea941a323676400d071",
+      "bytes": 337
+    },
+    "date-to-string-candidate-v2-snapshot.json": {
+      "sha256": "00597ed5a1376dbf6c1dbb873eeae39b997055261878a0300d990766cd72ca15",
+      "bytes": 1654974
+    },
+    "date-to-string-closure-preparation-v1.json": {
+      "sha256": "44c5abf92301f637cef80c8691317c13fb5ce3bae5073a6201964678e76b977d",
+      "bytes": 927
+    },
+    "date-to-string-closure-preparation-v2.json": {
+      "sha256": "5b7a6b7911378bdbda71f77c3d2ddc24a7b8bcd7fd919c60d29e9089ef4cfc27",
+      "bytes": 238
+    },
+    "date-to-string-context-baseline-v1-analysis.json": {
+      "sha256": "2f57409a551f24a91592471e23420869e6d21bbf6371e74060a59f3ec17f9002",
+      "bytes": 4859713
+    },
+    "date-to-string-context-baseline-v1-inputs.json": {
+      "sha256": "cb5abc86115e4c46ddb8721d25bb893967cdf2d5c95530be4f283d3e7d36e78b",
+      "bytes": 169165
+    },
+    "date-to-string-context-baseline-v1-observations.json": {
+      "sha256": "16b5071d202087956e2d0ec0d6a63af674c6fd08ab506009e08e62ed729d463d",
+      "bytes": 7740915
+    },
+    "date-to-string-context-baseline-v1-result.json": {
+      "sha256": "282d79e48131b95e49ea9f847f5fca4170e9b723f544657131a187e8af779e79",
+      "bytes": 33
+    },
+    "date-to-string-context-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-context-baseline-v1-source.zip": {
+      "sha256": "1ad87ef1e41aec8ad9c1a1d6e6ec0e8fece4414789d759f3f28bf67c3cbbe463",
+      "bytes": 1471562
+    },
+    "date-to-string-context-reference-v1-inputs.json": {
+      "sha256": "e42839ea98aeae0bebfcd06d20491ae309891b525ff334165a1d16002c3564b9",
+      "bytes": 62274
+    },
+    "date-to-string-context-reference-v1-observations.json": {
+      "sha256": "ebe8880e63d5c9d2a3c97164d16fd1b19f55d6fdac263473092d262a5fea9414",
+      "bytes": 9213343
+    },
+    "date-to-string-context-reference-v1-result.json": {
+      "sha256": "4fe62c001dc9dd698a230791ba964a663c25c43674e76a1feca5b0868302987e",
+      "bytes": 33
+    },
+    "date-to-string-context-reference-v1-server.log": {
+      "sha256": "d6acb59d98f4a360546d964f10a92d429b7bbaa1ac73f902eb5a6bd4a69a7225",
+      "bytes": 12036809
+    },
+    "date-to-string-correction-preparation-v2.json": {
+      "sha256": "6d3c4222643b57bb529d3cc3484447946258939f3b49293c3527201bd801b25b",
+      "bytes": 338
+    },
+    "date-to-string-fixture-v1.json": {
+      "sha256": "fc7dcf61f78bf346ce1f0addfa35614718cdd5f7e057fb136833ba21708083f0",
+      "bytes": 2160
+    },
+    "date-to-string-focused-v1-analysis.json": {
+      "sha256": "c1a738c88253e7687221510465174524cd29a2f7a8644b924f79572490e3172d",
+      "bytes": 16503
+    },
+    "date-to-string-focused-v1-date_to_string_boundaries-observations.json": {
+      "sha256": "3f5e98a1ae65adf20daf20bd5c32fecb3f43267f5b9cd54aecfb391f8a089c66",
+      "bytes": 26075742
+    },
+    "date-to-string-focused-v1-date_to_string_contexts-observations.json": {
+      "sha256": "38ff6da5638305a238114ae62588beaeea63b2ab8b3ad99df8f86af2a7ff2e0e",
+      "bytes": 15769060
+    },
+    "date-to-string-focused-v1-date_to_string_formats-observations.json": {
+      "sha256": "488641c26a78231fcf5ebea4a358a9b2dfadd8254fedc423fe7f36f91f2e96de",
+      "bytes": 9943980
+    },
+    "date-to-string-focused-v1-date_to_string_options-observations.json": {
+      "sha256": "dc91be952a27dd74b3dd2350c93e1b4b502f4d93ea81abfed18f5971fca9d73a",
+      "bytes": 14510502
+    },
+    "date-to-string-focused-v1-date_to_string_parser-observations.json": {
+      "sha256": "900f427056f28dc398af55d9b9eb865102b6783a2ef45605343c3d62f3e3218b",
+      "bytes": 1023248
+    },
+    "date-to-string-focused-v1-date_to_string_precision-observations.json": {
+      "sha256": "323c06651bdd0f09db8dbfa4c044c57ed130b38654ca132ecb36ac12dbf1af24",
+      "bytes": 3667386
+    },
+    "date-to-string-focused-v1-date_to_string_raw-observations.json": {
+      "sha256": "9c0448c48694bf7924f5eb7535d7027e36ac05e96e3e4d0461dfa0e04a93f2de",
+      "bytes": 6093216
+    },
+    "date-to-string-focused-v1-date_to_string_timezones-failure.txt": {
+      "sha256": "f6152a075642f631795002d949aadd0a36cdf856323b1d0e8b8690e6348acc5c",
+      "bytes": 935
+    },
+    "date-to-string-focused-v1-date_to_string_timezones-observations.json": {
+      "sha256": "3457e4d936ac62bf1efa12e73616454ed1c0fa0aed47e73cecb475d96f4d6af5",
+      "bytes": 27521142
+    },
+    "date-to-string-focused-v1-date_to_string_updates-observations.json": {
+      "sha256": "6540d7a37642613765ab376efbcada75108ef35fc1a0f7120b3bc5b171179cd8",
+      "bytes": 604006
+    },
+    "date-to-string-focused-v1-date_to_string_values-observations.json": {
+      "sha256": "4546c4443f27fddcd042e647d4386ab65f585a29c98e88b8d497cf76c8cb522a",
+      "bytes": 21872786
+    },
+    "date-to-string-focused-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "date-to-string-focused-v1-inputs.json": {
+      "sha256": "e2c8498c8d56cd98f656234df3fbd50c4044e6c422004226f43c2bb7044455fa",
+      "bytes": 182897
+    },
+    "date-to-string-focused-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-focused-v1-reference-binding.json": {
+      "sha256": "b685158d5364b086bdb0605bce18854a31f25920584de895e486432e32f1b6d4",
+      "bytes": 180
+    },
+    "date-to-string-focused-v1-reference.log": {
+      "sha256": "78b3e9d9f938b5053637919267741dce844f7c1d29c126b1c56d29ed59bb7e98",
+      "bytes": 92009985
+    },
+    "date-to-string-focused-v1-result.json": {
+      "sha256": "ec3647050133380b469107c8c7e4b4b72d0c5e1c87e7481d11acfbb5872b30bc",
+      "bytes": 441
+    },
+    "date-to-string-focused-v1-results.json": {
+      "sha256": "5160371c0c37920ce221e2b4db9c624a68996d223b0a110e6368e796dabc4693",
+      "bytes": 368
+    },
+    "date-to-string-focused-v1-source.zip": {
+      "sha256": "fd3c1c512b5182471afb8c4ff282ba7e1c6911cb79393268ff6196797efb9fe4",
+      "bytes": 1852778
+    },
+    "date-to-string-focused-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "date-to-string-focused-v2-analysis.json": {
+      "sha256": "6463ae2c45417d3221ec32d9b562e757258d4063a73274339a3983a8ed174ad4",
+      "bytes": 4060
+    },
+    "date-to-string-focused-v2-date_to_string_boundaries-observations.json": {
+      "sha256": "5671b145a7dbdb592ea110e360d774cb29cf645795fe46857bbca70fdfeed38a",
+      "bytes": 26075730
+    },
+    "date-to-string-focused-v2-date_to_string_contexts-observations.json": {
+      "sha256": "a3a56717db27c0715a6845854ce457469c0e518841936a7c51f7b4d47a7c08d4",
+      "bytes": 15769040
+    },
+    "date-to-string-focused-v2-date_to_string_formats-observations.json": {
+      "sha256": "39e1aaa18cce4c16ed78bd8139c34e8c01d4fe7bf6682899ae68ecaa1ac6b331",
+      "bytes": 9943976
+    },
+    "date-to-string-focused-v2-date_to_string_options-observations.json": {
+      "sha256": "7e64b67586416c370067d1e4502c29d0e856123d4757f1b56afb50e4ae2fef4e",
+      "bytes": 14510498
+    },
+    "date-to-string-focused-v2-date_to_string_parser-observations.json": {
+      "sha256": "b8176ecdf0a2f38d247593a4d416b4dfeb4c5fbeb627b5bda02729c447d9fcab",
+      "bytes": 1023248
+    },
+    "date-to-string-focused-v2-date_to_string_precision-observations.json": {
+      "sha256": "a7375f93e48ca8cb54556b4cca4df06418360fcdb7134a9eb499e1aabfe4573e",
+      "bytes": 3667386
+    },
+    "date-to-string-focused-v2-date_to_string_raw-observations.json": {
+      "sha256": "b8f9941561f487804b8ffe0d23e93dd251f92c0d615f153a3ef1db53e2771d05",
+      "bytes": 6093230
+    },
+    "date-to-string-focused-v2-date_to_string_timezones-observations.json": {
+      "sha256": "7820c786079bf15f395b0bc3c99183ec177d9b758de358522bb76e49f6647342",
+      "bytes": 27524600
+    },
+    "date-to-string-focused-v2-date_to_string_updates-observations.json": {
+      "sha256": "6540d7a37642613765ab376efbcada75108ef35fc1a0f7120b3bc5b171179cd8",
+      "bytes": 604006
+    },
+    "date-to-string-focused-v2-date_to_string_values-observations.json": {
+      "sha256": "f97829c7c1d213dfd798c9946d499bc312ff1d04a8d5006991bb7dce4d45211d",
+      "bytes": 21872720
+    },
+    "date-to-string-focused-v2-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "date-to-string-focused-v2-inputs.json": {
+      "sha256": "1c64742061a9affa9d33c66f78db8cd8956a8e6e53d2aec34fa33105658f449b",
+      "bytes": 182897
+    },
+    "date-to-string-focused-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-focused-v2-reference-binding.json": {
+      "sha256": "bdc984f5b46ea229685158e670506a3cf9252862d7fa8a36ba7f5d307e8661b1",
+      "bytes": 180
+    },
+    "date-to-string-focused-v2-reference.log": {
+      "sha256": "4100487dba5d3d227c58aea9eee85dedd73b0284bd416fdf49f36ba5dcfefda0",
+      "bytes": 92010007
+    },
+    "date-to-string-focused-v2-result.json": {
+      "sha256": "e62761965f43e52666555191d0fe9e5dc38233aefa105cdd7e520ee6912e6fec",
+      "bytes": 442
+    },
+    "date-to-string-focused-v2-results.json": {
+      "sha256": "a03ee92bb1e6521f5cecc2b2a226d7c7c89fc29113f1bdf1b0b190db56aa7c08",
+      "bytes": 369
+    },
+    "date-to-string-focused-v2-source.zip": {
+      "sha256": "fd3c1c512b5182471afb8c4ff282ba7e1c6911cb79393268ff6196797efb9fe4",
+      "bytes": 1852778
+    },
+    "date-to-string-focused-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "date-to-string-format-baseline-v1-analysis.json": {
+      "sha256": "8bede9cc55266c73f947e7110ec21e1b4295ebcc1a4fa945a50ab5d553513d40",
+      "bytes": 2964097
+    },
+    "date-to-string-format-baseline-v1-inputs.json": {
+      "sha256": "a1ecc3fd4da2b0749cd2b686b5217c6ad4f9981b03be9456bb8a254e16aa558b",
+      "bytes": 169164
+    },
+    "date-to-string-format-baseline-v1-observations.json": {
+      "sha256": "120cfc3713b88951ad02a42bc6f809e6b028e3dd64231fcfc20d0f73041ad656",
+      "bytes": 4257103
+    },
+    "date-to-string-format-baseline-v1-result.json": {
+      "sha256": "1a3cab94319078d65fa7a8f03f0dadb941482f7750a093771a560aa6fc6ec30e",
+      "bytes": 33
+    },
+    "date-to-string-format-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-format-baseline-v1-source.zip": {
+      "sha256": "e91e18d6e0f97fb538c6aa04591f3ef2d0516523dcfbe6abb6f7509e2df2e065",
+      "bytes": 1471405
+    },
+    "date-to-string-format-reference-v1-inputs.json": {
+      "sha256": "f513ffc8e33cf3faf4ce7386b77fbc5590b89df0f4e1a935159cb62011c6878c",
+      "bytes": 62273
+    },
+    "date-to-string-format-reference-v1-observations.json": {
+      "sha256": "88dea673afd832e6090c7e87e96776d2e4e982ad3fbc5e60fbde84a657d1c0d7",
+      "bytes": 5822059
+    },
+    "date-to-string-format-reference-v1-result.json": {
+      "sha256": "1bdf0495e6b7bb6e41dac4038e6ade649891d139624b8eedb0ec2228f85a19c6",
+      "bytes": 33
+    },
+    "date-to-string-format-reference-v1-server.log": {
+      "sha256": "ee8fd22ff0843f939fa1fa3ea7260badc2cc87027f271d55aa9712b0b6eef6f1",
+      "bytes": 7765600
+    },
+    "date-to-string-group-runtime-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "date-to-string-group-runtime-v1-group_context_execution-observations.json": {
+      "sha256": "2a0f3ba2ab7c5cd9174ce6fae46eb62a8e39e48eb8d85ec17c2268d4134d90d3",
+      "bytes": 231110
+    },
+    "date-to-string-group-runtime-v1-inputs.json": {
+      "sha256": "e2c8498c8d56cd98f656234df3fbd50c4044e6c422004226f43c2bb7044455fa",
+      "bytes": 182897
+    },
+    "date-to-string-group-runtime-v1-legacy_bson_expressions-observations.json": {
+      "sha256": "14eb217d3e493965f143eeba5b3e0bfddd68b9618160521709babfce2bbdcd0a",
+      "bytes": 334344
+    },
+    "date-to-string-group-runtime-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-group-runtime-v1-reference-binding.json": {
+      "sha256": "3118bfa5262425f76959850d80a53d02e1f91988dae2571e816da283c29b3570",
+      "bytes": 180
+    },
+    "date-to-string-group-runtime-v1-reference.log": {
+      "sha256": "c15330245ac4e2a4d06c4b86484b3c379597cb29d681031aeb685bfa85aa2a8b",
+      "bytes": 2562331
+    },
+    "date-to-string-group-runtime-v1-result.json": {
+      "sha256": "d176b83595361c421e65c457356e958f9a9a9b3016b0d514fcc3a36beca0a304",
+      "bytes": 351
+    },
+    "date-to-string-group-runtime-v1-results.json": {
+      "sha256": "c974de44455af899b901d2faa36e912f84048e398bf885e4ffee962c5505fde3",
+      "bytes": 283
+    },
+    "date-to-string-group-runtime-v1-source.zip": {
+      "sha256": "fd3c1c512b5182471afb8c4ff282ba7e1c6911cb79393268ff6196797efb9fe4",
+      "bytes": 1852778
+    },
+    "date-to-string-group-runtime-v1-source_memory-observations.json": {
+      "sha256": "76d61a7596a33669030b04260186b177c6deb19227976fee45b3fc755d96621a",
+      "bytes": 161255
+    },
+    "date-to-string-group-runtime-v1-source_memory_types-observations.json": {
+      "sha256": "c3a4391233bed9fbea9b14e44719792f93586b7498d6486717ad79c1c9064b64",
+      "bytes": 74363
+    },
+    "date-to-string-group-runtime-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "date-to-string-group-runtime-v2-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "date-to-string-group-runtime-v2-group_context_execution-observations.json": {
+      "sha256": "d900ba85c041955a5578846d5c358b5db0a570096eb0797c66e7b30a3436342f",
+      "bytes": 231114
+    },
+    "date-to-string-group-runtime-v2-inputs.json": {
+      "sha256": "1c64742061a9affa9d33c66f78db8cd8956a8e6e53d2aec34fa33105658f449b",
+      "bytes": 182897
+    },
+    "date-to-string-group-runtime-v2-legacy_bson_expressions-observations.json": {
+      "sha256": "45d6824ba5aef2e7d63f787b2c1e37387166214e27c690fea3c85b10de71cab2",
+      "bytes": 334344
+    },
+    "date-to-string-group-runtime-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-group-runtime-v2-reference-binding.json": {
+      "sha256": "99ca245a366ebbe90a2c340f77d46c5dbde5286046aee938a7e4b9158bc7db8d",
+      "bytes": 180
+    },
+    "date-to-string-group-runtime-v2-reference.log": {
+      "sha256": "2c4bde4698ce9327f92be43c71ac3dcf705d6d420b24f2cb43c5c17abc637a32",
+      "bytes": 2563511
+    },
+    "date-to-string-group-runtime-v2-result.json": {
+      "sha256": "d176b83595361c421e65c457356e958f9a9a9b3016b0d514fcc3a36beca0a304",
+      "bytes": 351
+    },
+    "date-to-string-group-runtime-v2-results.json": {
+      "sha256": "c974de44455af899b901d2faa36e912f84048e398bf885e4ffee962c5505fde3",
+      "bytes": 283
+    },
+    "date-to-string-group-runtime-v2-source.zip": {
+      "sha256": "fd3c1c512b5182471afb8c4ff282ba7e1c6911cb79393268ff6196797efb9fe4",
+      "bytes": 1852778
+    },
+    "date-to-string-group-runtime-v2-source_memory-observations.json": {
+      "sha256": "76d61a7596a33669030b04260186b177c6deb19227976fee45b3fc755d96621a",
+      "bytes": 161255
+    },
+    "date-to-string-group-runtime-v2-source_memory_types-observations.json": {
+      "sha256": "c3a4391233bed9fbea9b14e44719792f93586b7498d6486717ad79c1c9064b64",
+      "bytes": 74363
+    },
+    "date-to-string-group-runtime-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "date-to-string-library-preparation-v1.json": {
+      "sha256": "7c3303acd9c2c6cc81e15b2b358bd0a9eaabae2cc7c1f291f1c1763649bf9738",
+      "bytes": 308
+    },
+    "date-to-string-library-v1-build.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-library-v1-check.json": {
+      "sha256": "9682fc443fd183208c9179a9cddd4e6b06d32399fc5f8317edd1135c698811d0",
+      "bytes": 681722
+    },
+    "date-to-string-library-v1-inputs.json": {
+      "sha256": "598092b067e18036f3c6bad32c5181ab0ffa0630b0c508915b7f8a06068e0225",
+      "bytes": 13578
+    },
+    "date-to-string-library-v1-result.json": {
+      "sha256": "03f24b57b4935863794599b964d6598f60fcad474b8e43eeef3e6133ab41a821",
+      "bytes": 163
+    },
+    "date-to-string-library-v1/bridge.c": {
+      "sha256": "f9b684979eff5109d31bdc774cfdc8b02181647b9bee931de69a28f86307d1a6",
+      "bytes": 2909
+    },
+    "date-to-string-library-v1/libmako_date_to_string.so": {
+      "sha256": "d8b53a869aa0ed277b31ba4c5b017af6b92dad2d27541e9a2c544b8ec86def26",
+      "bytes": 686136
+    },
+    "date-to-string-library-v2-build.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-library-v2-inputs.json": {
+      "sha256": "e8107b38cd2e49a5bcebace9d5aac2a8b5c894805a173c209d34b6430e888440",
+      "bytes": 13578
+    },
+    "date-to-string-library-v2-result.json": {
+      "sha256": "6da1704260cce9549920037bcf2bfb6a725f2b18f1b7e07604d23816b7932489",
+      "bytes": 163
+    },
+    "date-to-string-library-v2/bridge.c": {
+      "sha256": "edef283bf77d469d5f594b199d6f180c05c4efdf5e0d87f747d9b3fa2db407eb",
+      "bytes": 10216
+    },
+    "date-to-string-library-v2/libmako_date_to_string.so": {
+      "sha256": "636ff7ed3f38349b1f64f6c56236df02987e96f85dd9381ea93a26d1b38c56c4",
+      "bytes": 686600
+    },
+    "date-to-string-more-probes-v1.json": {
+      "sha256": "575f1ae5bc98cf5242154d06b7e0504fdc48eaf0c4ab5f7870f95b7b70537591",
+      "bytes": 1066
+    },
+    "date-to-string-native-v1-inputs.json": {
+      "sha256": "a119e2ca39d8e7afbf48280489d5b1cf543be33200ad204e3031a4ef586d56be",
+      "bytes": 109829
+    },
+    "date-to-string-native-v1-result.json": {
+      "sha256": "a1d4321944b62e148e5710d84ddd3c77678e21803d51a29a5295a05f0e5b45fb",
+      "bytes": 1850
+    },
+    "date-to-string-native-v1-source.zip": {
+      "sha256": "edc529a42c91085acb783a1ab725badf18b4447d8baf38b26b486c80c2275171",
+      "bytes": 9691230
+    },
+    "date-to-string-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "date-to-string-native-v1.log": {
+      "sha256": "b1b41b48c09b93255e9f4dd772bd042c57b6527f89310eb280c8fd4fd1e02562",
+      "bytes": 49701
+    },
+    "date-to-string-native-v2-inputs.json": {
+      "sha256": "1aa58b1bd4dfc6259dee0c47cf4ea36b3f158408e5a606ce3affee2f4483ba7d",
+      "bytes": 109829
+    },
+    "date-to-string-native-v2-result.json": {
+      "sha256": "9e33a485f273aee3a883f4b30cad640320c55b60f48bbad89d55a44a3f7c3fa9",
+      "bytes": 1850
+    },
+    "date-to-string-native-v2-source.zip": {
+      "sha256": "45ba5456a3aa941cf174c32feba6701863833474fa3993db5a99e0c879b0f59d",
+      "bytes": 9691382
+    },
+    "date-to-string-native-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "date-to-string-native-v2.log": {
+      "sha256": "1717ff43ec1943f1952813b72f2448f43fde9078573f6a507364097817e0b50d",
+      "bytes": 51890
+    },
+    "date-to-string-node-all-v1-external-driver.json": {
+      "sha256": "ef40bb392a8ebac9a9019e632692b5347e2a1e2d06387b80eab0bf313e142b12",
+      "bytes": 258
+    },
+    "date-to-string-node-all-v1-frozen.zip": {
+      "sha256": "345d7b9b7b66cb0692daf2837a520eeec08f6aa036b945ede6685cd74543dd62",
+      "bytes": 1669188
+    },
+    "date-to-string-node-all-v1-native-binding.json": {
+      "sha256": "c9d7e6838085b3472815216a484609feff5c689482a33bd66246e5bd4d64017d",
+      "bytes": 113687
+    },
+    "date-to-string-node-all-v1-reference-binding.json": {
+      "sha256": "b8dd4f4451f26795965d662727ce6eb152798323b174dd9a5d2ad4278409c5b2",
+      "bytes": 180
+    },
+    "date-to-string-node-all-v1_inputs.json": {
+      "sha256": "9cc4e1ccc241f4aa713b55466c3de270164ce4152de4d8d79cc69a00e7317d81",
+      "bytes": 68893
+    },
+    "date-to-string-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-node-all-v1_results.json": {
+      "sha256": "565f05490fe2e79f1d9e6e43a100ac47dd1bf318d06436d594b99fa57df54dc1",
+      "bytes": 27
+    },
+    "date-to-string-node-all-v2-external-driver.json": {
+      "sha256": "ef40bb392a8ebac9a9019e632692b5347e2a1e2d06387b80eab0bf313e142b12",
+      "bytes": 258
+    },
+    "date-to-string-node-all-v2-frozen.zip": {
+      "sha256": "345d7b9b7b66cb0692daf2837a520eeec08f6aa036b945ede6685cd74543dd62",
+      "bytes": 1669188
+    },
+    "date-to-string-node-all-v2-native-binding.json": {
+      "sha256": "67c1dbd05296498811f9212d9d777e52ec2bf8d2f85edd9b80a1ea98e7b32409",
+      "bytes": 113687
+    },
+    "date-to-string-node-all-v2-reference-binding.json": {
+      "sha256": "36555e17cd96e806bdaa34bb5491887c8e3196ca8f22ae6b59885bb2b833778d",
+      "bytes": 180
+    },
+    "date-to-string-node-all-v2_inputs.json": {
+      "sha256": "83297e3e92493bfb0709e964abe2ff891ccee1c464d5d59d5dce8b17c8908b09",
+      "bytes": 68893
+    },
+    "date-to-string-node-all-v2_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-node-all-v2_results.json": {
+      "sha256": "565f05490fe2e79f1d9e6e43a100ac47dd1bf318d06436d594b99fa57df54dc1",
+      "bytes": 27
+    },
+    "date-to-string-node-preparation-v1.json": {
+      "sha256": "b213966e77c68072bf82ca50f0e400ce05d7daa05e410c20d90f1660b2263987",
+      "bytes": 266
+    },
+    "date-to-string-node-probe-v1-inputs.json": {
+      "sha256": "9cd09dcdb906eab45bc8ebf1e90aa9b1977c54bf8c7cb6fbaa3f089b91dd32ca",
+      "bytes": 2413
+    },
+    "date-to-string-node-probe-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-node-probe-v1-reference.log": {
+      "sha256": "64d91330605ecfc587fe98316d63f58a35966abcecc7c607d0363caa826af18f",
+      "bytes": 48382
+    },
+    "date-to-string-node-probe-v1-result.json": {
+      "sha256": "8c637ce1cfb83f4965ef98699ede97c40e59f36a64a005c1913c7642e53e1dec",
+      "bytes": 34
+    },
+    "date-to-string-node-probe-v1.log": {
+      "sha256": "4ed5b607a4143553cf6f97c581e5a4499f761a931fe6f2b4046b7f71e39a028b",
+      "bytes": 81
+    },
+    "date-to-string-node-probe-v2-inputs.json": {
+      "sha256": "2f28a4ba1cb2b4f8c4510bba31db535af08ccf0a08c1c67d2cf798c0c6fa6878",
+      "bytes": 2413
+    },
+    "date-to-string-node-probe-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-node-probe-v2-reference.log": {
+      "sha256": "d2c694935e8e1257ed03fc36ef2104a45a8c3496e3ff063b344cc052bd799354",
+      "bytes": 47125
+    },
+    "date-to-string-node-probe-v2-result.json": {
+      "sha256": "8c637ce1cfb83f4965ef98699ede97c40e59f36a64a005c1913c7642e53e1dec",
+      "bytes": 34
+    },
+    "date-to-string-node-probe-v2.log": {
+      "sha256": "4ed5b607a4143553cf6f97c581e5a4499f761a931fe6f2b4046b7f71e39a028b",
+      "bytes": 81
+    },
+    "date-to-string-node-reference-v1-inputs.json": {
+      "sha256": "a9eb6fe940ff247846a2fee2fbffab870374bd0971dd070bf401f392b5e89d75",
+      "bytes": 362
+    },
+    "date-to-string-node-reference-v1-reference.log": {
+      "sha256": "903db24da69fde87752bd8d630f346a38648cc05ecd344cefa9dea81d823144a",
+      "bytes": 55458
+    },
+    "date-to-string-node-reference-v1-result.json": {
+      "sha256": "8c637ce1cfb83f4965ef98699ede97c40e59f36a64a005c1913c7642e53e1dec",
+      "bytes": 34
+    },
+    "date-to-string-node-reference-v1.log": {
+      "sha256": "4ed5b607a4143553cf6f97c581e5a4499f761a931fe6f2b4046b7f71e39a028b",
+      "bytes": 81
+    },
+    "date-to-string-option-baseline-v1-analysis.json": {
+      "sha256": "3d0e30aa963f16f779bd24916f5278622ec0daec44d0189790f8af7b0739fba0",
+      "bytes": 4480381
+    },
+    "date-to-string-option-baseline-v1-inputs.json": {
+      "sha256": "cabba2c34870dac87dba10d54f6a0229372185f61fb9732086ec91ee4f06806e",
+      "bytes": 169164
+    },
+    "date-to-string-option-baseline-v1-observations.json": {
+      "sha256": "512b2ffdcce91a54ff70f99e2da8ecec3e58e76c66d4383dfecbd59a99912e31",
+      "bytes": 6672939
+    },
+    "date-to-string-option-baseline-v1-result.json": {
+      "sha256": "f5c5025fcb2b4dc97724efab0565589cd07ac357ff277cf454edc81e62c9c71d",
+      "bytes": 33
+    },
+    "date-to-string-option-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-option-baseline-v1-source.zip": {
+      "sha256": "87850a6c5a53ab3bc6a282479c26a14a1438aa74d473b5aba02cfea2327d8609",
+      "bytes": 1471515
+    },
+    "date-to-string-option-reference-v1-inputs.json": {
+      "sha256": "a3621bd3bc5b476f97f2e8716ea64f402df10aae103568d09207cfbb957554b6",
+      "bytes": 62273
+    },
+    "date-to-string-option-reference-v1-observations.json": {
+      "sha256": "3f031159910212ef7c7ad6ecc45a08917ecab2952e1eb124ed7f71639b31acce",
+      "bytes": 8491539
+    },
+    "date-to-string-option-reference-v1-result.json": {
+      "sha256": "b25f5907f3c8e934af2ab371ec35a653918e1e16d08043f18edd47274305f2a9",
+      "bytes": 33
+    },
+    "date-to-string-option-reference-v1-server.log": {
+      "sha256": "024a6609b33710d26f88e10c20e57017d8b36ad519b90abccb3fbe8fb6cd1375",
+      "bytes": 9725367
+    },
+    "date-to-string-parser-baseline-v1-analysis.json": {
+      "sha256": "32933e5a8c714b33fe96576303024da028982d872d4beddddbf229ed6be83b8d",
+      "bytes": 333856
+    },
+    "date-to-string-parser-baseline-v1-inputs.json": {
+      "sha256": "6c24b2028dc368a95593adb531c8185afbb9c6fe84d581747e21d7bda1a9cda9",
+      "bytes": 169164
+    },
+    "date-to-string-parser-baseline-v1-observations.json": {
+      "sha256": "059739303657d7e15086fd835ecfb087e9bf55071bafebd688098dbbd88433fa",
+      "bytes": 544579
+    },
+    "date-to-string-parser-baseline-v1-result.json": {
+      "sha256": "dbf01d9779418848ab4703bfd27d9d6119914c853f3e35ede7c19b47b00433ac",
+      "bytes": 32
+    },
+    "date-to-string-parser-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-parser-baseline-v1-source.zip": {
+      "sha256": "6bc75971ed7a6b4e41868d5ce57ef3767134b8eaded8761029f40f87cc3f2b14",
+      "bytes": 1471501
+    },
+    "date-to-string-parser-reference-v1-inputs.json": {
+      "sha256": "c7381a59a84b9c657a8fc3ff098b52118b1cb82e62f8f05c9ba971ef3e5b9bcb",
+      "bytes": 62273
+    },
+    "date-to-string-parser-reference-v1-observations.json": {
+      "sha256": "630211ba87fd3657632eb29b5a5ab4d4c0e14287aa23b322db5facce936cce64",
+      "bytes": 594817
+    },
+    "date-to-string-parser-reference-v1-result.json": {
+      "sha256": "7618565c3c34280c8eebb9a2f69af3515c6c2f5fd265fda5067a4393d3784e14",
+      "bytes": 32
+    },
+    "date-to-string-parser-reference-v1-server.log": {
+      "sha256": "d41df48689e5b348ab6c729b068c1e369aad008414ff2acdd969c811d5793eb2",
+      "bytes": 582921
+    },
+    "date-to-string-precision-baseline-v1-analysis.json": {
+      "sha256": "ce0d13decac135c0fee8a491ae5fcd82ba677bd47f9b25bc6db46f0303051af9",
+      "bytes": 939885
+    },
+    "date-to-string-precision-baseline-v1-inputs.json": {
+      "sha256": "dacdf6e9b0c7a36c5609af520046f1d3db3a73472346481a99b8ae54d1616397",
+      "bytes": 169167
+    },
+    "date-to-string-precision-baseline-v1-observations.json": {
+      "sha256": "f7cce6a9473835914cc4e49cf80a5a07fa30d0ea0582baca34fd9048b5d7ad23",
+      "bytes": 1456779
+    },
+    "date-to-string-precision-baseline-v1-result.json": {
+      "sha256": "a5e1553a7b02443f359ea7d606b4245c6633256c709f4a826a1eba305cb61a83",
+      "bytes": 33
+    },
+    "date-to-string-precision-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-precision-baseline-v1-source.zip": {
+      "sha256": "057a809224c1897f854225fd59bd7eaca30e8738a0ca6d873078ebae2c8e6c74",
+      "bytes": 1471563
+    },
+    "date-to-string-precision-reference-v1-inputs.json": {
+      "sha256": "265d6d80ab7094c2de8cbf76577ed46cb1209e4723bc2aff2b56ebd5497987e9",
+      "bytes": 62276
+    },
+    "date-to-string-precision-reference-v1-observations.json": {
+      "sha256": "6d374127991b132cfd791b1e589cf4534147303182984e7edd20f407eb5b207e",
+      "bytes": 2087643
+    },
+    "date-to-string-precision-reference-v1-result.json": {
+      "sha256": "692e9629c70a6baa1456e62f707fc21ee5a952cc4b8e9bbac84fc0cf774591d6",
+      "bytes": 33
+    },
+    "date-to-string-precision-reference-v1-server.log": {
+      "sha256": "7e3fb3673202717c69bcc2a9769bbe636091dcd949c2e5e26a53cb003af24787",
+      "bytes": 2411768
+    },
+    "date-to-string-primary-source-v1.json": {
+      "sha256": "c300e194c5215638ee97a9e0d3e6a6c481cbb8b4900f27217edc6b67d2d71402",
+      "bytes": 414
+    },
+    "date-to-string-raw-baseline-v1-analysis.json": {
+      "sha256": "6c2e0761030264ae023de9bf9283a11fc818d4ca0fb8bcbb108aaa9df466d7da",
+      "bytes": 1824411
+    },
+    "date-to-string-raw-baseline-v1-inputs.json": {
+      "sha256": "8c4c7c2ffee07a3138624f8e1d6b98d4cd0ef1ffcaf5016063948b1bf40bd230",
+      "bytes": 169161
+    },
+    "date-to-string-raw-baseline-v1-observations.json": {
+      "sha256": "ed4ef90f1312bf39d0861ffec06b275b08027a338a7fc1536d1402333455df37",
+      "bytes": 2676883
+    },
+    "date-to-string-raw-baseline-v1-result.json": {
+      "sha256": "457f362687ee9f0869a76e2b067ed700d743ac94f8a8f840b882060ff2dd8deb",
+      "bytes": 33
+    },
+    "date-to-string-raw-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-raw-baseline-v1-source.zip": {
+      "sha256": "04c705d35fc9cc8e66453dd4fafa856c8db2b025f2e4819866e673c6a4288f9d",
+      "bytes": 1471533
+    },
+    "date-to-string-raw-reference-v1-inputs.json": {
+      "sha256": "daf1f38f44fa33da2b3db5d5618abefd23afd9d6c30a4db95730e3450dbd73c2",
+      "bytes": 62270
+    },
+    "date-to-string-raw-reference-v1-observations.json": {
+      "sha256": "bd46573706d49a21c38831869d6aed6d4df4d0c2fa59b4fcdf3caa0076e2ed50",
+      "bytes": 3560299
+    },
+    "date-to-string-raw-reference-v1-result.json": {
+      "sha256": "b4bba3afc02d159464b3f3f215593217e65871fa523a99a712bb576c0f965f85",
+      "bytes": 33
+    },
+    "date-to-string-raw-reference-v1-server.log": {
+      "sha256": "7edc665d8f2f05a2f2565ad1546bdef0041e7821617859209b676329dc2b868a",
+      "bytes": 6643596
+    },
+    "date-to-string-reference-v1-date_time_support.h": {
+      "sha256": "3d62e18c77ec5652755ab8f0c0a8d28602dd40d3b9d0aef9561c0f3c6f91bbc5",
+      "bytes": 27933
+    },
+    "date-to-string-registration-before-v2.py": {
+      "sha256": "f6c9e8c2201ce59f641836a035ce2d2d7efb9882339f965dd1bc7fde41c6b6d7",
+      "bytes": 137716
+    },
+    "date-to-string-registration-v2.json": {
+      "sha256": "6800155ccab725143e3d655782e28bd2d756f706cfc6fbff2b952e42bf0e5e01",
+      "bytes": 5483
+    },
+    "date-to-string-remaining-probes-v1.json": {
+      "sha256": "957fcb103108e6ad00c0e00ad23773225197791995642c6f925d928bf15d810c",
+      "bytes": 1406
+    },
+    "date-to-string-runtime-v1-array_arities-observations.json": {
+      "sha256": "1d51508b8fd40d4c2010ce852fa36c9f3fcddfecb9ea04ffcca9842f6e23678a",
+      "bytes": 972860
+    },
+    "date-to-string-runtime-v1-date_from_parts_boundaries-observations.json": {
+      "sha256": "257931939b6bca5caed37576edca3b76113c53f06132fdd3fe398e1763b4b881",
+      "bytes": 10179190
+    },
+    "date-to-string-runtime-v1-date_from_parts_contexts-observations.json": {
+      "sha256": "6e35a5f31003808ef1035001859617fb2adf355dcb9524d3267a0af55ad4212a",
+      "bytes": 16362928
+    },
+    "date-to-string-runtime-v1-date_from_parts_options-observations.json": {
+      "sha256": "cea6a28bb7ec02bf1f7d1c7dded59d950c25f232710251925122642403aff4f5",
+      "bytes": 9398382
+    },
+    "date-to-string-runtime-v1-date_from_parts_parse_orders-observations.json": {
+      "sha256": "ef198278067a010c87ddc3a9ceb40d22cede9001cd946fcadec2cdb5351ed7c1",
+      "bytes": 1339010
+    },
+    "date-to-string-runtime-v1-date_from_parts_parser-observations.json": {
+      "sha256": "2a12e1ba5b9788e9d8ab567f3cdd2a42ba40ca740752d8cbb7a90cbe82a9ef18",
+      "bytes": 1173142
+    },
+    "date-to-string-runtime-v1-date_from_parts_precision-observations.json": {
+      "sha256": "41fc7e81ae3c9413f7f9651d740ffb462a56cdd5de0c99368ff807dde66c2897",
+      "bytes": 4290080
+    },
+    "date-to-string-runtime-v1-date_from_parts_timezones-observations.json": {
+      "sha256": "e0da05f4625131412dcd29fae9eb734b903ae096514e55f13e9fd81ac898688e",
+      "bytes": 15881824
+    },
+    "date-to-string-runtime-v1-date_from_parts_updates-observations.json": {
+      "sha256": "8272cd99adf622e28b1b47fc2407b6206a0261bd887dac35bb8aecfbd2ad58b1",
+      "bytes": 452040
+    },
+    "date-to-string-runtime-v1-date_from_parts_values-observations.json": {
+      "sha256": "19088854e705cbd8b0dfac5d4cc2d73ac7b105acebc4082d8f69da17de56cca4",
+      "bytes": 8053466
+    },
+    "date-to-string-runtime-v1-date_from_string_boundaries-observations.json": {
+      "sha256": "808c8132790439e24fdfc887fa3bc63216ad8641f395c5626fc4ba6eb8920b12",
+      "bytes": 23062632
+    },
+    "date-to-string-runtime-v1-date_from_string_contexts-observations.json": {
+      "sha256": "c20a9c165ae776b126b230e176bd2c09cab483ca413f7b07df8ac0d0595aa741",
+      "bytes": 25480058
+    },
+    "date-to-string-runtime-v1-date_from_string_formats-observations.json": {
+      "sha256": "a6adc8ec88786500827eaf592c881b4f014dcaee79f862c0f912cbf87cf581cc",
+      "bytes": 17496392
+    },
+    "date-to-string-runtime-v1-date_from_string_options-observations.json": {
+      "sha256": "bae9163620f11fd6b076ac8728b46e786ad83341afbccebe39f0e454b1b56126",
+      "bytes": 15125890
+    },
+    "date-to-string-runtime-v1-date_from_string_parser-observations.json": {
+      "sha256": "263792ebe83b8ab7044e7201e34bdc1419d9ec19730fd44e833074fddec75e2e",
+      "bytes": 1068272
+    },
+    "date-to-string-runtime-v1-date_from_string_raw-observations.json": {
+      "sha256": "bbb57b4cc0257d9452cdf6d4281c0bf98cd5b84326be9e0ac110c7c70e086cc3",
+      "bytes": 8295602
+    },
+    "date-to-string-runtime-v1-date_from_string_symbols-observations.json": {
+      "sha256": "c912ef2e106d278ef874f3aae330430997f4010e0d5109886edb1d6bcca2e7df",
+      "bytes": 898554
+    },
+    "date-to-string-runtime-v1-date_from_string_timezones-observations.json": {
+      "sha256": "000391e340e18e1d3f7ee07cc33173d27db30cf14031eae2f218416bf4544538",
+      "bytes": 14999046
+    },
+    "date-to-string-runtime-v1-date_from_string_updates-observations.json": {
+      "sha256": "aa8795463772cb38885c0d71c3822245f578022aaa8db03bce38b583f15807bc",
+      "bytes": 615978
+    },
+    "date-to-string-runtime-v1-date_from_string_values-observations.json": {
+      "sha256": "b2862beb0e69486ca65d316ad9e936257dda07ab327164147851cda0dfb2cb90",
+      "bytes": 12551612
+    },
+    "date-to-string-runtime-v1-date_part_contexts-observations.json": {
+      "sha256": "f6c9ec8e6e4f116957409a48e7ec31cdffd80af226cb7ac61ffd943b9ecbcdb8",
+      "bytes": 42437714
+    },
+    "date-to-string-runtime-v1-date_part_null_contexts-observations.json": {
+      "sha256": "42532d3a2c8bfb674c2abbf975c0e0cb6a5803135ff96579373d588eccbf5857",
+      "bytes": 9301282
+    },
+    "date-to-string-runtime-v1-date_part_options-observations.json": {
+      "sha256": "19efe3f9ddc0e31d1f7bff48ab20d79bc8685b0e13e45eade67886e17dfba04e",
+      "bytes": 21587544
+    },
+    "date-to-string-runtime-v1-date_part_parse_orders-observations.json": {
+      "sha256": "3fd7a8d04d356c11a7da7cdc46489140d545fd87968120e3d9b99250cf6155ba",
+      "bytes": 4684094
+    },
+    "date-to-string-runtime-v1-date_part_parser-observations.json": {
+      "sha256": "c51587ef1364d4b64add9779b52067d1102b65e45d078aea4a7676969025b8d5",
+      "bytes": 16860640
+    },
+    "date-to-string-runtime-v1-date_part_timezones-observations.json": {
+      "sha256": "e963ca2e014d5ab8bd33b5fb0cf06dcfd178cc2b25455b60b147b0cbf62ca4bc",
+      "bytes": 33204352
+    },
+    "date-to-string-runtime-v1-date_part_updates-observations.json": {
+      "sha256": "a549c2030b7d3317e841555603a43878b58d35376bf6cdbd97e0ba3a9922573c",
+      "bytes": 4131996
+    },
+    "date-to-string-runtime-v1-date_part_values-observations.json": {
+      "sha256": "304d1d469f862f9129afb866f031b30d1fc722f32ece2a1e190e11db40378901",
+      "bytes": 11487444
+    },
+    "date-to-string-runtime-v1-distinct_validation-observations.json": {
+      "sha256": "0f6245f26624858577acf197317dc4f5b29e24f4087929a3303c9e93b5610984",
+      "bytes": 480038
+    },
+    "date-to-string-runtime-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "date-to-string-runtime-v1-inputs.json": {
+      "sha256": "e2c8498c8d56cd98f656234df3fbd50c4044e6c422004226f43c2bb7044455fa",
+      "bytes": 182897
+    },
+    "date-to-string-runtime-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-runtime-v1-reference-binding.json": {
+      "sha256": "d91338fbfcecfdd6239047cb17518b91e5e0c13c7acd8bc67370f52f85b4ca5c",
+      "bytes": 180
+    },
+    "date-to-string-runtime-v1-reference.log": {
+      "sha256": "f1b9c2c0567b6d82016481edb54721960c64d4cbdd8ba0aa0a40d254b1a06827",
+      "bytes": 253638716
+    },
+    "date-to-string-runtime-v1-result.json": {
+      "sha256": "687214da3dac10c5ebe59c8ae0ea879787926a42ed177b182b3142125ca7476a",
+      "bytes": 1924
+    },
+    "date-to-string-runtime-v1-results.json": {
+      "sha256": "8db602869074c2a0ed4f769c91c2e9c2417484239a40ae20a74c6008f04cf523",
+      "bytes": 1770
+    },
+    "date-to-string-runtime-v1-source.zip": {
+      "sha256": "fd3c1c512b5182471afb8c4ff282ba7e1c6911cb79393268ff6196797efb9fe4",
+      "bytes": 1852778
+    },
+    "date-to-string-runtime-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "date-to-string-runtime-v2-array_arities-observations.json": {
+      "sha256": "1d51508b8fd40d4c2010ce852fa36c9f3fcddfecb9ea04ffcca9842f6e23678a",
+      "bytes": 972860
+    },
+    "date-to-string-runtime-v2-date_from_parts_boundaries-observations.json": {
+      "sha256": "240a5cb554fcd6b6cbf369a892f8b7196ff0dd82a78edc2ca44ae76e4eac0b23",
+      "bytes": 10179184
+    },
+    "date-to-string-runtime-v2-date_from_parts_contexts-observations.json": {
+      "sha256": "f200b341c66cbebcb628a8698e846d391f269991d9e538fa15a1c5bef9b54d50",
+      "bytes": 16362900
+    },
+    "date-to-string-runtime-v2-date_from_parts_options-observations.json": {
+      "sha256": "35a8eeaf712bb8657db1d575cf05784fc31c8c18defd098f7e628c03609ce176",
+      "bytes": 9398420
+    },
+    "date-to-string-runtime-v2-date_from_parts_parse_orders-observations.json": {
+      "sha256": "ef198278067a010c87ddc3a9ceb40d22cede9001cd946fcadec2cdb5351ed7c1",
+      "bytes": 1339010
+    },
+    "date-to-string-runtime-v2-date_from_parts_parser-observations.json": {
+      "sha256": "c6981eacc762b61a09d8536fbe9998d01042179ac4bf8aa4ef5f0b5317b5667b",
+      "bytes": 1173142
+    },
+    "date-to-string-runtime-v2-date_from_parts_precision-observations.json": {
+      "sha256": "1e218f429e458b29aaa97b03d0dcb2f860f9971c39acbdb838617f1b652d5aa8",
+      "bytes": 4290092
+    },
+    "date-to-string-runtime-v2-date_from_parts_timezones-observations.json": {
+      "sha256": "5d5d6c8286715b5dd687e8191b474873b70875c192141404b2dc079f896d8500",
+      "bytes": 15881834
+    },
+    "date-to-string-runtime-v2-date_from_parts_updates-observations.json": {
+      "sha256": "8272cd99adf622e28b1b47fc2407b6206a0261bd887dac35bb8aecfbd2ad58b1",
+      "bytes": 452040
+    },
+    "date-to-string-runtime-v2-date_from_parts_values-observations.json": {
+      "sha256": "8a241bcfdc9f8fd94196bd102b920b56455e69a57dd95fac413f8d142c16160c",
+      "bytes": 8053500
+    },
+    "date-to-string-runtime-v2-date_from_string_boundaries-observations.json": {
+      "sha256": "5c908fb34f2d7282dad9b0089b28178c02d8910252c76e825fa536c33306a476",
+      "bytes": 23062560
+    },
+    "date-to-string-runtime-v2-date_from_string_contexts-observations.json": {
+      "sha256": "c616b9a73699cb58dcbd4baf027914db6431f9d283f1b788221e2a9f4da70da2",
+      "bytes": 25480042
+    },
+    "date-to-string-runtime-v2-date_from_string_formats-observations.json": {
+      "sha256": "115513fb7ca6226a750028c69a1f8c80674f4f256af016e79c5ae6afcc5020d6",
+      "bytes": 17496402
+    },
+    "date-to-string-runtime-v2-date_from_string_options-observations.json": {
+      "sha256": "59a109f46f154f4148f5752da1c348216996a3b0423517fa678bbc0acaf7a0a8",
+      "bytes": 15125912
+    },
+    "date-to-string-runtime-v2-date_from_string_parser-observations.json": {
+      "sha256": "b74971091cc79702627f9ef6ba210c31e35e219933e0b5553a5eae342ed7e00d",
+      "bytes": 1068270
+    },
+    "date-to-string-runtime-v2-date_from_string_raw-observations.json": {
+      "sha256": "a6679d30368ed6a42a678066e4ca8be610dd74f6f0198d3789f9962bf7e797df",
+      "bytes": 8295598
+    },
+    "date-to-string-runtime-v2-date_from_string_symbols-observations.json": {
+      "sha256": "c912ef2e106d278ef874f3aae330430997f4010e0d5109886edb1d6bcca2e7df",
+      "bytes": 898554
+    },
+    "date-to-string-runtime-v2-date_from_string_timezones-observations.json": {
+      "sha256": "53b41e9b9b34a377ceeead76d512be34ac9734cbbab2727750231ad3331b7c5c",
+      "bytes": 14999028
+    },
+    "date-to-string-runtime-v2-date_from_string_updates-observations.json": {
+      "sha256": "aa8795463772cb38885c0d71c3822245f578022aaa8db03bce38b583f15807bc",
+      "bytes": 615978
+    },
+    "date-to-string-runtime-v2-date_from_string_values-observations.json": {
+      "sha256": "6a01137e23f1ac3a4b7ebf4f8905c4806591b3ccd67d6dba1b35bbea5a778f6d",
+      "bytes": 12551580
+    },
+    "date-to-string-runtime-v2-date_part_contexts-observations.json": {
+      "sha256": "b2bbb48ce3f17428984cc9fdc36053e579c668e9134be0a26489caa4eb65f5cc",
+      "bytes": 42437652
+    },
+    "date-to-string-runtime-v2-date_part_null_contexts-observations.json": {
+      "sha256": "f8c6582897168903bb9514e2b63466d0d3bc9ffe7f9d98c3cb5f0f2846f39593",
+      "bytes": 9301268
+    },
+    "date-to-string-runtime-v2-date_part_options-observations.json": {
+      "sha256": "c759547ae9aef6fafc9735cfe7e825104a883df36c825f8beb50c2b472ddb110",
+      "bytes": 21587540
+    },
+    "date-to-string-runtime-v2-date_part_parse_orders-observations.json": {
+      "sha256": "3fd7a8d04d356c11a7da7cdc46489140d545fd87968120e3d9b99250cf6155ba",
+      "bytes": 4684094
+    },
+    "date-to-string-runtime-v2-date_part_parser-observations.json": {
+      "sha256": "11f49917d5ab18bf818a6f63faeac9a481264f77143393c3275ee163c54f5d1b",
+      "bytes": 16860630
+    },
+    "date-to-string-runtime-v2-date_part_timezones-observations.json": {
+      "sha256": "f056db9586603d77c77841416d444d1eb2ec162783dd7ea77da9c3ab56f23ed3",
+      "bytes": 33204352
+    },
+    "date-to-string-runtime-v2-date_part_updates-observations.json": {
+      "sha256": "a549c2030b7d3317e841555603a43878b58d35376bf6cdbd97e0ba3a9922573c",
+      "bytes": 4131996
+    },
+    "date-to-string-runtime-v2-date_part_values-observations.json": {
+      "sha256": "7fc12fcac79c456efe1ef99d7d2e7f9ed84fcf36e802ae851bda6a3aa2627a8a",
+      "bytes": 11487524
+    },
+    "date-to-string-runtime-v2-distinct_validation-observations.json": {
+      "sha256": "0f6245f26624858577acf197317dc4f5b29e24f4087929a3303c9e93b5610984",
+      "bytes": 480038
+    },
+    "date-to-string-runtime-v2-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "date-to-string-runtime-v2-inputs.json": {
+      "sha256": "1c64742061a9affa9d33c66f78db8cd8956a8e6e53d2aec34fa33105658f449b",
+      "bytes": 182897
+    },
+    "date-to-string-runtime-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-runtime-v2-reference-binding.json": {
+      "sha256": "a81c92e6997be5951b36ee6542e9fbc3c75b23fec60d5172f240349b2f4720b1",
+      "bytes": 180
+    },
+    "date-to-string-runtime-v2-reference.log": {
+      "sha256": "3a8d1ed0e8f2e8b39f7121f9b56286f62aa339a35ded417e4671c9c3c293e4ae",
+      "bytes": 253635002
+    },
+    "date-to-string-runtime-v2-result.json": {
+      "sha256": "687214da3dac10c5ebe59c8ae0ea879787926a42ed177b182b3142125ca7476a",
+      "bytes": 1924
+    },
+    "date-to-string-runtime-v2-results.json": {
+      "sha256": "8db602869074c2a0ed4f769c91c2e9c2417484239a40ae20a74c6008f04cf523",
+      "bytes": 1770
+    },
+    "date-to-string-runtime-v2-source.zip": {
+      "sha256": "fd3c1c512b5182471afb8c4ff282ba7e1c6911cb79393268ff6196797efb9fe4",
+      "bytes": 1852778
+    },
+    "date-to-string-runtime-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "date-to-string-timezone-baseline-v1-analysis.json": {
+      "sha256": "45c014f40adfd5706dd35f2e415b76ffc3a591b83094f5eae344377e6b6f4098",
+      "bytes": 7491746
+    },
+    "date-to-string-timezone-baseline-v1-inputs.json": {
+      "sha256": "b1584e613cd27678866837f94e46e2346c756595a01cd6ef179e8d0caea54d6b",
+      "bytes": 169166
+    },
+    "date-to-string-timezone-baseline-v1-observations.json": {
+      "sha256": "7ce81ec42022afdc29bec5f63dddb3de9ff37c238599eafcc5030a48fbfb3cc3",
+      "bytes": 11283603
+    },
+    "date-to-string-timezone-baseline-v1-result.json": {
+      "sha256": "b3980951602f74eb91919f2ec11d051d68f043ff9f8b5dc605dcbf6ab85c318b",
+      "bytes": 34
+    },
+    "date-to-string-timezone-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-timezone-baseline-v1-source.zip": {
+      "sha256": "28e0fb97abb2e16542459b143414f10e935d22122a106ca70872fdaa309ac605",
+      "bytes": 1471547
+    },
+    "date-to-string-timezone-reference-v1-inputs.json": {
+      "sha256": "e042e80681fca000048507e36b41e6d36c5d5fda8c4519716967af915f3e5ef8",
+      "bytes": 62275
+    },
+    "date-to-string-timezone-reference-v1-observations.json": {
+      "sha256": "5f20dfa9879ede5e9806516778bdb64af05ed135dfa4d481dbc38e7d86ace260",
+      "bytes": 15819151
+    },
+    "date-to-string-timezone-reference-v1-result.json": {
+      "sha256": "97fb75b519166198a8438abc3298d988876c9952d2e399f3af3449c042e883ac",
+      "bytes": 34
+    },
+    "date-to-string-timezone-reference-v1-server.log": {
+      "sha256": "82f70fd28228282fc92888e448f71e931e773f5a533d081519c8b54711cd8dfc",
+      "bytes": 18185404
+    },
+    "date-to-string-update-baseline-v1-analysis.json": {
+      "sha256": "bf1abb196a0440da07a067235a4c1d1565083a75f33ed4c091b41473656db90e",
+      "bytes": 366668
+    },
+    "date-to-string-update-baseline-v1-inputs.json": {
+      "sha256": "df94863641237accbfb862deb783287e479452cd184d2f18fd4977db46b5f103",
+      "bytes": 169164
+    },
+    "date-to-string-update-baseline-v1-observations.json": {
+      "sha256": "c325ff61ac51880929e4cdd548610e595578999b47952a0b19f5580fdad7fcd6",
+      "bytes": 394259
+    },
+    "date-to-string-update-baseline-v1-result.json": {
+      "sha256": "71192d344b04a52b922ee0fc0df9b9231aa5ac6ab6676615b5067bac2705b1fc",
+      "bytes": 32
+    },
+    "date-to-string-update-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-update-baseline-v1-source.zip": {
+      "sha256": "2495701f9bf6265d960f4582056df877cbf19d5fe1e2716bdcd04a5dea783b7a",
+      "bytes": 1471046
+    },
+    "date-to-string-update-reference-v1-inputs.json": {
+      "sha256": "780d5bc3846dda85d89f787255c152ed889590e649043506ca2e7100c13ac5bf",
+      "bytes": 62273
+    },
+    "date-to-string-update-reference-v1-observations.json": {
+      "sha256": "1a8417f50a160aa6be37e451da0a470df64cc8f9afce494235b6e714a1eb27aa",
+      "bytes": 325683
+    },
+    "date-to-string-update-reference-v1-result.json": {
+      "sha256": "867db0cac3710023d19b5f3bbe1d6f6db8309f65f45708b56231fe6f39563fb9",
+      "bytes": 32
+    },
+    "date-to-string-update-reference-v1-server.log": {
+      "sha256": "f3a4c950e5d4527388b0f392abb9756fb4b2078748cd5d95756546376cfe5455",
+      "bytes": 281156
+    },
+    "date-to-string-value-baseline-v1-analysis.json": {
+      "sha256": "09b0f66009e995e13a9a614dfd32e2a6fcf726b4b7a3fa487a893d74f5b722bd",
+      "bytes": 6131251
+    },
+    "date-to-string-value-baseline-v1-inputs.json": {
+      "sha256": "8220a67a6cec3ee88199b0f97eacb75d221385d3ba12019dc899969e5adfbd25",
+      "bytes": 169163
+    },
+    "date-to-string-value-baseline-v1-observations.json": {
+      "sha256": "0572b840a747bbf89c07d9f923666060828392e3ddc2e1f683e29403dff2c021",
+      "bytes": 9156291
+    },
+    "date-to-string-value-baseline-v1-result.json": {
+      "sha256": "d37cc45344916da5bbc68644ca1351c7838db0cd51423e55d849c65c46a4f301",
+      "bytes": 33
+    },
+    "date-to-string-value-baseline-v1-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-value-baseline-v1-source.zip": {
+      "sha256": "4de284b87849bfbabadf9ca82dd9951213d6b8d4655d70ff1314001cb5513fd4",
+      "bytes": 1471622
+    },
+    "date-to-string-value-baseline-v2-analysis.json": {
+      "sha256": "325af4e23538655a640e93a36de86b2f4441ea516fd78c42369f7122f1445976",
+      "bytes": 6131219
+    },
+    "date-to-string-value-baseline-v2-inputs.json": {
+      "sha256": "20edd330b1e05fed2af1e7fc67fc8cb4e55d61671c24c81a437c818768c0d7a7",
+      "bytes": 169163
+    },
+    "date-to-string-value-baseline-v2-observations.json": {
+      "sha256": "7fd928cc45e6eadd990387a19a9cc3261ff630a2de371304785aa6b987920e19",
+      "bytes": 9157443
+    },
+    "date-to-string-value-baseline-v2-result.json": {
+      "sha256": "d37cc45344916da5bbc68644ca1351c7838db0cd51423e55d849c65c46a4f301",
+      "bytes": 33
+    },
+    "date-to-string-value-baseline-v2-server.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "date-to-string-value-baseline-v2-source.zip": {
+      "sha256": "8aded306e70135b56f033fbdcfe0cd94e66f2c2246f65cf5abe0ae5cfee278b2",
+      "bytes": 1471744
+    },
+    "date-to-string-value-reference-v1-inputs.json": {
+      "sha256": "4957668f6a48d199ed44af2caa8c9fd5b774cee6d8e4d2c0f7f9c3acae376817",
+      "bytes": 62272
+    },
+    "date-to-string-value-reference-v1-observations.json": {
+      "sha256": "e338b10954b85239c68580ea9295a42bec53fa1f87be7388687296dd514b0f3e",
+      "bytes": 12660115
+    },
+    "date-to-string-value-reference-v1-result.json": {
+      "sha256": "8133855ce476d0409036bd86a8a0e346e80fad683d112195dfc47d6175b6047b",
+      "bytes": 33
+    },
+    "date-to-string-value-reference-v1-server.log": {
+      "sha256": "29582364b03b3db5440d03bdf003598c8ba25c581734fe9e4da841169ecee608",
+      "bytes": 15419336
+    },
+    "date-to-string-value-reference-v2-inputs.json": {
+      "sha256": "33e9d1446a9202abb25288f38709448647f079dc28683e71e73de4f3e82c817d",
+      "bytes": 62272
+    },
+    "date-to-string-value-reference-v2-observations.json": {
+      "sha256": "09f1922b8d912f93cb3ab5302558df3ca48f7c1e9a55d78667c52f26b7af122d",
+      "bytes": 12661139
+    },
+    "date-to-string-value-reference-v2-result.json": {
+      "sha256": "8133855ce476d0409036bd86a8a0e346e80fad683d112195dfc47d6175b6047b",
+      "bytes": 33
+    },
+    "date-to-string-value-reference-v2-server.log": {
+      "sha256": "237308014c4a035d547f49782afcfe3693cf89fb61c50b5a571017219882f287",
+      "bytes": 15419278
+    },
+    "date-value-timestamp-revision-v2.json": {
+      "sha256": "43d5831da738921f49570ff221e048c42ae1629128c89fc4bf71437a729e3218",
+      "bytes": 1110
+    },
+    "date_to_string_boundary_probe_v1.py": {
+      "sha256": "4ecad2d00bf7c524a71640734b7d5bf5f9b9424303f3a362eca9ad3012a1b31a",
+      "bytes": 4307
+    },
+    "date_to_string_bridge_v1.c": {
+      "sha256": "f9b684979eff5109d31bdc774cfdc8b02181647b9bee931de69a28f86307d1a6",
+      "bytes": 2909
+    },
+    "date_to_string_bridge_v2.c": {
+      "sha256": "edef283bf77d469d5f594b199d6f180c05c4efdf5e0d87f747d9b3fa2db407eb",
+      "bytes": 10216
+    },
+    "date_to_string_calendar_formatting_v1.rs": {
+      "sha256": "0479d94717da80871a74b07dabfdb0405abbb3e89b18031348f9d624cc08713c",
+      "bytes": 4755
+    },
+    "date_to_string_context_probe_v1.py": {
+      "sha256": "028a0dc30c0b341fbfff4fe59de4fb5d9623003ad644cd68c6590a3d672e9d67",
+      "bytes": 4962
+    },
+    "date_to_string_driver_v1.mjs": {
+      "sha256": "46b310fa07fb03afb1453594fe63d08d518d432cb1c7c45c3dc40fcfd87609b5",
+      "bytes": 5125
+    },
+    "date_to_string_fixture_v1.tsv": {
+      "sha256": "f986a9fc01d9cb7a00b4f3ddb16d74e7576cb832750ba69c3e60369eb237cf6c",
+      "bytes": 166546
+    },
+    "date_to_string_format_probe_v1.py": {
+      "sha256": "fe7f9ed1c3cfb69896bc6fdf9710a72a3931130bd99b4a5618e23be8fef07cf2",
+      "bytes": 3977
+    },
+    "date_to_string_offset_bridge_v1.c": {
+      "sha256": "2e6c1110bd9ac06620d8b43c637c6c9f08bd29c6f8eddf3464d9b0e6404d7195",
+      "bytes": 794
+    },
+    "date_to_string_option_probe_v1.py": {
+      "sha256": "ac4c6f555e6a0c1eed9ccc8eff6fbc8d40b398114d94a4efea0712d56464f208",
+      "bytes": 4373
+    },
+    "date_to_string_parser_probe_v1.py": {
+      "sha256": "267a9b5f31731ae0a8906b05684a5b796735dfef0a1499bc037a8c7d26cbb265",
+      "bytes": 4593
+    },
+    "date_to_string_precision_probe_v1.py": {
+      "sha256": "da2bcdac600e8cdbccf240b3d925553b65985307b9935f152d286422dcc1ea23",
+      "bytes": 4552
+    },
+    "date_to_string_raw_probe_v1.py": {
+      "sha256": "94ae907405ebc57bec2560393844c18c3b614896353753dc8dcf35beb1529b40",
+      "bytes": 4639
+    },
+    "date_to_string_timezone_api_v1.rs": {
+      "sha256": "98b3776234b525f3ddec71d04ec7f5c108dd816e4aa31d468b89f345fc0539eb",
+      "bytes": 875
+    },
+    "date_to_string_timezone_probe_v1.py": {
+      "sha256": "a127320db40842b57035d40d6f6ebd887e81837f34c0e655f7bad85f7c014431",
+      "bytes": 4320
+    },
+    "date_to_string_update_probe_v1.py": {
+      "sha256": "145929eca797d72e20927cdcd69c264cb7907f1c84988d470271e8ff52d337fa",
+      "bytes": 3135
+    },
+    "date_to_string_value_probe_v1.py": {
+      "sha256": "064e5d04b28dc0bc35734c135c87633089ca061432c70c859de407d190ba012c",
+      "bytes": 4832
+    },
+    "date_to_string_value_probe_v2.py": {
+      "sha256": "1382aadb019f01853069f912393d34c6ee3e9dc17bc78bf044584da1c3da7341",
+      "bytes": 5149
+    },
+    "exponential-commit-v4.json": {
+      "sha256": "b3ee78584603c843451918db2312e51a6376b6568b946d78e582e11662e5442f",
+      "bytes": 1170
+    },
+    "exponential-final-source-v4.json": {
+      "sha256": "af54f4fb79f30f34fb0f1c268598f8bf0c4fcea54f2f5f824be93823ca74341c",
+      "bytes": 164336
+    },
+    "exponential-final-source-v4.zip": {
+      "sha256": "6dc5f23ff87533967d0ad80f598faffc860165effcfe8993a899286b1a2d3d57",
+      "bytes": 9697231
+    },
+    "expression_date_to_string_v1.rs": {
+      "sha256": "b8f0e235c6fb4352085bec9e95379e91e372d4f9cfe85f4e3595c450350dbbc5",
+      "bytes": 9922
+    },
+    "expression_date_to_string_v2.rs": {
+      "sha256": "4c7751b5b3459a2d297f2d99e3684245306de9b4f1828770cbf8be6526f67df7",
+      "bytes": 11876
+    },
+    "finalize_date_to_string_v1.py": {
+      "sha256": "b50b792873b504991dedb795c36c34c04bbefa1d77f54a68bae332d6cdbdbb8f",
+      "bytes": 12883
+    },
+    "finalize_date_to_string_v2.py": {
+      "sha256": "ea8654bed51acb7d49af648b7da30f57ad4b7fbdf8566a6dfb18ed4ad8d599ce",
+      "bytes": 13986
+    },
+    "freeze_date_to_string_final_source_v1.py": {
+      "sha256": "851d9e6bc1f4454abf2026c4d5b9748afcb9ef37cb72fd53bc2a3735c12a0e67",
+      "bytes": 2131
+    },
+    "full_date_from_string_v1_launch.json": {
+      "sha256": "cd8f5e64096fea2c327b1b32d5f9df7045c2c079adc941f5b0bbeb2b4cdadb9f",
+      "bytes": 925
+    },
+    "full_date_from_string_v1_snapshot.json": {
+      "sha256": "f5b6cc933523d7bcdc10e6d3f500d2452d372bde9b4f013f2cc1bb87978d3396",
+      "bytes": 327745
+    },
+    "full_date_from_string_v1_source.commit": {
+      "sha256": "22d8219284841b2d558d3271d67185f171bf921d04f36d75b4c27c2ec3a3a2db",
+      "bytes": 41
+    },
+    "inspect_date_to_string_context_v2.py": {
+      "sha256": "628478de0474e132fc5a3a9a1e72d4de1d7ab1f5bcbf88e7d8d91730eef8a3fd",
+      "bytes": 1054
+    },
+    "inspect_date_to_string_timezone_v1.py": {
+      "sha256": "273d7510ad047ebe054a11f7aa09dc33f6b51207c4dcbbb680f180eae4ee481c",
+      "bytes": 621
+    },
+    "launch_date_to_string_candidate_v2.py": {
+      "sha256": "f7be1e28c95b51fba2972b464227f275a42b4f128149be43abfbe5ebe9e10ae1",
+      "bytes": 347
+    },
+    "mako-mongodb-date-to-string-v1": {
+      "sha256": "ba5db720a5e9bf11ad8994004d78078fe7dc986833405899d789dd7085eea592",
+      "bytes": 88884112
+    },
+    "mako-mongodb-date-to-string-v2": {
+      "sha256": "5877c26269b7e60c561b44d34e8527f7da6ab69528861ad0e257a5cc9c50ddd1",
+      "bytes": 88886264
+    },
+    "mongodb_tmpfs_container.sh": {
+      "sha256": "0b0ce8b076f03f333a4af3c2aaaf097620dd57f4074b674a38bd5163a99320c1",
+      "bytes": 921
+    },
+    "prepare_date_to_string_calendar_prototype_v1.py": {
+      "sha256": "6a841e9f99ceeb395a1d0cd20976a027072c5672f8312f7915012f88336bc5ff",
+      "bytes": 589
+    },
+    "prepare_date_to_string_candidate_v2.py": {
+      "sha256": "f5510f35ab342c694bd147f4fb2f0bf51fbef6ff7c247d38108f276c278eabd6",
+      "bytes": 3199
+    },
+    "prepare_date_to_string_candidate_v2_complete.py": {
+      "sha256": "3a0500e0a9749a26badda6cb7678c0bd48da4b084478c7f141e8411f714c7ef2",
+      "bytes": 4524
+    },
+    "prepare_date_to_string_candidate_v2_links.py": {
+      "sha256": "bd73ed3dd5764551f539a1b345eda6ca031d674670a82d5289140841e5eb8a74",
+      "bytes": 1425
+    },
+    "prepare_date_to_string_candidate_v2_resume.py": {
+      "sha256": "5fd9180174da044378af64134e55321e41c630249160c738f4c657dbf7c73af6",
+      "bytes": 1848
+    },
+    "prepare_date_to_string_candidate_v2_resumed.py": {
+      "sha256": "c7e91b94da1a2c00f1755baaaf126dfd77655fc7654d9a7267b33961affd9451",
+      "bytes": 3756
+    },
+    "prepare_date_to_string_candidate_v2_submodules.py": {
+      "sha256": "84805b111e22dc04c337063ae8fcfaf91f00933c2c93987a4cf26a909aea0745",
+      "bytes": 1142
+    },
+    "prepare_date_to_string_candidate_v2_with_links.py": {
+      "sha256": "a55479b9ed42583990de05fbc1057a493a59cd698986d9b26db03bbc036859cc",
+      "bytes": 4166
+    },
+    "prepare_date_to_string_closure_v2.py": {
+      "sha256": "9936d2d5d89e77a3fc98db2d826fb74254726b900858528de20e0ff351a50958",
+      "bytes": 2716
+    },
+    "prepare_date_to_string_commit_tools_v1.py": {
+      "sha256": "329b7c42ae07d02ee2ba8b7f8097be96370f933e30c5af817df1dc29f295063f",
+      "bytes": 2475
+    },
+    "prepare_date_to_string_correction_v2.py": {
+      "sha256": "74f29eb232cf42272e429f6e5742d456ae9cabc8f0d9e2ae0f3847b3b749c63e",
+      "bytes": 1950
+    },
+    "prepare_date_to_string_library_v1.py": {
+      "sha256": "b2062395f7798f3fbc6a6acb31ad13e7fe615eaf51cbbb3a04914310ab8606a3",
+      "bytes": 1474
+    },
+    "prepare_date_to_string_more_probes_v1.py": {
+      "sha256": "d460ca5618771ef5dd6e9ad1c8e7bfb6d94488600890e965967bee26b8d8fd56",
+      "bytes": 3458
+    },
+    "prepare_date_to_string_node_reference_v1.py": {
+      "sha256": "b89dfe8fb487868f60609192a44a97f4703b19e591340e8e2329fa4043530381",
+      "bytes": 741
+    },
+    "prepare_date_to_string_precision_probe_v1.py": {
+      "sha256": "a171dd211bcd24baed91197e1a0aa63e44e491475c9601f1de5a183880df07e9",
+      "bytes": 2249
+    },
+    "prepare_date_to_string_probes_v1.py": {
+      "sha256": "440dca704daddc79f3c3ca15d7a8255091ed0897a82aea52e8b958724f5cf1d3",
+      "bytes": 3936
+    },
+    "prepare_date_to_string_remaining_probes_v1.py": {
+      "sha256": "ec8acb3bb99ade6e9904760c6eec996ee45980ae0af6784838d15e0aabf18b6e",
+      "bytes": 5802
+    },
+    "prepare_date_value_timestamp_probes_v2.py": {
+      "sha256": "6455ee02bb649c7b1db8878f896f7634d6d35b743ab4d1d811e1aff25405b293",
+      "bytes": 1987
+    },
+    "probe_date_to_string_boundary_baseline_v1.py": {
+      "sha256": "871a9be579a99366c7ceca91e84a4e2b16faf5fbf510ddbef937d001727f0e19",
+      "bytes": 3825
+    },
+    "probe_date_to_string_boundary_reference_v1.py": {
+      "sha256": "e137d78405e660de06e38e6733cd7b96f5ec481eb8e9c0656d6f4ba8b24adcf9",
+      "bytes": 2471
+    },
+    "probe_date_to_string_context_baseline_v1.py": {
+      "sha256": "f80e38c74ce02009158ded49cce6aee378b03c2a61e3c6ee2c8705babb8d5a6d",
+      "bytes": 3785
+    },
+    "probe_date_to_string_context_reference_v1.py": {
+      "sha256": "7d0ea640b905c36bdfa11747720a538af6353ce2c1b98051ea17e9bed1051c55",
+      "bytes": 2434
+    },
+    "probe_date_to_string_format_baseline_v1.py": {
+      "sha256": "ec27488731fc9121541ef9767bd97234c1ab368aa927f01bb1b3d64a6f1d7f3e",
+      "bytes": 3811
+    },
+    "probe_date_to_string_format_reference_v1.py": {
+      "sha256": "6b3fb45cfd959d927216b6cce14581722b06114feb4e9c2229d38be99fd75905",
+      "bytes": 2463
+    },
+    "probe_date_to_string_option_baseline_v1.py": {
+      "sha256": "4a4c0229a568606bf1c884b4bad92a197ee7db466ab6da8ed420a01a7e3375cc",
+      "bytes": 3811
+    },
+    "probe_date_to_string_option_reference_v1.py": {
+      "sha256": "83045f8f76f7d8dfff07f2d5215632c584d530302e0d2af3d5ddc821eb77f95f",
+      "bytes": 2463
+    },
+    "probe_date_to_string_parser_baseline_v1.py": {
+      "sha256": "37a49f8178865054e0967a946eac86a6afeb57a449e5642d4456af1587cc508d",
+      "bytes": 3811
+    },
+    "probe_date_to_string_parser_reference_v1.py": {
+      "sha256": "c57ce1b7585ce34dc5e1e0de59cc8cb3075a8e7f16b48f89d952d8bf2b4ccafd",
+      "bytes": 2463
+    },
+    "probe_date_to_string_precision_baseline_v1.py": {
+      "sha256": "c19cf33d6e3eafdef79a1c9e3f5b5c7d9a8b62e325e23314620c59b2d2372faf",
+      "bytes": 3832
+    },
+    "probe_date_to_string_precision_reference_v1.py": {
+      "sha256": "40fe04335dfeeb8a80adea3f764676cd6fdf2f7df4e9ca29bdf8457e3e5ef378",
+      "bytes": 2475
+    },
+    "probe_date_to_string_raw_baseline_v1.py": {
+      "sha256": "0cf14b034d1b855f83676f2b67034cee26c3a884a2a010449daa0328545b285c",
+      "bytes": 3783
+    },
+    "probe_date_to_string_raw_reference_v1.py": {
+      "sha256": "fd291938d7201a5b7720c5f4d63ed8a0168b86e235c6507d9d7fcbb435d05a16",
+      "bytes": 2444
+    },
+    "probe_date_to_string_timezone_baseline_v1.py": {
+      "sha256": "718ee728fe805a0cc4aea937c2ada8947d85cec792e62b770f4238ebeaaf3f82",
+      "bytes": 3825
+    },
+    "probe_date_to_string_timezone_reference_v1.py": {
+      "sha256": "c7299a5e5c21b431b7d351e7fd1786b7d901c489f3d59171f6e4352e34fc53f9",
+      "bytes": 2471
+    },
+    "probe_date_to_string_update_baseline_v1.py": {
+      "sha256": "21bf3ee4db71fc17d7a4e9bdd5de280a5209ef4584f3e8847dbd155b55b594e8",
+      "bytes": 3777
+    },
+    "probe_date_to_string_update_reference_v1.py": {
+      "sha256": "7c72acff8c7e1bc09f65e9e4b98435f792b2a2a02829774306b7540f17b7527d",
+      "bytes": 2429
+    },
+    "probe_date_to_string_value_baseline_v1.py": {
+      "sha256": "04d1051d8a0f643ba17ffc1faaf56473af0f9b623265f46b3e83ed5631f2065e",
+      "bytes": 3804
+    },
+    "probe_date_to_string_value_baseline_v2.py": {
+      "sha256": "d7dbba26dbefc5a52b5f7bfacc23caee1bcb0e5034de1afc1cb1770abab53b15",
+      "bytes": 3804
+    },
+    "probe_date_to_string_value_reference_v1.py": {
+      "sha256": "410cb8deb6f84f78543dc525625b3244548e965ba9e25d0f9e95fabdc7d8ef26",
+      "bytes": 2459
+    },
+    "probe_date_to_string_value_reference_v2.py": {
+      "sha256": "2222199e898c73d73c57aec9436fce886ca8c0582da6b82ba634a689db99cc97",
+      "bytes": 2459
+    },
+    "promote_date_to_string_candidate_v2.py": {
+      "sha256": "4b4132282fb67d9ab4114675af7953cac47b4d092e181f29c827e527368c99ba",
+      "bytes": 2257
+    },
+    "record_date_to_string_commit_host_v1.py": {
+      "sha256": "996cd1743a5b48c2d079760029e9b4346dd21dbaae4d97b7bfded15403c3d73c",
+      "bytes": 2581
+    },
+    "reference_expression.cpp": {
+      "sha256": "3116b2b576d1dd98a3fc07916adadb43c6fc7562db6e17c8848b4929405da689",
+      "bytes": 376611
+    },
+    "register_date_to_string_v1.py": {
+      "sha256": "114ac6f9720c790c999e19d809c29b669015b3ade33f52b642f88f7072797b0f",
+      "bytes": 5195
+    },
+    "run_date_to_string_focused_v1.py": {
+      "sha256": "2be9f4195bef3e09526bd76429f37790ac1370c51edf155f7a276be2a363b7c3",
+      "bytes": 5877
+    },
+    "run_date_to_string_focused_v2.py": {
+      "sha256": "13797415741053eaad2e5f0f5a9367991878cb95c069e7d7336f8d1cd3e8463b",
+      "bytes": 5877
+    },
+    "run_date_to_string_group_runtime_v1.py": {
+      "sha256": "cd46c4c67cf4a570cd6f90da756cd234c13a029c6eaa9ae6cd574c070603ee7d",
+      "bytes": 5706
+    },
+    "run_date_to_string_group_runtime_v2.py": {
+      "sha256": "ac8546a7078494f9862bcc9c7efcaa5a00a750c7af0f6a5591cb2f73977ba23f",
+      "bytes": 5706
+    },
+    "run_date_to_string_native_v1.py": {
+      "sha256": "1d15b6e1de8d0d139273485d990f811d08d1a935849dd3d6e6a147c05d3836e6",
+      "bytes": 3491
+    },
+    "run_date_to_string_native_v2.py": {
+      "sha256": "f3584ff6396c4d71cbe269863a48214815f561abc797c0cfdbd467a9d7f95203",
+      "bytes": 3491
+    },
+    "run_date_to_string_node_all_v1.py": {
+      "sha256": "b8e8f5c9aa619f71fe26d96b6fb5f237d5e4720ac210063cfc899c424db36685",
+      "bytes": 4054
+    },
+    "run_date_to_string_node_all_v2.py": {
+      "sha256": "c7bdd4d1f6fd38e0e3cd3e1811485e8c848d902e330ecd11a03dcc38d06785fe",
+      "bytes": 4054
+    },
+    "run_date_to_string_node_probe_v1.py": {
+      "sha256": "ced209803c00461d19f9042937993ccef49079e8ca488404bb69df6ffd08566c",
+      "bytes": 2624
+    },
+    "run_date_to_string_node_probe_v2.py": {
+      "sha256": "f71922d450f3f690fc588530491c4a844248274afc6809909714dce46dbbcd92",
+      "bytes": 2624
+    },
+    "run_date_to_string_node_reference_v1.py": {
+      "sha256": "91e02cb6f4f95bb79f3d9955ee6d504ac544f4eb383ee4835000cb05a06bdec6",
+      "bytes": 2145
+    },
+    "run_date_to_string_runtime_v1.py": {
+      "sha256": "4563f2dcf92b698376e5e0f7e8d4ad0af335c8a3b1ad1898c6f54a685b2d8e75",
+      "bytes": 8196
+    },
+    "run_date_to_string_runtime_v2.py": {
+      "sha256": "8ac8ca0152b0709c0f3c669f674bbcc26decb2a8d11f46da927bc27ffc2573cc",
+      "bytes": 8196
+    },
+    "timelib-source-v1.json": {
+      "sha256": "2c2218430f794972fbcf62e3e62a1e8fbcc13459733ac1084db6108843a20ca5",
+      "bytes": 12322
+    },
+    "trigonometric-reference-v2-sbe_stage_builder_expression.cpp": {
+      "sha256": "2079573e06406da6decabebfdc6afe25ca47c9022a396d235dd7d6e10c853861",
+      "bytes": 223664
+    }
+  }
+}

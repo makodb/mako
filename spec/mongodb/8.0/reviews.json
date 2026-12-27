@@ -1,0 +1,3611 @@
+{
+  "baseline": "44b526e77",
+  "mandatoryReview": [
+    "backup.all",
+    "block.release",
+    "calendar.unsigned",
+    "capacity.depth_excess",
+    "capacity.depth_root",
+    "capped.exempt",
+    "catalog.drop_star_array",
+    "chunk.clear_hashed",
+    "client.block_release",
+    "client.chunk_size",
+    "client.exhaust_flag",
+    "client.fault_insert_entries",
+    "client.fusion",
+    "client.grid_multiple_ids",
+    "client.grid_peer_write",
+    "client.grid_short_write",
+    "client.grid_status_close",
+    "client.grid_status_flush",
+    "client.handoff_repeat",
+    "client.id_dotted",
+    "client.legacy_write_error",
+    "client.logout_denied",
+    "client.metadata_alignment",
+    "client.metadata_late",
+    "client.metadata_tuple",
+    "client.occupied",
+    "client.oid_unsigned",
+    "client.pattern_survives",
+    "client.pool_election",
+    "client.pre_epoch",
+    "client.primary_equal",
+    "client.profiling",
+    "client.quantile_maximum",
+    "client.router_map",
+    "client.session_pattern",
+    "client.single_deviation",
+    "client.socket_pair",
+    "client.split_stop",
+    "client.uri_exception_canonical",
+    "client.uri_exception_dotted",
+    "client.uri_exception_eager",
+    "client.uri_exception_negative",
+    "cluster.single",
+    "cluster.standalone",
+    "cluster_catalog.balance",
+    "clustered.count",
+    "convert.binary_identity",
+    "convert.double_edge",
+    "date.pre_epoch",
+    "dedicated.index_first",
+    "dedicated.mapping",
+    "dedicated.range_size",
+    "distribution.owners",
+    "explain.output",
+    "fulltext.aggregation_or",
+    "fusion.stage",
+    "gaps.carry_order",
+    "gaps.empty_target",
+    "gaps.occupied",
+    "geo.exclude_box",
+    "geo.exclude_center",
+    "geo.exclude_polygon",
+    "inspect.background",
+    "jumbo.size",
+    "locks.report",
+    "locks.router",
+    "log.comment",
+    "maint.immediate_stop",
+    "maint.restart",
+    "maint.same",
+    "manual.throttle",
+    "migration.throttle",
+    "numeric.precision",
+    "object.missing_input",
+    "object.read_type",
+    "owner_index.cleanup",
+    "owners.wait_balancer",
+    "placement.compliant",
+    "profile.note",
+    "quantile.maximum",
+    "reshape.collation",
+    "reshape.zone",
+    "route.map",
+    "route.recovered_count",
+    "sample.fraction",
+    "sample.zero",
+    "sampler.ignored",
+    "selection.empty",
+    "session.pattern",
+    "text.legacy_start",
+    "text.replace_pattern",
+    "text.split_null",
+    "text.substring_type",
+    "txn.catalog_automatic",
+    "txn.catalog_recreate",
+    "voter.sync_status",
+    "window.single_deviation"
+  ],
+  "sourceReview": [
+    "api.required",
+    "cache.version",
+    "convert.uuid_default",
+    "defaults.omission",
+    "diagnostic.host_scope",
+    "merge.inert_accept",
+    "metadata.sparse",
+    "oplog.inclusive",
+    "oplog.persist",
+    "placement.rollback",
+    "profile.level",
+    "read_limit.default",
+    "read_limit.wait",
+    "sampler.ns_example",
+    "script.scalar_init",
+    "text.negative_error",
+    "text.trim_characters",
+    "view.natural",
+    "view.single_accept",
+    "window.covariance_single"
+  ],
+  "retained": {
+    "client.oidc_provider_both": {
+      "kind": "requirement",
+      "audit": "reviewed",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.oidc_file_aks",
+        "client.oidc_file_eks",
+        "client.oidc_file_both_c"
+      ],
+      "reason": "The Kubernetes driver algorithm selects the Azure file before the AWS fallback. Keep this prediction for PyMongo even though the combined local fixture selected the AWS label. The linked single-file and release controls use libmongoc and cannot establish PyMongo conformance."
+    },
+    "client.budget_negative_collection": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.budget_negative_client",
+        "client.budget_inherit_collection"
+      ],
+      "reason": "A negative collection timeout must fail locally even if inherited timeouts work. The Node case instead issued a successful find without maxTimeMS. The constructor rejection covers only the client setting."
+    },
+    "client.budget_negative_database": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.budget_negative_client",
+        "client.budget_inherit_database"
+      ],
+      "reason": "A negative database timeout must fail locally even if inherited timeouts work. The Node case instead issued a successful find without maxTimeMS. The constructor rejection covers only the client setting."
+    },
+    "client.budget_negative_operation": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.budget_negative_client",
+        "client.budget_inherit_operation"
+      ],
+      "reason": "A negative operation timeout must fail locally even if inherited timeouts work. The Node case instead issued a successful find without maxTimeMS. The constructor rejection covers only the client setting."
+    },
+    "client.pool_lifetime_socket_idle": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_lifetime_idle"
+      ],
+      "reason": "The pool teardown algorithm places the close notification before disposal. Retain the separate order check with all five connections idle. The Python socket observer found five sockets but did not confirm that order. Ordinary close events alone cannot establish it."
+    },
+    "client.pool_lifetime_socket_one": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_lifetime_one"
+      ],
+      "reason": "The pool teardown algorithm places the close notification before disposal. Retain the separate order check with one connection held. The Python socket observer found five sockets but did not confirm that order. Ordinary close events alone cannot establish it."
+    },
+    "client.pool_log_zero": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_log_options",
+        "client.pool_log_zero_size"
+      ],
+      "reason": "Explicit zero limits are part of the public option domain. The combined Python setup stopped before a command or log. Use the individual option cases to distinguish construction from missing log fields."
+    },
+    "client.pool_log_zero_idle": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_log_options",
+        "client.pool_log_zero_size"
+      ],
+      "reason": "The pool specifies zero as unlimited for maxIdleTimeMS. Retain both acceptance and logging of a user-supplied zero. The Python constructor rejected the isolated option, leaving no evidence about that creation message."
+    },
+    "client.pool_log_zero_wait": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_log_options",
+        "client.pool_log_zero_size"
+      ],
+      "reason": "The pool specifies zero as unlimited for waitQueueTimeoutMS. Retain both acceptance and logging of a user-supplied zero. The Python constructor rejected the isolated option, leaving no evidence about that creation message."
+    },
+    "client.pool_log_zero_minimum": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_log_options",
+        "client.pool_log_default"
+      ],
+      "reason": "The minimum defaults to zero, but a user-specified minimum must still be present in the creation log. The Python case completed both reads and emitted a creation message without minPoolSize."
+    },
+    "client.session_budget_callback_client": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.session_budget_update_client",
+        "client.session_budget_callback_client_finite"
+      ],
+      "reason": "The session-bound read must spend the 7600 ms client budget including the callback pause. Node used the original client limit on that read. The commit reflected elapsed time. The unrelated read was outside the transaction."
+    },
+    "client.session_budget_callback_operation": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.session_budget_update_operation",
+        "client.session_budget_callback_operation_finite"
+      ],
+      "reason": "The session-bound read must spend the 3400 ms operation budget including the callback pause. Node used the original client limit on that read. The commit reflected elapsed time. The unrelated read was outside the transaction."
+    },
+    "client.session_budget_callback_session": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.session_budget_update_session",
+        "client.session_budget_callback_session_finite"
+      ],
+      "reason": "The session-bound read must spend the 5500 ms session budget including the callback pause. Node used the original client limit on that read. The commit reflected elapsed time. The unrelated read was outside the transaction."
+    },
+    "client.socket_clock_encoder": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.socket_clock_patient",
+        "client.socket_clock_parts"
+      ],
+      "reason": "Preserve the required deadline check after encoding. The Python control delayed encoding beyond expiry and still counted one write before timeout and replacement of the connection."
+    },
+    "client.socket_clock_written": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.socket_clock_patient",
+        "client.socket_clock_none"
+      ],
+      "reason": "The deadline must be checked again after the write. The Python fixture delivered an empty result with two reads after the pause. An available reply does not establish the required pre-read check."
+    },
+    "client.span_endpoint": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_transport"
+      ],
+      "reason": "The command endpoint specifies an int64 port. Keep the stricter type assertion independent of the matching numeric port in the Java export. The observation includes the telemetry bridge."
+    },
+    "client.span_document": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_content"
+      ],
+      "reason": "Compare query text to the event with metadata removed, as a recommendation. The Java control passes when metadata is removed from both sides. This explains the equality difference without exposing the query."
+    },
+    "client.span_kind": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_command",
+        "client.span_operation"
+      ],
+      "reason": "Both spans must have client kind. The Java export marked operation and command as INTERNAL. Working span names and parentage leave the kind unresolved across driver and exporter."
+    },
+    "client.span_omissions": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_content"
+      ],
+      "reason": "Keep the recommended omission of session, database and cluster metadata separate from equality of the remaining fields. The Java payload parsed but still included at least one excluded field."
+    },
+    "client.span_retry_first": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_retry_clean",
+        "client.trace_retry"
+      ],
+      "reason": "The failing attempt needs its own error.type, preferably the string server code. The Java command retained status 91 without error.type. A clean final operation does not erase the first attempt."
+    },
+    "client.span_server_code": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_server_record"
+      ],
+      "reason": "The server code and error.type are separate command attributes. The Java observation had string status 2 and no first error.type. Preserve required presence and the recommended code comparison."
+    },
+    "client.span_server_app": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_server_record"
+      ],
+      "reason": "Require an operation error on final server failure. The recommended comparison with the application exception class differed even though the independent exception event check passed."
+    },
+    "client.span_network_command": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_network_record"
+      ],
+      "reason": "With no server reply retain the recommended command exception type, distinct from a response status code. Java exposed a failed command event but the type comparison failed."
+    },
+    "client.span_network_app": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_network_record"
+      ],
+      "reason": "The final application exception is the recommended operation error type even when no response arrives. The exception event check alone cannot substitute for that span attribute."
+    },
+    "client.span_cursor_command_ids": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "The find command needs the nonzero returned id. The two getMore commands separately matched the sent id, including on exhaustion. Preserve the initial command comparison."
+    },
+    "client.span_cursor_driven": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "Caller-driven getMore operations need their own collection-scoped spans and command children. Preserve the parent and name checks even though the observed cursor exchange was correct."
+    },
+    "client.span_cursor_error": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_close"
+      ],
+      "reason": "A failed continuation must finish its operation span before the caller closes the cursor. Keep the joint parent, completion and application error test. The expected command exchange alone does not isolate which relation failed."
+    },
+    "client.span_cursor_finish": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "Keep the batch-by-batch completion assertion. The Java synchronous exporter did not show the expected completed operation counts. Eventual consumption cannot establish when spans ended."
+    },
+    "client.span_cursor_gather": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_close"
+      ],
+      "reason": "A single collecting call should keep all internal getMore commands under the find operation. Neither a correct cursor exchange nor a separate close test proves those relationships."
+    },
+    "client.span_cursor_operation_ids": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "Check the observed cursor id independently on the initial and continuation operations. Matching sent values on command spans cannot compensate for missing or different operation attributes."
+    },
+    "client.span_cursor_sent_type": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "Keep the declared int64 representation of both continuation ids. The values matched as strings in the Java observer. That comparison discards the original attribute types."
+    },
+    "client.span_cursor_types": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "Check int64 on the find command and both getMore commands. A missing initial attribute can also fail the combined check. Retain the isolated continuation type test."
+    },
+    "client.decimal_noncanonical": {
+      "kind": "requirement",
+      "audit": "interfaces",
+      "suite": "bson-prose",
+      "witness": "driver-local",
+      "checks": 1,
+      "related": [
+        "client.decimal_noncanonical_261"
+      ],
+      "reason": "Retain the zero interpretation for the noncanonical coefficient above 10^34 minus one. The public Decimal128 rules and the formatter comment support this limit. The release corpus instead preserves significant digits in the scientific rendering of these exact bytes."
+    },
+    "client.rtt_disconnect": {
+      "kind": "profile",
+      "audit": "interfaces",
+      "suite": "library",
+      "witness": "driver-local",
+      "checks": 2,
+      "related": [
+        "client.rtt_disconnect_261"
+      ],
+      "reason": "Keep the selection test recommendation that a disconnect resets the average to zero. Monitor state is also required to become Unknown. The C getter uses the unset sentinel for this state. The next measurement starts a fresh average in both interpretations."
+    },
+    "client.rtt_negative": {
+      "kind": "profile",
+      "audit": "interfaces",
+      "suite": "library",
+      "witness": "driver-local",
+      "checks": 2,
+      "related": [
+        "client.rtt_negative_261"
+      ],
+      "reason": "Retain the recommendation to reject a negative measurement. At this internal measurement hook rejection means no change in the average. C 2.6.1 treats only its unset sentinel specially. This comparison makes no claim about the sign of a real elapsed time."
+    },
+    "client.selection_read_previous": {
+      "kind": "requirement",
+      "audit": "interfaces",
+      "suite": "retry-selection",
+      "witness": "driver-model",
+      "checks": 2,
+      "related": [
+        "client.selection_read_261"
+      ],
+      "reason": "Keep the previously returned read error when reselection cannot find an eligible server. The retryable reads specification requires that error to preserve the attempted operation. The C cursor passes the same error and reply slots into selection and exposes a selection failure instead."
+    },
+    "client.uri_srv_service_warning": {
+      "kind": "driver",
+      "audit": "interfaces",
+      "suite": "dns-srv",
+      "witness": "driver-local",
+      "checks": 8,
+      "related": [
+        "client.uri_srv_service_261"
+      ],
+      "reason": "The service name rule defines valid syntax. The generic connection string rule supplies a warning and ignored value for invalid settings. Keep that interpretation alongside the C parser's early error for the same eight inputs. No DNS traffic is needed for this distinction."
+    },
+    "client.command_cursor_nearest_string": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.command_cursor_nearest"
+      ],
+      "reason": "Keep mode equivalence for helpers that accept both string and read preference object forms. The Node.js object control and a C cursor built from an existing reply cannot establish how the string selects the initial server."
+    },
+    "client.dbref_null_db": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [],
+      "reason": "Keep the string requirement for a present database name. A typed DBRef from PyMongo for a BSON null does not satisfy implicit decoding as an ordinary document."
+    },
+    "client.ejson_overflow": {
+      "kind": "driver",
+      "audit": "bindings",
+      "suite": "bson-prose",
+      "witness": "driver-local",
+      "checks": 2,
+      "related": [
+        "client.ejson_range_261"
+      ],
+      "reason": "Keep the public binary64 prediction beyond signed 64-bit range. The paired C reader rejection and its range diagnostic describe a separate release behavior."
+    },
+    "client.ejson_read_depth": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "bson-prose",
+      "witness": "driver-local",
+      "checks": 2,
+      "related": [
+        "client.ejson_depth_261"
+      ],
+      "reason": "Keep the recommended 100 and 200 document depths as capability checks. The C reader limit has a separate boundary and rejection prediction. This recommendation is not a required minimum for a server."
+    },
+    "client.fault_auth_checkout": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "authentication-monitoring",
+      "witness": "authentication-monitoring",
+      "checks": 1,
+      "related": [],
+      "reason": "Keep the required checkout, pool clear and close ordering. PyMongo delivered close before clear. The C pool lacks an equivalent checkout failure event."
+    },
+    "client.fault_timeout_background": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "authentication-monitoring",
+      "witness": "authentication-monitoring",
+      "checks": 1,
+      "related": [
+        "client.fault_timeout_background_refresh"
+      ],
+      "reason": "Keep the background close and time bound. Only creation was seen before the deadline. A separate refreshed budget reached readiness and cannot satisfy the close condition."
+    },
+    "client.fault_timeout_handshake_selection": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "authentication-monitoring",
+      "witness": "authentication-monitoring",
+      "checks": 2,
+      "related": [],
+      "reason": "Keep the 15 ms bound for both placements of the shorter deadline. A timeout outcome and one fault entry cannot substitute for a measured upper bound."
+    },
+    "client.helper_environment_priority": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.handshake_provider"
+      ],
+      "reason": "Keep Vercel precedence when both AWS Lambda and Vercel signals are present. The supplemental PyMongo greeting missed this prediction. Check C metadata independently."
+    },
+    "client.oidc_human_uri": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 2,
+      "related": [
+        "client.oidc_srv_uri"
+      ],
+      "reason": "Keep the URI prohibition with and without a supplied callback. A configuration failure that does not identify the prohibited setting cannot establish the URI-only case."
+    },
+    "client.oidc_srv_uri": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.oidc_srv_control",
+        "client.oidc_human_uri"
+      ],
+      "reason": "Keep the literal SRV constructor separate from the loopback variants. With the human callback supplied, reject the URI option during construction. Deferred networking and zero callbacks alone cannot prove rejection."
+    },
+    "client.sdam_disconnect": {
+      "kind": "driver",
+      "audit": "bindings",
+      "suite": "library",
+      "witness": "driver-local",
+      "checks": 1,
+      "related": [
+        "client.sdam_version_261"
+      ],
+      "reason": "Keep the public null topology version after the monitor disconnect. The C release retains the previous hello token. Judge each outcome only under its own stated profile."
+    },
+    "client.sdam_stale_primary": {
+      "kind": "driver",
+      "audit": "bindings",
+      "suite": "library",
+      "witness": "driver-local",
+      "checks": 15,
+      "related": [
+        "client.sdam_diagnostic_261"
+      ],
+      "reason": "Keep the specified Unknown role and diagnostic together. The release checks for displaced and stale primaries explain the diagnostic differences without removing the public requirement."
+    },
+    "client.timeout_grid_lifetime": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 3,
+      "related": [
+        "client.timeout_grid_abort",
+        "client.timeout_grid_close",
+        "client.timeout_grid_read"
+      ],
+      "reason": "Preserve the lifetime starting at stream construction. Successful close, abort or read after caller idle do not show that the original budget expired. Delayed operations are independent controls."
+    },
+    "client.timeout_no_server": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 4,
+      "related": [],
+      "reason": "Keep the published selection time bound and absence of a started ping together. The unavailable seeds raised selection timeouts after approximately half a second, beyond the required window."
+    },
+    "client.timeout_stream_await": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 4,
+      "related": [
+        "client.timeout_stream_resume"
+      ],
+      "reason": "Keep local rejection before aggregate when maxAwaitTimeMS reaches or exceeds the positive timeout. Both deployed topologies began aggregation in both cases."
+    },
+    "client.timeout_stream_block": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 2,
+      "related": [
+        "client.timeout_stream_resume"
+      ],
+      "reason": "Keep two getMore attempts and delay entries for a blocking iteration. Each observer timed out after only one. Resumption is a separate control."
+    },
+    "client.trace_cursor": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_command_cursor"
+      ],
+      "reason": "Keep the cursor attribute on the operation tied to the sent cursor ID even when the final reply closes it. A correct command attribute is independent evidence."
+    },
+    "client.trace_network": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_retry"
+      ],
+      "reason": "Check the network exception separately on command and operation spans. A failed request alone does not demonstrate the Java observer recorded both specified types."
+    },
+    "client.trace_on": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_registered",
+        "client.trace_off"
+      ],
+      "reason": "Retain the language-level tracing activation check with no client override. The explicit Java client setting is a positive control only."
+    },
+    "client.trace_payload": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_explicit",
+        "client.trace_omitted"
+      ],
+      "reason": "Keep the environment-level payload setting separate from explicit client opt-in. Command success cannot establish query text capture."
+    },
+    "client.trace_server": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_network"
+      ],
+      "reason": "Keep the command status and operation exception class distinct in the Java observer. A valid error reply from the server cannot stand in for span data."
+    },
+    "client.trace_siblings": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_transaction"
+      ],
+      "reason": "Check the find and getMore operations as sibling spans in the callback. Consuming all documents and committing prove neither the parent nor the relationship."
+    }
+  },
+  "supplemental": {
+    "api.exchange_precedence": {
+      "kind": "interpretation",
+      "reason": "The release test accepts codes 2 and 323 on a strict external exchange. Its explanation says the BadValue check runs first. Retain the allowed set and check that narrower claim independently for the two producer shapes.",
+      "related": [
+        "api.exchange_external"
+      ]
+    },
+    "client.exchange_precedence": {
+      "kind": "interpretation",
+      "reason": "The release assertion allows two codes. Its explanation predicts BadValue first. Apply both checks separately to the command reply and public C error.",
+      "related": [
+        "client.stable_exchange"
+      ]
+    },
+    "client.key_context_base": {
+      "kind": "interpretation",
+      "reason": "The public libmongocrypt header lists the four base names for the KMS provider getter. The linked release returns the provider identifier including its configured name. Check both readings on the same pending context for each named provider, before any network request.",
+      "related": [
+        "client.key_context"
+      ]
+    },
+    "sample.cutoff_equal": {
+      "kind": "interpretation",
+      "reason": "The manual requires a scan when any of the listed conditions fails. A separate note describes sorting above five percent. Check the converse of that note at equality as a hypothesis only. Neither release example settles equality. Preserve the strict prediction.",
+      "related": [
+        "sample.scan_plan"
+      ]
+    },
+    "client.sample_cutoff_equal": {
+      "kind": "interpretation",
+      "reason": "The manual requires a scan when any of the listed conditions fails. A separate note describes sorting above five percent. Check the converse of that note at equality as a hypothesis only. Neither release example settles equality. Preserve the strict prediction.",
+      "related": [
+        "client.sample_plan"
+      ]
+    },
+    "sample.local_equal": {
+      "kind": "interpretation",
+      "reason": "The manual requires a scan when any of the listed conditions fails. A separate note describes sorting above five percent. Check the converse of that note at equality as a hypothesis only. Neither release example settles equality. Preserve the strict prediction.",
+      "related": [
+        "sample.local_plan"
+      ]
+    },
+    "client.sample_local_equal": {
+      "kind": "interpretation",
+      "reason": "The manual requires a scan when any of the listed conditions fails. A separate note describes sorting above five percent. Check the converse of that note at equality as a hypothesis only. Neither release example settles equality. Preserve the strict prediction.",
+      "related": [
+        "client.sample_local_plan"
+      ]
+    },
+    "sample.view_inline": {
+      "kind": "interpretation",
+      "reason": "The sampling page says every view scans. The view page permits optimizing the combined pipeline. The release tests show that an empty definition and an empty filter both preserve all rows. Compare the two plans only for those definitions. Keep the selective filter as a separate scan control.",
+      "related": [
+        "sample.view_scan"
+      ]
+    },
+    "client.sample_view_inline": {
+      "kind": "interpretation",
+      "reason": "The sampling page says every view scans. The view page permits optimizing the combined pipeline. The release tests show that an empty definition and an empty filter both preserve all rows. Compare the two plans only for those definitions. Keep the selective filter as a separate scan control.",
+      "related": [
+        "client.sample_view_scan"
+      ]
+    },
+    "text.search_positions": {
+      "kind": "interpretation",
+      "reason": "The release checks a slice equivalence and excludes nonempty matches starting at the upper bound. Compare starts on code points with the closed interval extension on identical empty-needle searches. Neither example directly specifies the final position on a nonempty string.",
+      "related": [
+        "text.search_empty"
+      ]
+    },
+    "client.search_positions": {
+      "kind": "interpretation",
+      "reason": "The release checks a slice equivalence and excludes nonempty matches starting at the upper bound. Compare starts on code points with the closed interval extension on identical empty-needle searches. Neither example directly specifies the final position on a nonempty string.",
+      "related": [
+        "client.search_empty"
+      ]
+    },
+    "client.stats_action": {
+      "kind": "interpretation",
+      "reason": "The privilege catalog grants both read modes with queryStatsReadTransformed alone. The stage page also requires queryStatsRead. Keep both response predictions on the same two calls and check the other four grant sets independently.",
+      "related": [
+        "client.stats_stage",
+        "client.stats_identity",
+        "client.stats_admitted",
+        "client.stats_forbidden"
+      ]
+    },
+    "api.exchange_unstable": {
+      "kind": "interpretation",
+      "reason": "The response comment calls exchange unstable while the explicit request field and structure are marked stable. Apply the strict exclusion reading separately to the same internal producer result. Ordinary clients still face the external restriction.",
+      "related": [
+        "api.exchange_internal",
+        "api.exchange_external",
+        "exchange.maximum"
+      ]
+    },
+    "api.more_admitted": {
+      "kind": "interpretation",
+      "reason": "The API continuation test expects a successful getMore for matched settings. Extending that to typed replication metadata would admit these requests. Keep the unstable field rejection as the primary prediction and apply the ordinary batch rules independently.",
+      "related": [
+        "api.unstable_more",
+        "api.cursor_batches"
+      ]
+    },
+    "api.more_closed": {
+      "kind": "release",
+      "reason": "The published continuation example exhausts a cursor on the partial batch and then reuses the ID. Apply this postcondition only as a second predicate for the reading in which the first request returned all remaining documents.",
+      "related": [
+        "api.strict_more",
+        "api.cursor_exhausted",
+        "api.more_admitted"
+      ]
+    },
+    "client.bulk_first_error_261": {
+      "kind": "driver",
+      "related": [
+        "client.bulk_split_errors",
+        "client.bulk_exception"
+      ],
+      "reason": "The bulk specification merges batches and requires a known success to be reported. The C driver uses the batch-local index of the first ordered error to decide whether to keep a result but offsets the public error key. Require each interpretation separately for an error at the start of the second batch."
+    },
+    "client.bulk_size_261": {
+      "kind": "driver",
+      "related": [
+        "client.bulk_size",
+        "client.bulk_models",
+        "client.bulk_verbose"
+      ],
+      "reason": "The batching specification retains the accumulated namespace size. The pinned driver guard adds only a new namespace for the current candidate. Check both sequences of monitored commands on the same call and require the same global result."
+    },
+    "client.more_admitted": {
+      "kind": "driver",
+      "reason": "The corresponding C predicates require the same replies and a server error on the request after exhaustion. A secondary observation checks the int64 ID type locally. The primary observation retains exact identity against the opening result.",
+      "related": [
+        "client.strict_cursor",
+        "api.more_admitted",
+        "api.more_closed"
+      ]
+    },
+    "api.schema_strict_first": {
+      "kind": "release",
+      "reason": "The state name has an unstable declaration. The array is required in the same object. Evaluate both API exclusion and missing-field diagnostics on the same strict request because the declarations give no order for these checks.",
+      "related": [
+        "api.schema_required",
+        "api.unstable_schema"
+      ]
+    },
+    "client.schema_strict_first": {
+      "kind": "driver",
+      "reason": "Both readings use the same monitored command and differ only in the C server error and reply required for an optional name without the array.",
+      "related": [
+        "client.strict_schema",
+        "api.schema_strict_first"
+      ]
+    },
+    "api.count_ignored": {
+      "kind": "interpretation",
+      "related": [
+        "api.unstable_read"
+      ],
+      "reason": "The release labels count.fields both unstable and ignored for backward compatibility. Test discard before strict validation independently of rejection under version one."
+    },
+    "client.count_ignored": {
+      "kind": "driver",
+      "related": [
+        "client.strict_read",
+        "api.count_ignored"
+      ],
+      "reason": "The ordinary command API must transmit the field and the strict version. Discard on the server would then expose a successful count and no client error."
+    },
+    "date.sunday_syntax": {
+      "kind": "interpretation",
+      "related": [
+        "date.directives",
+        "date.parse_sunday",
+        "date.input_week_label",
+        "date.invalid_code"
+      ],
+      "reason": "The manual lists %U and %w for input. The release treats an unknown directive as a syntax failure even with a conversion fallback. Test that alternative independently for the two Sunday fields. The release error example uses a different directive."
+    },
+    "client.sunday_syntax": {
+      "kind": "driver",
+      "related": [
+        "client.directives",
+        "date.sunday_syntax"
+      ],
+      "reason": "An unrecognized format must fail the command. A fallback returned as a cursor row fails this separate interpretation, as does a client-side error."
+    },
+    "places.manual_width": {
+      "kind": "interpretation",
+      "related": [
+        "places.round_width",
+        "places.widths",
+        "places.negative"
+      ],
+      "reason": "The release widens positive overflow. Extending it to negative overflow is an inference. The manual says the returned type matches the input. The projected type alone cannot establish the correct rounded integer."
+    },
+    "client.manual_width": {
+      "kind": "driver",
+      "related": [
+        "client.round_width",
+        "places.manual_width"
+      ],
+      "reason": "The monitored cursor checks the two rounding interpretations on the same reply. The full event sequence and both numerical controls must pass under either interpretation."
+    },
+    "places.manual_leading": {
+      "kind": "interpretation",
+      "related": [
+        "places.round_leading",
+        "places.widths",
+        "places.negative"
+      ],
+      "reason": "The manual states both nearest rounding and a zero result when the magnitude of a negative place reaches the digit count. The manual example is below halfway. Test both interpretations above and below halfway and on the tie."
+    },
+    "client.manual_leading": {
+      "kind": "driver",
+      "related": [
+        "client.round_leading",
+        "places.manual_leading"
+      ],
+      "reason": "The monitored cursor checks the two rounding interpretations on the same reply. The full event sequence and both numerical controls must pass under either interpretation."
+    },
+    "calendar.z_alternative": {
+      "kind": "interpretation",
+      "related": [
+        "calendar.z_option",
+        "calendar.zone_error",
+        "date.input_zone_controls"
+      ],
+      "reason": "The manual names Z explicitly for dateFromString. Other date operators give an Olson name or a signed offset. Compare the narrow and extended grammars separately on each command. A trailing Z in a timestamp is distinct from the zone option."
+    },
+    "client.z_alternative": {
+      "kind": "driver",
+      "related": [
+        "client.z_option",
+        "calendar.z_alternative"
+      ],
+      "reason": "The C command makes the same distinction between a successful UTC result and failure with server code 40485. Preserve the required monitored event on both readings."
+    },
+    "client.fault_retry_unset": {
+      "kind": "driver",
+      "related": [
+        "client.fault_retry_original",
+        "client.fault_retry_message"
+      ],
+      "reason": "Write prose 3 supplies only a code. The C release test adds an errmsg and its error constructor requires a nonempty compound message. Preserve the published code requirement and compare the message-less release path independently. The control with an explicit message still requires a write concern error."
+    },
+    "client.fault_retry_bulk_unparsed": {
+      "kind": "driver",
+      "related": [
+        "client.fault_retry_bulk_concern"
+      ],
+      "reason": "The public bulk specification requires counts when the original ordered reply shows no write errors and one insert. The release test checks the original concern reply and absence of a top-level error. The failed-retry branch in C skips result parsing, so test its empty maps and missing result separately."
+    },
+    "client.session_pool_discard": {
+      "kind": "driver",
+      "related": [
+        "client.session_pool_unused",
+        "client.session_pool_used"
+      ],
+      "reason": "Session test 2 makes no server calls. Creation sets lastUse in the driver specification. The C release starts with a never-used sentinel and prunes that entry. Its LIFO test updates internal last use before return. Check the literal schedule and compare it with actual use through a session-bound ping."
+    },
+    "client.session_pool_gossip": {
+      "kind": "driver",
+      "related": [
+        "client.session_pool_clock",
+        "client.session_gossip"
+      ],
+      "reason": "Session prose 3 requires a clock on the first command. The C test uses a single client whose initial selection seeds its clock from hello. A fresh pool takes a topology snapshot before the application handshake updates the topology and ignores monitor times. Keep the public first-ping requirement independent of the post-write heartbeat comparison in test 20."
+    },
+    "client.session_fork_prune": {
+      "kind": "driver",
+      "related": [
+        "client.session_fork_reuse",
+        "client.session_pool_discard"
+      ],
+      "reason": "The parent schedules in session tests 12 and 13 expect reuse without using the session. C resets only the child but can discard an unused session on return in either process. Retain the literal parent comparisons and repeat both schedules with a monitored parent ping before the fork."
+    },
+    "client.session_support_release": {
+      "kind": "driver",
+      "related": [
+        "client.session_support_start",
+        "client.session_support_hello",
+        "client.session_support_implicit"
+      ],
+      "reason": "Session test 19 and the driver specification require successful creation and local errors at first use. The C test and release check the topology timeout during creation. A private relay controls the timeout in hello replies only. No operation result is inferred when no handle is returned."
+    },
+    "client.handshake_gcp_release": {
+      "kind": "driver",
+      "related": [
+        "client.handshake_function_name"
+      ],
+      "reason": "The public table accepts either GCP signal. The C release reads K_SERVICE only. Keep both conditions on the same observed handshake."
+    },
+    "client.handshake_agent_release": {
+      "kind": "driver",
+      "related": [
+        "client.handshake_agent"
+      ],
+      "reason": "The public agent identification table requires the first populated match. The C release serializes only provider and container fields. Evaluate both expectations on the initial handshake."
+    },
+    "client.monitor_single_unknown": {
+      "kind": "driver",
+      "related": [
+        "client.monitor_error_change"
+      ],
+      "reason": "The earlier timeout test counts every change ending in Unknown and requires one. The C driver includes error equality in its description comparison. Keep the exact test on the same snapshot even if two failed heartbeats carry distinct errors and the second transition begins in Unknown."
+    },
+    "client.list_collections_capped_261": {
+      "kind": "driver",
+      "related": [
+        "client.list_collections_capped"
+      ],
+      "reason": "The names test requires the capped name. The C helper enables nameOnly by default even with a filter on options.capped. The manual limits available fields to name and type. Check for an empty array separately and test the explicit false control."
+    },
+    "client.list_collections_pages_261": {
+      "kind": "driver",
+      "related": [
+        "client.list_collections_pages"
+      ],
+      "reason": "Collection enumeration prohibits sending the inherited comment on getMore. The C command cursor uses its general comment rule. Check each interpretation on the same command stream and require full readback in both."
+    },
+    "client.concern_cursor_empty": {
+      "kind": "driver",
+      "related": [
+        "client.concern_reader"
+      ],
+      "reason": "The default omission rule permits a successful read without the field. The C cursor parser instead requires a string level for a supplied document, including the empty document. Check the local error before any command."
+    },
+    "client.concern_cursor_reset": {
+      "kind": "driver",
+      "related": [
+        "client.concern_read_reset"
+      ],
+      "reason": "The read concern specification requires an explicit empty override. The cursor option parser still requires a level, even when the collection already has one. Check both predictions on the same call."
+    },
+    "client.concern_count_reset": {
+      "kind": "driver",
+      "related": [
+        "client.concern_read_reset"
+      ],
+      "reason": "The count methods use the read command path where an empty parsed option and an absent option both select the default from the collection. The cross-driver override rule requires the empty document on the wire."
+    },
+    "client.timeout_end_suppress": {
+      "kind": "interpretation",
+      "related": [
+        "client.timeout_end_session"
+      ],
+      "reason": "The CSOT endSession test expects a public timeout. The transactions spec requires drivers to ignore errors from the implicit abort when ending a session. Check both predictions against one delayed abort without crediting a normal return as a timeout."
+    },
+    "client.timeout_tail_ordinary": {
+      "kind": "interpretation",
+      "related": [
+        "client.timeout_tail_block"
+      ],
+      "reason": "The prose test drops the collection and inserts a document before requesting tailable iteration. The manual specifies capped collections. Preserve the original procedure and check rejection independently. Test the required iteration again on an explicitly capped collection."
+    },
+    "shared.lag_width": {
+      "kind": "interpretation",
+      "related": [
+        "shared.lag_value"
+      ],
+      "reason": "The prose test limits the wire field to int32 or int64. Score its rejection against the 8.0 declaration accepting numeric values representable as int64. Both predictions see the same find response."
+    },
+    "shared.lag_positive": {
+      "kind": "interpretation",
+      "related": [
+        "shared.seconds"
+      ],
+      "reason": "The server-selection document requires code 160 below 90. The release parser tests accept zero and require rejection of minus one without an exact code. Check both positions independently of the connection-string sentinel."
+    },
+    "api.count_metadata": {
+      "kind": "interpretation",
+      "related": [
+        "api.unstable_read",
+        "api.count_control"
+      ],
+      "reason": "The release describes mirrored and sampleId as annotations. Test whether the unversioned read result carries over to strict v1 while retaining the unstable field rule."
+    },
+    "api.count_schema": {
+      "kind": "interpretation",
+      "related": [
+        "api.unstable_read",
+        "api.count_control"
+      ],
+      "reason": "An encryption schema without the namespace has a release-specific rejection. Test schema validation before strict API field exclusion."
+    },
+    "client.count_metadata": {
+      "kind": "driver",
+      "related": [
+        "client.strict_read",
+        "client.count_control"
+      ],
+      "reason": "The release describes mirrored and sampleId as annotations. Test whether the unversioned read result carries over to strict v1 while retaining the unstable field rule."
+    },
+    "client.count_schema": {
+      "kind": "driver",
+      "related": [
+        "client.strict_read",
+        "client.count_control"
+      ],
+      "reason": "An encryption schema without the namespace has a release-specific rejection. Test schema validation before strict API field exclusion."
+    },
+    "backup.field_lock": {
+      "kind": "interpretation",
+      "reason": "The field table gives an integer duration. Keep the string rejection. The documented first acquisition still defines a specific count to test if the command takes effect.",
+      "related": [
+        "backup.field_type",
+        "backup.timed",
+        "backup.default_wait",
+        "backup.wait"
+      ]
+    },
+    "backup.syntax_lock": {
+      "kind": "interpretation",
+      "reason": "The syntax uses the shorter name. An ordinary first lock has the same observable count whether or not the server recognizes a timeout. Preserve both the type and contention requirements.",
+      "related": [
+        "backup.syntax_type",
+        "backup.syntax",
+        "backup.default_wait",
+        "backup.syntax_wait"
+      ]
+    },
+    "backup.binary_lock": {
+      "kind": "interpretation",
+      "reason": "The field table requires Boolean lock and integer timeout. Compare each result with that of the enabled control without admitting binary to either type or inferring a coercion.",
+      "related": [
+        "backup.option_type",
+        "backup.acquire",
+        "backup.timed"
+      ]
+    },
+    "backup.binary_inventory": {
+      "kind": "interpretation",
+      "reason": "The two Boolean options affect different things. Retain the rejection and compare only the unfiltered nonempty list and empty namespace result from the corresponding controls. Separate authenticated cases test access rights.",
+      "related": [
+        "backup.option_type",
+        "backup.inventory",
+        "backup.filter"
+      ]
+    },
+    "client.backup_acquire": {
+      "kind": "driver",
+      "reason": "The same simple client call must preserve the string under either interpretation. Verify the complete first lock response separately from the typed rejection.",
+      "related": [
+        "client.backup_type",
+        "backup.field_lock",
+        "backup.syntax_lock"
+      ]
+    },
+    "client.backup_control": {
+      "kind": "driver",
+      "reason": "The database command event must carry the actual binary argument. Separately test the enabled result for each original control, with no credit toward the public type restriction.",
+      "related": [
+        "client.backup_option",
+        "backup.binary_lock",
+        "backup.binary_inventory"
+      ]
+    },
+    "cursor.full_limit": {
+      "kind": "interpretation",
+      "reason": "The core manual treats exhaustion as closure and find has a hard limit. That does not specify detection at an exact boundary. The driver specification states the stronger live-id prediction explicitly. Compare both on identical final batches without assuming either id for a later request.",
+      "related": [
+        "cursor.limit_exhaust"
+      ]
+    },
+    "client.crud_sort_item": {
+      "kind": "driver",
+      "related": [
+        "client.crud_many_sort"
+      ],
+      "reason": "The updateMany reference describes an array of write errors or concern errors for a server error. The release handles a rejected command through errorReplies separately. Test the item interpretation on that rejection while retaining a true item-error control for the unbound array identifier."
+    },
+    "client.crud_aggregate_deadline": {
+      "kind": "driver",
+      "related": [
+        "client.crud_aggregate_await"
+      ],
+      "reason": "The CRUD aggregate declaration recommends sending the value on continuations even for an ordinary cursor. The C implementation gates it on both tailable and awaitData. Compare both schedules on the same command sequence and distinguish the recommendation from a mandatory field."
+    },
+    "client.limit_open": {
+      "kind": "driver",
+      "reason": "The published four-row example predicts a live id on a full continuation at the limit. The C loop follows the actual id. In the open case the release calculation asks for one last document and must obtain no more rows.",
+      "related": [
+        "client.limit_batches"
+      ]
+    },
+    "client.setter_mapping": {
+      "kind": "driver",
+      "reason": "The older transformation derives both fields from signed inputs and omits explicit zeroes. The release setters store the two fields independently. These are predictions for a signed limit and an unsigned batch setter before the first next call. A negative batch is outside that public C interface.",
+      "related": [
+        "client.setter_find"
+      ]
+    },
+    "client.cursor_adjusted": {
+      "kind": "driver",
+      "reason": "CRUD requires increasing an equal batch size. The C collection helper forwards options and its cursor loop schedules a final getMore if needed. Check the different event and cleanup requirements on the same helper result, including empty input.",
+      "related": [
+        "client.cursor_limit"
+      ]
+    },
+    "update.replace_image": {
+      "kind": "interpretation",
+      "reason": "The manual describes unchanged documents. The release examples cover identical replacement input and identifier preservation separately. They leave the comparison point unspecified when the input omits the identifier or moves it to the end.",
+      "related": [
+        "update.replace_input"
+      ]
+    },
+    "client.replace_image": {
+      "kind": "driver",
+      "reason": "The collection helper copies the command count. Apply both interpretations at the C call and observe the order of the submitted document independently.",
+      "related": [
+        "client.replace_input"
+      ]
+    },
+    "bulk.replace_image": {
+      "kind": "interpretation",
+      "reason": "The third model repeats the second replacement without an identifier. Only the interpretation of modification differs between the counts. The null upsert at index zero remains required by both.",
+      "related": [
+        "bulk.null_id"
+      ]
+    },
+    "client.bulk_replace_image": {
+      "kind": "driver",
+      "reason": "The verbose result getter copies each item count. Compare the two total modification counts with and without that getter returning individual results.",
+      "related": [
+        "client.bulk_null_id"
+      ]
+    },
+    "client.unack_delete_refusal": {
+      "kind": "driver",
+      "reason": "The DeleteManyModel hint text requires an error on unacknowledged OP_MSG without the older-server condition used on adjacent models. The driver tests from 4.4 onward instead expect dispatch. After successful queueing, check a local refusal at execution separately from the send and do not infer a deletion from the missing reply.",
+      "related": [
+        "client.unack_hint"
+      ]
+    },
+    "client.index_refusal": {
+      "kind": "driver",
+      "reason": "Both driver API shapes reserve the star for dropping multiple indexes. The C helpers take a single string and the pinned implementation passes that string through. Test the local rejection independently of command success and inspect the catalog after the call.",
+      "related": [
+        "client.index_selector"
+      ]
+    },
+    "client.fault_clock_261": {
+      "kind": "driver",
+      "reason": "The read retry rationale discusses a newly prepared command reflecting an error's newer clocks. The C cursor retry path reuses its prepared fields while issuing a separate request. Test both predicates against the same advancing server error and successful retry.",
+      "related": [
+        "client.fault_clock_refresh",
+        "client.retry_clock_refresh",
+        "client.retry_clock_261"
+      ]
+    },
+    "client.txn_local_read_261": {
+      "kind": "driver",
+      "reason": "The transaction specification names a diagnostic. In the C cursor and command paths the local error omits the article before transaction and ends without punctuation. Require this exact text and no event.",
+      "related": [
+        "client.txn_local_read",
+        "client.txn_local_state"
+      ]
+    },
+    "client.txn_local_write_261": {
+      "kind": "driver",
+      "reason": "The transaction specification names a diagnostic. The C insert and write command helpers use a shorter diagnostic than the client bulk error. Check the shorter wording and empty event sequence on the original failure.",
+      "related": [
+        "client.txn_local_write",
+        "client.txn_local_state"
+      ]
+    },
+    "client.txn_local_preference_261": {
+      "kind": "driver",
+      "reason": "The transaction specification names a diagnostic. Retain the separate C transaction error beginning with capital R. Check the full message and no dispatch at the same read site.",
+      "related": [
+        "client.txn_local_preference",
+        "client.txn_local_state"
+      ]
+    },
+    "client.txn_local_unack_261": {
+      "kind": "driver",
+      "reason": "The transaction specification names a diagnostic. Require the C release's singular acknowledgment diagnostic with its exact case. The start fails in invalid state without a command.",
+      "related": [
+        "client.txn_local_unack",
+        "client.txn_local_state"
+      ]
+    },
+    "client.grid_metadata_261": {
+      "kind": "driver",
+      "reason": "The GridFS upload contract requires omission when metadata is absent. The 2.6.1 stream creation path copies the initialized options metadata and the save path writes an empty document. Compare the same stored row and keep explicit empty and nonempty inputs as controls.",
+      "related": [
+        "client.grid_metadata_absent",
+        "client.grid_close_record"
+      ]
+    },
+    "shared.primary_without_tags": {
+      "kind": "interpretation",
+      "related": [
+        "shared.primary_wildcard"
+      ],
+      "reason": "The public server test accepts a wildcard as an exception. The driver wire grammar forbids all primary tags. Read the same reply under each interpretation."
+    },
+    "shared.tags_no_filter": {
+      "kind": "interpretation",
+      "related": [
+        "shared.tags_nonempty"
+      ],
+      "reason": "The wire shape requires a nonempty array or absence. The candidate algorithm treats an empty list as no constraint and the release IDL does not set a minimum length."
+    },
+    "shared.tags_array": {
+      "kind": "interpretation",
+      "related": [
+        "shared.tags_document"
+      ],
+      "reason": "The wire grammar requires documents throughout the array. The server IDL does not declare an element type. Compare the permissive reading in the presence of one wildcard on a topology with an eligible primary."
+    },
+    "balance.no_session": {
+      "kind": "interpretation",
+      "related": [
+        "balance.post_abort",
+        "balance.aborted",
+        "balance.survivor",
+        "balance.visible"
+      ],
+      "reason": "The manual describes inactive sessions holding transactional locks. The release test measures completion using the router abort counter, without asserting immediate removal from the session listing. Test that stronger interpretation independently after the count changes."
+    },
+    "client.faas_service_only": {
+      "kind": "driver",
+      "related": [
+        "client.faas_function",
+        "client.handshake_function_name",
+        "client.handshake_gcp_release"
+      ],
+      "reason": "Automatic monitoring uses the provider detector. The public handshake table lists two Google markers and the pinned C release checks only K_SERVICE. Compare both monitoring predictions on the same process with FUNCTION_NAME alone."
+    },
+    "option.hash_binary_scope": {
+      "kind": "interpretation",
+      "related": [
+        "option.diagnostic_type"
+      ],
+      "reason": "The manual gives omission and empty arrays the same scope. Test that scope separately for an input outside the array type without relaxing the rejection rule."
+    },
+    "option.validate_binary_flag": {
+      "kind": "interpretation",
+      "related": [
+        "option.diagnostic_type"
+      ],
+      "reason": "The manual specifies boolean flags. Its aggregation conversion of binary data to true is a distinct testable analogy, without a promise that validate applies that conversion."
+    },
+    "client.hash_binary_scope": {
+      "kind": "driver",
+      "related": [
+        "client.diagnostic_pair"
+      ],
+      "reason": "The manual gives omission and empty arrays the same scope. Test that scope separately for an input outside the array type without relaxing the rejection rule."
+    },
+    "client.validate_binary_flag": {
+      "kind": "driver",
+      "related": [
+        "client.diagnostic_pair"
+      ],
+      "reason": "The manual specifies boolean flags. Its aggregation conversion of binary data to true is a distinct testable analogy, without a promise that validate applies that conversion."
+    },
+    "client.socket_databases_infinite": {
+      "kind": "driver",
+      "related": [
+        "client.deadline_databases_infinite",
+        "client.deadline_databases_socket"
+      ],
+      "reason": "Explicit zero is infinite in the driver specification. Compare the independent unset-budget behavior under the same socket limit, with a separate control that actually omits timeoutMS."
+    },
+    "client.socket_databases_no_retry": {
+      "kind": "driver",
+      "related": [
+        "client.deadline_databases_no_retry",
+        "client.deadline_databases_socket_once"
+      ],
+      "reason": "Explicit zero is infinite in the driver specification. Compare the independent unset-budget behavior under the same socket limit, with a separate control that actually omits timeoutMS."
+    },
+    "client.socket_names_infinite": {
+      "kind": "driver",
+      "related": [
+        "client.deadline_names_infinite",
+        "client.deadline_names_socket"
+      ],
+      "reason": "Explicit zero is infinite in the driver specification. Compare the independent unset-budget behavior under the same socket limit, with a separate control that actually omits timeoutMS."
+    },
+    "client.socket_names_no_retry": {
+      "kind": "driver",
+      "related": [
+        "client.deadline_names_no_retry",
+        "client.deadline_names_socket_once"
+      ],
+      "reason": "Explicit zero is infinite in the driver specification. Compare the independent unset-budget behavior under the same socket limit, with a separate control that actually omits timeoutMS."
+    },
+    "client.budget_ceiling": {
+      "kind": "driver",
+      "related": [
+        "client.budget_wide"
+      ],
+      "reason": "The driver option and IDL fields allow a wide duration. The pinned server test requires a rejection above the signed 32-bit ceiling. Capture both the propagated wire value and the outcome."
+    },
+    "option.time_idl": {
+      "kind": "interpretation",
+      "related": [
+        "option.time_wide"
+      ],
+      "reason": "The 8.0 public test requires rejection above the int32 ceiling. Check whether a successful reply can instead be justified by the published nonnegative safeInt64 field shape."
+    },
+    "client.time_idl": {
+      "kind": "driver",
+      "related": [
+        "client.time_limit"
+      ],
+      "reason": "The 8.0 public test requires rejection above the int32 ceiling. Check whether a successful reply can instead be justified by the published nonnegative safeInt64 field shape."
+    },
+    "client.pool_queue_default": {
+      "kind": "driver",
+      "related": [
+        "client.pool_queue_zero",
+        "client.pool_queue_legacy"
+      ],
+      "reason": "Compare an explicit zero to the same wait queue with timeoutMS omitted. The operation-timeout specification distinguishes these cases. The second predicate records whether the previous wait limit survived."
+    },
+    "client.search_helper_python_suppress": {
+      "kind": "driver",
+      "related": [
+        "client.search_helper_python_drop_missing"
+      ],
+      "reason": "The search helper must suppress NamespaceNotFound for the user. Check idempotence and both command bodies independently of how command monitoring classifies the two replies."
+    },
+    "client.search_helper_node_suppress": {
+      "kind": "driver",
+      "related": [
+        "client.search_helper_node_drop_missing"
+      ],
+      "reason": "The search helper must suppress NamespaceNotFound for the user. Check idempotence and both command bodies independently of how command monitoring classifies the two replies."
+    },
+    "client.pool_log_idle_lifecycle": {
+      "kind": "driver",
+      "related": [
+        "client.pool_log_idle"
+      ],
+      "reason": "Check the sequence of logged pool operations, durations, reasons and connection identities independently from the prescribed wording of the idle reason."
+    },
+    "client.pool_log_stale_lifecycle": {
+      "kind": "driver",
+      "related": [
+        "client.pool_log_stale"
+      ],
+      "reason": "Check the sequence of logged pool operations, durations, reasons and connection identities independently from the prescribed wording of the stale reason."
+    },
+    "client.cmap_checkout_error_closed_type": {
+      "kind": "driver",
+      "related": [
+        "client.cmap_checkout_error_closed"
+      ],
+      "reason": "The published case includes an error type and exact message. Keep the class and event comparison separately visible if the text differs in the driver."
+    },
+    "client.cmap_checkout_max_connecting_timeout_type": {
+      "kind": "driver",
+      "related": [
+        "client.cmap_checkout_max_connecting_timeout"
+      ],
+      "reason": "The published case includes an error type and exact message. Keep the class and event comparison separately visible if the text differs in the driver."
+    },
+    "client.cmap_wait_queue_timeout_type": {
+      "kind": "driver",
+      "related": [
+        "client.cmap_wait_queue_timeout"
+      ],
+      "reason": "The published case includes an error type and exact message. Keep the class and event comparison separately visible if the text differs in the driver."
+    },
+    "client.cmap_create_min_size_error_establish": {
+      "kind": "interpretation",
+      "related": [
+        "client.cmap_create_min_size_error"
+      ],
+      "reason": "The published event array puts clear before close. The establishment pseudocode closes before throwing and the caller delegates the thrown error to server discovery. Compare both orders on the same monitor and pool."
+    },
+    "client.foreground_framed_reply": {
+      "kind": "driver",
+      "related": [
+        "client.foreground_command",
+        "client.foreground_overload",
+        "client.foreground_retryable",
+        "client.foreground_closed"
+      ],
+      "reason": "The monitoring error procedure closes the current connection after an ordinary command error. A single-threaded overload label is an explicit exception. The C scanner may retain a stream for any complete response even if the server reports failure. Keep the connection identifier and login count paired with the same controlled error."
+    },
+    "client.prewrite_queue_disabled_message": {
+      "kind": "driver",
+      "related": [
+        "client.prewrite_queue_disabled"
+      ],
+      "reason": "CMAP describes an error carrying the pool address and the original reason. The write label applies on the failed checkout even when the binding exposes only the paused state. Check the more specific diagnostic independently."
+    },
+    "client.prewrite_queue_unavailable_message": {
+      "kind": "driver",
+      "related": [
+        "client.prewrite_queue_unavailable"
+      ],
+      "reason": "CMAP describes an error carrying the pool address and the original reason. The write label applies on the failed checkout even when the binding exposes only the paused state. Check the more specific diagnostic independently."
+    },
+    "client.oidc_file_test_c": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_file_test"
+      ],
+      "reason": "The provider specification requires a file read. The test integration in the C release returns no credential. Measure authentication failure separately from the published success case."
+    },
+    "client.oidc_file_both_c": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_file_both"
+      ],
+      "reason": "The driver specification selects the Azure file first. Two successive assignments in the C release allow AWS to override Azure when both variables are set. Score both paths against the same SASL payload."
+    },
+    "client.oidc_provider_azure_error_body": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_provider_azure_error"
+      ],
+      "reason": "The Azure callback must surface the body of a non-success response. Test the body independently from stopping before authentication when the fixture supplies the HTTP response object."
+    },
+    "client.oidc_provider_azure_exception_body": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_provider_azure_exception"
+      ],
+      "reason": "The Azure callback must surface the body of a non-success response. Test the body independently from stopping before authentication when the fixture supplies an exception from the HTTP layer."
+    },
+    "client.oidc_provider_gcp_error_body": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_provider_gcp_error"
+      ],
+      "reason": "The Google callback must surface the body of a non-success response. Test the body independently from stopping before authentication when the fixture supplies the HTTP response object."
+    },
+    "client.oidc_provider_gcp_exception_body": {
+      "kind": "driver",
+      "related": [
+        "client.oidc_provider_gcp_exception"
+      ],
+      "reason": "The Google callback must surface the body of a non-success response. Test the body independently from stopping before authentication when the fixture supplies an exception from the HTTP layer."
+    },
+    "client.batch_bulk_large_c": {
+      "kind": "driver",
+      "related": [
+        "client.batch_single_write"
+      ],
+      "reason": "The general single-write exception and the pinned C client bulk operation check predict opposite results. Compare the local size error and absence of any command separately."
+    },
+    "client.batch_schema_warning": {
+      "kind": "driver",
+      "related": [
+        "client.batch_local_schema"
+      ],
+      "reason": "The driver rule requires a warning for a local schema without encrypted fields. Observe diagnostics independently of the success of each write."
+    },
+    "client.analysis_integer_example": {
+      "kind": "driver",
+      "related": [
+        "client.analysis_args_type"
+      ],
+      "reason": "The declaration and the C API require strings. The spawning prose shows a numeric second argument. Check that reading independently from the typed rejection."
+    },
+    "client.kms_tls_message": {
+      "kind": "driver",
+      "related": [
+        "client.kms_tls_required"
+      ],
+      "reason": "The published TLS requirement gives a distinct message for disabling TLS. C rejects the option name via its general prohibition before processing the value."
+    },
+    "client.aws_uri_c": {
+      "kind": "driver",
+      "related": [
+        "client.aws_uri"
+      ],
+      "reason": "The current credentials section requires refusal of URI credentials. The pinned C parser accepts them and its selection routine checks the URI before the environment. Compare both using labels from an isolated process."
+    },
+    "api.primary_execution": {
+      "kind": "interpretation",
+      "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",
+      "related": [
+        "api.primary",
+        "api.strict",
+        "owners.move_primary"
+      ]
+    },
+    "api.primary_moved": {
+      "kind": "interpretation",
+      "reason": "A projected read is the ownership test independently of command status. Keep the old assignment after refusal and test the new assignment under execution. The unversioned control and its read remain unconditional.",
+      "related": [
+        "api.unchanged",
+        "api.primary_execution",
+        "owners.primary"
+      ]
+    },
+    "client.primary_execution": {
+      "kind": "driver",
+      "reason": "Use the C event to verify the version and both flag values or omissions. The call and reply can meet ordinary move requirements while the primary strict exclusion still fails.",
+      "related": [
+        "client.primary_move",
+        "client.primary_enable",
+        "api.primary_execution"
+      ]
+    },
+    "client.primary_moved": {
+      "kind": "driver",
+      "reason": "The second client carries no API declaration. Its unchanged query can distinguish refusal from a completed transfer without using any part of the move reply.",
+      "related": [
+        "client.primary_read",
+        "client.primary_execution",
+        "api.primary_moved"
+      ]
+    },
+    "option.limit_execution": {
+      "kind": "interpretation",
+      "reason": "The command requires integer zero or one. The IDL delegates the value to a custom reader and the published parser test rejects numeric examples. Keep the inferred binary rejection. Separately test the consequences if the operation executes. Both legal values have the same effect on a unique match. This comparison cannot establish a coercion rule.",
+      "related": [
+        "option.limit_binary",
+        "option.limit_unique"
+      ]
+    },
+    "option.limit_effect": {
+      "kind": "interpretation",
+      "reason": "A successful delete of the sole matching identifier and a command rejection predict different intervening rows. Check both predictions and retain the same fixed final read.",
+      "related": [
+        "option.write_state",
+        "option.limit_binary",
+        "option.limit_execution"
+      ]
+    },
+    "client.limit_effect": {
+      "kind": "driver",
+      "reason": "The simple command helper must preserve the submitted BSON. Compare the complete started events, call statuses and individual replies for the execution reading. The original error and readbacks still have their own verdicts.",
+      "related": [
+        "client.option_pair",
+        "option.limit_execution",
+        "option.limit_effect"
+      ]
+    },
+    "option.rotation_generic": {
+      "kind": "interpretation",
+      "reason": "The command page limits the rotation message to a string. The generic comment declaration accepts any BSON value. Retain strict rejection and the accompanying file preservation check. Score generic command success separately on the same binary input. Under explicit logging, also require the actual file and global buffer to carry the comment in the C profiles.",
+      "related": [
+        "option.rotation_comment",
+        "option.rotation_files",
+        "client.rotation_bson",
+        "client.rotation_record"
+      ]
+    },
+    "client.grid_other_size": {
+      "kind": "driver",
+      "related": [
+        "client.grid_size_reader"
+      ],
+      "reason": "The GridFS specification requires support for numeric widths in old records. The pinned C bucket reader accesses chunkSize as Int32. Test a successful open and the typed reader rejection on the same lookup."
+    },
+    "client.grid_other_length": {
+      "kind": "driver",
+      "related": [
+        "client.grid_length_reader"
+      ],
+      "reason": "A positive integral Decimal128 byte count is an alternative numeric representation of the same length. Contrast the required file download with the C length accessor's zero default, including whether it queries any chunks."
+    },
+    "date.signed_columns": {
+      "kind": "interpretation",
+      "related": [
+        "date.pre_epoch",
+        "date.signed_shift"
+      ],
+      "reason": "Apply the independent signed component calculation to each original output. Compare the whole row set, including millisecond controls where present. Keep the calendar result as the primary obligation."
+    },
+    "date.unknown_zone_first": {
+      "kind": "interpretation",
+      "related": [
+        "date.zone_precedence",
+        "calendar.z_alternative"
+      ],
+      "reason": "The generic zone grammar omits the one-letter alias. Test whether validating the timezone argument precedes every parsing and null fallback. This includes a fresh copy of the three-column projection."
+    },
+    "client.signed_columns": {
+      "kind": "driver",
+      "related": [
+        "client.pre_epoch",
+        "client.signed_shift"
+      ],
+      "reason": "Apply the independent signed component calculation to each original output. Compare the whole row set, including millisecond controls where present. Keep the calendar result as the primary obligation."
+    },
+    "client.unknown_zone_first": {
+      "kind": "driver",
+      "related": [
+        "client.zone_precedence",
+        "client.z_alternative"
+      ],
+      "reason": "The generic zone grammar omits the one-letter alias. Test whether validating the timezone argument precedes every parsing and null fallback. This includes a fresh copy of the three-column projection."
+    },
+    "cover.any_order": {
+      "kind": "interpretation",
+      "related": [
+        "cover.examine"
+      ],
+      "reason": "The all-fields reading predicts equivalent work for either index order. Preserve that initial prediction when the point predicate omits the first field. The prefix-based reading predicts a full fetch."
+    },
+    "client.cover_any_order": {
+      "kind": "interpretation",
+      "related": [
+        "client.cover_examine"
+      ],
+      "reason": "The all-fields reading predicts equivalent work for either index order. Preserve that initial prediction when the point predicate omits the first field. The prefix-based reading predicts a full fetch."
+    },
+    "cover.nonprefix": {
+      "kind": "interpretation",
+      "related": [
+        "cover.document"
+      ],
+      "reason": "The initial prediction treats an index containing both fields as sufficient to return a key even with no predicate on the prefix. Compare that prediction against the document result."
+    },
+    "client.cover_nonprefix": {
+      "kind": "interpretation",
+      "related": [
+        "client.cover_document"
+      ],
+      "reason": "The initial prediction treats an index containing both fields as sufficient to return a key even with no predicate on the prefix. Compare that prediction against the document result."
+    },
+    "cover.independent": {
+      "kind": "interpretation",
+      "related": [
+        "cover.key"
+      ],
+      "reason": "The ordinary field projection omits a missing component. Retain this reading on the same matched row as the SERVER-23229 covered-key example."
+    },
+    "client.cover_independent": {
+      "kind": "interpretation",
+      "related": [
+        "client.cover_key"
+      ],
+      "reason": "The ordinary field projection omits a missing component. Retain this reading on the same matched row as the SERVER-23229 covered-key example."
+    },
+    "distinct.independent": {
+      "kind": "interpretation",
+      "related": [
+        "distinct.indexed"
+      ],
+      "reason": "The release test records six index exceptions to the ordinary distinct result. Preserve its unindexed expectation on the very same reply to measure when index independence fails."
+    },
+    "client.distinct_independent": {
+      "kind": "interpretation",
+      "related": [
+        "client.distinct_indexed"
+      ],
+      "reason": "The release test records six index exceptions to the ordinary distinct result. Preserve its unindexed expectation on the very same reply to measure when index independence fails."
+    },
+    "client.grid_nonempty": {
+      "kind": "driver",
+      "related": [
+        "client.grid_catalog_probe"
+      ],
+      "reason": "The driver specification tests for an empty files collection. The C probe filters for an identifier equal to one. Measure whether any index work follows when an existing file has a different identifier."
+    },
+    "client.grid_unique": {
+      "kind": "driver",
+      "related": [
+        "client.grid_catalog_probe"
+      ],
+      "reason": "The specified chunks index is unique. The C helper checks its key pattern only. Compare creation events when a basic index with that pattern already exists."
+    },
+    "client.grid_unique_read": {
+      "kind": "driver",
+      "related": [
+        "client.grid_catalog_read"
+      ],
+      "reason": "The unique constraint in the GridFS specification and the key-only check in C predict different catalogs. A separate control adds the unique index under a distinct name."
+    },
+    "client.generic_sequences": {
+      "kind": "interpretation",
+      "related": [
+        "client.generic_body"
+      ],
+      "reason": "OP_MSG requires document sequences for multi-entry bulk writes. RunCommand describes forwarding a caller's command without inspecting its fields. Test whether the batch rule extends to explicit write arrays submitted through the generic command API. Both readings preserve the caller's BSON."
+    },
+    "client.codec_ping_example": {
+      "kind": "interpretation",
+      "related": [
+        "client.codec_ping"
+      ],
+      "reason": "The fourth example shows zlib decompression while its server setup enables only Snappy. Evaluate the literal example separately from the normative common-codec rule and repeat with both codecs enabled."
+    },
+    "date.week_invalid": {
+      "kind": "interpretation",
+      "related": [
+        "date.week_layout",
+        "date.sunday_syntax"
+      ],
+      "reason": "Use the existing unsupported directive interpretation on the complete calendar examples and on each missing-day example. The syntax check precedes conversion and cannot be hidden by onError."
+    },
+    "client.week_invalid": {
+      "kind": "driver",
+      "related": [
+        "client.week_layout",
+        "date.week_invalid",
+        "client.sunday_syntax"
+      ],
+      "reason": "Test a server syntax error on collection cursor iteration independently of the database command comparison. Require the original server error document, the C error and no returned rows."
+    },
+    "date.redundant_utc": {
+      "kind": "interpretation",
+      "related": [
+        "date.double_zone",
+        "date.input_zone_equivalent"
+      ],
+      "reason": "The control covers a redundant UTC indication with a fallback. Transfer that reading to the complete expression without a fallback. Require the same UTC instant and test no nonzero or regional zone as equivalent."
+    },
+    "date.complete_short_year": {
+      "kind": "interpretation",
+      "related": [
+        "date.layout_error",
+        "date.input_year_equivalent"
+      ],
+      "reason": "The incomplete year example does not settle the width of a complete date. Check the same alternative as the padded calendar control, retaining the original conversion failure."
+    },
+    "date.assignment_twice": {
+      "kind": "interpretation",
+      "related": [
+        "write.assignment_preserved",
+        "date.redundant_utc",
+        "date.complete_short_year"
+      ],
+      "reason": "A second successful pipeline advances the counter but computes the same instant. Check the full postcondition even if neither error prediction passed."
+    },
+    "client.redundant_utc": {
+      "kind": "driver",
+      "related": [
+        "client.disputed_date",
+        "date.redundant_utc"
+      ],
+      "reason": "Check the same raw command result for a successful parse under the UTC equivalence hypothesis, leaving the error channel obligations in place."
+    },
+    "client.complete_short_year": {
+      "kind": "driver",
+      "related": [
+        "client.disputed_date",
+        "date.complete_short_year"
+      ],
+      "reason": "Check the short-year hypothesis on the monitored command result. An equal timestamp or a successful item has a different C outcome from a command failure or indexed item error."
+    },
+    "client.assignment_twice": {
+      "kind": "driver",
+      "related": [
+        "client.assignment_preserved",
+        "date.assignment_twice"
+      ],
+      "reason": "Read the full postimage on the C path using only the original inputs. The earlier server result provides neither the date nor the counter."
+    },
+    "directed.returned_type": {
+      "kind": "interpretation",
+      "related": [
+        "directed.returned_value",
+        "directed.infinite",
+        "directed.edge"
+      ],
+      "reason": "The public built-in tests check BSON tags and values independently on finite operands. Apply the tag assertion also to decimal and binary nonfinite inputs. It does not decide the value returned for decimal infinity."
+    },
+    "client.directed_type": {
+      "kind": "driver",
+      "related": [
+        "client.directed_value",
+        "directed.returned_type"
+      ],
+      "reason": "BSON distinguishes a Decimal128 result from a double in both database replies and drained collection cursors. Require the same requests and complete success on the type and value comparisons."
+    },
+    "places.overflow_type": {
+      "kind": "interpretation",
+      "related": [
+        "places.overflow_value",
+        "places.manual_width",
+        "expr.round"
+      ],
+      "reason": "The manual preserves input type. The release example promotes positive int32 overflow. Score the type sentence on the actual projected value for both signs, keeping the exact nearest number and widening on the original comparison. Type evidence alone gives no credit for sign or magnitude."
+    },
+    "client.overflow_type": {
+      "kind": "driver",
+      "related": [
+        "client.overflow_value",
+        "places.overflow_type"
+      ],
+      "reason": "The BSON width can be checked directly in the aggregate cursor rows or database command result. Retain the monitored events and verify the truncation and every other result in each comparison."
+    },
+    "modulus.rejection": {
+      "kind": "release",
+      "related": [
+        "modulus.zero",
+        "modulus.edge"
+      ],
+      "reason": "The published zero divisor examples assert both rejection and specific codes. The JavaScript commands use int, long and double. Decimal coverage comes from slot-based scalar and block tests. Check a failed command independently of transferring that code pair to the other shapes."
+    },
+    "client.modulus_rejection": {
+      "kind": "driver",
+      "related": [
+        "client.arithmetic_zero",
+        "modulus.rejection"
+      ],
+      "reason": "The database helper must report the server failure with the same numeric code. This obligation has no dependency on which engine handled the projection. Its binding is private to the comparison on the single C result."
+    },
+    "arithmetic.keyed": {
+      "kind": "release",
+      "related": [
+        "arithmetic.plan",
+        "arithmetic.scan",
+        "arithmetic.group"
+      ],
+      "reason": "The permissive setting allows fallback. The 8.0.38 lookup tests select IDHACK for a non-simple projection on an exact key. Check for this stage independently of the slot-based eligibility requirement. Separate scans and singleton groups test the same computations."
+    },
+    "date.input_year_equivalent": {
+      "kind": "interpretation",
+      "related": [
+        "date.input_year_controls",
+        "date.layout_error"
+      ],
+      "reason": "The table prescribes four year digits. The release rejects 201 alone under %Y, which also omits the month and day. The release accepts unpadded fields for %G and %m. Extending this to %Y is a diagnostic inference only."
+    },
+    "client.input_year_equivalent": {
+      "kind": "driver",
+      "related": [
+        "client.input_year_controls",
+        "date.input_year_equivalent"
+      ],
+      "reason": "Check the corresponding server interpretation through the monitored C aggregate. Require identical request events, controls and row order on the two readings."
+    },
+    "date.input_zone_equivalent": {
+      "kind": "interpretation",
+      "related": [
+        "date.input_zone_controls",
+        "date.double_zone"
+      ],
+      "reason": "The manual bars a time zone with a Z suffix. The release rejection uses a nonzero regional offset. Treating a second UTC indication as equivalent to UTC alone is a separate inference. Each prediction includes both controls."
+    },
+    "client.input_zone_equivalent": {
+      "kind": "driver",
+      "related": [
+        "client.input_zone_controls",
+        "date.input_zone_equivalent"
+      ],
+      "reason": "Check the corresponding server interpretation through the monitored C aggregate. Require identical request events, controls and row order on the two readings."
+    },
+    "calendar.signed_seconds": {
+      "kind": "release",
+      "related": [
+        "calendar.unsigned",
+        "calendar.objectid"
+      ],
+      "reason": "The 8.0.38 OID deserialization test reads 0xdeadbeef as a signed int32. A separate release test requires equivalent dates and ObjectIds in calendar expressions. Extend that test to high-bit seconds while preserving the driver standard's unsigned requirement."
+    },
+    "client.oid_signed_seconds": {
+      "kind": "driver",
+      "related": [
+        "client.oid_unsigned",
+        "calendar.signed_seconds",
+        "client.oid_time"
+      ],
+      "reason": "Distinguish libbson's unsigned local timestamp accessor from the independently predicted server expression results on the C aggregate cursor. Both readings require the same command event sequence."
+    },
+    "date.signed_shift": {
+      "kind": "interpretation",
+      "related": [
+        "date.parts_shift",
+        "date.pre_epoch"
+      ],
+      "reason": "The calendar field is nonnegative and the signed remainder follows the dividend. Compare a shifted second plus each component using the same result. The signed expression is a diagnostic inference. The documented date displacement retains the calendar portion."
+    },
+    "client.signed_shift": {
+      "kind": "driver",
+      "related": [
+        "client.parts_shift",
+        "date.signed_shift"
+      ],
+      "reason": "Carry both calendar and signed remainder readings through an ordered aggregate cursor. Both require the same command events and all projected component values."
+    },
+    "path.present_clear": {
+      "kind": "interpretation",
+      "related": [
+        "path.already_null",
+        "path.clear"
+      ],
+      "reason": "The release unset example distinguishes an existing array member from an out-of-bounds path. Its unit test marks a clear as a non-noop. Count addressed writes as a separate inference. Neither example states the count at null."
+    },
+    "client.present_clear": {
+      "kind": "driver",
+      "related": [
+        "client.null_clear",
+        "path.present_clear"
+      ],
+      "reason": "The driver reports modifiedCount from nModified. Keep both readings of the already-null clear, including update_many over different kinds of addressed and missing paths."
+    },
+    "bucket.r40_formula": {
+      "kind": "release",
+      "related": [
+        "bucket.r40_nominal",
+        "bucket.root_series"
+      ],
+      "reason": "The manual expresses Renard members as rounded geometric roots. Compare three significant digits to the two dated R40 columns at every distinguishable boundary."
+    },
+    "client.bucket_r40_formula": {
+      "kind": "driver",
+      "related": [
+        "client.bucket_r40_nominal",
+        "bucket.r40_formula"
+      ],
+      "reason": "The manual expresses Renard members as rounded geometric roots. Compare three significant digits to the two dated R40 columns at every distinguishable boundary."
+    },
+    "bucket.coefficient": {
+      "kind": "release",
+      "reason": "The published rounding tests compare scaled values within an absolute tolerance. Separately test the exact binary64 scaling of the smallest integral coefficient table at every nominal edge.",
+      "related": [
+        "bucket.decade",
+        "bucket.integer_scale"
+      ]
+    },
+    "client.bucket_coefficient": {
+      "kind": "driver",
+      "reason": "The published rounding tests compare scaled values within an absolute tolerance. Separately test the exact binary64 scaling of the smallest integral coefficient table at every nominal edge.",
+      "related": [
+        "client.bucket_decade",
+        "client.bucket_integer_scale",
+        "bucket.coefficient"
+      ]
+    },
+    "bucket.r80_revision": {
+      "kind": "release",
+      "reason": "The two published revisions differ in one member of the additional R80 column. The manual specifies a limit of 10.3 and leaves the interior coefficients unspecified. Compare both fixed tables on the same responses.",
+      "related": [
+        "bucket.r80_archive",
+        "bucket.additions_neighbors"
+      ]
+    },
+    "client.bucket_r80_revision": {
+      "kind": "driver",
+      "reason": "The two published revisions differ in one member of the additional R80 column. The manual specifies a limit of 10.3 and leaves the interior coefficients unspecified. Compare both fixed tables on the same responses.",
+      "related": [
+        "client.bucket_r80_archive",
+        "bucket.r80_revision"
+      ]
+    },
+    "qe.payload_equality": {
+      "kind": "release",
+      "reason": "Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.",
+      "related": [
+        "qe.type_equality"
+      ]
+    },
+    "client.payload_equality": {
+      "kind": "driver",
+      "reason": "Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.",
+      "related": [
+        "client.schema_types",
+        "qe.payload_equality"
+      ]
+    },
+    "qe.payload_equality_absent": {
+      "kind": "release",
+      "reason": "Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.",
+      "related": [
+        "qe.catalog"
+      ]
+    },
+    "client.payload_equality_absent": {
+      "kind": "driver",
+      "reason": "Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.",
+      "related": [
+        "client.schema_types",
+        "qe.payload_equality_absent"
+      ]
+    },
+    "qe.payload_unindexed": {
+      "kind": "release",
+      "reason": "The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.",
+      "related": [
+        "qe.type_unindexed"
+      ]
+    },
+    "client.payload_unindexed": {
+      "kind": "driver",
+      "reason": "The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.",
+      "related": [
+        "client.schema_types",
+        "qe.payload_unindexed"
+      ]
+    },
+    "qe.payload_unindexed_absent": {
+      "kind": "release",
+      "reason": "The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.",
+      "related": [
+        "qe.unindexed_list"
+      ]
+    },
+    "client.payload_unindexed_absent": {
+      "kind": "driver",
+      "reason": "The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.",
+      "related": [
+        "client.schema_types",
+        "qe.payload_unindexed_absent"
+      ]
+    },
+    "qe.required_bounds": {
+      "kind": "release",
+      "reason": "The manual requires bounds for decimal and double. The release and C fixtures include ranges with no bounds or precision. Retain both requirements on the same request.",
+      "related": [
+        "qe.unbounded"
+      ]
+    },
+    "qe.optional_type": {
+      "kind": "release",
+      "reason": "The public creation grammar requires a named type. The release marks the type optional. Check the latter independently for a field without queries.",
+      "related": [
+        "qe.missing_type"
+      ]
+    },
+    "qe.optional_catalog": {
+      "kind": "release",
+      "reason": "The optional type interpretation predicts a catalog entry preserving the supplied path and key id, with no synthesized type or queries.",
+      "related": [
+        "qe.missing_type"
+      ]
+    },
+    "client.required_bounds": {
+      "kind": "driver",
+      "reason": "The manual requires bounds for decimal and double. The release and C fixtures include ranges with no bounds or precision. Retain both requirements on the same request.",
+      "related": [
+        "client.schema_limits",
+        "qe.required_bounds"
+      ]
+    },
+    "client.optional_type": {
+      "kind": "driver",
+      "reason": "The public creation grammar requires a named type. The release marks the type optional. Check the latter independently for a field without queries.",
+      "related": [
+        "client.schema_limits",
+        "qe.optional_type"
+      ]
+    },
+    "client.optional_catalog": {
+      "kind": "driver",
+      "reason": "The optional type interpretation predicts a catalog entry preserving the supplied path and key id, with no synthesized type or queries.",
+      "related": [
+        "client.schema_limits",
+        "qe.optional_catalog"
+      ]
+    },
+    "role.missing_edge": {
+      "kind": "release",
+      "reason": "The release test specifies success when the inherited role is absent. Test whether a complete pair of strings with one empty component can identify a missing role before applying the user command's nonempty-name restriction.",
+      "related": [
+        "declaration.role_member",
+        "role.noop"
+      ]
+    },
+    "client.role_missing_edge": {
+      "kind": "driver",
+      "reason": "The database command API exposes the server result. When scoring the missing-edge interpretation, require a monitored success and no driver error.",
+      "related": [
+        "client.role_members",
+        "role.missing_edge"
+      ]
+    },
+    "bucket.integer_scale": {
+      "kind": "release",
+      "reason": "The manual describes multiplication by powers of ten. Treat the normalized table as integers with a shared scale. Compare the resulting exact binary products separately from the published tolerance.",
+      "related": [
+        "bucket.precision",
+        "bucket.series",
+        "bucket.root_series"
+      ]
+    },
+    "client.bucket_integer_scale": {
+      "kind": "driver",
+      "reason": "Apply integer coefficient scaling to the C cursor independently of the tolerance check, with the same monitored command and pushed identifiers.",
+      "related": [
+        "client.bucket_precision",
+        "bucket.integer_scale"
+      ]
+    },
+    "bucket.additions_neighbors": {
+      "kind": "release",
+      "reason": "The 8.0 manual gives R80 an exceptional limit of 10.3. The additions to R40 start at 1.03 and repeat at 10.3. Test the addition column on all eighty integer midpoints.",
+      "related": [
+        "bucket.neighbors",
+        "bucket.series",
+        "bucket.root_series"
+      ]
+    },
+    "client.bucket_additions_neighbors": {
+      "kind": "driver",
+      "reason": "The C collection aggregate must preserve the marked selection and check the independent series on that cursor. Test the addition column on all eighty integer midpoints.",
+      "related": [
+        "client.bucket_neighbors",
+        "bucket.additions_neighbors"
+      ]
+    },
+    "bucket.additions_scaled": {
+      "kind": "release",
+      "reason": "The 8.0 manual gives R80 an exceptional limit of 10.3. The additions to R40 start at 1.03 and repeat at 10.3. Compare whole buckets after scaling the keys by ten thousand.",
+      "related": [
+        "bucket.scaled",
+        "bucket.series",
+        "bucket.root_series"
+      ]
+    },
+    "client.bucket_additions_scaled": {
+      "kind": "driver",
+      "reason": "The C collection aggregate must preserve the marked selection and check the independent series on that cursor. Compare whole buckets after scaling the keys by ten thousand.",
+      "related": [
+        "client.bucket_scaled",
+        "bucket.additions_scaled"
+      ]
+    },
+    "bucket.additions_precision": {
+      "kind": "release",
+      "reason": "The 8.0 manual gives R80 an exceptional limit of 10.3. The additions to R40 start at 1.03 and repeat at 10.3. Compare the unscaled partition with the same finite tolerance.",
+      "related": [
+        "bucket.precision",
+        "bucket.series",
+        "bucket.root_series"
+      ]
+    },
+    "client.bucket_additions_precision": {
+      "kind": "driver",
+      "reason": "The C collection aggregate must preserve the marked selection and check the independent series on that cursor. Compare the unscaled partition with the same finite tolerance.",
+      "related": [
+        "client.bucket_precision",
+        "bucket.additions_precision"
+      ]
+    },
+    "greeting.repeat_once": {
+      "kind": "release",
+      "reason": "The release rejects an incomplete client on an initialized socket as an attempted mutation. Test the same precedence for a string, independently of the document type check.",
+      "related": [
+        "greeting.repeat_type",
+        "greeting.once",
+        "greeting.shape"
+      ]
+    },
+    "client.find_strict_document": {
+      "kind": "driver",
+      "reason": "Apply the document-only prediction independently to the C simple command. Check the null in the started event and the matching TypeMismatch codes in the reply and the driver error.",
+      "related": [
+        "client.find_documents",
+        "declaration.find_manual",
+        "declaration.find_legacy_strict"
+      ]
+    },
+    "declaration.common_read": {
+      "kind": "release",
+      "reason": "The non-strict common request object omits these fields or gives them an unrestricted BSON type. Check the ordinary ordered read independently of the typed generic rejection, without assuming any reply metadata.",
+      "related": [
+        "declaration.common_fields",
+        "shared.envelope",
+        "shared.oplog"
+      ]
+    },
+    "declaration.find_manual": {
+      "kind": "requirement",
+      "reason": "The manual lists document options on find. A null value is outside that BSON type. Keep a separate TypeMismatch prediction alongside the command declaration's omission description.",
+      "related": [
+        "declaration.find_omission",
+        "declaration.find_document"
+      ]
+    },
+    "declaration.find_legacy_strict": {
+      "kind": "release",
+      "reason": "The find request specifies a custom document serializer that ignores null at $queryOptions. Use its command-specific behavior for the primary predicate. Check the generic object requirement and TypeMismatch independently on the same response.",
+      "related": [
+        "declaration.find_omission",
+        "declaration.find_document"
+      ]
+    },
+    "option.merge_envelope": {
+      "kind": "release",
+      "reason": "Separate the shared ErrorReply fields for a malformed bounds array from command rejection and retention of all three original cuts.",
+      "related": [
+        "option.merge_type"
+      ]
+    },
+    "client.merge_envelope": {
+      "kind": "release",
+      "reason": "The C driver defines a mapping for missing error codes. Compare the full server error fields on the very same C result.",
+      "related": [
+        "client.merge_type",
+        "option.merge_envelope"
+      ]
+    },
+    "option.split_envelope": {
+      "kind": "release",
+      "reason": "Compare the release ErrorReply fields independently of selector rejection. The C decoder explicitly describes command failures without a code.",
+      "related": [
+        "option.split_type"
+      ]
+    },
+    "client.split_envelope": {
+      "kind": "release",
+      "reason": "Check the same ErrorReply fields on the returned BSON. The C error domain and code mapping remain obligations even when a server omits an error field.",
+      "related": [
+        "client.split_type",
+        "option.split_envelope"
+      ]
+    },
+    "client.route_integer": {
+      "kind": "release",
+      "reason": "The cluster catalog has a numeric range size in the release checks. Keep an independent prediction of the integer form in the manual on the C command result as on the corresponding raw query.",
+      "related": [
+        "client.route_size",
+        "cluster_catalog.balance"
+      ]
+    },
+    "map.finalizer": {
+      "kind": "release",
+      "reason": "The manual lists functions as JavaScript or string. The release declaration explicitly permits null as a finalizer. Predict the result without finalization, and independently check rejection under the narrower type list.",
+      "related": [
+        "map.null"
+      ]
+    },
+    "client.map_finalizer": {
+      "kind": "release",
+      "reason": "On the same simple C call check both the declared nullable finalizer and the failure implied by a strict reading of the manual. Require the original BSON null in the event.",
+      "related": [
+        "client.map_null"
+      ]
+    },
+    "convert.numeric_spelling": {
+      "kind": "release",
+      "reason": "The release exercises signed, case-insensitive nonfinite spellings for numeric conversions. The manual requires base-ten numeric text. Keep the independent fallback prediction for both floating point targets.",
+      "related": [
+        "convert.nonfinite_text"
+      ]
+    },
+    "client.numeric_spelling": {
+      "kind": "release",
+      "reason": "Compare the returned C cursor rows with the narrower documented grammar separately from the release spellings. Require the same aggregate command.",
+      "related": [
+        "client.nonfinite_text",
+        "convert.numeric_spelling"
+      ]
+    },
+    "drain.retained": {
+      "kind": "release",
+      "reason": "The manual keeps the donor draining whenever balancing is off. The 8.0.38 test explicitly stops the balancer, force-migrates the last jumbo chunk and waits for removal. Check the contrary membership prediction independently on the final listing before restarting balancing.",
+      "related": [
+        "drain.gone",
+        "drain.finish",
+        "owners.wait_balancer"
+      ]
+    },
+    "bucket.root_series": {
+      "kind": "interpretation",
+      "reason": "The manual names standard series and describes their construction from rounded roots. The preferred-number tests require successive boundaries but do not enumerate them. Test the rounded-root construction separately wherever it changes the complete prediction.",
+      "related": [
+        "bucket.series",
+        "bucket.absorb"
+      ]
+    },
+    "client.bucket_root_series": {
+      "kind": "interpretation",
+      "reason": "Use the same monitored pipeline, stored inputs and C cursor to distinguish the nominal preferred values from the manual root formula.",
+      "related": [
+        "client.bucket_series",
+        "bucket.root_series"
+      ]
+    },
+    "bucket.element": {
+      "kind": "interpretation",
+      "reason": "The manual refers to sort for array keys. Ascending field order selects the minimum element, while canonical expression comparison uses whole arrays. Compare both readings using distinct minima, equal bucket sizes and whole boundaries.",
+      "related": [
+        "bucket.arrays",
+        "bucket.type_order"
+      ]
+    },
+    "client.bucket_element": {
+      "kind": "interpretation",
+      "reason": "Check the same two array orderings on complete C cursor results, without changing the event or readback.",
+      "related": [
+        "client.bucket_arrays",
+        "bucket.element"
+      ]
+    },
+    "convert.truncate_decimal": {
+      "kind": "interpretation",
+      "reason": "Both 8.0.38 conversion examples discard only a low final digit. The release decimal tests distinguish rounding modes, but do not select a mode for this conversion. Keep toward-zero rounding as a separate prediction alongside nearest-even for both signs and three cuts.",
+      "related": [
+        "convert.round_decimal",
+        "convert.floating_text"
+      ]
+    },
+    "client.truncate_decimal": {
+      "kind": "interpretation",
+      "reason": "Test the two decimal modes on a C cursor. Compare complete rows under each reading while holding the request, events and stored text fixed.",
+      "related": [
+        "client.round_decimal",
+        "convert.truncate_decimal"
+      ]
+    },
+    "text.replace_octets": {
+      "kind": "interpretation",
+      "reason": "The release examples count empty boundaries on ASCII only. The manual describes an exact match in code points. Preserve the extension to every UTF-8 byte boundary as an independent prediction for the numeric projection.",
+      "related": [
+        "text.replace_unicode",
+        "text.replace_empty"
+      ]
+    },
+    "client.replace_octets": {
+      "kind": "interpretation",
+      "reason": "Check the C cursor independently under the byte interpretation of the empty ASCII example. The event and stored input rows are fixed in both interpretations.",
+      "related": [
+        "client.replace_unicode",
+        "text.replace_octets"
+      ]
+    },
+    "convert.listed_formats": {
+      "kind": "release",
+      "reason": "The 8.0 manual lists five format names. The 8.0.38 release cases additionally give exact output for auto on subtype 0 and 4. Keep rejection under the exhaustive-list reading as a separate check.",
+      "related": [
+        "convert.auto"
+      ]
+    },
+    "bits.decoded": {
+      "kind": "interpretation",
+      "reason": "The manual numbers bits by the lowest addressable BinData byte. The release example supplies a subtype 2 mask containing its four-byte length. Use the byte sequence written after the tag. The public binary accessor instead returns a span that skips the length. Check this reading on the same fields and masks.",
+      "related": [
+        "bits.legacy",
+        "bits.binary",
+        "wire.binary_layout"
+      ]
+    },
+    "client.bits_decoded": {
+      "kind": "interpretation",
+      "reason": "A C caller reading subtype 2 data sees just its payload. The BSON writer and the release query example include a second length in the bytes after the subtype. Test the resulting two ordered selections against the same find and monitor event.",
+      "related": [
+        "client.bits_legacy",
+        "client.binary_layout",
+        "bits.decoded"
+      ]
+    },
+    "client.cursor_role_direct": {
+      "kind": "interpretation",
+      "reason": "connectionStatus refers both to granted roles and to current roles. The release example requires each assigned role to be present. Use the expanded role graph from usersInfo and the inheritance rules for the complete role set. Preserve direct assignments as a separate prediction on the same connection when they differ.",
+      "related": [
+        "client.cursor_role_state",
+        "client.cursor_role_catalog",
+        "user.privileges"
+      ]
+    },
+    "date.ordinal_public": {
+      "kind": "release",
+      "reason": "The format table begins the input day of year at 001. The 8.0.38 date parser unit test explicitly reads 302 and renders day 303. The aggregation example likewise reads 5 as January 6. Require that displacement in the release profile and evaluate one-based input separately on the same dates.",
+      "related": [
+        "date.ordinal_input"
+      ]
+    },
+    "rmode.details": {
+      "kind": "release",
+      "reason": "The insert and update manuals list the effective concern under errInfo. The shared release IDL makes the entire object optional. The CRUD specification treats it as opaque when present. Check the stronger manual reading at both router batch sites independently of delivery and of the combined code required for several errors.",
+      "related": [
+        "rmode.batch"
+      ]
+    },
+    "replay.typed": {
+      "kind": "release",
+      "reason": "The declaration names transaction metadata on a shared applyOps structure. The release forbids replaying transactional entries administratively. Test whether the mere presence of each metadata key is rejected, and retain the independent reading that a false flag or the actual count has no effect.",
+      "related": [
+        "replay.reserved",
+        "replay.transaction"
+      ]
+    },
+    "session.named_survival": {
+      "kind": "release",
+      "reason": "The manual describes users and roles as owner selectors. The release IDL identifies these fields as impersonation data. With no lsid or uid the release matcher has no session restriction. Retain the owner interpretation for the two unrelated anonymous cursors, alongside explicit identifier controls and the existing two authenticated users.",
+      "related": [
+        "session.context_data",
+        "session.context"
+      ]
+    },
+    "manual.range_atomic": {
+      "kind": "interpretation",
+      "reason": "Write concern describes acknowledgment. The release moveChunk test keeps the original owner after an impossible concern. The moveRange test interrupts a majority write and explicitly notes a write concern override. Neither establishes rollback for moveRange with an impossible voter count. Check the no-effect interpretation separately against the complete catalog and both members. Require an exact and consistent state and all routed data on either path.",
+      "related": [
+        "manual.range_split",
+        "manual.range_ack"
+      ]
+    },
+    "statslive.timestamp": {
+      "kind": "release",
+      "reason": "The examples print Timestamp for asOf. The release tests require nonzero getTime readings. Check both positive BSON time types for this field and record the stricter example independently.",
+      "related": [
+        "statslive.clock"
+      ]
+    },
+    "shared.position_present": {
+      "kind": "release",
+      "reason": "The release explicitly declares the position optional. Two published tests remove it before comparing other fields and describe it as shard-only. Neither asserts presence on every shard. Check that stronger interpretation independently from the metadata and command results.",
+      "related": [
+        "shared.commit_position"
+      ]
+    },
+    "snapshot.public_history": {
+      "kind": "release",
+      "reason": "The published routed snapshot test excludes untracked collections when index DDL intervenes. The default release disables tracking on creation. Check the unconditional read of the original rows independently and require the positive case both before DDL and on tracked collections.",
+      "related": [
+        "snapshot.conflicting_ddl",
+        "snapshot.tracking"
+      ]
+    },
+    "shared.creation": {
+      "kind": "profile",
+      "reason": "The shard fixture disallows implicit creation by default in the sharded procedure. The direct-connection test inserts into a missing collection. Check the stronger interpretation of the disabled metadata flag independently of the unversioned connection's direct insert and its surviving document.",
+      "related": [
+        "shared.direct"
+      ]
+    },
+    "shared.strict_audit": {
+      "kind": "release",
+      "reason": "The common entry-point arguments declare the audit value as IDLAnyType. The generic argument list declares an object. Check the strict object prediction separately from the read using a scalar, and require rejection of malformed fields inside an actual object.",
+      "related": [
+        "shared.scalar",
+        "shared.shape"
+      ]
+    },
+    "phases.scope": {
+      "kind": "profile",
+      "reason": "The declaration confines coordinated phases to shards. Test rejection outside that scope separately from the hypothesis that repeating the existing version on an ordinary replica is a no-op after parsing. The published no-op test omits phase. No version transition is inferred.",
+      "related": [
+        "phases.noop"
+      ]
+    },
+    "qe.delete_unsupported": {
+      "kind": "profile",
+      "reason": "The supported operations table describes drivers using encryption. Check the stronger reading that an unsupported multi-delete also fails on the wire. Independently apply the release limit-zero declaration to unencrypted records and verify the count and both state collections. This does not assert support for encrypted multi-delete.",
+      "related": [
+        "qe.delete_raw"
+      ]
+    },
+    "client.promoted_size": {
+      "kind": "release",
+      "reason": "The removable sum test checks the width after adding and removing each input. Score the public promotion rule independently for small long values and the signed lower boundary.",
+      "related": [
+        "client.removable_size"
+      ]
+    },
+    "window.promoted_size": {
+      "kind": "release",
+      "reason": "The removable sum test checks the width after adding and removing each input. Score the public promotion rule independently for small long values and the signed lower boundary.",
+      "related": [
+        "window.removable_size"
+      ]
+    },
+    "upstream.primary_echo": {
+      "kind": "release",
+      "reason": "The primary rejection in the topology test retains syncFromRequested in its local BSON builder. The OP_MSG error test checks a status plus independently supplied extra information. Test the stronger requirement that the primary returns the coordinator field to the client separately from the required error and the value of any echo.",
+      "related": [
+        "upstream.primary"
+      ]
+    },
+    "quantile.window_null": {
+      "kind": "release",
+      "reason": "The general empty-window table prescribes scalar null for incompatible inputs and empty frames. The release window tests prescribe one null for each requested percentile. Score the general result independently on both types of frame.",
+      "related": [
+        "quantile.empty_window"
+      ]
+    },
+    "client.grid_entire_download": {
+      "kind": "driver",
+      "reason": "The public download helper promises the full contents on success. The pinned copy loop tests for a negative result only and moves to the next block on a positive short write. Check both contracts on the same destination and read the stored file again.",
+      "related": [
+        "client.grid_copy_blocks"
+      ]
+    },
+    "client.grid_no_delete": {
+      "kind": "driver",
+      "reason": "The public specification distinguishes insert rejection from an aborted source. The pinned helper invokes abort inside its copy loop but preserves orphaned chunks on close. Check the command sequence independently from the stored rows.",
+      "related": [
+        "client.grid_live_abort"
+      ]
+    },
+    "client.grid_preserve_prefix": {
+      "kind": "driver",
+      "reason": "Without further writes, accepted chunks should survive an insert error. The 2.6.1 abort path deletes only the failed file's chunks. A first-insert rejection can satisfy the state predicate despite a forbidden delete. A final short chunk rejected during close is an independent control.",
+      "related": [
+        "client.grid_abort_rows"
+      ]
+    },
+    "client.grid_files_status_api": {
+      "kind": "driver",
+      "reason": "The generic stream contract requires zero on success and minus one with errno on failure. Both GridFS callbacks directly return the file save boolean and the buffered stream forwards that integer. Check stored records and errors independently for successful and rejected updates.",
+      "related": [
+        "client.grid_files_status_261"
+      ]
+    },
+    "split.unchanged": {
+      "kind": "release",
+      "reason": "The 8.0 manual describes a successful no-op when chaining is disabled. The partitioned release test forces the remaining path and requires catch-up. Score one read against both complete prefixes before restoring the direct path.",
+      "related": [
+        "split.copied"
+      ]
+    },
+    "limits.positive_skip": {
+      "kind": "release",
+      "reason": "The 8.0.38 command test requires all twenty rows after a zero skip. Keep the positive count restriction in the manual as an independent rejection on the same command.",
+      "related": [
+        "limits.zero_skip"
+      ]
+    },
+    "client.positive_skip": {
+      "kind": "release",
+      "reason": "The 8.0.38 command test requires all twenty rows after a zero skip. Keep the positive count restriction in the manual as an independent rejection on the same command.",
+      "related": [
+        "client.constraint_zero"
+      ]
+    },
+    "session.refresh_missing": {
+      "kind": "release",
+      "reason": "The manual describes a refresh for an unmatched UUID as having no effect. The release workload refreshes previously unseen identifiers and counts them after synchronization. Check the all-unknown case in the cache and store. Keep a mixed set separate because one session matches.",
+      "related": [
+        "session.refresh_visible",
+        "session.refresh_set"
+      ]
+    }
+  },
+  "decisions": {
+    "api.required": {
+      "kind": "release",
+      "reason": "The manual gives InvalidOptions (72) for true flags without apiVersion. The 8.0.38 parameter tests require 4886600. Check the numeric release error, the public error and the absence of effects independently.",
+      "related": [
+        "api.missing",
+        "api.flag_presence"
+      ]
+    },
+    "backup.all": {
+      "kind": "release",
+      "reason": "The index build helper selects one operation by ID with $all true and the raw tenant command selects only inserts. Apply the filter to the expanded inventory. Retain the manual override prediction for the unused namespace and for absent inserts.",
+      "related": [
+        "backup.all_filtered"
+      ]
+    },
+    "block.release": {
+      "kind": "release",
+      "reason": "The IDL requires the original reason for release. An omitted reason uses Unspecified. Test explicit and implicit conflicts and matching release. Preserve the omitted-reason prediction independently.",
+      "related": [
+        "block.mismatch",
+        "block.change"
+      ]
+    },
+    "cache.version": {
+      "kind": "release",
+      "reason": "The release cache tests identify both engines by string tags. Enforce this type in addition to comparing against the numeric prototypes.",
+      "related": [
+        "cache.version_tag"
+      ]
+    },
+    "calendar.unsigned": {
+      "kind": "requirement",
+      "reason": "The BSON ObjectId specification and four libbson cases require unsigned big-endian seconds through 2106. Validate parsing in a separate local C process. Preserve high-bit server aggregation and monitored cursor failures against the unsigned value.",
+      "related": [
+        "client.oid_parse",
+        "client.oid_time"
+      ]
+    },
+    "capacity.depth_excess": {
+      "kind": "release",
+      "reason": "The server parameter declaration specifies a default absolute depth of 200. Reserve 20 levels for command and system use. The release storage test excludes empty leaves. Verify default, minimum and manual-bound deployments. Preserve the stricter manual rejections and the corresponding unchanged-document predictions on the original writes.",
+      "related": [
+        "capacity.depth_storage",
+        "capacity.setting"
+      ]
+    },
+    "capacity.depth_root": {
+      "kind": "release",
+      "reason": "The server parameter declaration specifies a default absolute depth of 200. Reserve 20 levels for command and system use. The release storage test excludes empty leaves. Verify default, minimum and manual-bound deployments. Preserve the stricter manual rejections and the corresponding unchanged-document predictions on the original writes.",
+      "related": [
+        "capacity.depth_storage",
+        "capacity.setting"
+      ]
+    },
+    "capped.exempt": {
+      "kind": "release",
+      "reason": "The release checks a tailable capped filter and the ordinary scan ban. Exercise both alongside empty and indexed controls, then disable the parameter and require the filtered document. Keep the manual exemption as a separate prediction.",
+      "related": [
+        "capped.scan",
+        "capped.tail_scan"
+      ]
+    },
+    "catalog.drop_star_array": {
+      "kind": "requirement",
+      "reason": "Only a scalar wildcard has documented remove-all semantics. The array rule and the rollback test require IndexNotFound for a missing name. Retain that requirement and verify the catalog even after a contrary success. Check both orders on the standalone, two owners and the router. No authority establishes a special array position.",
+      "related": [
+        "catalog.wildcard_effect",
+        "catalog.drop_denied"
+      ]
+    },
+    "chunk.clear_hashed": {
+      "kind": "requirement",
+      "reason": "The command declaration itself repeats the manual prohibition against find for a hashed collection. Keep the rejection mandatory. Verify the documented bounds operation on the same collection and inspect its data before the prohibited call.",
+      "related": [
+        "chunk.clear_full"
+      ]
+    },
+    "client.block_release": {
+      "kind": "release",
+      "reason": "The same reason requirement applies to the monitored command. Preserve the published omission claim and prove that ordinary writes stay blocked until a matching release, after which exactly one update takes effect.",
+      "related": [
+        "client.block_mismatch",
+        "client.block_write"
+      ]
+    },
+    "client.chunk_size": {
+      "kind": "release",
+      "reason": "The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.",
+      "related": [
+        "client.range_size"
+      ]
+    },
+    "client.exhaust_flag": {
+      "kind": "driver",
+      "reason": "The OP_MSG rule restricts the bit to continuation and hello. The pinned C test explicitly asserts the opposite for find. Keep both full-mask checks separate.",
+      "related": [
+        "client.exhaust_find_261"
+      ]
+    },
+    "client.fault_insert_entries": {
+      "kind": "correction",
+      "reason": "The control counter counts server entries. The retryable writes guide allows grouped insert commits and the published error case specifies failed attempts and unchanged data. Each induced socket loss needs at least one entry. The earlier exact upper bound assumed one commit attempt per request without a source.",
+      "related": [
+        "client.fault_control",
+        "client.fault_commit"
+      ]
+    },
+    "client.fusion": {
+      "kind": "release",
+      "reason": "The 8.0.38 feature declarations default both rank fusion flags off. The release upgrade test sets both flags and gives a precise error for disabled use. Execute every valid wire and driver case in both configurations. Keep invalid-branch checks on the enabled deployment.",
+      "related": [
+        "fusion.flags",
+        "fusion.off",
+        "client.fusion_off"
+      ]
+    },
+    "client.grid_multiple_ids": {
+      "kind": "requirement",
+      "reason": "The BSON array keys must be 0, 1 and 2. The release loop reuses its zero index when appending the projected ids. Reject the malformed request and callback at the BSON boundary. Neither a duplicate key nor the missing effects can be treated as a valid delete."
+    },
+    "client.grid_peer_write": {
+      "kind": "driver",
+      "reason": "The GridFS specification forbids cleanup after an insert error. The convenience API aborts on a negative write and deletes matching chunks. Require deletion in a separate program only for this branch. Preserve the final close control.",
+      "related": [
+        "client.grid_abort_261"
+      ]
+    },
+    "client.grid_short_write": {
+      "kind": "driver",
+      "reason": "The public success requirement preserves every byte. The pinned copy loop handles negative writes and discards the unwritten remainder of a positive short write. Compare the predicted bytes on both sides of a block boundary.",
+      "related": [
+        "client.grid_short_261"
+      ]
+    },
+    "client.grid_status_close": {
+      "kind": "driver",
+      "reason": "The public close success status is zero. The direct GridFS stream maps a successful file save to integer one. Require each return value in an independent program.",
+      "related": [
+        "client.grid_status_close_261"
+      ]
+    },
+    "client.grid_status_flush": {
+      "kind": "driver",
+      "reason": "The public flush success status is zero. The direct GridFS stream maps a successful file save to integer one. Require each return value in an independent program.",
+      "related": [
+        "client.grid_status_flush_261"
+      ]
+    },
+    "client.handoff_repeat": {
+      "kind": "release",
+      "reason": "The recovery router test rejects an empty token with NoSuchTransaction. Check the most recently delivered document before selecting the repetition predicate. Keep unconditional repeat success independently scored and verify exactly one transfer after either branch.",
+      "related": [
+        "client.handoff_token"
+      ]
+    },
+    "client.id_dotted": {
+      "kind": "release",
+      "reason": "The server field-name assertions and the driver's insertOne example both admit the literal dotted identifier. The general restrictions still predict an item error. Score both the failure and empty collection predictions independently. Check the direct, nested and non-identifier dollar cases separately.",
+      "related": [
+        "client.id_restriction",
+        "client.id_dollar",
+        "stored.fields"
+      ]
+    },
+    "client.legacy_write_error": {
+      "kind": "driver",
+      "reason": "The documented command domain remains mandatory. The release fallback returns the collection domain. Test both against identical replies.",
+      "related": [
+        "client.legacy_collection_261"
+      ]
+    },
+    "client.logout_denied": {
+      "kind": "profile",
+      "reason": "The release test authenticates again before each successful logout. The method's no-effect statement concerns identity. It grants no anonymous privilege after the localhost exception ends. Require denial under the access rule and verify both identity and authorization after each attempt.",
+      "related": [
+        "client.logout",
+        "logout.empty"
+      ]
+    },
+    "client.metadata_alignment": {
+      "kind": "driver",
+      "reason": "The handshake rule preserves positional alignment. The release helper retains its prior version string on an omitted input. Require both predictions separately.",
+      "related": [
+        "client.metadata_alignment_261"
+      ]
+    },
+    "client.metadata_late": {
+      "kind": "driver",
+      "reason": "The public API requires rejection after the handshake. Single-threaded background monitoring stays off. Test acceptance on a distinct program with the original socket still in use.",
+      "related": [
+        "client.metadata_late_261"
+      ]
+    },
+    "client.metadata_tuple": {
+      "kind": "driver",
+      "reason": "The handshake specification compares tuples. The release implementation tests membership for each component. The same three calls discriminate the two rules.",
+      "related": [
+        "client.metadata_tuple_261"
+      ]
+    },
+    "client.occupied": {
+      "kind": "requirement",
+      "reason": "Release examples and the manual use a single copy of every occupied grid position. A generated second copy still violates the contract even when it has no original ID. Keep wire and C checks mandatory."
+    },
+    "client.oid_unsigned": {
+      "kind": "requirement",
+      "reason": "The BSON ObjectId specification and four libbson cases require unsigned big-endian seconds through 2106. Validate parsing in a separate local C process. Preserve high-bit server aggregation and monitored cursor failures against the unsigned value.",
+      "related": [
+        "client.oid_parse",
+        "client.oid_time"
+      ]
+    },
+    "client.pattern_survives": {
+      "kind": "release",
+      "reason": "In the release IDL users and roles carry impersonation context. A pattern with neither an lsid nor a uid has no identity restriction. Verify both cursor errors, preserve the manual survival checks and separately require a scoped kill by account uid with a different-database control.",
+      "related": [
+        "client.owner_pattern",
+        "client.owner_closed",
+        "client.owner_uid"
+      ]
+    },
+    "client.pool_election": {
+      "kind": "release",
+      "reason": "The 8.0 manual prescribes a longer stepdown than catch-up. Both the C driver fixture and the 8.0.38 majority test explicitly expect equal periods to succeed with caught-up electable secondaries. Check the longer schedule too and reject a catch-up period exceeding stepdown.",
+      "related": [
+        "client.primary_longer",
+        "voter.period"
+      ]
+    },
+    "client.pre_epoch": {
+      "kind": "requirement",
+      "reason": "BSON dates are signed milliseconds. UTC date parts use a nonnegative millisecond remainder before 1970. Whole-second additions preserve that remainder and a zero displacement is the identity. Test millisecond and whole-second controls independently. Keep every discrepant shift mandatory.",
+      "related": [
+        "client.bson_date"
+      ]
+    },
+    "client.primary_equal": {
+      "kind": "release",
+      "reason": "The 8.0 manual prescribes a longer stepdown than catch-up. Both the C driver fixture and the 8.0.38 majority test explicitly expect equal periods to succeed with caught-up electable secondaries. Check the longer schedule too and reject a catch-up period exceeding stepdown.",
+      "related": [
+        "client.primary_longer",
+        "voter.period"
+      ]
+    },
+    "client.profiling": {
+      "kind": "release",
+      "reason": "On simple commands preserve the published no-note interpretation as a comparison. Verify transmission, success and prior settings including the release note on each affected reply.",
+      "related": [
+        "client.profile_result"
+      ]
+    },
+    "client.quantile_maximum": {
+      "kind": "requirement",
+      "reason": "Both the published accumulator case and digest unit test require the actual maximum at one. A positive value above the greatest observation of a nonpositive group is outside that definition. Retain both mandatory checks."
+    },
+    "client.router_map": {
+      "kind": "requirement",
+      "reason": "The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.",
+      "related": [
+        "client.router_addresses"
+      ]
+    },
+    "client.session_pattern": {
+      "kind": "release",
+      "reason": "The driver sends this command without completing a session identifier inside its payload. Reject an incomplete selector and accept the corresponding complete one. Preserve the independent UUID-only success comparison.",
+      "related": [
+        "client.session_selector"
+      ]
+    },
+    "client.single_deviation": {
+      "kind": "release",
+      "reason": "Check the typed removable window vector in a monitored C cursor, including a second batch. Keep the published double comparison as a separate full row check.",
+      "related": [
+        "client.removable_zero",
+        "window.removable_zero"
+      ]
+    },
+    "client.socket_pair": {
+      "kind": "driver",
+      "reason": "The POSIX wait helper subtracts a microsecond clock. Both accept and connect dispatch to the shared helper. Test the two expiry units on an empty listener in distinct processes and retain the millisecond reading as a mandatory public obligation. A loopback connect with immediate readiness cannot prove a positive timeout.",
+      "related": [
+        "client.socket_accept_us",
+        "client.socket_accept_ms"
+      ]
+    },
+    "client.split_stop": {
+      "kind": "driver",
+      "reason": "The CRUD stop rule remains mandatory. Libmongoc checks the command return before merging successful replies with writeErrors. Score its continuation and absolute error offsets separately.",
+      "related": [
+        "client.split_continue_261"
+      ]
+    },
+    "client.uri_exception_canonical": {
+      "kind": "driver",
+      "reason": "Keep the published successful GSSAPI parses. The 2.6.1 parser instead requires the two legacy boolean spellings. Assert the invalid argument error independently.",
+      "related": [
+        "client.uri_release_canonical"
+      ]
+    },
+    "client.uri_exception_dotted": {
+      "kind": "driver",
+      "reason": "Keep the cross-driver success predicate. The separate 2.6.1 test requires the C runner's rejection with the invalid database argument diagnostic.",
+      "related": [
+        "client.uri_release_dotted"
+      ]
+    },
+    "client.uri_exception_eager": {
+      "kind": "driver",
+      "reason": "The general fixtures expect success and warning. The C parser rejects the recognized malformed values but accepts the two warning-only option cases. Require each outcome independently.",
+      "related": [
+        "client.uri_release_eager",
+        "client.uri_release_warning"
+      ]
+    },
+    "client.uri_exception_negative": {
+      "kind": "driver",
+      "reason": "Preserve the published warning check. The C runner logs its own warning after construction. Test the parser separately and verify that both getters preserve the negative value.",
+      "related": [
+        "client.uri_release_negative"
+      ]
+    },
+    "cluster.single": {
+      "kind": "guarantee",
+      "reason": "Only one parameter can be applied by this command. For a compound input outside the documented domain check rejection with no change or success with exactly one requested effect, in both input orders. Keep the stronger rejection and unchanged-catalog predictions as separate checks. No authority was found for a tie-break.",
+      "related": [
+        "cluster.one_effect"
+      ]
+    },
+    "cluster.standalone": {
+      "kind": "release",
+      "reason": "The release starts a standalone for cluster parameter testing and explicitly sets and reads change stream options. Check identity, update and reset both modeled names with joint readback. Preserve the broader exclusion on each attempt.",
+      "related": [
+        "cluster.local_set",
+        "cluster.get"
+      ]
+    },
+    "cluster_catalog.balance": {
+      "kind": "release",
+      "reason": "The release catalog test checks the configured size calculated from bytes or its default. Keep the manual's integer representation separate from the exact numeric MiB amount and all other balancing fields.",
+      "related": [
+        "cluster_catalog.configured"
+      ]
+    },
+    "clustered.count": {
+      "kind": "release",
+      "reason": "The release signature test subtracts the clustered identifier from the catalog length before checking build counts. Check both physical build and logical catalog counts for creation, retry and removal.",
+      "related": [
+        "clustered.physical"
+      ]
+    },
+    "convert.binary_identity": {
+      "kind": "release",
+      "reason": "The 8.0 release tests show generic, UUID and user-defined target subtypes on identical bytes. Retain the manual 8.0 identity claim separately on every subtype change.",
+      "related": [
+        "convert.binary_relabel"
+      ]
+    },
+    "convert.double_edge": {
+      "kind": "release",
+      "reason": "The release tests exercise both nearest doubles outside the int32 boundaries, including fallback. Preserve the manual truncation-first prediction while testing decimal separately.",
+      "related": [
+        "convert.double_bounds",
+        "convert.error"
+      ]
+    },
+    "convert.uuid_default": {
+      "kind": "interpretation",
+      "reason": "Apply the explicitly specified conversion shorthand including its default onNull branch before ordinary type checking. Test the conflicting broad error sentence separately on null. Keep non-null non-string rejection.",
+      "related": [
+        "convert.uuid_null",
+        "convert.uuid_nonstring"
+      ]
+    },
+    "date.pre_epoch": {
+      "kind": "requirement",
+      "reason": "BSON dates are signed milliseconds. UTC date parts use a nonnegative millisecond remainder before 1970. Whole-second additions preserve that remainder and a zero displacement is the identity. Test millisecond and whole-second controls independently. Keep every discrepant shift mandatory.",
+      "related": [
+        "client.bson_date"
+      ]
+    },
+    "dedicated.index_first": {
+      "kind": "release",
+      "reason": "The release feature declaration excludes implicit shard creation at FCV 8.0. Its DDL test gates the true flag accordingly. Check false on the build and distinguish this from the end user's implicit namespace creation, retaining the original true interpretation on both parts of the reply.",
+      "related": [
+        "dedicated.index_path",
+        "dedicated.index_report"
+      ]
+    },
+    "dedicated.mapping": {
+      "kind": "requirement",
+      "reason": "The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.",
+      "related": [
+        "dedicated.addresses"
+      ]
+    },
+    "dedicated.range_size": {
+      "kind": "release",
+      "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
+      "related": [
+        "placement.status"
+      ]
+    },
+    "defaults.omission": {
+      "kind": "release",
+      "reason": "The release checks the effective getter response separately from the persisted defaults. Require implicit local and majority values in these all-data voting sets. Preserve the omission prediction on the same getter replies.",
+      "related": [
+        "defaults.effective",
+        "defaults.initial"
+      ]
+    },
+    "diagnostic.host_scope": {
+      "kind": "release",
+      "reason": "The published authorization matrix permits hostInfo on ordinary databases with the same cluster privilege. Check the complete success twice and preserve the manual database interpretation independently.",
+      "related": [
+        "diagnostic.host_reply"
+      ]
+    },
+    "distribution.owners": {
+      "kind": "release",
+      "reason": "The release test multiplies each member's storageStats average by its owned and orphaned counts. Validate the average against a separately derived exact physical byte total. Freeze this arithmetic relationship before I/O. Preserve the alternative direct-sum interpretation as an independent exact check.",
+      "related": [
+        "distribution.physical",
+        "distribution.estimated",
+        "distribution.orphans",
+        "distribution.uniform"
+      ]
+    },
+    "explain.output": {
+      "kind": "release",
+      "reason": "The release explicitly supports both execution verbosity modes with a non-writing terminal stage. Inspect the plan and destination and check both namespaces after the explanation. Retain the documented prohibition on each execution request.",
+      "related": [
+        "explain.writing",
+        "explain.merge"
+      ]
+    },
+    "fulltext.aggregation_or": {
+      "kind": "interpretation",
+      "reason": "The aggregation restriction links to the expression operator. A leading match contains a query predicate and accepts the indexed query operator documented for find. Exercise overlapping and disjoint unions, the unindexed rejection and an actual expression rejection. Preserve the blanket prohibition as an additional comparison.",
+      "related": [
+        "fulltext.match_or",
+        "fulltext.expression_or",
+        "fulltext.disjunction"
+      ]
+    },
+    "fusion.stage": {
+      "kind": "release",
+      "reason": "The 8.0.38 feature declarations default both rank fusion flags off. The release upgrade test sets both flags and gives a precise error for disabled use. Execute every valid wire and driver case in both configurations. Keep invalid-branch checks on the enabled deployment.",
+      "related": [
+        "fusion.flags",
+        "fusion.off",
+        "client.fusion_off"
+      ]
+    },
+    "gaps.carry_order": {
+      "kind": "release",
+      "reason": "The release translates a carry-only fill directly to a window with no sort. Check the input order with and without an explicit preceding sort, and continue to require sortBy for linear fill.",
+      "related": [
+        "gaps.incoming",
+        "gaps.order"
+      ]
+    },
+    "gaps.empty_target": {
+      "kind": "interpretation",
+      "reason": "The strict declaration makes both instructions optional. Interpret an empty specification as contributing no assignment. Test the public rejection separately on empty-only and mixed output.",
+      "related": [
+        "gaps.no_instruction",
+        "gaps.target"
+      ]
+    },
+    "gaps.occupied": {
+      "kind": "requirement",
+      "reason": "Release examples and the manual use a single copy of every occupied grid position. A generated second copy still violates the contract even when it has no original ID. Keep wire and C checks mandatory."
+    },
+    "geo.exclude_box": {
+      "kind": "release",
+      "reason": "The release geometry comparison test explicitly matches a stored GeoJSON Point with each legacy operand. Project only stored Points and preserve the distinct operand syntax and the original readings of the manual.",
+      "related": [
+        "geo.point_box",
+        "geo.point_center",
+        "geo.point_polygon",
+        "geo.region_syntax"
+      ]
+    },
+    "geo.exclude_center": {
+      "kind": "release",
+      "reason": "The release geometry comparison test explicitly matches a stored GeoJSON Point with each legacy operand. Project only stored Points and preserve the distinct operand syntax and the original readings of the manual.",
+      "related": [
+        "geo.point_box",
+        "geo.point_center",
+        "geo.point_polygon",
+        "geo.region_syntax"
+      ]
+    },
+    "geo.exclude_polygon": {
+      "kind": "release",
+      "reason": "The release geometry comparison test explicitly matches a stored GeoJSON Point with each legacy operand. Project only stored Points and preserve the distinct operand syntax and the original readings of the manual.",
+      "related": [
+        "geo.point_box",
+        "geo.point_center",
+        "geo.point_polygon",
+        "geo.region_syntax"
+      ]
+    },
+    "inspect.background": {
+      "kind": "release",
+      "reason": "The release validation hook permits CommandNotSupported for a background scan. Exclude all other errors for this ordinary quiescent collection, check a complete scan or the precise rejection and preserve the UUID and data either way. Continue to check unconditional success independently.",
+      "related": [
+        "inspect.standalone",
+        "inspect.member_scan"
+      ]
+    },
+    "jumbo.size": {
+      "kind": "release",
+      "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
+      "related": [
+        "placement.status"
+      ]
+    },
+    "locks.report": {
+      "kind": "interpretation",
+      "reason": "The manual identifies a conversion target and shows NONE in one example. The held-lock test requires the mode and resource even without an active conversion. Validate the target whenever present and separately require the example fields in full.",
+      "related": [
+        "locks.queues",
+        "locks.held"
+      ]
+    },
+    "locks.router": {
+      "kind": "release",
+      "reason": "The unsharded router parity test requires success on both endpoints and checks the response keys. Retain the manual restriction independently and verify both endpoint identities.",
+      "related": [
+        "locks.parity"
+      ]
+    },
+    "log.comment": {
+      "kind": "requirement",
+      "reason": "The rotation page explicitly promises a log message at rotation. There is no sourced exemption for a server without auditing. Require newly appended bytes containing the marker on both server selectors and in both file modes. Keep missing messages as failures.",
+      "related": [
+        "log.rename",
+        "log.reopen"
+      ]
+    },
+    "maint.immediate_stop": {
+      "kind": "release",
+      "reason": "The 8.0.38 compaction workload handles ObjectIsBusy during either transition and retries. Require eventual success on this isolated schedule with a separate 30 second test deadline. The single-call C program still checks immediate success.",
+      "related": [
+        "maint.start",
+        "maint.stop",
+        "client.maintenance"
+      ]
+    },
+    "maint.restart": {
+      "kind": "release",
+      "reason": "The 8.0.38 compaction workload handles ObjectIsBusy during either transition and retries. Require eventual success on this isolated schedule with a separate 30 second test deadline. The single-call C program still checks immediate success.",
+      "related": [
+        "maint.start",
+        "maint.stop",
+        "client.maintenance"
+      ]
+    },
+    "maint.same": {
+      "kind": "guarantee",
+      "reason": "The release workload accepts success or ObjectIsBusy for concurrent enables. It does not promise idempotence. Check both outcomes against the same subsequent reconfiguration barrier, then disable, change options and inspect the records. Retain unconditional rejection as the stronger manual reading.",
+      "related": [
+        "maint.continuous",
+        "maint.busy",
+        "maint.restart"
+      ]
+    },
+    "manual.throttle": {
+      "kind": "release",
+      "reason": "The migration option tests discard the write concern when secondary throttling is off or absent. The command workload requires a command failure for an impossible enabled concern. Check both the command and the physical transfer. Keep the table's stronger rejection reading separate.",
+      "related": [
+        "manual.transfer"
+      ]
+    },
+    "merge.inert_accept": {
+      "kind": "release",
+      "reason": "The release test covers the combined actions explicitly, including error 51181 and an unchanged target. Retain independent action composition as a comparison only.",
+      "related": [
+        "merge.inert",
+        "client.merge_inert"
+      ]
+    },
+    "metadata.sparse": {
+      "kind": "requirement",
+      "reason": "Both the manual and the IDL exclude sparse from the stable contract. The release examples establish the strict hint restriction and metadata finding, without a positive authority for strict creation. Preserve the error and unchanged-catalog obligation as failing independent checks and verify the actual transition for consistency.",
+      "related": [
+        "metadata.index_effect",
+        "metadata.sparse_report"
+      ]
+    },
+    "migration.throttle": {
+      "kind": "release",
+      "reason": "The same-owner request carries a disabled throttle. The release migration parser explicitly ignores its concern. Check no change on a successful acknowledgment and retain the manual rejection predicate separately.",
+      "related": [
+        "migration.ignored",
+        "manual.transfer"
+      ]
+    },
+    "numeric.precision": {
+      "kind": "release",
+      "reason": "The upper endpoint is a success case. The release rejects 101 and -21. Apply the inclusive interval to both operators, test both endpoints, and score the manual exclusive bounds separately.",
+      "related": [
+        "numeric.endpoints",
+        "numeric.outside"
+      ]
+    },
+    "object.missing_input": {
+      "kind": "release",
+      "reason": "The release asserts omission for nested absent inputs and preserves explicit null. Keep the manual null prediction for both nested and direct absence.",
+      "related": [
+        "object.absent_input"
+      ]
+    },
+    "object.read_type": {
+      "kind": "release",
+      "reason": "The scalar example omits the key for true. Exercise that example and its integer and string generalization while scoring the stated error separately. Preserve mutation errors.",
+      "related": [
+        "object.scalar_input",
+        "object.input"
+      ]
+    },
+    "oplog.inclusive": {
+      "kind": "release",
+      "reason": "The size validator has an inclusive lower bound of 990, consistent with the command reference. Check the accepted capacity and verify that 989 has no effect.",
+      "related": [
+        "oplog.edge",
+        "oplog.minimum"
+      ]
+    },
+    "oplog.persist": {
+      "kind": "profile",
+      "reason": "The manual's normal restart claim and the process guide's unclean termination warning address different conditions. Verify normal exit before testing persistence with each startup setting. Keep the stronger assertion on controlled interruption as a separate comparison before and after a flush.",
+      "related": [
+        "oplog.reopen",
+        "oplog.graceful",
+        "oplog.restored"
+      ]
+    },
+    "owner_index.cleanup": {
+      "kind": "interpretation",
+      "reason": "The manual prescribes removing the inconsistent index through mongos. It promises no aggregate status. Release tests show suppression of missing-index errors on routed drops, propagation when no shard succeeds, and mixed raw statuses for index operations. Require the owning copy to be removed, restrict any 27 to the known missing peer and check overall success separately. A second drop must now fail on both owners.",
+      "related": [
+        "owner_index.partial",
+        "owner_index.absent"
+      ]
+    },
+    "owners.wait_balancer": {
+      "kind": "requirement",
+      "reason": "The removeShard note specifically includes the case with all data moved off. Keep ongoing mandatory on a stopped balancer with an empty shard. Separately verify the same barrier with an outstanding database and finish after restarting the balancer.",
+      "related": [
+        "owners.wait_primary"
+      ]
+    },
+    "placement.compliant": {
+      "kind": "release",
+      "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
+      "related": [
+        "placement.status"
+      ]
+    },
+    "placement.rollback": {
+      "kind": "guarantee",
+      "reason": "The index is a prerequisite to sharding. Missing zones on a hashed key have a published rejection code but no rollback guarantee. Keep the unchanged-index hypothesis independently scored. Require either the exact old catalog or only the new supporting index and verify its subsequent persistence.",
+      "related": [
+        "placement.prerequisite",
+        "placement.no_zones"
+      ]
+    },
+    "profile.level": {
+      "kind": "guarantee",
+      "reason": "The level list constrains state. The integer command argument also admits queries. No cited authority specifies a unique status for 3. Preserve the proposed error check independently while checking a complete prior state on success and a subsequent readback on both branches.",
+      "related": [
+        "profile.no_change",
+        "profile.query"
+      ]
+    },
+    "profile.note": {
+      "kind": "release",
+      "reason": "The release checks the note on the installation reply and subsequent readback. Keep previous-filter absence separate from note presence. Check query, null input, removal and the next clean reply.",
+      "related": [
+        "profile.note_change",
+        "profile.null_filter"
+      ]
+    },
+    "quantile.maximum": {
+      "kind": "requirement",
+      "reason": "Both the published accumulator case and digest unit test require the actual maximum at one. A positive value above the greatest observation of a nonpositive group is outside that definition. Retain both mandatory checks."
+    },
+    "read_limit.default": {
+      "kind": "profile",
+      "reason": "Access control is disabled in the unrestricted deployment. Require a complete result there, and use explicit identities in a private secure replica to demonstrate default expiration, privilege bypass and short or long explicit overrides. Retain the unrestricted expiration claim as a separate comparison.",
+      "related": [
+        "read_limit.identity",
+        "client.limit_reader",
+        "client.limit_bypass",
+        "client.limit_explicit",
+        "client.limit_longer"
+      ]
+    },
+    "read_limit.wait": {
+      "kind": "release",
+      "reason": "The selected timestamp has never been issued. The release rejects future times with InvalidOptions both in the snapshot example and in an independent outside-transaction time check. Apply the admission rule to the three snapshot read forms. Keep the deadline prediction separate from lack of admission.",
+      "related": [
+        "read_limit.unreached"
+      ]
+    },
+    "reshape.collation": {
+      "kind": "requirement",
+      "reason": "Both command and shell references require explicit simple collation. An optional IDL field does not remove that precondition. Retain rejection and the original index set as public predicates. Verify the default, reject explicitly non-simple input and check the catalog even after a contrary success.",
+      "related": [
+        "reshape.catalog",
+        "reshape.non_simple"
+      ]
+    },
+    "reshape.zone": {
+      "kind": "interpretation",
+      "reason": "Apply the command definition and the specific procedure for a configured range. Both require detaching it first. The shorter considerations note about automatic cleanup does not specify a transition for an active reference. Check that the range still prevents the last member from leaving after rejection.",
+      "related": [
+        "reshape.tags",
+        "zone.referenced"
+      ]
+    },
+    "route.map": {
+      "kind": "requirement",
+      "reason": "The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.",
+      "related": [
+        "route.addresses"
+      ]
+    },
+    "route.recovered_count": {
+      "kind": "release",
+      "reason": "The metrics suite accounts for all commit types and charges token recovery to the receiving router. Use each listener's own baseline immediately before the retry, including a fresh baseline after restart. Unexplained activity in another category invalidates the sample. Never subtract such changes or pool different listeners.",
+      "related": [
+        "route.recover_elsewhere"
+      ]
+    },
+    "sample.fraction": {
+      "kind": "requirement",
+      "reason": "The public integer requirement controls positive fractions. The release tests establish behavior for integral values and nonnumeric errors only. A server accepting 1.5 still fails this contract.",
+      "related": [
+        "sample.shape"
+      ]
+    },
+    "sample.zero": {
+      "kind": "release",
+      "reason": "The published JavaScript and unit tests require a successful empty draw at zero. Score the manual lower bound separately.",
+      "related": [
+        "sample.empty",
+        "sample.oversize",
+        "sample.repeat"
+      ]
+    },
+    "sampler.ignored": {
+      "kind": "release",
+      "reason": "The release suite requires InvalidOptions for a rate with off. Verify that the rate remains unchanged and that a subsequent rate-free disable succeeds. Keep the command table's ignored-field interpretation separate.",
+      "related": [
+        "sampler.off_rate",
+        "sampler.change"
+      ]
+    },
+    "sampler.ns_example": {
+      "kind": "release",
+      "reason": "The non-strict listing declaration defines only namespace. The original empty listing cannot establish alias support. Distinguish ns from namespace by filtering a known sample from a different collection.",
+      "related": [
+        "sampler.spelling",
+        "sampler.visible"
+      ]
+    },
+    "script.scalar_init": {
+      "kind": "interpretation",
+      "reason": "The published example and release test evaluate a field of the document key for initialization. A scalar key has no named field. Test the weight in both input orders and distinguish a renamed field from the original name. Keep the original extrapolation as an additional comparison.",
+      "related": [
+        "script.scalar_weight",
+        "script.renamed_init",
+        "script.group_init"
+      ]
+    },
+    "selection.empty": {
+      "kind": "release",
+      "reason": "Both expressions omit the result key for an empty array in the release tests. Keep the manual null case distinct and retain null for null or missing operands.",
+      "related": [
+        "selection.absent"
+      ]
+    },
+    "session.pattern": {
+      "kind": "release",
+      "reason": "The pattern IDL references the full two-field identity. The release example supplies the anonymous owner digest. Test both the rejected UUID-only request with intact cursors and the full selective kill with one surviving cursor. Retain the contrary success and cursor predictions.",
+      "related": [
+        "session.missing_uid",
+        "session.full_pattern"
+      ]
+    },
+    "text.legacy_start": {
+      "kind": "release",
+      "reason": "Apply the documented alias before the byte operator's start rule. Score the deprecated empty-string example independently.",
+      "related": [
+        "text.invalid_start",
+        "text.byte_positions",
+        "text.cp_bounds"
+      ]
+    },
+    "text.negative_error": {
+      "kind": "release",
+      "reason": "Both negative start and negative end are rejected with 40097 by the release tests. Preserve the conflicting example value of minus one separately.",
+      "related": [
+        "text.negative_example"
+      ]
+    },
+    "text.replace_pattern": {
+      "kind": "release",
+      "reason": "The release identifies non-string find as error 51745. Keep the manual whole-word result for both literal and dynamically selected regex values.",
+      "related": [
+        "text.string_find"
+      ]
+    },
+    "text.split_null": {
+      "kind": "release",
+      "reason": "The 8.0.38 tests distinguish null or absent operands from actual non-string values. Keep both explicit null error predictions separately.",
+      "related": [
+        "text.split_nullable",
+        "text.split_type",
+        "text.split_empty"
+      ]
+    },
+    "text.substring_type": {
+      "kind": "release",
+      "reason": "The byte tests explicitly coerce integers. The paired unit tests coerce the same date on both operators. Apply the same integral string rendering on the code point path as a testable inference and retain the manual rejection for both.",
+      "related": [
+        "text.substring_coercion",
+        "text.structured"
+      ]
+    },
+    "text.trim_characters": {
+      "kind": "interpretation",
+      "reason": "Use the unit named by the published diagnostic and the release error code for all three operators. Score the character-count reading on isolating multibyte inputs.",
+      "related": [
+        "text.trim_unit",
+        "text.trim_length"
+      ]
+    },
+    "txn.catalog_automatic": {
+      "kind": "requirement",
+      "reason": "For an uncommitted namespace the public field description assigns creation to the index statement, so false remains the required statement-level attribution if present. Check that assertion independently of the IDL boolean, index counts and the durable catalog on commit or abort. A disagreement remains a reported public failure.",
+      "related": [
+        "txn.catalog_attribution",
+        "txn.catalog_external"
+      ]
+    },
+    "txn.catalog_recreate": {
+      "kind": "release",
+      "reason": "The 8.0.38 transaction suite explicitly requires NamespaceExists followed by NoSuchTransaction on abort. Preserve the public no-op interpretation as a separate check. Verify rollback and terminal status for both completion requests.",
+      "related": [
+        "txn.catalog_exists",
+        "txn.catalog_gone"
+      ]
+    },
+    "view.natural": {
+      "kind": "release",
+      "reason": "The release find tests require natural sort and hint to succeed on a view. Retain the contrary restriction as an independent predicate against the sort result.",
+      "related": [
+        "view.natural_rows"
+      ]
+    },
+    "view.single_accept": {
+      "kind": "guarantee",
+      "reason": "The view note guarantees a closed cursor. Release findOne examples include limit one. Check that explicit form strictly and check optional-limit acceptance separately from the absence of an open cursor.",
+      "related": [
+        "view.closed",
+        "view.single"
+      ]
+    },
+    "voter.sync_status": {
+      "kind": "profile",
+      "reason": "The release tests await the requested source. Use a common replicated prefix and one healthy interval with no disruption. Require the requested peer in the two bounded observations. Neither the override's lifetime nor continuous selection follows from these samples. A timeout still fails.",
+      "related": [
+        "voter.sync_primary"
+      ]
+    },
+    "window.covariance_single": {
+      "kind": "release",
+      "reason": "The window tests and worked example require numeric zero for a single population pair and null for the sample. Retain the shared note's null prediction for the population as a separate check.",
+      "related": [
+        "window.covariancepop",
+        "window.covariancesamp"
+      ]
+    },
+    "window.single_deviation": {
+      "kind": "release",
+      "reason": "The removable accumulator asserts int32 zeros in its typed test vectors while the classic test uses a double. Keep the double comparison and isolate both plans with runtime controls and explain.",
+      "related": [
+        "window.removable_zero",
+        "window.classic_zero",
+        "window.engine",
+        "window.engine_plan"
+      ]
+    }
+  }
+}

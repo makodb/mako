@@ -1,0 +1,87 @@
+{
+  "binarySHA256": "ea1e7e99fb68ef7c0752185bdffb292f866e9698e714026bf0d78dc29222539d",
+  "comparisonVerdict": "public-difference",
+  "comparisons": {
+    "publishedChecks": {
+      "checked": 17,
+      "matched": 3
+    },
+    "publishedExamples": {
+      "checked": 0,
+      "matched": 0
+    },
+    "sourceReviews": {
+      "checked": 0,
+      "matched": 0
+    }
+  },
+  "driverRuntime": {
+    "calls": 13,
+    "history": "driver-runtime-release",
+    "historySHA256": "f7403a898f1b4a98e4ccea95f03ed1513744b7798755edd75b2d3e87538e6e91",
+    "libmongoc": "2.6.1"
+  },
+  "driverSHA256": "e2e9b800dc14ab1f8654d164905e61769dfc311fed3143ccc7961bf4b93ae983",
+  "excludedHistories": [],
+  "harnessSHA256": "c99b0895b1dea92b781192fc349c0a216110c191a872663464a89be1cb10449d",
+  "implementationSHA256": "de49df1423be21e853ac0d71cc9ac86cf35fb7abd9117004a5a23ffbd1abc6f1",
+  "offlineChecks": {
+    "checksUTC": "2026-12-26T22:46:53.099709+00:00",
+    "modules": 854,
+    "preparationSeconds": 82.549,
+    "preparationUTC": "2026-12-26T22:45:30.550210+00:00",
+    "seconds": 61.019,
+    "tests": 4193,
+    "workers": 6
+  },
+  "passedBehaviors": {
+    "exchange": 51,
+    "recovery": 37,
+    "semantics": 54
+  },
+  "passedHistories": 919,
+  "passedSteps": 6637,
+  "pendingDurable": [],
+  "profiles": {
+    "auth-standalone": {
+      "calls": 22,
+      "histories": 22,
+      "setups": 0,
+      "steps": 22
+    },
+    "replica": {
+      "calls": 819,
+      "histories": 102,
+      "setups": 1,
+      "steps": 1373
+    },
+    "secure": {
+      "calls": 37,
+      "histories": 3,
+      "setups": 0,
+      "steps": 38
+    },
+    "session-store": {
+      "calls": 0,
+      "histories": 16,
+      "setups": 8,
+      "steps": 162
+    },
+    "standalone": {
+      "calls": 2287,
+      "histories": 761,
+      "setups": 0,
+      "steps": 4881
+    },
+    "test-replica": {
+      "calls": 135,
+      "histories": 15,
+      "setups": 1,
+      "steps": 161
+    }
+  },
+  "reportSHA256": "09a7b317537a1f0813a87cf8536a3786d4af13428f73f9eeeaad7c5b6c3f9453",
+  "specSHA256": "524e8b388cc3510b95dea54f9ac04f3fb6aa3c192712cbfcf04bbfd901f401bd",
+  "target": "durable",
+  "verdict": "passed"
+}

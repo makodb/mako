@@ -1,0 +1,1344 @@
+[
+  {
+    "id": "exchange.continuation",
+    "commands": [
+      "find",
+      "getMore"
+    ],
+    "behavior": "Open an empty firstBatch at batchSize zero. Continue five sorted rows in batches of two and three on the same namespace and return an int64 zero on exhaustion. Explicit singleBatch closes after one row.",
+    "rules": [
+      "find.batch",
+      "find.single",
+      "cursor.reply",
+      "cursor.open",
+      "cursor.more",
+      "cursor.end"
+    ],
+    "histories": [
+      "cursor-lifetime"
+    ]
+  },
+  {
+    "id": "exchange.cancellation",
+    "commands": [
+      "find",
+      "killCursors",
+      "getMore"
+    ],
+    "behavior": "A one-row first batch can leave a live handle. Killing it reports that handle, a later getMore fails with CursorNotFound (43), and all five documents remain readable. Check that early C cursor destruction sends killCursors for the active handle.",
+    "rules": [
+      "cursor.open",
+      "cursor.kill",
+      "cursor.closed",
+      "find.read",
+      "client.runner_cursor"
+    ],
+    "histories": [
+      "cursor-lifetime",
+      "driver-runner_find_cursor"
+    ]
+  },
+  {
+    "id": "exchange.namespace",
+    "commands": [
+      "find",
+      "getMore"
+    ],
+    "behavior": "Reject a nonmatching collection with code 13 and an empty name with a command error. The next correctly addressed getMore still returns all eight unseen rows in order and closes.",
+    "rules": [
+      "cursor.name_wrong",
+      "cursor.name_empty",
+      "cursor.after_name",
+      "cursor.more",
+      "cursor.end"
+    ],
+    "histories": [
+      "cursor_collection_wrong",
+      "cursor_collection_empty"
+    ]
+  },
+  {
+    "id": "exchange.hard-limit",
+    "commands": [
+      "find",
+      "getMore"
+    ],
+    "behavior": "At an exact positive limit on a full first or final batch, require int64 zero and no further fetch. Compare the live, underfilled and singleBatch controls. Check the C command sizes, returned rows and monitored batch identities.",
+    "rules": [
+      "find.window",
+      "find.single",
+      "cursor.open",
+      "cursor.limit_exhaust",
+      "client.cursor_limit",
+      "client.limit_batches",
+      "client.first_shape"
+    ],
+    "histories": [
+      "full_limit_1_1_0",
+      "full_limit_3_1_1",
+      "full_limit_4_2_0",
+      "driver-full_limit_1_1_first",
+      "driver-full_limit_1_1_full",
+      "driver-full_limit_1_1_short",
+      "driver-full_limit_1_2_full",
+      "driver-full_limit_3_1_full",
+      "driver-full_limit_4_2_full"
+    ]
+  },
+  {
+    "id": "exchange.iteration",
+    "commands": [
+      "find",
+      "getMore"
+    ],
+    "behavior": "Before the first C next, setters change local state. Fetch only when the buffer empties, honor revised batch size and remaining limit, preserve current row and id, and distinguish clean exhaustion from another next after it.",
+    "rules": [
+      "client.window_open",
+      "client.window_limit",
+      "client.window_size",
+      "client.window_find",
+      "client.window_refresh",
+      "client.window_local",
+      "client.window_id",
+      "client.window_state",
+      "client.window_done",
+      "client.window_destroy",
+      "client.setter_find"
+    ],
+    "histories": [
+      "driver-window_resize",
+      "driver-window_single",
+      "driver-window_unlimited",
+      "driver-window_mapping_0_0",
+      "driver-window_mapping_absent_absent",
+      "driver-window_mapping_negative4_absent"
+    ]
+  },
+  {
+    "id": "exchange.ownership",
+    "commands": [
+      "find",
+      "getMore"
+    ],
+    "behavior": "In the C driver select a nonzero server once before execution and report its host and id. A clone runs an independent copy from the beginning while the original keeps its position on both deployments.",
+    "rules": [
+      "client.window_owner",
+      "client.window_clone",
+      "client.window_refresh",
+      "client.window_id"
+    ],
+    "histories": [
+      "driver-window_owner_standalone",
+      "driver-window_owner_replica"
+    ]
+  },
+  {
+    "id": "exchange.framing",
+    "commands": [
+      "hello",
+      "ping"
+    ],
+    "behavior": "Check OP_MSG length, opcode 2013, reply correlation, flags and one BSON body. An unknown optional high flag or valid CRC-32C leaves ping successful.",
+    "rules": [
+      "wire.frame",
+      "wire.body",
+      "wire.optional",
+      "wire.checksum",
+      "server.hello",
+      "server.ping"
+    ],
+    "histories": [
+      "framing"
+    ]
+  },
+  {
+    "id": "exchange.legacy",
+    "commands": [
+      "hello",
+      "ping"
+    ],
+    "behavior": "Accept an initial OP_QUERY handshake with either secondaryOk setting and hello, isMaster or ismaster. Reply once with OP_REPLY and use OP_MSG afterwards. Check helloOk negotiation and the transition to the modern writable role field.",
+    "rules": [
+      "wire.query_hello",
+      "wire.query_reply",
+      "wire.legacy_role",
+      "greeting.negotiate",
+      "server.ping"
+    ],
+    "histories": [
+      "legacy_modern_0",
+      "legacy_modern_1",
+      "legacy_mixed_0",
+      "legacy_mixed_1",
+      "legacy_lower_0",
+      "legacy_lower_1",
+      "greeting_negotiate_standalone_mixed",
+      "greeting_negotiate_standalone_lower"
+    ]
+  },
+  {
+    "id": "exchange.capabilities",
+    "commands": [
+      "hello"
+    ],
+    "behavior": "On two successive greetings require a writable endpoint, wire ceiling 25, 16 MiB BSON, 48000000 message bytes and 100000 batch entries. The primary also advertises its configured set name.",
+    "rules": [
+      "hello.capacity",
+      "wire.frame"
+    ],
+    "histories": [
+      "capacity_standalone",
+      "capacity_replica"
+    ]
+  },
+  {
+    "id": "exchange.metadata",
+    "commands": [
+      "hello"
+    ],
+    "behavior": "Accept mandatory driver and OS strings and extensions in fresh client metadata. Reject missing or mistyped values. Check ASCII and multibyte application names at 128 and 129 bytes and metadata BSON at 511, 512 and 513 bytes.",
+    "rules": [
+      "greeting.metadata",
+      "greeting.app",
+      "greeting.size",
+      "greeting.shape"
+    ],
+    "histories": [
+      "greeting_minimal",
+      "greeting_extension",
+      "greeting_driver_name_missing",
+      "greeting_driver_version_missing",
+      "greeting_os_type_missing",
+      "greeting_driver_name_type",
+      "greeting_driver_version_type",
+      "greeting_os_type_type",
+      "greeting_ascii_at",
+      "greeting_ascii_over",
+      "greeting_utf8_at",
+      "greeting_utf8_over",
+      "greeting_standalone_511",
+      "greeting_standalone_512",
+      "greeting_standalone_513",
+      "greeting_wrong_client"
+    ]
+  },
+  {
+    "id": "exchange.selection",
+    "commands": [
+      "hello",
+      "ping"
+    ],
+    "behavior": "C discovery exposes matching selected server and handshake descriptions, deployment role and capacities in default and Stable API modes. A ping by selected id reaches the intended endpoint.",
+    "rules": [
+      "hello.capacity",
+      "client.describe_select",
+      "client.describe_hello",
+      "client.describe_handshake",
+      "client.describe_lookup",
+      "client.describe_copy",
+      "client.selected_ping"
+    ],
+    "histories": [
+      "capacity_standalone",
+      "capacity_replica",
+      "driver-description-standalone-default",
+      "driver-description-replica-default",
+      "driver-description-standalone-api",
+      "driver-description-replica-api",
+      "driver-selected-ping-standalone",
+      "driver-selected-ping-replica"
+    ]
+  },
+  {
+    "id": "exchange.version",
+    "commands": [
+      "ping"
+    ],
+    "behavior": "An ordinary C ping omits API fields. A fresh client configured for Stable API v1 copies the declaration and emits the selected flags, including explicit false values, with a successful reply.",
+    "rules": [
+      "client.api_ping",
+      "client.api_omitted",
+      "client.api_config",
+      "client.api_declared",
+      "client.monitor"
+    ],
+    "histories": [
+      "driver-api_ping_0",
+      "driver-api_ping_1",
+      "driver-api_ping_2",
+      "driver-api_ping_3",
+      "driver-api_ping_4",
+      "driver-api_ping_5"
+    ]
+  },
+  {
+    "id": "exchange.build",
+    "commands": [
+      "buildInfo"
+    ],
+    "behavior": "Report consistent 8.0 version components, build and storage engine information and a 16 MiB BSON ceiling. Check the public C simple command reply independently.",
+    "rules": [
+      "diagnostic.build",
+      "client.simple"
+    ],
+    "histories": [
+      "diagnostic_build",
+      "driver-diagnostic_build"
+    ]
+  },
+  {
+    "id": "exchange.identity",
+    "commands": [
+      "connectionStatus"
+    ],
+    "behavior": "An unauthenticated connection reports empty user and role arrays. Return privilege records only for showPrivileges true, omit on the subsequent default call and reject a binary substitution on the raw and C paths.",
+    "rules": [
+      "diagnostic.connection",
+      "diagnostic.privileges",
+      "option.diagnostic_type",
+      "client.simple",
+      "client.diagnostic_pair"
+    ],
+    "histories": [
+      "diagnostic_connection",
+      "diagnostic_type_connectionStatus_showPrivileges",
+      "driver-diagnostic_connection",
+      "driver-diagnostic_type_connectionStatus_showPrivileges"
+    ]
+  },
+  {
+    "id": "exchange.tls",
+    "commands": [
+      "hello",
+      "connectionStatus"
+    ],
+    "behavior": "With the fixture authority and verified loopback name, establish TLS without a client certificate. On a trusted C connection check authentication source, identity and hello mechanism discovery for the configured account.",
+    "rules": [
+      "wire.tls",
+      "client.secure_connect",
+      "client.secure_identity",
+      "client.hello_mechanisms"
+    ],
+    "histories": [
+      "secure_hello",
+      "driver-account_hello"
+    ]
+  },
+  {
+    "id": "exchange.scram",
+    "commands": [
+      "hello",
+      "connectionStatus"
+    ],
+    "behavior": "With URI and setter credentials, allow explicitly enabled SCRAM methods and negotiate SHA-256 when available, falling back to SHA-1 for the SHA-1-only account. Require the expected speculation, one login and an authorized read. A mismatched method or absent identity fails before the protected command. Verify identity on fresh connections.",
+    "rules": [
+      "client.scram_explicit",
+      "client.scram_negotiate",
+      "client.scram_denied",
+      "client.scram_reconnect_same_sha256",
+      "client.scram_reconnect_mechanisms",
+      "client.hello_mechanisms"
+    ],
+    "histories": [
+      "driver-account_hello",
+      "scram_reconnect_same_sha256",
+      "scram_reconnect_mechanisms",
+      "scram_uri_one_plain_scram_sha_1",
+      "scram_uri_new_plain_scram_sha_256",
+      "scram_uri_both_plain_scram_sha_1",
+      "scram_uri_both_plain_scram_sha_256",
+      "scram_uri_one_plain_default",
+      "scram_uri_new_plain_default",
+      "scram_uri_both_plain_default",
+      "scram_uri_one_plain_scram_sha_256",
+      "scram_uri_new_plain_scram_sha_1",
+      "scram_uri_absent_plain_default",
+      "scram_settings_one_plain_scram_sha_1",
+      "scram_settings_new_plain_scram_sha_256",
+      "scram_settings_both_plain_scram_sha_1",
+      "scram_settings_both_plain_scram_sha_256",
+      "scram_settings_one_plain_default",
+      "scram_settings_new_plain_default",
+      "scram_settings_both_plain_default",
+      "scram_settings_one_plain_scram_sha_256",
+      "scram_settings_new_plain_scram_sha_1",
+      "scram_settings_absent_plain_default"
+    ]
+  },
+  {
+    "id": "exchange.permissions",
+    "commands": [
+      "connectionStatus",
+      "insert",
+      "find"
+    ],
+    "behavior": "A fresh authenticated C client reports its user, roles and collection privileges. Permit only the granted collection actions, expose Unauthorized (13) as a C failure, and confirm unchanged data by authorized read after rejection.",
+    "rules": [
+      "client.secure_connect",
+      "client.secure_identity",
+      "client.secure_allow",
+      "client.secure_deny",
+      "client.redact_user"
+    ],
+    "histories": [
+      "driver-secure"
+    ]
+  },
+  {
+    "id": "exchange.bson",
+    "commands": [
+      "insert",
+      "ping",
+      "find"
+    ],
+    "behavior": "Preserve native BSON types and payloads, including small and large int64 values, embedded NUL strings, dates before the epoch, ObjectIds, binary and nested arrays. Preserve all 16 Decimal128 bytes including signed zero and nonfinite values.",
+    "rules": [
+      "wire.bson",
+      "wire.sequence",
+      "wire.decimal",
+      "server.ping",
+      "insert.batch",
+      "find.read"
+    ],
+    "histories": [
+      "typed-roundtrip",
+      "decimal_wire"
+    ]
+  },
+  {
+    "id": "exchange.binary",
+    "commands": [
+      "insert",
+      "find"
+    ],
+    "behavior": "Preserve old binary inner lengths, subtype and bytes, keeping both UUID tags distinct. Compare binary keys through indexed and unindexed filters and sorted projected reads.",
+    "rules": [
+      "wire.binary_layout",
+      "wire.sequence",
+      "compound.binary",
+      "compound.hint",
+      "find.hint",
+      "query.project"
+    ],
+    "histories": [
+      "compound_binary"
+    ]
+  },
+  {
+    "id": "exchange.size",
+    "commands": [
+      "insert",
+      "update",
+      "find"
+    ],
+    "behavior": "Accept 16 MiB BSON and a same-width field change. Reject a further byte and read back the size and value. Require kind-1 payloads on C collection bulk groups through the full-sized replacement and delete, then check empty storage.",
+    "rules": [
+      "capacity.document",
+      "wire.sequence",
+      "client.message_sizes",
+      "client.find"
+    ],
+    "histories": [
+      "capacity_bson_bytes",
+      "driver-message-one",
+      "driver-message-two",
+      "driver-message-large"
+    ]
+  },
+  {
+    "id": "exchange.batch-count",
+    "commands": [
+      "insert",
+      "find"
+    ],
+    "behavior": "Accept 100000 sequence entries and stop on the second duplicate with the first document persisted. Reject 100001 before applying any entry and check the empty result.",
+    "rules": [
+      "capacity.batch",
+      "wire.batch_size",
+      "insert.ordered",
+      "wire.sequence"
+    ],
+    "histories": [
+      "capacity_batch_100000",
+      "capacity_batch_100001"
+    ]
+  },
+  {
+    "id": "exchange.absence",
+    "commands": [
+      "find"
+    ],
+    "behavior": "Distinguish missing from present null with existence and type tests. Null equality includes missing and arrays containing null. Check negated equality, logical operators and bounded regex queries against projected ids on both paths.",
+    "rules": [
+      "query.exists",
+      "query.null",
+      "query.eq",
+      "query.ne",
+      "query.type",
+      "query.logic",
+      "query.regex",
+      "query.project",
+      "client.find",
+      "client.projection"
+    ],
+    "histories": [
+      "select-absence",
+      "select-logic",
+      "driver-operator_absence",
+      "driver-operator_logic"
+    ]
+  },
+  {
+    "id": "exchange.predicates",
+    "commands": [
+      "find"
+    ],
+    "behavior": "Apply typed comparisons, membership, signed remainder, dotted paths and array predicates. Distinguish independent array matches from a single matching element. Check the exact selected ids with the C collection helper.",
+    "rules": [
+      "query.eq",
+      "query.ne",
+      "query.order",
+      "query.membership",
+      "query.mod",
+      "query.type",
+      "query.path",
+      "query.all",
+      "query.size",
+      "query.element",
+      "client.find",
+      "client.projection"
+    ],
+    "histories": [
+      "select-numeric",
+      "select-array",
+      "select-nested",
+      "driver-operator_numeric",
+      "driver-operator_array",
+      "driver-operator_nested"
+    ]
+  },
+  {
+    "id": "exchange.window",
+    "commands": [
+      "find"
+    ],
+    "behavior": "An omitted predicate reads all documents. Sort with a unique tie breaker, apply skip before limit, leave zero limit unbounded, and check the inclusion and exclusion projections with and without _id on matching and empty reads.",
+    "rules": [
+      "find.read",
+      "find.window",
+      "find.single",
+      "query.eq",
+      "query.project",
+      "query.sort",
+      "client.crud_read"
+    ],
+    "histories": [
+      "query-window",
+      "driver-arg_Collection_find_sort_omit",
+      "driver-arg_Collection_find_sort_set",
+      "driver-arg_Collection_find_projection_omit",
+      "driver-arg_Collection_find_projection_set",
+      "driver-arg_Collection_find_skip_omit",
+      "driver-arg_Collection_find_skip_set",
+      "driver-arg_Collection_find_limit_omit",
+      "driver-arg_Collection_find_limit_set"
+    ]
+  },
+  {
+    "id": "exchange.bounds",
+    "commands": [
+      "find",
+      "getMore"
+    ],
+    "behavior": "Use a hint by name or pattern, restrict an ascending scan by inclusive min and exclusive max, and continue the result in key order. Reject missing index and unhinted secondary-key bound cases and leave all rows readable.",
+    "rules": [
+      "find.hint",
+      "find.missing_hint",
+      "find.bounds",
+      "find.bounds_hint",
+      "cursor.open",
+      "cursor.more",
+      "cursor.end",
+      "client.crud_read"
+    ],
+    "histories": [
+      "options_boundaries",
+      "options_paged",
+      "driver-arg_Collection_find_hint_omit",
+      "driver-arg_Collection_find_hint_set",
+      "driver-arg_Collection_find_min_omit",
+      "driver-arg_Collection_find_min_set",
+      "driver-arg_Collection_find_max_omit",
+      "driver-arg_Collection_find_max_set"
+    ]
+  },
+  {
+    "id": "exchange.projection",
+    "commands": [
+      "find",
+      "findAndModify"
+    ],
+    "behavior": "Check positional, element-match and slice projections. Reject a mixed projection outside _id, an empty field and a conflicting slice and child path before any change. Check stored data after failures.",
+    "rules": [
+      "projection.position",
+      "projection.element",
+      "projection.window",
+      "projection.edges",
+      "projection.collision",
+      "projection.mix",
+      "projection.empty",
+      "query.project",
+      "find.read"
+    ],
+    "histories": [
+      "projection-position",
+      "projection-element",
+      "projection-slice",
+      "projection-collision",
+      "projection-mix",
+      "projection-empty"
+    ]
+  },
+  {
+    "id": "exchange.read-options",
+    "commands": [
+      "find",
+      "getMore"
+    ],
+    "behavior": "Resolve let constants inside expression predicates. Accept both allowDiskUse flags and unbounded maxTimeMS zero. Propagate a C find comment to continuation requests and preserve its absence by default.",
+    "rules": [
+      "find.let",
+      "find.disk",
+      "find.unbounded",
+      "read.expression",
+      "expr.variables",
+      "cursor.more",
+      "client.comment",
+      "client.more_comment",
+      "client.crud_cursor",
+      "client.crud_read"
+    ],
+    "histories": [
+      "options_constants",
+      "driver-paged_comment",
+      "driver-arg_Collection_find_let_omit",
+      "driver-arg_Collection_find_let_set",
+      "driver-arg_Collection_find_comment_omit",
+      "driver-arg_Collection_find_comment_set",
+      "driver-arg_Collection_find_batchSize_omit",
+      "driver-arg_Collection_find_batchSize_set"
+    ]
+  },
+  {
+    "id": "exchange.read-types",
+    "commands": [
+      "find"
+    ],
+    "behavior": "For each selected find field substitute generic binary, require a command error without result cursor or item errors, and check its typed control and original sorted rows. Match the public C server error to the server reply.",
+    "rules": [
+      "option.find",
+      "option.type",
+      "client.option_pair"
+    ],
+    "histories": [
+      "read_type_find_filter",
+      "driver-read_type_find_filter",
+      "read_type_find_sort",
+      "driver-read_type_find_sort",
+      "read_type_find_projection",
+      "driver-read_type_find_projection",
+      "read_type_find_skip",
+      "driver-read_type_find_skip",
+      "read_type_find_limit",
+      "driver-read_type_find_limit",
+      "read_type_find_batchSize",
+      "driver-read_type_find_batchSize",
+      "read_type_find_singleBatch",
+      "driver-read_type_find_singleBatch",
+      "read_type_find_hint",
+      "driver-read_type_find_hint",
+      "read_type_find_min",
+      "driver-read_type_find_min",
+      "read_type_find_max",
+      "driver-read_type_find_max",
+      "read_type_find_let",
+      "driver-read_type_find_let",
+      "read_type_find_allowDiskUse",
+      "driver-read_type_find_allowDiskUse",
+      "read_type_find_maxTimeMS",
+      "driver-read_type_find_maxTimeMS"
+    ]
+  },
+  {
+    "id": "exchange.inserts",
+    "commands": [
+      "insert",
+      "find"
+    ],
+    "behavior": "Insert each accepted document once. At a duplicate _id preserve the old value and earlier writes, report the original index with code 11000 and stop by default or when ordered. Unordered batches keep later successes.",
+    "rules": [
+      "insert.batch",
+      "insert.ordered",
+      "insert.unordered",
+      "wire.sequence",
+      "find.read"
+    ],
+    "histories": [
+      "duplicate-default",
+      "duplicate-ordered",
+      "duplicate-unordered"
+    ]
+  },
+  {
+    "id": "exchange.insert-results",
+    "commands": [
+      "insert",
+      "find"
+    ],
+    "behavior": "Preserve supplied identifiers or generate the same ObjectId in the C command, result and stored document. Match insertedCount to successful rows and retain indexed write errors under ordered defaults and unordered execution.",
+    "rules": [
+      "client.oid",
+      "client.insert",
+      "client.batch",
+      "client.write_error",
+      "client.crud_insert",
+      "client.find"
+    ],
+    "histories": [
+      "driver-identity",
+      "driver-changes",
+      "driver-batch",
+      "driver-arg_Collection_insertMany_ordered_omit",
+      "driver-arg_Collection_insertMany_ordered_set"
+    ]
+  },
+  {
+    "id": "exchange.changes",
+    "commands": [
+      "update",
+      "find"
+    ],
+    "behavior": "By default modify at most one match. With multi true update every match. Count matches and upserts in n, excluding unchanged rows and inserted upserts from nModified. Report upsert position and id and update the existing key on repetition.",
+    "rules": [
+      "update.counts",
+      "update.multi",
+      "update.upsert",
+      "modify.inc",
+      "modify.set",
+      "modify.unset",
+      "wire.sequence",
+      "find.read",
+      "client.update",
+      "client.find"
+    ],
+    "histories": [
+      "write-effects",
+      "driver-changes",
+      "driver-arg_Collection_updateOne_upsert_omit",
+      "driver-arg_Collection_updateOne_upsert_set"
+    ]
+  },
+  {
+    "id": "exchange.edits",
+    "commands": [
+      "update",
+      "find"
+    ],
+    "behavior": "Preserve _id across replacements. Check numeric, bitwise, rename and array edits, including changes through dotted paths, with independent sorted readback after each raw mutation. Map the corresponding updates and replacement through C.",
+    "rules": [
+      "update.replace",
+      "update.counts",
+      "modify.mul",
+      "modify.extrema",
+      "modify.bit",
+      "modify.rename",
+      "modify.path",
+      "modify.push",
+      "modify.pull",
+      "modify.set_add",
+      "modify.pop",
+      "client.update",
+      "client.replace",
+      "client.find"
+    ],
+    "histories": [
+      "ordered-modifiers",
+      "array-modifiers",
+      "driver-operator_modifiers",
+      "driver-operator_edits",
+      "driver-sorted_replaceOne"
+    ]
+  },
+  {
+    "id": "exchange.sort",
+    "commands": [
+      "update",
+      "find"
+    ],
+    "behavior": "A sorted single update or replacement applies to the first qualifying row in that order. Combining sort and multi rejects the command with code 9 and preserves both documents. Require independent controls and C reply and event checks.",
+    "rules": [
+      "update.sorted",
+      "update.multi",
+      "update.sort_multi",
+      "client.sort",
+      "client.crud_many_sort",
+      "client.update",
+      "client.replace",
+      "client.find",
+      "update.counts"
+    ],
+    "histories": [
+      "sort_update_0_0",
+      "sort_update_0_1",
+      "sort_update_1_0",
+      "sort_update_1_1",
+      "driver-sorted_updateOne",
+      "driver-sorted_replaceOne",
+      "driver-arg_Collection_updateMany_sort_omit",
+      "driver-arg_Collection_updateMany_sort_set"
+    ]
+  },
+  {
+    "id": "exchange.positions",
+    "commands": [
+      "update",
+      "findAndModify",
+      "find"
+    ],
+    "behavior": "Apply first, all and named positional changes at the selected array levels and count each changed document once. Omitted named bindings fail with BadValue (2), as a write item on update or a command error on findAndModify, with storage unchanged.",
+    "rules": [
+      "modify.position",
+      "modify.filtered",
+      "modify.nested",
+      "update.unbound_filter",
+      "update.counts",
+      "atomic.value",
+      "client.array_filters",
+      "client.atomic_filters",
+      "client.crud_filters",
+      "client.find"
+    ],
+    "histories": [
+      "position-selection",
+      "array_named",
+      "array_after_named",
+      "array_filter_1_0",
+      "array_filter_0_0",
+      "array_filter_1_1",
+      "array_filter_0_1",
+      "driver-array_named",
+      "driver-array_after_named",
+      "driver-arg_Collection_updateOne_arrayFilters_omit",
+      "driver-arg_Collection_updateOne_arrayFilters_set",
+      "driver-arg_Collection_updateMany_arrayFilters_omit",
+      "driver-arg_Collection_updateMany_arrayFilters_set",
+      "driver-arg_Collection_findOneAndUpdate_arrayFilters_omit",
+      "driver-arg_Collection_findOneAndUpdate_arrayFilters_set"
+    ]
+  },
+  {
+    "id": "exchange.pipeline",
+    "commands": [
+      "update",
+      "findAndModify",
+      "find"
+    ],
+    "behavior": "Process transformation stages in sequence, bind let variables at command scope and constants at statement scope, preserve identity on root replacement and check counts, requested images and later reads. C passes the pipeline as an array.",
+    "rules": [
+      "write.pipeline",
+      "write.variables",
+      "write.expression",
+      "stage.set",
+      "stage.project",
+      "stage.replaceroot",
+      "stage.replacewith",
+      "atomic.value",
+      "client.update_pipeline",
+      "client.write_let",
+      "client.find"
+    ],
+    "histories": [
+      "pipeline-writes",
+      "driver-pipeline"
+    ]
+  },
+  {
+    "id": "exchange.local-validation",
+    "commands": [
+      "update",
+      "find"
+    ],
+    "behavior": "C default validation rejects replacement keys for update_one and modifier keys for replace_one before dispatch. Require invalid-argument errors, no started write events and unchanged storage.",
+    "rules": [
+      "client.invalid",
+      "client.find",
+      "client.monitor"
+    ],
+    "histories": [
+      "driver-invalid"
+    ]
+  },
+  {
+    "id": "exchange.removals",
+    "commands": [
+      "delete",
+      "find"
+    ],
+    "behavior": "A statement limit of one removes at most one matching row, including zero on a miss. Zero removes all matches. Check the total and the remaining rows. In C bind let at command scope and hint in each delete statement.",
+    "rules": [
+      "delete.one",
+      "delete.many",
+      "wire.sequence",
+      "find.read",
+      "client.delete",
+      "client.crud_delete",
+      "client.write_let",
+      "client.find"
+    ],
+    "histories": [
+      "write-effects",
+      "driver-changes",
+      "driver-arg_Collection_deleteOne_hint_omit",
+      "driver-arg_Collection_deleteOne_hint_set",
+      "driver-arg_Collection_deleteOne_let_omit",
+      "driver-arg_Collection_deleteOne_let_set",
+      "driver-arg_Collection_deleteMany_hint_omit",
+      "driver-arg_Collection_deleteMany_hint_set",
+      "driver-arg_Collection_deleteMany_let_omit",
+      "driver-arg_Collection_deleteMany_let_set"
+    ]
+  },
+  {
+    "id": "exchange.statement-errors",
+    "commands": [
+      "update",
+      "delete",
+      "find"
+    ],
+    "behavior": "A missing hint fails each attempted statement at its original index. Default or explicit ordering retains the successful prefix only. Unordered batches apply all independent successes. Verify the final sorted documents, including first-error and all-success controls.",
+    "rules": [
+      "crud.write_hint",
+      "crud.bad_hint",
+      "crud.stop",
+      "crud.continue",
+      "crud.unbounded",
+      "crud.comment",
+      "update.counts",
+      "delete.one",
+      "find.read"
+    ],
+    "histories": [
+      "options_update_default",
+      "options_update_ordered",
+      "options_update_unordered",
+      "options_update_first",
+      "options_update_success",
+      "options_delete_default",
+      "options_delete_ordered",
+      "options_delete_unordered",
+      "options_delete_first",
+      "options_delete_success"
+    ]
+  },
+  {
+    "id": "exchange.comments",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "find"
+    ],
+    "behavior": "Accept document and string write comments while preserving counts and readback. Require command-level comments on the corresponding C single and multiple writes, replacement and reads.",
+    "rules": [
+      "option.write_comment",
+      "option.write_state",
+      "client.comment",
+      "client.find",
+      "client.option_pair"
+    ],
+    "histories": [
+      "write_type_insert_comment",
+      "driver-write_type_insert_comment",
+      "write_type_update_comment",
+      "driver-write_type_update_comment",
+      "write_type_delete_comment",
+      "driver-write_type_delete_comment",
+      "driver-comments_0",
+      "driver-comments_1"
+    ]
+  },
+  {
+    "id": "exchange.images",
+    "commands": [
+      "findAndModify",
+      "find"
+    ],
+    "behavior": "Choose one matching row by query and sort. Default to its prior image, honor fields and new, return null on a miss or a pre-insert image, and return the removed image on a hit. Check upsert identifiers, insert-only changes and storage independently.",
+    "rules": [
+      "atomic.change",
+      "atomic.value",
+      "atomic.upsert",
+      "atomic.remove",
+      "modify.initial",
+      "client.atomic",
+      "client.atomic_options",
+      "client.atomic_hint",
+      "client.find"
+    ],
+    "histories": [
+      "atomic-images",
+      "driver-images"
+    ]
+  },
+  {
+    "id": "exchange.image-errors",
+    "commands": [
+      "findAndModify",
+      "find"
+    ],
+    "behavior": "A duplicate unique key on upsert fails the command with code 11000 and key details. A rejected post-image gives 121 and validation details. Neither changes storage. Check C server errors and the raw hint and replacement controls.",
+    "rules": [
+      "atomic.unique",
+      "atomic.validation",
+      "atomic.hint",
+      "atomic.replace",
+      "atomic.change",
+      "client.atomic_error",
+      "client.find"
+    ],
+    "histories": [
+      "atomic-unique",
+      "atomic-validation",
+      "unique-build",
+      "driver-duplicate",
+      "driver-reject"
+    ]
+  },
+  {
+    "id": "exchange.write-types",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "find"
+    ],
+    "behavior": "Replace a selected batch field or statement argument with generic binary, excluding the custom delete limit parser. Require command failure without item errors, concern error or cursor, check unchanged storage and apply a typed control. In C match the server-domain error.",
+    "rules": [
+      "option.write_type",
+      "option.write_state",
+      "option.insert",
+      "option.update",
+      "option.delete",
+      "client.option_pair"
+    ],
+    "histories": [
+      "write_type_insert_documents",
+      "driver-write_type_insert_documents",
+      "write_type_insert_ordered",
+      "driver-write_type_insert_ordered",
+      "write_type_insert_bypassDocumentValidation",
+      "driver-write_type_insert_bypassDocumentValidation",
+      "write_type_insert_maxTimeMS",
+      "driver-write_type_insert_maxTimeMS",
+      "write_type_update_updates",
+      "driver-write_type_update_updates",
+      "write_type_update_ordered",
+      "driver-write_type_update_ordered",
+      "write_type_update_updates_q",
+      "driver-write_type_update_updates_q",
+      "write_type_update_updates_u",
+      "driver-write_type_update_updates_u",
+      "write_type_update_updates_multi",
+      "driver-write_type_update_updates_multi",
+      "write_type_update_updates_upsert",
+      "driver-write_type_update_updates_upsert",
+      "write_type_update_updates_arrayFilters",
+      "driver-write_type_update_updates_arrayFilters",
+      "write_type_update_updates_sort",
+      "driver-write_type_update_updates_sort",
+      "write_type_update_updates_hint",
+      "driver-write_type_update_updates_hint",
+      "write_type_update_let",
+      "driver-write_type_update_let",
+      "write_type_delete_deletes",
+      "driver-write_type_delete_deletes",
+      "write_type_delete_deletes_q",
+      "driver-write_type_delete_deletes_q",
+      "write_type_delete_ordered",
+      "driver-write_type_delete_ordered",
+      "write_type_delete_deletes_hint",
+      "driver-write_type_delete_deletes_hint",
+      "write_type_delete_let",
+      "driver-write_type_delete_let"
+    ]
+  },
+  {
+    "id": "exchange.image-types",
+    "commands": [
+      "findAndModify",
+      "find"
+    ],
+    "behavior": "Require a command error on each selected binary substitution in a findAndModify argument. Check server and C errors, unchanged storage, the typed control image or deletion and final readback.",
+    "rules": [
+      "option.write_type",
+      "option.write_state",
+      "option.findandmodify",
+      "client.option_pair"
+    ],
+    "histories": [
+      "write_type_findAndModify_query",
+      "driver-write_type_findAndModify_query",
+      "write_type_findAndModify_sort",
+      "driver-write_type_findAndModify_sort",
+      "write_type_findAndModify_fields",
+      "driver-write_type_findAndModify_fields",
+      "write_type_findAndModify_update",
+      "driver-write_type_findAndModify_update",
+      "write_type_findAndModify_remove",
+      "driver-write_type_findAndModify_remove",
+      "write_type_findAndModify_new",
+      "driver-write_type_findAndModify_new",
+      "write_type_findAndModify_upsert",
+      "driver-write_type_findAndModify_upsert",
+      "write_type_findAndModify_arrayFilters",
+      "driver-write_type_findAndModify_arrayFilters",
+      "write_type_findAndModify_hint",
+      "driver-write_type_findAndModify_hint",
+      "write_type_findAndModify_let",
+      "driver-write_type_findAndModify_let"
+    ]
+  },
+  {
+    "id": "exchange.bulk",
+    "commands": [
+      "bulkWrite",
+      "getMore",
+      "find"
+    ],
+    "behavior": "Map namespace indexes to the two OP_MSG sequences on admin. Apply single and multi updates, replacements, pipeline and upsert operations to the requested namespaces. Verify all six totals, per-index effects and continuation on admin.$cmd.bulkWrite before checking stored documents.",
+    "rules": [
+      "bulk.request",
+      "bulk.sequences",
+      "bulk.ordered",
+      "bulk.results",
+      "bulk.cursor",
+      "bulk.replace",
+      "bulk.upsert",
+      "bulk.pipeline",
+      "bulk.multi_upsert",
+      "find.read"
+    ],
+    "histories": [
+      "bulk_changes",
+      "bulk_many_1_1",
+      "bulk_many_1_0",
+      "bulk_many_0_1",
+      "bulk_many_0_0"
+    ]
+  },
+  {
+    "id": "exchange.bulk-options",
+    "commands": [
+      "bulkWrite",
+      "find"
+    ],
+    "behavior": "Preserve hint, sort, collation and array filters at operation scope and let at command scope. Keep adjacent pipeline constants separate. A missing named binding fails just that update with code 2 and no changes. Verify controls and C option placement.",
+    "rules": [
+      "bulk.hint",
+      "bulk.sort",
+      "bulk.collation",
+      "bulk.arrays",
+      "bulk.let",
+      "bulk.constants",
+      "bulk.unbound_filter",
+      "bulk.comment",
+      "bulk.bypass",
+      "bulk.unbounded",
+      "client.bulk_per_item",
+      "client.find"
+    ],
+    "histories": [
+      "bulk_choices",
+      "bulk_constants",
+      "bulk_filter_1_1",
+      "bulk_filter_1_0",
+      "bulk_filter_0_1",
+      "bulk_filter_0_0",
+      "driver-bulk-choices"
+    ]
+  },
+  {
+    "id": "exchange.bulk-errors",
+    "commands": [
+      "bulkWrite",
+      "find"
+    ],
+    "behavior": "Duplicate _id is a command success with item error 11000, original index, key details and no affected row for that item. Ordered execution stops there. Unordered execution keeps independent successes. Compare errorsOnly true and false and read each namespace.",
+    "rules": [
+      "bulk.duplicate",
+      "bulk.errors",
+      "bulk.ordered",
+      "bulk.unordered",
+      "bulk.results",
+      "find.read"
+    ],
+    "histories": [
+      "bulk_failure_1_1",
+      "bulk_failure_1_0",
+      "bulk_failure_0_1",
+      "bulk_failure_0_0"
+    ]
+  },
+  {
+    "id": "exchange.bulk-types",
+    "commands": [
+      "bulkWrite",
+      "find"
+    ],
+    "behavior": "Reject generic binary in place of the operation or namespace arrays, cursor, selected options or operation fields. Require a command error and unchanged data, followed by a valid control with exact totals and stored rows, also through the C simple command.",
+    "rules": [
+      "option.write_type",
+      "option.write_state",
+      "option.bulkwrite",
+      "client.option_pair",
+      "declaration.bulk_type",
+      "client.declared_writes"
+    ],
+    "histories": [
+      "typed_write_bulkWrite_ops",
+      "driver-typed_write_bulkWrite_ops",
+      "typed_write_bulkWrite_nsInfo",
+      "driver-typed_write_bulkWrite_nsInfo",
+      "typed_write_bulkWrite_cursor",
+      "driver-typed_write_bulkWrite_cursor",
+      "typed_write_bulkWrite_ops_sort",
+      "driver-typed_write_bulkWrite_ops_sort",
+      "typed_write_bulkWrite_ops_upsert",
+      "driver-typed_write_bulkWrite_ops_upsert",
+      "write_type_bulkWrite_ordered",
+      "driver-write_type_bulkWrite_ordered",
+      "write_type_bulkWrite_errorsOnly",
+      "driver-write_type_bulkWrite_errorsOnly",
+      "write_type_bulkWrite_cursor_batchSize",
+      "driver-write_type_bulkWrite_cursor_batchSize",
+      "write_type_bulkWrite_nsInfo_ns",
+      "driver-write_type_bulkWrite_nsInfo_ns",
+      "write_type_bulkWrite_ops_document",
+      "driver-write_type_bulkWrite_ops_document",
+      "write_type_bulkWrite_ops_filter",
+      "driver-write_type_bulkWrite_ops_filter",
+      "write_type_bulkWrite_ops_updateMods",
+      "driver-write_type_bulkWrite_ops_updateMods",
+      "write_type_bulkWrite_ops_multi",
+      "driver-write_type_bulkWrite_ops_multi",
+      "write_type_bulkWrite_ops_arrayFilters",
+      "driver-write_type_bulkWrite_ops_arrayFilters"
+    ]
+  },
+  {
+    "id": "exchange.bulk-results",
+    "commands": [
+      "bulkWrite",
+      "find"
+    ],
+    "behavior": "Translate six C model types and deduplicate namespaces by first use. Default to ordered and nonverbose. Check int64 summary totals, original indexes for verbose successes and duplicate exceptions, and when a partial result must be absent. Read actual contents afterwards.",
+    "rules": [
+      "client.bulk_models",
+      "client.bulk_options",
+      "client.bulk_pipeline",
+      "client.bulk_counts",
+      "client.bulk_verbose",
+      "client.bulk_exception",
+      "client.bulk_partial",
+      "client.find"
+    ],
+    "histories": [
+      "driver-bulk-None",
+      "driver-bulk-True",
+      "driver-bulk-False",
+      "driver-bulk_1_1_0",
+      "driver-bulk_1_1_1",
+      "driver-bulk_0_0_1",
+      "driver-bulk_0_1_1",
+      "driver-bulk_failure_0",
+      "driver-bulk_failure_1",
+      "driver-bulk_failure_2",
+      "driver-bulk_failure_4"
+    ]
+  },
+  {
+    "id": "exchange.bulk-local",
+    "commands": [
+      "bulkWrite",
+      "find"
+    ],
+    "behavior": "An empty C bulk, an unacknowledged ordered or verbose request, or a single model too large to fit must fail locally. Require invalid argument, no result, no server write error, no bulk dispatch and working subsequent access.",
+    "rules": [
+      "client.bulk_refusal",
+      "client.bulk_no_room",
+      "client.bulk_profile",
+      "client.find"
+    ],
+    "histories": [
+      "driver-bulk_failure_6",
+      "driver-bulk_failure_7",
+      "driver-bulk_failure_8",
+      "driver-bulk-oversize-document",
+      "driver-bulk-oversize-namespace"
+    ]
+  },
+  {
+    "id": "exchange.bulk-boundaries",
+    "commands": [
+      "bulkWrite"
+    ],
+    "behavior": "Check C batch splitting at 100000 and 100001 generated-key writes under one operation id. With two 8 MiB identifiers follow the result cursor and preserve both original verbose indexes. Independently count persisted documents.",
+    "rules": [
+      "client.bulk_count",
+      "client.bulk_count_read",
+      "client.bulk_profile",
+      "client.bulk_pages",
+      "client.bulk_pages_stored",
+      "client.bulk_verbose"
+    ],
+    "histories": [
+      "driver-bulk-count-100000",
+      "driver-bulk-count-100001",
+      "driver-bulk_pages"
+    ]
+  },
+  {
+    "id": "exchange.delete-limit",
+    "commands": [
+      "delete",
+      "find"
+    ],
+    "behavior": "The public limit domain is integer zero or one. Reject numeric -1, 2 and 0.5 with FailedToParse (9) on body and document sequence payloads, preserve the rows, then check the legal one- or all-row control and the C simple command. Malformed binary has a separate comparison with no acceptance guarantee.",
+    "rules": [
+      "option.limit_number",
+      "option.write_state",
+      "wire.sequence",
+      "client.option_pair"
+    ],
+    "histories": [
+      "write_boundary_delete_negative_one",
+      "write_boundary_delete_negative_one_sequence",
+      "driver-write_boundary_delete_negative_one",
+      "write_boundary_delete_negative_all",
+      "write_boundary_delete_negative_all_sequence",
+      "driver-write_boundary_delete_negative_all",
+      "write_boundary_delete_above_one",
+      "write_boundary_delete_above_one_sequence",
+      "driver-write_boundary_delete_above_one",
+      "write_boundary_delete_above_all",
+      "write_boundary_delete_above_all_sequence",
+      "driver-write_boundary_delete_above_all",
+      "write_boundary_delete_fraction_one",
+      "write_boundary_delete_fraction_one_sequence",
+      "driver-write_boundary_delete_fraction_one",
+      "write_boundary_delete_fraction_all",
+      "write_boundary_delete_fraction_all_sequence",
+      "driver-write_boundary_delete_fraction_all"
+    ]
+  }
+]

@@ -18,7 +18,8 @@ BOOK = Path('docs/mako-book.md')
 START = '<!-- component-inventory:start -->'
 END = '<!-- component-inventory:end -->'
 EXTENSIONS = {'.rs', '.cc', '.cpp', '.cppm', '.c', '.hh', '.hpp', '.h', '.S',
-              '.s', '.py', '.sh', '.tla', '.cmake', '.rb', '.mk', '.ac', '.jetpack', '.gnuplot'}
+              '.s', '.py', '.sh', '.tla', '.cmake', '.rb', '.mk', '.ac', '.jetpack', '.gnuplot',
+              '.js', '.mjs', '.cjs', '.java'}
 CATEGORIES = ('source', 'tests', 'proofs', 'auxiliary', 'generated')
 PUBLIC = re.compile(r'^\s*pub\s+(?:(?:unsafe|async|const|open|closed|spec|proof|exec)\s+)*'
                     r'(?:extern\s+"[^"]+"\s+)?(fn|struct|enum|trait|type|const|static|mod|use)\b', re.M)
@@ -51,6 +52,8 @@ SUPPORT = {
     'native-masstree-rows': 'src/mako/storage',
     'protocol-models': 'tla/mako',
     'historical-models': 'tla',
+    'mongodb-spec': 'spec/mongodb',
+    'mongodb-tests': 'tests/mongodb',
     'system-tests': 'tests',
     'repository-tooling': '.',
     'srpc-native': 'src/srpc',
@@ -111,7 +114,7 @@ def category(path, text, owner):
             or path.stem.endswith(('_proofs', '_refinement'))
             or path.name in PROOF_FILES or path.as_posix() in PROOF_PATHS):
         return 'proofs'
-    if (path.suffix not in {'.rs', '.c', '.cc', '.cpp', '.cppm', '.h', '.hh', '.hpp', '.S', '.s'}
+    if (path.suffix not in {'.rs', '.c', '.cc', '.cpp', '.cppm', '.h', '.hh', '.hpp', '.S', '.s', '.js', '.mjs', '.cjs', '.java'}
             or set(path.parts) & {'bin', 'examples', 'benches', 'bench', 'scripts'}
             or path.name == 'build.rs' or owner in {'repository-tooling'}):
         return 'auxiliary'

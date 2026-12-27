@@ -5,8 +5,290 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(feature = "test-hooks")]
 use mako_rocksdb_store::WriteBatchHookPoint;
-use mako_rocksdb_store::{BlobError, BlobOp, Blobs};
-use mako_rocksdb_store::{Durability, RocksBlobs};
+use mako_rocksdb_store::{BlobError, BlobOp, Blobs, BlockLayout, Durability, RocksBlobs};
+
+#[test]
+fn physical_range_sizes_follow_flush_and_retain_the_database_lease() {
+    use std::sync::Arc;
+    let directory = Scratch::new("physical-range-sizes");
+    let database = Arc::new(RocksBlobs::open_strict(&directory.0, Durability::Sync).unwrap());
+    let mut state = 41_u64;
+    let payload = (0..8192)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect::<Vec<_>>();
+    for prefix in *b"am" {
+        for number in 0..100_u16 {
+            let key = [prefix, (number >> 8) as u8, number as u8];
+            database
+                .write_batch(&[BlobOp::Put {
+                    key: &key,
+                    val: &payload,
+                }])
+                .unwrap();
+        }
+    }
+    assert_eq!(database.approximate_disk_size(b"", b"z").unwrap(), 0);
+    let snapshot = database.snapshot().unwrap();
+    database.flush().unwrap();
+    let first = database.approximate_disk_size(b"a", b"b").unwrap();
+    let second = database.approximate_disk_size(b"m", b"n").unwrap();
+    let total = database.approximate_disk_size(b"", b"z").unwrap();
+    assert!(first > 0 && second > 0 && total >= first + second);
+    assert_eq!(database.approximate_disk_size(b"b", b"b").unwrap(), 0);
+    assert_eq!(database.approximate_disk_size(b"z", b"a").unwrap(), 0);
+    assert_eq!(database.approximate_disk_size(b"x", b"z").unwrap(), 0);
+    drop(database);
+    assert_eq!(snapshot.approximate_disk_size(b"", b"z").unwrap(), total);
+    drop(snapshot);
+    let database = RocksBlobs::open_existing_strict(&directory.0, Durability::Sync).unwrap();
+    assert_eq!(database.approximate_disk_size(b"", b"z").unwrap(), total);
+}
+
+#[test]
+fn large_values_do_not_expand_cold_metadata_reads() {
+    use rocksdb::{perf::set_perf_stats, PerfContext, PerfMetric, PerfStatsLevel};
+    struct ResetStats;
+    impl Drop for ResetStats {
+        fn drop(&mut self) {
+            set_perf_stats(PerfStatsLevel::Disable);
+        }
+    }
+    // Measure native reads directly to avoid a machine-specific time limit.
+    set_perf_stats(PerfStatsLevel::EnableCount);
+    let _reset = ResetStats;
+    let mut counters = PerfContext::default();
+    for length in [0, 8, 16, 64] {
+        let directory = Scratch::new("large-block-layout");
+        let metadata = vec![7u8; length];
+        let payload = vec![b'x'; 16 * 1024 * 1024];
+        {
+            let database = RocksBlobs::open_strict_with_layout(
+                &directory.0,
+                Durability::Sync,
+                BlockLayout::LargeValues,
+            )
+            .unwrap();
+            database
+                .write_batch(&[
+                    BlobOp::Put {
+                        key: b"a",
+                        val: &metadata,
+                    },
+                    BlobOp::Put {
+                        key: b"m0000",
+                        val: &payload,
+                    },
+                    BlobOp::Put {
+                        key: b"z",
+                        val: &metadata,
+                    },
+                ])
+                .unwrap();
+            database.flush().unwrap();
+        }
+        // Reopening ensures the block cache is cold and the rows reside in SSTs.
+        let database = std::sync::Arc::new(
+            RocksBlobs::open_existing_strict_with_layout(
+                &directory.0,
+                Durability::Sync,
+                BlockLayout::LargeValues,
+            )
+            .unwrap(),
+        );
+        counters.reset();
+        assert_eq!(
+            database.get(b"a").unwrap().as_deref(),
+            Some(metadata.as_slice())
+        );
+        let bytes = counters.metric(PerfMetric::BlockReadByte);
+        assert!(
+            bytes > 0 && bytes < 16 * 1024,
+            "{length}-byte metadata read fetched {bytes} compressed block bytes"
+        );
+        // An absent key between metadata and a large value must not force a
+        // large decompression merely to discover that the key is absent.
+        counters.reset();
+        assert_eq!(database.get(b"b").unwrap(), None);
+        let bytes = counters.metric(PerfMetric::BlockReadByte);
+        assert!(
+            bytes < 16 * 1024,
+            "absent metadata read fetched {bytes} compressed block bytes"
+        );
+        let snapshot = database.snapshot().unwrap();
+        for (start, end, reverse, limit, count) in [
+            (&b"a"[..], Some(&b"b"[..]), false, 10, 1),
+            (b"b", Some(&b"l"[..]), false, 10, 0),
+            (b"m0001", Some(&b"m0002"[..]), false, 10, 0),
+            (b"a", None, false, 1, 1),
+        ] {
+            counters.reset();
+            let mut rows = Vec::new();
+            snapshot
+                .scan(start, end, reverse, limit, &mut |key, value| {
+                    rows.push((key.to_vec(), value.to_vec()));
+                    Ok(true)
+                })
+                .unwrap();
+            assert_eq!(rows.len(), count, "{start:?} {end:?} {reverse}");
+            if count != 0 {
+                assert_eq!(rows[0], (b"a".to_vec(), metadata.clone()));
+            }
+            let bytes = counters.metric(PerfMetric::BlockReadByte);
+            assert!(
+                bytes < 16 * 1024,
+                "scan {start:?} {end:?} {reverse} read {bytes} compressed block bytes"
+            );
+        }
+        // Reverse seeks can still read the block beyond the endpoint.
+        // Check their exclusive bound separately from the forward read budget.
+        let mut reversed = Vec::new();
+        snapshot
+            .scan(b"a", Some(b"b"), true, 10, &mut |key, value| {
+                reversed.push((key.to_vec(), value.to_vec()));
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(reversed, vec![(b"a".to_vec(), metadata.clone())]);
+        snapshot
+            .scan(b"b", Some(b"m0000"), true, 10, &mut |_, _| {
+                panic!("excluded endpoint appeared in a reverse scan")
+            })
+            .unwrap();
+        assert_eq!(
+            database.get(b"m0000").unwrap().as_deref(),
+            Some(payload.as_slice())
+        );
+    }
+}
+
+#[test]
+fn flush_and_compaction_follow_column_families_on_the_leased_generation() {
+    use std::sync::Arc;
+    let path = Scratch::new("family-flush");
+    let database = Arc::new(
+        RocksBlobs::open_strict_with_layout(&path.0, Durability::Sync, BlockLayout::LargeValues)
+            .unwrap(),
+    );
+    for name in ["data", "meta"] {
+        database.ensure_family(name).unwrap();
+    }
+    let write = |key| BlobOp::Put { key, val: b"first" };
+    database
+        .write_families(&[("data", write(b"x")), ("meta", write(b"a"))])
+        .unwrap();
+    let snapshot = database.snapshot().unwrap();
+    database.flush().unwrap();
+    assert!(
+        snapshot
+            .approximate_disk_size_cf("data", b"", b"z")
+            .unwrap()
+            > 0
+    );
+    assert!(
+        snapshot
+            .approximate_disk_size_cf("meta", b"", b"z")
+            .unwrap()
+            > 0
+    );
+    assert_eq!(
+        snapshot
+            .approximate_disk_size_cf("data", b"a", b"b")
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        snapshot
+            .approximate_disk_size_cf("meta", b"x", b"y")
+            .unwrap(),
+        0
+    );
+    database
+        .write_families(&[("data", BlobOp::Delete { key: b"x" })])
+        .unwrap();
+    drop(database);
+    snapshot.compact_range_cf("data", b"", b"z").unwrap();
+    assert_eq!(
+        snapshot.get_cf("data", b"x").unwrap(),
+        Some(b"first".to_vec())
+    );
+    assert!(snapshot.compact_range_cf("absent", b"a", b"b").is_err());
+    assert!(snapshot
+        .approximate_disk_size_cf("absent", b"a", b"b")
+        .is_err());
+}
+
+#[test]
+fn file_retention_holds_are_independent_and_release_is_idempotent() {
+    let directory = Scratch::new("backup");
+    let database = std::sync::Arc::new(open(&directory));
+    // The 11.8.1 implementation and db_properties_test.cc report a boolean,
+    // despite a stale comment in db.h describing the old disable counter.
+    let deletions_enabled = || {
+        database
+            .property_int_value("rocksdb.is-file-deletions-enabled")
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(deletions_enabled(), 1);
+    database
+        .write_batch(&[BlobOp::Put {
+            key: b"k",
+            val: b"old",
+        }])
+        .unwrap();
+    database.flush().unwrap();
+    let originals: Vec<_> = std::fs::read_dir(&directory.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "sst"))
+        .collect();
+    assert!(!originals.is_empty());
+
+    let mut first = database.retain_files().unwrap();
+    assert_eq!(deletions_enabled(), 0);
+    let second = database.retain_files().unwrap();
+    assert_eq!(deletions_enabled(), 0);
+    first.release().unwrap();
+    assert_eq!(deletions_enabled(), 0);
+    first.release().unwrap();
+    drop(first);
+    assert_eq!(deletions_enabled(), 0);
+
+    // Two overlapping runs force compaction to replace the original SST.
+    database
+        .write_batch(&[BlobOp::Put {
+            key: b"k",
+            val: b"new",
+        }])
+        .unwrap();
+    database.flush().unwrap();
+    database
+        .snapshot()
+        .unwrap()
+        .compact_range_cf("default", b"", b"z")
+        .unwrap();
+    assert!(originals.iter().all(|path| path.is_file()));
+    drop(second);
+    assert_eq!(deletions_enabled(), 1);
+
+    // Re-enabling deletion is synchronous, but obsolete files can be purged
+    // in the background. Poll only our original files in this private store.
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while originals.iter().any(|path| path.try_exists().unwrap()) {
+        assert!(
+            Instant::now() < deadline,
+            "obsolete SSTs still present: {originals:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(database.get(b"k").unwrap().unwrap(), b"new");
+}
 
 /// A scratch database that removes itself.
 struct Scratch(PathBuf);
@@ -593,6 +875,124 @@ fn snapshot_lease_preserves_points_and_both_iteration_directions() {
     drop(database);
     // The lease, not the caller's last Arc, owns the native DB lifetime.
     assert_eq!(snapshot.get(b"a").unwrap(), Some(b"A".to_vec()));
+}
+
+#[test]
+fn bounded_snapshot_options_are_scoped_to_each_scan() {
+    use std::{collections::BTreeMap, sync::Arc};
+    let directory = Scratch::new("snapshot-bounds");
+    let mut expected = BTreeMap::new();
+    for key in [
+        &b""[..],
+        b"a",
+        b"a\0",
+        b"a\0x",
+        b"b",
+        b"d",
+        b"z",
+        b"\xff",
+        b"\xff\0",
+    ] {
+        expected.insert(key.to_vec(), key.to_vec());
+    }
+    {
+        let database = RocksBlobs::open_strict(&directory.0, Durability::Sync).unwrap();
+        let writes = expected
+            .iter()
+            .map(|(key, val)| BlobOp::Put { key, val })
+            .collect::<Vec<_>>();
+        database.write_batch(&writes).unwrap();
+        database.flush().unwrap();
+    }
+    // Read SSTs made with both index layouts through the same snapshot.
+    let database = Arc::new(
+        RocksBlobs::open_existing_strict_with_layout(
+            &directory.0,
+            Durability::Sync,
+            BlockLayout::LargeValues,
+        )
+        .unwrap(),
+    );
+    database
+        .write_batch(&[BlobOp::Put {
+            key: b"c",
+            val: b"C",
+        }])
+        .unwrap();
+    database.flush().unwrap();
+    expected.insert(b"c".to_vec(), b"C".to_vec());
+    let snapshot = Arc::new(database.snapshot().unwrap());
+    database
+        .write_batch(&[
+            BlobOp::Delete { key: b"b" },
+            BlobOp::Put {
+                key: b"e",
+                val: b"E",
+            },
+        ])
+        .unwrap();
+    drop(database);
+    assert!(snapshot
+        .scan(b"", None, false, 100, &mut |_, _| Err(BlobError(
+            "visitor error".into()
+        )))
+        .is_err());
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = snapshot.scan(b"", None, true, 100, &mut |_, _| panic!("visitor panic"));
+    }));
+    assert!(panic.is_err());
+    std::thread::scope(|scope| {
+        for reverse in [false, true] {
+            for limit in [0, 1, 3, usize::MAX] {
+                let snapshot = &snapshot;
+                let expected = &expected;
+                scope.spawn(move || {
+                    for start in [&b""[..], b"a", b"a\0", b"aa", b"c", b"y", b"\xff\0"] {
+                        for end in [
+                            None,
+                            Some(&b""[..]),
+                            Some(b"a"),
+                            Some(b"b"),
+                            Some(b"d"),
+                            Some(b"z"),
+                            Some(b"\xff\0"),
+                        ] {
+                            let mut wanted = expected
+                                .iter()
+                                .filter(|(key, _)| {
+                                    key.as_slice() >= start
+                                        && end.is_none_or(|end| key.as_slice() < end)
+                                })
+                                .map(|(key, value)| (key.clone(), value.clone()))
+                                .collect::<Vec<_>>();
+                            if reverse {
+                                wanted.reverse();
+                            }
+                            wanted.truncate(limit);
+                            let mut actual = Vec::new();
+                            snapshot
+                                .scan(start, end, reverse, limit, &mut |key, value| {
+                                    actual.push((key.to_vec(), value.to_vec()));
+                                    Ok(true)
+                                })
+                                .unwrap();
+                            assert_eq!(actual, wanted, "{start:?} {end:?} {reverse} {limit}");
+                        }
+                    }
+                });
+            }
+        }
+    });
+    let mut count = 0;
+    snapshot
+        .scan(b"", None, false, usize::MAX, &mut |_, _| {
+            count += 1;
+            Ok(false)
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(snapshot.get(b"b").unwrap(), Some(b"b".to_vec()));
+    assert_eq!(snapshot.get(b"e").unwrap(), None);
 }
 
 #[test]

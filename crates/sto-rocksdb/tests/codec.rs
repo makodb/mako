@@ -94,3 +94,32 @@ fn encoded_limits_are_checked_without_truncating_the_request() {
     )
     .is_err());
 }
+
+#[test]
+fn exact_command_limit_round_trips_and_one_more_byte_is_rejected() {
+    let mut command = command();
+    let CommandBody::Transaction {
+        mutations,
+        count_deltas,
+    } = &mut command.body
+    else {
+        unreachable!()
+    };
+    mutations[0].value = Some(Vec::new());
+    count_deltas.insert(1, 1);
+    let overhead = command.encode().unwrap().len();
+    let CommandBody::Transaction { mutations, .. } = &mut command.body else {
+        unreachable!()
+    };
+    mutations[0].value = Some(vec![7; MAX_COMMAND_BYTES - overhead]);
+    let mut encoded = command.encode().unwrap();
+    assert_eq!(encoded.len(), MAX_COMMAND_BYTES);
+    assert_eq!(Command::decode(&encoded).unwrap(), command);
+    encoded.push(0);
+    assert!(matches!(Command::decode(&encoded), Err(Error::TooLarge)));
+    let CommandBody::Transaction { mutations, .. } = &mut command.body else {
+        unreachable!()
+    };
+    mutations[0].value.as_mut().unwrap().push(7);
+    assert!(matches!(command.encode(), Err(Error::TooLarge)));
+}

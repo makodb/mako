@@ -1,0 +1,54 @@
+[package]
+name = "mako-mongodb"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "MongoDB 8.0 client protocol and document operations over Mako"
+
+[features]
+# Explicit opt-in for external test harnesses. Never selected by the server.
+test-memory = []
+
+[[example]]
+name = "contract_memory"
+required-features = ["test-memory"]
+
+[[example]]
+name = "contract_commit"
+required-features = ["test-memory"]
+
+[dependencies]
+base64 = "=0.22.1"
+bson = { version = "=2.15.0", path = "../../third-party/bson-2.15.0" }
+crc32c = "0.6"
+mako-mongodb-calendar = { path = "../mako-mongodb-calendar" }
+mako-mongodb-collation = { path = "../mako-mongodb-collation" }
+mako-mongodb-compression = { path = "../mako-mongodb-compression" }
+mako-mongodb-decimal = { path = "../mako-mongodb-decimal" }
+md-5 = "0.10"
+murmur3 = "=0.5.2"
+num-bigint = "0.4"
+pcre2 = { version = "=0.2.11", path = "../../third-party/pcre2-0.2.11" }
+raft-host = { path = "../raft-host" }
+rand = "=0.9.5"
+ring = "0.17.14"
+rquickjs = "=0.15.0"
+rust-stemmers = "=1.2.0"
+rustix = { version = "=1.1.5", features = ["event", "fs", "net", "process"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+s2rst = "=0.5.2"
+sha2 = "0.10"
+sto-rocksdb = { path = "../sto-rocksdb", default-features = false }
+stringprep = "0.1.5"
+subtle = "2.6"
+tempfile = "3"
+x509-cert = { version = "0.2.5", default-features = false, features = ["std"] }
+zeroize = "1"
+
+[build-dependencies]
+pkg-config = "0.3"
+
+[lints.rust]
+unsafe_code = "forbid"

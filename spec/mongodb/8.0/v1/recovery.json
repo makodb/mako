@@ -1,0 +1,861 @@
+[
+  {
+    "id": "recovery.standalone",
+    "commands": [
+      "insert",
+      "find"
+    ],
+    "behavior": "An ordinary standalone insert succeeds. A retryable insert carrying txnNumber and a first transaction insert both fail with IllegalOperation (20). Read the original row after each failure and verify a later normal insert.",
+    "rules": [
+      "insert.batch",
+      "retry.standalone",
+      "txn.standalone",
+      "find.read"
+    ],
+    "histories": [
+      "standalone-transaction-numbers"
+    ]
+  },
+  {
+    "id": "recovery.sessions",
+    "commands": [
+      "startSession",
+      "refreshSessions",
+      "endSessions",
+      "insert",
+      "find",
+      "getMore"
+    ],
+    "behavior": "Return distinct UUIDs and a 30-minute timeout. Refresh two active sessions, continue a batched read in its original session, end both and verify data independently of their lifetime.",
+    "rules": [
+      "session.start",
+      "session.attach",
+      "session.refresh",
+      "session.end",
+      "session.owner",
+      "find.read"
+    ],
+    "histories": [
+      "sessions-lifecycle"
+    ]
+  },
+  {
+    "id": "recovery.refresh",
+    "commands": [
+      "refreshSessions",
+      "endSessions",
+      "killSessions"
+    ],
+    "behavior": "An empty refresh, ending an unknown UUID or killing one leaves it absent. A novel UUID refreshed once, four times or together with an active UUID has exactly one record in the local cache and later in the store.",
+    "rules": [
+      "session.unseen",
+      "session.refresh_set",
+      "session.refresh_visible",
+      "session.sync",
+      "session.stored",
+      "session.end",
+      "session.kill"
+    ],
+    "histories": [
+      "sessions-unknown_single",
+      "sessions-unknown_duplicates",
+      "sessions-unknown_mixed",
+      "sessions-unknown_empty",
+      "sessions-unknown_end",
+      "sessions-unknown_kill"
+    ]
+  },
+  {
+    "id": "recovery.selectors",
+    "commands": [
+      "refreshSessions",
+      "endSessions",
+      "killSessions",
+      "getMore",
+      "find"
+    ],
+    "behavior": "Reject a malformed selector array, UUID or owner. Preserve the live cursor and ordered rows, accept a correctly typed parent selector, and surface the server rejection through the C command API.",
+    "rules": [
+      "declaration.session_type",
+      "declaration.session_parent",
+      "session.owner",
+      "client.declared_sessions"
+    ],
+    "histories": [
+      "typed_session_refreshSessions_array",
+      "driver-typed_session_refreshSessions_array",
+      "typed_session_refreshSessions_id",
+      "driver-typed_session_refreshSessions_id",
+      "typed_session_refreshSessions_uid",
+      "driver-typed_session_refreshSessions_uid",
+      "typed_session_endSessions_array",
+      "driver-typed_session_endSessions_array",
+      "typed_session_endSessions_id",
+      "driver-typed_session_endSessions_id",
+      "typed_session_endSessions_uid",
+      "driver-typed_session_endSessions_uid",
+      "typed_session_killSessions_array",
+      "driver-typed_session_killSessions_array",
+      "typed_session_killSessions_id",
+      "driver-typed_session_killSessions_id",
+      "typed_session_killSessions_uid",
+      "driver-typed_session_killSessions_uid"
+    ]
+  },
+  {
+    "id": "recovery.ownership",
+    "commands": [
+      "find",
+      "getMore",
+      "killCursors"
+    ],
+    "behavior": "Reject getMore if its session is absent, added or changed from the opening context. Request cleanup in the original context, permitting earlier disposal.",
+    "rules": [
+      "session.owner",
+      "session.cleanup",
+      "cursor.open"
+    ],
+    "histories": [
+      "sessions-ownership"
+    ]
+  },
+  {
+    "id": "recovery.kill",
+    "commands": [
+      "killSessions",
+      "aggregate",
+      "getMore",
+      "find"
+    ],
+    "behavior": "Kill one of two session-bound aggregation cursors. Its continuation fails with CursorNotFound (43), the other cursor drains, and the killed identifier is usable for fresh work.",
+    "rules": [
+      "session.kill",
+      "session.reuse",
+      "session.owner",
+      "cursor.closed",
+      "cursor.end",
+      "find.read"
+    ],
+    "histories": [
+      "sessions-terminate"
+    ]
+  },
+  {
+    "id": "recovery.handles",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "find",
+      "aggregate",
+      "getMore"
+    ],
+    "behavior": "Use explicit or implicit C session UUIDs consistently across acknowledged operations and cursor continuations. Destroying the idle handle releases it without sending an application command.",
+    "rules": [
+      "client.session_start",
+      "client.session_id",
+      "client.session_end",
+      "client.explicit",
+      "client.implicit",
+      "client.session_more"
+    ],
+    "histories": [
+      "driver-session_explicit",
+      "driver-session_implicit"
+    ]
+  },
+  {
+    "id": "recovery.session-errors",
+    "commands": [
+      "find",
+      "insert",
+      "endSessions"
+    ],
+    "behavior": "Reject causal snapshot sessions, explicit sessions on unacknowledged inserts, and foreign or expired session handles without dispatch. Check paired explicit and implicit method results, collection contents and the identifiers returned on client destruction.",
+    "rules": [
+      "client.session_conflict",
+      "client.session_unack",
+      "client.session_method_pair",
+      "client.session_method_foreign",
+      "client.session_method_expired",
+      "client.session_method_returned",
+      "client.find"
+    ],
+    "histories": [
+      "driver-session_validation",
+      "driver-session_method_find_with_opts",
+      "driver-session_method_insert_one"
+    ]
+  },
+  {
+    "id": "recovery.ordinary-reads",
+    "commands": [
+      "find",
+      "getMore",
+      "aggregate",
+      "distinct",
+      "count"
+    ],
+    "behavior": "The local and available standalone read levels preserve results and batching. The C operation level overrides the collection level, an unset level stays omitted and getMore carries no concern. Invalid types fail locally.",
+    "rules": [
+      "read.concern",
+      "client.read_concern",
+      "client.read_invalid",
+      "cursor.more"
+    ],
+    "histories": [
+      "concern-reads-local",
+      "concern-reads-available",
+      "driver-read_concern"
+    ]
+  },
+  {
+    "id": "recovery.acknowledgment",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "find"
+    ],
+    "behavior": "Check standalone w:1 replies and silent w:0 writes, with journaling omitted or false. Read back the ordered prefix after a duplicate. In C, unacknowledged sends expose no affected counts, session ID or remote errors.",
+    "rules": [
+      "write.ack",
+      "write.unack",
+      "wire.silence",
+      "find.read",
+      "client.unack",
+      "client.find"
+    ],
+    "histories": [
+      "concern-writes_0_None",
+      "concern-writes_0_False",
+      "concern-writes_1_None",
+      "concern-writes_1_False",
+      "driver-unacknowledged"
+    ]
+  },
+  {
+    "id": "recovery.invalid-concern",
+    "commands": [
+      "insert",
+      "find"
+    ],
+    "behavior": "An insert with w:0 and j:true, a negative numeric w, nonboolean j or negative wtimeout fails argument validation in C. No command starts and the collection remains empty.",
+    "rules": [
+      "client.concern_invalid",
+      "client.find"
+    ],
+    "histories": [
+      "driver-invalid_concern"
+    ]
+  },
+  {
+    "id": "recovery.causality",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "find",
+      "getMore",
+      "aggregate",
+      "distinct",
+      "bulkWrite"
+    ],
+    "behavior": "Track operationTime and $clusterTime across majority operations and a write error. By default the explicit C session uses the preceding operation time as afterClusterTime where applicable. Opting out omits the lower bound without disabling clock tracking. Include a two-namespace client bulk with majority readback.",
+    "rules": [
+      "causal.clocks",
+      "causal.read",
+      "causal.write",
+      "client.causal",
+      "client.noncausal",
+      "client.clock_reply",
+      "client.operation_time",
+      "client.causal_bulk"
+    ],
+    "histories": [
+      "sessions-causal_insert",
+      "sessions-causal_update",
+      "sessions-causal_delete",
+      "sessions-causal_sequence",
+      "sessions-causal_error",
+      "driver-causal_None_False",
+      "driver-causal_True_False",
+      "driver-causal_False_False"
+    ]
+  },
+  {
+    "id": "recovery.snapshot",
+    "commands": [
+      "find",
+      "aggregate",
+      "distinct",
+      "getMore",
+      "count"
+    ],
+    "behavior": "Outside a transaction, bind the snapshot time from the first read, reuse the retained instant after intervening writes and verify the C getter. Reject snapshot count, competing time bounds and starting a transaction in a C snapshot session.",
+    "rules": [
+      "snapshot.select",
+      "snapshot.at",
+      "snapshot.unsupported",
+      "snapshot.conflict",
+      "client.snapshot_unset",
+      "client.snapshot_time",
+      "client.snapshot_read",
+      "client.snapshot_txn"
+    ],
+    "histories": [
+      "sessions-snapshot_find",
+      "sessions-snapshot_aggregate",
+      "sessions-snapshot_distinct",
+      "driver-snapshot_find",
+      "driver-snapshot_aggregate"
+    ]
+  },
+  {
+    "id": "recovery.retry-identity",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "find"
+    ],
+    "behavior": "Number each eligible single-document write and insert batch on its session. An immediate replay retains the original result with one data effect for either insert ordering. Keep multi-update, multi-delete and ordinary reads unnumbered.",
+    "rules": [
+      "retry.first",
+      "retry.repeat",
+      "find.read",
+      "client.retry_id",
+      "client.retry_excluded",
+      "client.find"
+    ],
+    "histories": [
+      "retry_single",
+      "retry_batch_True",
+      "retry_batch_False",
+      "driver-retry_eligibility"
+    ]
+  },
+  {
+    "id": "recovery.retry-images",
+    "commands": [
+      "findAndModify",
+      "find"
+    ],
+    "behavior": "Retry pre-image, post-image and removal requests under the original session and number. Return the original image and counts and read the document set after each replay.",
+    "rules": [
+      "retry.image",
+      "retry.repeat",
+      "find.read"
+    ],
+    "histories": [
+      "retry_images"
+    ]
+  },
+  {
+    "id": "recovery.read-loss",
+    "commands": [
+      "find",
+      "aggregate",
+      "getMore"
+    ],
+    "behavior": "After losing an initial C read reply, retry once when enabled and deliver the rows once. When disabled, report a socket error without rows. A lost getMore returns the delivered prefix and a socket error without replaying that continuation.",
+    "rules": [
+      "client.read_retry",
+      "client.read_disabled",
+      "client.read_more_loss"
+    ],
+    "histories": [
+      "driver-retry_find_True",
+      "driver-retry_aggregate_True",
+      "driver-retry_find_False",
+      "driver-retry_getMore_True"
+    ]
+  },
+  {
+    "id": "recovery.write-loss",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "find"
+    ],
+    "behavior": "Withhold a successful first write response. The C driver repeats once under the original session and transaction number. Require the original server counts, application result and one effect on readback, including an unordered batch.",
+    "rules": [
+      "client.retry_lost",
+      "client.retry_id",
+      "client.find"
+    ],
+    "histories": [
+      "driver-retry_lost_insert",
+      "driver-retry_lost_batch",
+      "driver-retry_lost_update",
+      "driver-retry_lost_delete"
+    ]
+  },
+  {
+    "id": "recovery.write-interruption",
+    "commands": [
+      "insert",
+      "update",
+      "findAndModify",
+      "find"
+    ],
+    "behavior": "Interrupt a retryable write before commit, after commit, or before both attempts commit. Require success with one effect after a single loss. After two pre-commit losses return a labeled socket failure without a third attempt or any change.",
+    "rules": [
+      "client.fault_commit",
+      "client.write_attempt",
+      "client.write_exhausted",
+      "client.find"
+    ],
+    "histories": [
+      "native-driver-published_retry_insertone_0",
+      "native-driver-published_retry_insertone_1",
+      "native-driver-published_retry_insertone_2",
+      "native-driver-published_retry_updateone_0",
+      "native-driver-published_retry_updateone_1",
+      "native-driver-published_retry_updateone_2",
+      "native-driver-published_retry_findoneandupdate_0",
+      "native-driver-published_retry_findoneandupdate_1",
+      "native-driver-published_retry_findoneandupdate_2"
+    ]
+  },
+  {
+    "id": "recovery.transaction-fields",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "find",
+      "getMore",
+      "aggregate",
+      "commitTransaction",
+      "abortTransaction"
+    ],
+    "behavior": "Open the transaction on its first statement with lsid, increasing int64 txnNumber, startTransaction true and autocommit false. Continue with the original identity and autocommit false. Keep read concern on the first statement and majority write concern on the terminal command.",
+    "rules": [
+      "txn.start",
+      "txn.continue",
+      "txn.read_level",
+      "txn.write_level",
+      "txn.private",
+      "cursor.more",
+      "txn.commit",
+      "txn.abort"
+    ],
+    "histories": [
+      "transactions-commit",
+      "transactions-abort",
+      "transactions-cursor"
+    ]
+  },
+  {
+    "id": "recovery.transaction-levels",
+    "commands": [
+      "find",
+      "insert",
+      "commitTransaction",
+      "abortTransaction"
+    ],
+    "behavior": "Start a read transaction with omitted, empty, local, majority or snapshot concern. Reject available, linearizable and unknown levels, then require NoSuchTransaction. Reject repeated majority or snapshot on the second find and allow the original read-only commit.",
+    "rules": [
+      "rc.isolation",
+      "rc.invalid",
+      "rc.repeat",
+      "rc.finish"
+    ],
+    "histories": [
+      "rc_isolation_replica"
+    ]
+  },
+  {
+    "id": "recovery.atomicity",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "findAndModify",
+      "find",
+      "commitTransaction",
+      "abortTransaction"
+    ],
+    "behavior": "Stage updates, removal, insertion and an image-returning modification across two collections. Private and outside reads diverge. Commit publishes all changes and abort discards all of them. A subsequent transaction on that session uses a higher number.",
+    "rules": [
+      "txn.private",
+      "txn.outside",
+      "txn.commit",
+      "txn.abort",
+      "find.read"
+    ],
+    "histories": [
+      "transactions-commit",
+      "transactions-abort"
+    ]
+  },
+  {
+    "id": "recovery.terminal-comments",
+    "commands": [
+      "commitTransaction",
+      "abortTransaction",
+      "find"
+    ],
+    "behavior": "Accept a structured comment at each successful terminal operation and independently verify the presence or absence of the staged writes after completion.",
+    "rules": [
+      "txn.comment",
+      "txn.commit",
+      "txn.abort",
+      "txn.outside"
+    ],
+    "histories": [
+      "transactions-completion_comments"
+    ]
+  },
+  {
+    "id": "recovery.isolation",
+    "commands": [
+      "insert",
+      "find",
+      "commitTransaction"
+    ],
+    "behavior": "Hold the second session’s original view across a concurrent commit. An outside reader sees only committed rows. For nonconflicting inserts into different collections preserve both effects in either commit order, including equal document keys.",
+    "rules": [
+      "txn.disjoint",
+      "txn.private",
+      "txn.outside",
+      "txn.commit",
+      "find.read"
+    ],
+    "histories": [
+      "transactions-isolation",
+      "transactions-disjoint"
+    ]
+  },
+  {
+    "id": "recovery.conflicts",
+    "commands": [
+      "insert",
+      "update",
+      "commitTransaction",
+      "find"
+    ],
+    "behavior": "A contending insert and a stale snapshot update fail with WriteConflict (112). A following commit fails with NoSuchTransaction (251). Require transient labeling without commit uncertainty, no loser writes and successful reuse with a new transaction number after contention.",
+    "rules": [
+      "txn.conflict",
+      "txn.stale",
+      "txn.gone",
+      "txn.outside",
+      "find.read"
+    ],
+    "histories": [
+      "transactions-conflict",
+      "transactions-stale"
+    ]
+  },
+  {
+    "id": "recovery.driver-state",
+    "commands": [
+      "update",
+      "commitTransaction",
+      "abortTransaction"
+    ],
+    "behavior": "Observe the C session state before and after transaction calls. Reject invalid transitions, w:0 and a malformed first update locally. Preserve the starting state after the malformed update. Empty completion and a repeated empty commit need no terminal command.",
+    "rules": [
+      "client.txn_begin",
+      "client.txn_state",
+      "client.txn_invalid",
+      "client.txn_empty",
+      "client.runner_starting",
+      "client.txn_commit",
+      "client.txn_abort"
+    ],
+    "histories": [
+      "driver-txn_local",
+      "driver-txn_runner_catalog_0",
+      "driver-txn_commit_program_5",
+      "driver-txn_commit_program_6",
+      "driver-txn_commit_program_0"
+    ]
+  },
+  {
+    "id": "recovery.driver-defaults",
+    "commands": [
+      "insert",
+      "commitTransaction",
+      "abortTransaction",
+      "find"
+    ],
+    "behavior": "Apply transaction settings per field from explicit options, session defaults and client settings in that order. Verify effective settings and terminal commands. A collection default of w:0 must not suppress the acknowledged transactional insert or its generated ID.",
+    "rules": [
+      "client.transaction_inherit",
+      "client.session_defaults",
+      "client.transaction_collection_default",
+      "client.txn_first",
+      "client.txn_commit",
+      "client.txn_abort",
+      "client.find"
+    ],
+    "histories": [
+      "driver-txn_defaults",
+      "driver-txn_collection_default_ordinary",
+      "driver-txn_collection_default_majority"
+    ]
+  },
+  {
+    "id": "recovery.driver-completion",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "find",
+      "getMore",
+      "commitTransaction",
+      "abortTransaction"
+    ],
+    "behavior": "The C driver starts locally, dispatches first and subsequent statements with the proper fields, and sends terminal commands to admin. Apply the commit limit only to commit. A repeated nonempty commit retains identity and uses majority with the configured or default retry timeout. Check final rows and state.",
+    "rules": [
+      "client.txn_begin",
+      "client.txn_first",
+      "client.txn_next",
+      "client.txn_commit",
+      "client.txn_abort",
+      "client.txn_repeat",
+      "client.txn_state",
+      "client.find"
+    ],
+    "histories": [
+      "driver-txn_commit_None",
+      "driver-txn_commit_5000",
+      "driver-txn_abort_5000"
+    ]
+  },
+  {
+    "id": "recovery.commit-acknowledgment",
+    "commands": [
+      "insert",
+      "commitTransaction",
+      "find"
+    ],
+    "behavior": "Committing with w:10 on a single voter publishes the insert but returns writeConcernError code 100. The C call fails in committed state without transient or unknown-result labels. Verify the row after releasing the explicit session.",
+    "rules": [
+      "client.commit_program",
+      "client.commit_unsatisfied",
+      "client.txn_commit",
+      "client.txn_state",
+      "client.find"
+    ],
+    "histories": [
+      "driver-txn_commit_program_3"
+    ]
+  },
+  {
+    "id": "recovery.transaction-bulk",
+    "commands": [
+      "bulkWrite",
+      "commitTransaction",
+      "find"
+    ],
+    "behavior": "Apply transaction fields on a first client bulkWrite on admin and leave per-statement concerns absent. Check individual results and commit overrides. Locally reject an explicit statement write concern, keeping the transaction empty for cleanup.",
+    "rules": [
+      "client.txn_bulk_first",
+      "client.txn_bulk_concern",
+      "client.txn_write_program",
+      "client.txn_empty",
+      "client.txn_commit",
+      "client.find"
+    ],
+    "histories": [
+      "driver-txn_writes_client-bulkWrite_0",
+      "driver-txn_writes_client-bulkWrite_1",
+      "driver-txn_writes_client-bulkWrite_2"
+    ]
+  },
+  {
+    "id": "recovery.shared-number",
+    "commands": [
+      "insert",
+      "commitTransaction",
+      "abortTransaction",
+      "find"
+    ],
+    "behavior": "Alternate ordinary retryable inserts and transaction starts on one explicit session. Preserve monotonic transaction numbers and causal bounds, omit transaction-only flags outside a transaction and read final ordered records after session release.",
+    "rules": [
+      "client.txn_shared_number",
+      "client.retry_id",
+      "client.commit_causal",
+      "client.txn_write_program",
+      "client.find"
+    ],
+    "histories": [
+      "driver-txn_writes_retryable-writes_0"
+    ]
+  },
+  {
+    "id": "recovery.catalog",
+    "commands": [
+      "create",
+      "createIndexes",
+      "listCollections",
+      "listIndexes",
+      "insert",
+      "find",
+      "commitTransaction",
+      "abortTransaction"
+    ],
+    "behavior": "At local read concern create a collection or build an index in a new empty namespace. Another C client can see the new catalog only after commit. Verify documents, namespace and index effects after both commit and abort.",
+    "rules": [
+      "txn.catalog_create",
+      "txn.catalog_build",
+      "txn.catalog_external",
+      "txn.commit",
+      "txn.abort",
+      "client.runner_catalog",
+      "client.runner_visibility"
+    ],
+    "histories": [
+      "txn-catalog-explicit_commit",
+      "txn-catalog-explicit_abort",
+      "txn-catalog-implicit_index_commit",
+      "txn-catalog-implicit_index_abort",
+      "driver-txn_runner_catalog_1",
+      "driver-txn_runner_catalog_2",
+      "driver-txn_runner_catalog_3",
+      "driver-txn_runner_catalog_4"
+    ]
+  },
+  {
+    "id": "recovery.catalog-errors",
+    "commands": [
+      "create",
+      "createIndexes",
+      "listCollections",
+      "listIndexes",
+      "find",
+      "abortTransaction"
+    ],
+    "behavior": "Reject explicit creation with majority or snapshot, a new index on an existing collection or after inserting into the new collection, and in-transaction catalog listings. Abort any live transaction and verify that the attempted changes remain invisible.",
+    "rules": [
+      "txn.catalog_level",
+      "txn.catalog_target",
+      "txn.catalog_listing",
+      "txn.catalog_cleanup",
+      "txn.catalog_external"
+    ],
+    "histories": [
+      "txn-catalog-reject_majority_create",
+      "txn-catalog-reject_majority_createIndexes",
+      "txn-catalog-reject_snapshot_create",
+      "txn-catalog-reject_snapshot_createIndexes",
+      "txn-catalog-reject_late_snapshot",
+      "txn-catalog-reject_empty",
+      "txn-catalog-reject_populated",
+      "txn-catalog-reject_explicit_data",
+      "txn-catalog-reject_listCollections",
+      "txn-catalog-reject_listIndexes"
+    ]
+  },
+  {
+    "id": "recovery.statement-interruption",
+    "commands": [
+      "insert",
+      "find",
+      "abortTransaction"
+    ],
+    "behavior": "Interrupt the first transactional insert or find with ordinary retries enabled. Require one attempt and a transient socket error. Abort on the same identity, discard the dirty server session and read an empty collection with a different implicit session.",
+    "rules": [
+      "client.fault_session",
+      "client.txn_statement_loss",
+      "client.txn_label",
+      "client.txn_dirty",
+      "client.txn_abort",
+      "client.find"
+    ],
+    "histories": [
+      "native-driver-txn_connection_insert_0",
+      "native-driver-txn_connection_find_0"
+    ]
+  },
+  {
+    "id": "recovery.commit-loss",
+    "commands": [
+      "update",
+      "insert",
+      "find",
+      "commitTransaction"
+    ],
+    "behavior": "While one C client sees its staged increment and insert, a second client reads only the original row. Discard a successful commit reply. Require a single internal commit retry under the same identity, majority acknowledgment, a successful C result and both effects exactly once for the second client.",
+    "rules": [
+      "client.txn_first",
+      "client.txn_next",
+      "client.txn_commit",
+      "client.txn_commit_loss",
+      "client.txn_observer",
+      "client.txn_state",
+      "client.find"
+    ],
+    "histories": [
+      "driver-txn_lost_commit"
+    ]
+  },
+  {
+    "id": "recovery.callback-deadline",
+    "commands": [
+      "insert",
+      "find",
+      "commitTransaction",
+      "abortTransaction"
+    ],
+    "behavior": "Exhaust the C callback deadline before a transient body failure or an uncertain or transient commit error returns. Preserve the terminal error and label, issue no further attempt and read back no visible insert.",
+    "rules": [
+      "client.fault_callback_deadline",
+      "client.fault_commit_uncertain_deadline",
+      "client.fault_commit_transient_deadline",
+      "client.txn_state",
+      "client.find"
+    ],
+    "histories": [
+      "native-driver-txn_timeout_callback",
+      "native-driver-txn_timeout_unknown",
+      "native-driver-txn_timeout_transient"
+    ]
+  },
+  {
+    "id": "recovery.restart",
+    "commands": [
+      "insert",
+      "update",
+      "delete",
+      "find"
+    ],
+    "behavior": "After journal acknowledgment or an explicit storage flush, interrupt the standalone process and restart it on the same data directory. Verify exactly the committed rows, including retained updates and removals, by a fresh read.",
+    "rules": [
+      "storage.journal",
+      "storage.flush",
+      "storage.recover",
+      "find.read"
+    ],
+    "histories": [
+      "reopen-journal",
+      "reopen-flush"
+    ]
+  },
+  {
+    "id": "recovery.session-restart",
+    "commands": [
+      "startSession",
+      "refreshSessions",
+      "endSessions"
+    ],
+    "behavior": "On the isolated session-store member, synchronize an active session, flush, restart, wait for the member to become primary and verify the unexpired identifier and owner before cleanup.",
+    "rules": [
+      "session.sync",
+      "session.records",
+      "session.reopen",
+      "session.end",
+      "storage.flush",
+      "replica.primary"
+    ],
+    "histories": [
+      "sessions-store_sync",
+      "sessions-store_restart"
+    ]
+  }
+]

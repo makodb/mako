@@ -1,0 +1,655 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "578dbc84c48c06165b8ccb127349a05442d5a244",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-read-deadline-v5",
+  "candidate_sha256": "bdf0bed71f1b39c88f9d9af2af0809ccceaf605be4d94d085f51c39b468bf52e",
+  "implemented": [
+    "positive maxTimeMS for ordinary find, aggregate and count",
+    "distinct and database-list filter expression interruption",
+    "cumulative cursor processing budgets excluding idle time",
+    "ordinary getMore maxTimeMS rejection without cursor destruction",
+    "typed read IDL errors and generic Decimal conversions"
+  ],
+  "reference_source_tag": "r8.0.38",
+  "validation": {
+    "mongodb_rust_tests": 265,
+    "new_native_tests": 3,
+    "exact_bson_fixtures": 222,
+    "fmt_clippy_build": "passed",
+    "targeted_python_checks": 20184,
+    "targeted_breakdown": {
+      "read_deadline_validation": 750,
+      "read_deadline_execution": 12,
+      "read_deadline_batches": 8,
+      "read_deadline_continuations": 98,
+      "read_deadline_database_listing": 2,
+      "operation_validation": 987,
+      "operation_deadlines": 4,
+      "count_parser": 559,
+      "count_queries": 8400,
+      "count_depth": 600,
+      "count_uuid_and_driver": 11,
+      "count_trials": 1270,
+      "count_trial_errors": 1344,
+      "count_exact_depth": 408,
+      "count_identifier_depth": 90,
+      "distinct_commands": 221,
+      "distinct_indexes": 1584,
+      "distinct_numeric_updates": 32,
+      "aggregate_cases": 3448,
+      "database_listing": 188,
+      "database_listing_phases": 48,
+      "database_listing_lifecycle": 58,
+      "database_listing_envelope": 62
+    },
+    "session_checks": 10204,
+    "overlap_checks": 991,
+    "unique_python_checks": 29397,
+    "new_registered_checks": 870,
+    "node_scenarios": 65,
+    "node_driver_files": 62
+  },
+  "failed_attempts": {
+    "native_v1": "missing bulk-write cursor initializer",
+    "native_v2": "$currentOp test used a non-admin database",
+    "differential_v1": "nine distinct Decimal conversion mismatches on native V3",
+    "listing_baseline_v1": "previous committed binary failed to interrupt a database filter; required killOp rescue after three seconds"
+  },
+  "source_binding": {
+    "native_input_files": 444,
+    "native_archive": "read-deadline-native-v5-source.zip",
+    "documentation_changed_after_build": [
+      "crates/mako-mongodb/README.md"
+    ],
+    "runtime_input_changes_after_completion": [
+      "tests/mongodb/compatibility.json"
+    ],
+    "python_archive": "read-deadline-checks-v2-source.zip"
+  },
+  "full_operation_failure": {
+    "source": "e561d895d697b8e4e790eddc9618f1dabeefce9e",
+    "exit": 1,
+    "completed_checks": 86,
+    "frozen_inputs_verified": 1769,
+    "stopped_database_files": 344,
+    "check": "database_listing_envelope",
+    "case": 47,
+    "issue": "Decimal128(1.5) supplies a one-millisecond deadline; exact success is timing-dependent. The parser case now has a generous budget, and expiration is tested separately.",
+    "evidence": "full-operation-failure-v2.json"
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1206112,
+    "node_scenarios": 65
+  },
+  "full_integration": "No new full-suite pass is claimed. The separate frozen record-sequence run uses the earlier listing assertion. This checkpoint requires its own frozen full run.",
+  "limitations": "36 partial and 124 pending commands; defaultMaxTimeMS, tailable/awaitData, complete validation/cancellation/resource audits, authentication, retryable writes, replicated transactions and distributed execution remain open.",
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "finalize_read_deadline_docs_v1.py": {
+      "sha256": "dd63027fbd87e176ea233a8fdd24407cb3735320ed190350b492a3dc7c51bae2",
+      "bytes": 13801
+    },
+    "freeze_read_deadline_final_source_v1.py": {
+      "sha256": "e9b9e32bcc04e424d4250e68f6e8a0559f122ccc4192249755d9e85b6803d6cd",
+      "bytes": 1676
+    },
+    "full-operation-failure-v2.json": {
+      "sha256": "ecf05d5aaf10776c1b9de41d099dcfeaaae23a1d42a801613d86a45dc88a0658",
+      "bytes": 73253
+    },
+    "full-operation-failure-verification-v2.log": {
+      "sha256": "ad0deee2f9bfd905a971d9ca475e2106e1bbc60ceb03f21c48ea42d0e74db0ba",
+      "bytes": 57
+    },
+    "full_operation_v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "full_operation_v1.log": {
+      "sha256": "f8c1fd2a445db8d550098ba4489e31b80629407ef65771c974e3c4ba64057ca4",
+      "bytes": 1887
+    },
+    "full_operation_v1_snapshot.json": {
+      "sha256": "0b97eeefb52709c2a9faa46e318944728129e8583d1eba712462cdbb82ad324b",
+      "bytes": 242982
+    },
+    "full_operation_v1_source.commit": {
+      "sha256": "cd19bec5d669490152a556a36effa8bd20faf0a54906857ee35a201e2fd02a4b",
+      "bytes": 41
+    },
+    "inspect_read_deadline_types_v1.py": {
+      "sha256": "27f0413920cd0522386a3c1b09f1b5bdf6876457dce3a3b81a67e1f97081e70f",
+      "bytes": 289
+    },
+    "inspect_read_deadline_validation_v1.py": {
+      "sha256": "a16d83704097274a75c3760707066e479718b881215f489e051644c6cd33fe12",
+      "bytes": 522
+    },
+    "instrument_full_read_deadline_v1.py": {
+      "sha256": "b478e012a7c795bc4234bca6904d46a42a37c5fafb2992ba28219c14858c03b4",
+      "bytes": 6375
+    },
+    "make_read_deadline_fixture_v1.py": {
+      "sha256": "8276f24990adde9bb77bab7f87ac0589ff14a8bf56a3d1b7f9101cd92b8c2357",
+      "bytes": 872
+    },
+    "make_read_deadline_fixture_v2.py": {
+      "sha256": "d84e6d66033e8cdcdeb45fcc5b6a04f025491d30898652b944770bbeeda83f1c",
+      "bytes": 918
+    },
+    "mako-mongodb-read-deadline-v3": {
+      "sha256": "c0696bded0f8be107ee143cb5368cc49332344c259eef915296ca40c94a29bbb",
+      "bytes": 79356720
+    },
+    "mako-mongodb-read-deadline-v4": {
+      "sha256": "3c91da3424d64d0a3b56251b36cb23bb0ab21ee21954ef5b2b00962117d358c5",
+      "bytes": 79357576
+    },
+    "mako-mongodb-read-deadline-v5": {
+      "sha256": "bdf0bed71f1b39c88f9d9af2af0809ccceaf605be4d94d085f51c39b468bf52e",
+      "bytes": 79359888
+    },
+    "mongodb_read_deadline_full_container_v1.sh": {
+      "sha256": "f45b57f1808e01f073458e27cf976e792b08212f6b07f1f64779024310abf145",
+      "bytes": 992
+    },
+    "probe_read_deadline_runtime_v1.py": {
+      "sha256": "92f1ed9535212661d2b1f178ca71239996903389c868a9d7f6e570fa27b84f12",
+      "bytes": 1892
+    },
+    "probe_read_deadline_validation_v1.py": {
+      "sha256": "f5d4f6831f187b4643948967935ccf8298d9b3d9ec29e299aaa4dcc102589856",
+      "bytes": 1654
+    },
+    "read-deadline-checks-v1-failure.txt": {
+      "sha256": "541ec2fd9c94150d7b5e08fe4f3c6be5f4746edbd59092c0a890f6cde61ff4a4",
+      "bytes": 3391
+    },
+    "read-deadline-checks-v1-inputs.json": {
+      "sha256": "f96d2c9fc903639ae1eb8f36cf909ae4e31509f8709d1fad71bc4cc6ba6510f1",
+      "bytes": 45244
+    },
+    "read-deadline-checks-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "read-deadline-checks-v1-observations.json": {
+      "sha256": "10feee6d06ad62c4be651435c883621eaf878e934da5edf9480d89ee345ad694",
+      "bytes": 733532
+    },
+    "read-deadline-checks-v1-reference.log": {
+      "sha256": "a7aaafc0d23a83b9ebf5924f4805ce011d92c68fa63fd58aa424ca246ebb93f2",
+      "bytes": 674765
+    },
+    "read-deadline-checks-v1-result.json": {
+      "sha256": "33d101b80f3dda8448ff44c4cf10df9f3cab135495950088b81e540302e12c1a",
+      "bytes": 48
+    },
+    "read-deadline-checks-v1-source.zip": {
+      "sha256": "d26bca338bf3cfe397fab448a0ac2145d87b92ff15e2334030c38ff86e570d09",
+      "bytes": 889295
+    },
+    "read-deadline-checks-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "read-deadline-checks-v1.log": {
+      "sha256": "e772ce4fb8dd4d8dbbfb10b24dd415f9a2ffbad0a84aaadebc432b3abea19148",
+      "bytes": 3420
+    },
+    "read-deadline-checks-v2-inputs.json": {
+      "sha256": "f1eb89f2243c3415bc66d51a828de540192703dd85ec59408da7c6ad32152357",
+      "bytes": 45244
+    },
+    "read-deadline-checks-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "read-deadline-checks-v2-observations.json": {
+      "sha256": "fd4659ba6253b2f4d85c1e034c740d4fe3970c67e51df163ac59748ed4847d16",
+      "bytes": 3073725
+    },
+    "read-deadline-checks-v2-reference.log": {
+      "sha256": "742ced6100926d0d0ed32c7d40b3d3f33184cbf40a48c4e51b5acf48f23085d9",
+      "bytes": 3932634
+    },
+    "read-deadline-checks-v2-result.json": {
+      "sha256": "99996514cce58f602039feed5b599bbe64ad32fe597bc4cec6074b09da436c15",
+      "bytes": 796
+    },
+    "read-deadline-checks-v2-results.json": {
+      "sha256": "3847e20c5e2faba4cd651b66ede076b0b18f2bbc8673d23c1c6e0ecd24e4d4af",
+      "bytes": 699
+    },
+    "read-deadline-checks-v2-source.zip": {
+      "sha256": "92cd540cbe7f633ad4a5a01baadba216943981681bdd9bd29826baf937442c44",
+      "bytes": 889706
+    },
+    "read-deadline-checks-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "read-deadline-checks-v2.log": {
+      "sha256": "b1ad53ee38ec6c112447ed1e3d5b4a9094e69d1cdfe4cd956c940941f82f06fd",
+      "bytes": 1884
+    },
+    "read-deadline-fixture-v1.json": {
+      "sha256": "990a14769b9032d18f687241f299d2e8558b1e2bf289dba6c12a46d6e590f9f1",
+      "bytes": 151
+    },
+    "read-deadline-fixture-v2.json": {
+      "sha256": "8b52cd4ca6306ac315c0e0861169c7dfec3f850f9b0afca93dee8dcdcabb5db0",
+      "bytes": 151
+    },
+    "read-deadline-listing-baseline-v1-failure.txt": {
+      "sha256": "198ff1262b3390a4abbd32b327cb1e1bd8e93cc7f04d1b495a3122814b04a0bc",
+      "bytes": 926
+    },
+    "read-deadline-listing-baseline-v1-inputs.json": {
+      "sha256": "276863d37a20aa75fb9a054d3c271c504e325c60fa0256a14b1269e4dd4bb8ab",
+      "bytes": 45246
+    },
+    "read-deadline-listing-baseline-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "read-deadline-listing-baseline-v1-observations.json": {
+      "sha256": "675fcba3669595f89854e5ca577d177eb21b7b7db179bbcab8de4aeca380e891",
+      "bytes": 3843
+    },
+    "read-deadline-listing-baseline-v1-reference.log": {
+      "sha256": "60fba224fa4e2c550152f36f4071f66867f809addabbd337a6f014da17c08971",
+      "bytes": 46009
+    },
+    "read-deadline-listing-baseline-v1-result.json": {
+      "sha256": "33d101b80f3dda8448ff44c4cf10df9f3cab135495950088b81e540302e12c1a",
+      "bytes": 48
+    },
+    "read-deadline-listing-baseline-v1-source.zip": {
+      "sha256": "985b061e18ec836442a78f5b8009c1c4f7df950a2bf760aae5b2403ff2933011",
+      "bytes": 889602
+    },
+    "read-deadline-listing-baseline-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "read-deadline-listing-baseline-v1.log": {
+      "sha256": "e60f9bf1f5ea672514d5b844c61b6ee471df4ef8d5eecaf0df95700e49b26d18",
+      "bytes": 961
+    },
+    "read-deadline-native-v1-inputs.json": {
+      "sha256": "674957816523ad1fd9637c913b152c1ae535773fdbd470ae6baf63cfea37b2ef",
+      "bytes": 51852
+    },
+    "read-deadline-native-v1-result.json": {
+      "sha256": "95a76bde59f2240d73c45671546d88dc2c5f721b5142e7d65cb57c116d215162",
+      "bytes": 281
+    },
+    "read-deadline-native-v1-source.zip": {
+      "sha256": "a9d9da504d0c472d9610f13de7b4bc476e316f21b7d19216a93f65150ccc0552",
+      "bytes": 2518870
+    },
+    "read-deadline-native-v1.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "read-deadline-native-v1.log": {
+      "sha256": "75d8b2965f690b2438af07c28189f95805332c61fe22c689d02cecb0fd100312",
+      "bytes": 5261
+    },
+    "read-deadline-native-v2-inputs.json": {
+      "sha256": "4a01536b92f34141f7a23f91566c925920af580d5bf030544587f76f1a219b31",
+      "bytes": 51852
+    },
+    "read-deadline-native-v2-result.json": {
+      "sha256": "95a76bde59f2240d73c45671546d88dc2c5f721b5142e7d65cb57c116d215162",
+      "bytes": 281
+    },
+    "read-deadline-native-v2-source.zip": {
+      "sha256": "9a5dd54c1c4a0aece1ccf736b5b8c5cd842364ae1387423da2f4d6ff36c1a48f",
+      "bytes": 2519186
+    },
+    "read-deadline-native-v2.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "read-deadline-native-v2.log": {
+      "sha256": "ee9576b431f72c5d34bebffb00899147f847caa5b75800fa01faa813c11d046f",
+      "bytes": 28478
+    },
+    "read-deadline-native-v3-inputs.json": {
+      "sha256": "fcf2e2a2e1db8fd599ae6698c2cd3b82314431a72f841c3d00dc0960a4d2becd",
+      "bytes": 51852
+    },
+    "read-deadline-native-v3-result.json": {
+      "sha256": "ad454a7ae5a072980d233e062d9cd9b824cf0964dbea493c1b4e4d0ae29c3b1f",
+      "bytes": 1018
+    },
+    "read-deadline-native-v3-source.zip": {
+      "sha256": "9072be6f389f5cae8b7d12b18e8d37b2f56c4e980adea29ee68e33a54fe4fc80",
+      "bytes": 2519242
+    },
+    "read-deadline-native-v3.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "read-deadline-native-v3.log": {
+      "sha256": "9fabc797860e2fb462c28247787b2257ba31c7b1a803f28c6dbcf6c2f7cf0faf",
+      "bytes": 40117
+    },
+    "read-deadline-native-v4-inputs.json": {
+      "sha256": "c8bdd68b0cc02c792f04725d7ea2ab3d2f6aaa7ec81a5d8c4770747f6404bca4",
+      "bytes": 51852
+    },
+    "read-deadline-native-v4-result.json": {
+      "sha256": "68673a793be7f92d77215d2952cccdc8c4f391c5d771bac95c3c11e4e5069b71",
+      "bytes": 1018
+    },
+    "read-deadline-native-v4-source.zip": {
+      "sha256": "0ac792cb936a949ad8966b513b80dddc7589de2f59044be0dfae97eaae6b1226",
+      "bytes": 2519487
+    },
+    "read-deadline-native-v4.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "read-deadline-native-v4.log": {
+      "sha256": "a8bc176a340cfb7070ee4b9dad25fb7aa722edb3858e7bd3afee1661e1ed092d",
+      "bytes": 40117
+    },
+    "read-deadline-native-v5-inputs.json": {
+      "sha256": "86e7c78bdde61a55d6d2e2a5ac28387e33f618dd7226437cfbbc87beb5ff23ea",
+      "bytes": 51852
+    },
+    "read-deadline-native-v5-result.json": {
+      "sha256": "4b30d17fbdb52c1a7ddb863ad7e065f5e90aa2cc870d5e7318a38c37f25ecdde",
+      "bytes": 1018
+    },
+    "read-deadline-native-v5-source.zip": {
+      "sha256": "6c6589dad62191e48a461eff00183df05b3173fd4c36a62f1d3126ec6e167316",
+      "bytes": 2519577
+    },
+    "read-deadline-native-v5.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "read-deadline-native-v5.log": {
+      "sha256": "c2c7433064f00489f123230cb73f63cc662aba9e1a8deba8712b1256846873db",
+      "bytes": 40117
+    },
+    "read-deadline-node-v1.log": {
+      "sha256": "1d235e6885f29c7737f5bd6d302ba750fb811fd6cbcfbf2a12d4961f1d309372",
+      "bytes": 4378
+    },
+    "read-deadline-node-v1_inputs.json": {
+      "sha256": "d5153ac17063a6b50243e1b3990a121f87bfd06f234d7d9d73928a922bc9278e",
+      "bytes": 44191
+    },
+    "read-deadline-node-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "read-deadline-node-v1_results.json": {
+      "sha256": "2aed33e60b72376e88baa5caaf406db22dc7ed5d3cdb382ddadf642725dc49da",
+      "bytes": 27
+    },
+    "read-deadline-node-v2.log": {
+      "sha256": "1d235e6885f29c7737f5bd6d302ba750fb811fd6cbcfbf2a12d4961f1d309372",
+      "bytes": 4378
+    },
+    "read-deadline-node-v2_inputs.json": {
+      "sha256": "4615434e9be5016b7d778cc2647194a001b9a0a59fae86b35e695cbce3e812b8",
+      "bytes": 44191
+    },
+    "read-deadline-node-v2_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "read-deadline-node-v2_results.json": {
+      "sha256": "2aed33e60b72376e88baa5caaf406db22dc7ed5d3cdb382ddadf642725dc49da",
+      "bytes": 27
+    },
+    "read-deadline-reference-sources-v1.json": {
+      "sha256": "3da8b6131f6614970c4b2c4c835a9103d6089f5a67d646ec668ea42b197e0070",
+      "bytes": 2032
+    },
+    "read-deadline-reference-sources-v2.json": {
+      "sha256": "ab4a578a6052a8fa487c75ef49b93b5b254da55999529c3e84dca28731c5403f",
+      "bytes": 1546
+    },
+    "read-deadline-reference-tree-v2.json": {
+      "sha256": "0239efdf4f80b2fa49215cd9b4e7e3358f0a57db33e298d2751487f8e81eec6d",
+      "bytes": 10082746
+    },
+    "read-deadline-reference-v1-aggregate_command.idl": {
+      "sha256": "a2240f0f27b292f9747ab303330212d19189fd70a9f779c4ca976ce2ae7f42d6",
+      "bytes": 19023
+    },
+    "read-deadline-reference-v1-count_command.idl": {
+      "sha256": "8d2e873ca122cfaf3496cd068d2a8c411cea79746d3159dba5b2a4b0f725d2cf",
+      "bytes": 5274
+    },
+    "read-deadline-reference-v1-find_command.idl": {
+      "sha256": "33d22970edfd64d78a343c14d33c74dd284afd22989fd5ef7523c4452baa4ec4",
+      "bytes": 11257
+    },
+    "read-deadline-reference-v1-getmore_command.idl": {
+      "sha256": "0716c22e19d93a1dea8e0358aefc06df582472fc00eb99047a9929f8526924a6",
+      "bytes": 3246
+    },
+    "read-deadline-reference-v2-count_cmd.cpp": {
+      "sha256": "673d10da2e857c4ce59faa33ba695a8ba3d5c4e9eda1e94e26716a922a1a66b8",
+      "bytes": 18197
+    },
+    "read-deadline-reference-v2-find_cmd.cpp": {
+      "sha256": "5cc9907b51ae4dc262bcbd7a3d089285f55545e255c6272d1b61491a2a5d943f",
+      "bytes": 53517
+    },
+    "read-deadline-reference-v2-generic_argument.idl": {
+      "sha256": "8cf10903d72ca198dfc50284c146b8f375a5f8104605ac6f1d653d1cace90095",
+      "bytes": 12992
+    },
+    "read-deadline-reference-v2-getmore_cmd.cpp": {
+      "sha256": "8be69e65703f0762f025a511751b3262a672cd4e516e48bd008eaadd6152cef2",
+      "bytes": 51384
+    },
+    "read-deadline-reference-v2-max_time_ms_parser.cpp": {
+      "sha256": "6020b11bbd9803d2edd5c8fc9963324064f8c9322bbbb4ce2cb480aa4d2d394c",
+      "bytes": 3955
+    },
+    "read-deadline-reference-v2-run_aggregate.cpp": {
+      "sha256": "eaed775d16e313f49e15700c44019e2b9576ef7bdec8a226e99b98f7f9b75035",
+      "bytes": 85301
+    },
+    "read-deadline-runtime-compare-v1-inputs.json": {
+      "sha256": "f96d2c9fc903639ae1eb8f36cf909ae4e31509f8709d1fad71bc4cc6ba6510f1",
+      "bytes": 45244
+    },
+    "read-deadline-runtime-compare-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "read-deadline-runtime-compare-v1-observations.json": {
+      "sha256": "35cf029f235953d965ad4369141186a5bd445b2fbef6276d3fe6695356961af7",
+      "bytes": 465934
+    },
+    "read-deadline-runtime-compare-v1-reference.log": {
+      "sha256": "99e37347ca7b08342adf51539e2d2e45ac03411ff1029c3d1785ae9322d477f2",
+      "bytes": 425828
+    },
+    "read-deadline-runtime-compare-v1-result.json": {
+      "sha256": "078434541bfcb288874eb566319fa13a6d445f6e70808af057e2795582e4b168",
+      "bytes": 158
+    },
+    "read-deadline-runtime-compare-v1-results.json": {
+      "sha256": "e557c3271edb09b1e5b541c236dcf37df445855c01cff60ea1ac81942bff25af",
+      "bytes": 103
+    },
+    "read-deadline-runtime-compare-v1-source.zip": {
+      "sha256": "d26bca338bf3cfe397fab448a0ac2145d87b92ff15e2334030c38ff86e570d09",
+      "bytes": 889295
+    },
+    "read-deadline-runtime-compare-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "read-deadline-runtime-compare-v1.log": {
+      "sha256": "41801c8397d85a2209ae413fcd9c17776a86647e159baf307a9c1743f0c3db38",
+      "bytes": 189
+    },
+    "read-deadline-runtime-reference-v1-inputs.json": {
+      "sha256": "55c7a048ab6367c06495a833935fd665386135174401341c99d3792090d1833a",
+      "bytes": 43229
+    },
+    "read-deadline-runtime-reference-v1-mongod.log": {
+      "sha256": "34298625ec770b726cf589058452eda53d731b330e53a3c20e819b9901277f8d",
+      "bytes": 424032
+    },
+    "read-deadline-runtime-reference-v1-read_deadline_batches-observations.json": {
+      "sha256": "3e81430ef46c9ec074746f07dbe13833ed401a1a69e060ffa73c15d8d6bb7952",
+      "bytes": 23974
+    },
+    "read-deadline-runtime-reference-v1-read_deadline_continuations-observations.json": {
+      "sha256": "11da7e329cb1cbdfa56afdbd579cb741235d03f4a048441ba650a72bab0bf868",
+      "bytes": 180130
+    },
+    "read-deadline-runtime-reference-v1-read_deadline_execution-observations.json": {
+      "sha256": "9dfd429e02c2a1d1c4b67ca5dfc8e28af56da6cfc36a3d3721e2087d37e76838",
+      "bytes": 12435
+    },
+    "read-deadline-runtime-reference-v1-result.json": {
+      "sha256": "0a63a6a9863231ae88a61a6d3aaacc95de81dc07a9fb2b2315a333ad28b1fda7",
+      "bytes": 40
+    },
+    "read-deadline-runtime-reference-v1-source.zip": {
+      "sha256": "67f53590567c478769313a3673796e7e507cda2797f05fef38afedc62407360c",
+      "bytes": 887983
+    },
+    "read-deadline-runtime-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "read-deadline-runtime-reference-v1.log": {
+      "sha256": "9dd610723c490ac510fd315f70eab87cb4a2ca2cf15189554b2e3147af88cabe",
+      "bytes": 208
+    },
+    "read-deadline-sessions-v1-inputs.json": {
+      "sha256": "0267b4f63eea498238a0ba9535653c1783abfbbed0ba287a85628f6fec37e28f",
+      "bytes": 45244
+    },
+    "read-deadline-sessions-v1-observations.json": {
+      "sha256": "5849cd9647b0326693693b55384bb1d6638489ddc9cbb4fd92a8562ce852a7a5",
+      "bytes": 18803316
+    },
+    "read-deadline-sessions-v1-result.json": {
+      "sha256": "e119987c955b551f4ba1c57df7914488e0030675c952cc40f6906232c2ea5ff4",
+      "bytes": 34
+    },
+    "read-deadline-sessions-v1-source.zip": {
+      "sha256": "1a91b6958dafac5f48f89426e5929644e1f6dd970f8c02d86e88e761d8e2867c",
+      "bytes": 889706
+    },
+    "read-deadline-sessions-v1.log": {
+      "sha256": "1b0a3d36898d82c89ebd2f0b0411d734bd7ff4f80929f57c94963fe6f5b391f1",
+      "bytes": 45
+    },
+    "read-deadline-validation-reference-v1-inputs.json": {
+      "sha256": "d7f82841818ec547a91bd7c4877c854a56e66ab01816beb7b0e0aec6007782a4",
+      "bytes": 43111
+    },
+    "read-deadline-validation-reference-v1-mongod.log": {
+      "sha256": "73aa3bc7b49ccaa7ce3def94ff04c65a63911a6ea6f49d1e94bad03be8623067",
+      "bytes": 672607
+    },
+    "read-deadline-validation-reference-v1-observations.json": {
+      "sha256": "62057b88dd9ba13fdbc40dcb25bfd807a35a54392a3784f68d2da22337016949",
+      "bytes": 339153
+    },
+    "read-deadline-validation-reference-v1-result.json": {
+      "sha256": "cf9a0c11563efa8327a4fb69821db53627ef1bfb068d692e583dcada94661cc6",
+      "bytes": 40
+    },
+    "read-deadline-validation-reference-v1-source.zip": {
+      "sha256": "3398d5b930604b750f5f10a20a6d92e73b79eb8d6b2ac2f8a5e7a047323d156a",
+      "bytes": 885845
+    },
+    "read-deadline-validation-reference-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "read-deadline-validation-reference-v1.log": {
+      "sha256": "35b56e0fe929f2ee719197376094b0455d80e2f8ec5d40db89170e580478857b",
+      "bytes": 13
+    },
+    "read_read_deadline_sources_v1.py": {
+      "sha256": "8d67f362b83d7c709b1707b119eece72c27b5e53b53e720456ead4f8eac60b3e",
+      "bytes": 1097
+    },
+    "read_read_deadline_sources_v2.py": {
+      "sha256": "dbe708f3dfa15fa096f05975a2239bcaae70c9ee79eb7077a06d35088609a726",
+      "bytes": 1070
+    },
+    "record_read_deadline_commit_v1.py": {
+      "sha256": "4de10433dfcd0362d513d86dbbc77e262c6b8221169506ab742d6ba3b3e19761",
+      "bytes": 1435
+    },
+    "run_full_read_deadline_v1.py": {
+      "sha256": "4d5e3235ebbb3219650a9ad97ee3767c7850cb0d9b8cb979a1ac2261f1aa879a",
+      "bytes": 4049
+    },
+    "run_read_deadline_checks_v1.py": {
+      "sha256": "16c7cf2ac38cea260ce1d01e0cd8e24add05ae156d3b83e2f373f97113d490e9",
+      "bytes": 3575
+    },
+    "run_read_deadline_checks_v2.py": {
+      "sha256": "70427fdb6c5bb4034cc968a12738107077c7ba6b3e271c0a62bd894567b675ba",
+      "bytes": 3854
+    },
+    "run_read_deadline_listing_baseline_v1.py": {
+      "sha256": "c371978848ac68427237fbe677e6acbac33676083df1be4eec39573338a7920f",
+      "bytes": 3045
+    },
+    "run_read_deadline_native_v1.py": {
+      "sha256": "d831bc38fa079e63ca329fffc7db2cb12f13f148c3195c3dc2b6a9c133f1ec82",
+      "bytes": 2296
+    },
+    "run_read_deadline_native_v2.py": {
+      "sha256": "34fe7351ca955e5727ada90c92891a41f42e62946d63bd0deaa5272f2926c9e9",
+      "bytes": 2296
+    },
+    "run_read_deadline_native_v3.py": {
+      "sha256": "a2b5edbc66164cf5ba4bde77144badd90a05ff08eb9ec1786a7660d6cedcb505",
+      "bytes": 2296
+    },
+    "run_read_deadline_native_v4.py": {
+      "sha256": "5a3b44f2070c219b91a5e4b1b0d4427a68b051073fbbf3423143f55f86c8f8ad",
+      "bytes": 2296
+    },
+    "run_read_deadline_native_v5.py": {
+      "sha256": "6af5b6798689330530494a080ae8e130fbb9efe11c3fd490d4d56bc7da280fb2",
+      "bytes": 2296
+    },
+    "run_read_deadline_node_all_v1.py": {
+      "sha256": "794f976014df0d866b172996b6aa87c02bf9398ead21756d35587936b86092ac",
+      "bytes": 2079
+    },
+    "run_read_deadline_runtime_compare_v1.py": {
+      "sha256": "a48d616a05a1468d12df22b29e7c509a5ed288ccc42e8f5635be2090a7fa5345",
+      "bytes": 3048
+    },
+    "run_read_deadline_sessions_v1.py": {
+      "sha256": "92de565059e34572ef525d2e9daed2f6df7420548e9280b827a83f8bf42f0ade",
+      "bytes": 2747
+    },
+    "verify_full_operation_failure_v2.py": {
+      "sha256": "b163d3013bb9be37c28d319b580677526c07a64af8beecca459fea51e66c8b32",
+      "bytes": 1788
+    },
+    "verify_full_read_deadline_v1.py": {
+      "sha256": "cc98763d61ba5a381cf657bd95757638040777052e76099e6483959a7e9eccf7",
+      "bytes": 1979
+    }
+  }
+}

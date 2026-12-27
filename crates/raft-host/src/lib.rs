@@ -110,8 +110,26 @@ pub struct Status {
     pub is_leader: bool,
     pub committed: Position,
     pub applied: Position,
+    /// Most recent durable application snapshot on this host.
+    pub checkpoint: Position,
+    /// Sum of applied command payload sizes after the checkpoint.
+    pub applied_bytes_since_checkpoint: u64,
     pub durable_sequence: u64,
     pub failure: Option<String>,
+}
+
+/// A remote host's observation at the time of a diagnostic RPC. This is
+/// neither evidence of a local election nor a substitute for a read barrier.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct PeerStatus {
+    pub node: u16,
+    pub term: u64,
+    pub leader: Option<u16>,
+    pub is_leader: bool,
+    pub electable: bool,
+    pub recovering: bool,
+    pub committed: Position,
+    pub applied: Position,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AdmissionError {
@@ -236,12 +254,115 @@ impl Drop for Shared {
 pub struct Host {
     shared: Arc<Shared>,
 }
+
+/// While this lease lives, the host still persists Raft traffic but cannot
+/// apply another entry, publish a checkpoint, or start a local election.
+/// Dropping the lease resumes application even if the caller is interrupted.
+#[must_use]
+pub struct ApplicationPause {
+    _lease: Arc<()>,
+    pub position: Position,
+}
+
 impl Host {
     pub fn start(config: Config, machine: Arc<dyn StateMachine>) -> Result<Self, HostError> {
         runtime::start(config, machine)
     }
     pub fn status(&self) -> Status {
         self.shared.status.lock().clone()
+    }
+
+    /// Drain any already dispatched apply before returning the stable prefix.
+    /// The owner loop only holds a weak reference so timeout, client shutdown
+    /// and dropping the last host never need to enqueue an unlock request.
+    pub fn pause_application(&self, timeout: Duration) -> Result<ApplicationPause, HostError> {
+        let lease = Arc::new(());
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.shared
+            .tx
+            .try_send(runtime::Message::Pause(Arc::downgrade(&lease), tx))
+            .map_err(|_| HostError::Unavailable("application control queue unavailable".into()))?;
+        let position = rx.recv_timeout(timeout).map_err(|err| match err {
+            mpsc::RecvTimeoutError::Timeout => HostError::Timeout,
+            mpsc::RecvTimeoutError::Disconnected => HostError::Unknown,
+        })??;
+        Ok(ApplicationPause {
+            _lease: lease,
+            position,
+        })
+    }
+
+    fn control(&self, action: runtime::ElectionControl) -> Result<(), HostError> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.shared
+            .tx
+            .try_send(runtime::Message::Election(action, tx))
+            .map_err(|_| HostError::Unavailable("election control queue unavailable".into()))?;
+        rx.recv().unwrap_or(Err(HostError::Unknown))
+    }
+
+    /// Leave leadership only in the expected term. The holdoff affects local
+    /// candidacy only. This host still persists entries and votes for peers.
+    pub fn step_down(&self, term: u64, until: Instant) -> Result<(), HostError> {
+        self.control(runtime::ElectionControl::Resign { term, until })
+    }
+
+    /// Temporarily suppress elections on a follower. The caller owns the
+    /// deadline and must explicitly leave recovery mode when it is finished.
+    pub fn defer_election(&self, until: Instant, recovering: bool) -> Result<(), HostError> {
+        self.control(runtime::ElectionControl::Defer { until, recovering })
+    }
+
+    /// Ask the Raft core to start a real election. Success only signifies that
+    /// the request was accepted. Use a read barrier to verify a new leader.
+    pub fn campaign(&self) -> Result<(), HostError> {
+        self.control(runtime::ElectionControl::Campaign)
+    }
+
+    fn inspect(&self) -> Result<mpsc::Receiver<PeerStatus>, HostError> {
+        let (sender, receiver) = mpsc::channel();
+        self.shared
+            .tx
+            .try_send(runtime::Message::Inspect(sender))
+            .map_err(|_| HostError::Unavailable("peer status queue unavailable".into()))?;
+        Ok(receiver)
+    }
+
+    /// Check application of an already committed prefix. Stop as soon as
+    /// enough remote voters reply, even if some are offline. This observation
+    /// cannot establish leadership or authorize a new commit.
+    pub fn peers_applied(
+        &self,
+        index: u64,
+        required: usize,
+        timeout: Duration,
+    ) -> Result<bool, HostError> {
+        let start = Instant::now();
+        let receiver = self.inspect()?;
+        let mut remaining = required;
+        while remaining > 0 {
+            let Ok(report) = receiver.recv_timeout(timeout.saturating_sub(start.elapsed())) else {
+                return Ok(false);
+            };
+            if report.applied.index >= index {
+                remaining -= 1;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Request current positions from the other voters. Returns the replies
+    /// available by the deadline. Missing, stopped or busy peers are omitted.
+    /// No replies are counted as votes or used to advance the commit index.
+    pub fn peer_status(&self, timeout: Duration) -> Result<Vec<PeerStatus>, HostError> {
+        let start = Instant::now();
+        let receiver = self.inspect()?;
+        let mut reports = Vec::new();
+        while let Ok(report) = receiver.recv_timeout(timeout.saturating_sub(start.elapsed())) {
+            reports.push(report);
+        }
+        reports.sort_unstable_by_key(|r| r.node);
+        Ok(reports)
     }
     /// Test-only network partition: reject inbound and outbound Raft traffic
     /// while the host, application and client-facing threads remain alive.

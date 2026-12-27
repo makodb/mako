@@ -1,0 +1,7 @@
+{"line": 52, "filename": "filename", "data": "", "size": 4, "metadata": null, "legacyDigest": "d41d8cd98f00b204e9800998ecf8427e"}
+{"line": 103, "filename": "filename", "data": "11", "size": 4, "metadata": null, "legacyDigest": "47ed733b8d10be225eceba344d533586"}
+{"line": 170, "filename": "filename", "data": "112233", "size": 4, "metadata": null, "legacyDigest": "bafae3a174ab91fc70db7a6aa50f4f52"}
+{"line": 237, "filename": "filename", "data": "11223344", "size": 4, "metadata": null, "legacyDigest": "7e7c77cff5705d1f7574a25ef6662117"}
+{"line": 304, "filename": "filename", "data": "1122334455", "size": 4, "metadata": null, "legacyDigest": "283d4fea5dded59cf837d3047328f5af"}
+{"line": 389, "filename": "filename", "data": "1122334455667788", "size": 4, "metadata": null, "legacyDigest": "dd254cdc958e53abaa67da9f797125f5"}
+{"line": 474, "filename": "filename", "data": "11", "size": 4, "metadata": {"x": 1}, "legacyDigest": "47ed733b8d10be225eceba344d533586"}
