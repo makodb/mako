@@ -1,0 +1,5 @@
+{"name": "bson_init_static", "return": "bool", "arguments": "bson_t *b, const uint8_t *data, size_t length", "path": "src/libbson/src/bson/bson.h", "line": 187}
+{"name": "bson_as_canonical_extended_json", "return": "char *", "arguments": "const bson_t *bson, size_t *length", "path": "src/libbson/src/bson/bson.h", "line": 495}
+{"name": "bson_as_relaxed_extended_json", "return": "char *", "arguments": "const bson_t *bson, size_t *length", "path": "src/libbson/src/bson/bson.h", "line": 535}
+{"name": "bson_new_from_json", "return": "bson_t *", "arguments": "const uint8_t *data, ssize_t len, bson_error_t *error", "path": "src/libbson/src/bson/bson.h", "line": 167}
+{"name": "bson_decimal128_from_string", "return": "bool", "arguments": "const char *string, bson_decimal128_t *dec", "path": "src/libbson/src/bson/bson-decimal128.h", "line": 53}

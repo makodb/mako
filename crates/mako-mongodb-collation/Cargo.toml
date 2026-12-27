@@ -1,0 +1,17 @@
+[package]
+name = "mako-mongodb-collation"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Unicode collation through the pinned ICU C API for MongoDB 8.0"
+
+[build-dependencies]
+pkg-config = "0.3"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

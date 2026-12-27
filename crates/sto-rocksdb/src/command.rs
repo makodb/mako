@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 
 // Materialization can contain rows plus the retained transaction metadata.
 pub const MAX_COMMAND_BYTES: usize = 2 * sto_core::limits::MAX_MESSAGE_BYTES;
+/// Opt-in encoded redo budget when one transaction must also include log
+/// entries, change images and retry state. Individual row limits are unchanged.
+pub const MAX_REPLICATED_BYTES: usize = 128 * 1024 * 1024;
 pub const MAX_KEY_BYTES: usize = 1024 * 1024;
 pub const MAX_OPERATIONS: usize = 100_000;
 const MAGIC: &[u8; 8] = b"STORDB01";
@@ -93,6 +96,9 @@ impl Command {
         Ok(command)
     }
     pub fn validate(&self) -> Result<()> {
+        self.validate_with_limit(MAX_COMMAND_BYTES)
+    }
+    fn validate_with_limit(&self, limit: usize) -> Result<()> {
         match &self.body {
             CommandBody::CreateTable { name } => {
                 if name.is_empty() || name.len() > 4096 {
@@ -103,7 +109,11 @@ impl Command {
                 mutations,
                 count_deltas,
             } => {
-                transaction_layout(mutations.iter().map(MutationRef::from), Some(count_deltas))?;
+                transaction_layout(
+                    mutations.iter().map(MutationRef::from),
+                    Some(count_deltas),
+                    limit,
+                )?;
             }
         }
         Ok(())
@@ -125,11 +135,15 @@ impl Command {
                 self.request,
                 mutations.iter().map(MutationRef::from),
                 Some(count_deltas),
+                MAX_COMMAND_BYTES,
             ),
         }
     }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() > MAX_COMMAND_BYTES {
+        Self::decode_with_limit(bytes, MAX_COMMAND_BYTES)
+    }
+    pub(crate) fn decode_with_limit(bytes: &[u8], limit: usize) -> Result<Self> {
+        if bytes.len() > limit {
             return Err(Error::TooLarge);
         }
         let mut input = Decoder(bytes);
@@ -200,7 +214,7 @@ impl Command {
             request,
             body,
         };
-        command.validate()?;
+        command.validate_with_limit(limit)?;
         Ok(command)
     }
 }
@@ -212,8 +226,9 @@ pub(crate) fn encode_transaction<'a>(
     request: RequestId,
     mutations: impl ExactSizeIterator<Item = MutationRef<'a>> + Clone,
     expected_deltas: Option<&BTreeMap<u64, i64>>,
+    limit: usize,
 ) -> Result<Vec<u8>> {
-    let (deltas, length) = transaction_layout(mutations.clone(), expected_deltas)?;
+    let (deltas, length) = transaction_layout(mutations.clone(), expected_deltas, limit)?;
     let mut out = encode_header(group, request, length);
     out.push(2);
     put_u32(&mut out, mutations.len())?;
@@ -247,6 +262,7 @@ fn encode_header(group: u64, request: RequestId, capacity: usize) -> Vec<u8> {
 fn transaction_layout<'a>(
     mutations: impl ExactSizeIterator<Item = MutationRef<'a>>,
     expected_deltas: Option<&BTreeMap<u64, i64>>,
+    limit: usize,
 ) -> Result<(BTreeMap<u64, i64>, usize)> {
     if mutations.len() == 0 || mutations.len() > MAX_OPERATIONS {
         return Err(Error::InvalidCommand("mutation count"));
@@ -274,7 +290,7 @@ fn transaction_layout<'a>(
             .and_then(|size| size.checked_add(mutation.key.len()))
             .and_then(|size| size.checked_add(value_length))
             .ok_or(Error::TooLarge)?;
-        if length > MAX_COMMAND_BYTES {
+        if length > limit || value_length > MAX_COMMAND_BYTES + 4 {
             return Err(Error::TooLarge);
         }
         *deltas.entry(mutation.table).or_default() +=
@@ -287,7 +303,7 @@ fn transaction_layout<'a>(
     length = length
         .checked_add(deltas.len().checked_mul(16).ok_or(Error::TooLarge)?)
         .ok_or(Error::TooLarge)?;
-    if length > MAX_COMMAND_BYTES {
+    if length > limit {
         return Err(Error::TooLarge);
     }
     Ok((deltas, length))
@@ -311,7 +327,7 @@ fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
         .len()
         .checked_add(4)
         .and_then(|size| size.checked_add(bytes.len()))
-        .is_none_or(|size| size > MAX_COMMAND_BYTES)
+        .is_none_or(|size| size > MAX_REPLICATED_BYTES)
     {
         return Err(Error::TooLarge);
     }

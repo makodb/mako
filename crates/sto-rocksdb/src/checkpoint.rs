@@ -135,7 +135,11 @@ impl Database {
         let rocks = if current.name == name {
             current.rocks.clone()
         } else {
-            Arc::new(open_image(&self.root.join(&name), self.sync_writes)?)
+            Arc::new(open_image(
+                &self.root.join(&name),
+                self.sync_writes,
+                self.block_layout,
+            )?)
         };
         if rocks.get(crate::distributed::IDENTITY)?.as_deref() != Some(identity) {
             return Err(Error::Corruption(
@@ -170,7 +174,11 @@ impl Database {
                 return Err(Error::Corruption("checkpoint term mismatch".into()));
             }
             let name = self.stage_checkpoint_locked(source, expected)?;
-            let rocks = Arc::new(open_image(&self.root.join(&name), self.sync_writes)?);
+            let rocks = Arc::new(open_image(
+                &self.root.join(&name),
+                self.sync_writes,
+                self.block_layout,
+            )?);
             if read_position(&rocks)? != expected {
                 return Err(Error::Corruption("staged position changed".into()));
             }
@@ -313,7 +321,7 @@ fn validate_native(
             "missing native checkpoint CURRENT".into(),
         ));
     }
-    let rocks = open_image(path, sync_writes)?;
+    let rocks = open_image(path, sync_writes, crate::BlockLayout::Default)?;
     let expected_format = format_bytes(group, sync_writes);
     if rocks.get(FORMAT)?.as_deref() != Some(expected_format.as_slice())
         || rocks.get(crate::distributed::PROFILE)?.as_deref()
@@ -366,9 +374,14 @@ fn sync_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn open_image(path: &Path, sync_writes: bool) -> Result<RocksBlobs> {
+fn open_image(
+    path: &Path,
+    sync_writes: bool,
+    block_layout: crate::BlockLayout,
+) -> Result<RocksBlobs> {
     Ok(RocksBlobs::open_existing_strict(
         path,
         durability(sync_writes),
+        block_layout,
     )?)
 }

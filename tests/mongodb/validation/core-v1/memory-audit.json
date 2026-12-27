@@ -1,0 +1,98 @@
+{
+  "binarySHA256": "f151eb350dce9709c79cd6565dd578b358534c82cb0f1141d903ebeb3d68b69b",
+  "comparisonVerdict": "public-difference",
+  "comparisons": {
+    "publishedChecks": {
+      "checked": 17,
+      "matched": 3
+    },
+    "publishedExamples": {
+      "checked": 0,
+      "matched": 0
+    },
+    "sourceReviews": {
+      "checked": 0,
+      "matched": 0
+    }
+  },
+  "driverRuntime": {
+    "calls": 13,
+    "history": "driver-runtime-release",
+    "historySHA256": "f7403a898f1b4a98e4ccea95f03ed1513744b7798755edd75b2d3e87538e6e91",
+    "libmongoc": "2.6.1"
+  },
+  "driverSHA256": "e2e9b800dc14ab1f8654d164905e61769dfc311fed3143ccc7961bf4b93ae983",
+  "excludedHistories": [
+    "reopen-journal",
+    "reopen-flush",
+    "indexes_hidden_restart",
+    "schema_reopen",
+    "sessions-store_restart",
+    "rename_restart"
+  ],
+  "harnessSHA256": "c99b0895b1dea92b781192fc349c0a216110c191a872663464a89be1cb10449d",
+  "implementationSHA256": "de49df1423be21e853ac0d71cc9ac86cf35fb7abd9117004a5a23ffbd1abc6f1",
+  "offlineChecks": {
+    "checksUTC": "2026-12-26T22:47:17.584020+00:00",
+    "modules": 854,
+    "preparationSeconds": 83.913,
+    "preparationUTC": "2026-12-26T22:45:53.670768+00:00",
+    "seconds": 59.734,
+    "tests": 4193,
+    "workers": 6
+  },
+  "passedBehaviors": {
+    "exchange": 51,
+    "recovery": 35,
+    "semantics": 53
+  },
+  "passedHistories": 912,
+  "passedSteps": 6556,
+  "pendingDurable": [
+    "semantics.ddl-restart",
+    "recovery.restart",
+    "recovery.session-restart"
+  ],
+  "profiles": {
+    "auth-standalone": {
+      "calls": 22,
+      "histories": 22,
+      "setups": 0,
+      "steps": 22
+    },
+    "replica": {
+      "calls": 819,
+      "histories": 102,
+      "setups": 1,
+      "steps": 1373
+    },
+    "secure": {
+      "calls": 37,
+      "histories": 3,
+      "setups": 0,
+      "steps": 38
+    },
+    "session-store": {
+      "calls": 0,
+      "histories": 14,
+      "setups": 7,
+      "steps": 142
+    },
+    "standalone": {
+      "calls": 2287,
+      "histories": 756,
+      "setups": 0,
+      "steps": 4820
+    },
+    "test-replica": {
+      "calls": 135,
+      "histories": 15,
+      "setups": 1,
+      "steps": 161
+    }
+  },
+  "reportSHA256": "d67dbfcc488e903ed74d451c5903f15004822ea89feab592a3a2937f09f63c55",
+  "specSHA256": "524e8b388cc3510b95dea54f9ac04f3fb6aa3c192712cbfcf04bbfd901f401bd",
+  "target": "memory",
+  "verdict": "memory-only"
+}

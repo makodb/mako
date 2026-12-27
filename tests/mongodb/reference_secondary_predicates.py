@@ -1,0 +1,111 @@
+"""Capture multikey FETCH predicate candidate work from MongoDB 8.0.38."""
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+
+from bson import BSON, MinKey, MaxKey, Regex, json_util
+from integration import client, process, wait_ready
+from reference_secondary_assignments import scans
+from secondary_predicate_cases import definitions
+
+
+def split_interval(text):
+    depth, quote, escaped, regex = 0, None, False, False
+    for i, char in enumerate(text):
+        if escaped:
+            escaped = False
+            continue
+        if quote or regex:
+            if char == '\\': escaped = True
+            elif quote and char == quote: quote = None
+            elif regex and char == '/': regex = False
+        elif char in ['"', "'"]:
+            quote = char
+        elif char == '/' and i == 0:
+            regex = True
+        elif char in '[{(':
+            depth += 1
+        elif char in ']})':
+            depth -= 1
+        elif char == ',' and depth == 0:
+            return text[:i], text[i+1:].strip()
+    raise ValueError(f'Unknown interval {text!r}')
+
+
+def endpoint(text):
+    if text == 'undefined': return {'kind': 'undefined'}
+    if text == 'MinKey': return {'value': MinKey()}
+    if text == 'MaxKey': return {'value': MaxKey()}
+    if text in ['nan.0', '-inf.0', 'inf.0']:
+        return {'value': float({'nan.0': 'nan', '-inf.0': '-inf', 'inf.0': 'inf'}[text])}
+    if text.startswith('/'):
+        end = text.rindex('/')
+        return {'value': Regex(text[1:end], text[end+1:])}
+    return {'value': json_util.loads(text)}
+
+
+def fields(scan):
+    output = []
+    for name, direction in scan['keyPattern'].items():
+        intervals = []
+        for text in scan['indexBounds'][name]:
+            left, right = split_interval(text[1:-1])
+            lower = endpoint(left) | {'inclusive': text[0] == '['}
+            upper = endpoint(right) | {'inclusive': text[-1] == ']'}
+            intervals.append([upper, lower] if direction < 0 else [lower, upper])
+        output.append(list(reversed(intervals)) if direction < 0 else intervals)
+    return output
+
+
+def collect(connection):
+    cases, explains = [], []
+    for definition in definitions():
+        database = connection.secondary_predicate_reference
+        database.rows.insert_many(definition['documents'])
+        database.rows.create_index(list(definition['pattern'].items()), name='candidate')
+        for query in definition['queries']:
+            command = {'find': 'rows', 'filter': query, 'hint': 'candidate', 'projection': {'_id': 1}}
+            explain = database.command({'explain': command, 'verbosity': 'allPlansExecution'})
+            explains.append({'group': definition['group'], 'query': query, 'explain': explain})
+            plans = explain['executionStats']['allPlansExecution']
+            if len(plans) < 2: continue
+            candidates = []
+            for plan in plans:
+                stage = plan['executionStages']
+                children = scans(stage)
+                assert len(children) == 1, explain
+                scan = children[0]
+                assert 'filter' not in scan, scan
+                candidates.append({'fields': fields(scan), 'works': stage['works'],
+                                   'advanced': stage['advanced'], 'eof': bool(stage['isEOF']),
+                                   'fetched': plan['totalDocsExamined'], 'keys': scan['keysExamined'],
+                                   'seeks': scan['seeks'], 'duplicates': scan['dupsDropped']})
+            winner = scans(explain['queryPlanner']['winningPlan'])
+            assert len(winner) == 1
+            cases.append({key: definition[key] for key in ['group', 'documents', 'pattern']}
+                         | {'query': query, 'winning': fields(winner[0]), 'candidates': candidates})
+        connection.drop_database(database.name)
+    return cases, explains
+
+
+if __name__ == '__main__':
+    target = Path(os.environ.get('CARGO_TARGET_DIR', '/mako-target'))
+    paths = json.loads((target / 'mongo-tools/paths.json').read_text())
+    with tempfile.TemporaryDirectory() as data:
+        with socket.socket() as reservation:
+            reservation.bind(('127.0.0.1', 0))
+            port = reservation.getsockname()[1]
+        with process([paths['mongod'], '--dbpath', data, '--port', str(port), '--bind_ip', '127.0.0.1',
+                      '--nounixsocket'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
+            address = f'127.0.0.1:{port}'
+            wait_ready(address, server)
+            with client(address) as connection:
+                cases, explains = collect(connection)
+    (target / 'reference_secondary_predicates.json').write_text(json_util.dumps(explains, indent=2))
+    fixture = Path('crates/mako-mongodb/tests/fixtures/secondary_predicates.hex')
+    fixture.write_text('# MongoDB 8.0.38 multikey predicate trials; generated by reference_secondary_predicates.py\n'
+                       + ''.join(BSON.encode(case).hex() + '\n' for case in cases))
+    print(len(cases), 'predicate trial fixtures from', len(explains), 'explains saved', flush=True)

@@ -6,7 +6,7 @@ use crate::{
     layout::{Store, META},
     Error, Result, Table,
 };
-use mako_rocksdb_store::{BlobOp, Blobs, RocksBlobs};
+use mako_rocksdb_store::{BlobOp, Blobs, BlockLayout, RocksBlobs};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -89,6 +89,7 @@ pub(crate) fn open(
     durable: bool,
     distributed: bool,
     tables: Option<&[Table]>,
+    block_layout: BlockLayout,
 ) -> Result<Opened> {
     let public = std::path::absolute(path)?;
     let public = public
@@ -117,6 +118,7 @@ pub(crate) fn open(
         let rocks = Arc::new(Store::open_existing_strict(
             &root.join(&name),
             durability(durable),
+            block_layout,
         )?);
         publish_link(&root, &public, &name)?;
         return Ok(Opened {
@@ -219,7 +221,11 @@ pub(crate) fn open(
         sync(&root)?;
         cut("moved");
     }
-    let native = Arc::new(RocksBlobs::open_strict(&generation, durability(durable))?);
+    let native = Arc::new(RocksBlobs::open_strict_with_layout(
+        &generation,
+        durability(durable),
+        block_layout,
+    )?);
     native.ensure_family(META)?;
     let rocks = Arc::new(Store::from_native(native.clone())?);
     if rocks.get(FORMAT)?.is_none() {

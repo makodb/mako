@@ -1,0 +1,655 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "fd43d65f1066f230c2069fd093e99dde6a851979",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-plan-cache-metadata-v3",
+  "candidate_sha256": "521bdc9a5fb8b432765bf1a17fdf30885f70e2592199a9c5b96acc351bcd2bbc",
+  "validation": {
+    "rust_tests": 281,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 1536,
+    "runtime": {
+      "exit": 0,
+      "checks": 2647,
+      "results": {
+        "protocol_cases": 14,
+        "plan_cache_deadline_validation": 342,
+        "plan_cache_generic_metadata": 814,
+        "plan_cache_duplicate_fields": 380,
+        "plan_cache_clear_cases": 641,
+        "plan_cache_clear_raw_cases": 24,
+        "plan_cache_session_metadata": 312,
+        "expression_search_meta_commands": 120
+      }
+    },
+    "registered_session_python": 10228,
+    "lifetimes": {
+      "exit": 0,
+      "checks": 254,
+      "results": {
+        "protocol_cases": 14,
+        "plan_cache_clear_lifetime_cases": 240
+      }
+    },
+    "overlap_excluded": 14,
+    "distinct_targeted_python": 13115,
+    "node_scenarios": 68
+  },
+  "baseline": {
+    "histories": 1536,
+    "matched": 422,
+    "mismatched": 1114,
+    "connection_closures": 380,
+    "groups": {
+      "plan_cache_deadline_validation": {
+        "histories": 342,
+        "matched": 275,
+        "difference_count": 67,
+        "kinds": {
+          "reply": 67
+        }
+      },
+      "plan_cache_generic_metadata": {
+        "histories": 814,
+        "matched": 147,
+        "difference_count": 667,
+        "kinds": {
+          "reply": 667
+        }
+      },
+      "plan_cache_duplicate_fields": {
+        "histories": 380,
+        "matched": 0,
+        "difference_count": 380,
+        "kinds": {
+          "closed": 380
+        }
+      }
+    }
+  },
+  "retained_attempts": {
+    "baseline_v1": "Raw command helper asserted before recording actual duplicate-request connection closures.",
+    "baseline_v2": "Closure-aware capture. Ten duplicate command-name cases incorrectly put help or lsid first; these are not used as planCacheClear evidence.",
+    "baseline_v3": "Corrected command-name position in the 350-case duplicate group.",
+    "baseline_v4": "Extended duplicate group to 380 cases with configTime/topologyTime; final baseline analysis uses v2 deadlines/generic and v4 duplicates.",
+    "native_v1": "All 281 tests passed; strict Clippy rejected a collapsible if. Style corrected.",
+    "runtime_v2": "72 generic clock type differences and 4 duplicate error-message/database differences; fixed in native/runtime v3."
+  },
+  "source_binding": {
+    "native_manifest": "plan-cache-metadata-native-v3-inputs.json",
+    "runtime_manifests": [
+      "plan-cache-metadata-runtime-v3-inputs.json",
+      "plan-cache-metadata-sessions-v1-inputs.json",
+      "plan-cache-metadata-lifetimes-v1-inputs.json",
+      "plan-cache-metadata-node-all-v1_inputs.json"
+    ],
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/plan_cache_metadata_observations_provenance.json"
+    ]
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1227948,
+    "python_plan_cache_clear_cases": 2753,
+    "node_scenarios": 68
+  },
+  "limitations": "36 partial and 124 pending commands. Nested query duplicates, broader generic/namespace/comment audits, collations, complete plan families, security, replication and distributed execution remain incomplete.",
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_plan_cache_metadata_baseline_v1.py": {
+      "sha256": "9d3be036035a4db1cce228dcc5426297d1a2053467ae373867eb5237ac1ac3e9",
+      "bytes": 1674
+    },
+    "analyze_plan_cache_metadata_baseline_v2.py": {
+      "sha256": "ad6797f2fa123a25c937a53a7aa643aa4f385866e3706a7a6aba5b01e4c061b7",
+      "bytes": 1674
+    },
+    "finalize_plan_cache_metadata_docs_v1.py": {
+      "sha256": "70c2242dd6ffbe110a060d2c6582be05b25a0818f20ea1426c9f77ef02488ae7",
+      "bytes": 11348
+    },
+    "freeze_plan_cache_metadata_final_source_v1.py": {
+      "sha256": "72a41e4bfd8d88acc28386990c87bf782cea36d38ca799d39c6b3ad351db1005",
+      "bytes": 1893
+    },
+    "mako-mongodb-plan-cache-metadata-v2": {
+      "sha256": "ce3d5f893004df739412624ca2c03375698f18a80590e3782b2403b23f3a4f70",
+      "bytes": 82523992
+    },
+    "mako-mongodb-plan-cache-metadata-v3": {
+      "sha256": "521bdc9a5fb8b432765bf1a17fdf30885f70e2592199a9c5b96acc351bcd2bbc",
+      "bytes": 82500576
+    },
+    "mako-mongodb-plan-cache-session-v1": {
+      "sha256": "b9910ec417080cb3f17967fa387688be699bd58b7fac310a017500b787a87d98",
+      "bytes": 82534504
+    },
+    "plan-cache-metadata-baseline-analysis-v1.json": {
+      "sha256": "366a322b4c103b35d1991c1734eddcd0600d0088dc8cf0db8ae2ac52d18d090c",
+      "bytes": 1119601
+    },
+    "plan-cache-metadata-baseline-analysis-v2.json": {
+      "sha256": "5660fbdd7f4a41ba5f09bb2832d9fdc7bcfbe954e9fe34f89aee3c9318b5e761",
+      "bytes": 1143723
+    },
+    "plan-cache-metadata-baseline-v1-inputs.json": {
+      "sha256": "1b60016a90a97f84e9904d8928720364e02faae89093b96806c10b8a01e44684",
+      "bytes": 104493
+    },
+    "plan-cache-metadata-baseline-v1-mako.log": {
+      "sha256": "7ff6f40bd578c2942b4d275b0f3111284021d5cb7e98da3af1495e9f1fae1795",
+      "bytes": 46
+    },
+    "plan-cache-metadata-baseline-v1-plan_cache_deadline_validation-failure.txt": {
+      "sha256": "8ec88eac8072cd06739b6cf351791fd3985902c3a856a9468fab016b5c5b44ad",
+      "bytes": 5162
+    },
+    "plan-cache-metadata-baseline-v1-plan_cache_deadline_validation-observations.json": {
+      "sha256": "bcbbbf2d194a72f7e8ff3871c39ae7629c77effea612bc3e5b6db0d00c9e17f3",
+      "bytes": 458304
+    },
+    "plan-cache-metadata-baseline-v1-plan_cache_duplicate_fields-failure.txt": {
+      "sha256": "2fa193d7fb39e2e553047e84a8f6d0055016473ca2cc88dced3167771250e773",
+      "bytes": 940
+    },
+    "plan-cache-metadata-baseline-v1-plan_cache_duplicate_fields-observations.json": {
+      "sha256": "398a74f33526b85137e5b6654db8a1b900527f9b080d87106f6cecc9def23dff",
+      "bytes": 271823
+    },
+    "plan-cache-metadata-baseline-v1-plan_cache_generic_metadata-failure.txt": {
+      "sha256": "aeb69d8d12e9bd6ee5ecf99c55299febb983b5b3f436d43d0d570e6f3ca6b621",
+      "bytes": 4358
+    },
+    "plan-cache-metadata-baseline-v1-plan_cache_generic_metadata-observations.json": {
+      "sha256": "62e6420e14803313ac1607af676b8f75f6c882c969e0befb6675b742b0f1b44a",
+      "bytes": 1202618
+    },
+    "plan-cache-metadata-baseline-v1-reference.log": {
+      "sha256": "a45e63e4ed6fd00d1f4062dc32c8dd6910f7eb04b8174eb766d78b96c7fa32c2",
+      "bytes": 1175091
+    },
+    "plan-cache-metadata-baseline-v1-result.json": {
+      "sha256": "bc092348fef2a4cc01d5d3ab59b336f78a45475652b699992d37cb76ad3a5018",
+      "bytes": 203
+    },
+    "plan-cache-metadata-baseline-v1-results.json": {
+      "sha256": "fc6c00b3b4ceaa09983c632a6f1613c302c5a50cd9c99be62341884729845f5d",
+      "bytes": 147
+    },
+    "plan-cache-metadata-baseline-v1-source.zip": {
+      "sha256": "660a61e467b65798b857fe5fbd43443b4d3b81b573e3ec4dcd50d02de1ab1282",
+      "bytes": 1027681
+    },
+    "plan-cache-metadata-baseline-v1.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "plan-cache-metadata-baseline-v2-inputs.json": {
+      "sha256": "085a92f96e437028f1addcad8eb44b47240faef18df2dc3e7d5fea04d9991be5",
+      "bytes": 104493
+    },
+    "plan-cache-metadata-baseline-v2-mako.log": {
+      "sha256": "3fae3e83d4621ced8048ece3fe8980443bbdf137e4d28f652564bf25cb84823c",
+      "bytes": 16100
+    },
+    "plan-cache-metadata-baseline-v2-plan_cache_deadline_validation-failure.txt": {
+      "sha256": "75692202222f467c6e992b8f47ae6ded7e960f84afea66f123da21ce5cb0bbb0",
+      "bytes": 8154
+    },
+    "plan-cache-metadata-baseline-v2-plan_cache_deadline_validation-observations.json": {
+      "sha256": "a1cd4570c33c0ced011d96ca210eb5b4a12f20a1be5d8813e5739082fd25f041",
+      "bytes": 1067542
+    },
+    "plan-cache-metadata-baseline-v2-plan_cache_duplicate_fields-failure.txt": {
+      "sha256": "af5739f91c30bb4109a366627b4d9330fbe23dac3ff6edc3a80aa063f57b2aab",
+      "bytes": 5656
+    },
+    "plan-cache-metadata-baseline-v2-plan_cache_duplicate_fields-observations.json": {
+      "sha256": "12708a88289d8c036dc7d42bab53f9661f53f592dabec11ddff6cb1b31d7729e",
+      "bytes": 816338
+    },
+    "plan-cache-metadata-baseline-v2-plan_cache_generic_metadata-failure.txt": {
+      "sha256": "1eb7d0a33467fcee03a45a0a3874bf5086449924b165702b1c6d8bb211414274",
+      "bytes": 7238
+    },
+    "plan-cache-metadata-baseline-v2-plan_cache_generic_metadata-observations.json": {
+      "sha256": "b564b06b6f746f6e30ba071e666c0f8be3f9081bfe14bd13f43439d53f529e28",
+      "bytes": 2730792
+    },
+    "plan-cache-metadata-baseline-v2-reference.log": {
+      "sha256": "9f55a126228dd723f5474443aff29d15c83fd653d5bd64816c627c842ba5cfad",
+      "bytes": 1432213
+    },
+    "plan-cache-metadata-baseline-v2-result.json": {
+      "sha256": "bc092348fef2a4cc01d5d3ab59b336f78a45475652b699992d37cb76ad3a5018",
+      "bytes": 203
+    },
+    "plan-cache-metadata-baseline-v2-results.json": {
+      "sha256": "fc6c00b3b4ceaa09983c632a6f1613c302c5a50cd9c99be62341884729845f5d",
+      "bytes": 147
+    },
+    "plan-cache-metadata-baseline-v2-source.zip": {
+      "sha256": "25dfb8c3f1a40df5d90c583374c38b082dc9ccf64de1d8d1459048f1e5434457",
+      "bytes": 1027681
+    },
+    "plan-cache-metadata-baseline-v2.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "plan-cache-metadata-baseline-v3-inputs.json": {
+      "sha256": "be3200f3639ce25ecf236e9045a4b3e87548783194eee3119a919c128afe5835",
+      "bytes": 104493
+    },
+    "plan-cache-metadata-baseline-v3-mako.log": {
+      "sha256": "c7774127754fb9f377d4389622569fbacdc6f1e7e8e99d98367eb7eb8ce35426",
+      "bytes": 15656
+    },
+    "plan-cache-metadata-baseline-v3-plan_cache_duplicate_fields-failure.txt": {
+      "sha256": "f2373a34a40772244becbd45ca7b821fbf8f3431924421289704664df2483f6d",
+      "bytes": 5980
+    },
+    "plan-cache-metadata-baseline-v3-plan_cache_duplicate_fields-observations.json": {
+      "sha256": "4be2e67183a18287e165744ec2b20337d45053006148def66e2821911875f616",
+      "bytes": 817838
+    },
+    "plan-cache-metadata-baseline-v3-reference.log": {
+      "sha256": "f01d9f09e3c2b18c013ad95aa21a4d0fb787c3e64dc971d7f4fd0b75f0d91a26",
+      "bytes": 370705
+    },
+    "plan-cache-metadata-baseline-v3-result.json": {
+      "sha256": "545e732b46160f318d651cd31688a5873e2c6176c9ae08e26bf72100d483889b",
+      "bytes": 118
+    },
+    "plan-cache-metadata-baseline-v3-results.json": {
+      "sha256": "faae31ce52a04aa0b242c52b81002d86abb040d5b28ac25dec06fea5d03eed15",
+      "bytes": 66
+    },
+    "plan-cache-metadata-baseline-v3-source.zip": {
+      "sha256": "3c83240c568e1c9f54237f0e14b82b4a93cc8cf6900a449dedcce571e91d489a",
+      "bytes": 1027700
+    },
+    "plan-cache-metadata-baseline-v3.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "plan-cache-metadata-baseline-v4-inputs.json": {
+      "sha256": "0eba919e90fbb9b92da9169b616cb57ef88956958c6dbd8cfa03873c2c544ac0",
+      "bytes": 104493
+    },
+    "plan-cache-metadata-baseline-v4-mako.log": {
+      "sha256": "d5c2f7705d98c64a1020c74f668748848ddc4d0e6edfe402fafc8a6f4ea1d552",
+      "bytes": 17006
+    },
+    "plan-cache-metadata-baseline-v4-plan_cache_duplicate_fields-failure.txt": {
+      "sha256": "274bc9263b9f6b54524845d036cffc396a6a7abb52252b09ced238a89d2cdcc2",
+      "bytes": 5980
+    },
+    "plan-cache-metadata-baseline-v4-plan_cache_duplicate_fields-observations.json": {
+      "sha256": "23875c30de1a20457dd4504b4d96823e521a2be3c0a9daa9d4f0922e61ad1ef4",
+      "bytes": 890052
+    },
+    "plan-cache-metadata-baseline-v4-reference.log": {
+      "sha256": "6e2c44eb093fc225940f4758be207870c08652e03b07845993c9c109557baed8",
+      "bytes": 398005
+    },
+    "plan-cache-metadata-baseline-v4-result.json": {
+      "sha256": "545e732b46160f318d651cd31688a5873e2c6176c9ae08e26bf72100d483889b",
+      "bytes": 118
+    },
+    "plan-cache-metadata-baseline-v4-results.json": {
+      "sha256": "faae31ce52a04aa0b242c52b81002d86abb040d5b28ac25dec06fea5d03eed15",
+      "bytes": 66
+    },
+    "plan-cache-metadata-baseline-v4-source.zip": {
+      "sha256": "6f5a2373eb073ab917dae869631350db76a36ad55574f098b08357df8b6441fc",
+      "bytes": 1027724
+    },
+    "plan-cache-metadata-baseline-v4.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "plan-cache-metadata-lifetimes-v1-inputs.json": {
+      "sha256": "7c7fa28a4af6885e85e150e4ab8568bdee78e1d69798f64418828731ed2499e7",
+      "bytes": 104494
+    },
+    "plan-cache-metadata-lifetimes-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-metadata-lifetimes-v1-reference.log": {
+      "sha256": "b9a6949a5f4aa7c4ba2deff85280a5ff2c26d2e05f7f44a046de33d913d6b0de",
+      "bytes": 1397811
+    },
+    "plan-cache-metadata-lifetimes-v1-result.json": {
+      "sha256": "d0d3b7016f7062f6858d703954f1c7d58eddaaebc3bf5af8c3dfa92ebff5ebe0",
+      "bytes": 122
+    },
+    "plan-cache-metadata-lifetimes-v1-results.json": {
+      "sha256": "372bded696192de7c07a02689f6bff9e476128bea5935a001e235a0b0e56bae6",
+      "bytes": 69
+    },
+    "plan-cache-metadata-lifetimes-v1-source.zip": {
+      "sha256": "8c9f1dccd36068ea68ad194403ce1728f86fee7c434e3670001a248bf2728fc8",
+      "bytes": 1027788
+    },
+    "plan-cache-metadata-lifetimes-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "plan-cache-metadata-native-v1-inputs.json": {
+      "sha256": "b533b33f9141e26a89d4270382d9df443f32803e516222b21061d770bc37d705",
+      "bytes": 54364
+    },
+    "plan-cache-metadata-native-v1-result.json": {
+      "sha256": "8b733590ade3b4faef87c6f76638450981b918755aed2962c8158f3b251af10b",
+      "bytes": 752
+    },
+    "plan-cache-metadata-native-v1-source.zip": {
+      "sha256": "295c5e989d25a8d87e721cecefb3efa028a167ac807a46253547e6b4ed916b61",
+      "bytes": 2682544
+    },
+    "plan-cache-metadata-native-v1.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "plan-cache-metadata-native-v1.log": {
+      "sha256": "b68e264d552f30c20bca58015686a6a055e89b84b45e146d70715d9edda8a6df",
+      "bytes": 38322
+    },
+    "plan-cache-metadata-native-v2-inputs.json": {
+      "sha256": "629ff3834b5716d2dc4d93c854d896ccc10c9c61021784cc005c49834ebe2bd1",
+      "bytes": 54364
+    },
+    "plan-cache-metadata-native-v2-result.json": {
+      "sha256": "f9e2ec102d96b06e62fd6a0d901b54a238b65444e73e0443d9da6a8d869155f5",
+      "bytes": 1124
+    },
+    "plan-cache-metadata-native-v2-source.zip": {
+      "sha256": "02e8c7646012fccb633f47b87d84cab17fe96da017aa25719634de53286a6bb1",
+      "bytes": 2682540
+    },
+    "plan-cache-metadata-native-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "plan-cache-metadata-native-v2.log": {
+      "sha256": "3dbb92c362ec3ca6641cab4b8d718eed24b069835381d8cdd9349955cfe0ab8a",
+      "bytes": 41863
+    },
+    "plan-cache-metadata-native-v3-inputs.json": {
+      "sha256": "f8c3c67d79b93412facde556a5163bd134d935ddfd6bbfdc3ee4673063dc39e8",
+      "bytes": 54364
+    },
+    "plan-cache-metadata-native-v3-result.json": {
+      "sha256": "57f17ea6d6e0684ec5f86ce1d7d3864e220bf08f4d6cdddb66ddc1d1eb01cd14",
+      "bytes": 1124
+    },
+    "plan-cache-metadata-native-v3-source.zip": {
+      "sha256": "ef811e34d4b4d0592456cb8365cf8ed14ea3e36cfb8e24bdd8184aaaa9adeb79",
+      "bytes": 2682796
+    },
+    "plan-cache-metadata-native-v3.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "plan-cache-metadata-native-v3.log": {
+      "sha256": "e43d3ede8e706d8b6dd3e0c0e3d280641cb4c7040abb3284f3563ce3176eb612",
+      "bytes": 41863
+    },
+    "plan-cache-metadata-node-all-v1-frozen.zip": {
+      "sha256": "e38132902cf00964abf89ec754f343d1bf4d8f740eb65384234e528a029808b9",
+      "bytes": 1015704
+    },
+    "plan-cache-metadata-node-all-v1-native-binding.json": {
+      "sha256": "c4d6da9caf88c0edb81cef9eac77abc20179cae8dd4d195eb81a9a20e1ca113c",
+      "bytes": 56566
+    },
+    "plan-cache-metadata-node-all-v1_inputs.json": {
+      "sha256": "47ded844c2e4c5aa7089cc4ad0506f782653e345261beffa04493adf3e71379c",
+      "bytes": 47892
+    },
+    "plan-cache-metadata-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-metadata-node-all-v1_results.json": {
+      "sha256": "977d97e0caf7f25dc3b2822f39200534055b689ec8be29221ea56d22bc90d809",
+      "bytes": 27
+    },
+    "plan-cache-metadata-runtime-v2-inputs.json": {
+      "sha256": "144943c009ceb207f3a371b633611adbb75f91b21f7fc0bee0dc1878091bc1a8",
+      "bytes": 104494
+    },
+    "plan-cache-metadata-runtime-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-metadata-runtime-v2-plan_cache_deadline_validation-observations.json": {
+      "sha256": "a63cd4a521812196931186b0cfbab275cbcca0bc3ae224ac57574ffb5656c2ce",
+      "bytes": 1061224
+    },
+    "plan-cache-metadata-runtime-v2-plan_cache_duplicate_fields-failure.txt": {
+      "sha256": "bebaecd989fc9a8d478c6a18627e8afb45335f0283c31bf202cb523952ea05e1",
+      "bytes": 3689
+    },
+    "plan-cache-metadata-runtime-v2-plan_cache_duplicate_fields-observations.json": {
+      "sha256": "5edb7b7e0e9c6d03d6ded6be1101f6659d4a46f034d916fa12fe0be18e08e274",
+      "bytes": 1202074
+    },
+    "plan-cache-metadata-runtime-v2-plan_cache_generic_metadata-failure.txt": {
+      "sha256": "ffbf7a716d01f3d34ad58126de5a07de5a52d5d08a2c75fc0a33358d97bd61cc",
+      "bytes": 10471
+    },
+    "plan-cache-metadata-runtime-v2-plan_cache_generic_metadata-observations.json": {
+      "sha256": "abb73e6b7365d5be71293963bd4d7e15b5ae19cb782c2575b945d21ffed7e937",
+      "bytes": 2661354
+    },
+    "plan-cache-metadata-runtime-v2-plan_cache_session_metadata-observations.json": {
+      "sha256": "01b72b9baae0bc5d07a059040e75428a43b351183212d72f1269ea2b3971aecb",
+      "bytes": 458566
+    },
+    "plan-cache-metadata-runtime-v2-reference.log": {
+      "sha256": "8398bdf7e6d0e07267aa56f76e8a9b857231404db8fadb58b0e5fc086e35dfde",
+      "bytes": 1696298
+    },
+    "plan-cache-metadata-runtime-v2-result.json": {
+      "sha256": "108a8d73dbf5736f002879d5f74fc5bbdb53b5bd1aeb69409b72ceed1813e35e",
+      "bytes": 361
+    },
+    "plan-cache-metadata-runtime-v2-results.json": {
+      "sha256": "6d472df08af95f257826d7fd40fd00b56945eac47920733122a7adbe39bfef05",
+      "bytes": 295
+    },
+    "plan-cache-metadata-runtime-v2-source.zip": {
+      "sha256": "132a22909efcdfddbc8023fce50a842dede3eb0942c3c4c92ea358e4b7e2e91b",
+      "bytes": 1027711
+    },
+    "plan-cache-metadata-runtime-v2.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "plan-cache-metadata-runtime-v3-inputs.json": {
+      "sha256": "7c7fa28a4af6885e85e150e4ab8568bdee78e1d69798f64418828731ed2499e7",
+      "bytes": 104494
+    },
+    "plan-cache-metadata-runtime-v3-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-metadata-runtime-v3-plan_cache_deadline_validation-observations.json": {
+      "sha256": "a63cd4a521812196931186b0cfbab275cbcca0bc3ae224ac57574ffb5656c2ce",
+      "bytes": 1061224
+    },
+    "plan-cache-metadata-runtime-v3-plan_cache_duplicate_fields-observations.json": {
+      "sha256": "4c615afa64f05f8bbdd0c64c4836208084719db350ea5f5339c9a38e5639b5ab",
+      "bytes": 1308806
+    },
+    "plan-cache-metadata-runtime-v3-plan_cache_generic_metadata-observations.json": {
+      "sha256": "3cdff0a21de744e2bf3925cd2c08356d398766f71f3b27f7995ef0e863a71ad3",
+      "bytes": 2691090
+    },
+    "plan-cache-metadata-runtime-v3-plan_cache_session_metadata-observations.json": {
+      "sha256": "01b72b9baae0bc5d07a059040e75428a43b351183212d72f1269ea2b3971aecb",
+      "bytes": 458566
+    },
+    "plan-cache-metadata-runtime-v3-reference.log": {
+      "sha256": "c6d028d09c392d3f5cb4a98291b2d55716c43d0c77264261e9822f26d22fa951",
+      "bytes": 1723719
+    },
+    "plan-cache-metadata-runtime-v3-result.json": {
+      "sha256": "9e887eb092d3d9030163d06c05c46a01c801f37dac9fcaf1cf358093c3f4f65d",
+      "bytes": 359
+    },
+    "plan-cache-metadata-runtime-v3-results.json": {
+      "sha256": "32621a07c05271edc27a3bd4ebd9d999f951ae5dd16ff154c0d49a261ef02f8f",
+      "bytes": 293
+    },
+    "plan-cache-metadata-runtime-v3-source.zip": {
+      "sha256": "8c9f1dccd36068ea68ad194403ce1728f86fee7c434e3670001a248bf2728fc8",
+      "bytes": 1027788
+    },
+    "plan-cache-metadata-runtime-v3.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "plan-cache-metadata-sessions-v1-frozen.zip": {
+      "sha256": "acd521d2dd8d44a02c15b6676370ef147c9c67635e207e8d11819db70361604c",
+      "bytes": 2406781
+    },
+    "plan-cache-metadata-sessions-v1-inputs.json": {
+      "sha256": "65b4231f387ba5ac65f231101bb96faeb6be36477f99b73d83f77b13cb52ce35",
+      "bytes": 57003
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-background-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-background-reference.log": {
+      "sha256": "be492d337267ba8987c801333175be35ba5c13fc2386b20d4c30fb4f4c590bd8",
+      "bytes": 70421
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-capacity-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-capacity-reference.log": {
+      "sha256": "9a34c3b5b36f1d49223b3c1e16e202053c19bad5e70f2655d1fdb6ed39ac5379",
+      "bytes": 54912
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-manual-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-manual-reference.log": {
+      "sha256": "913517c030382b6f4e2a8834f7c7decf697c0542ec2feffad774b779156db6b6",
+      "bytes": 9476725
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-startup-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-startup-reference.log": {
+      "sha256": "5954ef2528b84b5dee3ca960feff531ec1c7cec72735c59819698df444817bcb",
+      "bytes": 44816
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-timeout0-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-timeout0-reference.log": {
+      "sha256": "bc9021ff9ee3fef472dab798c2bd6ac05497c5a41c63098fdd2936fe0ff35a44",
+      "bytes": 46369
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-timeout2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-metadata-sessions-v1-logs/session-timeout2-reference.log": {
+      "sha256": "59b88df98da01da876bb3e8a12824f362b6cf7ecaf749a746499eb2bad056067",
+      "bytes": 45124
+    },
+    "plan-cache-metadata-sessions-v1-native-binding.json": {
+      "sha256": "c4d6da9caf88c0edb81cef9eac77abc20179cae8dd4d195eb81a9a20e1ca113c",
+      "bytes": 56566
+    },
+    "plan-cache-metadata-sessions-v1-observations.json": {
+      "sha256": "cab8ff6b65513674a69e6a8c101cd69d54bb5a22d6f8e9d31efcf27d9ccd25e7",
+      "bytes": 18866228
+    },
+    "plan-cache-metadata-sessions-v1-result.json": {
+      "sha256": "4b3706a72adb99ea3ae61a5844b41d581065686e54290a6c4dff84edc7bb1a82",
+      "bytes": 34
+    },
+    "plan-cache-metadata-sessions-v1-source.zip": {
+      "sha256": "acd521d2dd8d44a02c15b6676370ef147c9c67635e207e8d11819db70361604c",
+      "bytes": 2406781
+    },
+    "plan-cache-session-commit-v1.json": {
+      "sha256": "a5e6d91dd739701eb4a654de6cd6f5f9db5098c6b4a55303dd01243d7c20869b",
+      "bytes": 765
+    },
+    "plan-cache-session-documentation-v1.json": {
+      "sha256": "5c8275a993b6c87dbf08eb6a116ac25a5e415837ec5faff90f83b1c89c211152",
+      "bytes": 586
+    },
+    "record_plan_cache_metadata_commit_v1.py": {
+      "sha256": "6a3919d1c9d7c34c15f62fc4d77e590e21d4559d34a7f83eb1e850b180e65c83",
+      "bytes": 1453
+    },
+    "run_plan_cache_metadata_baseline_v1.py": {
+      "sha256": "26a791ff53a5e8649320c54af3cf2184fc07e8a17f2837218697c1ca46e51554",
+      "bytes": 4298
+    },
+    "run_plan_cache_metadata_baseline_v2.py": {
+      "sha256": "c1a8504f3c0ec32ab86e7e54eca14ca3f2f6638ba9b092dfb343cb08b7ebb213",
+      "bytes": 4298
+    },
+    "run_plan_cache_metadata_baseline_v3.py": {
+      "sha256": "a488da77ba05cef7dfbe52729a3a9cc13e7a2accd5e40d92ecc40ece46895ac3",
+      "bytes": 4235
+    },
+    "run_plan_cache_metadata_baseline_v4.py": {
+      "sha256": "ef8665dfab79ae8dce7730f7d309609b7b1a9d52689bff1e1a8283673ca7ed03",
+      "bytes": 4235
+    },
+    "run_plan_cache_metadata_lifetimes_v1.py": {
+      "sha256": "54b398986ab99350e9159b0b7d0eb7e630e08145e1887ecd5a3a0968fb096d89",
+      "bytes": 3886
+    },
+    "run_plan_cache_metadata_native_v1.py": {
+      "sha256": "cefedfdcdbde9ec29f206283d5a24330a8c7a291a68469a1294ca50d2429d014",
+      "bytes": 2438
+    },
+    "run_plan_cache_metadata_native_v2.py": {
+      "sha256": "5ed6ab6f9ff3e7e234da167d5fedb5157720347dfed9f58db3421320a783ad7e",
+      "bytes": 2438
+    },
+    "run_plan_cache_metadata_native_v3.py": {
+      "sha256": "a7f2c20e0ba0b6f12eebea90f8e3d622e6315f9ef45f9dffadd5587f3c7f457e",
+      "bytes": 2438
+    },
+    "run_plan_cache_metadata_node_all_v1.py": {
+      "sha256": "1fa607829130710ae03ef032f85bf38e1e8052d248a530b82d3d23b0a1c37457",
+      "bytes": 3027
+    },
+    "run_plan_cache_metadata_runtime_v1.py": {
+      "sha256": "f3e38a9050b0984be000b9611eb78e327c8634a34fa077fc261d164e2eab2144",
+      "bytes": 3956
+    },
+    "run_plan_cache_metadata_runtime_v2.py": {
+      "sha256": "8e324d29b924056ce2ad1ec9f87cbc1c6359993e6ec246968d5e16cf69ed0e68",
+      "bytes": 4190
+    },
+    "run_plan_cache_metadata_runtime_v3.py": {
+      "sha256": "9796690051a53d765f202bc523bd4845ce677db1562462f7a9521a07b597d3d7",
+      "bytes": 4190
+    },
+    "run_plan_cache_metadata_sessions_v1.py": {
+      "sha256": "7201ac2383527b6ba8bc51c42506c257b1821a073fab99a3ff95a0fc165ecc9f",
+      "bytes": 4360
+    }
+  }
+}

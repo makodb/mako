@@ -1,0 +1,11 @@
+{
+  "reference_version": "8.0.38",
+  "description": "Binary-to-string size limits, exact error payload hashes and BSON error envelope limits across aggregation optimization, execution and getMore. Full command and write error audits remain open.",
+  "resource_comparisons": 244,
+  "sources": {
+    "probe_cast_error_payload_v1.json": "5b6ba936da8a4dd2d6151356f6ebc5565371de342abf537e7ae6b59b50edb5db",
+    "probe_cast_error_phase_v1.json": "f48cb0d5b66fe549af365038ba46ab0f24a02f5c4c7181a531fbf3b9358adb5c",
+    "probe_cast_error_cursor_v1.json": "6148d119b6e1e442ac0c38e364f9fca301ea2cc0f934dd609eacffb57e46e8cb",
+    "cast_resource_v4_observations.json": "4a4c2d1c9820e98016f007eed3926d4f508bf617c6415dd554e90778466836d7"
+  }
+}

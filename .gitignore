@@ -101,6 +101,7 @@ nfs_sync_*
 out-perf.masstree/*
 *.json
 !sql/examples/single-node.json
+!spec/mongodb/**/*.json
 !docs/dev/mako-cache-log-gc-performance.json
 /tmp
 /log

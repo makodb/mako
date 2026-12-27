@@ -1,0 +1,435 @@
+{"suite": "auth/unified/mongodb-oidc-no-retry.json", "schema": "1.19", "tests": 6, "operations": ["failPoint", "find", "insertOne"]}
+{"suite": "backpressure/backpressure-connection-checkin.json", "schema": "1.3", "tests": 1, "operations": ["failPoint", "find"]}
+{"suite": "backpressure/backpressure-retry-loop.json", "schema": "1.3", "tests": 67, "operations": ["aggregate", "bulkWrite", "clientBulkWrite", "countDocuments", "createChangeStream", "createIndex", "deleteMany", "deleteOne", "distinct", "dropIndex", "dropIndexes", "estimatedDocumentCount", "failPoint", "find", "findOne", "findOneAndDelete", "findOneAndReplace", "findOneAndUpdate", "insertMany", "insertOne", "listCollectionNames", "listCollections", "listDatabaseNames", "listDatabases", "listIndexNames", "listIndexes", "replaceOne", "runCommand", "updateMany", "updateOne"]}
+{"suite": "backpressure/backpressure-retry-max-attempts.json", "schema": "1.3", "tests": 33, "operations": ["aggregate", "bulkWrite", "clientBulkWrite", "countDocuments", "createChangeStream", "createIndex", "deleteMany", "deleteOne", "distinct", "dropIndex", "dropIndexes", "estimatedDocumentCount", "failPoint", "find", "findOne", "findOneAndDelete", "findOneAndReplace", "findOneAndUpdate", "insertMany", "insertOne", "listCollectionNames", "listCollections", "listDatabaseNames", "listDatabases", "listIndexNames", "listIndexes", "replaceOne", "runCommand", "updateMany", "updateOne"]}
+{"suite": "backpressure/getMore-retried.json", "schema": "1.3", "tests": 2, "operations": ["failPoint", "find"]}
+{"suite": "causal_consistency/causal-consistency-clientBulkWrite.json", "schema": "1.3", "tests": 1, "operations": ["clientBulkWrite", "find"]}
+{"suite": "causal_consistency/causal-consistency-write-commands.json", "schema": "1.3", "tests": 17, "operations": ["bulkWrite", "createCollection", "createIndex", "deleteMany", "deleteOne", "dropCollection", "dropDatabase", "dropIndexes", "find", "findOneAndDelete", "findOneAndReplace", "findOneAndUpdate", "insertMany", "insertOne", "replaceOne", "updateMany", "updateOne"]}
+{"suite": "change_streams/unified/change-streams-clusterTime.json", "schema": "1.4", "tests": 1, "operations": ["createChangeStream", "insertOne", "iterateUntilDocumentOrError"]}
+{"suite": "change_streams/unified/change-streams-disambiguatedPaths.json", "schema": "1.4", "tests": 2, "operations": ["createChangeStream", "insertOne", "iterateUntilDocumentOrError", "updateOne"]}
+{"suite": "change_streams/unified/change-streams-errors.json", "schema": "1.7", "tests": 4, "operations": ["createChangeStream", "failPoint", "insertOne", "iterateUntilDocumentOrError"]}
+{"suite": "change_streams/unified/change-streams-nsType.json", "schema": "1.7", "tests": 2, "operations": ["createChangeStream", "createCollection", "dropCollection", "iterateUntilDocumentOrError"]}
+{"suite": "change_streams/unified/change-streams-pre_and_post_images.json", "schema": "1.4", "tests": 10, "operations": ["createChangeStream", "iterateUntilDocumentOrError", "runCommand", "updateOne"]}
+{"suite": "change_streams/unified/change-streams-resume-allowlist.json", "schema": "1.7", "tests": 18, "operations": ["createChangeStream", "failPoint", "insertOne", "iterateUntilDocumentOrError"]}
+{"suite": "change_streams/unified/change-streams-resume-errorLabels.json", "schema": "1.7", "tests": 18, "operations": ["createChangeStream", "failPoint", "insertOne", "iterateUntilDocumentOrError"]}
+{"suite": "change_streams/unified/change-streams-showExpandedEvents.json", "schema": "1.7", "tests": 9, "operations": ["createChangeStream", "createCollection", "createIndex", "dropCollection", "dropIndex", "insertOne", "iterateUntilDocumentOrError", "rename", "runCommand"]}
+{"suite": "change_streams/unified/change-streams.json", "schema": "1.7", "tests": 24, "operations": ["createChangeStream", "deleteOne", "dropCollection", "failPoint", "insertOne", "iterateUntilDocumentOrError", "rename", "replaceOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/QE-Text-cleanupStructuredEncryptionData.json", "schema": "1.25", "tests": 1, "operations": ["runCommand"]}
+{"suite": "client_side_encryption/unified/QE-Text-compactStructuredEncryptionData.json", "schema": "1.25", "tests": 1, "operations": ["runCommand"]}
+{"suite": "client_side_encryption/unified/QE-Text-prefix.json", "schema": "1.25", "tests": 3, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/QE-Text-substring.json", "schema": "1.25", "tests": 3, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/QE-Text-suffix.json", "schema": "1.25", "tests": 3, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/accessToken-azure.json", "schema": "1.28", "tests": 2, "operations": ["encrypt", "insertOne"]}
+{"suite": "client_side_encryption/unified/accessToken-gcp.json", "schema": "1.28", "tests": 2, "operations": ["encrypt", "insertOne"]}
+{"suite": "client_side_encryption/unified/addKeyAltName.json", "schema": "1.8", "tests": 4, "operations": ["addKeyAltName", "aggregate", "find"]}
+{"suite": "client_side_encryption/unified/aggregate.json", "schema": "1.25", "tests": 4, "operations": ["aggregate"]}
+{"suite": "client_side_encryption/unified/awsTemporary.json", "schema": "1.25", "tests": 2, "operations": ["insertOne"]}
+{"suite": "client_side_encryption/unified/azureKMS.json", "schema": "1.25", "tests": 1, "operations": ["insertOne"]}
+{"suite": "client_side_encryption/unified/badQueries.json", "schema": "1.25", "tests": 23, "operations": ["distinct", "find", "insertOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/badSchema.json", "schema": "1.25", "tests": 4, "operations": ["insertOne"]}
+{"suite": "client_side_encryption/unified/basic.json", "schema": "1.25", "tests": 2, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/bulk.json", "schema": "1.25", "tests": 1, "operations": ["bulkWrite", "find"]}
+{"suite": "client_side_encryption/unified/bypassAutoEncryption.json", "schema": "1.25", "tests": 2, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/bypassedCommand.json", "schema": "1.25", "tests": 2, "operations": ["runCommand"]}
+{"suite": "client_side_encryption/unified/client-bulkWrite-qe.json", "schema": "1.25", "tests": 2, "operations": ["clientBulkWrite", "find", "insertMany"]}
+{"suite": "client_side_encryption/unified/count.json", "schema": "1.25", "tests": 2, "operations": ["countDocuments"]}
+{"suite": "client_side_encryption/unified/countDocuments.json", "schema": "1.25", "tests": 1, "operations": ["countDocuments"]}
+{"suite": "client_side_encryption/unified/create-and-createIndexes.json", "schema": "1.25", "tests": 2, "operations": ["assertCollectionExists", "assertIndexExists", "createCollection", "createIndex", "dropCollection"]}
+{"suite": "client_side_encryption/unified/createDataKey-kms_providers-invalid.json", "schema": "1.8", "tests": 3, "operations": ["createDataKey"]}
+{"suite": "client_side_encryption/unified/createDataKey.json", "schema": "1.8", "tests": 11, "operations": ["aggregate", "createDataKey"]}
+{"suite": "client_side_encryption/unified/delete.json", "schema": "1.25", "tests": 2, "operations": ["deleteMany", "deleteOne"]}
+{"suite": "client_side_encryption/unified/deleteKey.json", "schema": "1.8", "tests": 4, "operations": ["deleteKey"]}
+{"suite": "client_side_encryption/unified/distinct.json", "schema": "1.25", "tests": 2, "operations": ["distinct"]}
+{"suite": "client_side_encryption/unified/explain.json", "schema": "1.25", "tests": 1, "operations": ["runCommand"]}
+{"suite": "client_side_encryption/unified/find.json", "schema": "1.25", "tests": 3, "operations": ["find"]}
+{"suite": "client_side_encryption/unified/findOneAndDelete.json", "schema": "1.25", "tests": 1, "operations": ["findOneAndDelete"]}
+{"suite": "client_side_encryption/unified/findOneAndReplace.json", "schema": "1.25", "tests": 1, "operations": ["findOneAndReplace"]}
+{"suite": "client_side_encryption/unified/findOneAndUpdate.json", "schema": "1.25", "tests": 1, "operations": ["findOneAndUpdate"]}
+{"suite": "client_side_encryption/unified/fle2v2-BypassQueryAnalysis.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Compact.json", "schema": "1.25", "tests": 2, "operations": ["runCommand"]}
+{"suite": "client_side_encryption/unified/fle2v2-CreateCollection-OldServer.json", "schema": "1.25", "tests": 1, "operations": ["assertCollectionNotExists", "createCollection", "dropCollection"]}
+{"suite": "client_side_encryption/unified/fle2v2-CreateCollection.json", "schema": "1.25", "tests": 10, "operations": ["assertCollectionExists", "assertCollectionNotExists", "assertIndexExists", "assertIndexNotExists", "createCollection", "dropCollection"]}
+{"suite": "client_side_encryption/unified/fle2v2-DecryptExistingData.json", "schema": "1.25", "tests": 1, "operations": ["find"]}
+{"suite": "client_side_encryption/unified/fle2v2-Delete.json", "schema": "1.25", "tests": 1, "operations": ["deleteOne", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-EncryptedFields-vs-EncryptedFieldsMap.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-EncryptedFields-vs-jsonSchema.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-EncryptedFieldsMap-defaults.json", "schema": "1.25", "tests": 1, "operations": ["insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-FindOneAndUpdate.json", "schema": "1.25", "tests": 2, "operations": ["find", "findOneAndUpdate", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-InsertFind-Indexed.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-InsertFind-Unindexed.json", "schema": "1.25", "tests": 2, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-InsertFind-keyAltName.json", "schema": "1.25", "tests": 2, "operations": ["createCollection", "dropCollection", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-MissingKey.json", "schema": "1.25", "tests": 2, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-NoEncryption.json", "schema": "1.25", "tests": 1, "operations": ["insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Compact.json", "schema": "1.25", "tests": 1, "operations": ["insertOne", "runCommand"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Date-Aggregate.json", "schema": "1.25", "tests": 1, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Date-Correctness.json", "schema": "1.25", "tests": 25, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Date-Delete.json", "schema": "1.25", "tests": 1, "operations": ["deleteOne", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Date-FindOneAndUpdate.json", "schema": "1.25", "tests": 1, "operations": ["find", "findOneAndUpdate", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Date-InsertFind.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Date-Update.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Decimal-Aggregate.json", "schema": "1.25", "tests": 1, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Decimal-Correctness.json", "schema": "1.25", "tests": 17, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Decimal-Delete.json", "schema": "1.25", "tests": 1, "operations": ["deleteOne", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Decimal-FindOneAndUpdate.json", "schema": "1.25", "tests": 1, "operations": ["find", "findOneAndUpdate", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Decimal-InsertFind.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Decimal-Update.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DecimalPrecision-Aggregate.json", "schema": "1.25", "tests": 1, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DecimalPrecision-Correctness.json", "schema": "1.25", "tests": 25, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DecimalPrecision-Delete.json", "schema": "1.25", "tests": 1, "operations": ["deleteOne", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DecimalPrecision-FindOneAndUpdate.json", "schema": "1.25", "tests": 1, "operations": ["find", "findOneAndUpdate", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DecimalPrecision-InsertFind.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DecimalPrecision-Update.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Defaults.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Double-Aggregate.json", "schema": "1.25", "tests": 1, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Double-Correctness.json", "schema": "1.25", "tests": 17, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Double-Delete.json", "schema": "1.25", "tests": 1, "operations": ["deleteOne", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Double-FindOneAndUpdate.json", "schema": "1.25", "tests": 1, "operations": ["find", "findOneAndUpdate", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Double-InsertFind.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Double-Update.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DoublePrecision-Aggregate.json", "schema": "1.25", "tests": 1, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DoublePrecision-Correctness.json", "schema": "1.25", "tests": 25, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DoublePrecision-Delete.json", "schema": "1.25", "tests": 1, "operations": ["deleteOne", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DoublePrecision-FindOneAndUpdate.json", "schema": "1.25", "tests": 1, "operations": ["find", "findOneAndUpdate", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DoublePrecision-InsertFind.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-DoublePrecision-Update.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Int-Aggregate.json", "schema": "1.25", "tests": 1, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Int-Correctness.json", "schema": "1.25", "tests": 25, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Int-Delete.json", "schema": "1.25", "tests": 1, "operations": ["deleteOne", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Int-FindOneAndUpdate.json", "schema": "1.25", "tests": 1, "operations": ["find", "findOneAndUpdate", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Int-InsertFind.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Int-Update.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Long-Aggregate.json", "schema": "1.25", "tests": 1, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Long-Correctness.json", "schema": "1.25", "tests": 25, "operations": ["aggregate", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Long-Delete.json", "schema": "1.25", "tests": 1, "operations": ["deleteOne", "find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Long-FindOneAndUpdate.json", "schema": "1.25", "tests": 1, "operations": ["find", "findOneAndUpdate", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Long-InsertFind.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-Long-Update.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Rangev2-WrongType.json", "schema": "1.25", "tests": 2, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-Update.json", "schema": "1.25", "tests": 2, "operations": ["find", "insertOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/fle2v2-validatorAndPartialFieldExpression.json", "schema": "1.25", "tests": 6, "operations": ["assertCollectionExists", "assertIndexExists", "createCollection", "dropCollection", "runCommand"]}
+{"suite": "client_side_encryption/unified/gcpKMS.json", "schema": "1.25", "tests": 1, "operations": ["insertOne"]}
+{"suite": "client_side_encryption/unified/getKey.json", "schema": "1.8", "tests": 3, "operations": ["getKey"]}
+{"suite": "client_side_encryption/unified/getKeyByAltName.json", "schema": "1.8", "tests": 3, "operations": ["getKeyByAltName"]}
+{"suite": "client_side_encryption/unified/getKeys.json", "schema": "1.8", "tests": 3, "operations": ["createDataKey", "getKeys"]}
+{"suite": "client_side_encryption/unified/getMore.json", "schema": "1.25", "tests": 1, "operations": ["find"]}
+{"suite": "client_side_encryption/unified/insert.json", "schema": "1.25", "tests": 2, "operations": ["find", "insertMany", "insertOne"]}
+{"suite": "client_side_encryption/unified/keyAltName.json", "schema": "1.25", "tests": 2, "operations": ["find", "insertOne", "updateOne"]}
+{"suite": "client_side_encryption/unified/keyCache.json", "schema": "1.22", "tests": 1, "operations": ["decrypt", "wait"]}
+{"suite": "client_side_encryption/unified/kmipKMS.json", "schema": "1.25", "tests": 2, "operations": ["insertOne"]}
+{"suite": "client_side_encryption/unified/localKMS.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/localSchema.json", "schema": "1.23", "tests": 2, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/malformedCiphertext.json", "schema": "1.25", "tests": 3, "operations": ["find"]}
+{"suite": "client_side_encryption/unified/maxWireVersion.json", "schema": "1.23", "tests": 1, "operations": ["insertOne"]}
+{"suite": "client_side_encryption/unified/missingKey.json", "schema": "1.25", "tests": 1, "operations": ["insertOne"]}
+{"suite": "client_side_encryption/unified/namedKMS-createDataKey.json", "schema": "1.18", "tests": 5, "operations": ["createDataKey"]}
+{"suite": "client_side_encryption/unified/namedKMS-explicit.json", "schema": "1.18", "tests": 2, "operations": ["decrypt", "encrypt"]}
+{"suite": "client_side_encryption/unified/namedKMS-rewrapManyDataKey.json", "schema": "1.18", "tests": 7, "operations": ["rewrapManyDataKey"]}
+{"suite": "client_side_encryption/unified/namedKMS.json", "schema": "1.25", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/noSchema.json", "schema": "1.25", "tests": 1, "operations": ["insertOne"]}
+{"suite": "client_side_encryption/unified/removeKeyAltName.json", "schema": "1.8", "tests": 4, "operations": ["find", "removeKeyAltName"]}
+{"suite": "client_side_encryption/unified/replaceOne.json", "schema": "1.25", "tests": 1, "operations": ["find", "replaceOne"]}
+{"suite": "client_side_encryption/unified/rewrapManyDataKey-decrypt_failure.json", "schema": "1.8", "tests": 1, "operations": ["rewrapManyDataKey"]}
+{"suite": "client_side_encryption/unified/rewrapManyDataKey-encrypt_failure.json", "schema": "1.8", "tests": 3, "operations": ["rewrapManyDataKey"]}
+{"suite": "client_side_encryption/unified/rewrapManyDataKey.json", "schema": "1.8", "tests": 8, "operations": ["find", "rewrapManyDataKey"]}
+{"suite": "client_side_encryption/unified/types.json", "schema": "1.25", "tests": 18, "operations": ["find", "insertOne"]}
+{"suite": "client_side_encryption/unified/updateMany.json", "schema": "1.25", "tests": 2, "operations": ["find", "updateMany"]}
+{"suite": "client_side_encryption/unified/updateOne.json", "schema": "1.25", "tests": 6, "operations": ["find", "updateOne"]}
+{"suite": "client_side_encryption/unified/validatorAndPartialFieldExpression.json", "schema": "1.25", "tests": 6, "operations": ["assertCollectionExists", "assertIndexExists", "createCollection", "dropCollection", "runCommand"]}
+{"suite": "collection-management/clustered-indexes.json", "schema": "1.4", "tests": 3, "operations": ["assertCollectionExists", "createCollection", "dropCollection", "listCollections", "listIndexes"]}
+{"suite": "collection-management/createCollection-pre_and_post_images.json", "schema": "1.4", "tests": 1, "operations": ["assertCollectionExists", "createCollection", "dropCollection"]}
+{"suite": "collection-management/modifyCollection-errorResponse.json", "schema": "1.12", "tests": 1, "operations": ["createIndex", "insertOne", "modifyCollection"]}
+{"suite": "collection-management/modifyCollection-pre_and_post_images.json", "schema": "1.4", "tests": 1, "operations": ["assertCollectionExists", "createCollection", "dropCollection", "modifyCollection"]}
+{"suite": "collection-management/timeseries-collection.json", "schema": "1.0", "tests": 3, "operations": ["assertCollectionExists", "createCollection", "dropCollection", "find", "insertMany"]}
+{"suite": "command-logging-and-monitoring/logging/command.json", "schema": "1.13", "tests": 2, "operations": ["find", "runCommand"]}
+{"suite": "command-logging-and-monitoring/logging/driver-connection-id.json", "schema": "1.13", "tests": 2, "operations": ["find", "runCommand"]}
+{"suite": "command-logging-and-monitoring/logging/no-handshake-messages.json", "schema": "1.13", "tests": 1, "operations": ["createEntities", "runCommand", "waitForEvent"]}
+{"suite": "command-logging-and-monitoring/logging/no-heartbeat-messages.json", "schema": "1.13", "tests": 1, "operations": ["createEntities", "runCommand", "waitForEvent"]}
+{"suite": "command-logging-and-monitoring/logging/operation-id.json", "schema": "1.13", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "command-logging-and-monitoring/logging/pre-42-server-connection-id.json", "schema": "1.13", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "command-logging-and-monitoring/logging/redacted-commands.json", "schema": "1.13", "tests": 16, "operations": ["failPoint", "runCommand"]}
+{"suite": "command-logging-and-monitoring/logging/server-connection-id.json", "schema": "1.13", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "command-logging-and-monitoring/logging/service-id.json", "schema": "1.13", "tests": 2, "operations": ["find", "insertOne"]}
+{"suite": "command-logging-and-monitoring/logging/unacknowledged-write.json", "schema": "1.16", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "command-logging-and-monitoring/monitoring/bulkWrite.json", "schema": "1.0", "tests": 1, "operations": ["bulkWrite"]}
+{"suite": "command-logging-and-monitoring/monitoring/command.json", "schema": "1.0", "tests": 1, "operations": ["runCommand"]}
+{"suite": "command-logging-and-monitoring/monitoring/deleteMany.json", "schema": "1.0", "tests": 2, "operations": ["deleteMany"]}
+{"suite": "command-logging-and-monitoring/monitoring/deleteOne.json", "schema": "1.0", "tests": 2, "operations": ["deleteOne"]}
+{"suite": "command-logging-and-monitoring/monitoring/find.json", "schema": "1.15", "tests": 6, "operations": ["find"]}
+{"suite": "command-logging-and-monitoring/monitoring/insertMany.json", "schema": "1.0", "tests": 2, "operations": ["insertMany"]}
+{"suite": "command-logging-and-monitoring/monitoring/insertOne.json", "schema": "1.0", "tests": 2, "operations": ["insertOne"]}
+{"suite": "command-logging-and-monitoring/monitoring/pre-42-server-connection-id.json", "schema": "1.6", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "command-logging-and-monitoring/monitoring/redacted-commands.json", "schema": "1.5", "tests": 13, "operations": ["runCommand"]}
+{"suite": "command-logging-and-monitoring/monitoring/server-connection-id.json", "schema": "1.6", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "command-logging-and-monitoring/monitoring/unacknowledged-client-bulkWrite.json", "schema": "1.7", "tests": 1, "operations": ["clientBulkWrite", "find"]}
+{"suite": "command-logging-and-monitoring/monitoring/unacknowledgedBulkWrite.json", "schema": "1.7", "tests": 1, "operations": ["bulkWrite", "find"]}
+{"suite": "command-logging-and-monitoring/monitoring/updateMany.json", "schema": "1.0", "tests": 2, "operations": ["updateMany"]}
+{"suite": "command-logging-and-monitoring/monitoring/updateOne.json", "schema": "1.0", "tests": 3, "operations": ["updateOne"]}
+{"suite": "command-logging-and-monitoring/monitoring/writeConcernError.json", "schema": "1.4", "tests": 1, "operations": ["failPoint", "insertOne"]}
+{"suite": "command_monitoring/unified/find.json", "schema": "1.15", "tests": 6, "operations": ["find"]}
+{"suite": "command_monitoring/unified/pre-42-server-connection-id.json", "schema": "1.6", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "command_monitoring/unified/redacted-commands.json", "schema": "1.5", "tests": 13, "operations": ["runCommand"]}
+{"suite": "command_monitoring/unified/server-connection-id.json", "schema": "1.6", "tests": 1, "operations": ["find", "insertOne"]}
+{"suite": "command_monitoring/unified/writeConcernError.json", "schema": "1.4", "tests": 1, "operations": ["failPoint", "insertOne"]}
+{"suite": "crud/unified/aggregate-allowdiskuse.json", "schema": "1.0", "tests": 3, "operations": ["aggregate"]}
+{"suite": "crud/unified/aggregate-let.json", "schema": "1.4", "tests": 4, "operations": ["aggregate"]}
+{"suite": "crud/unified/aggregate-merge-errorResponse.json", "schema": "1.12", "tests": 1, "operations": ["aggregate"]}
+{"suite": "crud/unified/aggregate-merge.json", "schema": "1.0", "tests": 5, "operations": ["aggregate"]}
+{"suite": "crud/unified/aggregate-out-readConcern.json", "schema": "1.4", "tests": 4, "operations": ["aggregate"]}
+{"suite": "crud/unified/aggregate-write-readPreference.json", "schema": "1.4", "tests": 4, "operations": ["aggregate"]}
+{"suite": "crud/unified/aggregate.json", "schema": "1.0", "tests": 6, "operations": ["aggregate"]}
+{"suite": "crud/unified/bulkWrite-arrayFilters-clientError.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-arrayFilters.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-comment.json", "schema": "1.0", "tests": 3, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-delete-hint-clientError.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-delete-hint-serverError.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-delete-hint.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-deleteMany-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-deleteMany-let.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-deleteOne-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-deleteOne-let.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-errorResponse.json", "schema": "1.12", "tests": 1, "operations": ["bulkWrite", "failPoint"]}
+{"suite": "crud/unified/bulkWrite-insertOne-dots_and_dollars.json", "schema": "1.0", "tests": 5, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-replaceOne-dots_and_dollars.json", "schema": "1.0", "tests": 6, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-replaceOne-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-replaceOne-let.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-replaceOne-sort.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-update-hint-clientError.json", "schema": "1.0", "tests": 3, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-update-hint-serverError.json", "schema": "1.0", "tests": 3, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-update-hint.json", "schema": "1.0", "tests": 3, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-update-validation.json", "schema": "1.0", "tests": 3, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-updateMany-dots_and_dollars.json", "schema": "1.0", "tests": 4, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-updateMany-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-updateMany-let.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-updateOne-dots_and_dollars.json", "schema": "1.0", "tests": 4, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-updateOne-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-updateOne-let.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/bulkWrite-updateOne-sort.json", "schema": "1.0", "tests": 2, "operations": ["bulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-delete-options.json", "schema": "1.1", "tests": 2, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-errorResponse.json", "schema": "1.12", "tests": 1, "operations": ["clientBulkWrite", "failPoint"]}
+{"suite": "crud/unified/client-bulkWrite-errors.json", "schema": "1.21", "tests": 9, "operations": ["clientBulkWrite", "failPoint"]}
+{"suite": "crud/unified/client-bulkWrite-mixed-namespaces.json", "schema": "1.1", "tests": 1, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-options.json", "schema": "1.1", "tests": 7, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-ordered.json", "schema": "1.1", "tests": 3, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-partialResults.json", "schema": "1.4", "tests": 9, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-replaceOne-sort.json", "schema": "1.4", "tests": 1, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-results.json", "schema": "1.1", "tests": 3, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-update-options.json", "schema": "1.1", "tests": 4, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-update-pipeline.json", "schema": "1.1", "tests": 2, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-update-validation.json", "schema": "1.0", "tests": 3, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/client-bulkWrite-updateOne-sort.json", "schema": "1.4", "tests": 1, "operations": ["clientBulkWrite"]}
+{"suite": "crud/unified/countDocuments-comment.json", "schema": "1.0", "tests": 3, "operations": ["countDocuments"]}
+{"suite": "crud/unified/db-aggregate-write-readPreference.json", "schema": "1.4", "tests": 4, "operations": ["aggregate"]}
+{"suite": "crud/unified/db-aggregate.json", "schema": "1.4", "tests": 2, "operations": ["aggregate"]}
+{"suite": "crud/unified/deleteMany-comment.json", "schema": "1.0", "tests": 3, "operations": ["deleteMany"]}
+{"suite": "crud/unified/deleteMany-hint-clientError.json", "schema": "1.0", "tests": 2, "operations": ["deleteMany"]}
+{"suite": "crud/unified/deleteMany-hint-serverError.json", "schema": "1.0", "tests": 2, "operations": ["deleteMany"]}
+{"suite": "crud/unified/deleteMany-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["deleteMany"]}
+{"suite": "crud/unified/deleteMany-hint.json", "schema": "1.0", "tests": 2, "operations": ["deleteMany"]}
+{"suite": "crud/unified/deleteMany-let.json", "schema": "1.0", "tests": 2, "operations": ["deleteMany"]}
+{"suite": "crud/unified/deleteOne-comment.json", "schema": "1.0", "tests": 3, "operations": ["deleteOne"]}
+{"suite": "crud/unified/deleteOne-errorResponse.json", "schema": "1.12", "tests": 1, "operations": ["deleteOne", "failPoint"]}
+{"suite": "crud/unified/deleteOne-hint-clientError.json", "schema": "1.0", "tests": 2, "operations": ["deleteOne"]}
+{"suite": "crud/unified/deleteOne-hint-serverError.json", "schema": "1.0", "tests": 2, "operations": ["deleteOne"]}
+{"suite": "crud/unified/deleteOne-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["deleteOne"]}
+{"suite": "crud/unified/deleteOne-hint.json", "schema": "1.0", "tests": 2, "operations": ["deleteOne"]}
+{"suite": "crud/unified/deleteOne-let.json", "schema": "1.0", "tests": 2, "operations": ["deleteOne"]}
+{"suite": "crud/unified/estimatedDocumentCount-comment.json", "schema": "1.0", "tests": 3, "operations": ["estimatedDocumentCount"]}
+{"suite": "crud/unified/estimatedDocumentCount.json", "schema": "1.0", "tests": 6, "operations": ["createCollection", "dropCollection", "estimatedDocumentCount", "failPoint"]}
+{"suite": "crud/unified/find-allowdiskuse-clientError.json", "schema": "1.0", "tests": 2, "operations": ["find"]}
+{"suite": "crud/unified/find-allowdiskuse-serverError.json", "schema": "1.0", "tests": 2, "operations": ["find"]}
+{"suite": "crud/unified/find-allowdiskuse.json", "schema": "1.0", "tests": 3, "operations": ["find"]}
+{"suite": "crud/unified/find-comment.json", "schema": "1.0", "tests": 5, "operations": ["find"]}
+{"suite": "crud/unified/find-let.json", "schema": "1.0", "tests": 2, "operations": ["find"]}
+{"suite": "crud/unified/find.json", "schema": "1.0", "tests": 1, "operations": ["find"]}
+{"suite": "crud/unified/findOneAndDelete-comment.json", "schema": "1.0", "tests": 3, "operations": ["findOneAndDelete"]}
+{"suite": "crud/unified/findOneAndDelete-hint-clientError.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndDelete"]}
+{"suite": "crud/unified/findOneAndDelete-hint-serverError.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndDelete"]}
+{"suite": "crud/unified/findOneAndDelete-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["findOneAndDelete"]}
+{"suite": "crud/unified/findOneAndDelete-hint.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndDelete"]}
+{"suite": "crud/unified/findOneAndDelete-let.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndDelete"]}
+{"suite": "crud/unified/findOneAndReplace-comment.json", "schema": "1.0", "tests": 3, "operations": ["findOneAndReplace"]}
+{"suite": "crud/unified/findOneAndReplace-dots_and_dollars.json", "schema": "1.0", "tests": 6, "operations": ["findOneAndReplace"]}
+{"suite": "crud/unified/findOneAndReplace-hint-clientError.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndReplace"]}
+{"suite": "crud/unified/findOneAndReplace-hint-serverError.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndReplace"]}
+{"suite": "crud/unified/findOneAndReplace-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["findOneAndReplace"]}
+{"suite": "crud/unified/findOneAndReplace-hint.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndReplace"]}
+{"suite": "crud/unified/findOneAndReplace-let.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndReplace"]}
+{"suite": "crud/unified/findOneAndUpdate-comment.json", "schema": "1.0", "tests": 3, "operations": ["findOneAndUpdate"]}
+{"suite": "crud/unified/findOneAndUpdate-dots_and_dollars.json", "schema": "1.0", "tests": 4, "operations": ["findOneAndUpdate"]}
+{"suite": "crud/unified/findOneAndUpdate-errorResponse.json", "schema": "1.12", "tests": 2, "operations": ["createIndex", "findOneAndUpdate", "modifyCollection"]}
+{"suite": "crud/unified/findOneAndUpdate-hint-clientError.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndUpdate"]}
+{"suite": "crud/unified/findOneAndUpdate-hint-serverError.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndUpdate"]}
+{"suite": "crud/unified/findOneAndUpdate-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["findOneAndUpdate"]}
+{"suite": "crud/unified/findOneAndUpdate-hint.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndUpdate"]}
+{"suite": "crud/unified/findOneAndUpdate-let.json", "schema": "1.0", "tests": 2, "operations": ["findOneAndUpdate"]}
+{"suite": "crud/unified/insertMany-comment.json", "schema": "1.0", "tests": 3, "operations": ["insertMany"]}
+{"suite": "crud/unified/insertMany-dots_and_dollars.json", "schema": "1.0", "tests": 5, "operations": ["insertMany"]}
+{"suite": "crud/unified/insertOne-comment.json", "schema": "1.0", "tests": 3, "operations": ["insertOne"]}
+{"suite": "crud/unified/insertOne-dots_and_dollars.json", "schema": "1.0", "tests": 10, "operations": ["insertOne"]}
+{"suite": "crud/unified/insertOne-errorResponse.json", "schema": "1.12", "tests": 1, "operations": ["failPoint", "insertOne"]}
+{"suite": "crud/unified/replaceOne-comment.json", "schema": "1.0", "tests": 3, "operations": ["replaceOne"]}
+{"suite": "crud/unified/replaceOne-dots_and_dollars.json", "schema": "1.0", "tests": 7, "operations": ["replaceOne"]}
+{"suite": "crud/unified/replaceOne-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["replaceOne"]}
+{"suite": "crud/unified/replaceOne-hint.json", "schema": "1.0", "tests": 2, "operations": ["replaceOne"]}
+{"suite": "crud/unified/replaceOne-let.json", "schema": "1.0", "tests": 2, "operations": ["replaceOne"]}
+{"suite": "crud/unified/replaceOne-sort.json", "schema": "1.0", "tests": 2, "operations": ["replaceOne"]}
+{"suite": "crud/unified/replaceOne-validation.json", "schema": "1.0", "tests": 1, "operations": ["replaceOne"]}
+{"suite": "crud/unified/updateMany-comment.json", "schema": "1.0", "tests": 3, "operations": ["updateMany"]}
+{"suite": "crud/unified/updateMany-dots_and_dollars.json", "schema": "1.0", "tests": 4, "operations": ["updateMany"]}
+{"suite": "crud/unified/updateMany-hint-clientError.json", "schema": "1.0", "tests": 2, "operations": ["updateMany"]}
+{"suite": "crud/unified/updateMany-hint-serverError.json", "schema": "1.0", "tests": 2, "operations": ["updateMany"]}
+{"suite": "crud/unified/updateMany-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["updateMany"]}
+{"suite": "crud/unified/updateMany-hint.json", "schema": "1.0", "tests": 2, "operations": ["updateMany"]}
+{"suite": "crud/unified/updateMany-let.json", "schema": "1.0", "tests": 2, "operations": ["updateMany"]}
+{"suite": "crud/unified/updateMany-validation.json", "schema": "1.0", "tests": 1, "operations": ["updateMany"]}
+{"suite": "crud/unified/updateOne-comment.json", "schema": "1.0", "tests": 3, "operations": ["updateOne"]}
+{"suite": "crud/unified/updateOne-dots_and_dollars.json", "schema": "1.0", "tests": 4, "operations": ["updateOne"]}
+{"suite": "crud/unified/updateOne-errorResponse.json", "schema": "1.12", "tests": 1, "operations": ["failPoint", "updateOne"]}
+{"suite": "crud/unified/updateOne-hint-clientError.json", "schema": "1.0", "tests": 2, "operations": ["updateOne"]}
+{"suite": "crud/unified/updateOne-hint-serverError.json", "schema": "1.0", "tests": 2, "operations": ["updateOne"]}
+{"suite": "crud/unified/updateOne-hint-unacknowledged.json", "schema": "1.0", "tests": 4, "operations": ["updateOne"]}
+{"suite": "crud/unified/updateOne-hint.json", "schema": "1.0", "tests": 2, "operations": ["updateOne"]}
+{"suite": "crud/unified/updateOne-let.json", "schema": "1.0", "tests": 2, "operations": ["updateOne"]}
+{"suite": "crud/unified/updateOne-sort.json", "schema": "1.0", "tests": 2, "operations": ["updateOne"]}
+{"suite": "crud/unified/updateOne-validation.json", "schema": "1.0", "tests": 1, "operations": ["updateOne"]}
+{"suite": "crud/unified/updateWithPipelines.json", "schema": "1.0", "tests": 5, "operations": ["bulkWrite", "findOneAndUpdate", "updateMany", "updateOne"]}
+{"suite": "gridfs/unified/queries-use-eq.json", "schema": "1.1", "tests": 6, "operations": ["delete", "download", "rename"]}
+{"suite": "index-management/createSearchIndex.json", "schema": "1.4", "tests": 3, "operations": ["createSearchIndex"]}
+{"suite": "index-management/createSearchIndexes.json", "schema": "1.4", "tests": 4, "operations": ["createSearchIndexes"]}
+{"suite": "index-management/dropSearchIndex.json", "schema": "1.4", "tests": 1, "operations": ["dropSearchIndex"]}
+{"suite": "index-management/dropSearchIndexes.json", "schema": "1.4", "tests": 1, "operations": ["dropSearchIndex"]}
+{"suite": "index-management/listSearchIndexes.json", "schema": "1.4", "tests": 3, "operations": ["listSearchIndexes"]}
+{"suite": "index-management/updateSearchIndex.json", "schema": "1.4", "tests": 1, "operations": ["updateSearchIndex"]}
+{"suite": "load_balancers/cursors.json", "schema": "1.3", "tests": 10, "operations": ["aggregate", "assertNumberConnectionsCheckedOut", "close", "createChangeStream", "createFindCursor", "createIndex", "failPoint", "iterateUntilDocumentOrError", "listCollections", "listIndexes"]}
+{"suite": "load_balancers/event-monitoring.json", "schema": "1.3", "tests": 3, "operations": ["failPoint", "find", "insertOne"]}
+{"suite": "load_balancers/lb-connection-establishment.json", "schema": "1.3", "tests": 1, "operations": ["runCommand"]}
+{"suite": "load_balancers/non-lb-connection-establishment.json", "schema": "1.3", "tests": 2, "operations": ["runCommand"]}
+{"suite": "load_balancers/sdam-error-handling.json", "schema": "1.4", "tests": 4, "operations": ["close", "createFindCursor", "failPoint", "insertOne", "iterateUntilDocumentOrError"]}
+{"suite": "load_balancers/server-selection.json", "schema": "1.3", "tests": 1, "operations": ["find"]}
+{"suite": "load_balancers/transactions.json", "schema": "1.3", "tests": 16, "operations": ["abortTransaction", "assertNumberConnectionsCheckedOut", "assertSameLsidOnLastTwoCommands", "close", "commitTransaction", "createFindCursor", "failPoint", "insertOne", "startTransaction"]}
+{"suite": "load_balancers/wait-queue-timeouts.json", "schema": "1.3", "tests": 2, "operations": ["createFindCursor", "insertOne", "startTransaction"]}
+{"suite": "mongodb-handshake/metadata-not-propagated.json", "schema": "1.9", "tests": 1, "operations": ["appendMetadata", "runCommand"]}
+{"suite": "read_write_concern/write-concern-errors/aggregate.json", "schema": "1.0", "tests": 2, "operations": ["aggregate", "failPoint"]}
+{"suite": "read_write_concern/write-concern-errors/bulkWrite.json", "schema": "1.0", "tests": 1, "operations": ["bulkWrite", "failPoint"]}
+{"suite": "read_write_concern/write-concern-errors/client-bulkWrite.json", "schema": "1.21", "tests": 1, "operations": ["clientBulkWrite", "failPoint"]}
+{"suite": "read_write_concern/write-concern-errors/client-side-encryption.json", "schema": "1.8", "tests": 5, "operations": ["addKeyAltName", "createDataKey", "deleteKey", "failPoint", "removeKeyAltName", "rewrapManyDataKey"]}
+{"suite": "read_write_concern/write-concern-errors/crud.json", "schema": "1.0", "tests": 7, "operations": ["deleteMany", "deleteOne", "failPoint", "insertMany", "insertOne", "replaceOne", "updateMany", "updateOne"]}
+{"suite": "read_write_concern/write-concern-errors/db-coll-management.json", "schema": "1.0", "tests": 4, "operations": ["createCollection", "dropCollection", "dropDatabase", "failPoint", "rename"]}
+{"suite": "read_write_concern/write-concern-errors/findAndModify.json", "schema": "1.0", "tests": 3, "operations": ["failPoint", "findOneAndDelete", "findOneAndReplace", "findOneAndUpdate"]}
+{"suite": "read_write_concern/write-concern-errors/gridfs.json", "schema": "1.0", "tests": 6, "operations": ["delete", "deleteByName", "failPoint", "rename", "renameByName", "upload"]}
+{"suite": "read_write_concern/write-concern-errors/index-management.json", "schema": "1.0", "tests": 3, "operations": ["createIndex", "dropIndex", "dropIndexes", "failPoint"]}
+{"suite": "read_write_concern/write-concern-errors/mapReduce.json", "schema": "1.0", "tests": 1, "operations": ["failPoint", "mapReduce"]}
+{"suite": "retryable_reads/unified/exceededTimeLimit.json", "schema": "1.3", "tests": 1, "operations": ["failPoint", "find"]}
+{"suite": "retryable_reads/unified/gridfs-download-serverErrors.json", "schema": "1.9", "tests": 13, "operations": ["createEntities", "download", "failPoint"]}
+{"suite": "retryable_reads/unified/gridfs-download.json", "schema": "1.9", "tests": 4, "operations": ["createEntities", "download", "failPoint"]}
+{"suite": "retryable_reads/unified/gridfs-downloadByName-serverErrors.json", "schema": "1.9", "tests": 13, "operations": ["createEntities", "downloadByName", "failPoint"]}
+{"suite": "retryable_reads/unified/gridfs-downloadByName.json", "schema": "1.9", "tests": 4, "operations": ["createEntities", "downloadByName", "failPoint"]}
+{"suite": "retryable_reads/unified/handshakeError.json", "schema": "1.4", "tests": 32, "operations": ["aggregate", "countDocuments", "createChangeStream", "distinct", "estimatedDocumentCount", "failPoint", "find", "findOne", "listCollectionNames", "listCollections", "listDatabaseNames", "listDatabases", "listIndexNames", "listIndexes", "runCommand"]}
+{"suite": "retryable_reads/unified/readConcernMajorityNotAvailableYet.json", "schema": "1.3", "tests": 1, "operations": ["failPoint", "find"]}
+{"suite": "retryable_writes/unified/aggregate-out-merge.json", "schema": "1.3", "tests": 2, "operations": ["aggregate"]}
+{"suite": "retryable_writes/unified/bulkWrite-serverErrors.json", "schema": "1.0", "tests": 1, "operations": ["bulkWrite", "failPoint"]}
+{"suite": "retryable_writes/unified/bulkWrite.json", "schema": "1.0", "tests": 12, "operations": ["bulkWrite", "failPoint"]}
+{"suite": "retryable_writes/unified/client-bulkWrite-clientErrors.json", "schema": "1.20", "tests": 2, "operations": ["clientBulkWrite", "failPoint"]}
+{"suite": "retryable_writes/unified/client-bulkWrite-serverErrors.json", "schema": "1.21", "tests": 5, "operations": ["clientBulkWrite", "failPoint"]}
+{"suite": "retryable_writes/unified/deleteMany.json", "schema": "1.3", "tests": 1, "operations": ["deleteMany"]}
+{"suite": "retryable_writes/unified/deleteOne.json", "schema": "1.0", "tests": 3, "operations": ["deleteOne", "failPoint"]}
+{"suite": "retryable_writes/unified/findOneAndDelete.json", "schema": "1.0", "tests": 3, "operations": ["failPoint", "findOneAndDelete"]}
+{"suite": "retryable_writes/unified/findOneAndReplace.json", "schema": "1.0", "tests": 3, "operations": ["failPoint", "findOneAndReplace"]}
+{"suite": "retryable_writes/unified/findOneAndUpdate.json", "schema": "1.0", "tests": 3, "operations": ["failPoint", "findOneAndUpdate"]}
+{"suite": "retryable_writes/unified/handshakeError.json", "schema": "1.4", "tests": 20, "operations": ["bulkWrite", "clientBulkWrite", "deleteOne", "failPoint", "findOneAndDelete", "findOneAndReplace", "findOneAndUpdate", "insertMany", "insertOne", "replaceOne", "runCommand", "updateOne"]}
+{"suite": "retryable_writes/unified/insertMany.json", "schema": "1.0", "tests": 3, "operations": ["failPoint", "insertMany"]}
+{"suite": "retryable_writes/unified/insertOne-noWritesPerformedError.json", "schema": "1.0", "tests": 1, "operations": ["failPoint", "insertOne"]}
+{"suite": "retryable_writes/unified/insertOne-serverErrors.json", "schema": "1.0", "tests": 4, "operations": ["failPoint", "insertOne"]}
+{"suite": "retryable_writes/unified/insertOne.json", "schema": "1.0", "tests": 3, "operations": ["failPoint", "insertOne"]}
+{"suite": "retryable_writes/unified/replaceOne.json", "schema": "1.0", "tests": 3, "operations": ["failPoint", "replaceOne"]}
+{"suite": "retryable_writes/unified/unacknowledged-write-concern.json", "schema": "1.3", "tests": 1, "operations": ["insertOne"]}
+{"suite": "retryable_writes/unified/updateMany.json", "schema": "1.3", "tests": 1, "operations": ["updateMany"]}
+{"suite": "retryable_writes/unified/updateOne.json", "schema": "1.0", "tests": 6, "operations": ["failPoint", "updateOne"]}
+{"suite": "server_discovery_and_monitoring/unified/auth-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/auth-misc-command-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/auth-network-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/auth-network-timeout-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/auth-shutdown-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/backpressure-network-error-fail-replicaset.json", "schema": "1.17", "tests": 1, "operations": ["createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/backpressure-network-error-fail-single.json", "schema": "1.17", "tests": 1, "operations": ["createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/backpressure-network-timeout-fail-replicaset.json", "schema": "1.17", "tests": 1, "operations": ["createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/backpressure-network-timeout-fail-single.json", "schema": "1.17", "tests": 1, "operations": ["createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/backpressure-server-description-unchanged-on-min-pool-size-population-error.json", "schema": "1.17", "tests": 1, "operations": ["createEntities", "failPoint", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/cancel-server-check.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertOne", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/connectTimeoutMS.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertMany", "wait"]}
+{"suite": "server_discovery_and_monitoring/unified/find-network-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "find", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/find-network-timeout-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "find", "insertOne"]}
+{"suite": "server_discovery_and_monitoring/unified/find-shutdown-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertOne", "runOnThread", "waitForEvent", "waitForThread"]}
+{"suite": "server_discovery_and_monitoring/unified/hello-command-error.json", "schema": "1.4", "tests": 2, "operations": ["assertEventCount", "createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/hello-network-error.json", "schema": "1.4", "tests": 2, "operations": ["createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/hello-timeout.json", "schema": "1.4", "tests": 3, "operations": ["assertEventCount", "createEntities", "failPoint", "insertMany", "wait", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/insert-network-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/insert-shutdown-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertOne", "runOnThread", "waitForEvent", "waitForThread"]}
+{"suite": "server_discovery_and_monitoring/unified/interruptInUse-pool-clear.json", "schema": "1.11", "tests": 3, "operations": ["createEntities", "failPoint", "insertOne", "runOnThread", "waitForThread"]}
+{"suite": "server_discovery_and_monitoring/unified/loadbalanced-emit-topology-changed-before-close.json", "schema": "1.20", "tests": 1, "operations": ["close", "createEntities", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/logging-loadbalanced.json", "schema": "1.16", "tests": 1, "operations": ["close", "createEntities", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/logging-replicaset.json", "schema": "1.16", "tests": 3, "operations": ["close", "createEntities", "failPoint", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/logging-sharded.json", "schema": "1.16", "tests": 3, "operations": ["close", "createEntities", "failPoint", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/logging-standalone.json", "schema": "1.16", "tests": 3, "operations": ["close", "createEntities", "failPoint", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/minPoolSize-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "runCommand", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/pool-clear-application-error.json", "schema": "1.4", "tests": 1, "operations": ["createEntities", "failPoint", "find", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/pool-clear-checkout-error.json", "schema": "1.4", "tests": 1, "operations": ["createEntities", "failPoint", "insertMany", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/pool-clear-min-pool-size-error.json", "schema": "1.4", "tests": 2, "operations": ["assertEventCount", "createEntities", "failPoint", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/pool-cleared-error.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "createEntities", "failPoint", "insertOne", "runOnThread", "waitForEvent", "waitForThread"]}
+{"suite": "server_discovery_and_monitoring/unified/rediscover-quickly-after-step-down.json", "schema": "1.4", "tests": 1, "operations": ["assertEventCount", "assertTopologyType", "createEntities", "insertMany", "recordTopologyDescription", "runCommand", "waitForPrimaryChange"]}
+{"suite": "server_discovery_and_monitoring/unified/replicaset-emit-topology-changed-before-close.json", "schema": "1.20", "tests": 1, "operations": ["close", "createEntities", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/serverMonitoringMode.json", "schema": "1.17", "tests": 6, "operations": ["assertEventCount", "createEntities", "runCommand", "wait", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/sharded-emit-topology-changed-before-close.json", "schema": "1.20", "tests": 1, "operations": ["close", "createEntities", "waitForEvent"]}
+{"suite": "server_discovery_and_monitoring/unified/standalone-emit-topology-changed-before-close.json", "schema": "1.20", "tests": 1, "operations": ["close", "createEntities", "waitForEvent"]}
+{"suite": "server_selection/logging/load-balanced.json", "schema": "1.13", "tests": 1, "operations": ["insertOne", "waitForEvent"]}
+{"suite": "server_selection/logging/operation-id.json", "schema": "1.14", "tests": 4, "operations": ["bulkWrite", "clientBulkWrite", "failPoint", "waitForEvent"]}
+{"suite": "server_selection/logging/replica-set.json", "schema": "1.14", "tests": 2, "operations": ["find", "insertOne", "waitForEvent"]}
+{"suite": "server_selection/logging/sharded.json", "schema": "1.14", "tests": 2, "operations": ["failPoint", "insertOne", "waitForEvent"]}
+{"suite": "server_selection/logging/standalone.json", "schema": "1.14", "tests": 2, "operations": ["failPoint", "insertOne", "waitForEvent"]}
+{"suite": "sessions/unified/implicit-sessions-default-causal-consistency.json", "schema": "1.3", "tests": 3, "operations": ["failPoint", "find"]}
+{"suite": "sessions/unified/snapshot-sessions-not-supported-client-error.json", "schema": "1.0", "tests": 3, "operations": ["aggregate", "distinct", "find"]}
+{"suite": "sessions/unified/snapshot-sessions-not-supported-server-error.json", "schema": "1.0", "tests": 3, "operations": ["aggregate", "distinct", "find"]}
+{"suite": "sessions/unified/snapshot-sessions-unsupported-ops.json", "schema": "1.0", "tests": 9, "operations": ["deleteOne", "findOneAndUpdate", "insertMany", "insertOne", "listCollections", "listDatabases", "listIndexes", "runCommand", "updateOne"]}
+{"suite": "sessions/unified/snapshot-sessions.json", "schema": "1.0", "tests": 13, "operations": ["aggregate", "countDocuments", "createEntities", "distinct", "find", "findOneAndUpdate", "getSnapshotTime", "insertOne", "startTransaction", "updateOne"]}
+{"suite": "transactions/unified/backpressure-retryable-abort.json", "schema": "1.3", "tests": 2, "operations": ["abortTransaction", "failPoint", "insertOne", "startTransaction"]}
+{"suite": "transactions/unified/backpressure-retryable-commit.json", "schema": "1.4", "tests": 2, "operations": ["commitTransaction", "failPoint", "insertOne", "startTransaction"]}
+{"suite": "transactions/unified/backpressure-retryable-reads.json", "schema": "1.3", "tests": 2, "operations": ["abortTransaction", "commitTransaction", "failPoint", "find", "insertOne", "startTransaction"]}
+{"suite": "transactions/unified/backpressure-retryable-writes.json", "schema": "1.3", "tests": 3, "operations": ["abortTransaction", "commitTransaction", "failPoint", "insertOne", "startTransaction"]}
+{"suite": "transactions/unified/client-bulkWrite.json", "schema": "1.3", "tests": 3, "operations": ["clientBulkWrite", "commitTransaction", "startTransaction"]}
+{"suite": "transactions/unified/commit.json", "schema": "1.3", "tests": 10, "operations": ["abortTransaction", "commitTransaction", "insertOne", "startTransaction"]}
+{"suite": "transactions/unified/do-not-retry-read-in-transaction.json", "schema": "1.4", "tests": 1, "operations": ["failPoint", "find", "startTransaction"]}
+{"suite": "transactions/unified/mongos-pin-auto.json", "schema": "1.4", "tests": 59, "operations": ["abortTransaction", "aggregate", "assertSessionPinned", "assertSessionUnpinned", "bulkWrite", "clientBulkWrite", "commitTransaction", "countDocuments", "deleteMany", "deleteOne", "distinct", "find", "findOneAndDelete", "findOneAndReplace", "findOneAndUpdate", "insertMany", "insertOne", "replaceOne", "runCommand", "startTransaction", "targetedFailPoint", "updateMany", "updateOne"]}
+{"suite": "transactions/unified/mongos-unpin.json", "schema": "1.4", "tests": 7, "operations": ["abortTransaction", "assertSessionPinned", "assertSessionUnpinned", "commitTransaction", "find", "insertOne", "startTransaction", "targetedFailPoint"]}
+{"suite": "transactions/unified/retryable-abort-handshake.json", "schema": "1.4", "tests": 1, "operations": ["abortTransaction", "failPoint", "insertOne", "runCommand", "startTransaction"]}
+{"suite": "transactions/unified/retryable-commit-handshake.json", "schema": "1.4", "tests": 1, "operations": ["commitTransaction", "failPoint", "insertOne", "runCommand", "startTransaction"]}
+{"suite": "transactions/unified/retryable-writes.json", "schema": "1.3", "tests": 2, "operations": ["abortTransaction", "commitTransaction", "failPoint", "insertMany", "insertOne", "startTransaction"]}
+{"suite": "unified/assertNumberConnectionsCheckedOut.json", "schema": "1.3", "tests": 1, "operations": ["assertNumberConnectionsCheckedOut"]}
+{"suite": "unified/distinct-comment.json", "schema": "1.0", "tests": 3, "operations": ["distinct"]}
+{"suite": "unified/entity-client-cmap-events.json", "schema": "1.3", "tests": 1, "operations": ["insertOne"]}
+{"suite": "unified/entity-client-storeEventsAsEntities.json", "schema": "1.2", "tests": 1, "operations": ["find"]}
+{"suite": "unified/entity-find-cursor.json", "schema": "1.3", "tests": 1, "operations": ["close", "createFindCursor", "iterateUntilDocumentOrError"]}
+{"suite": "unified/expectedEventsForClient-eventType.json", "schema": "1.3", "tests": 2, "operations": ["insertOne"]}
+{"suite": "unified/expectedEventsForClient-ignoreExtraEvents.json", "schema": "1.7", "tests": 3, "operations": ["insertOne"]}
+{"suite": "unified/ignoreResultAndError.json", "schema": "1.3", "tests": 1, "operations": ["insertOne"]}
+{"suite": "unified/kmsProviders-explicit_kms_credentials.json", "schema": "1.8", "tests": 1, "operations": []}
+{"suite": "unified/kmsProviders-mixed_kms_credential_fields.json", "schema": "1.8", "tests": 1, "operations": []}
+{"suite": "unified/kmsProviders-placeholder_kms_credentials.json", "schema": "1.8", "tests": 1, "operations": []}
+{"suite": "unified/kmsProviders-unconfigured_kms.json", "schema": "1.8", "tests": 1, "operations": []}
+{"suite": "unified/observeSensitiveCommands.json", "schema": "1.5", "tests": 7, "operations": ["runCommand"]}
+{"suite": "unified/poc-change-streams.json", "schema": "1.0", "tests": 2, "operations": ["createChangeStream", "failPoint", "insertOne", "iterateUntilDocumentOrError"]}
+{"suite": "unified/poc-command-monitoring.json", "schema": "1.0", "tests": 2, "operations": ["find"]}
+{"suite": "unified/poc-crud.json", "schema": "1.4", "tests": 5, "operations": ["aggregate", "bulkWrite", "insertMany", "replaceOne"]}
+{"suite": "unified/poc-gridfs.json", "schema": "1.0", "tests": 5, "operations": ["delete", "deleteOne", "download", "find", "upload"]}
+{"suite": "unified/poc-queryable-encryption.json", "schema": "1.23", "tests": 1, "operations": ["find", "insertOne", "replaceOne"]}
+{"suite": "unified/poc-retryable-reads.json", "schema": "1.0", "tests": 5, "operations": ["aggregate", "failPoint", "find", "listDatabases"]}
+{"suite": "unified/poc-retryable-writes.json", "schema": "1.0", "tests": 6, "operations": ["failPoint", "findOneAndUpdate", "insertMany", "insertOne"]}
+{"suite": "unified/poc-sessions.json", "schema": "1.0", "tests": 3, "operations": ["assertDifferentLsidOnLastTwoCommands", "assertSameLsidOnLastTwoCommands", "assertSessionDirty", "assertSessionNotDirty", "endSession", "failPoint", "find", "insertOne"]}
+{"suite": "unified/poc-transactions-convenient-api.json", "schema": "1.0", "tests": 4, "operations": ["withTransaction"]}
+{"suite": "unified/poc-transactions-mongos-pin-auto.json", "schema": "1.0", "tests": 2, "operations": ["abortTransaction", "assertSessionPinned", "assertSessionUnpinned", "commitTransaction", "insertOne", "startTransaction", "targetedFailPoint"]}
+{"suite": "unified/poc-transactions.json", "schema": "1.0", "tests": 3, "operations": ["assertCollectionExists", "assertCollectionNotExists", "assertIndexExists", "assertIndexNotExists", "assertSessionTransactionState", "commitTransaction", "createCollection", "createIndex", "dropCollection", "startTransaction", "updateOne"]}
+{"suite": "versioned_api/crud-api-version-1-strict.json", "schema": "1.4", "tests": 17, "operations": ["aggregate", "bulkWrite", "countDocuments", "deleteMany", "deleteOne", "distinct", "estimatedDocumentCount", "find", "findOneAndDelete", "findOneAndReplace", "findOneAndUpdate", "insertMany", "insertOne", "replaceOne", "updateMany", "updateOne"]}
+{"suite": "versioned_api/crud-api-version-1.json", "schema": "1.4", "tests": 18, "operations": ["aggregate", "bulkWrite", "clientBulkWrite", "countDocuments", "deleteMany", "deleteOne", "distinct", "estimatedDocumentCount", "find", "findOneAndDelete", "findOneAndReplace", "findOneAndUpdate", "insertMany", "insertOne", "replaceOne", "updateMany", "updateOne"]}
+{"suite": "versioned_api/runcommand-helper-no-api-version-declared.json", "schema": "1.4", "tests": 2, "operations": ["runCommand"]}
+{"suite": "versioned_api/test-commands-deprecation-errors.json", "schema": "1.1", "tests": 1, "operations": ["runCommand"]}
+{"suite": "versioned_api/test-commands-strict-mode.json", "schema": "1.4", "tests": 1, "operations": ["runCommand"]}
+{"suite": "versioned_api/transaction-handling.json", "schema": "1.3", "tests": 2, "operations": ["abortTransaction", "commitTransaction", "insertOne", "startTransaction"]}

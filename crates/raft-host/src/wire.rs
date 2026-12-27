@@ -116,6 +116,7 @@ pub(crate) enum Request {
         term: u64,
         position: Position,
     },
+    Inspect,
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub(crate) enum Response {
@@ -136,6 +137,7 @@ pub(crate) enum Response {
         term: u64,
     },
     Error(String),
+    Status(crate::PeerStatus),
 }
 pub(crate) fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
     bincode::DefaultOptions::new()

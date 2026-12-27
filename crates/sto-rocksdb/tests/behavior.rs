@@ -208,6 +208,364 @@ fn snapshot_repeatable_reads_and_absence_aba_conflict() {
 }
 
 #[test]
+fn snapshot_read_certifies_its_original_position_across_commits() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "rows");
+    let mut worker = db.attach_worker().unwrap();
+    let mut seed = worker.begin().unwrap();
+    seed.put(table, b"a", b"old-a").unwrap();
+    seed.put(table, b"c", b"old-c").unwrap();
+    commit(&db, seed, 2, 2);
+    let mut reader = worker.begin_snapshot_read().unwrap();
+    assert_eq!(reader.get(table, b"a").unwrap(), Some(b"old-a".to_vec()));
+    assert!(!reader.exists(table, b"b").unwrap());
+    on_worker(&db, |writer| {
+        let mut change = writer.begin().unwrap();
+        change.put(table, b"a", b"new-a").unwrap();
+        change.put(table, b"b", b"new-b").unwrap();
+        change.delete(table, b"c").unwrap();
+        commit(&db, change, 3, 3);
+    });
+    // Reads first performed after the commit still use the original snapshot.
+    assert_eq!(reader.get(table, b"c").unwrap(), Some(b"old-c".to_vec()));
+    assert_eq!(reader.get_read_only(table, b"b").unwrap(), None);
+    assert_eq!(reader.get(table, b"a").unwrap(), Some(b"old-a".to_vec()));
+    let ascending = vec![
+        (b"a".to_vec(), b"old-a".to_vec()),
+        (b"c".to_vec(), b"old-c".to_vec()),
+    ];
+    assert_eq!(reader.scan(table, b"", None, 10).unwrap(), ascending);
+    let mut descending = ascending.clone();
+    descending.reverse();
+    assert_eq!(
+        reader.reverse_scan(table, b"", None, 10).unwrap(),
+        descending
+    );
+    for reverse in [false, true] {
+        let mut visited = Vec::new();
+        reader
+            .visit_read_only(table, b"", None, reverse, |key, value| {
+                visited.push((key.to_vec(), value.to_vec()));
+                true
+            })
+            .unwrap();
+        assert_eq!(
+            visited,
+            if reverse { &descending } else { &ascending }.clone()
+        );
+    }
+    let mut prepared = reader.prepare(request(90)).unwrap();
+    assert!(prepared.is_read_only());
+    assert!(prepared.complete_read_only().is_err());
+    prepared.certify().unwrap();
+    assert!(prepared.take_bytes().is_err());
+    // Certification acquires no write/range reservations, so a writer can
+    // commit even while this read's certified result has not been completed.
+    on_worker(&db, |writer| {
+        let mut change = writer.begin().unwrap();
+        change.delete(table, b"b").unwrap();
+        commit(&db, change, 4, 4);
+    });
+    assert_eq!(prepared.complete_read_only().unwrap(), position(2));
+    drop(prepared);
+    assert_eq!(db.applied().unwrap(), position(4));
+    let mut fresh = worker.begin_snapshot_read().unwrap();
+    assert_eq!(fresh.get(table, b"a").unwrap(), Some(b"new-a".to_vec()));
+    assert_eq!(fresh.get(table, b"b").unwrap(), None);
+    let mut fresh = fresh.prepare(request(91)).unwrap();
+    fresh.certify().unwrap();
+    assert_eq!(fresh.complete_read_only().unwrap(), position(4));
+}
+
+#[test]
+fn retained_read_snapshot_moves_between_workers_and_keeps_current_catalog_reads() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "rows");
+    let view = on_worker(&db, |worker| {
+        let mut seed = worker.begin().unwrap();
+        seed.put(table, b"a", b"old-a").unwrap();
+        seed.put(table, b"c", b"old-c").unwrap();
+        commit(&db, seed, 2, 2);
+        let mut read = worker.begin_snapshot_read().unwrap();
+        let view = read.capture_read_snapshot().unwrap();
+        read.rollback();
+        view
+    });
+    on_worker(&db, |worker| {
+        let mut change = worker.begin().unwrap();
+        change.put(table, b"a", b"new-a").unwrap();
+        change.put(table, b"b", b"new-b").unwrap();
+        change.delete(table, b"c").unwrap();
+        commit(&db, change, 3, 3);
+    });
+    on_worker(&db, |worker| {
+        let mut read = worker.begin_snapshot_read().unwrap();
+        let fresh = read.capture_read_snapshot().unwrap();
+        assert!(read
+            .replace_read_snapshot(Some(view.clone()))
+            .unwrap()
+            .is_none());
+        assert_eq!(read.get(table, b"a").unwrap(), Some(b"new-a".to_vec()));
+        assert_eq!(
+            read.get_read_only(table, b"a").unwrap(),
+            Some(b"old-a".to_vec())
+        );
+        assert_eq!(read.get_read_only(table, b"b").unwrap(), None);
+        for reverse in [false, true] {
+            let mut rows = Vec::new();
+            read.visit_read_only(table, b"", None, reverse, |key, value| {
+                rows.push((key.to_vec(), value.to_vec()));
+                true
+            })
+            .unwrap();
+            let mut expected = vec![
+                (b"a".to_vec(), b"old-a".to_vec()),
+                (b"c".to_vec(), b"old-c".to_vec()),
+            ];
+            if reverse {
+                expected.reverse();
+            }
+            assert_eq!(rows, expected);
+        }
+        let prior = read.replace_read_snapshot(Some(fresh)).unwrap();
+        assert_eq!(
+            read.get_read_only(table, b"b").unwrap(),
+            Some(b"new-b".to_vec())
+        );
+        read.replace_read_snapshot(prior).unwrap();
+        assert_eq!(
+            read.get_read_only(table, b"c").unwrap(),
+            Some(b"old-c".to_vec())
+        );
+        read.replace_read_snapshot(None).unwrap();
+        assert_eq!(read.get_read_only(table, b"c").unwrap(), None);
+        let mut prepared = read.prepare(request(90)).unwrap();
+        prepared.certify().unwrap();
+        assert_eq!(prepared.complete_read_only().unwrap(), position(3));
+    });
+    assert_eq!(db.applied().unwrap(), position(3));
+}
+
+#[test]
+fn retained_read_snapshot_rejects_writers_other_databases_and_future_views() {
+    let directory = tempfile::tempdir().unwrap();
+    let other_directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let other = Database::open(other_directory.path(), 7, true).unwrap();
+    let (table_id, _) = table(&db, 1, "rows");
+    table(&other, 1, "rows");
+    let foreign = on_worker(&other, |worker| {
+        let mut read = worker.begin_snapshot_read().unwrap();
+        let view = read.capture_read_snapshot().unwrap();
+        read.rollback();
+        view
+    });
+    let mut worker = db.attach_worker().unwrap();
+    let mut write = worker.begin().unwrap();
+    assert!(write.capture_read_snapshot().is_err());
+    assert!(write.prepare(request(90)).is_err());
+    let mut read = worker.begin_snapshot_read().unwrap();
+    assert!(read.replace_read_snapshot(Some(foreign)).is_err());
+    assert!(read.prepare(request(91)).is_err());
+    let mut old = worker.begin_snapshot_read().unwrap();
+    let future = on_worker(&db, |writer| {
+        let mut write = writer.begin().unwrap();
+        write.put(table_id, b"a", b"new").unwrap();
+        commit(&db, write, 2, 2);
+        let mut read = writer.begin_snapshot_read().unwrap();
+        let view = read.capture_read_snapshot().unwrap();
+        read.rollback();
+        view
+    });
+    assert!(old.replace_read_snapshot(Some(future.clone())).is_err());
+    assert!(old.prepare(request(92)).is_err());
+    let mut read = worker.begin_snapshot_read().unwrap();
+    read.replace_read_snapshot(Some(future)).unwrap();
+    assert!(read.put(table_id, b"a", b"forbidden").is_err());
+    read.replace_read_snapshot(None).unwrap();
+    assert!(read.prepare(request(93)).is_err());
+    let mut verify = worker.begin_snapshot_read().unwrap();
+    assert_eq!(verify.get(table_id, b"a").unwrap(), Some(b"new".to_vec()));
+    verify.rollback();
+}
+
+#[test]
+fn retained_read_snapshot_pins_files_and_rejects_checkpoint_replacement() {
+    let source_directory = tempfile::tempdir().unwrap();
+    let target_directory = tempfile::tempdir().unwrap();
+    let artifact = tempfile::tempdir().unwrap();
+    let source = Database::open(source_directory.path(), 7, true).unwrap();
+    let target = Database::open(target_directory.path(), 7, true).unwrap();
+    let (table, catalog) = table(&source, 1, "rows");
+    target.apply(position(1), &catalog).unwrap();
+    let view = on_worker(&target, |worker| {
+        let mut read = worker.begin_snapshot_read().unwrap();
+        let view = read.capture_read_snapshot().unwrap();
+        read.rollback();
+        view
+    });
+    on_worker(&source, |worker| {
+        let mut write = worker.begin().unwrap();
+        write.put(table, b"a", b"checkpoint").unwrap();
+        commit(&source, write, 2, 2);
+    });
+    let checkpoint = artifact.path().join("snapshot");
+    source.create_checkpoint(&checkpoint, position(2)).unwrap();
+    target.publish_checkpoint(&checkpoint, position(2)).unwrap();
+    assert_eq!(target.reclaim_generations().unwrap(), 0);
+    on_worker(&target, |worker| {
+        let mut read = worker.begin_snapshot_read().unwrap();
+        assert!(read.replace_read_snapshot(Some(view.clone())).is_err());
+        assert!(read.prepare(request(90)).is_err());
+    });
+    drop(view);
+    assert_eq!(target.reclaim_generations().unwrap(), 1);
+    assert_eq!(read(&target, table, b"a"), Some(b"checkpoint".to_vec()));
+}
+
+#[test]
+fn snapshot_read_rejects_every_mutation_and_poison_cannot_be_prepared() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "rows");
+    let mut worker = db.attach_worker().unwrap();
+    let mut seed = worker.begin().unwrap();
+    seed.put(table, b"exists", b"original").unwrap();
+    commit(&db, seed, 2, 2);
+    for mutation in 0..4 {
+        let mut reader = worker.begin_snapshot_read().unwrap();
+        let result = match mutation {
+            0 => reader.put(table, b"exists", b"overwritten"),
+            1 => reader.delete(table, b"exists"),
+            2 => reader.insert(table, b"missing", b"inserted"),
+            _ => reader.insert(table, b"exists", b"duplicate"),
+        };
+        assert!(matches!(
+            result,
+            Err(Error::InvalidState(_) | Error::AlreadyExists)
+        ));
+        assert!(matches!(
+            reader.prepare(request(3)),
+            Err(Error::InvalidState(_))
+        ));
+    }
+    assert_eq!(db.applied().unwrap(), position(2));
+    assert_eq!(read(&db, table, b"exists"), Some(b"original".to_vec()));
+    assert_eq!(read(&db, table, b"missing"), None);
+    // Reusing the worker in the ordinary mode still supports certified writes.
+    let mut writer = worker.begin().unwrap();
+    writer.put(table, b"missing", b"allowed").unwrap();
+    commit(&db, writer, 3, 3);
+    assert_eq!(read(&db, table, b"missing"), Some(b"allowed".to_vec()));
+}
+
+#[test]
+fn snapshot_read_is_atomic_during_concurrent_multirow_commits() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "rows");
+    let mut reader = db.attach_worker().unwrap();
+    let mut seed = reader.begin().unwrap();
+    seed.put(table, b"a", &0u64.to_le_bytes()).unwrap();
+    seed.put(table, b"b", &0u64.to_le_bytes()).unwrap();
+    commit(&db, seed, 2, 2);
+    let started = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut writer = db.attach_worker().unwrap();
+            started.wait();
+            for index in 3..67 {
+                let mut change = writer.begin().unwrap();
+                let value = (index - 2u64).to_le_bytes();
+                change.put(table, b"a", &value).unwrap();
+                change.put(table, b"b", &value).unwrap();
+                commit(&db, change, index, index);
+            }
+        });
+        started.wait();
+        for _ in 0..128 {
+            let (view, captured, marker) = db.capture_read_snapshot(table, b"a").unwrap();
+            let mut snapshot = reader.begin_snapshot_read().unwrap();
+            snapshot.replace_read_snapshot(Some(view)).unwrap();
+            let retained = snapshot.get_read_only(table, b"b").unwrap();
+            assert_eq!(retained, marker);
+            let version = u64::from_le_bytes(marker.unwrap().try_into().unwrap());
+            assert_eq!(version, captured.index - 2);
+            snapshot.replace_read_snapshot(None).unwrap();
+            let a = snapshot.get(table, b"a").unwrap().unwrap();
+            std::thread::yield_now();
+            let b = snapshot.get_read_only(table, b"b").unwrap().unwrap();
+            assert_eq!(a, b, "one native batch cannot be read partially");
+            assert_eq!(snapshot.scan(table, b"", None, 3).unwrap().len(), 2);
+            let mut prepared = snapshot.prepare(request(1000)).unwrap();
+            prepared.certify().unwrap();
+            let at = prepared.complete_read_only().unwrap();
+            assert_eq!(u64::from_le_bytes(a.try_into().unwrap()), at.index - 2);
+        }
+    });
+    assert_eq!(db.applied().unwrap(), position(66));
+}
+
+#[test]
+fn snapshot_read_checks_database_health_before_prepare_and_certification() {
+    for fence_after_prepare in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Database::open(directory.path(), 7, true).unwrap();
+        let (table, _) = table(&db, 1, "rows");
+        let mut worker = db.attach_worker().unwrap();
+        let mut reader = worker.begin_snapshot_read().unwrap();
+        assert_eq!(reader.get(table, b"absent").unwrap(), None);
+        if fence_after_prepare {
+            let mut prepared = reader.prepare(request(2)).unwrap();
+            db.fence();
+            assert!(matches!(prepared.certify(), Err(Error::Fenced)));
+        } else {
+            db.fence();
+            assert!(matches!(reader.prepare(request(2)), Err(Error::Fenced)));
+        }
+        assert!(matches!(worker.begin_snapshot_read(), Err(Error::Fenced)));
+    }
+}
+
+#[test]
+fn snapshot_read_rejects_checkpoint_replacement_and_retains_old_files() {
+    for install_after_prepare in [false, true] {
+        let source_directory = tempfile::tempdir().unwrap();
+        let target_directory = tempfile::tempdir().unwrap();
+        let artifact = tempfile::tempdir().unwrap();
+        let source = Database::open(source_directory.path(), 7, true).unwrap();
+        let target = Database::open(target_directory.path(), 7, true).unwrap();
+        let (table, catalog) = table(&source, 1, "rows");
+        target.apply(position(1), &catalog).unwrap();
+        on_worker(&source, |writer| {
+            let mut write = writer.begin().unwrap();
+            write.put(table, b"a", b"checkpoint").unwrap();
+            commit(&source, write, 2, 2);
+        });
+        let checkpoint = artifact.path().join("snapshot");
+        source.create_checkpoint(&checkpoint, position(2)).unwrap();
+        let mut worker = target.attach_worker().unwrap();
+        let mut old = worker.begin_snapshot_read().unwrap();
+        assert_eq!(old.get_read_only(table, b"a").unwrap(), None);
+        if install_after_prepare {
+            let mut prepared = old.prepare(request(3)).unwrap();
+            target.publish_checkpoint(&checkpoint, position(2)).unwrap();
+            assert_eq!(target.reclaim_generations().unwrap(), 0);
+            assert!(matches!(prepared.certify(), Err(Error::Conflict)));
+        } else {
+            target.publish_checkpoint(&checkpoint, position(2)).unwrap();
+            assert_eq!(target.reclaim_generations().unwrap(), 0);
+            assert_eq!(old.get_read_only(table, b"a").unwrap(), None);
+            assert!(matches!(old.prepare(request(3)), Err(Error::Conflict)));
+        }
+        assert_eq!(target.reclaim_generations().unwrap(), 1);
+        assert_eq!(read(&target, table, b"a"), Some(b"checkpoint".to_vec()));
+    }
+}
+
+#[test]
 fn scans_merge_sealed_intents_forward_reverse_and_detect_phantoms() {
     let directory = tempfile::tempdir().unwrap();
     let db = Database::open(directory.path(), 7, true).unwrap();
@@ -446,16 +804,17 @@ fn durable_tombstone_generation_exhaustion_is_checked_not_wrapped() {
     let db = Database::open(directory.path(), 7, true).unwrap();
     let (table, _) = table(&db, 1, "rows");
     drop(db);
-    let raw =
-        RocksBlobs::open_existing_strict(directory.path(), Durability::Sync)
-            .unwrap();
+    let raw = RocksBlobs::open_existing_strict(directory.path(), Durability::Sync).unwrap();
     let mut key = vec![0, 6];
     key.extend_from_slice(&table.to_be_bytes());
     key.extend_from_slice(b"spent");
-    raw.write_families(&[(sto_rocksdb::METADATA_COLUMN_FAMILY, BlobOp::Put {
-        key: &key,
-        val: &u64::MAX.to_be_bytes(),
-    })])
+    raw.write_families(&[(
+        sto_rocksdb::METADATA_COLUMN_FAMILY,
+        BlobOp::Put {
+            key: &key,
+            val: &u64::MAX.to_be_bytes(),
+        },
+    )])
     .unwrap();
     drop(raw);
     let db = Database::open(directory.path(), 7, true).unwrap();
@@ -526,7 +885,9 @@ fn install_recovers_staging_and_durable_selector_cutpoints() {
     // A crash after staging cannot change the authoritative selected DB.
     let replica = Database::open(replica_dir.path(), 7, true).unwrap();
     assert_eq!(replica.applied().unwrap(), position(1));
-    let mut selector = std::fs::File::create(sto_rocksdb::control_path(replica_dir.path()).join("CURRENT-next")).unwrap();
+    let mut selector =
+        std::fs::File::create(sto_rocksdb::control_path(replica_dir.path()).join("CURRENT-next"))
+            .unwrap();
     selector.write_all(b"install-2-3").unwrap();
     selector.sync_all().unwrap();
     std::fs::rename(
@@ -696,4 +1057,121 @@ fn durability_identity_survives_reopen_and_checkpoint_install() {
         assert_eq!(target.applied().unwrap(), position(3));
         assert_eq!(read(&target, table, b"x"), Some(b"after".to_vec()));
     }
+}
+
+#[test]
+fn streaming_read_only_scans_bound_storage_and_validate_phantoms() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "streamed");
+    let mut worker = db.attach_worker().unwrap();
+    let value = vec![7u8; sto_rocksdb::MAX_COMMAND_BYTES / 4 + 1];
+    for index in 0..4u8 {
+        let mut txn = worker.begin().unwrap();
+        txn.put(table, &[index], &value).unwrap();
+        commit(&db, txn, u64::from(index) + 2, u64::from(index) + 2);
+    }
+    // The visited values exceed the materialized scan's byte cap, but the
+    // callback retains only counters and borrows one RocksDB record at a time.
+    let mut txn = worker.begin().unwrap();
+    let mut count = 0;
+    let mut bytes = 0;
+    txn.visit_read_only(table, b"", None, false, |key, value| {
+        assert_eq!(key, &[count]);
+        assert_eq!(value.first(), Some(&7));
+        count += 1;
+        bytes += value.len();
+        true
+    })
+    .unwrap();
+    assert_eq!(count, 4);
+    assert_eq!(bytes, 4 * value.len());
+    assert!(bytes > sto_rocksdb::MAX_COMMAND_BYTES);
+    let mut visited = Vec::new();
+    txn.visit_read_only(table, &[1], Some(&[3]), false, |key, _| {
+        visited.push(key.to_vec());
+        false
+    })
+    .unwrap();
+    assert_eq!(visited, vec![vec![1]]);
+    visited.clear();
+    txn.visit_read_only(table, &[1], Some(&[3]), true, |key, _| {
+        visited.push(key.to_vec());
+        true
+    })
+    .unwrap();
+    assert_eq!(visited, vec![vec![2], vec![1]]);
+    let mut prepared = txn.prepare(request(6)).unwrap();
+    assert!(prepared.is_read_only());
+    prepared.certify().unwrap();
+    prepared.complete_read_only().unwrap();
+    drop(prepared);
+
+    let mut txn = worker.begin().unwrap();
+    txn.visit_read_only(table, b"x", Some(b"z"), false, |_, _| panic!("empty range"))
+        .unwrap();
+    on_worker(&db, |worker| {
+        let mut mutation = worker.begin().unwrap();
+        mutation.put(table, b"y", b"phantom").unwrap();
+        commit(&db, mutation, 7, 6);
+    });
+    let mut prepared = txn.prepare(request(8)).unwrap();
+    assert!(matches!(prepared.certify(), Err(Error::Conflict)));
+    drop(prepared);
+
+    let mut txn = worker.begin().unwrap();
+    txn.put(table, b"staged", b"value").unwrap();
+    assert!(matches!(
+        txn.visit_read_only(table, b"", None, false, |_, _| true),
+        Err(Error::InvalidState(_))
+    ));
+    assert!(matches!(
+        txn.prepare(request(9)),
+        Err(Error::InvalidState(_))
+    ));
+}
+
+#[test]
+fn snapshot_point_reads_release_values_and_certify_missing_keys() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(directory.path(), 7, true).unwrap();
+    let (table, _) = table(&db, 1, "snapshot_points");
+    let mut worker = db.attach_worker().unwrap();
+    let value = vec![9; 9 * 1024 * 1024];
+    for index in 0..4u8 {
+        let mut txn = worker.begin().unwrap();
+        txn.put(table, &[index], &value).unwrap();
+        commit(&db, txn, u64::from(index) + 2, u64::from(index) + 2);
+    }
+    let mut txn = worker.begin().unwrap();
+    for index in 0..4u8 {
+        assert_eq!(txn.get_read_only(table, &[index]).unwrap().unwrap(), value);
+    }
+    assert!(txn.get_read_only(table, b"missing").unwrap().is_none());
+    let mut prepared = txn.prepare(request(6)).unwrap();
+    assert!(prepared.is_read_only());
+    prepared.certify().unwrap();
+    prepared.complete_read_only().unwrap();
+    drop(prepared);
+    let mut txn = worker.begin().unwrap();
+    assert!(txn.get_read_only(table, b"missing").unwrap().is_none());
+    on_worker(&db, |worker| {
+        let mut writer = worker.begin().unwrap();
+        writer.put(table, b"missing", b"new").unwrap();
+        commit(&db, writer, 7, 6);
+    });
+    assert!(txn.get_read_only(table, b"missing").unwrap().is_none());
+    let mut prepared = txn.prepare(request(8)).unwrap();
+    assert!(matches!(prepared.certify(), Err(Error::Conflict)));
+    drop(prepared);
+    let mut txn = worker.begin().unwrap();
+    txn.put(table, b"staged", b"write").unwrap();
+    assert!(matches!(
+        txn.get_read_only(table, &[0]),
+        Err(Error::InvalidState(_))
+    ));
+    assert!(matches!(
+        txn.prepare(request(9)),
+        Err(Error::InvalidState(_))
+    ));
 }

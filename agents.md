@@ -14,26 +14,27 @@ or LOC subtotal alone does not establish a component boundary. Cross-component
 integration tests are additional coverage, not the component's only test suite.
 The tests/models/tooling row is a shared accounting group, not a component.
 
-The table now has twelve implementation components and one shared support
+The table now has thirteen implementation components and one shared support
 group. Distributed STO owns reusable transaction behavior, and the node runtime
 owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 28,121 | 48,848 |
-| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 31,071 | 64,130 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,123 | 9,252 |
+| Mako node runtime | Shared KV sessions, node and manager services, administration CLI, RPC/storage/log effects, migration and recovery I/O | 31,528 | 65,432 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 5,947 | 10,823 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 7,199 | 14,262 |
 | RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 1,597 | 4,294 |
-| Turso SQL frontend and storage | Turso adapter, embedded SQL CLI, catalog and logical trees over shared KV sessions | 8,573 | 46,554 |
+| Turso SQL frontend and storage | Turso adapter, C API, embedded SQL CLI, catalog and logical trees over shared KV sessions | 9,892 | 52,224 |
+| MongoDB compatibility | Wire protocol, document operations, sessions, transactions and native helpers | 180,234 | 197,159 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 16,903 | 32,658 |
-| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,502 | 28,560 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,814 | 29,025 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,948 | 48,067 |
-| RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
+| RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 802 | 1,781 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,925 | 4,248 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,702 | 78,230 |
-| **Total** | | 187,350 | 419,078 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 7,713 | 393,219 |
+| **Total** | | 370,617 | 940,736 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -43,6 +44,19 @@ modules with inline proofs remain Source. Workload implementations now count as 
 their own leaf component; the executable entry point remains Aux. The
 [book](docs/mako-book.md#component-size-and-interfaces) and
 [inventory](docs/architecture/component-inventory.json) record the rules.
+
+## MongoDB compatibility boundary
+
+`mako-mongodb` serves the [MongoDB 8.0 core workflows](spec/mongodb/8.0/v1/README.md).
+Its storage adapter calls `sto-rocksdb` for transactions and snapshots and
+`raft-host` for replicated execution. The calendar, collation, compression
+and decimal packages belong to this component. Keep the executable
+specification, observers and distributed test harness in shared support.
+
+Build with `bash scripts/mongodb_container.sh bash scripts/test_mongodb.sh native`
+and run component tests with `bash scripts/mongodb_container.sh bash scripts/test_mongodb.sh units`.
+The [driver and server suites](tests/mongodb/distributed/README.md) cover
+integration against three-voter groups.
 
 ## RocksDB-compatible API boundary
 
@@ -61,7 +75,7 @@ enable it in native test, quality and sanitizer targets.
 
 `mako-kv` owns shared session, staged-write and retained-reader contracts plus
 runtime connection ownership. It belongs to the node runtime and is consumed
-by both API interfaces. Keep SQL independent of the RocksDB facade. Historical
+by the SQL and RocksDB interfaces. Keep SQL independent of the RocksDB facade. Historical
 HLC reads are relaxed raw-KV reads; SQL requires certified fixed views.
 
 `mako-sql`, `mako-sql-cli`, `mako-sql-capi` and `mako-sql-storage` form the SQL component. Turso
@@ -92,8 +106,8 @@ unavailable model contracts as harness failures, even if SQL accepts the error.
 installation and recovery. It depends on `sto-core` and `mako-rocksdb-store`,
 with no Masstree, runtime, RPC or Raft dependency. Its owned API includes
 `Database`, `Table`, `Worker`, `Transaction`, `Prepared` and `Checkpoint`.
-The 1,017 Source/Total LOC of `mako-storage-rocksdb` remain in the runtime row:
-that adapter connects this storage API to `mako-storage-api`, just as
+The node runtime owns `mako-storage-rocksdb`. This adapter connects the
+storage API to `mako-storage-api`, just as
 `mako-storage-masstree` connects the Masstree transaction component.
 
 Inside the container, build with `cargo build --locked --manifest-path
@@ -213,13 +227,14 @@ local/integration suite; performance measurement stays weekly/manual.
 - Masstree transaction adapter: `sto-masstree`, `sto-masstree-api`, `native-masstree-rows`.
 - RocksDB-compatible Rust API: `mako-rocksdb`.
 - Turso SQL frontend and storage: `mako-sql`, `mako-sql-cli`, `mako-sql-capi`, `mako-sql-storage`.
+- MongoDB compatibility: `mako-mongodb`, `mako-mongodb-calendar`, `mako-mongodb-collation`, `mako-mongodb-compression`, `mako-mongodb-decimal`.
 - Sharding and migration: `mako-sharding`, `shard-host-core`.
 - Raft and durable log: `raft-core`, `raft-host`, `raft-store`.
 - SRPC: `srpc`, `srpc-native`.
 - Masstree engine: `native-masstree`, `masstree`, `mtree-sys`, `native-storage-support`.
 - RocksDB storage contracts: `mako-rocksdb-store`.
 - Rust workloads: `mako-workloads`.
-- Tests, models and tooling: `mako-sql-corpus`, `mako-history`, `sto-test-datatypes`, `raft-replay`, `srpc-bench`, `srpc-rust-source-audit`, `srpc-verify`, `historical-models`, `protocol-models`, `system-tests`, `repository-tooling`.
+- Tests, models and tooling: `mako-sql-corpus`, `mako-history`, `sto-test-datatypes`, `raft-replay`, `srpc-bench`, `srpc-rust-source-audit`, `srpc-verify`, `historical-models`, `protocol-models`, `mongodb-spec`, `mongodb-tests`, `mako-spec-observer`, `system-tests`, `repository-tooling`.
 
 ## Supported storage paths
 

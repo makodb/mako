@@ -4,6 +4,11 @@ resolver = "2"
 members = [
     "mako-history",
     "mako-kv",
+    "mako-mongodb",
+    "mako-mongodb-calendar",
+    "mako-mongodb-collation",
+    "mako-mongodb-compression",
+    "mako-mongodb-decimal",
     "mako-runtime",
     "mako-workloads",
     "mako-rocksdb",

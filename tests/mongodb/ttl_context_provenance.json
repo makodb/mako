@@ -1,0 +1,278 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "8ae0927a9ee0234bba662294f05bf1a077cb74a2",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-ttl-context-v1",
+  "candidate_sha256": "4fd0fc59daa5c0a7888d0e4b5bf4afdff6e6440dfd69e1ec41446650657a0431",
+  "validation": {
+    "rust_tests": 352,
+    "duplicate_focused_native_checks_excluded": 2,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 0,
+    "runtime": {
+      "exit": 0,
+      "checks": 2572,
+      "results": {
+        "protocol_cases": 14,
+        "ttl_index_definitions": 220,
+        "ttl_index_conflicts": 24,
+        "ttl_expiration": 15,
+        "index_catalog_cases": 1662,
+        "create_index_cases": 146,
+        "create_index_conflicts": 77,
+        "create_index_atomicity": 30,
+        "create_index_writes": 208,
+        "create_index_limit": 5,
+        "drop_index_cases": 160,
+        "drop_index_writes": 11
+      }
+    },
+    "distinct_targeted_python": 2572,
+    "node_scenarios": 69
+  },
+  "source_binding": {
+    "native_manifest": "ttl-context-native-v1-inputs.json",
+    "runtime_manifests": [
+      "ttl-context-runtime-v1-inputs.json",
+      "ttl-context-node-all-v1_inputs.json"
+    ],
+    "ttl_harness_unchanged_from_baseline": true,
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/ttl_context_provenance.json"
+    ]
+  },
+  "retained_baseline": {
+    "label": "lookup-unwind-ttl-reproduction-v3",
+    "cases": 220,
+    "differences": 108,
+    "exit": 1,
+    "binary_later_committed_as": "8ae0927a9ee0234bba662294f05bf1a077cb74a2"
+  },
+  "older_full_failure": {
+    "source": "6591954ee1db0b4d1b89c07c0d8816b21e165016",
+    "passed_groups": 684,
+    "failed_group": "ttl_index_definitions",
+    "exit": 1,
+    "full_pass": false
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1252852,
+    "node_scenarios": 69
+  },
+  "limitations": [
+    "remaining multikey and compound range planning, automatic query plans, aggregate/count/distinct hints and numeric array positions",
+    "nonbinary collation, partial, hashed, text, geo, wildcard and remaining index options",
+    "ordinary single-field TTL creation and indexed expiration are implemented; collMod duration changes, partial/time-series/clustered TTL, monitor configuration and metrics, replica-set-state suppression and distributed expiration remain pending",
+    "large multikey build/write budgets, memory accounting and full resource limits",
+    "complete generic-option, Stable API, namespace, BSON, validation precedence and error-payload audit",
+    "remaining concurrent-build joins, cancellation and failure behavior",
+    "authorization, sessions, transactions, replication, quorum and distributed index construction"
+  ],
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_lookup_unwind_ttl_reproduction_v3.py": {
+      "sha256": "ee6e4d46c481989a1ea3fac826d6f64227c7f828429c1aac1bdac566c079629a",
+      "bytes": 1777
+    },
+    "finalize_ttl_context_v1.py": {
+      "sha256": "181a16a16400c3da02ce77305f3e26070a2ece0329f19aac0b0136c0e20191fc",
+      "bytes": 6822
+    },
+    "freeze_ttl_context_final_source_v1.py": {
+      "sha256": "2b4ea97bcac0184f9f474955b8f2f15a7fc7f08d1d46a97704dbd46e3ca39feb",
+      "bytes": 1806
+    },
+    "full-lookup-failure-v2-analysis.json": {
+      "sha256": "53dfcd4934cb984e4f0ac123eb5b562d9204ef3762b433a06b34739e069e243c",
+      "bytes": 137274
+    },
+    "instrument_full_ttl_context_v1.py": {
+      "sha256": "d0695832da55524e22a35db42b65aa44585963ac36fa0ffdb82261e9e4fcecc2",
+      "bytes": 10861
+    },
+    "launch_full_ttl_context_v1.py": {
+      "sha256": "63cec57465fb19385097c47fd291605a16c288181a688bf6f64b12ef728fde75",
+      "bytes": 1166
+    },
+    "lookup-unwind-commit-v3.json": {
+      "sha256": "9de0e3eb1725f7667d563c41b96befb963251f6e39ccfe8db302493878a60ed1",
+      "bytes": 766
+    },
+    "lookup-unwind-ttl-reproduction-v3-analysis.json": {
+      "sha256": "ee062db5a1bd7657bb0eb40baaf8314378089959abb5bcba0aca279a3fa57942",
+      "bytes": 78442
+    },
+    "lookup-unwind-ttl-reproduction-v3-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "lookup-unwind-ttl-reproduction-v3-inputs.json": {
+      "sha256": "53c0a5d59731ae1adc0987862b88d3e5fd02a323eaea21da92b526bc763bd0b1",
+      "bytes": 116895
+    },
+    "lookup-unwind-ttl-reproduction-v3-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "lookup-unwind-ttl-reproduction-v3-reference.log": {
+      "sha256": "ba2bfdbed018232a0adc7e44d9c4cf7d700781b2e12bd2ad4238225fa85a9403",
+      "bytes": 624560
+    },
+    "lookup-unwind-ttl-reproduction-v3-result.json": {
+      "sha256": "3a63ae2d6f667170e3686322bc357671a4ab330904b2cb3d1404a05b4c1634b7",
+      "bytes": 112
+    },
+    "lookup-unwind-ttl-reproduction-v3-results.json": {
+      "sha256": "8b4c51745c9bc739da0c980117bfd496ed71f87e706bb0aec8c5c48626356e12",
+      "bytes": 60
+    },
+    "lookup-unwind-ttl-reproduction-v3-source.zip": {
+      "sha256": "0cd08d827ad8877c3037c24c66540d0c448b933bcabca9e65982ecf0ebeed969",
+      "bytes": 1260037
+    },
+    "lookup-unwind-ttl-reproduction-v3-ttl_index_definitions-failure.txt": {
+      "sha256": "8c227ba3dcd4a994af6995ccdc60d21565ea513e9242a88838e587078827d905",
+      "bytes": 134497
+    },
+    "lookup-unwind-ttl-reproduction-v3-ttl_index_definitions-observations.json": {
+      "sha256": "01d7f4460109afbde6686d4ef99ac4ec5f53c6ddabdefd04fa9481d1e9a176cc",
+      "bytes": 449568
+    },
+    "lookup-unwind-ttl-reproduction-v3.exit": {
+      "sha256": "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865",
+      "bytes": 2
+    },
+    "mako-mongodb-ttl-context-v1": {
+      "sha256": "4fd0fc59daa5c0a7888d0e4b5bf4afdff6e6440dfd69e1ec41446650657a0431",
+      "bytes": 84542792
+    },
+    "mongodb_tmpfs_container.sh": {
+      "sha256": "0b0ce8b076f03f333a4af3c2aaaf097620dd57f4074b674a38bd5163a99320c1",
+      "bytes": 921
+    },
+    "record_ttl_context_commit_v1.py": {
+      "sha256": "fd2b78a55e5db702147cc49ad2c1265c1b9d08017fd7bb19681f1afbba7f379f",
+      "bytes": 1429
+    },
+    "run_full_ttl_context_v1.py": {
+      "sha256": "2d712c9b7d6c7661f69af2bd0488b8a7d62e388ac660dd5945d96c28370ef5a5",
+      "bytes": 3845
+    },
+    "run_lookup_unwind_ttl_reproduction_v3.py": {
+      "sha256": "2eaccf3d2f46e541833861c014fbfea096aecc1dafce885afc32986c82a92e1d",
+      "bytes": 4730
+    },
+    "run_ttl_context_native_v1.py": {
+      "sha256": "c9edd4f9f24d15c9c481382cb2c8c858d2dc2e80b08a05dfe64869ded720cb03",
+      "bytes": 2900
+    },
+    "run_ttl_context_node_all_v1.py": {
+      "sha256": "1210139635780c835d15fc974c7abeb9abffb0e295d8ba881e0875b932eb83fc",
+      "bytes": 3032
+    },
+    "run_ttl_context_runtime_v1.py": {
+      "sha256": "eb10145a07b80c245afb30500934571a093ce21cc852124fe17910c0bcf58d26",
+      "bytes": 5131
+    },
+    "ttl-context-native-v1-inputs.json": {
+      "sha256": "e28fde13fa81243c389eb94ae1fb7f27c219033132510a52b6b6f728c51c3902",
+      "bytes": 58066
+    },
+    "ttl-context-native-v1-result.json": {
+      "sha256": "b4badf1bcb44deb4550de3c1df89aec454e9a9fb6d7a10e8275331d599c65324",
+      "bytes": 1615
+    },
+    "ttl-context-native-v1-source.zip": {
+      "sha256": "0d3478ce6872715eb8e79fa6221294d1e1f332ee1b3a9c05e8890a0e0083c486",
+      "bytes": 2822159
+    },
+    "ttl-context-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "ttl-context-native-v1.log": {
+      "sha256": "ad45c6787bfde4182272b75a085b7c773bbd346525368c8d9c8333a3d9c38d62",
+      "bytes": 53065
+    },
+    "ttl-context-node-all-v1-frozen.zip": {
+      "sha256": "b0fd0f6b77e9b5e435a6e3c932be568a55662494d3067553ea83a35fcb59e32a",
+      "bytes": 1261573
+    },
+    "ttl-context-node-all-v1-native-binding.json": {
+      "sha256": "591a1cec988a80550dad1654b82bc1585f77cfbc52b2da02ad147de560b50605",
+      "bytes": 60881
+    },
+    "ttl-context-node-all-v1_inputs.json": {
+      "sha256": "737a7bf7582d754cb4e94c740a1a4836b39ea7d488772e4a84235ee9cbc11a86",
+      "bytes": 55456
+    },
+    "ttl-context-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "ttl-context-node-all-v1_results.json": {
+      "sha256": "2a71bc3f9f7827cdc13b9d223712eb4573c41d3cdd9570b6f647437807150034",
+      "bytes": 27
+    },
+    "ttl-context-runtime-v1-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "ttl-context-runtime-v1-inputs.json": {
+      "sha256": "d75393678a1c549eba50344be42a850419e57cdbb11b65daeae121e2b5cf9df7",
+      "bytes": 116373
+    },
+    "ttl-context-runtime-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "ttl-context-runtime-v1-reference.log": {
+      "sha256": "109a63ba9a2c91603ddf412b0130bde176de7558b24cc53f4ad7b916cd31f5a3",
+      "bytes": 3310615
+    },
+    "ttl-context-runtime-v1-result.json": {
+      "sha256": "d1a3affe62079476122b228cb9fc5819384ca0862ed117edcbbfc8b4ed2362a3",
+      "bytes": 421
+    },
+    "ttl-context-runtime-v1-results.json": {
+      "sha256": "7d8ed434dbb194c6f4b0b66174eba4f6262846acbf6165f33275404d2c6a612b",
+      "bytes": 347
+    },
+    "ttl-context-runtime-v1-source.zip": {
+      "sha256": "eb6dc564a93d2675057d2a23d862f4eda2037410ecc6e0fc6d270995560dc959",
+      "bytes": 1273657
+    },
+    "ttl-context-runtime-v1-ttl_expiration-observations.json": {
+      "sha256": "95d8bfb6b5e4e22840d5181765f5bf51a9764e934f42653f37d647d36b78c7e0",
+      "bytes": 544
+    },
+    "ttl-context-runtime-v1-ttl_index_conflicts-observations.json": {
+      "sha256": "72b17b075e260e9f0ab1d3c494368db5b4f8ed3cf9a46b9cc71891cb4ea48977",
+      "bytes": 50972
+    },
+    "ttl-context-runtime-v1-ttl_index_definitions-observations.json": {
+      "sha256": "d806772e5544f7d437e3ef0635b330b06cd0c7a4c246ef22bd49376cdad449fb",
+      "bytes": 427896
+    },
+    "ttl-context-runtime-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "ttl-context-v1-planned-inputs.json": {
+      "sha256": "d6d872350f1991afe44d86d63b5d8681192e1b1e5924cebdf67016dd956f0ca9",
+      "bytes": 228
+    },
+    "ttl-context-v1-planned.patch": {
+      "sha256": "a63b25afb9ba8284d5ae67adc18c57105e940d26ad66214a592e1f29e13b05aa",
+      "bytes": 5019
+    },
+    "verify_full_ttl_context_v1.py": {
+      "sha256": "146296daadebd93d866b34fece50417b0e2cdd93fb7a6c38c4e6910ab3dd7e21",
+      "bytes": 2614
+    }
+  }
+}

@@ -1,0 +1,346 @@
+{
+  "archiveSHA256": "3bf874a0c3070c5fb2790182cf556404244f51f77290f936618ac18cd99383b0",
+  "comparisons": [
+    {
+      "history": "native-driver-retry_sequence_original",
+      "matched": true,
+      "primary": false,
+      "rule": "client.fault_retry_unset",
+      "step": 3
+    },
+    {
+      "history": "native-driver-retry_concern_bulk",
+      "matched": true,
+      "primary": false,
+      "rule": "client.fault_retry_bulk_unparsed",
+      "step": 3
+    }
+  ],
+  "harnessSHA256": "2a0e714f85382642bd37deeae4a9a46dae6404f050bb53554102d98cf83ab1f4",
+  "histories": {
+    "native-driver-retry_concern_bulk": "e411a4b0cf0948848ae84ed31a1265583c650a0cb663b5cc2a8978a97ce2a5ea",
+    "native-driver-retry_concern_general": "8aa719e0670e7672d3720efdc8202492ca05a7315caa454e6418237106ef6aaf",
+    "native-driver-retry_concern_modify": "995d921243b5db86866a650b089fc1cfdb5a8784d4b0aab83e0fd68f8aa474b4",
+    "native-driver-retry_find_router_other": "a37bd7fb6cb7ae55a85d878983e5da4c7b1725157c6f4972770977ac90d9de37",
+    "native-driver-retry_find_router_same": "7cfa342bbab261c057f2f0146207fb1168d051d45f3dacdce4f12639f50cde79",
+    "native-driver-retry_member_default": "95064b3e11aec7a97df265c1b03d21678a825095872df3c95ca7df921475f869",
+    "native-driver-retry_member_enabled": "af003e49ab29c67ab81c18902ae79d9a43be42c584d3c4693e021c0953a0cf72",
+    "native-driver-retry_member_ordinary": "0b79635f00d9e0aed5f0180223d0a71f94e8ac8c66b407329a52dee624ff0129",
+    "native-driver-retry_member_other": "b363159b5a38728d9a04b04322dd847785e558143f5f36e2836111cae48d6688",
+    "native-driver-retry_router_bulk": "52c38b721f1aede0fda96316773c3c1ba70e9b6cfa12f818c40bc5cae25fa6da",
+    "native-driver-retry_router_labelled": "0f130822e28294f29cf66e9dc03c793b1a2d1a4a57479291feea720ca893d36e",
+    "native-driver-retry_router_other": "f9c25e1d952dfbda25da6ca85c60d3c729115c7e64849c605f7ba6a8393c7303",
+    "native-driver-retry_router_same": "a2446b3bc03fe7f522008a4ae7556f5aecd7de491b8f6bd6ed9fc3ab464f215c",
+    "native-driver-retry_sequence_first": "190bb571a63baa05ad6a3d39cbfc7bd6d1b2347f09e334c1e56de5aa21f39692",
+    "native-driver-retry_sequence_latest": "3a0c8d6a1dc0570cb504483350858f491e1f2317bb01001c1c20951b99e0380c",
+    "native-driver-retry_sequence_message": "30900764f59d67b6b5cf546a716594ed36050ea374450b7de8ff799772876873",
+    "native-driver-retry_sequence_mixed": "f0f32df875e14044449719294a153cce03033a7ee357c73caff83833374c80ea",
+    "native-driver-retry_sequence_original": "a066e7a6911f9a9de96d0d014d8ec0b2d3a0693b0bca4a42316a89e63e97b6b2",
+    "native-driver-retry_sequence_read_limit": "4a89a2a60849680544cc03a015e6a75fa7bc364d0ab4e993f37fe365fc622b42",
+    "native-driver-retry_sequence_write_limit": "85b332af1b73f6ac37301d7842e0df171ee7af2d0cc35d8a041b986f92cc1615",
+    "test-replica-init": "862c73939dafe20ab41bcd988cebce9367a6628804e9d59d5f0128f4220b5c10",
+    "test-routers-init": "59fcfc6e52628fe889359a9a8e5a4c445a0af2635bd431ed8416edf56765d227",
+    "voters-init": "ba78897cfb04359e6ab6d39bcb51aa4003dc8261474326c4f3256ad0fed71282"
+  },
+  "revision": "58e6cd54d8a4f42abae4dc4acfeac847e00d045e",
+  "samples": [
+    {
+      "history": "native-driver-retry_router_other",
+      "hits": {
+        "add": 1,
+        "backoff": 0,
+        "candidate": 2,
+        "fallback": 0,
+        "filter": 1,
+        "reselect": 1,
+        "retained": 1,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_router_bulk",
+      "hits": {
+        "add": 1,
+        "backoff": 0,
+        "candidate": 2,
+        "fallback": 0,
+        "filter": 1,
+        "reselect": 1,
+        "retained": 1,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_router_same",
+      "hits": {
+        "add": 1,
+        "backoff": 0,
+        "candidate": 1,
+        "fallback": 2,
+        "filter": 2,
+        "reselect": 1,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_router_labelled",
+      "hits": {
+        "add": 1,
+        "backoff": 0,
+        "candidate": 1,
+        "fallback": 1,
+        "filter": 1,
+        "reselect": 1,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_find_router_other",
+      "hits": {
+        "add": 1,
+        "backoff": 0,
+        "candidate": 2,
+        "fallback": 0,
+        "filter": 1,
+        "reselect": 1,
+        "retained": 1,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_find_router_same",
+      "hits": {
+        "add": 1,
+        "backoff": 0,
+        "candidate": 1,
+        "fallback": 1,
+        "filter": 1,
+        "reselect": 1,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_sequence_original",
+      "hits": {
+        "add": 0,
+        "backoff": 0,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 1,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_sequence_message",
+      "hits": {
+        "add": 0,
+        "backoff": 0,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 1,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_concern_modify",
+      "hits": {
+        "add": 0,
+        "backoff": 0,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 1,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_concern_general",
+      "hits": {
+        "add": 0,
+        "backoff": 0,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 0,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 0
+      }
+    },
+    {
+      "history": "native-driver-retry_concern_bulk",
+      "hits": {
+        "add": 0,
+        "backoff": 0,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 1,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_sequence_latest",
+      "hits": {
+        "add": 0,
+        "backoff": 2,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 2,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 0
+      }
+    },
+    {
+      "history": "native-driver-retry_sequence_first",
+      "hits": {
+        "add": 0,
+        "backoff": 2,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 2,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 0
+      }
+    },
+    {
+      "history": "native-driver-retry_sequence_mixed",
+      "hits": {
+        "add": 0,
+        "backoff": 2,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 2,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 0
+      }
+    },
+    {
+      "history": "native-driver-retry_sequence_write_limit",
+      "hits": {
+        "add": 0,
+        "backoff": 1,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 2,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_sequence_read_limit",
+      "hits": {
+        "add": 0,
+        "backoff": 1,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 2,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_member_other",
+      "hits": {
+        "add": 1,
+        "backoff": 1,
+        "candidate": 3,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 1,
+        "retained": 2,
+        "secondaryFilter": 1,
+        "skip": 0
+      }
+    },
+    {
+      "history": "native-driver-retry_member_ordinary",
+      "hits": {
+        "add": 0,
+        "backoff": 0,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 1,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    },
+    {
+      "history": "native-driver-retry_member_default",
+      "hits": {
+        "add": 0,
+        "backoff": 1,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 1,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 0
+      }
+    },
+    {
+      "history": "native-driver-retry_member_enabled",
+      "hits": {
+        "add": 0,
+        "backoff": 0,
+        "candidate": 0,
+        "fallback": 0,
+        "filter": 0,
+        "reselect": 1,
+        "retained": 0,
+        "secondaryFilter": 0,
+        "skip": 1
+      }
+    }
+  ],
+  "sites": {
+    "mongoc-retryable-cmd.c": {
+      "add": 113,
+      "backoff": 119,
+      "reselect": 124,
+      "skip": 121
+    },
+    "mongoc-topology-description.c": {
+      "candidate": 533,
+      "fallback": 1085,
+      "filter": 1081,
+      "retained": 535,
+      "secondaryFilter": 951
+    }
+  },
+  "specSHA256": "354e7c6777882b5e5ca6a0bd9aae1e58c97fbea03e51fa11bdfa0dea524b6f67",
+  "startUTC": "2026-12-25T11:22:21.871376+00:00",
+  "steps": 179
+}

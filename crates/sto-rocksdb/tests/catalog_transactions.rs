@@ -519,6 +519,98 @@ fn alias_scanner_cannot_certify_while_a_foreign_writer_is_prepared() {
 }
 
 #[test]
+fn snapshot_reader_cannot_adopt_or_mutate_a_catalog_writer() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/key", Some(b"original"), 10);
+    let mut worker = db.attach_worker().unwrap();
+    for operation in 0..4 {
+        let mut reader = worker.begin_snapshot_read().unwrap();
+        let alias = bind(&mut reader, &db, 1, b"a/");
+        let result = match operation {
+            0 => reader.adopt_catalog_writer(&alias).map(|_| ()),
+            1 => reader.stage_catalog_writer(&alias, 1).map(|_| ()),
+            2 => reader.catalog_put(&alias, b"a/key", b"unexpected"),
+            _ => reader.catalog_delete(&alias, b"a/key"),
+        };
+        assert!(matches!(result, Err(Error::InvalidState(_))));
+        assert!(!alias.is_writable() && !alias.is_writer_pending());
+        assert!(matches!(
+            reader.prepare(request(20)),
+            Err(Error::InvalidState(_))
+        ));
+    }
+    let mut check = worker.begin().unwrap();
+    assert_eq!(check.get(1, b"a/key").unwrap(), Some(b"original".to_vec()));
+    check.rollback();
+}
+
+#[test]
+fn snapshot_reader_switches_streams_without_rebinding_catalog_views() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/key", Some(b"stream"), 10);
+    let (retained, _, _) = db.capture_read_snapshot(1, b"a/key").unwrap();
+    put(&db, 1, b"a/key", Some(b"alias"), 20);
+    let view = db.capture_catalog_read_view(1, b"a/").unwrap();
+    put(&db, 1, b"a/key", Some(b"begin"), 30);
+    let mut worker = db.attach_worker().unwrap();
+    let mut reader = worker.begin_snapshot_read().unwrap();
+    let alias = reader.bind_catalog_view(view).unwrap();
+    let begin = reader.capture_read_snapshot().unwrap();
+    reader.replace_read_snapshot(Some(retained)).unwrap();
+    put(&db, 1, b"a/key", Some(b"later"), 40);
+    assert_eq!(reader.get(1, b"a/key").unwrap(), Some(b"begin".to_vec()));
+    assert_eq!(
+        reader.get_read_only(1, b"a/key").unwrap(),
+        Some(b"stream".to_vec())
+    );
+    assert_eq!(
+        reader.catalog_get(&alias, b"a/key").unwrap().value,
+        Some(b"alias".to_vec())
+    );
+    reader.replace_read_snapshot(Some(begin)).unwrap();
+    assert_eq!(
+        reader.get_read_only(1, b"a/key").unwrap(),
+        Some(b"begin".to_vec())
+    );
+    let rows = reader
+        .catalog_scan(&alias, Included(b"a/"), Excluded(b"a0"), false, 8)
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].value, Some(b"alias".to_vec()));
+    let mut prepared = reader.prepare(request(50)).unwrap();
+    prepared.certify().unwrap();
+    prepared.complete_read_only().unwrap();
+}
+
+#[test]
+fn snapshot_reader_rejects_newer_catalog_and_stream_at_same_log_position() {
+    let (_dir, db) = fixture();
+    put(&db, 1, b"a/key", Some(b"begin"), 10);
+    let mut worker = db.attach_worker().unwrap();
+    let mut reader = worker.begin_snapshot_read().unwrap();
+    let alias = bind(&mut reader, &db, 1, b"a/");
+    // The distributed publication has no log prefix. Its newer generation
+    // must not leak through either API while this alias is retained.
+    put(&db, 1, b"a/key", Some(b"future"), 20);
+    let future_view = db.capture_catalog_read_view(1, b"a/").unwrap();
+    let (future, position, _) = db.capture_read_snapshot(1, b"a/key").unwrap();
+    assert_eq!(reader.position(), position);
+    assert!(matches!(
+        reader.bind_catalog_view(future_view),
+        Err(Error::Conflict)
+    ));
+    assert_eq!(
+        reader.catalog_get(&alias, b"a/key").unwrap().value,
+        Some(b"begin".to_vec())
+    );
+    assert!(matches!(
+        reader.replace_read_snapshot(Some(future)),
+        Err(Error::InvalidState(_))
+    ));
+    assert!(reader.prepare(request(30)).is_err());
+}
+
+#[test]
 fn read_only_aliases_complete_against_their_original_snapshots() {
     let (_dir, db) = fixture();
     put(&db, 1, b"a/key", Some(b"old"), 10);

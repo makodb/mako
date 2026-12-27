@@ -1,0 +1,440 @@
+{
+  "target": "MongoDB 8.0.38 Community Server",
+  "parent_commit": "aea6b3d4abe270f500c356ec48f200666962a9ed",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-plan-cache-namespace-v1",
+  "candidate_sha256": "9c01260a5b23c727a03c7a5e527b8fb138c83635607cfdb8b9a1b7eff1a7fcf5",
+  "validation": {
+    "rust_tests": 281,
+    "fmt_clippy_build": "passed",
+    "new_registered_python": 1116,
+    "runtime": {
+      "exit": 0,
+      "checks": 3763,
+      "results": {
+        "protocol_cases": 14,
+        "plan_cache_namespace_cases": 1116,
+        "plan_cache_deadline_validation": 342,
+        "plan_cache_generic_metadata": 814,
+        "plan_cache_duplicate_fields": 380,
+        "plan_cache_clear_cases": 641,
+        "plan_cache_clear_raw_cases": 24,
+        "plan_cache_session_metadata": 312,
+        "expression_search_meta_commands": 120
+      }
+    },
+    "registered_session_python": 10228,
+    "distinct_targeted_python": 13991,
+    "node_scenarios": 68
+  },
+  "baseline": {
+    "parent_commit": "aea6b3d4abe270f500c356ec48f200666962a9ed",
+    "baseline_binary_sha256": "521bdc9a5fb8b432765bf1a17fdf30885f70e2592199a9c5b96acc351bcd2bbc",
+    "histories": 1116,
+    "matched": 981,
+    "mismatched": 135,
+    "case_generator_ast_matches_probe": true,
+    "registered_module_sha256": "24910f00b55d6535744800fe9c4a627319068b56ebac546b11c7c0dddc285862",
+    "artifacts": {
+      "plan-cache-namespace-probe-v1-reference.log": {
+        "sha256": "a87952ef3a8a649c3991fe1c66fe8c7e6fbf7b27987b0cc8fd230169e540b493",
+        "bytes": 366359
+      },
+      "plan-cache-namespace-probe-v1-mako.log": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "plan-cache-namespace-probe-v1-observations.json": {
+        "sha256": "80bba1db6024c9c6c95a75fe34c789da436f3a7d5d263837ad55c00eda927987",
+        "bytes": 1244674
+      },
+      "plan-cache-namespace-probe-v1-failure.txt": {
+        "sha256": "30079ea3496927a6626bf8b5d399ca4eb0161a24d43cc1e7495d8fe544e23e0a",
+        "bytes": 9582
+      },
+      "plan-cache-namespace-probe-v1-result.json": {
+        "sha256": "a85b054f2c25d7564bcb45627f3c5b4101eb6c3689d32bd070ab0d066d0427e2",
+        "bytes": 83359
+      },
+      "plan-cache-namespace-probe-v2-reference.log": {
+        "sha256": "f14c377baf062d83d5f7f88f6f316482d16077a4011a5a819dfc6548550234c1",
+        "bytes": 1010922
+      },
+      "plan-cache-namespace-probe-v2-mako.log": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "plan-cache-namespace-probe-v2-observations.json": {
+        "sha256": "867bf4c668477b6ea44349f889a6909f7f4cf8d24d6ae9eef99abf3ab762853b",
+        "bytes": 4070908
+      },
+      "plan-cache-namespace-probe-v2-failure.txt": {
+        "sha256": "3fc61c34a095648155d838982141cda20d8027d3858419bbd868cc053c5d601c",
+        "bytes": 9608
+      },
+      "plan-cache-namespace-probe-v2-result.json": {
+        "sha256": "164d7bfa522b98de5a8886b04158f8b702404febac203fcc8db2c1ad919c2d0e",
+        "bytes": 116247
+      },
+      "plan-cache-namespace-probe-v3-reference.log": {
+        "sha256": "a16c3c2ef71fbca881b3d218bf1146666139b58a8f7318a0dccf956190ae7142",
+        "bytes": 1060267
+      },
+      "plan-cache-namespace-probe-v3-mako.log": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "bytes": 0
+      },
+      "plan-cache-namespace-probe-v3-observations.json": {
+        "sha256": "a9ae9d02efe591d30fe22b5091e8fbefd6fb953119ae8c3e9ce1b917fb9b7cfb",
+        "bytes": 4261174
+      },
+      "plan-cache-namespace-probe-v3-failure.txt": {
+        "sha256": "9dba967dfccdc56ce17eae405726ce4ce07c459f0a7e3ef8614122c78044f9af",
+        "bytes": 9608
+      },
+      "plan-cache-namespace-probe-v3-result.json": {
+        "sha256": "9ba1975a1a9e1e5fcfce3535936e72c03fc1d2530997bdc716277e12f6086bc4",
+        "bytes": 138721
+      },
+      "probe_plan_cache_namespaces_v1.py": {
+        "sha256": "1a6a7acfbbb64ae58cf46f6dd4d50a218cc12c2c63183af6a911e85b3a32f660",
+        "bytes": 4269
+      },
+      "probe_plan_cache_namespaces_v2.py": {
+        "sha256": "464cd265dc03d0938122f7edbd520041a172d1f7ac0794269982aa73950bfd14",
+        "bytes": 4767
+      },
+      "probe_plan_cache_namespaces_v3.py": {
+        "sha256": "252d0b971b7cb7dedd563382592047f7ab0d78b36e6b31cb0e4cf531e3cc5e96",
+        "bytes": 4790
+      },
+      "analyze_plan_cache_namespace_probe_v1.py": {
+        "sha256": "f5b5d8a5b3093fc28ef23501691acb3b19fb218a41d265be097d34ce9739b41a",
+        "bytes": 721
+      },
+      "analyze_plan_cache_namespace_probe_v2.py": {
+        "sha256": "146dbc76926eff67cdb290d2b1eb992c7d8033b83194c64c8eff5c9eea83a7e9",
+        "bytes": 767
+      }
+    }
+  },
+  "retained_attempts": {
+    "runtime_v1": "Runner had a Python list-comprehension syntax error before any inputs were frozen or tests executed. Corrected in runtime v2; original source and terminal failure retained."
+  },
+  "source_binding": {
+    "native_manifest": "plan-cache-namespace-native-v1-inputs.json",
+    "runtime_manifests": [
+      "plan-cache-namespace-runtime-v2-inputs.json",
+      "plan-cache-namespace-sessions-v1-inputs.json",
+      "plan-cache-namespace-node-all-v1_inputs.json"
+    ],
+    "post_validation_changes": [
+      "crates/mako-mongodb/README.md",
+      "docs/architecture/mongodb-8-plan.md",
+      "tests/mongodb/compatibility.json",
+      "tests/mongodb/plan_cache_namespace_observations_provenance.json"
+    ]
+  },
+  "registered_expectations_not_full_pass": {
+    "python_including_24_safety": 1229064,
+    "python_plan_cache_clear_cases": 3869,
+    "node_scenarios": 68
+  },
+  "limitations": "36 partial and 124 pending commands. Arbitrary-byte namespaces, remaining namespace lifecycle and generic/comment audits, query duplicates, collations, plan families, security, replication and distributed execution remain incomplete.",
+  "artifact_root": "/var/tmp/mako-mongodb8-target",
+  "artifacts": {
+    "analyze_plan_cache_namespace_probe_v1.py": {
+      "sha256": "f5b5d8a5b3093fc28ef23501691acb3b19fb218a41d265be097d34ce9739b41a",
+      "bytes": 721
+    },
+    "analyze_plan_cache_namespace_probe_v2.py": {
+      "sha256": "146dbc76926eff67cdb290d2b1eb992c7d8033b83194c64c8eff5c9eea83a7e9",
+      "bytes": 767
+    },
+    "finalize_plan_cache_namespace_docs_v1.py": {
+      "sha256": "c50166d0db8288b1427d39a11938fa27782f12712013d28f7fcb01208590a5f6",
+      "bytes": 8970
+    },
+    "freeze_plan_cache_namespace_final_source_v1.py": {
+      "sha256": "c52d820a1d980baf3423d458895c907c3d5f0e8930602430c196ec401fcb2903",
+      "bytes": 1899
+    },
+    "mako-mongodb-plan-cache-metadata-v3": {
+      "sha256": "521bdc9a5fb8b432765bf1a17fdf30885f70e2592199a9c5b96acc351bcd2bbc",
+      "bytes": 82500576
+    },
+    "mako-mongodb-plan-cache-namespace-v1": {
+      "sha256": "9c01260a5b23c727a03c7a5e527b8fb138c83635607cfdb8b9a1b7eff1a7fcf5",
+      "bytes": 82530664
+    },
+    "plan-cache-metadata-commit-v1.json": {
+      "sha256": "01e94f3c480da8f6773e42d6726639dfa41da38426c10f13f1fc362a2bcc43d7",
+      "bytes": 766
+    },
+    "plan-cache-namespace-baseline-binding-v1.json": {
+      "sha256": "d34f88dcb8b2c338bfca36d7e4303062c3f46a89e5cf79e1bdad655f7956a8fa",
+      "bytes": 3625
+    },
+    "plan-cache-namespace-native-v1-inputs.json": {
+      "sha256": "0b1479bcb592f6f333782a0f5830bb584a2eea75915b8f2b09b27b21fe171977",
+      "bytes": 54364
+    },
+    "plan-cache-namespace-native-v1-result.json": {
+      "sha256": "7b128371b38c4498fa81ff5f989aa57c22adbb58fb989a53a8e6224081efc497",
+      "bytes": 1125
+    },
+    "plan-cache-namespace-native-v1-source.zip": {
+      "sha256": "39d3fcb69b2beb29f2f7dd1affa3e1e403ca4548ab5a62373da9ac9ef0bd7306",
+      "bytes": 2683627
+    },
+    "plan-cache-namespace-native-v1.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "plan-cache-namespace-native-v1.log": {
+      "sha256": "3d513904a179fb48eab75d29eb2a19a457c7fba33a417b7dff45e3b0e9bb9eab",
+      "bytes": 41863
+    },
+    "plan-cache-namespace-node-all-v1-frozen.zip": {
+      "sha256": "8db9f5526efc92d874257222fe3041f752ae7822955856e1bde8c3d67bcdb8bf",
+      "bytes": 1024527
+    },
+    "plan-cache-namespace-node-all-v1-native-binding.json": {
+      "sha256": "ac3df9738957384e4aa35d8c53088378e8724ac14d8fd3a2501878d274ee1961",
+      "bytes": 56567
+    },
+    "plan-cache-namespace-node-all-v1_inputs.json": {
+      "sha256": "1fe3f203c22fc13a0f9cf327319c4ca9e0e39f6d41e081f844bd0052b4d4cbe8",
+      "bytes": 48149
+    },
+    "plan-cache-namespace-node-all-v1_mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-node-all-v1_results.json": {
+      "sha256": "977d97e0caf7f25dc3b2822f39200534055b689ec8be29221ea56d22bc90d809",
+      "bytes": 27
+    },
+    "plan-cache-namespace-probe-v1-failure.txt": {
+      "sha256": "30079ea3496927a6626bf8b5d399ca4eb0161a24d43cc1e7495d8fe544e23e0a",
+      "bytes": 9582
+    },
+    "plan-cache-namespace-probe-v1-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-probe-v1-observations.json": {
+      "sha256": "80bba1db6024c9c6c95a75fe34c789da436f3a7d5d263837ad55c00eda927987",
+      "bytes": 1244674
+    },
+    "plan-cache-namespace-probe-v1-reference.log": {
+      "sha256": "a87952ef3a8a649c3991fe1c66fe8c7e6fbf7b27987b0cc8fd230169e540b493",
+      "bytes": 366359
+    },
+    "plan-cache-namespace-probe-v1-result.json": {
+      "sha256": "a85b054f2c25d7564bcb45627f3c5b4101eb6c3689d32bd070ab0d066d0427e2",
+      "bytes": 83359
+    },
+    "plan-cache-namespace-probe-v2-failure.txt": {
+      "sha256": "3fc61c34a095648155d838982141cda20d8027d3858419bbd868cc053c5d601c",
+      "bytes": 9608
+    },
+    "plan-cache-namespace-probe-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-probe-v2-observations.json": {
+      "sha256": "867bf4c668477b6ea44349f889a6909f7f4cf8d24d6ae9eef99abf3ab762853b",
+      "bytes": 4070908
+    },
+    "plan-cache-namespace-probe-v2-reference.log": {
+      "sha256": "f14c377baf062d83d5f7f88f6f316482d16077a4011a5a819dfc6548550234c1",
+      "bytes": 1010922
+    },
+    "plan-cache-namespace-probe-v2-result.json": {
+      "sha256": "164d7bfa522b98de5a8886b04158f8b702404febac203fcc8db2c1ad919c2d0e",
+      "bytes": 116247
+    },
+    "plan-cache-namespace-probe-v3-failure.txt": {
+      "sha256": "9dba967dfccdc56ce17eae405726ce4ce07c459f0a7e3ef8614122c78044f9af",
+      "bytes": 9608
+    },
+    "plan-cache-namespace-probe-v3-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-probe-v3-observations.json": {
+      "sha256": "a9ae9d02efe591d30fe22b5091e8fbefd6fb953119ae8c3e9ce1b917fb9b7cfb",
+      "bytes": 4261174
+    },
+    "plan-cache-namespace-probe-v3-reference.log": {
+      "sha256": "a16c3c2ef71fbca881b3d218bf1146666139b58a8f7318a0dccf956190ae7142",
+      "bytes": 1060267
+    },
+    "plan-cache-namespace-probe-v3-result.json": {
+      "sha256": "9ba1975a1a9e1e5fcfce3535936e72c03fc1d2530997bdc716277e12f6086bc4",
+      "bytes": 138721
+    },
+    "plan-cache-namespace-runtime-v1-launch-failure.json": {
+      "sha256": "d84e2f9f3877b52b8d3ae0caf252de33db3d0fb283545e4796f3739fa9c738ed",
+      "bytes": 224
+    },
+    "plan-cache-namespace-runtime-v2-inputs.json": {
+      "sha256": "d97098bf203cce5b89ae37818a9f4c6745c9ba6a5584164cb66c1d6c3a2f62a3",
+      "bytes": 104752
+    },
+    "plan-cache-namespace-runtime-v2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-runtime-v2-plan_cache_deadline_validation-observations.json": {
+      "sha256": "14977189c362371a2a04d4c4f14c1adbf78e49229c5f2261b90f01c0ded2f2ad",
+      "bytes": 1061224
+    },
+    "plan-cache-namespace-runtime-v2-plan_cache_duplicate_fields-observations.json": {
+      "sha256": "3114d81b92fe3270e789d0f7b5eb005c6f6e6727dccdf600df7569f0763f691a",
+      "bytes": 1308806
+    },
+    "plan-cache-namespace-runtime-v2-plan_cache_generic_metadata-observations.json": {
+      "sha256": "f5d7752d974b7a7e843bfcc2b531969192c01248a5a7ffa2a4842fe026845efa",
+      "bytes": 2691090
+    },
+    "plan-cache-namespace-runtime-v2-plan_cache_namespace_cases-observations.json": {
+      "sha256": "fe13186c411b415736137f7319e34fc63ce7f5a3fc4fd8b334341838ccb2cbaa",
+      "bytes": 4251766
+    },
+    "plan-cache-namespace-runtime-v2-plan_cache_session_metadata-observations.json": {
+      "sha256": "01b72b9baae0bc5d07a059040e75428a43b351183212d72f1269ea2b3971aecb",
+      "bytes": 458566
+    },
+    "plan-cache-namespace-runtime-v2-reference.log": {
+      "sha256": "c62534557dabd565d10dc0b861e86baf5e16a2ffd0d3f16817589fa668fc2289",
+      "bytes": 2747868
+    },
+    "plan-cache-namespace-runtime-v2-result.json": {
+      "sha256": "6a150b3e98aed6527ecd30b872fd948e5a6d7fef039ef16a4c37d7b3d8ab4c32",
+      "bytes": 399
+    },
+    "plan-cache-namespace-runtime-v2-results.json": {
+      "sha256": "186bc57c071141d77b04ec09cc36c7b7d05721ac5fd910c24618b0d933b6ee71",
+      "bytes": 331
+    },
+    "plan-cache-namespace-runtime-v2-source.zip": {
+      "sha256": "5ac0c14f98a0f13763635b7068b7ce6ba0e80a62274a877f425771d039545f96",
+      "bytes": 1036611
+    },
+    "plan-cache-namespace-runtime-v2.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "plan-cache-namespace-sessions-v1-frozen.zip": {
+      "sha256": "a1ea17474865ed8097be05f03046257c9f26cec4e67abd9c274853e4388fc4a7",
+      "bytes": 2415604
+    },
+    "plan-cache-namespace-sessions-v1-inputs.json": {
+      "sha256": "84124dde213d6db52d5670dce7022e1a753cee9cfce009a84ef880e44c8befb5",
+      "bytes": 57261
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-background-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-background-reference.log": {
+      "sha256": "9ca5f3de5d36eb349d85f857579450606b3a9f1d3b3a9c88f6acbbb62eef8b72",
+      "bytes": 70440
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-capacity-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-capacity-reference.log": {
+      "sha256": "163c235b18308a6ff50c8edc335e27d8e203a44e49e9fe8c5cda72c2d653e793",
+      "bytes": 54917
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-manual-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-manual-reference.log": {
+      "sha256": "c0194a25bed8f5f898b7412c0a9a1a5cc460b4404a1fa7d4346b0737acbe066c",
+      "bytes": 9478914
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-startup-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-startup-reference.log": {
+      "sha256": "77868d3d1ad1759dad22c448e837879a5abe3a1df86c165165773de3a455b99b",
+      "bytes": 44819
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-timeout0-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-timeout0-reference.log": {
+      "sha256": "89990a0443968d5e45effb8d58c166cee5678fb800925e8d3739c0b0b7faf6ab",
+      "bytes": 43341
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-timeout2-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "plan-cache-namespace-sessions-v1-logs/session-timeout2-reference.log": {
+      "sha256": "e2fdfc8f687afe3d1f5317f91885d98f90e95ba7887b51eb6acaadfddf49fc78",
+      "bytes": 45116
+    },
+    "plan-cache-namespace-sessions-v1-native-binding.json": {
+      "sha256": "ac3df9738957384e4aa35d8c53088378e8724ac14d8fd3a2501878d274ee1961",
+      "bytes": 56567
+    },
+    "plan-cache-namespace-sessions-v1-observations.json": {
+      "sha256": "2f5ebb226179356ca841aa91fa2de2003edc036a4705f956cd7890b879b54bca",
+      "bytes": 18865736
+    },
+    "plan-cache-namespace-sessions-v1-result.json": {
+      "sha256": "4b3706a72adb99ea3ae61a5844b41d581065686e54290a6c4dff84edc7bb1a82",
+      "bytes": 34
+    },
+    "plan-cache-namespace-sessions-v1-source.zip": {
+      "sha256": "a1ea17474865ed8097be05f03046257c9f26cec4e67abd9c274853e4388fc4a7",
+      "bytes": 2415604
+    },
+    "probe_plan_cache_namespaces_v1.py": {
+      "sha256": "1a6a7acfbbb64ae58cf46f6dd4d50a218cc12c2c63183af6a911e85b3a32f660",
+      "bytes": 4269
+    },
+    "probe_plan_cache_namespaces_v2.py": {
+      "sha256": "464cd265dc03d0938122f7edbd520041a172d1f7ac0794269982aa73950bfd14",
+      "bytes": 4767
+    },
+    "probe_plan_cache_namespaces_v3.py": {
+      "sha256": "252d0b971b7cb7dedd563382592047f7ab0d78b36e6b31cb0e4cf531e3cc5e96",
+      "bytes": 4790
+    },
+    "record_plan_cache_namespace_commit_v1.py": {
+      "sha256": "e0c68465dd91a7c8187dc97aebabe534fb7f958cd5db5e5703db2818f0f1a99b",
+      "bytes": 1456
+    },
+    "run_plan_cache_namespace_native_v1.py": {
+      "sha256": "7ac61fdb89117390b537d2c8c45371252a00df9dd0c5cf4e0dc0765035ff71f4",
+      "bytes": 2440
+    },
+    "run_plan_cache_namespace_node_all_v1.py": {
+      "sha256": "0e38034ee9acb0a5e3c2b395f762ab044c1393a2326f38785fc21a8f5d78f0df",
+      "bytes": 3032
+    },
+    "run_plan_cache_namespace_runtime_v1.py": {
+      "sha256": "a08ac76e215582b26873b89671b6d376b02ea352232a1a9bcf1fdb5ac8aae348",
+      "bytes": 4254
+    },
+    "run_plan_cache_namespace_runtime_v2.py": {
+      "sha256": "b1468b9546f6f515d2287318d2c948aad793698085d1e1325be86d3121e5ec4f",
+      "bytes": 4257
+    },
+    "run_plan_cache_namespace_sessions_v1.py": {
+      "sha256": "483138da536f1a3fd5b73311232ac2ac4eae0564350aa3f7b899a0c482fb7287",
+      "bytes": 4367
+    }
+  }
+}

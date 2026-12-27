@@ -1,0 +1,111 @@
+{
+  "adapterSHA256": "e2e9b800dc14ab1f8654d164905e61769dfc311fed3143ccc7961bf4b93ae983",
+  "comparisonVerdict": "public-difference",
+  "harnessSHA256": "c7876eddd38da68daa99c6829f17fc02b5c9291a6e78e47789f2a617870fa6c8",
+  "inputs": {
+    "histories.sha256": "ba00f268ee110960980203ef514b8e5d322ea5cd1a5bb4283aac1ba1ba21aa27",
+    "inventory.sha256": "83320724b7d181863de680ec75c5b1f033042b7121c558e8d48d6eb118eabc72",
+    "origins.json": "4957112865bbc7c3420e0b3598a36ad2d314679c041a4483b74c09fe9ae060d7",
+    "sources.sha256": "279ee0a2f04c49fc54d5620f711768b7168d3b7e3566c05d969a71947417987e",
+    "v1/decisions.json": "bee7457b19d86257efd04c5bce3cfa49d8ed96116a06bb0cd22aa6a89f4a233c",
+    "v1/register.json": "083c9a70bd5fdae81409dec7b6c1e537694c50c9548ab2b92421e5a0bf34e0a7"
+  },
+  "libmongoc": {
+    "calls": 13,
+    "history": "driver-runtime-release",
+    "historySHA256": "f7403a898f1b4a98e4ccea95f03ed1513744b7798755edd75b2d3e87538e6e91",
+    "libmongoc": "2.6.1"
+  },
+  "mongodbSHA256": "ef7e49b6b3fd6ba2a7214d0592ce073badf8bddbc5e966c83ad5e41dc34af0b2",
+  "observer": [
+    {
+      "sha256": "9d87dbf0e7ce9cf1b1d3ba6afb29fb947fbeb682232d3a497a5569a5c3913e84",
+      "version": "4.20.3"
+    },
+    {
+      "sha256": "01d9bbc4a2d76bf0db7c1f729812ded6d912bd318d3b1cf81d30c0f845dbf3af",
+      "version": "2.8.0"
+    }
+  ],
+  "offlineTests": 4187,
+  "passedBehaviors": {
+    "exchange": 51,
+    "recovery": 37,
+    "semantics": 54
+  },
+  "passedHistories": 919,
+  "passedSteps": 6637,
+  "primaryRules": 679,
+  "reportSHA256": "6df5a2b4ea10013e9582935c61a2841001a42d7d63baa41f5f0b480d4788c61e",
+  "scheduled": {
+    "auth-standalone": {
+      "calls": 22,
+      "histories": 22,
+      "setups": 0,
+      "steps": 22
+    },
+    "replica": {
+      "calls": 819,
+      "histories": 102,
+      "setups": 1,
+      "steps": 1373
+    },
+    "secure": {
+      "calls": 37,
+      "histories": 3,
+      "setups": 0,
+      "steps": 38
+    },
+    "session-store": {
+      "calls": 0,
+      "histories": 16,
+      "setups": 8,
+      "steps": 162
+    },
+    "standalone": {
+      "calls": 2287,
+      "histories": 761,
+      "setups": 0,
+      "steps": 4881
+    },
+    "test-replica": {
+      "calls": 135,
+      "histories": 15,
+      "setups": 1,
+      "steps": 161
+    }
+  },
+  "server": "8.0.38",
+  "specSHA256": "524e8b388cc3510b95dea54f9ac04f3fb6aa3c192712cbfcf04bbfd901f401bd",
+  "supplemental": {
+    "client.crud_sort_item": {
+      "checked": 1,
+      "matched": 0
+    },
+    "client.cursor_adjusted": {
+      "checked": 2,
+      "matched": 0
+    },
+    "client.limit_open": {
+      "checked": 2,
+      "matched": 0
+    },
+    "client.setter_mapping": {
+      "checked": 3,
+      "matched": 1
+    },
+    "cursor.full_limit": {
+      "checked": 3,
+      "matched": 0
+    },
+    "session.refresh_missing": {
+      "checked": 4,
+      "matched": 0
+    },
+    "txn.catalog_automatic": {
+      "checked": 2,
+      "matched": 0
+    }
+  },
+  "v1": "passed"
+}

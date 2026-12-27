@@ -179,6 +179,12 @@ fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
     applied(&learner, &hosts);
     // A nonvoter remains unable to campaign even after its election timeout.
     until(|| second.status().applied.index >= learner.position.index);
+    assert!(second.campaign().is_err());
+    assert!(first.peer_status(Duration::from_secs(1)).unwrap().is_empty());
+    assert!(!first
+        .peers_applied(learner.position.index, 1, Duration::from_secs(1))
+        .unwrap());
+    assert_eq!(first.status().applied_bytes_since_checkpoint, 0);
     std::thread::sleep(Duration::from_millis(650));
     assert!(!second.status().is_leader);
     let old_term = first.status().term;
@@ -201,6 +207,11 @@ fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
     second.set_isolated(false);
     applied(&write, &hosts);
     until(|| second.status().membership.voters.len() == 2);
+    until(|| {
+        first
+            .peers_applied(write.position.index, 1, Duration::from_secs(1))
+            .unwrap()
+    });
     let removal = change(&first, MembershipChange::Remove(1));
     applied(&removal, &hosts);
     until(|| second.status().is_leader);
@@ -546,6 +557,7 @@ struct Machine {
     state: Mutex<(Position, Vec<u8>)>,
     fail: AtomicBool,
     block_apply: AtomicBool,
+    pause_checkpoint: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 impl Machine {
     fn open(path: PathBuf) -> Arc<Self> {
@@ -560,6 +572,7 @@ impl Machine {
             state: Mutex::new(state),
             fail: AtomicBool::new(false),
             block_apply: AtomicBool::new(false),
+            pause_checkpoint: Mutex::new(None),
         })
     }
     fn bytes(&self) -> Vec<u8> {
@@ -617,6 +630,12 @@ impl StateMachine for Machine {
         Ok(())
     }
     fn create_checkpoint(&self, destination: &Path, position: Position) -> Result<(), String> {
+        let pause = self.pause_checkpoint.lock().take();
+        if let Some(receiver) = pause {
+            receiver
+                .recv_timeout(Duration::from_secs(20))
+                .map_err(err)?;
+        }
         let state = self.state.lock();
         if state.0 != position {
             return Err("inexact checkpoint cut".into());
@@ -729,6 +748,54 @@ fn applied(proposal: &raft_host::Proposal, hosts: &[Option<Host>]) {
 }
 
 #[test]
+fn manual_elections_preserve_quorum_rules_and_frozen_voting() {
+    let root = Directory::new();
+    let members = peers(3);
+    let hosts = (1..=3)
+        .map(|n| {
+            Some(
+                Host::start(
+                    config(&root.0, 9531, n, &members, true),
+                    Machine::open(root.0.join(format!("app-{n}"))),
+                )
+                .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let first = leader(&hosts);
+    let old = hosts[first].as_ref().unwrap();
+    let frozen = hosts[(first + 1) % 3].as_ref().unwrap();
+    let term = old.status().term;
+    old.read_barrier(term, Duration::from_secs(10)).unwrap();
+    let until_time = Instant::now() + Duration::from_secs(30);
+    assert!(old.step_down(term + 1, until_time).is_err());
+    assert!(old.status().is_leader);
+    frozen.defer_election(until_time, false).unwrap();
+    assert!(frozen.campaign().is_err());
+    old.step_down(term, until_time).unwrap();
+    assert!(old.propose(term, vec![44]).is_err());
+    assert!(old.campaign().is_err());
+    let current = leader(&hosts);
+    assert_eq!(current, (first + 2) % 3);
+    let active = hosts[current].as_ref().unwrap();
+    let term = active.status().term;
+    let at = active.read_barrier(term, Duration::from_secs(10)).unwrap();
+    until(|| old.status().applied == at && frozen.status().applied == at);
+    old.defer_election(Instant::now(), true).unwrap();
+    assert!(old.campaign().is_err());
+    old.defer_election(Instant::now(), false).unwrap();
+    old.campaign().unwrap();
+    until(|| old.status().is_leader);
+    assert_eq!(leader(&hosts), first);
+    assert!(old.status().term > term);
+    old.read_barrier(old.status().term, Duration::from_secs(10))
+        .unwrap();
+    for host in hosts.into_iter().flatten() {
+        host.shutdown();
+    }
+}
+
+#[test]
 fn quorum_commit_noops_read_barrier_failover_and_recovery() {
     let root = Directory::new();
     let members = peers(3);
@@ -764,6 +831,15 @@ fn quorum_commit_noops_read_barrier_failover_and_recovery() {
             .all(|m| m.bytes() == (0..12u8).collect::<Vec<_>>())
     });
     let before = hosts[original].as_ref().unwrap().status().applied.index;
+    until(|| {
+        let reports = host.peer_status(Duration::from_millis(500)).unwrap();
+        reports.len() == 2
+            && reports.iter().all(|r| {
+                r.applied.index >= before
+                    && r.committed.index >= r.applied.index
+                    && r.node as usize != original + 1
+            })
+    });
     let current = leader(&hosts);
     let host = hosts[current].as_ref().unwrap();
     let current_term = host.status().term;
@@ -996,6 +1072,76 @@ fn concurrent_fresh_reads_do_not_wait_for_periodic_heartbeat() {
 }
 
 #[test]
+fn checkpoint_keeps_read_authority_and_defers_later_application() {
+    let root = Directory::new();
+    let members = peers(1);
+    let machine = Machine::open(root.0.join("app"));
+    let host = Host::start(config(&root.0, 86, 1, &members, true), machine.clone()).unwrap();
+    until(|| host.status().is_leader && host.status().applied.index > 0);
+    let term = host.status().term;
+    let timeout = Duration::from_secs(8);
+    let first = host.propose(term, b"first".to_vec()).unwrap();
+    assert_eq!(first.wait(timeout), ProposalStatus::Applied);
+    let at = host.status().applied;
+    assert_eq!(host.status().applied_bytes_since_checkpoint, 5);
+    std::thread::scope(|scope| {
+        let (resume, wait) = std::sync::mpsc::channel();
+        *machine.pause_checkpoint.lock() = Some(wait);
+        let cut = scope.spawn(|| host.checkpoint().unwrap());
+        until(|| machine.pause_checkpoint.lock().is_none());
+        assert!(host.status().is_leader);
+        assert_eq!(host.read_barrier(term, timeout).unwrap(), at);
+        let next = host.propose(term, b"second".to_vec()).unwrap();
+        until(|| next.is_committed());
+        assert_eq!(host.status().applied, at);
+        assert!(matches!(
+            host.read_barrier(term, Duration::from_millis(80)),
+            Err(raft_host::HostError::Timeout)
+        ));
+        resume.send(()).unwrap();
+        assert_eq!(cut.join().unwrap(), at);
+        assert_eq!(next.wait(timeout), ProposalStatus::Applied);
+        assert_eq!(host.status().checkpoint, at);
+        assert_eq!(host.status().applied_bytes_since_checkpoint, 6);
+    });
+    host.shutdown();
+    let reopened = Host::start(config(&root.0, 86, 1, &members, false), machine.clone()).unwrap();
+    until(|| reopened.status().is_leader);
+    assert_eq!(reopened.status().checkpoint, at);
+    assert_eq!(reopened.status().applied_bytes_since_checkpoint, 6);
+    assert_eq!(machine.bytes(), b"firstsecond");
+    reopened.shutdown();
+}
+
+#[test]
+fn paused_application_keeps_authority_and_resumes_at_the_next_entry() {
+    let root = Directory::new();
+    let members = peers(1);
+    let machine = Machine::open(root.0.join("app"));
+    let host = Host::start(config(&root.0, 87, 1, &members, true), machine.clone()).unwrap();
+    until(|| host.status().is_leader && host.status().applied.index > 0);
+    let term = host.status().term;
+    let timeout = Duration::from_secs(5);
+    let first = host.propose(term, b"before".to_vec()).unwrap();
+    assert_eq!(first.wait(timeout), ProposalStatus::Applied);
+    let locked = host.pause_application(timeout).unwrap();
+    assert_eq!(locked.position, host.status().applied);
+    assert_eq!(host.read_barrier(term, timeout).unwrap(), locked.position);
+    assert!(host.pause_application(timeout).is_err());
+    assert!(host.checkpoint().is_err());
+    let second = host.propose(term, b"after".to_vec()).unwrap();
+    until(|| second.is_committed());
+    assert_eq!(host.status().applied, locked.position);
+    assert_eq!(machine.bytes(), b"before");
+    drop(locked);
+    assert_eq!(second.wait(timeout), ProposalStatus::Applied);
+    assert_eq!(machine.bytes(), b"beforeafter");
+    let locked = host.pause_application(timeout).unwrap();
+    host.shutdown();
+    drop(locked);
+}
+
+#[test]
 fn single_member_fresh_quorum_waits_for_initial_current_term_application() {
     let root = Directory::new();
     let members = peers(1);
@@ -1015,6 +1161,10 @@ fn single_member_fresh_quorum_waits_for_initial_current_term_application() {
     let committed = host.status().committed;
     assert!(committed.term > 0);
     assert_eq!(machine.applied_position().unwrap(), Position::default());
+    assert!(matches!(
+        host.pause_application(Duration::from_millis(100)),
+        Err(raft_host::HostError::Timeout)
+    ));
     assert!(matches!(
         host.read_barrier(committed.term, Duration::from_millis(100)),
         Err(raft_host::HostError::Timeout)
@@ -1605,8 +1755,11 @@ fn local_checkpoint_failure_keeps_log_and_retry_uses_another_generation() {
         0,
         "unpublished attempt reclaimed only after recovery"
     );
+    assert_eq!(log.status().applied_bytes_since_checkpoint, 9);
     let cut = log.checkpoint().unwrap();
     assert_eq!(cut.index, 2);
+    assert_eq!(log.status().checkpoint, cut);
+    assert_eq!(log.status().applied_bytes_since_checkpoint, 0);
     let old: Vec<_> = fs::read_dir(config.directory.join("checkpoints"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -1645,11 +1798,14 @@ fn local_checkpoint_failure_keeps_log_and_retry_uses_another_generation() {
     let machine = Machine::open(data);
     let log = LocalHost::start(config, machine.clone()).unwrap();
     assert_eq!(machine.bytes(), b"committed retained");
+    assert_eq!(log.status().checkpoint, Position { index: 3, term: 1 });
+    assert_eq!(log.status().applied_bytes_since_checkpoint, 0);
     assert_eq!(
         log.propose(1, b" suffix".to_vec()).unwrap().status(),
         ProposalStatus::Applied
     );
     assert_eq!(machine.bytes(), b"committed retained suffix");
+    assert_eq!(log.status().applied_bytes_since_checkpoint, 7);
 }
 
 #[test]

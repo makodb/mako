@@ -114,7 +114,11 @@ impl Transaction<'_> {
             return Err(Error::InvalidState("foreign catalog view"));
         }
         view.check_lifetime()?;
-        if view.base().captured_epoch() != self.epoch {
+        if view.base().captured_epoch() != self.epoch
+            || (self.snapshot_read
+                && (view.base().position().index > self.position.index
+                    || view.base().captured_generation() > self.data_generation))
+        {
             return Err(Error::Conflict);
         }
         if let Some(alias) = self
@@ -158,6 +162,9 @@ impl Transaction<'_> {
         Ok(CatalogAdmission::Admitted)
     }
     fn catalog_admission(&mut self, state: &Arc<AliasState>) -> Result<CatalogAdmission> {
+        // Snapshot readers skip certification against current versions. Neither
+        // direct nor staged writer adoption may grant them a writable alias.
+        self.require_writable()?;
         let overlaps = |other: &AliasState| {
             state.view.table() == other.view.table()
                 && (state.view.prefix().starts_with(other.view.prefix())
@@ -221,6 +228,7 @@ impl Transaction<'_> {
                         epoch: self.epoch,
                         meta: None,
                         catalog: Some(state.clone()),
+                        snapshot_read: false,
                     })?;
                     item.local_mut().epoch = self.epoch;
                 }
@@ -263,6 +271,7 @@ impl Transaction<'_> {
                         version: self.data_generation,
                         epoch: self.epoch,
                         scan: false,
+                        snapshot_read: false,
                     };
                 }
                 item.local_mut().scan |= scan;
@@ -315,6 +324,7 @@ impl Transaction<'_> {
                     epoch: self.epoch,
                     meta: Some(meta.clone()),
                     catalog: Some(state.clone()),
+                    snapshot_read: false,
                 })?;
                 *item.local_mut() = Local {
                     snapshot: Some(snapshot),
@@ -323,6 +333,7 @@ impl Transaction<'_> {
                     version,
                     epoch: self.epoch,
                     scan: false,
+                    snapshot_read: false,
                 };
                 Ok(())
             })
@@ -361,12 +372,14 @@ impl Transaction<'_> {
     }
 
     pub fn catalog_put(&mut self, alias: &CatalogAlias, key: &[u8], value: &[u8]) -> Result<()> {
+        self.require_writable()?;
         if key.len().saturating_add(value.len()) > MAX_COMMAND_BYTES {
             return Err(Error::TooLarge);
         }
         self.catalog_write(alias, key, Some(value.to_vec()))
     }
     pub fn catalog_delete(&mut self, alias: &CatalogAlias, key: &[u8]) -> Result<()> {
+        self.require_writable()?;
         self.catalog_write(alias, key, None)
     }
     fn catalog_write(
@@ -406,6 +419,7 @@ impl Transaction<'_> {
                         epoch: self.epoch,
                         meta: None,
                         catalog: Some(state.clone()),
+                        snapshot_read: false,
                     })?;
                     *item.local_mut() = Local {
                         snapshot: Some(state.view.base().snapshot().clone()),
@@ -414,6 +428,7 @@ impl Transaction<'_> {
                         version: generation,
                         epoch: self.epoch,
                         scan: true,
+                        snapshot_read: false,
                     };
                 }
                 Ok(())

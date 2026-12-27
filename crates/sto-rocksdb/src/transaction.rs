@@ -196,6 +196,7 @@ pub(crate) struct Local {
     version: u64,
     epoch: u64,
     scan: bool,
+    snapshot_read: bool,
 }
 #[derive(Clone)]
 pub(crate) struct Observation {
@@ -203,6 +204,7 @@ pub(crate) struct Observation {
     epoch: u64,
     meta: Option<Arc<KeyMeta>>,
     catalog: Option<Arc<AliasState>>,
+    snapshot_read: bool,
 }
 impl OpacityToken for Observation {
     fn observation_order(&self) -> ObservationOrder {
@@ -239,6 +241,7 @@ impl TObject for Adapter {
             version: 0,
             epoch: 0,
             scan: false,
+            snapshot_read: false,
         })
     }
     fn lock(
@@ -249,6 +252,12 @@ impl TObject for Adapter {
     ) -> std::result::Result<Held, PrepareError> {
         if item.local().epoch != self.epoch.load(Ordering::Acquire) {
             return Err(Conflict::ReadValidation.into());
+        }
+        // Snapshot readers serialize at begin(), when the committed native
+        // snapshot was acquired under the apply gate. They cannot stage writes.
+        if item.local().snapshot_read {
+            debug_assert!(item.intent().is_none());
+            return Ok(Held::None);
         }
         match key {
             Key::Range => {
@@ -360,7 +369,8 @@ impl TObject for Adapter {
             cx.guard(token)?;
         }
         if observed.epoch != self.epoch.load(Ordering::Acquire)
-            || self.range.generation.load(Ordering::Acquire) != observed.version
+            || (!observed.snapshot_read
+                && self.range.generation.load(Ordering::Acquire) != observed.version)
         {
             return Err(Conflict::PredicateValidation.into());
         }
@@ -369,6 +379,7 @@ impl TObject for Adapter {
             epoch: observed.epoch,
             meta: None,
             catalog: None,
+            snapshot_read: observed.snapshot_read,
         })
     }
     fn check(
@@ -461,7 +472,9 @@ impl Adapter {
             }
         }
         let valid = observed.epoch == self.epoch.load(Ordering::Acquire)
-            && if let Some(meta) = &observed.meta {
+            && if observed.snapshot_read {
+                true
+            } else if let Some(meta) = &observed.meta {
                 !meta.held.load(Ordering::Acquire)
                     && meta.generation.load(Ordering::Acquire) == observed.version
                     && !meta.held.load(Ordering::Acquire)
@@ -483,6 +496,20 @@ pub struct Worker {
 }
 impl Worker {
     pub fn begin(&mut self) -> Result<Transaction<'_>> {
+        self.begin_mode(false)
+    }
+
+    /// Read the committed snapshot acquired at this call. Concurrent commits
+    /// cannot change point reads or scan membership, and do not force retries.
+    /// All mutation methods reject and poison this transaction. Certification
+    /// still checks database health and snapshot-install epoch; completion
+    /// returns the snapshot's applied position and never submits a command.
+    /// Use `begin()` for transactions that certify against current versions.
+    pub fn begin_snapshot_read(&mut self) -> Result<Transaction<'_>> {
+        self.begin_mode(true)
+    }
+
+    fn begin_mode(&mut self, snapshot_read: bool) -> Result<Transaction<'_>> {
         let (snapshot, position, epoch) = self.db.snapshot()?;
         let data_generation = required_u64(snapshot.get(GENERATION)?, "snapshot generation")?;
         let txn = self.core.begin().map_err(core)?;
@@ -495,6 +522,8 @@ impl Worker {
             data_generation,
             writes: false,
             failed: false,
+            snapshot_read,
+            read_snapshot: None,
             owned_read_view: None,
             range_dependency: None,
             catalog_range_dependencies: BTreeMap::new(),
@@ -518,6 +547,44 @@ pub struct ReadViewFacts {
     pub writers: u64,
 }
 
+/// A committed read view that can outlive its worker and be used by later
+/// read-only transactions from the same database generation.
+#[derive(Clone)]
+pub struct ReadSnapshot {
+    db: Arc<Database>,
+    snapshot: Arc<Snapshot>,
+    position: Position,
+    epoch: u64,
+}
+
+impl Database {
+    /// Retain the applied view and read an application marker from the same
+    /// snapshot. State machines can index this view without checking out a
+    /// transaction worker or racing a subsequent apply. Access to retained
+    /// data still goes through a read-only transaction in the same epoch.
+    pub fn capture_read_snapshot(
+        self: &Arc<Self>,
+        table: u64,
+        marker: &[u8],
+    ) -> Result<(ReadSnapshot, Position, Option<Vec<u8>>)> {
+        if marker.len() > MAX_KEY_BYTES {
+            return Err(Error::TooLarge);
+        }
+        let (snapshot, position, epoch) = self.snapshot()?;
+        if snapshot.get(&table_key(table))?.is_none() {
+            return Err(Error::UnknownTable(table));
+        }
+        let value = snapshot.get(&data_key(table, marker))?;
+        let view = ReadSnapshot {
+            db: Arc::clone(self),
+            snapshot,
+            position,
+            epoch,
+        };
+        Ok((view, position, value))
+    }
+}
+
 pub struct Transaction<'worker> {
     db: Arc<Database>,
     core: sto_core::Transaction<'worker, Active>,
@@ -527,6 +594,8 @@ pub struct Transaction<'worker> {
     data_generation: u64,
     writes: bool,
     failed: bool,
+    snapshot_read: bool,
+    read_snapshot: Option<ReadSnapshot>,
     owned_read_view: Option<Arc<crate::OwnedReadView>>,
     range_dependency: Option<RangeDependency>,
     // Each alias owns a different immutable snapshot, even for the same scope.
@@ -616,6 +685,72 @@ impl<'worker> Transaction<'worker> {
             writers,
         })
     }
+
+    pub fn capture_read_snapshot(&mut self) -> Result<ReadSnapshot> {
+        if self.failed || !self.snapshot_read || self.writes {
+            self.failed = true;
+            return Err(Error::InvalidState(
+                "retained snapshots require a read-only transaction",
+            ));
+        }
+        Ok(self.read_snapshot.clone().unwrap_or_else(|| ReadSnapshot {
+            db: Arc::clone(&self.db),
+            snapshot: Arc::clone(&self.snapshot),
+            position: self.position,
+            epoch: self.epoch,
+        }))
+    }
+
+    /// Select the view for get_read_only and visit_read_only. Ordinary get/scan
+    /// still observe this transaction's begin position, allowing callers to
+    /// validate current metadata while consuming a retained data cursor.
+    /// Each bound catalog alias continues to use its own immutable view.
+    /// The returned prior selection supports nested readers and restoration.
+    pub fn replace_read_snapshot(
+        &mut self,
+        selected: Option<ReadSnapshot>,
+    ) -> Result<Option<ReadSnapshot>> {
+        let result = (|| {
+            if !self.snapshot_read || self.writes {
+                return Err(Error::InvalidState(
+                    "retained snapshots require a read-only transaction",
+                ));
+            }
+            if let Some(snapshot) = &selected {
+                self.db.ensure_serving()?;
+                if !Arc::ptr_eq(&snapshot.db, &self.db)
+                    || snapshot.epoch != self.epoch
+                    || snapshot.position.index > self.position.index
+                    // Distributed batches without a Raft prefix can publish
+                    // rows without advancing the applied log position.
+                    || (self.db.distributed
+                        && required_u64(snapshot.snapshot.get(GENERATION)?, "snapshot generation")?
+                            > self.data_generation)
+                {
+                    return Err(Error::InvalidState(
+                        "retained snapshot belongs to a different read history",
+                    ));
+                }
+            }
+            Ok(std::mem::replace(&mut self.read_snapshot, selected))
+        })();
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+
+    pub fn has_read_snapshot(&self) -> bool {
+        self.read_snapshot.is_some()
+    }
+
+    fn streaming_snapshot(&self) -> Arc<Snapshot> {
+        Arc::clone(
+            self.read_snapshot
+                .as_ref()
+                .map_or(&self.snapshot, |view| &view.snapshot),
+        )
+    }
     fn ensure_row(&mut self, table: u64, key: &[u8]) -> Result<Key> {
         let result = self.load_row(table, key);
         if result.is_err() {
@@ -661,6 +796,7 @@ impl<'worker> Transaction<'worker> {
                     epoch: self.epoch,
                     meta: Some(Arc::clone(&meta)),
                     catalog: None,
+                    snapshot_read: self.snapshot_read,
                 })?;
                 *item.local_mut() = Local {
                     snapshot: Some(Arc::clone(&self.snapshot)),
@@ -669,6 +805,7 @@ impl<'worker> Transaction<'worker> {
                     version,
                     epoch: self.epoch,
                     scan: false,
+                    snapshot_read: self.snapshot_read,
                 };
                 Ok(())
             })
@@ -687,6 +824,7 @@ impl<'worker> Transaction<'worker> {
                         version: generation,
                         epoch: self.epoch,
                         scan: false,
+                        snapshot_read: self.snapshot_read,
                     };
                 }
                 // Catalog scans can already require this physical scanner
@@ -697,6 +835,7 @@ impl<'worker> Transaction<'worker> {
                         epoch: self.epoch,
                         meta: None,
                         catalog: None,
+                        snapshot_read: self.snapshot_read,
                     })?;
                     item.local_mut().scan = true;
                 }
@@ -814,8 +953,16 @@ impl<'worker> Transaction<'worker> {
         self.put(table, key, value)
     }
     fn write(&mut self, table: u64, key: &[u8], value: Option<Vec<u8>>) -> Result<()> {
+        self.require_writable()?;
         self.check_legacy_catalog_write(table, key)?;
         self.write_authorized(table, key, value)
+    }
+    fn require_writable(&mut self) -> Result<()> {
+        if self.snapshot_read {
+            self.failed = true;
+            return Err(Error::InvalidState("snapshot transaction is read-only"));
+        }
+        Ok(())
     }
     /// Wrappers must call this before reading a prior value for an ordinary
     /// mutation. Native writes repeat the check, including no-op insert paths.
@@ -855,6 +1002,80 @@ impl<'worker> Transaction<'worker> {
     ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.scan_impl(table, start, end, limit, false)
     }
+    /// Read one snapshot value without retaining it in the transaction's row
+    /// set. As with streaming scans, a global range observation certifies the
+    /// snapshot and the transaction must not contain staged writes.
+    pub fn get_read_only(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        let result = (|| {
+            if self.failed || self.writes {
+                return Err(Error::InvalidState(
+                    "snapshot read requires no staged writes",
+                ));
+            }
+            if key.len() > MAX_KEY_BYTES {
+                return Err(Error::TooLarge);
+            }
+            let snapshot = self.streaming_snapshot();
+            if snapshot.get(&table_key(table))?.is_none() {
+                return Err(Error::UnknownTable(table));
+            }
+            self.range(true, false)?;
+            snapshot.get(&data_key(table, key)).map_err(Into::into)
+        })();
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+
+    /// Stream `[start, end)` in either direction without retaining values. The transaction
+    /// must have no staged writes; ordinary scans merge those writes instead.
+    /// The callback can stop early by returning false. Range validation still
+    /// detects phantoms, including when no rows were visited.
+    pub fn visit_read_only(
+        &mut self,
+        table: u64,
+        start: &[u8],
+        end: Option<&[u8]>,
+        reverse: bool,
+        mut visitor: impl FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<()> {
+        let result = (|| {
+            if self.failed || self.writes {
+                return Err(Error::InvalidState(
+                    "streaming scan requires no staged writes",
+                ));
+            }
+            if start.len() > MAX_KEY_BYTES || end.is_some_and(|end| end.len() > MAX_KEY_BYTES) {
+                return Err(Error::TooLarge);
+            }
+            let snapshot = self.streaming_snapshot();
+            if snapshot.get(&table_key(table))?.is_none() {
+                return Err(Error::UnknownTable(table));
+            }
+            self.range(true, false)?;
+            if end.is_some_and(|end| end <= start) {
+                return Ok(());
+            }
+            let from = data_key(table, start);
+            let to = end.map(|end| data_key(table, end)).unwrap_or_else(|| {
+                if table == u64::MAX {
+                    vec![2]
+                } else {
+                    data_key(table + 1, b"")
+                }
+            });
+            snapshot.scan(&from, Some(&to), reverse, usize::MAX, &mut |key, value| {
+                Ok(visitor(&key[9..], value))
+            })?;
+            Ok(())
+        })();
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+
     pub fn reverse_scan(
         &mut self,
         table: u64,
@@ -1064,6 +1285,15 @@ impl Prepared<'_> {
     /// The service holds its short certification/proposal gate across this call
     /// and local Raft admission, but never across quorum or application waiting.
     pub fn certify(&mut self) -> Result<()> {
+        self.certify_with_limit(MAX_COMMAND_BYTES)
+    }
+    /// Use the replication redo budget for auxiliary rows such as an oplog.
+    /// The returned bytes must be applied with `apply_replication_frame`.
+    pub fn certify_replicated(&mut self) -> Result<()> {
+        self.certify_with_limit(crate::MAX_REPLICATED_BYTES)
+    }
+
+    fn certify_with_limit(&mut self, limit: usize) -> Result<()> {
         self.db.ensure_serving()?;
         self.core.certify().map_err(commit_error)?;
         if !self.read_only {
@@ -1086,8 +1316,13 @@ impl Prepared<'_> {
                 })
                 .map_err(core)?;
             mutations.sort_unstable_by(|a, b| (a.table, a.key).cmp(&(b.table, b.key)));
-            let bytes =
-                encode_transaction(self.db.group, self.request, mutations.iter().copied(), None)?;
+            let bytes = encode_transaction(
+                self.db.group,
+                self.request,
+                mutations.iter().copied(),
+                None,
+                limit,
+            )?;
             self.command_hash = Some(crate::command::digest(&bytes));
             self.bytes = Some(bytes);
         }

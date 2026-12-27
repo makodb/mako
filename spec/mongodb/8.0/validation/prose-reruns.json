@@ -1,0 +1,127 @@
+{
+  "contract": "0cebd0a0765fda8b8454be726101102549237c695a821cf37ba94e18b1d6a253",
+  "harness": "9ab4acfe06a695de05a353c1441a86bdb92f3b51f26ded4ace4bac287d472ea6",
+  "originalReportSHA256": "66ec63cac864852fd82ebac89abc3754d914e622ae53aea7100ef81e3df06a3e",
+  "originalUTC": "2026-12-25T19:14:28.442227+00:00",
+  "reruns": [
+    {
+      "history": "internal_router",
+      "historySHA256": "32909704fb024bbacab64d83f091cdf01a6446355340aa5802398a9d71fc5fbc",
+      "historySteps": 3,
+      "independent": [
+        {
+          "against": "locks.parity",
+          "history": "internal_router",
+          "matched": false,
+          "rule": "locks.router",
+          "step": 2
+        }
+      ],
+      "originalCommand": "lockInfo",
+      "originalContinued": false,
+      "originalStep": 2,
+      "originalType": "violation",
+      "reportSHA256": "cc1f78c702a70f13f936e5cb125eb34e8fb22991e279102de77f539ffcb05339",
+      "scheduled": 2,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 11,
+        "total": 11,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "timeUTC": "2026-12-25T20:01:22.468892+00:00",
+      "verdict": "public-difference"
+    },
+    {
+      "history": "transactions-route_recover_first_publish_read",
+      "historySHA256": "c4d7777fc18db78f77db6f8907ec268703d6ae85648f5801a85b172cccc7331c",
+      "historySteps": 15,
+      "independent": [],
+      "originalCommand": "serverStatus",
+      "originalContinued": false,
+      "originalStep": 12,
+      "originalType": "violation",
+      "reportSHA256": "f263209847b6d84fed940ef1de42dd6e919178d428736616312e5a20bb9d30f5",
+      "scheduled": 2,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 25,
+        "total": 25,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "timeUTC": "2026-12-25T20:01:27.068135+00:00",
+      "verdict": "passed"
+    },
+    {
+      "history": "transactions-route_recover_second_publish_read",
+      "historySHA256": "00af364f786ac78e3489da5a73b5cf17973cfae09fa2004d175cd87144da9b34",
+      "historySteps": 15,
+      "independent": [],
+      "originalCommand": "serverStatus",
+      "originalContinued": true,
+      "originalStep": 14,
+      "originalType": "violation",
+      "reportSHA256": "79385eb927022b0afb53f734869c778cca7243d338bc44701f49fe55f9bedb2d",
+      "scheduled": 2,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 25,
+        "total": 25,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "timeUTC": "2026-12-25T20:01:36.025029+00:00",
+      "verdict": "passed"
+    },
+    {
+      "history": "transactions-lookup_writer",
+      "historySHA256": "fa7e6c385085620c482216b292b76025d81b25b3793d6ce2c4e0816271aa4bb1",
+      "historySteps": 34,
+      "independent": [],
+      "originalCommand": "serverStatus",
+      "originalContinued": true,
+      "originalStep": 25,
+      "originalType": "violation",
+      "reportSHA256": "780f5fe5a594eb791c82eff3d16aa06900630da2a1e00b37a5a61829b92d07ee",
+      "scheduled": 2,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 52,
+        "total": 52,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "timeUTC": "2026-12-25T20:01:44.639970+00:00",
+      "verdict": "passed"
+    },
+    {
+      "history": "partition_drain_left_indexed_cleanup",
+      "historySHA256": "12fb88b87302ad42af3b79f4874068f91d990f9081870a9db87c6dc28432bb66",
+      "historySteps": 115,
+      "independent": [],
+      "originalCommand": "cleanupOrphaned",
+      "originalContinued": false,
+      "originalStep": 74,
+      "originalType": "adapter-or-transport",
+      "reportSHA256": "2d80a786d1d153c948e9d1a869256c32e5d8f831fe722bf7f3049381c0519538",
+      "scheduled": 2,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 133,
+        "total": 133,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "timeUTC": "2026-12-25T20:01:53.538358+00:00",
+      "verdict": "passed"
+    }
+  ],
+  "revision": "6699c1660ca3986d2f4f16c2c2b324f60ff4bcf9"
+}
