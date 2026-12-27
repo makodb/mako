@@ -140,6 +140,7 @@ impl LocalHost {
             }
             applied = position;
         }
+        machine.verify_recovered(applied).map_err(storage)?;
         collect_artifacts(
             &config.directory,
             state.image.as_deref(),

@@ -1,5 +1,7 @@
 //! Production process ownership for the native shard runtime. Configuration is
 //! validated before workers or listeners start; stop joins all affine workers.
+#[cfg(all(feature = "logging", feature = "rocksdb-engine"))]
+pub mod group;
 use crate::{
     gateway,
     migration::{RunningMigration, Schema, TableSpec},
@@ -140,6 +142,37 @@ impl Config {
         tables.sort_by_key(|t| t.id);
         Ok(tables)
     }
+    #[cfg(feature = "logging")]
+    fn log_mode(&self) -> Result<crate::log::Mode> {
+        match (&self.persistence, &self.replication) {
+            (Some(c), None) => Ok(crate::log::Mode::Local(raft_host::LocalConfig {
+                initial_state: [0; 32],
+                group: u64::from(self.owner),
+                directory: c.directory.join("log"),
+                create: c.create,
+                sync_writes: c.sync_writes,
+            })),
+            (None, Some(c)) => Ok(crate::log::Mode::Raft(raft_host::Config {
+                group: c.group,
+                node: c.id,
+                listen: c.listen.clone(),
+                peers: c
+                    .peers
+                    .iter()
+                    .map(|peer| raft_host::Peer {
+                        id: peer.id,
+                        address: peer.address.clone(),
+                    })
+                    .collect(),
+                directory: c.directory.join("log"),
+                create: c.create,
+                sync_writes: c.sync_writes,
+                ..raft_host::Config::default()
+            })),
+            _ => Err(Error::new(ErrorCode::Invalid, "expected one durable log")),
+        }
+    }
+
     pub fn schema(&self) -> Result<Arc<Schema>> {
         if self.migration && self.manager.is_none() {return Err(Error::new(ErrorCode::Invalid,"migration requires a separate manager"));}
         if let EngineConfig::RocksDb { directory, .. } = &self.engine {
@@ -667,49 +700,11 @@ impl RunningNode {
         }
         #[cfg(feature = "logging")]
         if local_log.is_some() || replicated_log.is_some() {
-            let (_directory, _group, sync_writes, _create, mode) =
-                if let Some(settings) = &config.replication {
-                    let mode = crate::log::Mode::Raft(raft_host::Config {
-                        group: settings.group,
-                        node: settings.id,
-                        listen: settings.listen.clone(),
-                        peers: settings
-                            .peers
-                            .iter()
-                            .map(|peer| raft_host::Peer {
-                                id: peer.id,
-                                address: peer.address.clone(),
-                            })
-                            .collect(),
-                        directory: settings.directory.join("log"),
-                        create: settings.create,
-                        sync_writes: settings.sync_writes,
-                        ..raft_host::Config::default()
-                    });
-                    (
-                        &settings.directory,
-                        settings.group,
-                        settings.sync_writes,
-                        settings.create,
-                        mode,
-                    )
-                } else {
-                    let settings = config.persistence.as_ref().expect("configured durable log");
-                    let mode = crate::log::Mode::Local(raft_host::LocalConfig {
-                        initial_state: [0; 32],
-                        group: u64::from(config.owner),
-                        directory: settings.directory.join("log"),
-                        create: settings.create,
-                        sync_writes: settings.sync_writes,
-                    });
-                    (
-                        &settings.directory,
-                        u64::from(config.owner),
-                        settings.sync_writes,
-                        settings.create,
-                        mode,
-                    )
-                };
+            let mode = config.log_mode()?;
+            let sync_writes = match &mode {
+                crate::log::Mode::Local(c) => c.sync_writes,
+                crate::log::Mode::Raft(c) => c.sync_writes,
+            };
             let identity = config.storage_identity()?;
             let backing = match store.database.persistent() {
                 Some(application) => application,

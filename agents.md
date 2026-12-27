@@ -21,18 +21,18 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,812 | 37,075 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 17,881 | 30,666 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,890 | 5,414 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 18,827 | 31,612 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,995 | 5,519 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,440 | 8,661 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,385 | 4,745 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,582 | 5,506 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 16,897 | 32,631 |
-| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,869 | 29,124 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,881 | 29,138 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,995 |
 | RocksDB storage contracts | Atomic byte-store contracts, native checkpoints and optional loopback S3 adapter | 1,859 | 3,398 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 71,159 |
-| **Total** | | 156,843 | 313,811 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 71,161 |
+| **Total** | | 158,103 | 315,639 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -203,6 +203,12 @@ and shared LocalLog/Raft journal SSTs on loopback storage. Preserve the
 local WAL, journal MANIFEST, table references, host checkpoints and manager
 store. The [simulation guide](docs/testing/s3-simulation/README.md)
 records the opt-in build and component tests. Default builds need no AWS SDK.
+
+Embedded `mako-rocksdb` database groups have one operator-configured journal
+per replica and separate application RocksDB images per database ID. Mako
+Cloud owns user mapping and key isolation. Keep placement of application
+images independent of journal policy. One checkpoint covers the complete
+fixed catalog. See the [group design](docs/architecture/rocksdb-s3.md#embedded-database-groups).
 
 The standalone `mako-cache` and `mrx` engines, cache-only `mako-engine*` facades,
 `mrxdb` C API, `mtx` ABI, cache-only clock sequence, tools and CI entry points

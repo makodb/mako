@@ -42,6 +42,54 @@ and SDK retries. Only conditional range reads retry 429 or 503, at most twice.
 Keep the server, port, bucket and namespace private. Local locks cannot fence
 a different machine, copied controller or an independent low-level opener.
 
+## Repair an embedded database group
+
+Use the Rust API for a grouped root. The standalone recovery CLI expects
+one application per journal. For the initial open, give the trusted host
+an empty, private root and one `ApplicationOptions` per logical database.
+This example uses a loopback bucket already provisioned as above.
+
+```rust
+use mako_rocksdb::{ApplicationOptions, DatabaseGroup, GroupOptions, Simulator, StoragePlacement};
+
+let mut node = GroupOptions::new("/var/lib/mako/example-group");
+node.create = true;
+let local = ApplicationOptions::new(11);
+let mut tiered = ApplicationOptions::new(22);
+let scope = Simulator::new(5000, "mako-sim", "example-group")?;
+tiered.placement = StoragePlacement::Simulation(scope);
+let apps = vec![local, tiered];
+let group = DatabaseGroup::open(node.clone(), apps.clone())?;
+node.create = false;
+```
+
+The example uses a local journal. The operator can set `node.journal`
+to a simulated placement before bootstrap. To replicate, provide the
+same Raft group, peer directory and logical catalog on each node with a
+different local root and replica ID. The host reserves separate namespaces
+for journal tables and each application's generations. Even with local
+working data, the journal can contain that application's payloads.
+
+On an unclean exit, never delete a dirty marker or reuse the old object
+prefix. The normal open refuses a dirty simulated working image.
+
+1. Stop this member. Release the group and all outstanding database handles.
+   Preserve the entire root, including `GROUP`, `log/`, `databases/` and all
+   controller sidecars. Retain the simulator, bucket and port.
+2. Restore the original host and application settings with creation disabled.
+   Allow disk space for reconstruction and checkpoint validation of the entire
+   group. Run `DatabaseGroup::rebuild_dirty(node.clone(), apps.clone())?`.
+   The return value is the verified local committed index and term.
+3. Reopen with `DatabaseGroup::open(node, apps)?`. For Raft, let the member
+   catch up and check leader authority before serving writes. Verify known
+   keys and resolve outstanding transaction IDs in their original databases.
+
+The repair holds the group and journal locks and starts no election. It
+selects fresh generations only for dirty working images. After interruption,
+repeat repair for any remaining dirty members. An absent or mismatched
+journal, missing catalog, missing selector or damaged authoritative checkpoint
+requires restoring a consistent local copy. S3 alone is insufficient.
+
 ## Choose the two placements independently
 
 With neither flag, the working database and the journal stay local. Use

@@ -209,7 +209,9 @@ impl Log {
                 return Err("offline replay did not advance exactly".into());
             }
         }
-        Ok(self.committed())
+        let committed = self.committed();
+        machine.verify_recovered(committed)?;
+        Ok(committed)
     }
     /// The destination must be fresh and private to the converter. It is not
     /// usable until this returns success and the caller publishes its data/config.

@@ -26,6 +26,8 @@ use std::{
 use sto_core::clock::distributed::CommitTime;
 use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 
+#[cfg(feature = "rocksdb-engine")]
+pub(crate) mod group;
 mod materialization;
 pub use materialization::Options as MaterializationOptions;
 #[path = "log_rebuild.rs"]
@@ -241,9 +243,9 @@ struct State {
     owner: u32,
     durable_transactions: bool,
     gate: Mutex<Gate>,
-    /// Whether `Gate::fault` is set, for status probes. They must neither wait
-    /// for an apply, flush or checkpoint that holds the gate nor take it for a fault.
-    faulted: AtomicBool,
+    /// Nonblocking status for the entire host. A failed member fences every
+    /// application sharing the same checkpoint and journal.
+    faulted: Arc<AtomicBool>,
     persistent: Arc<dyn mako_storage_api::PersistentApplication>,
     index: Mutex<Index>,
     identity: Vec<u8>,
@@ -262,6 +264,7 @@ impl State {
         persistent: Arc<dyn mako_storage_api::PersistentApplication>,
         limits: MaterializationOptions,
         sync_writes: bool,
+        faulted: Arc<AtomicBool>,
     ) -> Result<Arc<Self>> {
         if persistent.durable() != sync_writes {
             return Err(storage("data engine and log durability policies differ"));
@@ -276,7 +279,7 @@ impl State {
             accelerated: store.database.persistent().is_none(),
             limits,
             gate: Mutex::new(Gate::default()),
-            faulted: AtomicBool::new(false),
+            faulted,
             persistent,
             replay,
             schema,
@@ -345,6 +348,17 @@ impl State {
     fn position(&self) -> Result<Position> {
         Ok(self.index.lock().position.into())
     }
+    fn checkpoint_index(&self, path: &Path, p: Position) -> Result<Index> {
+        let (position, metadata) = self
+            .persistent
+            .checkpoint_metadata(
+                path,
+                crate::application::Position::from(p).into(),
+                &self.identity,
+            )
+            .map_err(engine)?;
+        Index::from_metadata(metadata, position, self.owner, self.durable_transactions)
+    }
     fn transaction(&self, id: TransactionId) -> Result<Option<Entry>> {
         Ok(self.index.lock().transactions.get(&id).cloned())
     }
@@ -362,9 +376,11 @@ impl State {
             None => Ok(None),
         }
     }
-    fn ensure(gate: &Gate) -> Result<()> {
+    fn ensure(&self, gate: &Gate) -> Result<()> {
         if let Some(error) = &gate.fault {
             Err(Error::new(ErrorCode::Unknown, error.clone()))
+        } else if self.faulted.load(Ordering::Acquire) {
+            Err(storage("another database in this group failed"))
         } else {
             Ok(())
         }
@@ -381,7 +397,7 @@ impl StateMachine for State {
     fn apply(&self, p: Position, bytes: Option<&[u8]>) -> std::result::Result<(), String> {
         let mut gate = self.gate.lock();
         let result = (|| {
-            Self::ensure(&gate)?;
+            self.ensure(&gate)?;
             let Some(bytes) = bytes else {
                 let mut index = self.index.lock();
                 let change = index.no_op(p.into())?;
@@ -441,7 +457,7 @@ impl StateMachine for State {
     fn create_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         let mut gate = self.gate.lock();
         let result = (|| {
-            Self::ensure(&gate)?;
+            self.ensure(&gate)?;
 
             if self.position()? != p {
                 return Err(storage("checkpoint cut differs from applied prefix"));
@@ -463,41 +479,22 @@ impl StateMachine for State {
         result.map_err(|e| e.to_string())
     }
     fn validate_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
-        let result: Result<()> = (|| {
-            let application = &self.persistent;
-
-            let (position, metadata) = application
-                .checkpoint_metadata(
-                    path,
-                    crate::application::Position::from(p).into(),
-                    &self.identity,
-                )
-                .map_err(engine)?;
-            Index::from_metadata(metadata, position, self.owner, self.durable_transactions)?;
-            Ok(())
-        })();
-        result.map_err(|e| e.to_string())
+        self.checkpoint_index(path, p)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
     fn publish_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         let mut gate = self.gate.lock();
         let result = (|| {
-            let application = &self.persistent;
-            Self::ensure(&gate)?;
+            self.ensure(&gate)?;
             if gate.active != 0 {
                 return Err(storage(
                     "snapshot publication with active transactions requires recovery",
                 ));
             }
 
-            let (position, metadata) = application
-                .checkpoint_metadata(
-                    path,
-                    crate::application::Position::from(p).into(),
-                    &self.identity,
-                )
-                .map_err(engine)?;
-            Index::from_metadata(metadata, position, self.owner, self.durable_transactions)?;
-            application
+            self.checkpoint_index(path, p)?;
+            self.persistent
                 .publish_checkpoint(path, crate::application::Position::from(p).into())
                 .map_err(engine)?;
             gate.materialization.clear();
@@ -538,6 +535,36 @@ enum Driver {
     Raft(Host),
 }
 impl Driver {
+    fn start(
+        config: Mode,
+        initial_state: [u8; 32],
+        machine: Arc<dyn StateMachine>,
+        placement: &JournalPlacement,
+    ) -> Result<(Self, Option<u64>)> {
+        Ok(match config {
+            Mode::Raft(mut config) => {
+                config.initial_state = initial_state;
+                let group = config.group;
+                (
+                    Driver::Raft(
+                        Host::start_with_placement(config, machine, placement).map_err(storage)?,
+                    ),
+                    Some(group),
+                )
+            }
+            Mode::Local(mut config) => {
+                config.initial_state = initial_state;
+                (
+                    Driver::Local(
+                        raft_host::LocalHost::start_with_placement(config, machine, placement)
+                            .map_err(storage)?,
+                    ),
+                    None,
+                )
+            }
+        })
+    }
+
     fn status(&self) -> raft_host::Status {
         match self {
             Self::Local(host) => host.status(),
@@ -571,9 +598,14 @@ impl Driver {
         }
     }
 }
+enum Scope {
+    Single(rebuild::Source),
+    #[cfg(feature = "rocksdb-engine")]
+    Database(u64),
+}
 struct Binding {
     host: Driver,
-    recovery: rebuild::Source,
+    scope: Scope,
     state: Arc<State>,
     group: Option<u64>,
     flusher: Mutex<Option<materialization::Flusher>>,
@@ -674,35 +706,17 @@ impl<C: Into<Mode>> Log<C> {
             }
         };
         let recovery = rebuild::Source::new(&config);
-        let state = State::prepare(store, schema, identity, persistent, limits, sync_writes)?;
+        let state = State::prepare(
+            store,
+            schema,
+            identity,
+            persistent,
+            limits,
+            sync_writes,
+            Default::default(),
+        )?;
         let initial_state = state.persistent.initial_state_id().map_err(engine)?;
-        let (host, group) = match config {
-            Mode::Raft(mut config) => {
-                config.initial_state = initial_state;
-                let group = config.group;
-                (
-                    Driver::Raft(
-                        Host::start_with_placement(config, state.clone(), &self.placement)
-                            .map_err(storage)?,
-                    ),
-                    Some(group),
-                )
-            }
-            Mode::Local(mut config) => {
-                config.initial_state = initial_state;
-                (
-                    Driver::Local(
-                        raft_host::LocalHost::start_with_placement(
-                            config,
-                            state.clone(),
-                            &self.placement,
-                        )
-                        .map_err(storage)?,
-                    ),
-                    None,
-                )
-            }
-        };
+        let (host, group) = Driver::start(config, initial_state, state.clone(), &self.placement)?;
         if let Driver::Raft(host) = &host {
             store
                 .raft
@@ -734,7 +748,7 @@ impl<C: Into<Mode>> Log<C> {
         self.binding
             .set(Binding {
                 host,
-                recovery,
+                scope: Scope::Single(recovery),
                 state,
                 group,
                 flusher: Mutex::new(flusher),
@@ -774,7 +788,7 @@ impl<C: Into<Mode>> Log<C> {
             .binding
             .get()
             .ok_or_else(|| storage("transaction log not started"))?;
-        State::ensure(&binding.state.gate.lock())?;
+        binding.state.ensure(&binding.state.gate.lock())?;
         if let Some(failure) = binding.host.status().failure {
             return Err(storage(failure));
         }
@@ -821,7 +835,7 @@ impl CommitPermit for Permit {
         Some(self.term)
     }
     fn check(&self) -> Result<()> {
-        State::ensure(&self.state.gate.lock())?;
+        self.state.ensure(&self.state.gate.lock())?;
         let status = self.host.status();
         if status.is_leader && status.term == self.term && status.failure.is_none() {
             Ok(())
@@ -907,7 +921,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             .get()
             .ok_or_else(|| storage("transaction log not started"))?;
         let mut gate = binding.state.gate.lock();
-        State::ensure(&gate)?;
+        binding.state.ensure(&gate)?;
         match effect() {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -963,7 +977,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             .binding
             .get()
             .ok_or_else(|| storage("transaction log not started"))?;
-        State::ensure(&binding.state.gate.lock())?;
+        binding.state.ensure(&binding.state.gate.lock())?;
         binding.state.gateway_receipt(request)
     }
     fn append_gateway(
@@ -982,7 +996,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             .binding
             .get()
             .ok_or_else(|| Error::new(ErrorCode::Closed, "transaction log not started"))?;
-        State::ensure(&binding.state.gate.lock())?;
+        binding.state.ensure(&binding.state.gate.lock())?;
         let status = binding.host.status();
         if !status.is_leader {
             return Err(Error::new(ErrorCode::RouteChanged, "replica is not leader"));
@@ -992,7 +1006,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             .read_barrier(status.term, self.timeout)
             .map_err(|error| Error::new(ErrorCode::RouteChanged, error.to_string()))?;
         let mut gate = binding.state.gate.lock();
-        State::ensure(&gate)?;
+        binding.state.ensure(&gate)?;
         let now = binding.host.status();
         if !now.is_leader || now.term != status.term || now.failure.is_some() {
             return Err(Error::new(
@@ -1051,6 +1065,15 @@ impl<C: Into<Mode>> Log<C> {
             sequence,
             record: record.clone(),
         })?;
+        #[cfg(feature = "rocksdb-engine")]
+        if matches!(binding.scope, Scope::Database(_))
+            && command.len() > raft_host::MAX_COMMAND_BYTES - group::HEADER
+        {
+            return Err(Error::new(
+                ErrorCode::Capacity,
+                "database command too large",
+            ));
+        }
         let status = binding.host.status();
         if !status.is_leader || status.term != authority || status.failure.is_some() {
             return Err(Error::new(
@@ -1060,10 +1083,15 @@ impl<C: Into<Mode>> Log<C> {
         }
         {
             let mut gate = binding.state.gate.lock();
-            State::ensure(&gate)?;
+            binding.state.ensure(&gate)?;
             gate.pending
                 .insert((self.incarnation, sequence), command.clone());
         }
+        #[cfg(feature = "rocksdb-engine")]
+        let command = match binding.scope {
+            Scope::Single(_) => command,
+            Scope::Database(id) => group::envelope(id, &command),
+        };
         let proposal = binding.host.propose(authority, command).map_err(|error| {
             Error::new(ErrorCode::Unknown, format!("journal admission: {error:?}"))
         })?;

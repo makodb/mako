@@ -1,0 +1,386 @@
+//! One host snapshot covers every database, including members with no entries.
+//! The host hashes, syncs and transports the whole directory recursively.
+use super::{Cursor, Machine};
+use crate::{application::Index, log::rebuild, wire};
+use raft_host::{Position, StateMachine};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+const MANIFEST: &str = "MAKO-GROUP-CHECKPOINT";
+const VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct Cut {
+    version: u32,
+    catalog: [u8; 32],
+    position: Position,
+    members: Vec<Member>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Member {
+    id: u64,
+    position: Position,
+    prefix: [u8; 32],
+}
+
+impl Member {
+    fn verify(&self, index: &Index, recovering: bool) -> Result<(), String> {
+        if (!recovering && index.position != self.position.into())
+            || prefix(index, self.position)? != self.prefix
+        {
+            return Err(format!("database {} checkpoint prefix mismatch", self.id));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn image(path: &Path, id: u64) -> PathBuf {
+    path.join(format!("db-{id:016x}"))
+}
+
+fn prefix(index: &Index, p: Position) -> Result<[u8; 32], String> {
+    if p == Position::default() {
+        return Ok([0; 32]);
+    }
+    rebuild::prefix(index, p).map_err(|e| e.to_string())
+}
+
+fn advance(from: Position, to: Position) -> Result<u64, String> {
+    if (to.index == 0) != (to.term == 0)
+        || to.term < from.term
+        || (to.index == from.index && to.term != from.term)
+        || to.index < from.index
+    {
+        return Err("invalid group checkpoint position".into());
+    }
+    Ok(to.index - from.index)
+}
+
+impl Cut {
+    fn check(
+        &self,
+        catalog: [u8; 32],
+        expected: Position,
+        applied: Position,
+        local: &BTreeMap<u64, Position>,
+    ) -> Result<(), String> {
+        if self.version != VERSION
+            || self.catalog != catalog
+            || self.position != expected
+            || self.members.iter().map(|m| m.id).ne(local.keys().copied())
+        {
+            return Err("group checkpoint catalog or cut mismatch".into());
+        }
+        // Each command advances one member. Raft no-ops only advance the host.
+        let mut remaining = advance(applied, expected)?;
+        for member in &self.members {
+            if member.position.term > expected.term {
+                return Err("database term exceeds group checkpoint term".into());
+            }
+            remaining = remaining
+                .checked_sub(advance(local[&member.id], member.position)?)
+                .ok_or("database positions exceed group checkpoint")?;
+        }
+        Ok(())
+    }
+}
+
+impl Machine {
+    pub(super) fn capture(&self, path: &Path, p: Position) -> Result<(), String> {
+        let cursor = self.cursor.lock();
+        if p != cursor.position || cursor.local.keys().ne(self.states.keys()) {
+            return Err("group checkpoint differs from applied prefix".into());
+        }
+        fs::create_dir(path).map_err(|e| e.to_string())?;
+        let mut cut = Cut {
+            version: VERSION,
+            catalog: self.catalog,
+            position: p,
+            members: Vec::with_capacity(self.states.len()),
+        };
+        for (&id, state) in &self.states {
+            let position = cursor.local[&id];
+            state.create_checkpoint(&image(path, id), position)?;
+            cut.members.push(Member {
+                id,
+                position,
+                prefix: prefix(&state.index.lock(), position)?,
+            });
+        }
+        let bytes = wire::encode(&cut).map_err(|e| e.to_string())?;
+        fs::File::create_new(path.join(MANIFEST))
+            .and_then(|mut file| file.write_all(&bytes))
+            .map_err(|e| e.to_string())
+    }
+
+    fn inspect(&self, path: &Path, p: Position, cursor: &Cursor) -> Result<Cut, String> {
+        let manifest = path.join(MANIFEST);
+        let meta = fs::symlink_metadata(&manifest).map_err(|e| e.to_string())?;
+        if !meta.is_file() || meta.len() > wire::MAX_BYTES as u64 {
+            return Err("invalid group checkpoint manifest".into());
+        }
+        let bytes = fs::read(manifest).map_err(|e| e.to_string())?;
+        let cut: Cut = wire::decode(&bytes).map_err(|e| e.to_string())?;
+        cut.check(self.catalog, p, cursor.position, &cursor.local)?;
+        if cursor.local.keys().ne(self.states.keys()) {
+            return Err("incomplete database cursor".into());
+        }
+        // Stage and verify every native image before selecting any generation.
+        // A retry may find a selected image with a suffix already materialized.
+        for member in &cut.members {
+            let state = &self.states[&member.id];
+            let staged = state
+                .checkpoint_index(&image(path, member.id), member.position)
+                .map_err(|e| e.to_string())?;
+            member.verify(&staged, cursor.recovering)?;
+            let current = state.index.lock();
+            let common = current.position.index.min(member.position.index);
+            if !staged
+                .fingerprints
+                .range(..=common)
+                .eq(current.fingerprints.range(..=common))
+            {
+                return Err(format!("database {} diverges from checkpoint", member.id));
+            }
+        }
+        Ok(cut)
+    }
+
+    pub(super) fn validate(&self, path: &Path, p: Position) -> Result<(), String> {
+        self.inspect(path, p, &self.cursor.lock()).map(|_| ())
+    }
+
+    pub(super) fn install(&self, path: &Path, p: Position) -> Result<(), String> {
+        let mut cursor = self.cursor.lock();
+        let cut = self.inspect(path, p, &cursor)?;
+        for state in self.states.values() {
+            let gate = state.gate.lock();
+            state.ensure(&gate).map_err(|e| e.to_string())?;
+            if gate.active != 0 {
+                return Err("group checkpoint publication with active transactions".into());
+            }
+        }
+        // Host authority is durable. On any failure the host fences all members
+        // and repeats publication at startup before it replays the suffix.
+        for member in &cut.members {
+            let state = &self.states[&member.id];
+            state.publish_checkpoint(&image(path, member.id), member.position)?;
+            member.verify(&state.index.lock(), cursor.recovering)?;
+        }
+        cursor.local = cut
+            .members
+            .into_iter()
+            .map(|m| (m.id, m.position))
+            .collect();
+        cursor.position = p;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        log::{LocalLog, State},
+        migration::{Kind, Schema, TableSpec},
+        storage::Store,
+    };
+    use std::{sync::Arc, time::Duration};
+
+    fn position(index: u64) -> Position {
+        Position {
+            index,
+            term: u64::from(index != 0),
+        }
+    }
+
+    #[test]
+    fn catalog_binds_exact_members_and_reachable_positions() {
+        let local = BTreeMap::from([(7, position(1)), (9, position(0))]);
+        let mut cut = Cut {
+            version: VERSION,
+            catalog: [5; 32],
+            position: position(4),
+            members: vec![
+                Member {
+                    id: 7,
+                    position: position(2),
+                    prefix: [1; 32],
+                },
+                Member {
+                    id: 9,
+                    position: position(0),
+                    prefix: [0; 32],
+                },
+            ],
+        };
+        let check = |cut: &Cut| cut.check([5; 32], position(4), position(2), &local);
+        check(&cut).unwrap();
+        assert!(cut
+            .check([4; 32], position(4), position(2), &local)
+            .is_err());
+        assert!(cut
+            .check([5; 32], position(5), position(2), &local)
+            .is_err());
+        cut.members[1].position = position(2);
+        assert!(check(&cut).is_err()); // Three commands in a two-entry suffix.
+        cut.members[1].position = position(0);
+        cut.members[1].id = 7;
+        assert!(check(&cut).is_err());
+        cut.members.pop();
+        assert!(check(&cut).is_err());
+    }
+
+    #[test]
+    fn only_recovery_can_reuse_an_advanced_generation_with_identical_prefix() {
+        let mut index = Index::default();
+        let idle = Member {
+            id: 9,
+            position: position(0),
+            prefix: [0; 32],
+        };
+        idle.verify(&index, false).unwrap();
+        index.position = position(1).into();
+        index.fingerprints.insert(1, (1, [1; 32]));
+        let cut = Member {
+            id: 9,
+            position: position(1),
+            prefix: prefix(&index, position(1)).unwrap(),
+        };
+        index.position = position(2).into();
+        index.fingerprints.insert(2, (1, [2; 32]));
+        cut.verify(&index, true).unwrap();
+        idle.verify(&index, true).unwrap();
+        assert!(cut.verify(&index, false).is_err());
+        index.fingerprints.insert(1, (1, [3; 32]));
+        assert!(cut.verify(&index, true).is_err());
+    }
+
+    fn open(root: &Path) -> (Machine, Vec<Arc<Store>>) {
+        let schema = Schema::new(
+            vec![TableSpec {
+                id: 1,
+                name: "rows".into(),
+                kind: Kind::Governed,
+                warehouse: false,
+                initial_owner: 0,
+            }],
+            1,
+            0,
+        )
+        .unwrap();
+        let mut stores = Vec::new();
+        let mut states = BTreeMap::new();
+        let fault = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        for id in [7u64, 9, 11] {
+            let db = mako_storage_rocksdb::database(image(root, id), 0, true).unwrap();
+            let persistent = db.persistent().unwrap();
+            let log = LocalLog::new(Duration::from_secs(1)).unwrap();
+            let store = Store::with_engine(0, false, log, db).unwrap();
+            let state = State::prepare(
+                &store,
+                schema.clone(),
+                id.to_be_bytes().to_vec(),
+                persistent,
+                Default::default(),
+                true,
+                fault.clone(),
+            )
+            .unwrap();
+            stores.push(store);
+            states.insert(id, state);
+        }
+        let machine = Machine {
+            catalog: [5; 32],
+            cursor: parking_lot::Mutex::new(Cursor {
+                position: position(0),
+                local: states.keys().map(|&id| (id, position(0))).collect(),
+                recovering: true,
+            }),
+            states,
+        };
+        (machine, stores)
+    }
+
+    #[test]
+    fn replay_rejects_wrong_routes_forks_and_uncommitted_images() {
+        use crate::log::group::envelope;
+        let root = tempfile::tempdir().unwrap();
+        let (machine, _stores) = open(root.path());
+        let p = position(1);
+        machine.states[&7].apply(p, None).unwrap();
+        for bytes in [vec![0], envelope(8, b"unknown"), envelope(7, b"fork")] {
+            assert!(machine.apply(p, Some(&bytes)).is_err());
+            assert_eq!(machine.applied_position().unwrap(), position(0));
+        }
+        assert!(machine.apply(position(2), None).is_err());
+        machine.apply(p, None).unwrap();
+        assert!(machine.verify_recovered(p).is_err());
+    }
+
+    #[test]
+    fn failed_member_fences_its_siblings() {
+        let root = tempfile::tempdir().unwrap();
+        let (machine, _stores) = open(root.path());
+        let good = &machine.states[&9];
+        good.ensure(&good.gate.lock()).unwrap();
+        assert!(machine.states[&7].apply(position(1), Some(&[0])).is_err());
+        assert!(good.ensure(&good.gate.lock()).is_err());
+        assert!(good.apply(position(1), None).is_err());
+        assert_eq!(good.applied_position().unwrap(), position(0));
+    }
+
+    #[test]
+    fn preflight_all_images_and_retry_partial_native_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = root.path().join("snapshot");
+        let target = root.path().join("target");
+        let p = position(2);
+        {
+            let (source, _stores) = open(root.path());
+            for id in [7, 9] {
+                source.states[&id].apply(position(1), None).unwrap();
+                source.cursor.lock().local.insert(id, position(1));
+            }
+            source.cursor.lock().position = p;
+            source.verify_recovered(p).unwrap();
+            source.capture(&snapshot, p).unwrap();
+        }
+        {
+            let (machine, _stores) = open(&target);
+            let missing = root.path().join("missing");
+            fs::rename(image(&snapshot, 9), &missing).unwrap();
+            assert!(machine.install(&snapshot, p).is_err());
+            assert_eq!(machine.states[&7].position().unwrap(), position(0));
+            fs::rename(&missing, image(&snapshot, 9)).unwrap();
+            machine.validate(&snapshot, p).unwrap();
+            // A crash after selecting the first generation leaves mixed CURRENTs.
+            machine.states[&7]
+                .publish_checkpoint(&image(&snapshot, 7), position(1))
+                .unwrap();
+        }
+        {
+            let (machine, _stores) = open(&target);
+            assert_eq!(machine.states[&7].position().unwrap(), position(1));
+            assert_eq!(machine.states[&9].position().unwrap(), position(0));
+            machine.install(&snapshot, p).unwrap();
+            assert_eq!(machine.states[&9].position().unwrap(), position(1));
+            assert_eq!(machine.states[&11].position().unwrap(), position(0));
+            machine.verify_recovered(p).unwrap();
+            machine.states[&7].apply(position(2), None).unwrap();
+        }
+        let (machine, _stores) = open(&target);
+        machine.install(&snapshot, p).unwrap();
+        assert_eq!(machine.states[&7].position().unwrap(), position(2));
+        assert_eq!(machine.cursor.lock().local[&7], position(1));
+        assert_eq!(machine.cursor.lock().position, p);
+        // The durable suffix must still be replayed before opening admission.
+        assert!(machine.verify_recovered(p).is_err());
+    }
+}

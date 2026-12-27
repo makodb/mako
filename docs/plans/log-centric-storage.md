@@ -14,6 +14,34 @@ failure handling and checkpoint invariants. The [current runtime](../mako-book.m
 continues to use one OCC + 2PC protocol, one journal per shard and either
 direct RocksDB or a full Masstree image with bounded RocksDB batches.
 
+## Embedded multi-database delivery
+
+The [group design](../architecture/rocksdb-s3.md#embedded-database-groups)
+builds on M9. **G1–G5 passed on 2026-12-27** with local disks and the
+[loopback simulator](../testing/s3-simulation/README.md#embedded-database-groups).
+The live provider milestone remains deferred.
+The [group suite](../../crates/mako-rocksdb/tests/group.rs) exercises the
+public API. The [checkpoint tests](../../crates/mako-runtime/src/log/group/checkpoint.rs)
+exercise interrupted publication and failure handling inside the dispatcher.
+
+| Done | Step | Evidence to advance |
+|---|---|---|
+| [x] | G1 · Separate operator and application configuration | Fixed database catalog, exclusive ownership, independent placement, strict reopen and unchanged single-database API |
+| [x] | G2 · Dispatch one committed journal | LocalLog and Raft route by stable database ID. Alternating writes and recovery preserve independent transaction metadata and consecutive local positions |
+| [x] | G3 · Checkpoint and replay the group | Checkpoint binds all images, including idle databases. Validate before install, replay after crash, rebuild dirty simulated images and reject missing or foreign histories |
+| [x] | G4 · Expose grouped handles in `mako-rocksdb` | Cloud can use ordinary DB operations on several independent working databases backed by one host |
+| [x] | G5 · Qualify placement and failover | Local and simulated application placements, mixed journal voters, checkpoint transfer, leader loss and default builds without the SDK |
+
+The next integration step belongs in Mako Cloud. Map projects to a
+storage pool or a dedicated ID, enforce authorized key ranges and grant
+only a database handle. Before sizing pools, measure resident memory,
+open files, background work and checkpoint pauses as the catalog grows.
+
+Cloud owns user mapping, tenant key encoding, quotas and billing. Dynamic
+catalog changes, live migration between groups and cross-database transactions
+are separate extensions. Keep native application image placement independent
+of operator-controlled journal tiering, even for a one-database group.
+
 ## Delivery order and pacing
 
 | Done | Milestone | Depends on | Evidence to advance |

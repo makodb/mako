@@ -12,6 +12,89 @@ remains the default. Production AWS access is unavailable.
 See the [roadmap](../plans/log-centric-storage.md), [test results](../testing/s3-simulation/README.md)
 and [runbook](../operations/s3-simulation.md).
 
+## Embedded database groups
+
+**Decision · 2026-12-27.** Mako Cloud authenticates users, maps projects to
+opaque database IDs, and decides which customers share an application
+database. Mako accepts those IDs and a storage choice for each application.
+The operator of a node controls its journal independently. User requests
+have no field for journal placement, replica selection or Raft roles.
+
+| Scope | Who decides | What is selected |
+|---|---|---|
+| Project or user | Mako Cloud | Authorized database and tenant key prefix |
+| Application database | Cloud provisions the requested storage class | A separate RocksDB working image on local disk or the simulated object tier |
+| Replica | Operator | The single LocalLog or Raft member and placement of its journal SSTs |
+
+An application SSD choice describes the working image. A shared journal
+can contain data from **every** database. If policy prohibits object copies
+of any payload, use local journals on all replicas and check retention of
+previous copies. An S3-tiered voter is eligible for leadership. A common
+storage outage can affect several voters. Account for local WALs, portable
+snapshots and retained remote objects when estimating savings.
+
+Start one embedded host with a fixed catalog of database IDs and schemas.
+Each handle owns a transaction namespace and accesses only its own tables.
+Keep transactions within one database. Retain the current standalone
+open path for existing directories. Each group starts empty under an
+exclusive root, with one log, one election domain and one failure boundary.
+There is no cross-database atomic batch or independent failover within it.
+
+Commands carry a database ID. The dispatcher walks the committed prefix
+in order, assigning a consecutive sequence within each database. For
+example, A, B, A at global positions 1, 2, 3 becomes A1, B1, A2. A global
+no-op advances only the group. Each database still commits its local
+position, fingerprint, transaction metadata and rows in one RocksDB batch.
+An idle database receives no writes for another database's commands.
+
+One checkpoint binds a global position to the exact catalog and every
+local position, including databases with no writes. Validate every image
+before publication or trimming. On restart, restore the authoritative cut
+and replay the committed suffix. Verify already materialized commands
+against their saved fingerprints and reject images ahead of authority.
+Placement is local to the replica and is excluded from replicated identity.
+Membership and log retention remain host responsibilities.
+
+### Provisioning and recovery
+
+The [embedded API](../../crates/mako-rocksdb/src/runtime/group.rs) accepts
+one operator-owned `GroupOptions` and a list of `ApplicationOptions`. Mako
+Cloud can provision a pool of shared databases per storage class, then
+reserve dedicated IDs for large or isolated customers. Two projects mapped
+to the same ID share an engine, column families and compaction. Cloud must
+isolate their key ranges and enforce access. Different IDs have independent
+memtables, SSTs and compaction. They still compete for the host's resources.
+Every open database consumes memory, files and worker resources. Choose the
+pool size from measured demand. This design makes no capacity claim for
+thousands of open engines.
+
+The [runtime](../../crates/mako-runtime/src/node/group.rs) sorts nonzero IDs
+and binds their schemas, format version and replication group to the host's
+initial state. The local `GROUP` file binds this catalog to the replica,
+native journal identity and application locations. It is written before
+the first handle is returned. Restart requires all selectors, that file
+and the original journal. The journal checks its own placement marker.
+No database path or bucket is selected from a transaction request.
+
+The [dispatcher](../../crates/mako-runtime/src/log/group.rs) wraps the
+existing command in a versioned envelope with a big-endian database ID.
+A membership entry or host no-op has no database envelope. A malformed
+route, diverging replay, incomplete checkpoint or failed materialization
+prevents the group from serving. Checkpointing waits for every member,
+including the slowest. A healthy database cannot advance shared retention
+on its own. The host validates the entire [checkpoint vector](../../crates/mako-runtime/src/log/group/checkpoint.rs)
+before installing a single image. Interrupted publication resumes from
+the host's durable snapshot reference. The host admits work only when
+every member matches the local position derived from the committed history.
+
+An unclean simulated S3 writer stays fenced. The operator can
+[rebuild dirty members offline](../operations/s3-simulation.md#repair-an-embedded-database-group)
+from the stopped journal. All groups start empty, so replay can start at
+zero until the first snapshot. After trimming, the published group image
+is required. Recovery verifies the whole cut in temporary local storage
+and imports only the dirty members into new, private object prefixes.
+The resulting space requirement includes a temporary copy of every database.
+
 ## What moves to S3
 
 ```text

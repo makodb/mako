@@ -132,10 +132,12 @@ def run(server, sim, args):
         raise RuntimeError("missing journal fault injection")
     cargo.append("crates/Cargo.toml")
     features = "s3-sim,test-hooks" + ("" if args.direct else ",replication")
+    group_features = "s3-sim" + ("" if args.direct else ",masstree-engine")
     suites = [
         ["-p", "mako-rocksdb-cloud", "--features", "s3-sim", "--test", "portable", "--test", "journal"],
         ["-p", "mako-runtime", "--features", features, "--test", "s3_sim",
          "--test", "s3_raft_transfer", "--test", "rebuild", "--test", "s3_faults"],
+        ["-p", "mako-rocksdb", "--features", group_features, "--test", "group"],
     ]
     for suite in suites:
         subprocess.run([*cargo, *suite, "--", "--test-threads=1"],

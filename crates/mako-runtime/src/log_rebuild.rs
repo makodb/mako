@@ -70,17 +70,21 @@ impl Source {
         })
     }
     fn history(&self) -> Result<[u8; 32]> {
-        // The log's RocksDB is a distinct database from the application.
-        // Its native IDENTITY survives compaction and journal prefix trimming.
-        let id = fs::read(self.directory.join("base/IDENTITY")).map_err(storage)?;
-        if id.is_empty() || id.len() > 128 {
-            return Err(storage("invalid native journal identity"));
-        }
-        Ok(Sha256::digest(id).into())
+        journal_identity(&self.directory)
     }
 }
 
-fn prefix(index: &Index, floor: Position) -> Result<[u8; 32]> {
+pub(super) fn journal_identity(directory: &Path) -> Result<[u8; 32]> {
+    // The log's RocksDB is a distinct database from the application.
+    // Its native IDENTITY survives compaction and journal prefix trimming.
+    let id = fs::read(directory.join("base/IDENTITY")).map_err(storage)?;
+    if id.is_empty() || id.len() > 128 {
+        return Err(storage("invalid native journal identity"));
+    }
+    Ok(Sha256::digest(id).into())
+}
+
+pub(super) fn prefix(index: &Index, floor: Position) -> Result<[u8; 32]> {
     if floor.index == 0
         || index.fingerprints.get(&floor.index).map(|(term, _)| *term) != Some(floor.term)
     {
@@ -104,6 +108,11 @@ impl<C: Into<Mode>> Log<C> {
             .binding
             .get()
             .ok_or_else(|| storage("log not started"))?;
+        let source = match &binding.scope {
+            Scope::Single(source) => source,
+            #[cfg(feature = "rocksdb-engine")]
+            Scope::Database(_) => return Err(storage("rebuild needs the complete database group")),
+        };
         let state = &binding.state;
         if !state.durable_transactions {
             return Err(storage("rebuild requires synchronous persistence"));
@@ -111,9 +120,7 @@ impl<C: Into<Mode>> Log<C> {
         let cut = self.checkpoint()?;
         let seed = state.persistent.initial_state_id().map_err(engine)?;
         let index = state.index.lock();
-        binding
-            .recovery
-            .capture(state.owner, &state.identity, seed, cut, &index)
+        source.capture(state.owner, &state.identity, seed, cut, &index)
     }
 }
 
@@ -252,6 +259,7 @@ fn restore(
         persistent,
         Default::default(),
         true,
+        Default::default(),
     )?;
     cut("staging");
     let committed = log.recover(&*state).map_err(storage)?;
@@ -297,9 +305,9 @@ fn restore(
     Ok(())
 }
 
-struct Stage(PathBuf);
+pub(super) struct Stage(pub(super) PathBuf);
 impl Stage {
-    fn new(parent: &Path) -> Result<Self> {
+    pub(super) fn new(parent: &Path) -> Result<Self> {
         let mut nonce = [0; 16];
         File::open("/dev/urandom")
             .and_then(|mut file| file.read_exact(&mut nonce))

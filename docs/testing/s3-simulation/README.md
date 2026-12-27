@@ -55,6 +55,33 @@ set `MAKO_S3_SIM_PORT` to its port and run
 Rust and Clang. AddressSanitizer and leak detection covered the bridge,
 adapter and Rust boundary. The prebuilt engine and SDK were uninstrumented.
 
+## Embedded database groups
+
+On 2026-12-27 the [group integration suite](../../../crates/mako-rocksdb/tests/group.rs)
+passed five local cases without the SDK and all nine cases with Moto in
+both direct RocksDB and mixed Masstree configurations. The full simulator
+run passed **50 tests**, including those nine. To run just the local cases,
+use the following command.
+
+```sh
+cargo test --locked --manifest-path crates/Cargo.toml -p mako-rocksdb \
+    --features rocksdb-engine --test group -- --test-threads=1
+```
+
+| Exercise | Observation |
+|---|---|
+| Independent application storage | Two simulated images used different prefixes, the third database stayed on SSD and the shared journal stayed local. An all-SSD catalog also ran with a tiered LocalLog. |
+| Concurrency and isolation | Two databases wrote the same keys concurrently, recovered before their first checkpoint and retained different values. Handles to the same ID shared state. Foreign column families, snapshots and transaction IDs were rejected. |
+| Crash and repair | A killed process recovered an idle member, deletes and post-checkpoint writes. Offline repair rejected a substituted journal and replaced only dirty simulated images. A tiered journal also recovered a group before its first checkpoint. |
+| Raft failover | Two voters kept local journals. A third used a tiered journal, installed every database from a shared checkpoint and replayed the suffix. The remaining pair committed after leader loss. A database handle could not change membership. |
+
+The runtime and local storage suites passed 45 cases, including failure
+propagation, bad command routes, invalid cuts and interrupted installation.
+The Raft host suite passed 27 with one ignored. The upper protocol and
+Raft membership gates passed. Those gates check the existing protocols.
+The new storage routing and crash paths are exercised by executable tests.
+No production capacity or cost measurement is implied.
+
 ## Journal tiering
 
 M8 added `--journal-s3-sim` to both shard journal drivers. The [runbook](../../operations/s3-simulation.md)
@@ -64,7 +91,7 @@ workspace, native bridge, offline tool and runtime. The runner checks for
 fresh SST keys, conditional PUTs and ETag-bound range reads. It rejects
 unexpected journal keys and live deletes.
 
-**Results.** The direct run passed 32 tests. The full run passed 41,
+**M9 baseline before adding database groups.** The direct run passed 32 tests. The full run passed 41,
 including the shared cases. The default Raft store passed 47 tests without
 the SDK. Its host protocol suite passed 27 with one ignored. Both proof
 gates passed on the updated runtime, and the sanitizer run passed five

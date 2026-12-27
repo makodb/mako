@@ -487,6 +487,7 @@ fn recover(
         machine.apply(position, entry.cmd().data())?;
         applied = position;
     }
+    machine.verify_recovered(applied)?;
     core.step::<Batch>(
         Event::Applied {
             index: applied.index,
@@ -870,6 +871,9 @@ impl Group {
                         self.retired_images.push(old);
                     }
                     self.maintenance = false;
+                    // A caller may check authority as soon as its checkpoint
+                    // returns. Do not expose a stale maintenance status.
+                    self.publish_status();
                     Ok(position)
                 })();
                 let _ = reply.send(outcome.clone().map_err(HostError::Storage));

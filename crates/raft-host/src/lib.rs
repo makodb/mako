@@ -42,6 +42,11 @@ pub struct Position {
 /// between durable Raft authority and publication of the application generation.
 pub trait StateMachine: Send + Sync + 'static {
     fn applied_position(&self) -> Result<Position, String>;
+    /// Last recovery check before this host can admit work. A composite
+    /// machine can now rule out any member ahead of the committed prefix.
+    fn verify_recovered(&self, _committed: Position) -> Result<(), String> {
+        Ok(())
+    }
     fn apply(&self, position: Position, command: Option<&[u8]>) -> Result<(), String>;
     fn create_checkpoint(&self, destination: &Path, position: Position) -> Result<(), String>;
     fn validate_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;
