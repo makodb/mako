@@ -14,6 +14,7 @@
 #include <string_view>
 
 #include "checkpoint.h"
+#include "journal.h"
 
 using rocksdb::DB;
 using rocksdb::Env;
@@ -42,59 +43,73 @@ bool Checked(char* message, size_t capacity, F action) noexcept {
   }
   return false;
 }
+
+Status Loopback(const char* bucket, const char* prefix, unsigned short port,
+                std::shared_ptr<CloudFileSystem>* out) {
+  const char* disabled = std::getenv("AWS_EC2_METADATA_DISABLED");
+  if (!disabled || std::string_view(disabled) != "true") {
+    return Status::InvalidArgument(
+        "set AWS_EC2_METADATA_DISABLED=true for the loopback simulator");
+  }
+  static Sdk sdk;
+  CloudFileSystemOptions cfg;
+  cfg.credentials.InitializeSimple("simulation", "simulation");
+  cfg.src_bucket.SetBucketPrefix("");
+  cfg.src_bucket.SetBucketName(bucket);
+  cfg.src_bucket.SetObjectPath(prefix);
+  cfg.src_bucket.SetRegion("us-east-1");
+  cfg.dest_bucket = cfg.src_bucket;
+  cfg.keep_local_log_files = true;
+  cfg.resync_on_open = true;
+  cfg.local_sst_file_mode = LocalSstFileMode::kRemotePrimary;
+  cfg.create_bucket_if_missing = false;
+  cfg.run_purger = false;
+  cfg.delete_cloud_invisible_files_on_open = false;
+  cfg.s3_client_factory =
+      [port](
+          const std::shared_ptr<Aws::Auth::AWSCredentialsProvider>& credentials,
+          const Aws::Client::ClientConfiguration& config) {
+        auto client = config;
+        client.scheme = Aws::Http::Scheme::HTTP;
+        client.followRedirects = Aws::Client::FollowRedirectsPolicy::NEVER;
+        client.allowSystemProxy = false;
+        client.endpointOverride = ("127.0.0.1:" + std::to_string(port)).c_str();
+        client.region = "us-east-1";
+        client.connectTimeoutMs = 1000;
+        client.requestTimeoutMs = 5000;
+        client.retryStrategy =
+            std::make_shared<Aws::Client::DefaultRetryStrategy>(0);
+        return std::make_shared<Aws::S3::S3Client>(
+            credentials, client,
+            Aws::Client::AWSAuthV4Signer::PayloadSigningPolicy::Never, false);
+      };
+  CloudFileSystem* raw = nullptr;
+  Status s = CloudFileSystemEnv::NewAwsFileSystem(FileSystem::Default(), cfg,
+                                                  nullptr, &raw);
+  if (!s.ok()) return s;
+  out->reset(raw);
+  return Status::OK();
+}
 }  // namespace
 
 // Split the port's DBCloud::Open around ordinary, binding-owned DB::open_cf.
 // The Rust owner holds the environment until the DB and all its handles close.
 extern "C" bool mako_s3_prepare(const char* dir, const char* bucket,
                                 const char* prefix, unsigned short port,
-                                bool fresh, rocksdb_env_t** result, char* error,
+                                bool fresh, bool journal,
+                                rocksdb_env_t** result, char* error,
                                 size_t size) noexcept {
   return Checked(error, size, [&]() -> rocksdb::Status {
     using namespace rocksdb;
-    const char* disabled = std::getenv("AWS_EC2_METADATA_DISABLED");
-    if (!disabled || std::string_view(disabled) != "true") {
-      return Status::InvalidArgument(
-          "set AWS_EC2_METADATA_DISABLED=true for the loopback simulator");
-    }
-    static Sdk sdk;
-    CloudFileSystemOptions cfg;
-    cfg.credentials.InitializeSimple("simulation", "simulation");
-    cfg.src_bucket.SetBucketPrefix("");
-    cfg.src_bucket.SetBucketName(bucket);
-    cfg.src_bucket.SetObjectPath(prefix);
-    cfg.src_bucket.SetRegion("us-east-1");
-    cfg.dest_bucket = cfg.src_bucket;
-    cfg.keep_local_log_files = true;
-    cfg.resync_on_open = true;
-    cfg.local_sst_file_mode = LocalSstFileMode::kRemotePrimary;
-    cfg.create_bucket_if_missing = false;
-    cfg.run_purger = false;
-    cfg.delete_cloud_invisible_files_on_open = false;
-    cfg.s3_client_factory =
-        [port](const std::shared_ptr<Aws::Auth::AWSCredentialsProvider>&
-                   credentials,
-               const Aws::Client::ClientConfiguration& config) {
-          auto client = config;
-          client.scheme = Aws::Http::Scheme::HTTP;
-          client.followRedirects = Aws::Client::FollowRedirectsPolicy::NEVER;
-          client.allowSystemProxy = false;
-          client.endpointOverride =
-              ("127.0.0.1:" + std::to_string(port)).c_str();
-          client.region = "us-east-1";
-          client.connectTimeoutMs = 1000;
-          client.requestTimeoutMs = 5000;
-          client.retryStrategy =
-              std::make_shared<Aws::Client::DefaultRetryStrategy>(0);
-          return std::make_shared<Aws::S3::S3Client>(
-              credentials, client,
-              Aws::Client::AWSAuthV4Signer::PayloadSigningPolicy::Never, false);
-        };
-    CloudFileSystem* raw = nullptr;
-    Status s = CloudFileSystemEnv::NewAwsFileSystem(FileSystem::Default(), cfg,
-                                                    nullptr, &raw);
+    std::shared_ptr<CloudFileSystem> fs;
+    auto s = Loopback(bucket, prefix, port, &fs);
     if (!s.ok()) return s;
-    std::shared_ptr<CloudFileSystem> fs(raw);
+    if (journal) {
+      auto local = mako_cloud::JournalFileSystem(std::move(fs));
+      auto env = CloudFileSystemEnv::NewCompositeEnv(Env::Default(), local);
+      *result = new rocksdb_env_t{env.release(), false};
+      return Status::OK();
+    }
     auto env = CloudFileSystemEnv::NewCompositeEnv(Env::Default(), fs);
     Options opts;
     opts.env = env.get();
@@ -103,7 +118,8 @@ extern "C" bool mako_s3_prepare(const char* dir, const char* bucket,
     s = fs->SanitizeLocalDirectory(opts, dir, false);
     if (!s.ok()) return s;
     if (fresh) {
-      s = fs->CreateCloudManifest(dir, cfg.new_cookie_on_open);
+      s = fs->CreateCloudManifest(
+          dir, fs->GetCloudFileSystemOptions().new_cookie_on_open);
     } else {
       s = fs->LoadCloudManifest(dir, false);
     }
@@ -129,5 +145,16 @@ extern "C" bool mako_s3_checkpoint(rocksdb_t* handle, const char* dest,
                                    char* error, size_t size) noexcept {
   return Checked(error, size, [&]() {
     return mako_cloud::PortableCheckpoint(handle->rep, dest);
+  });
+}
+
+extern "C" bool mako_s3_probe_journal(const char* bucket, const char* prefix,
+                                      unsigned short port, char* error,
+                                      size_t size) noexcept {
+  return Checked(error, size, [&]() -> rocksdb::Status {
+    std::shared_ptr<rocksdb::CloudFileSystem> fs;
+    auto s = Loopback(bucket, prefix, port, &fs);
+    if (!s.ok()) return s;
+    return mako_cloud::ProbeJournal(*fs);
   });
 }

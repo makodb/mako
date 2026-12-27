@@ -22,4 +22,4 @@ export LD_LIBRARY_PATH="$AWS_SDK_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export AWS_EC2_METADATA_DISABLED=true NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
 cargo +nightly test --locked --manifest-path crates/Cargo.toml \
     --target x86_64-unknown-linux-gnu -p mako-rocksdb-cloud \
-    --features s3-sim --test portable -- --test-threads=1
+    --features s3-sim --test portable --test journal -- --test-threads=1

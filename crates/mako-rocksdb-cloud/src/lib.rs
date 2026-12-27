@@ -15,7 +15,15 @@ unsafe extern "C" {
         prefix: *const c_char,
         port: u16,
         fresh: bool,
+        journal: bool,
         result: *mut *mut rocksdb_env_t,
+        error: *mut c_char,
+        size: usize,
+    ) -> bool;
+    fn mako_s3_probe_journal(
+        bucket: *const c_char,
+        prefix: *const c_char,
+        port: u16,
         error: *mut c_char,
         size: usize,
     ) -> bool;
@@ -96,6 +104,70 @@ impl Simulator {
         )
     }
 
+    fn configure(
+        &self,
+        dir: &CStr,
+        options: &mut Options,
+        fresh: bool,
+        journal: bool,
+    ) -> Result<(), String> {
+        let bucket = CString::new(self.bucket.as_str()).unwrap();
+        let prefix = CString::new(self.prefix.as_str()).unwrap();
+        let mut raw = std::ptr::null_mut();
+        // SAFETY: all strings and out parameters are alive through this synchronous
+        // call. The native factory transfers a new C Env wrapper only on success.
+        checked(|err, n| unsafe {
+            mako_s3_prepare(
+                dir.as_ptr(),
+                bucket.as_ptr(),
+                prefix.as_ptr(),
+                self.port,
+                fresh,
+                journal,
+                &mut raw,
+                err,
+                n,
+            )
+        })?;
+        if raw.is_null() {
+            return Err("missing cloud environment".into());
+        }
+        // SAFETY: single ownership transfer, Options::set_env retains a clone for DB.
+        let env = unsafe { Env::from_raw(raw) };
+        options.set_env(&env);
+        Ok(())
+    }
+
+    /// Check bucket access, immutable upload and a conditional read before
+    /// enrolling a local journal. Leaves one unreferenced test object.
+    pub fn probe_journal(&self) -> Result<(), String> {
+        let bucket = CString::new(self.bucket.as_str()).unwrap();
+        let prefix = CString::new(self.prefix.as_str()).unwrap();
+        // SAFETY: the call borrows these strings and error buffer synchronously.
+        checked(|err, n| unsafe {
+            mako_s3_probe_journal(bucket.as_ptr(), prefix.as_ptr(), self.port, err, n)
+        })
+    }
+
+    /// Open a default-family journal under the caller's exclusive owner lock.
+    /// The caller binds this exact prefix to the local journal before opening.
+    /// Its native WAL, MANIFEST and SST references are required on every reopen.
+    pub fn open_journal(
+        &self,
+        path: &Path,
+        mut options: Options,
+        fresh: bool,
+    ) -> Result<DB, String> {
+        let dir = cpath(path)?;
+        if !fresh && (!path.join("CURRENT").is_file() || !path.join("IDENTITY").is_file()) {
+            return Err("missing local journal metadata".into());
+        }
+        self.configure(&dir, &mut options, fresh, true)?;
+        options.create_if_missing(fresh);
+        options.set_error_if_exists(fresh);
+        DB::open(&options, path).map_err(|e| e.to_string())
+    }
+
     /// Only open private, generation-scoped paths with the owner lock held.
     pub fn open(&self, path: &Path, options: Options, fresh: bool) -> Result<DB, String> {
         self.open_with_families(path, options, fresh)
@@ -109,32 +181,10 @@ impl Simulator {
         fresh: bool,
     ) -> Result<(DB, Vec<String>), String> {
         let dir = cpath(path)?;
-        let bucket = CString::new(self.bucket.as_str()).unwrap();
-        let prefix = CString::new(self.prefix.as_str()).unwrap();
-        let mut raw = std::ptr::null_mut();
         if fresh && path.try_exists().map_err(|e| e.to_string())? {
             return Err("new cloud generation requires a fresh directory".into());
         }
-        // SAFETY: all strings and out parameters are alive through this synchronous
-        // call. The native factory transfers a new C Env wrapper only on success.
-        checked(|err, n| unsafe {
-            mako_s3_prepare(
-                dir.as_ptr(),
-                bucket.as_ptr(),
-                prefix.as_ptr(),
-                self.port,
-                fresh,
-                &mut raw,
-                err,
-                n,
-            )
-        })?;
-        if raw.is_null() {
-            return Err("missing cloud environment".into());
-        }
-        // SAFETY: single ownership transfer, Options::set_env retains a clone for DB.
-        let env = unsafe { Env::from_raw(raw) };
-        options.set_env(&env);
+        self.configure(&dir, &mut options, fresh, false)?;
         options.set_max_manifest_file_size(4 * 1024 * 1024);
         options.set_atomic_flush(true);
         options.create_if_missing(fresh);

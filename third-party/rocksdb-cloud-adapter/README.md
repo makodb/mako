@@ -12,8 +12,10 @@ headers. The port archive from GitHub codeload had SHA-256
 Only [sources.txt](sources.txt) and their headers are imported. The stock
 RocksDB engine is supplied by the existing Rust dependency. Mako's native
 bridge and safe API live in [mako-rocksdb-cloud](../../crates/mako-rocksdb-cloud).
-The wrapper is restricted to a loopback S3 emulator. It implements neither a
-remote journal nor production failover. Follow the [roadmap](../../docs/plans/log-centric-storage.md)
+The wrapper is restricted to a loopback S3 emulator. The working database
+uses the cloud filesystem. Mako's [journal filesystem](../../crates/mako-rocksdb-cloud/native/journal.cc)
+reuses its object provider for immutable SSTs and keeps the journal WAL
+and MANIFEST local. Follow the [roadmap](../../docs/plans/log-centric-storage.md)
 for release requirements.
 
 ## Integration changes

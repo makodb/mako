@@ -891,6 +891,7 @@ dependencies = [
 name = "raft-store"
 version = "0.0.0"
 dependencies = [
+ "mako-rocksdb-cloud",
  "rocksdb",
 ]
 

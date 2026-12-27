@@ -23,25 +23,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = None;
     #[cfg(feature = "s3-sim")]
     let mut simulation = None;
+    #[cfg(feature = "s3-sim")]
+    let mut journal_simulation = None;
     let mut exit_on_stdin = false;
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--config" => config = Some(arguments.next().ok_or("--config requires a file")?),
             #[cfg(feature = "s3-sim")]
-            "--s3-sim" => {
-                if simulation.is_some() {
-                    return Err("duplicate --s3-sim".into());
+            "--s3-sim" | "--journal-s3-sim" => {
+                let target = if argument == "--s3-sim" {
+                    &mut simulation
+                } else {
+                    &mut journal_simulation
+                };
+                if target.is_some() {
+                    return Err(format!("duplicate {argument}").into());
                 }
                 let spec = arguments
                     .next()
-                    .ok_or("--s3-sim requires PORT/BUCKET/PREFIX")?;
-                simulation = Some(spec.parse::<sto_rocksdb::Simulator>()?);
+                    .ok_or_else(|| format!("{argument} requires PORT/BUCKET/PREFIX"))?;
+                *target = Some(spec.parse::<sto_rocksdb::Simulator>()?);
             }
             "--exit-on-stdin-close" => exit_on_stdin = true,
             "--help" | "-h" => {
                 #[cfg(feature = "s3-sim")]
-                println!("Usage: mako_node --config FILE [--exit-on-stdin-close] [--s3-sim PORT/BUCKET/PREFIX]");
+                println!("Usage: mako_node --config FILE [--exit-on-stdin-close] [--s3-sim PORT/BUCKET/PREFIX] [--journal-s3-sim PORT/BUCKET/PREFIX]");
                 #[cfg(not(feature = "s3-sim"))]
                 println!("Usage: mako_node --config FILE [--exit-on-stdin-close]");
                 return Ok(());
@@ -72,10 +79,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     #[cfg(feature = "s3-sim")]
-    let mut node = match simulation {
-        Some(scope) => RunningNode::start_s3(config, scope)?,
-        None => RunningNode::start(config)?,
-    };
+    let mut node = RunningNode::start_simulated(config, simulation, journal_simulation)?;
     #[cfg(not(feature = "s3-sim"))]
     let mut node = RunningNode::start(config)?;
     println!("MAKO_LISTEN {}", node.address());

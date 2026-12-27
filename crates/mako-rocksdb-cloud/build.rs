@@ -40,6 +40,7 @@ fn main() {
         .include(sdk.join("include"))
         .include(&out)
         .file("native/bridge.cc")
+        .file("native/journal.cc")
         .file("native/checkpoint.cc");
     for flag in [
         "NDEBUG",

@@ -4,9 +4,12 @@
 //! async bases retain it for process-crash recovery after segment reclamation.
 #![forbid(unsafe_code)]
 
+use crate::{
+    base::{Base, Op},
+    journal::JournalPlacement,
+};
 use rocksdb::{DBCompressionType, FlushOptions, Options, WriteBatch, WriteOptions, DB};
 use std::{cell::Cell, io, marker::PhantomData, path::Path};
-use crate::base::{Base, Op};
 
 /// A RocksDB base. Not `Sync`; one owner (the applier, or recovery).
 pub struct RocksBase {
@@ -24,15 +27,30 @@ impl RocksBase {
     }
 
     pub fn open_with_sync_writes(path: &Path, create: bool, sync_writes: bool) -> io::Result<Self> {
-        Self::open_policy(path, create, sync_writes, false)
+        Self::open_policy(path, create, sync_writes, false, &JournalPlacement::Local)
     }
 
     /// Shared local/Raft log: RocksDB WAL owns the persistence barrier.
     pub fn open_journal(path: &Path, create: bool, sync_writes: bool) -> io::Result<Self> {
-        Self::open_policy(path, create, sync_writes, true)
+        Self::open_policy(path, create, sync_writes, true, &JournalPlacement::Local)
     }
 
-    fn open_policy(path: &Path, create: bool, sync_writes: bool, journal: bool) -> io::Result<Self> {
+    pub(crate) fn placed_journal(
+        path: &Path,
+        create: bool,
+        sync_writes: bool,
+        bound: &JournalPlacement,
+    ) -> io::Result<Self> {
+        Self::open_policy(path, create, sync_writes, true, bound)
+    }
+
+    fn open_policy(
+        path: &Path,
+        create: bool,
+        sync_writes: bool,
+        journal: bool,
+        bound: &JournalPlacement,
+    ) -> io::Result<Self> {
         let mut options = Options::default();
         options.create_if_missing(create);
         options.set_error_if_exists(create);
@@ -40,18 +58,43 @@ impl RocksBase {
         options.set_write_buffer_size(64 << 20);
         options.set_max_write_buffer_number(4);
         options.set_compression_type(DBCompressionType::None);
-        let db = DB::open(&options, path).map_err(io::Error::other)?;
+        let db = match bound {
+            JournalPlacement::Local => DB::open(&options, path).map_err(io::Error::other)?,
+            #[cfg(feature = "s3-sim")]
+            JournalPlacement::Simulation(scope) | JournalPlacement::ReopenSimulation(scope) => {
+                if !journal || !sync_writes {
+                    return Err(io::Error::other("invalid journal WAL policy"));
+                }
+                options.set_use_fsync(true);
+                options.set_paranoid_checks(true);
+                options.set_track_and_verify_wals_in_manifest(true);
+                options.set_wal_recovery_mode(rocksdb::DBRecoveryMode::AbsoluteConsistency);
+                scope
+                    .open_journal(path, options, create)
+                    .map_err(io::Error::other)?
+            }
+        };
         let mut wopts = WriteOptions::default();
         wopts.disable_wal(sync_writes && !journal);
         wopts.set_sync(sync_writes && journal);
-        Ok(Self { db, wopts, sync_writes, journal, _not_sync: PhantomData })
+        Ok(Self {
+            db,
+            wopts,
+            sync_writes,
+            journal,
+            _not_sync: PhantomData,
+        })
     }
 }
 
 impl Base for RocksBase {
     fn persist(&mut self, ops: &[Op]) -> io::Result<()> {
         self.write(ops)?;
-        if self.journal { Ok(()) } else { self.flush() }
+        if self.journal {
+            Ok(())
+        } else {
+            self.flush()
+        }
     }
 
     fn write(&mut self, ops: &[Op]) -> io::Result<()> {
@@ -62,7 +105,9 @@ impl Base for RocksBase {
                 Op::DeleteRange(start, end) => batch.delete_range(start, end),
             }
         }
-        self.db.write_opt(batch, &self.wopts).map_err(io::Error::other)
+        self.db
+            .write_opt(batch, &self.wopts)
+            .map_err(io::Error::other)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -80,7 +125,9 @@ impl Base for RocksBase {
         let mut iterator = self.db.raw_iterator();
         iterator.seek(prefix);
         while let Some((key, value)) = iterator.item() {
-            if !key.starts_with(prefix) { break; }
+            if !key.starts_with(prefix) {
+                break;
+            }
             out.push((key.to_vec(), value.to_vec()));
             iterator.next();
         }

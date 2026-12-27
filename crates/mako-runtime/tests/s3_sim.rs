@@ -11,6 +11,10 @@ use sto_rocksdb::Simulator;
 #[path = "support/node_process.rs"]
 mod node_process;
 use node_process::Process;
+#[path = "support/s3_journal.rs"]
+mod journal;
+#[path = "support/s3_recovery.rs"]
+mod s3_recovery;
 
 const TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -275,3 +279,6 @@ fn migration_control_and_exact_receipt_survive_rebuild() {
     exercise(&p, Some(b"new"), b"checked", true);
     p.stop();
 }
+
+#[path = "support/s3_isolation.rs"]
+mod s3_isolation;

@@ -139,12 +139,12 @@ fn mode(config: &Config, seed: [u8; 32]) -> Result<Mode> {
     }
 }
 
-fn open_log(mode: Mode) -> Result<offline::Log> {
-    let log = offline::Log::open(match mode {
+fn open_log(mode: Mode, placement: &JournalPlacement) -> Result<offline::Log> {
+    let mode = match mode {
         Mode::Local(c) => offline::Mode::Local(c),
         Mode::Raft(c) => offline::Mode::Replicated(c),
-    })
-    .map_err(storage)?;
+    };
+    let log = offline::Log::open_with_placement(mode, placement).map_err(storage)?;
     if log.checkpoint_position().is_none_or(|p| p.index == 0) {
         return Err(storage("rebuild requires a published covering checkpoint"));
     }
@@ -165,11 +165,25 @@ pub fn recovery_identity_with_placement(
     config: &Config,
     placement: sto_rocksdb::Placement,
 ) -> Result<RecoveryIdentity> {
+    recovery_identity_with_placements(config, placement, &JournalPlacement::Local)
+}
+
+/// Enroll a stopped application and journal pair. Both placements must
+/// identify this replica. Verification always builds a private local image.
+pub fn recovery_identity_with_placements(
+    config: &Config,
+    placement: sto_rocksdb::Placement,
+    journal_placement: &JournalPlacement,
+) -> Result<RecoveryIdentity> {
     let schema = config.schema()?;
     let identity = config.storage_identity()?;
     // Check before opening RocksDB. A native open can recreate a missing
     // IDENTITY, and enrollment must never bless that as the original history.
     let source = Source::new(&mode(config, [0; 32])?);
+    journal_placement
+        .existing_only()
+        .preflight(&source.directory, false, true)
+        .map_err(storage)?;
     let journal = source.history()?;
     let root = &source.directory;
     let data = match &config.engine {
@@ -193,7 +207,7 @@ pub fn recovery_identity_with_placement(
         return Err(storage("enrollment schema mismatch"));
     }
     let seed = db.initial_state_id().map_err(storage)?;
-    let log = open_log(mode(config, seed)?)?;
+    let log = open_log(mode(config, seed)?, journal_placement)?;
     let committed = log.committed();
     let applied = db.applied().map_err(storage)?;
     if (applied.index, applied.term) != (committed.index, committed.term) {
@@ -369,6 +383,24 @@ pub fn rebuild_with(
     destination: &Path,
     importer: impl FnOnce(&Path, Position) -> Result<()>,
 ) -> Result<Position> {
+    rebuild_with_journal(
+        config,
+        token,
+        destination,
+        &JournalPlacement::Local,
+        importer,
+    )
+}
+
+/// Reconstruct the application while keeping its original journal and
+/// placement. The optional import step may choose a different data placement.
+pub fn rebuild_with_journal(
+    config: &Config,
+    token: &RecoveryIdentity,
+    destination: &Path,
+    journal_placement: &JournalPlacement,
+    importer: impl FnOnce(&Path, Position) -> Result<()>,
+) -> Result<Position> {
     let schema = config.schema()?;
     let mode = mode(config, token.seed)?;
     let source = Source::new(&mode);
@@ -381,7 +413,7 @@ pub fn rebuild_with(
     {
         return Err(storage("rebuild authority or schema mismatch"));
     }
-    let log = open_log(mode)?;
+    let log = open_log(mode, journal_placement)?;
     let committed = log.committed();
     if source.history()? != token.journal || committed.index < token.floor.index {
         return Err(storage("journal changed or behind recovery identity"));

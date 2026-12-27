@@ -406,6 +406,33 @@ pub fn simulation_scope(
     Ok(scoped)
 }
 
+/// The working database and its journal may use the same simulator prefix.
+/// Reserve a separate namespace under this shard and replica for the journal.
+#[cfg(feature = "s3-sim")]
+pub fn journal_placement(
+    config: &Config,
+    scope: Option<sto_rocksdb::Simulator>,
+) -> Result<raft_host::JournalPlacement> {
+    let Some(scope) = scope else {
+        return Ok(raft_host::JournalPlacement::Local);
+    };
+    let base = simulation_scope(config, scope)?
+        .child("journal")
+        .map_err(|s| Error::new(ErrorCode::Invalid, s))?;
+    Ok(raft_host::JournalPlacement::Simulation(base))
+}
+
+#[cfg(feature = "s3-sim")]
+pub fn application_placement(
+    config: &Config,
+    scope: Option<sto_rocksdb::Simulator>,
+) -> Result<sto_rocksdb::Placement> {
+    match scope {
+        Some(s) => simulation_scope(config, s).map(sto_rocksdb::Placement::Simulation),
+        None => Ok(sto_rocksdb::Placement::Local),
+    }
+}
+
 /// Reconstruct a stopped replica's working store in a fresh location. The log
 /// remains locked through publication of the verified cloud generation.
 #[cfg(feature = "s3-sim")]
@@ -415,8 +442,25 @@ pub fn rebuild_s3(
     destination: &std::path::Path,
     scope: sto_rocksdb::Simulator,
 ) -> Result<raft_host::Position> {
-    let base = simulation_scope(config, scope)?;
-    crate::log::rebuild_with(config, token, destination, |image, p| {
+    rebuild_simulated(config, token, destination, Some(scope), None)
+}
+
+/// Rebuild into either application placement while retaining the existing
+/// journal. Omitting the application scope rolls working data back to local.
+#[cfg(feature = "s3-sim")]
+pub fn rebuild_simulated(
+    config: &Config,
+    token: &crate::log::RecoveryIdentity,
+    destination: &std::path::Path,
+    application: Option<sto_rocksdb::Simulator>,
+    journal: Option<sto_rocksdb::Simulator>,
+) -> Result<raft_host::Position> {
+    let journal = journal_placement(config, journal)?;
+    let placement = application_placement(config, application)?;
+    crate::log::rebuild_with_journal(config, token, destination, &journal, |image, p| {
+        let sto_rocksdb::Placement::Simulation(base) = placement else {
+            return Ok(());
+        };
         sto_rocksdb::import_rebuilt_s3(
             destination,
             image,
@@ -436,19 +480,33 @@ impl RunningNode {
             config,
             #[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
             sto_rocksdb::Placement::Local,
+            #[cfg(feature = "logging")]
+            raft_host::JournalPlacement::Local,
         )
     }
 
     #[cfg(feature = "s3-sim")]
     pub fn start_s3(config: Config, scope: sto_rocksdb::Simulator) -> Result<Self> {
-        let scoped = simulation_scope(&config, scope)?;
-        Self::start_inner(config, sto_rocksdb::Placement::Simulation(scoped))
+        Self::start_simulated(config, Some(scope), None)
+    }
+
+    /// Select the working store and this shard's journal independently.
+    #[cfg(feature = "s3-sim")]
+    pub fn start_simulated(
+        config: Config,
+        application: Option<sto_rocksdb::Simulator>,
+        journal: Option<sto_rocksdb::Simulator>,
+    ) -> Result<Self> {
+        let placement = application_placement(&config, application)?;
+        let journal = journal_placement(&config, journal)?;
+        Self::start_inner(config, placement, journal)
     }
 
     fn start_inner(
         mut config: Config,
         #[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
         placement: sto_rocksdb::Placement,
+        #[cfg(feature = "logging")] journal: raft_host::JournalPlacement,
     ) -> Result<Self> {
         crate::manager::configure(&mut config)?;
         let schema = config.schema()?;
@@ -460,16 +518,18 @@ impl RunningNode {
             ));
         }
         #[cfg(feature = "logging")]
+        let log_timeout = std::time::Duration::from_secs(10);
+        #[cfg(feature = "logging")]
         let local_log = config
             .persistence
             .as_ref()
-            .map(|_| crate::log::LocalLog::new(std::time::Duration::from_secs(10)))
+            .map(|_| crate::log::LocalLog::with_placement(log_timeout, &journal))
             .transpose()?;
         #[cfg(feature = "logging")]
         let replicated_log = config
             .replication
             .as_ref()
-            .map(|_| crate::log::ReplicatedLog::new(std::time::Duration::from_secs(10)))
+            .map(|_| crate::log::ReplicatedLog::with_placement(log_timeout, &journal))
             .transpose()?;
         let log: Arc<dyn CommitLog> = {
             #[cfg(feature = "logging")]
@@ -486,9 +546,13 @@ impl RunningNode {
             }
         };
         #[cfg(feature = "logging")]
-        let data_path = config.persistence.as_ref().map(|c| (&c.directory, c.create))
-            .or_else(|| config.replication.as_ref().map(|c| (&c.directory, c.create)))
-            .map(|(root, create)| {
+        let data_path = config.persistence.as_ref().map(|c| (&c.directory, c.create, c.sync_writes))
+            .or_else(|| config.replication.as_ref().map(|c| (&c.directory, c.create, c.sync_writes)))
+            .map(|(root, create, sync)| {
+                // Refuse a missing or incorrect journal scope before an open
+                // can mark the independent working generation dirty.
+                journal.preflight(&root.join("log"), create, sync)
+                    .map_err(|s| Error::new(ErrorCode::Invalid, s))?;
                 let data = match &config.engine {
                     EngineConfig::Masstree => root.join("data"),
                     EngineConfig::RocksDb { directory, .. } => directory.clone(),

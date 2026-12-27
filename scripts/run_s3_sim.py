@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Run the working-store contract with a disposable loopback S3 simulator."""
+"""Run the working-store and journal contracts with a disposable loopback S3 simulator."""
 
 import argparse
 import collections
 import logging
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -27,12 +28,29 @@ class Simulation:
         self.stats = collections.Counter()
         self.injected = collections.Counter()
         self.delayed = None
+        self.journal = collections.Counter()
+        self.uploads = set()
+        self.unexpected = set()
 
     def __call__(self, env, respond):
         key = env["PATH_INFO"]
         method = env["REQUEST_METHOD"]
 
+        in_journal = "/journal/j-" in key
+        table = in_journal and "/probe.sst-" not in key
+        if in_journal:
+            if not re.search(r"/journal/j-[0-9a-f]{32}/(?:[0-9]+|probe)\.sst-[0-9a-f]{32}$", key):
+                self.unexpected.add(("unexpected filename", key))
+            if method == "PUT":
+                if key in self.uploads or env.get("HTTP_IF_NONE_MATCH") != "*":
+                    self.unexpected.add(("reused or unconditional PUT", key))
+                self.uploads.add(key)
+            if method == "GET" and not (env.get("HTTP_IF_MATCH") and env.get("HTTP_RANGE")):
+                self.unexpected.add(("unconditional or full GET", key))
+
         def record(status, headers, exc=None):
+            if table:
+                self.journal[(method, int(status.split()[0]))] += 1
             self.stats[(method, int(status.split()[0]))] += 1
             return respond(status, headers, exc)
 
@@ -46,6 +64,12 @@ class Simulation:
             return Response("<Error><Code>AccessDenied</Code></Error>",
                             403, content_type="application/xml")(env, record)
 
+        if fault == "journal-probe" and in_journal and not table and method == "PUT":
+            return reject()
+        if fault == "journal-missing" and table and method in ("GET", "HEAD"):
+            self.injected[fault] += 1
+            return Response("<Error><Code>NoSuchKey</Code></Error>",
+                            404, content_type="application/xml")(env, record)
         if fault == "deny-manifest" and method == "GET" and "/MANIFEST-" in key:
             return reject()
         if fault == "deny-sst" and method == "GET" and ".sst-" in key:
@@ -55,10 +79,12 @@ class Simulation:
             self.injected[fault] += 1
             return Response("<Error><Code>SlowDown</Code></Error>",
                             503, content_type="application/xml")(env, record)
-        if fault == "lost-manifest" and method == "PUT" and "/MANIFEST-" in key:
+        old_manifest = fault == "lost-manifest" and "/MANIFEST-" in key
+        lost_table = fault == "journal-lost" and table
+        if method == "PUT" and (old_manifest or lost_table):
             # Execute the write, then replace its reply. The client cannot
             # infer whether the old prefix has advanced from this error.
-            if self.delayed is None:
+            if old_manifest and self.delayed is None:
                 old = key.removeprefix(f"/{BUCKET}/")
                 with self.client.get_object(Bucket=BUCKET, Key=old)["Body"] as body:
                     self.delayed = (old, body.read())
@@ -70,7 +96,7 @@ class Simulation:
                 if hasattr(reply, "close"):
                     reply.close()
             if not status[0].startswith("200"):
-                raise RuntimeError(f"manifest did not reach the simulator: {status}")
+                raise RuntimeError(f"object did not reach the simulator: {status}")
             return reject()
         if fault == "replay" and method == "PUT" and "/MANIFEST-" in key:
             old, contents = self.delayed
@@ -96,10 +122,18 @@ def run(server, sim, args):
     for name in list(env):
         if name.startswith("AWS_") and name not in ("AWS_REGION", "AWS_EC2_METADATA_DISABLED", "AWS_SDK_ROOT"):
             del env[name]
-    cargo = ["cargo", "test", "--locked", "--manifest-path", "crates/Cargo.toml"]
+    cargo = ["cargo", "test", "--locked", "--manifest-path"]
+    subprocess.run([*cargo, "src/deptran/raft/Cargo.toml", "-p", "raft-store",
+                    "--features", "s3-sim", "--test", "s3_journal", "--", "--test-threads=1"],
+                   cwd=ROOT, env=env, check=True, timeout=args.timeout)
+    if sim.unexpected or not sim.journal["PUT", 200] or not sim.journal["GET", 206]:
+        raise RuntimeError(f"unexpected or absent journal SST traffic: {sim.unexpected} {sim.journal}")
+    if not all(sim.injected[f] for f in ("journal-probe", "journal-missing", "journal-lost")):
+        raise RuntimeError("missing journal fault injection")
+    cargo.append("crates/Cargo.toml")
     features = "s3-sim,test-hooks" + ("" if args.direct else ",replication")
     suites = [
-        ["-p", "mako-rocksdb-cloud", "--features", "s3-sim", "--test", "portable"],
+        ["-p", "mako-rocksdb-cloud", "--features", "s3-sim", "--test", "portable", "--test", "journal"],
         ["-p", "mako-runtime", "--features", features, "--test", "s3_sim",
          "--test", "s3_raft_transfer", "--test", "rebuild", "--test", "s3_faults"],
     ]
@@ -109,6 +143,9 @@ def run(server, sim, args):
     faults = ("lost-manifest", "deny-sst", "slow-down", "replay", "deny-manifest")
     if not sim.stats["GET", 206] or not all(sim.injected[f] for f in faults):
         raise RuntimeError("missing range read or expected fault")
+    if sim.unexpected:
+        raise RuntimeError(f"unexpected journal requests: {sim.unexpected}")
+    print("Journal response counts", sorted(sim.journal.items()))
     if any(method == "DELETE" for method, _ in sim.stats):
         raise RuntimeError("live adapter attempted reclamation")
     print("S3 response counts", sorted(sim.stats.items()))

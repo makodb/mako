@@ -213,6 +213,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mako-rocksdb-cloud"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "librocksdb-sys",
+ "rocksdb",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -284,6 +293,7 @@ dependencies = [
 name = "raft-store"
 version = "0.0.0"
 dependencies = [
+ "mako-rocksdb-cloud",
  "rocksdb",
 ]
 

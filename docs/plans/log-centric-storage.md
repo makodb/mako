@@ -1,11 +1,11 @@
 # Log-centric storage roadmap
 
-**Decision · 2026-12-26 · baseline `a265ba514e`.** Add S3 placement to the
-working database through an extracted RocksDB-Cloud adapter on **unmodified
+**Decision · 2026-12-26 · baseline `a265ba514e`.** Add independent S3 placement to the
+working database and journal through an extracted RocksDB-Cloud adapter on **unmodified
 upstream RocksDB 11.8.1**. Keep LocalLog and ReplicatedLog as the durable
 journal choices. The earlier proposal to implement `S3Log` first is deferred.
-Local storage remains the default. **M1–M7 are implemented for the requested
-loopback simulation.** The `s3-sim` feature exposes no AWS endpoint. See the
+Local storage remains the default. **M1–M9 passed in the requested loopback
+simulation.** M10 is deferred. The `s3-sim` feature exposes no AWS endpoint. See the
 [reproduction guide and results](../testing/s3-simulation/README.md) and
 [offline runbook](../operations/s3-simulation.md).
 
@@ -26,6 +26,9 @@ direct RocksDB or a full Masstree image with bounded RocksDB batches.
 | [x] | M5 · Recover one S3-backed shard | M3, M4 | Direct RocksDB plus LocalLog survives crashes, cutover and rollback |
 | [x] | M6 · Qualify Raft and Masstree | M5 | Three-voter snapshot transfer, failover, recovery and engine switches |
 | [x] | M7 · Qualify operations and cost | M5 for the pilot, M6 for other modes | Moto fault matrix, retired-generation cleanup, measured budgets and rollback runbook |
+| [x] | M8 · Tier journal SSTs | M7 | Explicit placement for both journal drivers with local WAL and local recovery metadata |
+| [x] | M9 · Qualify tiered recovery | M8 | Crash, flush, compaction, checkpoint, failure and quorum tests using the simulator |
+| [ ] | M10 · Qualify a real provider | M9 | Separately enabled AWS connectivity, isolation, cost controls and production gates |
 
 The checkmarks cover the simulation scope. M1 and M3 proceeded
 independently. M4 closed the native checkpoint blocker before combining
@@ -39,8 +42,12 @@ is implied.
 - The [extracted sources](../../third-party/rocksdb-cloud-adapter/README.md)
   and [bridge](../../crates/mako-rocksdb-cloud/src/lib.rs) link one stock
   11.8.1 engine. The maintainer-facing build consumes private headers from
-  the exact locked version. Fresh opens require private prefixes. Reopen
-  fetches both remote manifests and rejects unexpected identities.
+  the exact locked version. Fresh opens require private prefixes. Working
+  generation reopen fetches both remote manifests and checks identity.
+- [Journal placement](../../src/deptran/raft/store/src/journal/placement.rs)
+  keeps the WAL and MANIFEST local. Only the shard's immutable journal
+  tables move. Full recovery needs both the local authority and any
+  referenced objects. S3-only salvage is outside this roadmap.
 - [Rebuild](../../crates/mako-runtime/src/log_rebuild.rs) requires an enrolled
   identity and a published checkpoint. It never guesses the initial state.
   Imports copy logical rows from **all** families, including protocol metadata,
@@ -52,7 +59,8 @@ is implied.
   publication cannot replace the host's trim boundary.
 - The [fault suite](../../crates/mako-runtime/tests/s3_faults.rs) checks the
   stored authority even when the failed node drops its RPC connection.
-  A lost response requires an offline rebuild. Live remote deletion is off.
+  A lost working MANIFEST response requires an offline rebuild. A failed
+  journal flush fences writes until journal recovery. Live remote deletion is off.
 - The numbered tasks below retain the implementation constraints and
   production acceptance criteria. Outstanding release work includes provider
   behavior, operational budgets for real workloads, cross-host fencing and
@@ -92,8 +100,8 @@ the flushed marker 100. It must never claim recovery of a local-WAL-only 101.
    [storage construction](../../crates/mako-storage-rocksdb/src/lib.rs),
    [generation selection](../../crates/sto-rocksdb/src/directory.rs) and
    [RocksBlobs](../../crates/mako-rocksdb-store/src/lib.rs). Start in the
-   direct-store harness. Keep journals, manager and migration stores on the
-   default filesystem even in the same process. Reject unsupported combinations
+   direct-store harness. Test the working store with local journals and a
+   local manager before adding M8. Reject unsupported combinations
    and overlapping writable prefixes before modifying storage.
 3. Preserve strict startup. Load and check the cloud mapping and all native
    families, including `__mako_internal_v2`. Preserve ordered atomic batches,
@@ -234,6 +242,52 @@ alert routing, credential rotation and durability targets before launch.
 Withhold any mode that misses recovery or resource budgets. Repeat build,
 cold reopen, checkpoint, fault and rollback tests at every engine upgrade.
 
+## M8 · Tier the shared RocksDB journal
+
+Keep local storage mandatory. Extend the shared `RocksLog` open path, so
+LocalLog and Raft use the same optional SST placement. Preserve WAL sync,
+batch atomicity, persistent term and vote, membership, trim authority and
+checkpoint directories. Keep the journal MANIFEST local even when the
+working database uses cloud metadata. See the [recovery boundary](../architecture/rocksdb-s3.md#journal-placement-and-the-recovery-boundary).
+
+- Select each store independently. Default local builds remain free of SDK
+  dependencies. Keep the manager local. Shard migration records follow the
+  placement of the store containing them.
+- Bind each journal to one random prefix under its existing exclusive lock.
+  Fail closed on an incorrect position, identity, endpoint or durability mode.
+- Upload only immutable tables. Publish durable local references before
+  RocksDB can retire the WAL. Retain existing unmodified local tables through
+  upgrade. Reuse the same placement on offline opens and working-store rebuild.
+
+**Implemented.** Both journal hosts use the same [table filesystem](../../crates/mako-rocksdb-cloud/native/journal.cc).
+The [runbook](../operations/s3-simulation.md#choose-the-two-placements-independently)
+covers new journals, one-way opt-in and working-store rollback.
+
+## M9 · Qualify local recovery with remote tables
+
+Exercise the direct and Masstree paths with both journal drivers. Cover a
+process killed after a synchronous append, reopen with the WAL intact, table
+rotation and compaction, cold reads, missing objects, failed uploads, rejected
+configuration changes, trimmed snapshot transfer and leader replacement.
+Verify that a tiered journal cannot be silently reopened without its binding.
+Check a working-store rollback against the same journal.
+The pass criterion is recovery of the acknowledged suffix with the original
+local authority and referenced tables intact. Full disk loss is excluded.
+
+See the [M8–M9 test matrix](../testing/s3-simulation/README.md#journal-tiering)
+for the simulator results and limits.
+
+## M10 · Qualify a real provider
+
+Keep AWS disabled for this simulator exercise. A future production profile
+needs opt-in HTTPS endpoints and region selection, scoped role credentials,
+bounded retries, object identity checks independent of Moto ETags, observability
+and object retention. Provide a verified path back to fully local journal
+tables before a migration and rollback rehearsal. Qualify both stores under
+representative workloads and enforce the deployment's operating budget.
+Keep the default local build unchanged. This milestone does not introduce
+remote commits or make local durable state optional.
+
 ## Remaining release checks
 
 Before enabling any external endpoint, explicitly authorize a disposable
@@ -263,7 +317,7 @@ and component inventory as implementation lands.
 
 ## Deferred work
 
-These are independent proposals. None gates the working-store adapter.
+Remote-only recovery, including best-effort restore with potential data loss, is out of scope. None of the following gates storage tiering.
 
 - **Remote recovery archive.** Export pinned immutable bases and contiguous
   committed segments, including membership changes. Bind lengths, checksums,

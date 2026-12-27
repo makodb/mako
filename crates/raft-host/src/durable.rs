@@ -20,10 +20,17 @@ impl Disk {
     pub(crate) fn into_log(self) -> RocksLog {
         self.log
     }
-    pub fn open(cfg: &Config) -> Result<Self, String> {
+    #[cfg(test)]
+    fn open(cfg: &Config) -> Result<Self, String> {
+        Self::open_with_placement(cfg, &crate::JournalPlacement::Local)
+    }
+    pub fn open_with_placement(
+        cfg: &Config,
+        placement: &crate::JournalPlacement,
+    ) -> Result<Self, String> {
         let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(cfg.sync_writes));
         let mut bootstrap = Membership::default();
-        let log = RocksLog::open_resolved(&cfg.directory, cfg.create, cfg.sync_writes, |saved| {
+        let resolve = |saved: Option<&[u8]>| -> Result<(Identity, Vec<u8>), String> {
             // Bootstrap and authority are in the same atomic RocksDB creation
             // batch. Reopening ignores seeds, never identity or durability.
             type Authority = (String, u64, u16, [u8; 32], Membership);
@@ -64,7 +71,14 @@ impl Disk {
                 bootstrap.clone(),
             );
             Ok((identity, crate::wire::encode(&authority)?))
-        })?;
+        };
+        let log = RocksLog::open_resolved_with_placement(
+            &cfg.directory,
+            cfg.create,
+            cfg.sync_writes,
+            placement,
+            resolve,
+        )?;
         let raw = &log.journal.state;
         let mut state = SavedState::new(u16::MAX);
         state.hard = raw.hard;

@@ -4,7 +4,7 @@
 use mako_runtime::{
     gateway_client::GatewayClient,
     log,
-    node::{Config, ReplicaPeer},
+    node::{self, Config, ReplicaPeer},
     rpc::Network,
     wire::{Message, Reply, RouteRequest},
 };
@@ -17,6 +17,8 @@ use std::{
 
 #[path = "support/node_process.rs"]
 mod node_process;
+#[path = "support/s3_recovery.rs"]
+mod s3_recovery;
 use node_process::Process;
 
 const GROUP: u64 = 771;
@@ -77,7 +79,7 @@ fn selected(root: &Path, i: usize) -> String {
     name
 }
 
-fn transfer(masstree: bool) {
+fn transfer(masstree: bool, cloud_journal: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let port = std::env::var("MAKO_S3_SIM_PORT").expect("use scripts/run_s3_sim.py");
@@ -90,6 +92,10 @@ fn transfer(masstree: bool) {
             .trim_start_matches('.')
     );
     let spec = format!("{port}/mako-sim/{prefix}");
+    let mut flags = vec!["--s3-sim", spec.as_str()];
+    if cloud_journal {
+        flags.extend(["--journal-s3-sim", &spec]);
+    }
     let sockets: Vec<_> = (0..3)
         .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
         .collect();
@@ -103,11 +109,7 @@ fn transfer(masstree: bool) {
         .collect();
     drop(sockets);
     let start = |i, create| {
-        Process::spawn_with_args(
-            config(root, &peers, i, create, masstree),
-            &[],
-            &["--s3-sim", &spec],
-        )
+        Process::spawn_with_args(config(root, &peers, i, create, masstree), &[], &flags)
     };
     let mut nodes: Vec<_> = (0..3).map(|i| Some(start(i, true))).collect();
     for child in nodes.iter().flatten() {
@@ -180,15 +182,20 @@ fn transfer(masstree: bool) {
     for node in nodes.iter_mut().flatten() {
         node.stop();
     }
-    let offline =
-        raft_host::offline::Log::open(raft_host::offline::Mode::Replicated(raft_host::Config {
+    let cfg = config(root, &peers, missing, false, masstree);
+    let base = sto_rocksdb::Simulator::new(port.parse().unwrap(), "mako-sim", &prefix).unwrap();
+    let journal = node::journal_placement(&cfg, cloud_journal.then(|| base.clone())).unwrap();
+    let offline = raft_host::offline::Log::open_with_placement(
+        raft_host::offline::Mode::Replicated(raft_host::Config {
             directory: root.join(missing.to_string()).join("log"),
             group: GROUP,
             node: peers[missing].id,
             create: false,
             ..Default::default()
-        }))
-        .unwrap();
+        }),
+        &journal,
+    )
+    .unwrap();
     assert_eq!(offline.checkpoint_position(), Some(position));
     let committed = offline.committed();
     assert!(committed.index > position.index);
@@ -196,15 +203,28 @@ fn transfer(masstree: bool) {
 
     // Enrollment must also work directly from the installed cloud generation.
     // Rebuild a local rollback target using only this member's own journal.
-    let cfg = config(root, &peers, missing, false, masstree);
-    let base = sto_rocksdb::Simulator::new(port.parse().unwrap(), "mako-sim", &prefix)
-        .unwrap()
-        .child(&format!("shard-0/raft-{GROUP}-{}", peers[missing].id))
-        .unwrap();
-    let placement = sto_rocksdb::Placement::Simulation(base);
-    let token = log::recovery_identity_with_placement(&cfg, placement.clone()).unwrap();
+    let placement = node::application_placement(&cfg, Some(base)).unwrap();
     let rollback = root.join("rollback");
-    assert_eq!(log::rebuild(&cfg, &token, &rollback).unwrap(), committed);
+    if cloud_journal {
+        let identity = root.join("identity.json");
+        s3_recovery::run(&cfg, &flags, &identity, None);
+        let output = s3_recovery::run(
+            &cfg,
+            &["--journal-s3-sim", &spec],
+            &identity,
+            Some(&rollback),
+        );
+        assert!(
+            output.trim().ends_with(&format!(
+                "through committed index {} term {}",
+                committed.index, committed.term
+            )),
+            "{output}"
+        );
+    } else {
+        let token = log::recovery_identity_with_placement(&cfg, placement.clone()).unwrap();
+        assert_eq!(log::rebuild(&cfg, &token, &rollback).unwrap(), committed);
+    }
     // The other surviving member might have won the election. Read the
     // recipient itself and its offline reconstruction, independently.
     for (path, placement) in [
@@ -232,10 +252,19 @@ fn transfer(masstree: bool) {
 
 #[test]
 fn direct_cloud_follower_installs_snapshot_and_votes_after_leader_loss() {
-    transfer(false);
+    transfer(false, false);
 }
 #[cfg(feature = "masstree-engine")]
 #[test]
 fn masstree_cloud_follower_installs_snapshot_and_votes_after_leader_loss() {
-    transfer(true);
+    transfer(true, false);
+}
+#[test]
+fn cloud_journal_follower_installs_snapshot_and_votes_after_leader_loss() {
+    transfer(false, true);
+}
+#[cfg(feature = "masstree-engine")]
+#[test]
+fn masstree_cloud_journal_follower_installs_snapshot_and_votes_after_leader_loss() {
+    transfer(true, true);
 }

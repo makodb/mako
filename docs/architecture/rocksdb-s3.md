@@ -1,7 +1,9 @@
-# S3 storage for Mako's working RocksDB database
+# S3 storage tiers for Mako’s working database and journal
 
-**Implemented for simulation · 2026-12-26.** The opt-in `s3-sim` feature
-connects the working store to a loopback S3 emulator through an
+**Design decision · 2026-12-26.** Keep durable local disks. Give the
+working database and the shared LocalLog/Raft journal independent SST
+placement choices. Use the opt-in `s3-sim` feature and a loopback emulator
+for validation. Both paths share an
 [extracted RocksDB-Cloud filesystem](../../third-party/rocksdb-cloud-adapter/README.md)
 and an unchanged RocksDB 11.8.1 engine. The node supports both synchronous
 journals and both transaction adapters in this exercise. Local storage
@@ -16,7 +18,9 @@ and [runbook](../operations/s3-simulation.md).
                  Distributed STO · OCC + 2PC
                               |
                 LocalLog or ReplicatedLog
-              local durable log or Raft quorum
+              local WAL or Raft quorum
+                  journal RocksDB 11 ── optional S3 SSTs
+                  local MANIFEST, WAL and snapshot references
                               |
                      committed commands
                               v
@@ -36,23 +40,107 @@ and [runbook](../operations/s3-simulation.md).
 
 The journal orders transactions, records their outcomes and supplies committed
 replay. RocksDB continues to index rows, compress blocks, compact tables and
-store Mako's transaction metadata. S3 stores files for that **working database**.
-It can serve a table block even when the corresponding SST is absent locally.
+store Mako's transaction metadata. Either database can fetch a block
+from an immutable remote SST. The working database and journal use separate
+namespaces and recovery rules even on the same machine.
 
 | Resource | Owner and placement |
 |---|---|
-| LocalLog or each Raft replica's log, vote, membership and commit position | Existing log host and local durable RocksDB. Keep the same acknowledgement and read-authority rules. |
+| LocalLog or each Raft replica's log, vote, membership and commit position | The host persists a single RocksDB batch to the local WAL before reporting persistence. Flushed records can subsequently move to remote SSTs. Preserve the existing quorum and read rules. |
 | Working rows, history, catalog, intents, receipts and applied position | One RocksDB database per replica. Preserve native user column families and `__mako_internal_v2`. |
 | Working WAL, locks, generation selector and temporary output | Local storage with the existing durability checks. Only the cache is disposable during ordinary operation. |
-| Completed SSTs and file metadata | Private S3 prefix per writable replica and generation. Keep an immutable object identity for every referenced table. |
-| Host recovery checkpoint | Initially a complete local, transferable image. The host publishes its reference and decides when to trim. |
-| Manager authority and migration control stores | Keep their existing local storage and replication policies. |
+| Working SSTs and file metadata | Private S3 prefix per writable replica and generation. Keep an immutable object identity for every referenced table. |
+| Journal SSTs | Optional immutable remote objects. Local table references, CURRENT, MANIFEST, IDENTITY, directory lock and WAL stay on durable storage. |
+| Host recovery checkpoint | A complete local, transferable image. The host publishes its reference and decides when to trim. |
+| Manager authority and migration records | The manager keeps its own local storage and replication policy. Records inside a shard's journal or working database follow that store's placement. |
 
 S3 placement adds no journal driver or new 2PC round. An S3 outage can still
 block a read, a flush or application of an already committed command. Bound
 retries, propagate errors and fence a failed apply until recovery. Resolve an
 uncertain result through its saved transaction identity. Never reinterpret a
 durable Commit as Abort.
+
+## Journal placement and the recovery boundary
+
+The two flags are independent. They can share a base scope. The node
+separates object paths by shard, Raft member and store. The default remains
+entirely local.
+
+| Node flags | Working files | Journal files |
+|---|---|---|
+| Neither | Local | Local |
+| `--s3-sim` | Remote SSTs and cloud file metadata | Local |
+| `--journal-s3-sim` | Local | Remote SSTs only |
+| Both | Remote working generation | Separate remote journal tables |
+
+**Full recovery needs durable local state.** A tiered journal also needs
+the objects referenced by its local tables. Local state alone cannot
+regenerate a lost remote table. Neither a bucket listing nor a remote
+MANIFEST establishes a safe committed prefix or a Raft member's latest vote.
+After total local loss the bucket may contain older data, uncommitted entries
+and superseded files. No point-in-time restore or bounded loss is guaranteed.
+Use the normal replacement protocol for a lost member with a surviving quorum.
+Never rejoin a member by guessing a previous term or vote.
+
+[LocalLog](../../crates/raft-host/src/local.rs) and the
+[Raft host](../../crates/raft-host/src/durable.rs) share
+[RocksLog](../../src/deptran/raft/store/src/journal.rs). Keep the same
+atomic batch for entries, hard state, snapshot reference and sequence.
+A successful append still relies on synchronous local WAL persistence.
+There is no per-append S3 upload. A slow flush can eventually stall writes
+and a tier outage can prevent a restart, checkpoint or quorum from progressing.
+
+**How Raft rewrites work.** A leader can replace an uncommitted suffix.
+RocksDB records the range deletion and new entries in a local batch. Reads
+then see the new values, even if an older table still contains the previous
+suffix. Flush and compaction produce new immutable tables. The local
+MANIFEST selects the current set, so replacing entries never requires
+patching an S3 object. Checkpoint-based trimming works the same way.
+
+The journal cannot use the working store's policy of discarding an unclean
+generation and reconstructing it from the log. It **is** that log. Use the
+same S3 provider with a filesystem that intercepts only completed tables.
+
+1. Finish a table locally. Upload it under a unique, immutable name and check
+   the upload before exposing a local reference. A crash or a reused RocksDB
+   file number cannot make an old PUT replace a newer table.
+2. Sync and atomically install the reference under the logical SST filename.
+   RocksDB then publishes it in the local MANIFEST. Local WAL replay uses the
+   local version history on restart. The log directory is durable data.
+3. Serve reads through the bound namespace and verify object identity and
+   byte ranges. Propagate missing data or corruption. A failed upload must
+   not authorize advancement of the checkpoint or loss of the prior WAL.
+4. Keep the complete checkpoint, its membership and the image catalog local. Snapshot
+   transfer uses the existing portable image. Removing a local reference never
+   issues a remote delete. Old and abandoned objects accumulate in the private
+   simulator namespace until it is discarded.
+
+The [journal filesystem](../../crates/mako-rocksdb-cloud/native/journal.cc)
+intercepts numeric SST filenames. Each upload uses a fresh random suffix and
+a conditional create. The 52-byte reference includes the length, suffix and
+digest. Its CRC covers the reference, filename and scope. The reader checks
+the size and ETag, then uses conditional range reads. This simulation assumes
+Moto's single-part MD5 ETags. A production provider needs its own verified
+content identity contract.
+
+Enable tiering explicitly while opening a stopped synchronous journal.
+The [placement check](../../src/deptran/raft/store/src/journal/placement.rs)
+validates the prior authority and probes the simulator before cutover.
+Under the existing exclusive lock the node syncs `JOURNAL-S3` with the exact
+scope and native identity, then atomically switches `FORMAT` to a version
+that includes a checksum of the binding. Older readers reject the format.
+Reopen requires the same identity and scope. Existing local SSTs
+remain readable until replaced by flush or compaction. Changing the working
+store's placement or rebuilding it leaves the journal binding in force.
+Reversing journal placement requires materializing all referenced tables
+under the original authority. It is never a command-line toggle.
+
+**Capacity tradeoff.** Savings depend on how much journal history remains
+after trimming. A shard that checkpoints frequently may retain few tables.
+It still needs local space for active WALs, portable images, the largest
+concurrent flush and compaction outputs, and any rebuild in progress.
+Measure these peaks before sizing disks. Replicas sharing a bucket can
+also lose access together, even with a healthy Raft network.
 
 ## What we reuse
 
@@ -84,7 +172,7 @@ remains an alternative if the adapter cannot meet recovery or cost goals.
   the process-wide filesystem. A local-only binary rejects S3 configuration.
   Preserve the public facade, regular local open and engine-free proof build.
 
-## Implemented boundaries
+## Working database and offline recovery
 
 The [Rust bridge](../../crates/mako-rocksdb-cloud/src/lib.rs) prepares the
 environment and cloud mapping before family discovery. The existing binding
@@ -111,7 +199,7 @@ family in bounded batches, flushes, reopens with creation disabled and
 checks every key and value before selection. It preserves the Mako position
 and metadata while allowing the new engine to choose its own file layout.
 
-## File operations and isolation
+## Working file operations and isolation
 
 **Open.** Separate fresh creation, strict reopen and explicit rebuild. Verify
 the configured database, history, group, replica, generation and sync policy
@@ -152,7 +240,7 @@ transfers, previous generations and pending publications. Collect only
 unreferenced objects within the writer's own namespace after a grace period
 and a fresh reference check. Cache eviction never deletes an S3 object.
 
-## Checkpoint and recovery contract
+## Working checkpoint and recovery contract
 
 For a single journal history, let **C** be the committed index, **A** the
 applied index, **D** the position in the working database and **K** the last

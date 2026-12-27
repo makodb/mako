@@ -13,6 +13,10 @@ struct Cli {
     /// Use this replica's loopback S3 simulator for enrollment or as the rebuild destination.
     #[arg(long, value_name = "PORT/BUCKET/PREFIX")]
     s3_sim: Option<sto_rocksdb::Simulator>,
+    /// Reopen this replica's existing journal at its original simulator scope.
+    /// Keep this option when rolling the working database back to local.
+    #[arg(long, value_name = "PORT/BUCKET/PREFIX")]
+    journal_s3_sim: Option<sto_rocksdb::Simulator>,
     #[command(subcommand)]
     action: Action,
 }
@@ -34,13 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     match cli.action {
         Action::Enroll { identity } => {
             let path = std::path::absolute(identity)?;
-            let placement = match cli.s3_sim {
-                None => sto_rocksdb::Placement::Local,
-                Some(base) => {
-                    sto_rocksdb::Placement::Simulation(node::simulation_scope(&config, base)?)
-                }
-            };
-            let token = log::recovery_identity_with_placement(&config, placement)?;
+            let placement = node::application_placement(&config, cli.s3_sim)?;
+            let journal = node::journal_placement(&config, cli.journal_s3_sim)?;
+            let token = log::recovery_identity_with_placements(&config, placement, &journal)?;
             let bytes = serde_json::to_vec_pretty(&token)?;
             let mut file = File::create_new(&path)?;
             file.write_all(&bytes)?;
@@ -53,10 +53,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             destination,
         } => {
             let token = serde_json::from_reader(File::open(identity)?)?;
-            let cut = match cli.s3_sim {
-                None => log::rebuild(&config, &token, &destination)?,
-                Some(base) => node::rebuild_s3(&config, &token, &destination, base)?,
-            };
+            let cut = node::rebuild_simulated(
+                &config,
+                &token,
+                &destination,
+                cli.s3_sim,
+                cli.journal_s3_sim,
+            )?;
             println!(
                 "Rebuilt {} through committed index {} term {}",
                 destination.display(),

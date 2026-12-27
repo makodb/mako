@@ -10,7 +10,7 @@ use crate::{
     wire::{self, Error, ErrorCode, Result},
 };
 use parking_lot::Mutex;
-use raft_host::{Host, Position, ProposalStatus, StateMachine};
+use raft_host::{Host, JournalPlacement, Position, ProposalStatus, StateMachine};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -31,7 +31,8 @@ pub use materialization::Options as MaterializationOptions;
 #[path = "log_rebuild.rs"]
 mod rebuild;
 pub use rebuild::{
-    rebuild, rebuild_with, recovery_identity, recovery_identity_with_placement, RecoveryIdentity,
+    rebuild, rebuild_with, rebuild_with_journal, recovery_identity,
+    recovery_identity_with_placement, recovery_identity_with_placements, RecoveryIdentity,
 };
 const _: () = assert!(raft_host::MAX_COMMAND_BYTES >= crate::wire::MAX_BYTES);
 
@@ -581,12 +582,17 @@ struct Binding {
 pub struct Log<C> {
     backend: std::marker::PhantomData<fn() -> C>,
     binding: OnceLock<Binding>,
+    placement: JournalPlacement,
     timeout: Duration,
     incarnation: u64,
     next: AtomicU64,
 }
 impl<C: Into<Mode>> Log<C> {
     pub fn new(timeout: Duration) -> Result<Arc<Self>> {
+        Self::with_placement(timeout, &JournalPlacement::Local)
+    }
+    /// The caller scopes this journal independently of the application.
+    pub fn with_placement(timeout: Duration, placement: &JournalPlacement) -> Result<Arc<Self>> {
         if timeout.is_zero() {
             return Err(storage("zero log deadline"));
         }
@@ -597,6 +603,7 @@ impl<C: Into<Mode>> Log<C> {
         Ok(Arc::new(Self {
             backend: std::marker::PhantomData,
             binding: OnceLock::new(),
+            placement: placement.clone(),
             timeout,
             incarnation: u64::from_ne_bytes(nonce).max(1),
             next: AtomicU64::new(1),
@@ -674,7 +681,10 @@ impl<C: Into<Mode>> Log<C> {
                 config.initial_state = initial_state;
                 let group = config.group;
                 (
-                    Driver::Raft(Host::start(config, state.clone()).map_err(storage)?),
+                    Driver::Raft(
+                        Host::start_with_placement(config, state.clone(), &self.placement)
+                            .map_err(storage)?,
+                    ),
                     Some(group),
                 )
             }
@@ -682,7 +692,12 @@ impl<C: Into<Mode>> Log<C> {
                 config.initial_state = initial_state;
                 (
                     Driver::Local(
-                        raft_host::LocalHost::start(config, state.clone()).map_err(storage)?,
+                        raft_host::LocalHost::start_with_placement(
+                            config,
+                            state.clone(),
+                            &self.placement,
+                        )
+                        .map_err(storage)?,
                     ),
                     None,
                 )

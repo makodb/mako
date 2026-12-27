@@ -173,7 +173,11 @@ struct Group {
     last_tick: Instant,
     failure: Option<String>,
 }
-pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<Host, HostError> {
+pub(crate) fn start(
+    mut cfg: Config,
+    machine: Arc<dyn StateMachine>,
+    placement: crate::JournalPlacement,
+) -> Result<Host, HostError> {
     cfg.peers.sort_by_key(|p| p.id);
     if cfg.peers.is_empty()
         || cfg.node == u16::MAX
@@ -213,7 +217,7 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
     let handle = std::thread::Builder::new()
         .name(format!("raft-group-{}-{}", cfg.group, cfg.node))
         .spawn(move || {
-            let recovered = recover(&cfg, &*machine);
+            let recovered = recover(&cfg, &*machine, &placement);
             let Recovered {
                 disk,
                 core,
@@ -372,8 +376,12 @@ struct Recovered {
     image: Option<Image>,
     membership: Membership,
 }
-fn recover(cfg: &Config, machine: &dyn StateMachine) -> Result<Recovered, String> {
-    let disk = Disk::open(cfg)?;
+fn recover(
+    cfg: &Config,
+    machine: &dyn StateMachine,
+    placement: &crate::JournalPlacement,
+) -> Result<Recovered, String> {
+    let disk = Disk::open_with_placement(cfg, placement)?;
     let saved = &disk.state;
     let image = match &saved.image {
         Some(name) => {

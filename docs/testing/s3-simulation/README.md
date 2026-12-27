@@ -1,6 +1,6 @@
 # S3 simulation results
 
-On 2026-12-26 we exercised the opt-in working store against Moto on loopback,
+On 2026-12-26 we exercised optional working and journal storage against Moto on loopback,
 starting from Mako `a265ba514e`. The tests used stock RocksDB 11.8.1,
 the [extracted file adapter](../../../third-party/rocksdb-cloud-adapter/README.md)
 and the normal Mako runtime. LocalLog and Raft still own durability.
@@ -55,9 +55,45 @@ set `MAKO_S3_SIM_PORT` to its port and run
 Rust and Clang. AddressSanitizer and leak detection covered the bridge,
 adapter and Rust boundary. The prebuilt engine and SDK were uninstrumented.
 
-## Coverage by milestone
+## Journal tiering
 
-The final isolated runner passed 16 cases with `--direct` and 20 with
+M8 added `--journal-s3-sim` to both shard journal drivers. The [runbook](../../operations/s3-simulation.md)
+covers the four combinations with `--s3-sim`. M9 runs the same Python
+commands above. Each starts a private simulator and exercises the Raft store
+workspace, native bridge, offline tool and runtime. The runner checks for
+fresh SST keys, conditional PUTs and ETag-bound range reads. It rejects
+unexpected journal keys and live deletes.
+
+**Results.** The direct run passed 32 tests. The full run passed 41,
+including the shared cases. The default Raft store passed 47 tests without
+the SDK. Its host protocol suite passed 27 with one ignored. Both proof
+gates passed on the updated runtime, and the sanitizer run passed five
+journal and three portable checkpoint tests.
+
+We also followed the [working-store rollback procedure](../../operations/s3-simulation.md#roll-back-a-working-database-with-a-tiered-journal)
+with the `s3-sim` binaries built without test hooks. A LocalLog shard with
+both tiers enabled checkpointed at index 9. After enrollment and restart,
+the client replaced a value and the shard checkpointed at index 21. A
+rebuild into a local working directory reached index 21 and the client
+read the replacement value with only `--journal-s3-sim` enabled.
+
+| Area | Checks |
+| --- | --- |
+| [Journal filesystem](../../../crates/mako-rocksdb-cloud/tests/journal.rs) | Mixed local and remote SSTs through compaction, abrupt exit, cold reopen, inaccessible storage, stale references, object replacement and file-number reuse. |
+| [Journal authority](../../../src/deptran/raft/store/tests/s3_journal.rs) | Failed probe, lock conflict, wrong identity or durability mode, missing or changed binding, interrupted format switch, missing object and a lost response after a successful PUT. Reopen checks the sequence, term, vote, commit and uncommitted suffix. A later term replaces the flushed suffix while retaining the committed prefix. |
+| [Shard restart and recovery](../../../crates/mako-runtime/tests/support/s3_journal.rs) | LocalLog and Raft with direct RocksDB or Masstree. Kill after a synchronous append, replay from the local WAL, rebuild and roll back the working store while retaining journal placement. Offline tools cannot initiate cutover. |
+| [Three voters](../../../crates/mako-runtime/tests/s3_raft_transfer.rs) | Trimmed snapshot transfer and a commit with the recovered member after leader loss, using local or tiered journals. |
+| [Manager isolation](../../../crates/mako-runtime/tests/support/s3_isolation.rs) | A migration-enabled shard uses both tiers. Its manager retains a local journal, and a gateway can read and write across restart. |
+
+The test simulates an interrupted format switch by recreating the on-disk
+state between marker publications. Process kills exercise WAL restart.
+These tests do not emulate power failure inside a disk controller. Complete
+local loss, S3-only salvage, journal garbage collection and production
+provider behavior are outside this simulation.
+
+## Working-store baseline
+
+The M1–M7 runner passed 16 cases with `--direct` and 20 with
 Masstree enabled, including shared cases in both runs. The full run observed
 542 HTTP 206 responses, three denied GETs, one throttled GET and one lost
 PUT response. The runner also injected an older MANIFEST write into the
@@ -83,14 +119,15 @@ The membership proof verified 617 specification, 543 core and 18 host checks,
 and rejected 33 negative controls. Neither proof verifies the native adapter
 or S3 behavior. Full release CI and live-provider qualification remain separate.
 
-## Cost and latency experiment
+## Working-store cost and latency experiment
 
 [Raw measurements](measure.json) cover a single development build run, one
 replica, 1,024 records, 512-byte values and 4,608 foreground operations.
 The benchmark drives RocksDB directly. It includes sync writes, overwrites,
 flushes, compaction, a portable checkpoint, reopen and two read passes.
-These numbers exclude transaction coordination and consensus. The checkpoint
-time excludes Mako's additional application validation. Cold open measures
+These numbers exclude transaction coordination, consensus and journal
+tiering. The checkpoint time excludes Mako's additional application
+validation. Cold open measures
 a new database handle and cold block cache. The OS page cache was not cleared.
 
 ```sh

@@ -2,7 +2,9 @@
 //! elections or new decisions run here. The existing log lock stays held until
 //! the source is dropped. A caller must quiesce the entire replica group before
 //! converting engines; this is not a rolling-upgrade protocol.
-use crate::{durable::Disk, local, snapshot, Config, LocalConfig, Position, StateMachine};
+use crate::{
+    durable::Disk, local, snapshot, Config, JournalPlacement, LocalConfig, Position, StateMachine,
+};
 use raft_store::{
     journal::{decode_command, RocksLog},
     Codec, RealFs, Record, SnapRef,
@@ -27,7 +29,11 @@ impl Mode {
             Self::Replicated(c) => c.group,
         }
     }
-    fn open(&self, destination: Option<&Path>) -> Result<RocksLog, String> {
+    fn open(
+        &self,
+        destination: Option<&Path>,
+        placement: &JournalPlacement,
+    ) -> Result<RocksLog, String> {
         match self {
             Self::Local(config) => {
                 let mut config = config.clone();
@@ -35,7 +41,7 @@ impl Mode {
                 if let Some(path) = destination {
                     config.directory = path.into();
                 }
-                local::open_log(&config)
+                local::open_log(&config, placement)
             }
             Self::Replicated(config) => {
                 let mut config = config.clone();
@@ -51,7 +57,7 @@ impl Mode {
                 {
                     return Err("invalid offline Raft membership".into());
                 }
-                Disk::open(&config).map(Disk::into_log)
+                Disk::open_with_placement(&config, placement).map(Disk::into_log)
             }
         }
     }
@@ -62,10 +68,22 @@ pub struct Log {
     membership: Option<crate::Membership>,
 }
 impl Log {
-    pub fn open(mut mode: Mode) -> Result<Self, String> {
+    pub fn open(mode: Mode) -> Result<Self, String> {
+        Self::open_with_placement(mode, &JournalPlacement::Local)
+    }
+    /// Reopen an existing authority with its explicit journal placement.
+    /// Creation remains disabled regardless of the caller's bootstrap flag.
+    pub fn open_with_placement(
+        mut mode: Mode,
+        placement: &JournalPlacement,
+    ) -> Result<Self, String> {
+        // Recovery must never opt an existing local source into a new tier.
+        // RocksLog checks this policy under its own directory lock.
+        let existing = placement.existing_only();
+        let placement = &existing;
         let (disk, membership) = if let Mode::Replicated(config) = &mut mode {
             config.create = false;
-            let disk = Disk::open(config)?;
+            let disk = Disk::open_with_placement(config, placement)?;
             config.peers = disk.bootstrap.voters.clone();
             let mut membership = disk.bootstrap.clone();
             if let Some(name) = &disk.state.image {
@@ -85,7 +103,7 @@ impl Log {
             }
             (disk.into_log(), Some(membership))
         } else {
-            (mode.open(None)?, None)
+            (mode.open(None, placement)?, None)
         };
         if matches!(mode, Mode::Local(_))
             && (disk.journal.state.hard.term != 1
@@ -208,7 +226,10 @@ impl Log {
         if position.index == 0 || machine.applied_position()? != position {
             return Err("conversion checkpoint must cover the exact committed cut".into());
         }
-        let mut target = self.mode.open(Some(destination))?;
+        // Conversion never inherits a source replica's remote namespace.
+        let mut target = self
+            .mode
+            .open(Some(destination), &JournalPlacement::Local)?;
         self.disk.journal.copy_to(&mut target.journal)?;
         let image = snapshot::create(
             destination,
@@ -320,7 +341,7 @@ mod tests {
             ..Default::default()
         };
         let mode = Mode::Replicated(config.clone());
-        let mut disk = mode.open(Some(&source)).unwrap();
+        let mut disk = mode.open(Some(&source), &JournalPlacement::Local).unwrap();
         let hard = Hard {
             term: 4,
             vote: 9,

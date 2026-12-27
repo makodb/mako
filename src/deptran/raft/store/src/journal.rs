@@ -152,7 +152,13 @@ impl Journal {
         Ok(())
     }
     pub fn flush(&mut self) -> Result<(), String> {
-        self.base.flush().map_err(|e| e.to_string())
+        if self.failed {
+            return Err("journal requires recovery after an uncertain write".into());
+        }
+        self.base.flush().map_err(|e| {
+            self.failed = true;
+            e.to_string()
+        })
     }
 }
 fn validate_state(state: &SavedState<Vec<u8>>) -> Result<(), String> {
@@ -229,6 +235,11 @@ fn validate_record(state: &SavedState<Vec<u8>>, record: &Record<Vec<u8>>) -> Res
     Ok(())
 }
 
+#[cfg(feature = "rocksdb")]
+mod placement;
+#[cfg(feature = "rocksdb")]
+pub use placement::JournalPlacement;
+
 /// The physical store owns its directory lock through every append and replay.
 #[cfg(feature = "rocksdb")]
 pub struct RocksLog {
@@ -246,6 +257,18 @@ impl RocksLog {
     ) -> Result<Self, String> {
         Self::open_resolved(path, create, sync, |_| Ok((identity, authority.to_vec())))
     }
+    pub fn open_with_placement(
+        path: &std::path::Path,
+        identity: Identity,
+        authority: &[u8],
+        create: bool,
+        sync: bool,
+        placement: &JournalPlacement,
+    ) -> Result<Self, String> {
+        Self::open_resolved_with_placement(path, create, sync, placement, |_| {
+            Ok((identity, authority.to_vec()))
+        })
+    }
     /// Resolve immutable authority under the directory lock. On reopen the
     /// resolver may recover bootstrap metadata but must validate caller identity.
     /// The resulting authority must exactly match the saved bytes.
@@ -253,10 +276,20 @@ impl RocksLog {
         path: &std::path::Path,
         create: bool,
         sync: bool,
+        resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
+    ) -> Result<Self, String> {
+        Self::open_resolved_with_placement(path, create, sync, &JournalPlacement::Local, resolve)
+    }
+
+    pub fn open_resolved_with_placement(
+        path: &std::path::Path,
+        create: bool,
+        sync: bool,
+        placement: &JournalPlacement,
         mut resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
     ) -> Result<Self, String> {
         use crate::base::Base;
-        use std::{fs, io::Write};
+        use std::fs;
         let error = |e: std::io::Error| e.to_string();
         let parent = path
             .parent()
@@ -281,6 +314,7 @@ impl RocksLog {
         if path.join("wal").exists() {
             return Err("legacy segmented WAL requires offline format conversion; existing data was retained".into());
         }
+        placement.preflight(path, create, sync)?;
         let policy: &[u8] = if sync { b"\nsync" } else { b"\nasync" };
         if !path.exists() {
             if !create {
@@ -294,27 +328,26 @@ impl RocksLog {
             }
             fs::create_dir(&side).map_err(error)?;
             fs::create_dir(side.join("images")).map_err(error)?;
+            let fresh = placement.fresh().map_err(error)?;
             {
-                let base = crate::rocks::RocksBase::open_journal(&side.join("base"), true, sync)
-                    .map_err(error)?;
+                let base =
+                    crate::rocks::RocksBase::placed_journal(&side.join("base"), true, sync, &fresh)
+                        .map_err(error)?;
                 let mut journal = Journal::create(Box::new(base), &identity, &authority)?;
                 // Creation always persists the format/identity, including in
                 // explicitly weak async mode, before publishing the directory.
                 journal.flush()?;
-                let mut marker = fs::File::create(side.join("FORMAT")).map_err(error)?;
-                marker.write_all(FORMAT).map_err(error)?;
-                marker.sync_all().map_err(error)?;
             }
+            fresh.publish(&side).map_err(error)?;
             fs::File::open(&side)
                 .and_then(|f| f.sync_all())
                 .map_err(error)?;
             fs::rename(&side, path).map_err(error)?;
         }
-        if fs::read(path.join("FORMAT")).map_err(error)? != FORMAT {
-            return Err("unsupported log directory format".into());
-        }
-        // Also complete interrupted directory publication on reopen.
-        for ancestor in path.ancestors().skip(1) {
+        // Complete interrupted publication on reopen. A FORMAT rename may
+        // already be visible after a crash but still need its directory
+        // synced before the first remote table reference can be installed.
+        for ancestor in path.ancestors() {
             let p = if ancestor.as_os_str().is_empty() {
                 std::path::Path::new(".")
             } else {
@@ -324,16 +357,44 @@ impl RocksLog {
                 .and_then(|f| f.sync_all())
                 .map_err(error)?;
         }
-        let base = crate::rocks::RocksBase::open_journal(&path.join("base"), false, sync)
-            .map_err(error)?;
-        let saved = base.get(KEY_AUTHORITY).map_err(error)?.ok_or("missing log authority")?;
-        let saved = saved.strip_suffix(policy).ok_or("log durability policy mismatch")?;
-        let (identity, mut authority) = resolve(Some(saved))?;
-        authority.extend_from_slice(policy);
-        let journal = Journal::open(Box::new(base), &identity, &authority)?;
-        if create && journal.sequence != 0 {
-            return Err("log already contains records; reopen without create".into());
-        }
+        let mut open = |bound: &JournalPlacement| -> Result<Journal, String> {
+            let base =
+                crate::rocks::RocksBase::placed_journal(&path.join("base"), false, sync, bound)
+                    .map_err(error)?;
+            let saved = base
+                .get(KEY_AUTHORITY)
+                .map_err(error)?
+                .ok_or("missing log authority")?;
+            let saved = saved
+                .strip_suffix(policy)
+                .ok_or("log durability policy mismatch")?;
+            let (identity, mut authority) = resolve(Some(saved))?;
+            authority.extend_from_slice(policy);
+            let journal = Journal::open(Box::new(base), &identity, &authority)?;
+            if create && journal.sequence != 0 {
+                return Err("log already contains records; reopen without create".into());
+            }
+            Ok(journal)
+        };
+        let bound = placement.resolve(path).map_err(error)?;
+        let journal = open(&bound)?;
+        #[cfg(feature = "s3-sim")]
+        let journal = if matches!(bound, JournalPlacement::Local)
+            && matches!(placement, JournalPlacement::Simulation(_))
+        {
+            // Only a healthy, stopped, correctly identified local journal can
+            // opt in. Its native ID and all current SSTs stay in place.
+            drop(journal);
+            let fresh = placement.fresh().map_err(error)?;
+            let JournalPlacement::Simulation(scope) = &fresh else {
+                unreachable!()
+            };
+            scope.probe_journal()?;
+            fresh.publish(path).map_err(error)?;
+            open(&fresh)?
+        } else {
+            journal
+        };
         Ok(Self {
             journal,
             _lock: lock,

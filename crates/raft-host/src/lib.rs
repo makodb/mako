@@ -6,6 +6,7 @@ mod durable;
 mod local;
 pub mod offline;
 pub use local::{LocalConfig, LocalHost};
+pub use raft_store::journal::JournalPlacement;
 mod membership;
 mod membership_core;
 pub use membership::{Membership, MembershipChange};
@@ -238,7 +239,16 @@ pub struct Host {
 }
 impl Host {
     pub fn start(config: Config, machine: Arc<dyn StateMachine>) -> Result<Self, HostError> {
-        runtime::start(config, machine)
+        Self::start_with_placement(config, machine, &JournalPlacement::Local)
+    }
+    /// Placement is specific to this replica's RocksDB journal. Checkpoint
+    /// files and application storage keep their own paths.
+    pub fn start_with_placement(
+        config: Config,
+        machine: Arc<dyn StateMachine>,
+        placement: &JournalPlacement,
+    ) -> Result<Self, HostError> {
+        runtime::start(config, machine, placement.clone())
     }
     pub fn status(&self) -> Status {
         self.shared.status.lock().clone()

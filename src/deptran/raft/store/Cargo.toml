@@ -21,8 +21,10 @@ path = "src/lib.rs"
 [features]
 # The native base is optional; pure log tests remain std only.
 rocksdb = ["dep:rocksdb"]
+s3-sim = ["rocksdb", "dep:mako-rocksdb-cloud"]
 
 [dependencies]
+mako-rocksdb-cloud = { path = "../../../../crates/mako-rocksdb-cloud", features = ["s3-sim"], optional = true }
 rocksdb = { version = "=0.25.0", optional = true }
 
 [lints.rust]
