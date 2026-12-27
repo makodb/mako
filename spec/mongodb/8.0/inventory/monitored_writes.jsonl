@@ -1,0 +1,13 @@
+{"suite": "insertOne", "testIndex": 0, "documents": [{"_id": 1, "x": 11}], "arguments": {"document": {"_id": 2, "x": 22}}}
+{"suite": "insertOne", "testIndex": 1, "documents": [{"_id": 1, "x": 11}], "arguments": {"document": {"_id": 1, "x": 11}}}
+{"suite": "insertMany", "testIndex": 0, "documents": [{"_id": 1, "x": 11}], "arguments": {"documents": [{"_id": 2, "x": 22}]}}
+{"suite": "insertMany", "testIndex": 1, "documents": [{"_id": 1, "x": 11}], "arguments": {"documents": [{"_id": 1, "x": 11}]}}
+{"suite": "updateOne", "testIndex": 0, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "arguments": {"filter": {"_id": {"$gt": 1}}, "update": {"$inc": {"x": 1}}}}
+{"suite": "updateOne", "testIndex": 1, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "arguments": {"filter": {"_id": 4}, "update": {"$inc": {"x": 1}}, "upsert": true}}
+{"suite": "updateOne", "testIndex": 2, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "arguments": {"filter": {"_id": {"$gt": 1}}, "update": {"$unsupported": {"x": 1}}}}
+{"suite": "updateMany", "testIndex": 0, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "arguments": {"filter": {"_id": {"$gt": 1}}, "update": {"$inc": {"x": 1}}}}
+{"suite": "updateMany", "testIndex": 1, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "arguments": {"filter": {"_id": {"$gt": 1}}, "update": {"$unsupported": {"x": 1}}}}
+{"suite": "deleteOne", "testIndex": 0, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "arguments": {"filter": {"_id": {"$gt": 1}}}}
+{"suite": "deleteOne", "testIndex": 1, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "arguments": {"filter": {"_id": {"$unsupported": 1}}}}
+{"suite": "deleteMany", "testIndex": 0, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "arguments": {"filter": {"_id": {"$gt": 1}}}}
+{"suite": "deleteMany", "testIndex": 1, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}], "arguments": {"filter": {"_id": {"$unsupported": 1}}}}

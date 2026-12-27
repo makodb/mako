@@ -1,0 +1,14 @@
+[package]
+name = "mako-spec-observer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+mongodb = { version = "=3.11.0", default-features = false, features = ["sync", "bson-3", "compat-3-3-0", "rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[profile.dev]
+debug = 0

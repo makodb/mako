@@ -1,0 +1,4 @@
+{"path": "src/libbson/tests/test-oid.c", "line": 234, "objectId": "000000000000000000000000", "utc": "1970-01-01T00:00:00Z", "milliseconds": 0}
+{"path": "src/libbson/tests/test-oid.c", "line": 245, "objectId": "7FFFFFFF0000000000000000", "utc": "2038-01-19T03:14:07Z", "milliseconds": 2147483647000}
+{"path": "src/libbson/tests/test-oid.c", "line": 250, "objectId": "800000000000000000000000", "utc": "2038-01-19T03:14:08Z", "milliseconds": 2147483648000}
+{"path": "src/libbson/tests/test-oid.c", "line": 255, "objectId": "FFFFFFFF0000000000000000", "utc": "2106-02-07T06:28:15Z", "milliseconds": 4294967295000}

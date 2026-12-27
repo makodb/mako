@@ -1,0 +1,2 @@
+{"serverApi": {"version": "1"}, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}, {"_id": 4, "x": 44}, {"_id": 5, "x": 55}], "inserts": [{"_id": 6, "x": 66}, {"_id": 7, "x": 77}], "finish": "commitTransaction"}
+{"serverApi": {"version": "1"}, "documents": [{"_id": 1, "x": 11}, {"_id": 2, "x": 22}, {"_id": 3, "x": 33}, {"_id": 4, "x": 44}, {"_id": 5, "x": 55}], "inserts": [{"_id": 6, "x": 66}, {"_id": 7, "x": 77}], "finish": "abortTransaction"}

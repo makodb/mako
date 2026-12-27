@@ -1,0 +1,156 @@
+{
+  "reference": "MongoDB 8.0.38",
+  "candidate_sha256": "9157b72bc39ebced242db15796abdfe080147b85e5ce25d35d874c2356efae84",
+  "verification_correction": "Finalizer V1 expected a list where the two single-response resource functions store one digest. V2 wraps that digest for verification; test outcomes and comparisons are unchanged. The failed finalizer and log are retained.",
+  "reference_sources": {
+    "command": {
+      "tag": "r8.0.38",
+      "paths": [
+        "src/mongo/db/bulk_write_shard_test.cpp",
+        "src/mongo/db/commands/bulk_write.cpp",
+        "src/mongo/db/commands/bulk_write.h",
+        "src/mongo/db/commands/bulk_write.idl",
+        "src/mongo/db/commands/bulk_write_common.cpp",
+        "src/mongo/db/commands/bulk_write_common.h",
+        "src/mongo/db/commands/bulk_write_crud_op.cpp",
+        "src/mongo/db/commands/bulk_write_crud_op.h",
+        "src/mongo/db/commands/bulk_write_parser.cpp",
+        "src/mongo/db/commands/bulk_write_parser.h",
+        "src/mongo/db/s/cluster_bulk_write_cmd_d.cpp",
+        "src/mongo/s/commands/cluster_bulk_write_cmd.h",
+        "src/mongo/s/commands/cluster_bulk_write_cmd_s.cpp",
+        "src/mongo/s/commands/cluster_bulk_write_test.cpp",
+        "src/mongo/s/write_ops/bulk_write_command_modifier.cpp",
+        "src/mongo/s/write_ops/bulk_write_command_modifier.h",
+        "src/mongo/s/write_ops/bulk_write_command_modifier_test.cpp",
+        "src/mongo/s/write_ops/bulk_write_exec.cpp",
+        "src/mongo/s/write_ops/bulk_write_exec.h",
+        "src/mongo/s/write_ops/bulk_write_exec_test.cpp"
+      ],
+      "files": {
+        "src/mongo/db/commands/bulk_write.cpp": {
+          "url": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/bulk_write.cpp",
+          "file": "bulk_write_reference_src_mongo_db_commands_bulk_write.cpp",
+          "sha256": "0212c86dfeae63d0b4168ecae8cdc5e92c42118806d6da37f737784cd7d7da42"
+        },
+        "src/mongo/db/commands/bulk_write.idl": {
+          "url": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/bulk_write.idl",
+          "file": "bulk_write_reference_src_mongo_db_commands_bulk_write.idl",
+          "sha256": "6d8d06dd1a0deb2eb4987fef2bcba452fd4a07318ce6a689884b1dfe546be4d0"
+        },
+        "src/mongo/db/commands/bulk_write_common.cpp": {
+          "url": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/bulk_write_common.cpp",
+          "file": "bulk_write_reference_src_mongo_db_commands_bulk_write_common.cpp",
+          "sha256": "abbd35341dd53fd22e5f34bb9638cfd34be080b35616481d7707892a273eedf8"
+        }
+      }
+    },
+    "reply": {
+      "bulk_write_reference_bulk_write_parser.cpp": {
+        "url": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/bulk_write_parser.cpp",
+        "sha256": "d317652df618e9f61927c7af5d3b93a3d36a66a6f7610623f9969f50d07448f5"
+      },
+      "bulk_write_reference_bulk_write_parser.h": {
+        "url": "https://raw.githubusercontent.com/mongodb/mongo/r8.0.38/src/mongo/db/commands/bulk_write_parser.h",
+        "sha256": "183ea6aed67f2f4d7f240448b8e0e173af4c573d848184697af55c3a3f6ce89e"
+      }
+    }
+  },
+  "captures": {
+    "bulk_write_baseline_v1_observations.json": "0f18bcbf276da0c3e119c503922ce8bc81992e0eea29f77270950d57f7c55690",
+    "bulk_write_baseline_v1_raw_observations.json": "60500218d697617b5ded7125cd022c86ad83cf42fccd0192805de0343f353d86",
+    "bulk_write_baseline_v1_results.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "bulk_write_commands_v1_observations.json": "be522bbf60e328914eba88e6430f4bb5d2e6b9a53cbe5e6b661346d06799fa4c",
+    "bulk_write_commands_v1_raw_observations.json": "d752c67ea989de4cbe7d5782d3e329ba2c0b5d466bf112b68d339ef3fd17b272",
+    "bulk_write_commands_v1_results.json": "3d276c0bc653babea41228db27143d6544980c14d6cfb484489188fb923ab29b",
+    "bulk_write_cursor_v2_observations.json": "a0c57e33915cc7f65598ba5eb0f5b89c63cd8dd5b56da42dd171006e323f1915",
+    "bulk_write_cursor_v2_raw_observations.json": "29dba833f3baa0958b10dbe64a0637bfcf3c1b121f3c7944468cd0e87377e3a2",
+    "bulk_write_cursor_v2_results.json": "eb29e3a95d64fbbeafc9cd695e1459703870d1314a706f78858967735d65cf25",
+    "bulk_write_edges_v1_observations.json": "dc64b4d872d57b3227533af9bd326377a458b6f6eee898fadf2af974080d797d",
+    "bulk_write_edges_v1_raw_observations.json": "5286dcfa0433577a2a32b032132902eef427a3899f2fcf7bf6015a40695fb9f3",
+    "bulk_write_edges_v1_results.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "bulk_write_find_modify_selection_v3_observations.json": "c1bd2b3d42a184bfed842bbd9239e44ecc6f4afa272361ba5485fd4035eaea7f",
+    "bulk_write_find_modify_selection_v3_raw_observations.json": "70dd6786fcea850b1e849feab68a9955dd0de1c656def46daec1490ee0c98723",
+    "bulk_write_find_modify_selection_v3_results.json": "50516628fd619fde338873c9402e5100f03f20557323cebbdda2c53f447df521",
+    "bulk_write_find_modify_v2_observations.json": "0806f7ec3ff559e8e0a0731c8c0b478d1e402f752fc7e993b75b535d871a3818",
+    "bulk_write_find_modify_v2_results.json": "a3413df55640d453cd3f0a589c48b89712838ae86e72dd641354c58ad9f70533",
+    "bulk_write_find_modify_v3_observations.json": "0806f7ec3ff559e8e0a0731c8c0b478d1e402f752fc7e993b75b535d871a3818",
+    "bulk_write_find_modify_v3_results.json": "a3413df55640d453cd3f0a589c48b89712838ae86e72dd641354c58ad9f70533",
+    "bulk_write_focused_v2_observations.json": "20e4ed084b9df23678d64e656f44d577584b7b789fb97ccfc80423576f0448ec",
+    "bulk_write_focused_v2_raw_observations.json": "c0c4355196851e53461847ed670f3728de9281e7e2788c7d715bf92c1da891fe",
+    "bulk_write_focused_v2_results.json": "cd4ca7cbbc65eb57c2120a22536fa57271e6a3afaac2986f5178bfc920c09b02",
+    "bulk_write_focused_v3_observations.json": "20e4ed084b9df23678d64e656f44d577584b7b789fb97ccfc80423576f0448ec",
+    "bulk_write_focused_v3_raw_observations.json": "4a4a6d16d7905d188dd9c34af4450d559825aa27d54bbbaff02b941cc125ada7",
+    "bulk_write_focused_v3_results.json": "cd4ca7cbbc65eb57c2120a22536fa57271e6a3afaac2986f5178bfc920c09b02",
+    "bulk_write_limits_baseline_v2_observations.json": "d881c2098ebcca8a8394ec3dd14312f7b99d3bd42ebce09e8d5e8d6fd7c004b9",
+    "bulk_write_limits_baseline_v2_raw_observations.json": "7e4d9f2d7b18f5d40430804037259a56ce93f81bf91b4352c3f21967a4e72fba",
+    "bulk_write_node_all_v3_results.json": "ab41fdcb1df6958e981f60831012206c5f19b29a0c668726abcaba2bf261a9bb",
+    "bulk_write_node_v1_results.json": "c9d8db48825a4acf0f163d695fdab86d58b5bf2bfde80c81f6f7a482c34c9049",
+    "bulk_write_phases_baseline_v1_observations.json": "44e956d79491420107cfba4b97f9676cb0c30303cc5921eaa7f17b1316384e71",
+    "bulk_write_phases_baseline_v1_raw_observations.json": "d687a73c583f2c9ea041a618dfec856c78d471c7d3aea5fb4f15a0551f6b1f90",
+    "bulk_write_phases_baseline_v1_results.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "bulk_write_phases_v1_observations.json": "8b112c1cd01a6f64ff0bcbf7807a73e5e8f24bc2288081e506c0858aed72c62e",
+    "bulk_write_phases_v1_raw_observations.json": "c8887f5e0055bbf8d76507dd71c5b4157d23b08e77bb54612e0e3374b2497ee8",
+    "bulk_write_phases_v1_results.json": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+    "bulk_write_regression_v3_results.json": "a52132bfdb8fe17d75b9c83107d211e630f97f0093efc1ffed037e53cf3088b2",
+    "bulk_write_resources_v3_observations.json": "149ec9406e52c2ef6d8f6549700f323aa427b54a2b51966b9dd2351a36730d0f",
+    "bulk_write_resources_v3_raw_observations.json": "58250c2a65b37e124e150793621ee883f0ae700b681cae531507bcdb38060aa6",
+    "bulk_write_resources_v3_results.json": "58ce9664c71ce8af94f8839450d3c1d7d73779ffbac883f2f434dfd7eff2eb9d",
+    "probe_bulk_write_constants_v1.json": "b91f3f30fd8f9766937b6bf9a6265ca97e875d0bce05cc2bc3e36d40036ccd85",
+    "probe_bulk_write_cursor_v1.json": "01f83990de688a218bad37c45cec271f174dcaae91191e5bc275abb8fef221a8",
+    "probe_bulk_write_cursor_v1_inputs.json": "d60329067459667c5fa1cb35eae8d7b0992cf404144b5c409aa6a690e9a553db",
+    "probe_bulk_write_edges_v1.json": "2782308d22185dfd01eb5957130e7ba167ac83aa7c6bada11dc1a0b945cfcf47",
+    "probe_bulk_write_limits_v1.json": "61e662f49adc6e074a90a968c3ae8f284655ef2355c4d53c99bbabb66edd65c0",
+    "probe_bulk_write_limits_v1_inputs.json": "45885c1a8b50a8e75e720ad7894c26e15a3cb44c486bc6051de4192dacb6c7ba",
+    "probe_bulk_write_limits_v1_results.json": "8091464a1df3589e5ba8c73b746619d5c734ebc8570f5fca82c3a492c57a1a5a",
+    "probe_bulk_write_oversized_v1_inputs.json": "53dad8f6e6a5539a93218d68bd63e9821fdd7996f812b591a76ba01ade99e018",
+    "probe_bulk_write_oversized_v2.json": "57cc7c027ce34b8a8a01722695ebcc8f1120206c025b60a4406c9c3da7d31f79",
+    "probe_bulk_write_oversized_v2_inputs.json": "e8436f573ef298955b2e26fc9b4fbbf92dc3e9c12d4c3c19667db3fe1f45491d",
+    "probe_bulk_write_oversized_v2_results.json": "3e8a16aa81d7e96228e679f2ad8778f72102095c1afda5b3f63a509477b891b3",
+    "probe_bulk_write_phases_v1.json": "4fa232dff458f73344c4765f0a33c2fadc2e0096072076fbd6e38966425526a6",
+    "probe_bulk_write_reply_sizes_v1.json": "1994093b2ad0899cb5f77458309bcf101b2d1bc37229899462b499d9244e4f51",
+    "probe_bulk_write_reply_sizes_v1_inputs.json": "8408390bba35916964fecff70760f1129c2a7bcf665b1f7a244e79667ac4c989",
+    "probe_bulk_write_reply_sizes_v1_results.json": "3bcc6367fd337d216007b8eb5516a28825800d59ff7e405ede06a86f18d6a526",
+    "probe_bulk_write_v2.json": "8b0179264f02bbe99cabe569de8ccf2204b392362f7abe77a0264c30b2dcd090"
+  },
+  "passing": {
+    "bulk_write_python": 636,
+    "find_modify_binding_python": 6157,
+    "shared_regression_python": 28598,
+    "rust": 204,
+    "node": 52
+  },
+  "historical_differences": {
+    "bulk_write_baseline_v1": 341,
+    "bulk_write_phases_baseline_v1": 176,
+    "bulk_write_commands_v1": 0,
+    "bulk_write_phases_v1": 12,
+    "bulk_write_edges_v1": 11,
+    "bulk_write_limits_baseline_v2": 8
+  },
+  "test_corrections": [
+    "The first malformed-command probe was intercepted by PyMongo before reaching MongoDB; raw OP_MSG preserved all 341 cases.",
+    "The first oversized-result fixture exceeded the index-key-pattern limit during reference setup. The corrected fixture places a large field name inside an indexed value. All eight operation/w combinations, the invalid setup and its failure log remain retained."
+  ],
+  "comparison": "Only command/cursor envelope field order and nonzero cursor identity are normalized. Per-operation results and user BSON remain exact. Large wire replies are retained losslessly as gzip files with verified raw and compressed hashes.",
+  "remaining": [
+    "complete parser, field ordering, option precedence, BSON, namespace and error/resource audits",
+    "multi-write index hints and general planner, cache, explain, interruption and yielding behavior",
+    "collection UUIDs, encryption and other namespace metadata options",
+    "remaining query and update operators, locale-sensitive collations and index families",
+    "schema validation, concern variants and command option combinations",
+    "sessions, retryable writes, transactions, authorization and distributed deployments"
+  ],
+  "post_validation_formatting": {
+    "tests/mongodb/bulk_write_constant_cases.py": {
+      "before_sha256": "fc49b6e4db76486299dba1a8705aff3e92dfcb9abd4c26198f5f89164017b98f",
+      "after_sha256": "d8cba0ba61f7b88972af412ae50ad4080e91c0a2be2b0d85f55c688731f5466f",
+      "change": "Whitespace removed from one otherwise empty line; Python AST including source positions is identical."
+    },
+    "tests/mongodb/bulk_write_phase_cases.py": {
+      "before_sha256": "49a9ba036c3f3738f7ae05b62006527a1eee0be97d9c47b8cda81ecfd5ef2013",
+      "after_sha256": "dce6e84855b9974e3394a5cb091b045e5ed53db13933def8b871909f268fefa4",
+      "change": "Whitespace removed from one otherwise empty line; Python AST including source positions is identical."
+    }
+  }
+}

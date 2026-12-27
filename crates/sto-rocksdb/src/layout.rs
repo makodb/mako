@@ -1,7 +1,9 @@
 //! Private logical addresses for metadata and rows. Only raw user keys/values
 //! reach native user column families. The address prefix is never persisted
 //! there. Catalog, versions and protocol records live in META.
-use mako_rocksdb_store::{BlobError, BlobOp, Blobs, BoundedEntryVisitor, Durability, RocksBlobs};
+use mako_rocksdb_store::{
+    BlobError, BlobOp, Blobs, BlockLayout, BoundedEntryVisitor, Durability, RocksBlobs,
+};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -28,9 +30,15 @@ fn family(names: &BTreeMap<u64, String>, id: u64) -> Result<&str, BlobError> {
         .ok_or_else(|| BlobError(format!("missing column family for table {id}")))
 }
 impl Store {
-    pub fn open_existing_strict(path: &Path, durability: Durability) -> Result<Self, BlobError> {
-        Self::from_native(Arc::new(RocksBlobs::open_existing_strict(
-            path, durability,
+    pub fn open_existing_strict(
+        path: &Path,
+        durability: Durability,
+        block_layout: BlockLayout,
+    ) -> Result<Self, BlobError> {
+        Self::from_native(Arc::new(RocksBlobs::open_existing_strict_with_layout(
+            path,
+            durability,
+            block_layout,
         )?))
     }
 
@@ -154,6 +162,12 @@ impl Blobs for Store {
     }
 }
 impl Snapshot {
+    pub fn native_family(
+        &self,
+        id: u64,
+    ) -> Result<(&mako_rocksdb_store::Snapshot, &str), BlobError> {
+        Ok((&self.native, family(&self.names, id)?))
+    }
     pub fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
         match row(key) {
             Some((id, raw)) => self.native.get_cf(family(&self.names, id)?, raw),

@@ -1,0 +1,2 @@
+{"form": "manual", "chars": ["a", "b"], "size": 16776192, "encoded": 16776223, "fragments": [{"fragment": 1, "of": 3}, {"fragment": 2, "of": 3}, {"fragment": 3, "of": 3}]}
+{"form": "driver", "chars": ["q", "z"], "size": 10485760, "fragments": [{"fragment": 1, "of": 2}, {"fragment": 2, "of": 2}]}

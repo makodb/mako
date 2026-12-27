@@ -1,0 +1,31 @@
+{"case": 1, "line": 19, "projection": {"x": {"$elemMatch": {"a": -6}}}, "input": {"x": [{"a": 1, "b": 4}, {"a": -6, "c": 3}]}, "expected": {"x": [{"a": -6, "c": 3}]}}
+{"case": 2, "line": 21, "projection": {"x": {"$elemMatch": {"a": -6, "c": 3}}}, "input": {"x": [{"a": 1, "b": 4}, {"a": -6, "c": 3}]}, "expected": {"x": [{"a": -6, "c": 3}]}}
+{"case": 3, "line": 23, "projection": {"x": {"$elemMatch": {"a": {"$lt": 1}}}}, "input": {"x": [{"a": 1, "b": 4}, {"a": -6, "c": 3}]}, "expected": {"x": [{"a": -6, "c": 3}]}}
+{"case": 4, "line": 27, "projection": {"x": {"$elemMatch": {"a": {"$gt": 0, "$lt": 2}}}}, "input": {"x": [{"a": 1, "b": 1}, {"a": 1, "b": 2}]}, "expected": {"x": [{"a": 1, "b": 1}]}}
+{"case": 5, "line": 32, "projection": {"x": {"$elemMatch": {"$in": [100, 4, -123]}}}, "input": {"x": [1, 2, 3, 4, 5]}, "expected": {"x": [4]}}
+{"case": 6, "line": 33, "projection": {"x": {"$elemMatch": {"a": {"$in": [1]}}}}, "input": {"x": [{"a": 1, "b": 2}, {"a": 2, "c": 3}, {"a": 1, "d": 5}]}, "expected": {"x": [{"a": 1, "b": 2}]}}
+{"case": 7, "line": 36, "projection": {"x": {"$elemMatch": {"$nin": [4, 5, 6]}}}, "input": {"x": [1, 2, 3, 4, 5]}, "expected": {"x": [1]}}
+{"case": 8, "line": 37, "projection": {"x": {"$elemMatch": {"$all": [1]}}}, "input": {"x": [1, 2, 3, 4, 5]}, "expected": {"x": [1]}}
+{"case": 9, "line": 40, "projection": {"x": {"$elemMatch": {}}}, "input": {"x": ["string", 123, [1, 2, 3], {"a": 1}]}, "expected": {"x": [[1, 2, 3]]}}
+{"case": 10, "line": 42, "projection": {"x": {"$elemMatch": {}}}, "input": {"x": ["string", 123, {"a": 1}]}, "expected": {"x": [{"a": 1}]}}
+{"case": 11, "line": 45, "projection": {"x": {"$elemMatch": {"$elemMatch": {"$gt": 5, "$lt": 7}}}}, "input": {"x": [[1, 2, 3], [4, 5, 6], [7, 8, 9]]}, "expected": {"x": [[4, 5, 6]]}}
+{"case": 12, "line": 52, "projection": {"x": {"$elemMatch": {"a": "string"}}}, "input": {"x": [{"a": "string", "b": {"$date": 1234}}, {"a": {"$oid": "0102030405060708090a0b0c"}, "b": 1.2345}, {"a": "string2", "b": {"$date": 1234}}]}, "expected": {"x": [{"a": "string", "b": {"$date": 1234}}]}}
+{"case": 13, "line": 61, "projection": {"x": {"$elemMatch": {"a": {"$regexLiteral": "ring2"}}}}, "input": {"x": [{"a": "string", "b": {"$date": 1234}}, {"a": {"$oid": "0102030405060708090a0b0c"}, "b": 1.2345}, {"a": "string2", "b": {"$date": 1234}}]}, "expected": {"x": [{"a": "string2", "b": {"$date": 1234}}]}}
+{"case": 14, "line": 70, "projection": {"x": {"$elemMatch": {"a": {"$type": 2}}}}, "input": {"x": [{"a": "string", "b": {"$date": 1234}}, {"a": {"$oid": "0102030405060708090a0b0c"}, "b": 1.2345}, {"a": "string2", "b": {"$date": 1234}}]}, "expected": {"x": [{"a": "string", "b": {"$date": 1234}}]}}
+{"case": 15, "line": 79, "projection": {"x": {"$elemMatch": {"a": {"$ne": 1}}}}, "input": {"x": [{"a": 1, "b": 2}, {"a": 2, "c": 3}, {"a": 1, "d": 5}]}, "expected": {"x": [{"a": 2, "c": 3}]}}
+{"case": 16, "line": 82, "projection": {"x": {"$elemMatch": {"d": {"$exists": true}}}}, "input": {"x": [{"a": 1, "b": 2}, {"a": 2, "c": 3}, {"a": 1, "d": 5}], "y": [{"aa": 1, "bb": 2}, {"aa": 2, "cc": 3}, {"aa": 1, "dd": 5}]}, "expected": {"x": [{"a": 1, "d": 5}]}}
+{"case": 17, "line": 88, "projection": {"x": {"$elemMatch": {"a": {"$mod": [2, 0]}}}}, "input": {"x": [{"a": 1, "b": 2}, {"a": 2, "c": 3}, {"a": 1, "d": 5}], "y": [{"aa": 1, "bb": 2}, {"aa": 2, "cc": 3}, {"aa": 1, "dd": 5}]}, "expected": {"x": [{"a": 2, "c": 3}]}}
+{"case": 18, "line": 94, "projection": {"_id": 0, "x": {"$elemMatch": {"a": 1}}, "y": {"$elemMatch": {"c": 3}}}, "input": {"x": [{"a": 1, "b": 2}, {"a": 3, "b": 4}], "y": [{"c": 1, "d": 2}, {"c": 3, "d": 4}]}, "expected": {"x": [{"a": 1, "b": 2}], "y": [{"c": 3, "d": 4}]}}
+{"case": 19, "line": 97, "projection": {"x": {"$elemMatch": {"$gt": 2, "$lt": 4}}}, "input": {"x": [1, 2, 4, 3, 5]}, "expected": {"x": [3]}}
+{"case": 20, "line": 98, "projection": {"x": {"$elemMatch": {"$or": [{"a": {"$eq": 4}}, {"$and": [{"a": {"$mod": [12, 0]}}, {"a": {"$mod": [15, 0]}}]}]}}}, "input": {"x": [{"a": 1}, {"a": 180}, {"a": 4}]}, "expected": {"x": [{"a": 180}]}}
+{"case": 21, "line": 104, "projection": {"x": {"$elemMatch": {"$id": "id0"}}}, "input": {"x": [{"$ref": "otherCollection", "$id": "id0", "$db": "contract"}, {"$ref": "otherCollection", "$id": "id1", "$db": "contract"}, {"$ref": "otherCollection2", "$id": "id2", "$db": "contract"}]}, "expected": {"x": [{"$ref": "otherCollection", "$id": "id0", "$db": "contract"}]}}
+{"case": 22, "line": 114, "projection": {"x": {"$elemMatch": {"$ref": "otherCollection2"}}}, "input": {"x": [{"$ref": "otherCollection", "$id": "id0", "$db": "contract"}, {"$ref": "otherCollection", "$id": "id1", "$db": "contract"}, {"$ref": "otherCollection2", "$id": "id2", "$db": "contract"}]}, "expected": {"x": [{"$ref": "otherCollection2", "$id": "id2", "$db": "contract"}]}}
+{"case": 23, "line": 124, "projection": {"x": {"$elemMatch": {"$db": "contract"}}}, "input": {"x": [{"$ref": "otherCollection", "$id": "id0", "$db": "contract"}, {"$ref": "otherCollection", "$id": "id1", "$db": "contract"}, {"$ref": "otherCollection2", "$id": "id2", "$db": "contract"}]}, "expected": {"x": [{"$ref": "otherCollection", "$id": "id0", "$db": "contract"}]}}
+{"case": 24, "line": 135, "projection": {"x": {"$elemMatch": {"$gt": 2}}}, "input": {"x": {"a": 123}, "d": 456}, "expected": {}}
+{"case": 25, "line": 136, "projection": {"x": {"$elemMatch": {"$gt": 2}}, "d": 1}, "input": {"x": {"a": 123}, "d": 456}, "expected": {"d": 456}}
+{"case": 26, "line": 137, "projection": {"x": {"$elemMatch": {"$gt": 2}}, "d": 0}, "input": {"x": {"a": 123}, "d": 456}, "expected": {}}
+{"case": 27, "line": 140, "projection": {"x": {"$elemMatch": {}}}, "input": {"x": ["string", 123, {"b": 123}]}, "expected": {"x": [{"b": 123}]}}
+{"case": 28, "line": 141, "projection": {"x": {"$elemMatch": {}}}, "input": {"x": ["string", 123, [1, 2, 3]]}, "expected": {"x": [[1, 2, 3]]}}
+{"case": 29, "line": 142, "projection": {"x": {"$elemMatch": {"$or": [{}, {}]}}}, "input": {"x": ["string", 123, {"b": 123}]}, "expected": {"x": [{"b": 123}]}}
+{"case": 30, "line": 144, "projection": {"x": {"$elemMatch": {"$or": [{}, {}]}}}, "input": {"x": ["string", 123, [1, 2, 3]]}, "expected": {"x": [[1, 2, 3]]}}
+{"case": 31, "line": 148, "projection": {"x": {"$elemMatch": {"$lt": 0}}}, "input": {"x": [1, 2, 3]}, "expected": {}}

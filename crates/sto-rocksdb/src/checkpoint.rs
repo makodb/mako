@@ -177,7 +177,11 @@ impl Database {
         let rocks = if current.name == name {
             current.rocks.clone()
         } else {
-            Arc::new(open_image(&self.root.join(&name), self.sync_writes)?)
+            Arc::new(open_image(
+                &self.root.join(&name),
+                self.sync_writes,
+                self.block_layout,
+            )?)
         };
         if rocks.get(crate::distributed::IDENTITY)?.as_deref() != Some(identity) {
             return Err(Error::Corruption(
@@ -212,18 +216,20 @@ impl Database {
                 return Err(Error::Corruption("checkpoint term mismatch".into()));
             }
             let name = self.stage_checkpoint_locked(source, expected)?;
-            #[cfg(feature = "s3-sim")]
             let (name, rocks) = match &self.placement {
+                crate::Placement::Local => {
+                    let rocks = Arc::new(open_image(
+                        &self.root.join(&name),
+                        self.sync_writes,
+                        self.block_layout,
+                    )?);
+                    (name, rocks)
+                }
+                #[cfg(feature = "s3-sim")]
                 crate::Placement::Simulation(base) => {
                     crate::directory::import_cloud(&self.root, &self.root.join(&name), base)?
                 }
-                crate::Placement::Local => {
-                    let rocks = Arc::new(open_image(&self.root.join(&name), self.sync_writes)?);
-                    (name, rocks)
-                }
             };
-            #[cfg(not(feature = "s3-sim"))]
-            let rocks = Arc::new(open_image(&self.root.join(&name), self.sync_writes)?);
             if read_position(&rocks)? != expected {
                 return Err(Error::Corruption("staged position changed".into()));
             }
@@ -366,7 +372,7 @@ fn validate_native(
             "missing native checkpoint CURRENT".into(),
         ));
     }
-    let rocks = open_image(path, sync_writes)?;
+    let rocks = open_image(path, sync_writes, crate::BlockLayout::Default)?;
     validate_contents(&rocks, group, position, sync_writes, distributed)
 }
 fn validate_contents(
@@ -428,9 +434,14 @@ fn sync_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn open_image(path: &Path, sync_writes: bool) -> Result<RocksBlobs> {
+fn open_image(
+    path: &Path,
+    sync_writes: bool,
+    block_layout: crate::BlockLayout,
+) -> Result<RocksBlobs> {
     Ok(RocksBlobs::open_existing_strict(
         path,
         durability(sync_writes),
+        block_layout,
     )?)
 }

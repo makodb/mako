@@ -1,0 +1,802 @@
+{
+  "parent_commit": "7cb9b94762d33581d6bb4ffc4533adfb3490b0e1",
+  "complete": false,
+  "inventory_audited": false,
+  "candidate_binary": "mako-mongodb-index-secondary-explain-prototype-v3",
+  "candidate_sha256": "ba4e7a5e52d9e93909c7989a789a89976a640e86ac19deb6a4c19e4885a6c0f1",
+  "reference": {
+    "version": "8.0.38",
+    "sha256": "ef7e49b6b3fd6ba2a7214d0592ce073badf8bddbc5e966c83ad5e41dc34af0b2"
+  },
+  "validation": {
+    "parent_commit": "7cb9b94762d33581d6bb4ffc4533adfb3490b0e1",
+    "root": "/home/users/shuai/mako-archive/mongodb8-build-20261204/index-secondary-explain-prototype-v3",
+    "all_gates_passed": true,
+    "complete": false,
+    "inventory_audited": false,
+    "build": {
+      "exit": 0,
+      "files": 968,
+      "steps": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--manifest-path",
+            "crates/Cargo.toml",
+            "-p",
+            "mako-mongodb",
+            "--lib",
+            "--locked",
+            "--offline",
+            "document::secondary_explain_tests::"
+          ],
+          "exit": 0
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--manifest-path",
+            "crates/Cargo.toml",
+            "-p",
+            "mako-mongodb",
+            "-p",
+            "mako-mongodb-compression",
+            "-p",
+            "mako-mongodb-decimal",
+            "-p",
+            "mako-mongodb-calendar",
+            "-p",
+            "sto-rocksdb",
+            "--all-targets",
+            "--locked",
+            "--offline"
+          ],
+          "exit": 0
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--manifest-path",
+            "crates/Cargo.toml",
+            "-p",
+            "pcre2",
+            "--lib",
+            "--locked",
+            "--offline"
+          ],
+          "exit": 0
+        },
+        {
+          "command": [
+            "cargo",
+            "clippy",
+            "--manifest-path",
+            "crates/Cargo.toml",
+            "-p",
+            "mako-mongodb",
+            "-p",
+            "mako-mongodb-compression",
+            "-p",
+            "mako-mongodb-decimal",
+            "-p",
+            "mako-mongodb-calendar",
+            "-p",
+            "sto-rocksdb",
+            "-p",
+            "mrx-rocks",
+            "--all-targets",
+            "--locked",
+            "--offline",
+            "--no-deps",
+            "--",
+            "-D",
+            "warnings"
+          ],
+          "exit": 0
+        },
+        {
+          "command": [
+            "cargo",
+            "build",
+            "--manifest-path",
+            "crates/Cargo.toml",
+            "-p",
+            "mako-mongodb",
+            "--bin",
+            "mako-mongodb",
+            "--locked",
+            "--offline"
+          ],
+          "exit": 0
+        }
+      ],
+      "binary": "mako-mongodb-index-secondary-explain-prototype-v3",
+      "sha256": "ba4e7a5e52d9e93909c7989a789a89976a640e86ac19deb6a4c19e4885a6c0f1"
+    },
+    "native_tests": 418,
+    "native_focused_repeats_excluded": 1,
+    "native_fixture_cases": 3456,
+    "native_changes": [
+      "crates/mako-mongodb/src/document.rs",
+      "crates/mako-mongodb/src/document_explain.rs",
+      "crates/mako-mongodb/src/projection.rs",
+      "crates/mako-mongodb/src/query_explain.rs",
+      "crates/mako-mongodb/src/query_explain_index.rs",
+      "crates/mako-mongodb/src/query_partial_implication.rs",
+      "crates/mako-mongodb/src/secondary_explain.rs",
+      "crates/mako-mongodb/src/secondary_explain_tests.rs",
+      "crates/mako-mongodb/src/secondary_scan.rs",
+      "crates/mako-mongodb/tests/fixtures/secondary_explain.hex"
+    ],
+    "native_manifest_sha256": "7de25b257f9b0c2ec4f9657a68f6cf3ef8009e923ccea0f18b2b90d2e8d54e8b",
+    "runtime": {
+      "new": {
+        "exit": 0,
+        "checks": 3470,
+        "results": {
+          "protocol_cases": 14,
+          "index_secondary_explain": 3456
+        }
+      },
+      "explain": {
+        "exit": 0,
+        "checks": 9473,
+        "results": {
+          "explain_envelopes": 389,
+          "explain_find": 1123,
+          "explain_wire": 144,
+          "explain_identifier_ranges": 1224,
+          "explain_identifier_values": 1242,
+          "explain_index_points": 720,
+          "explain_nested_find": 770,
+          "explain_point_forms": 144,
+          "explain_point_values": 414,
+          "explain_sort_bounds": 72,
+          "explain_sort": 1647,
+          "explain_sort_options": 1296,
+          "explain_sort_paths": 288
+        }
+      },
+      "hashed": {
+        "exit": 0,
+        "checks": 3520,
+        "results": {
+          "index_hashed_read": 1536,
+          "index_hashed_collision": 256,
+          "index_hashed_pattern_hint": 192,
+          "index_hashed_total_order": 1536
+        }
+      }
+    },
+    "runtime_manifests": {
+      "index-secondary-explain-regression-new-v3-inputs.json": "e1e38e51a9dff1e3616166b603b49e86cfb5fcd3ba024598590b99e1ccb9fe85",
+      "index-secondary-explain-regression-explain-v3-inputs.json": "b128ad004b370c55e8a77dc99c3d9e07b5e43a66441d6774a3b1c6eaa81a3060",
+      "index-secondary-explain-regression-hashed-v3-inputs.json": "7bc3e3a9669c41e337d37f8ee6a84b997dcb0a92b03d519a21942afadd5e3c55",
+      "index-secondary-explain-node-all-v3_inputs.json": "fba3a4602af5fd7dc2ca02be9be397a21489f4213cff406425a777acaf486c00"
+    },
+    "distinct_targeted_python": 16449,
+    "protocol_checks": 14,
+    "node_scenarios": 95,
+    "new_registered_python": 3456,
+    "new_node_scenarios": 1,
+    "new_node_explain_requests": 222,
+    "spec_sha256": "eef49790db1248c0379244831600a8bfc27968e4f9abef1499418449fabd99b0",
+    "additional_sources": {
+      "tests/mongodb/index_secondary_explain_cases.py": "index_secondary_explain_cases_draft_v1.py",
+      "tests/mongodb/index_secondary_explain_driver.mjs": "index_secondary_explain_driver_draft_v1.mjs"
+    },
+    "additional_sha256": {
+      "tests/mongodb/index_secondary_explain_cases.py": "a49516e8cb8d8015f03e7310a049830331ea2f010d57fb3897c2b1dd61f815d4",
+      "tests/mongodb/index_secondary_explain_driver.mjs": "abeb9e3f876da498cd9098b57bd1c573214b322a26d3589d3bed0dc53d487507"
+    },
+    "registered_expectations_not_full_pass": {
+      "python_including_24_safety": 2041865,
+      "node_scenarios": 95
+    },
+    "scope": "Single scalar ordinary, sparse, partial and hashed secondary find plans. Exact stage types, BSON predicates/bounds and work counters; six reverse SDK explains. Multikey, covered, merge, trial, blocking sorts, broader endpoints and failure/resource/cancellation audits remain pending."
+  },
+  "artifacts": {
+    "index-secondary-explain-preparation-v1.json": {
+      "sha256": "e53e376fefdb0df00d630b5155b7bf7e841c1c7a4dffaa9474343acddff27546",
+      "bytes": 374
+    },
+    "index-secondary-explain-reference-v1-source.zip": {
+      "sha256": "ac54e28eb456fe92556016a71df82435fc46d73700d949c26e9580d63bc67d28",
+      "bytes": 2687479
+    },
+    "index-secondary-explain-reference-v1-inputs.json": {
+      "sha256": "d55e98600c27b5c56bec87ec02f6662d95849036c58b60869a92759a6a2d64e4",
+      "bytes": 86910
+    },
+    "index-secondary-explain-reference-v1-server.log": {
+      "sha256": "c86cac00922b742a32bbe8e14af475e46c38a043ae285d6c82b4c811140ff95c",
+      "bytes": 6541188
+    },
+    "index-secondary-explain-reference-v1-observations.json": {
+      "sha256": "6ce7ac6ac1603c152595c86dee36d431e812a26d2fb5f15251a1f600381824cb",
+      "bytes": 23005203
+    },
+    "index-secondary-explain-reference-v1-result.json": {
+      "sha256": "06fc10542c4bfa0f43e8cc3716b827ba81ab4463683faac1223446abf80cd4ad",
+      "bytes": 33
+    },
+    "index-secondary-explain-baseline-v1-source.zip": {
+      "sha256": "f5b03594a64252217076222222ad184a77f74df361f1fb77c069780d1a0674f5",
+      "bytes": 2687479
+    },
+    "index-secondary-explain-baseline-v1-inputs.json": {
+      "sha256": "616dbba347b9c60899b31a2aa40ddd072ab9290287bbacd97725e262ceff1e3d",
+      "bytes": 86910
+    },
+    "index-secondary-explain-baseline-v1-native-binding.json": {
+      "sha256": "d08379bf5a8591e8b87222803d135973d732ed0f9d7cf88b3e9ed7a5f1ebbae8",
+      "bytes": 126198
+    },
+    "index-secondary-explain-baseline-v1-server.log": {
+      "sha256": "88cd1a3e770486a3c02d0b1e7e3b05109ffff3d8d59d9854d0294e5c1c2005ec",
+      "bytes": 36
+    },
+    "index-secondary-explain-baseline-v1-observations.json": {
+      "sha256": "d14b1e687de4ade9fd284b5a4a2a3598c810cfce25ea4456536243e590d2a14b",
+      "bytes": 5257899
+    },
+    "index-secondary-explain-baseline-v1-result.json": {
+      "sha256": "06fc10542c4bfa0f43e8cc3716b827ba81ab4463683faac1223446abf80cd4ad",
+      "bytes": 33
+    },
+    "index-secondary-explain-baseline-v1-analysis.json": {
+      "sha256": "83a1b1f0ff0d2caeeefcfc84770c3b49c0b51c2931bd2a0983874a701537b7a4",
+      "bytes": 1139
+    },
+    "index-secondary-explain-reference-plan-samples-v1.json": {
+      "sha256": "c23dcb4def181a516328beae073ca242a33cc848d1efc697aafa937e290149cc",
+      "bytes": 97089
+    },
+    "index-secondary-explain-native-fixture-v1.json": {
+      "sha256": "21b5b8d7faf3f64ed2110c10e0e85e247fc308589567fd0d435c7614557dc8ae",
+      "bytes": 382
+    },
+    "index-secondary-explain-comparator-v1.json": {
+      "sha256": "a35e9c53553aac7b0b2fbe04f34bea6ff6b1489696a04ab5371378b053e744ae",
+      "bytes": 382
+    },
+    "index-secondary-explain-copy-retry-v1.json": {
+      "sha256": "5fdec3f66b726e86e1d6344d8d8442a3f8bd3d1650eca4bc04121bf7259452b2",
+      "bytes": 369
+    },
+    "index-secondary-explain-regression-specs-v1.json": {
+      "sha256": "eef49790db1248c0379244831600a8bfc27968e4f9abef1499418449fabd99b0",
+      "bytes": 1864
+    },
+    "index-secondary-explain-prototype-v1-base.json": {
+      "sha256": "1a7d0e796025daa3208c1c98780438e750cae05cfc4e1444d1ef37dec71c58ad",
+      "bytes": 576
+    },
+    "index-secondary-explain-prototype-v1-preparation.json": {
+      "sha256": "b8ee770453a6de8831ce637659ad1ad4c01f904d893ac26cfd58ad847da7df6b",
+      "bytes": 1636
+    },
+    "index-secondary-explain-prototype-native-v1.log": {
+      "sha256": "7ff7945aa8e9012d1062c17dde2f27f45fd9b66cce1681cf51fd1cd91e97b6a2",
+      "bytes": 41864
+    },
+    "index-secondary-explain-prototype-native-v1-inputs.json": {
+      "sha256": "5357f60be944bc92996d29f4c0f17c06da4fc39355f5cfc37a98225d066ccb96",
+      "bytes": 119696
+    },
+    "index-secondary-explain-prototype-native-v1-source.zip": {
+      "sha256": "c45ca218dc8729fbeff9e81ae1758aa0e0b8d32c444822218a9e8ea28a020206",
+      "bytes": 10873368
+    },
+    "index-secondary-explain-prototype-native-v1-result.json": {
+      "sha256": "4c4a33f5f1c69d0e151e02dfc3b4b034fc7c897cc668f53d9c91bfb4854cd946",
+      "bytes": 341
+    },
+    "index-secondary-explain-prototype-native-v1.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "index-secondary-explain-prototype-v2-base.json": {
+      "sha256": "ee92357dcbb461737894733b3e2ddaab4aa6817eb939aa782ec92c0fe9b5d794",
+      "bytes": 461
+    },
+    "index-secondary-explain-prototype-v2-preparation.json": {
+      "sha256": "4dd6fe632ce9e9242fa514b4d7d6ddfe3acfe3ec93ac70520c7d417b327ea5cb",
+      "bytes": 928
+    },
+    "index-secondary-explain-prototype-native-v2.log": {
+      "sha256": "ee4f85f53e8495cb0c3941a3e01f12b67449c4d26dc55eebb8a8381f368d3c28",
+      "bytes": 45244
+    },
+    "index-secondary-explain-prototype-native-v2-inputs.json": {
+      "sha256": "c2b78a3aaea15e3fdab4fae0bfae48bd873ea7d3efb974e4fdb1c8d12795c932",
+      "bytes": 119696
+    },
+    "index-secondary-explain-prototype-native-v2-source.zip": {
+      "sha256": "588d164c25e7022decb2b2522db579e1d76ca5daefbd4b95fb823e21a27a8329",
+      "bytes": 10873775
+    },
+    "index-secondary-explain-prototype-native-v2-result.json": {
+      "sha256": "4c4a33f5f1c69d0e151e02dfc3b4b034fc7c897cc668f53d9c91bfb4854cd946",
+      "bytes": 341
+    },
+    "index-secondary-explain-prototype-native-v2.exit": {
+      "sha256": "39b8dc3fc8b44765c8e6f1adee04c5b465e555ab791cc42d0d9e810d5b64297c",
+      "bytes": 4
+    },
+    "index-secondary-explain-diagnostic-v2-build.log": {
+      "sha256": "d418cb662a96be796a49e37b0df1287bb81a695ea293a9e7938015ab7bbb7272",
+      "bytes": 5105
+    },
+    "index-secondary-explain-diagnostic-v2-build.json": {
+      "sha256": "983a6cc8c276be2cffa0e5b1a862510a4faf7aeb2298d243cd090765f210befe",
+      "bytes": 320
+    },
+    "index-secondary-explain-diagnostic-v2-source.zip": {
+      "sha256": "16bc53dc0f9296b4cb3e2c46e764c391fed45ef9593cd068098f111982505c21",
+      "bytes": 2787807
+    },
+    "index-secondary-explain-diagnostic-v2-inputs.json": {
+      "sha256": "c7c6069503e04eba9a53c5f24b5697cc310e73cd30567a94e5987d0b3a1f6027",
+      "bytes": 89406
+    },
+    "index-secondary-explain-diagnostic-v2-native-binding.json": {
+      "sha256": "6d5e733ba0b47537ed406a913a3d7a1fa1b8f43cd26f40ee1cf7ac2cdf5bc55d",
+      "bytes": 121996
+    },
+    "index-secondary-explain-diagnostic-v2-server.log": {
+      "sha256": "bd5a542e93d1ffc08acc8a196d83bf538f9e413b04bdd2422f810af92d372470",
+      "bytes": 36
+    },
+    "index-secondary-explain-diagnostic-v2-observations.json": {
+      "sha256": "2bfee77f3bd873cdc0bc3a94f7f0c21926cf224dfe0f275d7d7113e51b6be5cd",
+      "bytes": 17444883
+    },
+    "index-secondary-explain-diagnostic-v2-result.json": {
+      "sha256": "06fc10542c4bfa0f43e8cc3716b827ba81ab4463683faac1223446abf80cd4ad",
+      "bytes": 33
+    },
+    "index-secondary-explain-prototype-v3-base.json": {
+      "sha256": "a01d02f1ba8c25106a2f7f33f35a3f5bc39ab11cdf5128f93a9b6244ba712b9d",
+      "bytes": 461
+    },
+    "index-secondary-explain-diagnostic-v2-analysis.json": {
+      "sha256": "5a62c1dad1fc514eaa3b7876423d6c29c2b9120ace2893ee0c8fabfb6c2dbed8",
+      "bytes": 161144
+    },
+    "index-secondary-explain-prototype-v3-preparation.json": {
+      "sha256": "ab512389c1b3543a62435b2bf98ebdb36dbc4c13b6e0b60c7ea7df4b98a41740",
+      "bytes": 1221
+    },
+    "index-secondary-explain-prototype-native-v3.log": {
+      "sha256": "f1ff28efca6b9118947d68613d1bf559edd78d3120d30de7d371f9f077e71642",
+      "bytes": 63925
+    },
+    "index-secondary-explain-prototype-native-v3-inputs.json": {
+      "sha256": "7de25b257f9b0c2ec4f9657a68f6cf3ef8009e923ccea0f18b2b90d2e8d54e8b",
+      "bytes": 119696
+    },
+    "index-secondary-explain-prototype-native-v3-source.zip": {
+      "sha256": "ac47ef73511775ebf6e09788cd786c8a390afe3b4deb17fe420a921d9ea27e2f",
+      "bytes": 10874657
+    },
+    "index-secondary-explain-prototype-native-v3-result.json": {
+      "sha256": "352224f5ec070449d47f767eaf82bc5783494cf1363bcca102b245ca9df2a745",
+      "bytes": 1946
+    },
+    "index-secondary-explain-prototype-native-v3.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "index-secondary-explain-node-all-v3-native-binding.json": {
+      "sha256": "eeb27c61fd91034c6ec9d859b130cb44d9682d2a44663af23d0a0d2b4210b5f2",
+      "bytes": 123810
+    },
+    "index-secondary-explain-node-all-v3-frozen.zip": {
+      "sha256": "fce40a6071f1ec331ba83f9e91dfb1bc021afc094aea578594b9b34844988dbf",
+      "bytes": 2788346
+    },
+    "index-secondary-explain-regression-explain-v3-source.zip": {
+      "sha256": "bd0a92a914199b5f891d9aff4a35427e33a60d805f8db4c5857436ae695dad71",
+      "bytes": 5313293
+    },
+    "index-secondary-explain-regression-hashed-v3-source.zip": {
+      "sha256": "bd0a92a914199b5f891d9aff4a35427e33a60d805f8db4c5857436ae695dad71",
+      "bytes": 5313293
+    },
+    "index-secondary-explain-regression-new-v3-source.zip": {
+      "sha256": "bd0a92a914199b5f891d9aff4a35427e33a60d805f8db4c5857436ae695dad71",
+      "bytes": 5313293
+    },
+    "index-secondary-explain-node-all-v3-reference-binding.json": {
+      "sha256": "a8ad3dec171af0eeeece95686398c70d17e38022a6da6ec637f372d18090ef2d",
+      "bytes": 180
+    },
+    "index-secondary-explain-node-all-v3_inputs.json": {
+      "sha256": "fba3a4602af5fd7dc2ca02be9be397a21489f4213cff406425a777acaf486c00",
+      "bytes": 89055
+    },
+    "index-secondary-explain-node-all-v3_mako.log": {
+      "sha256": "b9beeb2bdf7df3312b9e679995d00ea10fab78e4133f8cbae8f16135aa3df82e",
+      "bytes": 457
+    },
+    "index-secondary-explain-regression-hashed-v3-inputs.json": {
+      "sha256": "7bc3e3a9669c41e337d37f8ee6a84b997dcb0a92b03d519a21942afadd5e3c55",
+      "bytes": 228443
+    },
+    "index-secondary-explain-regression-hashed-v3-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "index-secondary-explain-regression-hashed-v3-reference.log": {
+      "sha256": "0cd350c8e3a6803c72e7cab27f9305376381c16e5daf3d4aec6ee6f98c7a952c",
+      "bytes": 17770532
+    },
+    "index-secondary-explain-regression-hashed-v3-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "index-secondary-explain-regression-new-v3-inputs.json": {
+      "sha256": "e1e38e51a9dff1e3616166b603b49e86cfb5fcd3ba024598590b99e1ccb9fe85",
+      "bytes": 228199
+    },
+    "index-secondary-explain-regression-new-v3-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "index-secondary-explain-regression-new-v3-reference.log": {
+      "sha256": "e87be6bb837e8da3cd27b7dc68d85b6f05c3d29d23349c44a079bf5a63c506c1",
+      "bytes": 6553368
+    },
+    "index-secondary-explain-regression-new-v3-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "index-secondary-explain-regression-explain-v3-inputs.json": {
+      "sha256": "b128ad004b370c55e8a77dc99c3d9e07b5e43a66441d6774a3b1c6eaa81a3060",
+      "bytes": 229038
+    },
+    "index-secondary-explain-regression-explain-v3-frames.zip": {
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "bytes": 22
+    },
+    "index-secondary-explain-regression-explain-v3-reference.log": {
+      "sha256": "3083ca5ba6ff2ccf98c23b0aaa9d2599fe849d8270cf03927ad4c92852f5186d",
+      "bytes": 8576081
+    },
+    "index-secondary-explain-regression-explain-v3-mako.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "index-secondary-explain-regression-explain-v3-results.json": {
+      "sha256": "3123bf8316248323f71f96989d0d1e4bdfd6a7e2d4d9cc43cf7d829b9f61d801",
+      "bytes": 388
+    },
+    "index-secondary-explain-regression-new-v3-index_secondary_explain-127.0.0.1_49125-1-observations.json": {
+      "sha256": "ced063c461e1f054b50e0a655af28f98d68969ade028409663ffdf204ccafa2b",
+      "bytes": 23005203
+    },
+    "index-secondary-explain-regression-hashed-v3-index_hashed_read-127.0.0.1_39921-1-observations.json": {
+      "sha256": "fcb07d7363fcea7c37a8650a4f4b925f0833558e6f922cc2d7e3926e88188366",
+      "bytes": 14528961
+    },
+    "index-secondary-explain-node-all-v3_results.json": {
+      "sha256": "44ceaa07fcce1e3b824a1a7e0d08b2fdac812489d8a9e7fd48f68cdf0c9fd7aa",
+      "bytes": 27
+    },
+    "index-secondary-explain-regression-new-v3-index_secondary_explain-127.0.0.1_40009-1-observations.json": {
+      "sha256": "bd734419edcbda0309188fa425ec1fdad9a4dd9d16820408c9b06d1aed6611a8",
+      "bytes": 17444883
+    },
+    "index-secondary-explain-regression-new-v3-results.json": {
+      "sha256": "762415a0d9a017a6e37eaafe0f263200b29ff3eb581c7746f9ab22d49e5f3879",
+      "bytes": 62
+    },
+    "index-secondary-explain-regression-new-v3-result.json": {
+      "sha256": "e0562cf196093f00a4f4c352f491682e474eabe0520c7601a082615439350971",
+      "bytes": 116
+    },
+    "index-secondary-explain-regression-new-v3.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "index-secondary-explain-regression-hashed-v3-index_hashed_read-127.0.0.1_44513-1-observations.json": {
+      "sha256": "7a1e3479214d3f0e92ae0e5482550c7f98fbbf6dc5ad1c30df704a581a992dbc",
+      "bytes": 8735735
+    },
+    "index-secondary-explain-regression-hashed-v3-results.json": {
+      "sha256": "aaea3907c53c680e44efa84868a19bed63750ce105426eac6c5a52b6039b6d75",
+      "bytes": 137
+    },
+    "index-secondary-explain-regression-hashed-v3-index_hashed_collision-127.0.0.1_39921-1-observations.json": {
+      "sha256": "0cd67d91970bf1729ac38419046245ff3a34088358495a9db6efc6c464c9c06f",
+      "bytes": 2087043
+    },
+    "index-secondary-explain-regression-explain-v3-result.json": {
+      "sha256": "90547700f57570dbe1dc8f6bcf8206f056f24cb63cb23538b664878763e4c1d2",
+      "bytes": 464
+    },
+    "index-secondary-explain-regression-explain-v3.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "index-secondary-explain-regression-hashed-v3-index_hashed_collision-127.0.0.1_44513-1-observations.json": {
+      "sha256": "e45766b7d385323165b76d06342facc1c9332fd24121602f54cd1e15fafc5e22",
+      "bytes": 938819
+    },
+    "index-secondary-explain-regression-hashed-v3-index_hashed_pattern_hint-127.0.0.1_39921-1-observations.json": {
+      "sha256": "1e6ecf5402301c1f4979db90689380acb700a48ec267dd1bc303b1e9ec3e27ff",
+      "bytes": 1746819
+    },
+    "index-secondary-explain-regression-hashed-v3-index_hashed_pattern_hint-127.0.0.1_44513-1-observations.json": {
+      "sha256": "76b39b5319b20156928a988727c67dea2ec064412ae75fd1c5fe71bb9a755e6d",
+      "bytes": 829113
+    },
+    "index-secondary-explain-regression-hashed-v3-index_hashed_total_order-127.0.0.1_39921-1-observations.json": {
+      "sha256": "1e2bab8874553607117a62edc133fa4a6bb1f8c8d29436eef0f2e46a6bce2f5b",
+      "bytes": 15219765
+    },
+    "index-secondary-explain-regression-hashed-v3-index_hashed_total_order-127.0.0.1_44513-1-observations.json": {
+      "sha256": "fad2b0a9f24654fd2e6521029cd19586b5c983dea1b4f355073b95257b554f6b",
+      "bytes": 7641149
+    },
+    "index-secondary-explain-regression-hashed-v3-result.json": {
+      "sha256": "cd2e637f661eeb541869e62be353c26ded37800c969086e24459210b351abf05",
+      "bytes": 195
+    },
+    "index-secondary-explain-regression-hashed-v3.exit": {
+      "sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "bytes": 2
+    },
+    "index-secondary-explain-validation-v3.json": {
+      "sha256": "038a81c5cc416bbe9484460de994a2f378f3ebede0889eccf11bb1869ff68eb4",
+      "bytes": 5860
+    },
+    "index-secondary-explain-promotion-v3.json": {
+      "sha256": "4cb62503a8d2f98814211c0d70b65ac118e33a5c6f8534c13d392bc67d27ac52",
+      "bytes": 2931
+    },
+    "index_secondary_explain_probe_v1.py": {
+      "sha256": "3802e925b8c36c42c5f6bb5bb04df676ffe84d45435e3d7a2dc7afde4a632917",
+      "bytes": 2484
+    },
+    "index_secondary_explain_cases_draft_v1.py": {
+      "sha256": "a49516e8cb8d8015f03e7310a049830331ea2f010d57fb3897c2b1dd61f815d4",
+      "bytes": 6752
+    },
+    "index_secondary_explain_driver_draft_v1.mjs": {
+      "sha256": "abeb9e3f876da498cd9098b57bd1c573214b322a26d3589d3bed0dc53d487507",
+      "bytes": 5434
+    },
+    "secondary_explain_draft_v1.rs": {
+      "sha256": "b58f42b6d33b30d2ffe68c8349eef120b48e07045b7c91272d264202408b1053",
+      "bytes": 11270
+    },
+    "secondary_explain_fixture_v1.hex": {
+      "sha256": "8b78405d4f14f82de73c05893073a31db9505b0a12ead79430b542fbb4acdebe",
+      "bytes": 17475328
+    },
+    "secondary_explain_tests_draft_v1.rs": {
+      "sha256": "84038c18436c04b0b196be58cd8fcf2c85f0dcd70fe0042ddac7dbc402b980eb",
+      "bytes": 3836
+    },
+    "run_index_secondary_explain_reference_v1.py": {
+      "sha256": "3f389def9a25b72215825cdfb899fb022ab0330143ee37a6dc954857ddcb3820",
+      "bytes": 2893
+    },
+    "run_index_secondary_explain_baseline_v1.py": {
+      "sha256": "7285f89ea554d71428b4f815369cef557748fb7d14715df1bc2bd70728177c27",
+      "bytes": 3434
+    },
+    "analyze_index_secondary_explain_baseline_v1.py": {
+      "sha256": "dc5566323d5aa1828bd996b4eeb819e7857cfa0ea1395873a0c10d547038deaf",
+      "bytes": 2741
+    },
+    "summarize_secondary_explain_reference_v1.py": {
+      "sha256": "3661f4000aabe08ea3d76d66c4a1a4ded2974bab43e4115f3eb835a08efb2d9a",
+      "bytes": 952
+    },
+    "prepare_secondary_explain_changes_v1.py": {
+      "sha256": "f5181d989d4afee79d1a25e5310402f62722922167be703147000d4ac6c992e2",
+      "bytes": 7629
+    },
+    "prepare_secondary_explain_base_v1.py": {
+      "sha256": "bac203352b3afb5a0eb4044359ea1c318dbd776d79ca2f42bd9513ff6f708a92",
+      "bytes": 1619
+    },
+    "prepare_secondary_explain_fixture_v1.py": {
+      "sha256": "e8aeaee28522528407de1d7e31a4c87874bc5cea1e04dbd07518a80ac569dfc6",
+      "bytes": 2322
+    },
+    "run_secondary_explain_prototype_native_v1.py": {
+      "sha256": "4e4fbb746845b6c0ed977e4cc97eabb976566882264b1c1228aeb65533b5b04c",
+      "bytes": 3631
+    },
+    "launch_secondary_explain_prototype_native_v1.py": {
+      "sha256": "92662e091b919f4e93570a21c561780511598c3d39d14a495a1263a3336b3fd1",
+      "bytes": 216
+    },
+    "verify_secondary_explain_comparator_v1.py": {
+      "sha256": "fce09a581eb62d972cb7502dfd0497d8e5795329fefbc9e0e94e288bacdbcc58",
+      "bytes": 2345
+    },
+    "run_index_secondary_explain_candidate_v1.py": {
+      "sha256": "61377c296c2a8fce9bd8307b59f5816440166aef0448bbe92b679d6492b634ee",
+      "bytes": 3412
+    },
+    "prepare_secondary_explain_base_v2.py": {
+      "sha256": "fef97d209f827531358740222b6acdf81f2a368c0fb8987b7b6a563d2d73e19a",
+      "bytes": 1941
+    },
+    "analyze_index_secondary_explain_candidate_v1.py": {
+      "sha256": "b036eb0b5eb6144e08ccd51cf3f20731c8a9933f56ad31c50fd2b3d9df15bbf0",
+      "bytes": 1891
+    },
+    "run_secondary_explain_regression_v1.py": {
+      "sha256": "818209b5f790e4fbfdceb68eec3f74bcb7006be4473a2e6fdbd92246c786c1af",
+      "bytes": 6063
+    },
+    "run_secondary_explain_node_all_v1.py": {
+      "sha256": "a54be46bc6e653cb4121d3b7373512d2e78298a0186f4dd329c2c0f8df1946f9",
+      "bytes": 3644
+    },
+    "copy_secondary_explain_candidate_v2.py": {
+      "sha256": "bb18d749d3c8cb0ebef602d28276eb864f85961d07d28135ef5401b5c7bee896",
+      "bytes": 1411
+    },
+    "prepare_secondary_explain_changes_v2.py": {
+      "sha256": "dc300d02dce0836eb7314d91223e4e6828fd411161c6199205f438536124bc8b",
+      "bytes": 3237
+    },
+    "run_secondary_explain_prototype_native_v2.py": {
+      "sha256": "118487ac0d265bea430351fbfd45542ad0b447e39ec853ee4c534d9bd69112a9",
+      "bytes": 3631
+    },
+    "launch_secondary_explain_prototype_native_v2.py": {
+      "sha256": "191ac86919a3fc656f309d2c78550098a2842d4f58840e377ea1093cd744b94b",
+      "bytes": 216
+    },
+    "run_secondary_explain_node_all_v2.py": {
+      "sha256": "f93e2d35a2c0561d818a8d61ccaf23b412693b9aa0671f9cc58111ea71c38182",
+      "bytes": 3787
+    },
+    "run_index_secondary_explain_candidate_v2.py": {
+      "sha256": "d7c79e07dc9766c15c317d595e7529346e764f21cb078717badf6b6f2fc93a36",
+      "bytes": 3412
+    },
+    "analyze_index_secondary_explain_candidate_v2.py": {
+      "sha256": "ae363f54168a7f9321fdb3578d51565c3edea450474370fca80d1857db6dec29",
+      "bytes": 1891
+    },
+    "copy_secondary_explain_candidate_v3.py": {
+      "sha256": "3ad5808199ba672414b2f1ec21fd375ad3e20a0ac9380645e3f2d52e112578e1",
+      "bytes": 1411
+    },
+    "build_secondary_explain_diagnostic_v2.py": {
+      "sha256": "426895f889d83b5fef3122564c737eb91b402415be21f0245093750f6a89bb03",
+      "bytes": 1321
+    },
+    "run_index_secondary_explain_diagnostic_v2.py": {
+      "sha256": "72c4bcb0920c868d53b017519f08bf89bfdd4baf75d7e10aaf4ce3cd67f35327",
+      "bytes": 3406
+    },
+    "analyze_secondary_explain_diagnostic_v2.py": {
+      "sha256": "ccca9a9704ea9ad23acfd5ab8a137f9c76f508ab83dc64c2528625a91b06c41a",
+      "bytes": 2029
+    },
+    "prepare_secondary_explain_changes_v3.py": {
+      "sha256": "2869fd68771834680943b68dcff9db69c6ba191ca8a94185c77d7976b0762637",
+      "bytes": 6535
+    },
+    "run_secondary_explain_prototype_native_v3.py": {
+      "sha256": "f65c9d366feb67b4875889f63a33bc4ad0946566949dffaf21cb725c785372b8",
+      "bytes": 3631
+    },
+    "launch_secondary_explain_prototype_native_v3.py": {
+      "sha256": "e1e8107e8db869c4d717ddc00d5480fa69ca46651890b4ff25b7288114fc91d2",
+      "bytes": 216
+    },
+    "run_secondary_explain_node_all_v3.py": {
+      "sha256": "1b09bd0e8f714b0a479b801bdd8140c7abe6a0ab4dc86eec6e159f8e541cfc31",
+      "bytes": 3787
+    },
+    "run_index_secondary_explain_candidate_v3.py": {
+      "sha256": "fbc08c77dd908d409cd82bc607ee0e35bf5576114433883d0eef70f19c9146ed",
+      "bytes": 3412
+    },
+    "analyze_index_secondary_explain_candidate_v3.py": {
+      "sha256": "61c1d943b35711616279ace8461d705ecdc397cb925018ccb3c872790c18e54e",
+      "bytes": 1891
+    },
+    "validate_secondary_explain_v1.py": {
+      "sha256": "38b268ecbbbd5654caa922b3a4b9fe83562df9fe46427f076fb03b9765a4cfa6",
+      "bytes": 4859
+    },
+    "promote_secondary_explain_v1.py": {
+      "sha256": "b6d41e380fb0273b61c0a5ba5643c1fbac50f23f64b31f0a4c35c1ea83a28bf3",
+      "bytes": 3329
+    },
+    "finalize_secondary_explain_v1.py": {
+      "sha256": "c0a6e8080b04c3120fa2e7226f053c737fa50728373c4cb671d7bcce245e2b36",
+      "bytes": 7542
+    },
+    "freeze_secondary_explain_v1.py": {
+      "sha256": "5787c0154589deb0d79ed197a5af7faf33682f449b336684a7b98a6b5b262b2f",
+      "bytes": 2673
+    },
+    "commit_secondary_explain_host_v1.py": {
+      "sha256": "ce1179b0016b4aa74dfb1a4d691a320260e142233f4a2a879e53cdb8bf6e8596",
+      "bytes": 1918
+    },
+    "record_secondary_explain_commit_host_v1.py": {
+      "sha256": "c02e589e3227978cabbdce1dbb1efd5141507e06c934410f16a30154f1fe5557",
+      "bytes": 2584
+    },
+    "launch_full_secondary_explain_v1.py": {
+      "sha256": "c678c50610d8697496be792ccc6beb23252a3fd5c40da35a268a2e84d9f36cfa",
+      "bytes": 1238
+    },
+    "run_full_secondary_explain_v1.py": {
+      "sha256": "d76463a9545ec44da4c1ed4f0cc6f974a0ff2835b0f787295326f80cb63e26f4",
+      "bytes": 3945
+    },
+    "instrument_full_secondary_explain_v1.py": {
+      "sha256": "b6f293dd50fd8c7826965c0c8bae412fab4731d49ed848c99bc7fd386080915f",
+      "bytes": 13764
+    },
+    "verify_full_secondary_explain_v1.py": {
+      "sha256": "5437157f721c6a97778fef1de1163ff07c64a4ce3e2d7ce890a5d4f593d80a8a",
+      "bytes": 4676
+    },
+    "mako-mongodb-index-secondary-explain-diagnostic-v2": {
+      "sha256": "2af6f80dff7c0096fe98167cf884fb031e6ee50218ada1b2daedc7fed74605a2",
+      "bytes": 96066064
+    },
+    "mako-mongodb-index-secondary-explain-prototype-v3": {
+      "sha256": "ba4e7a5e52d9e93909c7989a789a89976a640e86ac19deb6a4c19e4885a6c0f1",
+      "bytes": 96198312
+    },
+    "group-builtin-commit-v1.json": {
+      "sha256": "f9f3ae5113455318f4d3782c42f1d5588368066ed75595a650261382226a5f71",
+      "bytes": 1019
+    },
+    "group-builtin-final-source-v1.json": {
+      "sha256": "d34f1f6d63fa59b083b5a0a0c93dfa26754f29eb84947f36567a1cb23089baaa",
+      "bytes": 206864
+    },
+    "group-builtin-final-source-v1.zip": {
+      "sha256": "4c9ffbec605317b802561a156243a7d34e590563cba7d83a06ffeb5add5fd234",
+      "bytes": 13404343
+    },
+    "mongodb_tmpfs_container.sh": {
+      "sha256": "0b0ce8b076f03f333a4af3c2aaaf097620dd57f4074b674a38bd5163a99320c1",
+      "bytes": 921
+    }
+  },
+  "source_binding": {
+    "native_manifest": "index-secondary-explain-prototype-native-v3-inputs.json",
+    "post_validation_metadata": {
+      "docs/architecture/mongodb-8-plan.md": {
+        "before": "3b1839dc51f59afdaa046358ac3636a4fb237ced0e14675b72623f9cfeff266e",
+        "after": "9a24cc098a322a6f53c13888591b76c390088c90c093f07e2bc1e7c47c31110a"
+      },
+      "tests/mongodb/compatibility.json": {
+        "before": "0e45b02f1f356456f83585edcacd13f511399bde14d0bd0ad7f5af42dea74da8",
+        "after": "d7125438c582327a1fd500d6358f88ce4cec678b5f22583296c5b785853570b1"
+      }
+    }
+  },
+  "normalization": "BSON predicates, bounds, projection types, result/read/work/seek/duplicate counts and stage topology are retained. Envelope field order, cursor identity, timings and yields are normalized. Server/build metadata, engine parameters and cache/shape hashes remain outside these comparisons.",
+  "pending": [
+    "Broader secondary endpoints and predicates, covered and multikey secondary plans, secondary blocking sorts, and branch/trial/merge explanations",
+    "Explain for aggregate, count, distinct, update, delete, findAndModify and other commands",
+    "Full find options, namespaces/UUIDs, raw duplicates, session/API inheritance and validation ordering audit",
+    "Full predicate/expression normalization, resource, cancellation and concurrency audit",
+    "Plan hashes, server metadata, works/yield/spill metrics beyond the verified scalar secondary scans, security and distributed execution",
+    "Broader blocking-sort resource/cancellation/concurrency validation, spill representation and total-data-size/works/yield statistics",
+    "Complete MongoDB 8.0 client API compatibility and final inventory audit remain open."
+  ]
+}

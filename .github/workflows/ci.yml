@@ -187,6 +187,43 @@ jobs:
             build_replication/runtime.log
             build_replication/rocks-runtime-audit.json
 
+  mongodb:
+    name: MongoDB 8.0 drivers and replica-set recovery
+    needs: gates
+    if: needs.gates.outputs.integration == 'true'
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/makodb/mako-ci-ubuntu24:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: /tmp/mako-mongodb-target
+      CARGO_BUILD_JOBS: "3"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      MAKO_MONGODB_SOURCE_REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          submodules: recursive
+      - run: bash scripts/ci/prepare_checkout.sh
+      - run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
+      - name: Check upstream case accounting
+        run: python3 -B -m unittest discover -s tests/mongodb/distributed -p 'test_*.py'
+      - name: Run upstream drivers and server tests on three-voter groups
+        run: |
+          bash scripts/mongodb_in_container.sh python3 -Bu tests/mongodb/distributed/run_upstream.py \
+            --rust-jobs 2 --report mongodb-report.json
+      - name: Retain case results and skip reasons
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mongodb-distributed
+          path: mongodb-report.json
+
   native-rust:
     needs: gates
     if: needs.gates.outputs.integration == 'true'

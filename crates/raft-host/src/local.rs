@@ -154,6 +154,15 @@ impl LocalHost {
             is_leader: true,
             committed: applied,
             applied,
+            checkpoint: Position {
+                index: state.snap_index,
+                term: state.snap_term,
+            },
+            applied_bytes_since_checkpoint: state
+                .entries
+                .iter()
+                .map(|(_, bytes)| bytes.len().saturating_sub(1) as u64) // exclude command tag
+                .fold(0, u64::saturating_add),
             durable_sequence: disk.journal.sequence,
             failure: None,
         };
@@ -232,7 +241,10 @@ impl LocalHost {
         })();
         match result {
             Ok(position) => {
-                self.0.status.write().durable_sequence = disk.journal.sequence;
+                let mut status = self.0.status.write();
+                status.checkpoint = position;
+                status.applied_bytes_since_checkpoint = 0;
+                status.durable_sequence = disk.journal.sequence;
                 Ok(position)
             }
             Err(error) => {
@@ -313,7 +325,11 @@ impl LocalHost {
         .unwrap_or_else(|_| Err("local application panicked after durable commitment".into()));
         match result {
             Ok(()) => {
-                self.0.status.write().applied = position;
+                let mut status = self.0.status.write();
+                status.applied = position;
+                status.applied_bytes_since_checkpoint = status
+                    .applied_bytes_since_checkpoint
+                    .saturating_add(bytes.len() as u64);
                 proposal.set(ProposalStatus::Applied);
             }
             Err(error) => {

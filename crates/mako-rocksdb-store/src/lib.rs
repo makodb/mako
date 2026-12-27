@@ -3,12 +3,12 @@
 #![forbid(unsafe_code)]
 
 use rocksdb::{
-    DBRecoveryMode, DBWithThreadMode, FlushOptions, MultiThreaded, Options, WriteBatch,
-    WriteOptions,
+    BoundColumnFamily, DBRecoveryMode, DBWithThreadMode, FlushOptions, MultiThreaded, Options,
+    Range, ReadOptions, WriteBatch, WriteOptions,
 };
 type DB = DBWithThreadMode<MultiThreaded>;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "s3-sim")]
 mod cloud;
@@ -33,6 +33,53 @@ pub enum Durability {
     None,
 }
 
+/// SST layout for new files. Existing files can be read with either policy.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BlockLayout {
+    #[default]
+    Default,
+    /// Separate small metadata from neighboring large values in SST blocks.
+    LargeValues,
+}
+
+impl BlockLayout {
+    fn family_options(self) -> Result<Options, BlobError> {
+        match self {
+            Self::Default => Ok(Options::default()),
+            // Small blocks with an early split keep metadata out of oversized
+            // blocks. Full separator keys and a Bloom filter avoid fetching
+            // those blocks for seeks into gaps and absent point reads.
+            Self::LargeValues => Options::default()
+                .get_options_from_string(concat!(
+                    "block_based_table_factory={block_size=1024;block_size_deviation=99;",
+                    "index_type=kBinarySearchWithFirstKey;index_shortening=kNoShortening;",
+                    "filter_policy=bloomfilter:10:false;}"
+                ))
+                .map_err(error),
+        }
+    }
+}
+
+/// Keep this database generation's obsolete files during an external snapshot.
+pub struct FileRetention(Option<Arc<RocksBlobs>>);
+
+impl FileRetention {
+    /// Release this guard's hold, independently of any overlapping backup.
+    pub fn release(&mut self) -> Result<(), BlobError> {
+        if let Some(owner) = &self.0 {
+            owner.db.enable_file_deletions().map_err(error)?;
+            self.0 = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for FileRetention {
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
+}
+
 /// Synchronous observations around a batch submission, not inside the native WAL.
 #[cfg(feature = "test-hooks")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +96,8 @@ pub struct RocksBlobs {
     // Drop the DB before releasing its cloud generation lease.
     #[cfg(feature = "s3-sim")]
     cloud: Option<cloud::Lease>,
+    family_options: Options,
+    families: Mutex<Vec<String>>,
     write: WriteOptions,
     #[cfg(feature = "test-hooks")]
     write_batch_observer: Option<Arc<dyn Fn(WriteBatchHookPoint) + Send + Sync + 'static>>,
@@ -63,17 +112,35 @@ impl RocksBlobs {
     }
     /// Open or create with ordered writes and point-in-time WAL recovery.
     pub fn open(path: &Path, durability: Durability) -> Result<Self, BlobError> {
-        Self::open_with_recovery(path, durability, false, true)
+        Self::open_with_recovery(path, durability, false, true, BlockLayout::Default)
     }
 
     /// Open or create; reject damaged WALs rather than salvaging a prefix.
     pub fn open_strict(path: &Path, durability: Durability) -> Result<Self, BlobError> {
-        Self::open_with_recovery(path, durability, true, true)
+        Self::open_strict_with_layout(path, durability, BlockLayout::Default)
     }
 
     /// Reopen without replacing a missing durable authority.
     pub fn open_existing_strict(path: &Path, durability: Durability) -> Result<Self, BlobError> {
-        Self::open_with_recovery(path, durability, true, false)
+        Self::open_existing_strict_with_layout(path, durability, BlockLayout::Default)
+    }
+
+    /// Open with strict WAL recovery and apply the layout to all families.
+    pub fn open_strict_with_layout(
+        path: &Path,
+        durability: Durability,
+        layout: BlockLayout,
+    ) -> Result<Self, BlobError> {
+        Self::open_with_recovery(path, durability, true, true, layout)
+    }
+
+    /// Reopen existing storage with strict recovery and an explicit layout.
+    pub fn open_existing_strict_with_layout(
+        path: &Path,
+        durability: Durability,
+        layout: BlockLayout,
+    ) -> Result<Self, BlobError> {
+        Self::open_with_recovery(path, durability, true, false, layout)
     }
 
     fn open_with_recovery(
@@ -81,6 +148,7 @@ impl RocksBlobs {
         durability: Durability,
         strict: bool,
         create: bool,
+        layout: BlockLayout,
     ) -> Result<Self, BlobError> {
         let path = std::path::absolute(path)
             .map_err(|error| BlobError(format!("database absolute path: {error}")))?;
@@ -104,12 +172,16 @@ impl RocksBlobs {
         } else {
             vec!["default".to_owned()]
         };
-        let db = DB::open_cf(&options, &path, families).map_err(error)?;
+        let family_options = layout.family_options()?;
+        let descriptors = families.iter().map(|name| (name, family_options.clone()));
+        let db = DB::open_cf_with_opts(&options, &path, descriptors).map_err(error)?;
         Ok(Self {
             path,
             db,
             #[cfg(feature = "s3-sim")]
             cloud: None,
+            family_options,
+            families: Mutex::new(families),
             write,
             #[cfg(feature = "test-hooks")]
             write_batch_observer: None,
@@ -145,15 +217,55 @@ impl RocksBlobs {
         }
     }
 
-    /// Wait for memtables to reach SST files.
+    /// Hold files on the currently open generation until the guard is released.
+    pub fn retain_files(self: &Arc<Self>) -> Result<FileRetention, BlobError> {
+        self.db.disable_file_deletions().map_err(error)?;
+        Ok(FileRetention(Some(Arc::clone(self))))
+    }
+
+    /// Flush all user and metadata families, waiting for their SST files.
     pub fn flush(&self) -> Result<(), BlobError> {
+        let result = self.flush_families();
         #[cfg(feature = "s3-sim")]
         if let Some(lease) = &self.cloud {
-            return self.flush_cloud(lease).inspect_err(|_| lease.fence());
+            return result.inspect_err(|_| lease.fence());
         }
+        result
+    }
+
+    fn flush_families(&self) -> Result<(), BlobError> {
         let mut options = FlushOptions::default();
         options.set_wait(true);
-        self.db.flush_opt(&options).map_err(error)
+        let names = self
+            .families
+            .lock()
+            .map_err(|_| BlobError("family lock poisoned".into()))?;
+        let handles = names
+            .iter()
+            .map(|name| self.family(name))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.db
+            .flush_cfs_opt(&handles.iter().collect::<Vec<_>>(), &options)
+            .map_err(error)
+    }
+
+    /// Estimated compressed SST bytes for a range in the default family.
+    pub fn approximate_disk_size(&self, start: &[u8], end: &[u8]) -> Result<u64, BlobError> {
+        self.approximate_disk_size_cf("default", start, end)
+    }
+
+    fn approximate_disk_size_cf(
+        &self,
+        family: &str,
+        start: &[u8],
+        end: &[u8],
+    ) -> Result<u64, BlobError> {
+        if start >= end {
+            return Ok(0);
+        }
+        Ok(self
+            .db
+            .get_approximate_sizes_cf(&self.family(family)?, &[Range::new(start, end)])[0])
     }
 
     /// Lease a native snapshot, retaining the database for the lease's lifetime.
@@ -185,10 +297,17 @@ impl RocksBlobs {
         self.db.cf_handle(name).is_some()
     }
 
-    /// Schema callers serialize creation. Existing families keep their options.
+    fn family(&self, name: &str) -> Result<Arc<BoundColumnFamily<'_>>, BlobError> {
+        self.db
+            .cf_handle(name)
+            .ok_or_else(|| BlobError(format!("unknown family {name}")))
+    }
+
+    /// Serialize creation with flush so every family belongs to this generation.
     pub fn ensure_family(&self, name: &str) -> Result<(), BlobError> {
+        let mut families = self.families.lock().unwrap();
         if !self.has_family(name) {
-            let result = self.db.create_cf(name, &Options::default());
+            let result = self.db.create_cf(name, &self.family_options);
             #[cfg(feature = "s3-sim")]
             if result.is_err() {
                 if let Some(lease) = &self.cloud {
@@ -196,30 +315,20 @@ impl RocksBlobs {
                 }
             }
             result.map_err(error)?;
-            #[cfg(feature = "s3-sim")]
-            if let Some(lease) = &self.cloud {
-                lease.families.lock().unwrap().push(name.to_string());
-            }
+            families.push(name.to_owned());
         }
         Ok(())
     }
 
     pub fn get_cf(&self, family: &str, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
-        let cf = self
-            .db
-            .cf_handle(family)
-            .ok_or_else(|| BlobError(format!("unknown family {family}")))?;
-        self.db.get_cf(&cf, key).map_err(error)
+        self.db.get_cf(&self.family(family)?, key).map_err(error)
     }
 
     /// One atomic WAL batch, including operations in different column families.
     pub fn write_families(&self, ops: &[(&str, BlobOp<'_>)]) -> Result<(), BlobError> {
         let mut batch = WriteBatch::default();
         for (name, op) in ops {
-            let cf = self
-                .db
-                .cf_handle(name)
-                .ok_or_else(|| BlobError(format!("unknown family {name}")))?;
+            let cf = self.family(name)?;
             match op {
                 BlobOp::Put { key, val } => batch.put_cf(&cf, key, val),
                 BlobOp::Delete { key } => batch.delete_cf(&cf, key),
@@ -353,17 +462,44 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Current physical size on this lease's generation, independent of MVCC.
+    pub fn approximate_disk_size(&self, start: &[u8], end: &[u8]) -> Result<u64, BlobError> {
+        self.lease.borrow_owner().approximate_disk_size(start, end)
+    }
+
+    pub fn approximate_disk_size_cf(
+        &self,
+        family: &str,
+        start: &[u8],
+        end: &[u8],
+    ) -> Result<u64, BlobError> {
+        self.lease
+            .borrow_owner()
+            .approximate_disk_size_cf(family, start, end)
+    }
+
+    /// Request compaction on this lease's generation without changing its view.
+    pub fn compact_range_cf(
+        &self,
+        family: &str,
+        start: &[u8],
+        end: &[u8],
+    ) -> Result<(), BlobError> {
+        if start < end {
+            let owner = self.lease.borrow_owner();
+            owner
+                .db
+                .compact_range_cf(&owner.family(family)?, Some(start), Some(end));
+        }
+        Ok(())
+    }
+
     pub fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
         self.lease.borrow_dependent().get(key).map_err(error)
     }
 
     pub fn get_cf(&self, family: &str, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
-        let cf = self
-            .lease
-            .borrow_owner()
-            .db
-            .cf_handle(family)
-            .ok_or_else(|| BlobError(format!("unknown family {family}")))?;
+        let cf = self.lease.borrow_owner().family(family)?;
         self.lease
             .borrow_dependent()
             .get_cf(&cf, key)
@@ -394,36 +530,28 @@ impl Snapshot {
         if limit == 0 || end.is_some_and(|end| end <= start) {
             return Ok(());
         }
-        let cf = self
+        let cf = self.lease.borrow_owner().family(family)?;
+        // Bind the range before seeking. This lets RocksDB skip unrelated
+        // blocks and makes reverse iteration start below the exclusive end.
+        let mut options = ReadOptions::default();
+        options.set_iterate_lower_bound(start);
+        if let Some(end) = end {
+            options.set_iterate_upper_bound(end);
+        }
+        let mut iterator = self
             .lease
-            .borrow_owner()
-            .db
-            .cf_handle(family)
-            .ok_or_else(|| BlobError(format!("unknown family {family}")))?;
-        let mut iterator = self.lease.borrow_dependent().raw_iterator_cf(&cf);
+            .borrow_dependent()
+            .raw_iterator_cf_opt(&cf, options);
         if reverse {
-            if let Some(end) = end {
-                iterator.seek_for_prev(end);
-            } else {
-                iterator.seek_to_last();
-            }
+            iterator.seek_to_last();
         } else {
             iterator.seek(start);
         }
         let mut visited = 0;
         while let Some((key, value)) = iterator.item() {
-            if key < start || visited == limit {
+            visited += 1;
+            if !visitor(key, value)? || visited == limit {
                 break;
-            }
-            if end.is_some_and(|end| key >= end) {
-                if !reverse {
-                    break;
-                }
-            } else {
-                visited += 1;
-                if !visitor(key, value)? {
-                    break;
-                }
             }
             if reverse {
                 iterator.prev();

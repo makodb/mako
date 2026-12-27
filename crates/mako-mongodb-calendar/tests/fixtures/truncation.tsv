@@ -1,0 +1,1602 @@
+# date_ms	unit	bin_size	zone_kind	zone	first_day	kind	value
+-9223372036854775808	day	1	utc		7	error	5166406
+-9223372036854775808	day	2	utc		7	error	5166406
+-9223372036854775808	day	7	utc		7	error	5166406
+-9223372036854775808	day	10	utc		7	error	5166406
+-9223372036854775808	day	100000000000	utc		7	error	5166406
+-9223372036854775808	day	100000000001	utc		7	error	5439006
+-9223372036854775808	day	9223372036854775807	utc		7	error	5439006
+-9223372036854775808	hour	1	utc		7	error	5439000
+-9223372036854775808	hour	2	utc		7	error	5439000
+-9223372036854775808	hour	7	utc		7	error	5439000
+-9223372036854775808	hour	10	utc		7	error	5439000
+-9223372036854775808	hour	100000000000	utc		7	error	5439000
+-9223372036854775808	hour	100000000001	utc		7	error	5439000
+-9223372036854775808	hour	2562047788014	utc		7	error	5439000
+-9223372036854775808	hour	2562047788015	utc		7	error	5439000
+-9223372036854775808	hour	2562047788016	utc		7	error	5439002
+-9223372036854775808	hour	9223372036854775807	utc		7	error	5439002
+-9223372036854775808	millisecond	1	utc		7	error	5439000
+-9223372036854775808	millisecond	2	utc		7	error	5439000
+-9223372036854775808	millisecond	7	utc		7	error	5439000
+-9223372036854775808	millisecond	10	utc		7	error	5439000
+-9223372036854775808	millisecond	100000000000	utc		7	error	5439000
+-9223372036854775808	millisecond	100000000001	utc		7	error	5439000
+-9223372036854775808	millisecond	9223372036854775806	utc		7	error	5439000
+-9223372036854775808	millisecond	9223372036854775807	utc		7	error	5439000
+-9223372036854775808	minute	1	utc		7	error	5439000
+-9223372036854775808	minute	2	utc		7	error	5439000
+-9223372036854775808	minute	7	utc		7	error	5439000
+-9223372036854775808	minute	10	utc		7	error	5439000
+-9223372036854775808	minute	100000000000	utc		7	error	5439000
+-9223372036854775808	minute	100000000001	utc		7	error	5439000
+-9223372036854775808	minute	153722867280911	utc		7	error	5439000
+-9223372036854775808	minute	153722867280912	utc		7	error	5439000
+-9223372036854775808	minute	153722867280913	utc		7	error	5439002
+-9223372036854775808	minute	9223372036854775807	utc		7	error	5439002
+-9223372036854775808	month	1	utc		7	error	5166406
+-9223372036854775808	month	2	utc		7	error	5166406
+-9223372036854775808	month	7	utc		7	error	5166406
+-9223372036854775808	month	10	utc		7	error	5166406
+-9223372036854775808	month	100000000000	utc		7	error	5976500:-100000000000
+-9223372036854775808	month	100000000001	utc		7	error	5439006
+-9223372036854775808	month	9223372036854775807	utc		7	error	5439006
+-9223372036854775808	quarter	1	utc		7	error	5166406
+-9223372036854775808	quarter	2	utc		7	error	5166406
+-9223372036854775808	quarter	7	utc		7	error	5166406
+-9223372036854775808	quarter	10	utc		7	error	5166406
+-9223372036854775808	quarter	100000000000	utc		7	error	5976500:-100000000000
+-9223372036854775808	quarter	100000000001	utc		7	error	5439006
+-9223372036854775808	quarter	9223372036854775807	utc		7	error	5439006
+-9223372036854775808	second	1	utc		7	error	5439000
+-9223372036854775808	second	2	utc		7	error	5439000
+-9223372036854775808	second	7	utc		7	error	5439000
+-9223372036854775808	second	10	utc		7	error	5439000
+-9223372036854775808	second	100000000000	utc		7	error	5439000
+-9223372036854775808	second	100000000001	utc		7	error	5439000
+-9223372036854775808	second	9223372036854774	utc		7	error	5439000
+-9223372036854775808	second	9223372036854775	utc		7	error	5439000
+-9223372036854775808	second	9223372036854776	utc		7	error	5439002
+-9223372036854775808	second	9223372036854775807	utc		7	error	5439002
+-9223372036854775808	week	1	utc		7	error	5166406
+-9223372036854775808	week	2	utc		7	error	5166406
+-9223372036854775808	week	7	utc		7	error	5166406
+-9223372036854775808	week	10	utc		7	error	5166406
+-9223372036854775808	week	100000000000	utc		7	error	5976500:-100000000000
+-9223372036854775808	week	100000000001	utc		7	error	5439006
+-9223372036854775808	week	9223372036854775807	utc		7	error	5439006
+-9223372036854775808	year	1	utc		7	error	5166406
+-9223372036854775808	year	2	utc		7	error	5166406
+-9223372036854775808	year	7	utc		7	error	5166406
+-9223372036854775808	year	10	utc		7	error	5166406
+-9223372036854775808	year	100000000000	utc		7	error	5976500:-100000000000
+-9223372036854775808	year	100000000001	utc		7	error	5439006
+-9223372036854775808	year	9223372036854775807	utc		7	error	5439006
+-62167219200000	day	1	utc		7	date	-62167219200000
+-62167219200000	day	2	utc		7	date	-62167305600000
+-62167219200000	day	7	utc		7	date	-62167219200000
+-62167219200000	day	10	utc		7	date	-62167651200000
+-62167219200000	day	100000000000	utc		7	date	-8639999053315200000
+-62167219200000	day	100000000001	utc		7	error	5439006
+-62167219200000	day	9223372036854775807	utc		7	error	5439006
+-62167219200000	hour	1	utc		7	date	-62167219200000
+-62167219200000	hour	2	utc		7	date	-62167219200000
+-62167219200000	hour	7	utc		7	date	-62167219200000
+-62167219200000	hour	10	utc		7	date	-62167219200000
+-62167219200000	hour	100000000000	utc		7	date	-359999053315200000
+-62167219200000	hour	100000000001	utc		7	date	-359999053318800000
+-62167219200000	hour	2562047788014	utc		7	date	-9223371090165600000
+-62167219200000	hour	2562047788015	utc		7	date	-9223371090169200000
+-62167219200000	hour	2562047788016	utc		7	error	5439002
+-62167219200000	hour	9223372036854775807	utc		7	error	5439002
+-62167219200000	millisecond	1	utc		7	date	-62167219200000
+-62167219200000	millisecond	2	utc		7	date	-62167219200000
+-62167219200000	millisecond	7	utc		7	date	-62167219200000
+-62167219200000	millisecond	10	utc		7	date	-62167219200000
+-62167219200000	millisecond	100000000000	utc		7	date	-62253315200000
+-62167219200000	millisecond	100000000001	utc		7	date	-62253315200632
+-62167219200000	millisecond	9223372036854775806	utc		7	date	-9223371090169975806
+-62167219200000	millisecond	9223372036854775807	utc		7	date	-9223371090169975807
+-62167219200000	minute	1	utc		7	date	-62167219200000
+-62167219200000	minute	2	utc		7	date	-62167219200000
+-62167219200000	minute	7	utc		7	date	-62167219200000
+-62167219200000	minute	10	utc		7	date	-62167219200000
+-62167219200000	minute	100000000000	utc		7	date	-5999053315200000
+-62167219200000	minute	100000000001	utc		7	date	-5999053315260000
+-62167219200000	minute	153722867280911	utc		7	date	-9223371090169860000
+-62167219200000	minute	153722867280912	utc		7	date	-9223371090169920000
+-62167219200000	minute	153722867280913	utc		7	error	5439002
+-62167219200000	minute	9223372036854775807	utc		7	error	5439002
+-62167219200000	month	1	utc		7	date	-62167219200000
+-62167219200000	month	2	utc		7	date	-62167219200000
+-62167219200000	month	7	utc		7	date	-62175168000000
+-62167219200000	month	10	utc		7	date	-62167219200000
+-62167219200000	month	100000000000	utc		7	error	5976500:-100000000000
+-62167219200000	month	100000000001	utc		7	error	5439006
+-62167219200000	month	9223372036854775807	utc		7	error	5439006
+-62167219200000	quarter	1	utc		7	date	-62167219200000
+-62167219200000	quarter	2	utc		7	date	-62167219200000
+-62167219200000	quarter	7	utc		7	date	-62175168000000
+-62167219200000	quarter	10	utc		7	date	-62167219200000
+-62167219200000	quarter	100000000000	utc		7	error	5976500:-100000000000
+-62167219200000	quarter	100000000001	utc		7	error	5439006
+-62167219200000	quarter	9223372036854775807	utc		7	error	5439006
+-62167219200000	second	1	utc		7	date	-62167219200000
+-62167219200000	second	2	utc		7	date	-62167219200000
+-62167219200000	second	7	utc		7	date	-62167219200000
+-62167219200000	second	10	utc		7	date	-62167219200000
+-62167219200000	second	100000000000	utc		7	date	-99053315200000
+-62167219200000	second	100000000001	utc		7	date	-99053315201000
+-62167219200000	second	9223372036854774	utc		7	date	-9223371090169974000
+-62167219200000	second	9223372036854775	utc		7	date	-9223371090169975000
+-62167219200000	second	9223372036854776	utc		7	error	5439002
+-62167219200000	second	9223372036854775807	utc		7	error	5439002
+-62167219200000	week	1	utc		7	date	-62167737600000
+-62167219200000	week	2	utc		7	date	-62167737600000
+-62167219200000	week	7	utc		7	date	-62167737600000
+-62167219200000	week	10	utc		7	date	-62170156800000
+-62167219200000	week	100000000000	utc		7	error	5976500:-100000000000
+-62167219200000	week	100000000001	utc		7	error	5439006
+-62167219200000	week	9223372036854775807	utc		7	error	5439006
+-62167219200000	year	1	utc		7	date	-62167219200000
+-62167219200000	year	2	utc		7	date	-62167219200000
+-62167219200000	year	7	utc		7	date	-62230291200000
+-62167219200000	year	10	utc		7	date	-62167219200000
+-62167219200000	year	100000000000	utc		7	error	5976500:-100000000000
+-62167219200000	year	100000000001	utc		7	error	5439006
+-62167219200000	year	9223372036854775807	utc		7	error	5439006
+-62135596800000	day	1	utc		7	date	-62135596800000
+-62135596800000	day	2	utc		7	date	-62135683200000
+-62135596800000	day	10	utc		7	date	-62135683200000
+-62135596800000	hour	1	utc		7	date	-62135596800000
+-62135596800000	hour	2	utc		7	date	-62135596800000
+-62135596800000	hour	10	utc		7	date	-62135611200000
+-62135596800000	millisecond	1	utc		7	date	-62135596800000
+-62135596800000	millisecond	2	utc		7	date	-62135596800000
+-62135596800000	millisecond	10	utc		7	date	-62135596800000
+-62135596800000	minute	1	utc		7	date	-62135596800000
+-62135596800000	minute	2	utc		7	date	-62135596800000
+-62135596800000	minute	10	utc		7	date	-62135596800000
+-62135596800000	month	1	utc		7	date	-62135596800000
+-62135596800000	month	2	utc		7	date	-62135596800000
+-62135596800000	month	10	utc		7	date	-62140867200000
+-62135596800000	quarter	1	utc		7	date	-62135596800000
+-62135596800000	quarter	2	utc		7	date	-62135596800000
+-62135596800000	quarter	10	utc		7	date	-62167219200000
+-62135596800000	second	1	utc		7	date	-62135596800000
+-62135596800000	second	2	utc		7	date	-62135596800000
+-62135596800000	second	10	utc		7	date	-62135596800000
+-62135596800000	week	1	utc		7	date	-62135683200000
+-62135596800000	week	2	utc		7	date	-62136288000000
+-62135596800000	week	10	utc		7	date	-62139916800000
+-62135596800000	year	1	utc		7	date	-62135596800000
+-62135596800000	year	2	utc		7	date	-62167219200000
+-62135596800000	year	10	utc		7	date	-62167219200000
+-1633280400001	day	1	named	America/New_York	7	date	-1633287600000
+-1633280400001	day	2	named	America/New_York	7	date	-1633374000000
+-1633280400001	day	7	named	America/New_York	7	date	-1633374000000
+-1633280400001	hour	1	named	America/New_York	7	date	-1633284000000
+-1633280400001	hour	2	named	America/New_York	7	date	-1633287600000
+-1633280400001	hour	7	named	America/New_York	7	date	-1633298400000
+-1633280400001	millisecond	1	named	America/New_York	7	date	-1633280400001
+-1633280400001	millisecond	2	named	America/New_York	7	date	-1633280400002
+-1633280400001	millisecond	7	named	America/New_York	7	date	-1633280400004
+-1633280400001	minute	1	named	America/New_York	7	date	-1633280460000
+-1633280400001	minute	2	named	America/New_York	7	date	-1633280520000
+-1633280400001	minute	7	named	America/New_York	7	date	-1633280760000
+-1633280400001	month	1	named	America/New_York	7	date	-1635879600000
+-1633280400001	month	2	named	America/New_York	7	date	-1635879600000
+-1633280400001	month	7	named	America/New_York	7	date	-1648926000000
+-1633280400001	quarter	1	named	America/New_York	7	date	-1640977200000
+-1633280400001	quarter	2	named	America/New_York	7	date	-1640977200000
+-1633280400001	quarter	7	named	America/New_York	7	date	-1648926000000
+-1633280400001	second	1	named	America/New_York	7	date	-1633280401000
+-1633280400001	second	2	named	America/New_York	7	date	-1633280402000
+-1633280400001	second	7	named	America/New_York	7	date	-1633280403000
+-1633280400001	week	1	named	America/New_York	7	date	-1633287600000
+-1633280400001	week	2	named	America/New_York	7	date	-1633287600000
+-1633280400001	week	7	named	America/New_York	7	date	-1635706800000
+-1633280400001	year	1	named	America/New_York	7	date	-1640977200000
+-1633280400001	year	2	named	America/New_York	7	date	-1640977200000
+-1633280400001	year	7	named	America/New_York	7	date	-1704135600000
+-1633280400000	day	1	named	America/New_York	7	date	-1633287600000
+-1633280400000	day	2	named	America/New_York	7	date	-1633374000000
+-1633280400000	day	7	named	America/New_York	7	date	-1633374000000
+-1633280400000	hour	1	named	America/New_York	7	date	-1633280400000
+-1633280400000	hour	2	named	America/New_York	7	date	-1633280400000
+-1633280400000	hour	7	named	America/New_York	7	date	-1633298400000
+-1633280400000	millisecond	1	named	America/New_York	7	date	-1633280400000
+-1633280400000	millisecond	2	named	America/New_York	7	date	-1633280400000
+-1633280400000	millisecond	7	named	America/New_York	7	date	-1633280400004
+-1633280400000	minute	1	named	America/New_York	7	date	-1633280400000
+-1633280400000	minute	2	named	America/New_York	7	date	-1633280400000
+-1633280400000	minute	7	named	America/New_York	7	date	-1633280760000
+-1633280400000	month	1	named	America/New_York	7	date	-1635879600000
+-1633280400000	month	2	named	America/New_York	7	date	-1635879600000
+-1633280400000	month	7	named	America/New_York	7	date	-1648926000000
+-1633280400000	quarter	1	named	America/New_York	7	date	-1640977200000
+-1633280400000	quarter	2	named	America/New_York	7	date	-1640977200000
+-1633280400000	quarter	7	named	America/New_York	7	date	-1648926000000
+-1633280400000	second	1	named	America/New_York	7	date	-1633280400000
+-1633280400000	second	2	named	America/New_York	7	date	-1633280400000
+-1633280400000	second	7	named	America/New_York	7	date	-1633280403000
+-1633280400000	week	1	named	America/New_York	7	date	-1633287600000
+-1633280400000	week	2	named	America/New_York	7	date	-1633287600000
+-1633280400000	week	7	named	America/New_York	7	date	-1635706800000
+-1633280400000	year	1	named	America/New_York	7	date	-1640977200000
+-1633280400000	year	2	named	America/New_York	7	date	-1640977200000
+-1633280400000	year	7	named	America/New_York	7	date	-1704135600000
+-5767200001	day	1	named	America/New_York	7	date	-5774400000
+-5767200001	day	2	named	America/New_York	7	date	-5774400000
+-5767200001	day	7	named	America/New_York	7	date	-5860800000
+-5767200001	hour	1	named	America/New_York	7	date	-5770800000
+-5767200001	hour	2	named	America/New_York	7	date	-5770800000
+-5767200001	hour	7	named	America/New_York	7	date	-5781600000
+-5767200001	millisecond	1	named	America/New_York	7	date	-5767200001
+-5767200001	millisecond	2	named	America/New_York	7	date	-5767200002
+-5767200001	millisecond	7	named	America/New_York	7	date	-5767200006
+-5767200001	minute	1	named	America/New_York	7	date	-5767260000
+-5767200001	minute	2	named	America/New_York	7	date	-5767320000
+-5767200001	minute	7	named	America/New_York	7	date	-5767320000
+-5767200001	month	1	named	America/New_York	7	date	-7934400000
+-5767200001	month	2	named	America/New_York	7	date	-10526400000
+-5767200001	month	7	named	America/New_York	7	date	-10526400000
+-5767200001	quarter	1	named	America/New_York	7	date	-7934400000
+-5767200001	quarter	2	named	America/New_York	7	date	-15883200000
+-5767200001	quarter	7	named	America/New_York	7	date	-47419200000
+-5767200001	second	1	named	America/New_York	7	date	-5767201000
+-5767200001	second	2	named	America/New_York	7	date	-5767202000
+-5767200001	second	7	named	America/New_York	7	date	-5767201000
+-5767200001	week	1	named	America/New_York	7	date	-5774400000
+-5767200001	week	2	named	America/New_York	7	date	-6379200000
+-5767200001	week	7	named	America/New_York	7	date	-5774400000
+-5767200001	year	1	named	America/New_York	7	date	-31518000000
+-5767200001	year	2	named	America/New_York	7	date	-63140400000
+-5767200001	year	7	named	America/New_York	7	date	-157748400000
+-5767200000	day	1	named	America/New_York	7	date	-5774400000
+-5767200000	day	2	named	America/New_York	7	date	-5774400000
+-5767200000	day	7	named	America/New_York	7	date	-5860800000
+-5767200000	hour	1	named	America/New_York	7	date	-5767200000
+-5767200000	hour	2	named	America/New_York	7	date	-5770800000
+-5767200000	hour	7	named	America/New_York	7	date	-5781600000
+-5767200000	millisecond	1	named	America/New_York	7	date	-5767200000
+-5767200000	millisecond	2	named	America/New_York	7	date	-5767200000
+-5767200000	millisecond	7	named	America/New_York	7	date	-5767200006
+-5767200000	minute	1	named	America/New_York	7	date	-5767200000
+-5767200000	minute	2	named	America/New_York	7	date	-5767200000
+-5767200000	minute	7	named	America/New_York	7	date	-5767320000
+-5767200000	month	1	named	America/New_York	7	date	-7934400000
+-5767200000	month	2	named	America/New_York	7	date	-10526400000
+-5767200000	month	7	named	America/New_York	7	date	-10526400000
+-5767200000	quarter	1	named	America/New_York	7	date	-7934400000
+-5767200000	quarter	2	named	America/New_York	7	date	-15883200000
+-5767200000	quarter	7	named	America/New_York	7	date	-47419200000
+-5767200000	second	1	named	America/New_York	7	date	-5767200000
+-5767200000	second	2	named	America/New_York	7	date	-5767200000
+-5767200000	second	7	named	America/New_York	7	date	-5767201000
+-5767200000	week	1	named	America/New_York	7	date	-5774400000
+-5767200000	week	2	named	America/New_York	7	date	-6379200000
+-5767200000	week	7	named	America/New_York	7	date	-5774400000
+-5767200000	year	1	named	America/New_York	7	date	-31518000000
+-5767200000	year	2	named	America/New_York	7	date	-63140400000
+-5767200000	year	7	named	America/New_York	7	date	-157748400000
+-1001	day	1	named	Etc/UTC	7	date	-86400000
+-1001	day	1	utc		7	date	-86400000
+-1001	day	2	named	Etc/UTC	7	date	-86400000
+-1001	day	2	utc		7	date	-86400000
+-1001	day	7	named	Etc/UTC	7	date	-432000000
+-1001	day	10	utc		7	date	-259200000
+-1001	hour	1	named	Etc/UTC	7	date	-3600000
+-1001	hour	1	utc		7	date	-3600000
+-1001	hour	2	named	Etc/UTC	7	date	-7200000
+-1001	hour	2	utc		7	date	-7200000
+-1001	hour	7	named	Etc/UTC	7	date	-3600000
+-1001	hour	10	utc		7	date	-7200000
+-1001	millisecond	1	named	Etc/UTC	7	date	-1001
+-1001	millisecond	1	utc		7	date	-1001
+-1001	millisecond	2	named	Etc/UTC	7	date	-1002
+-1001	millisecond	2	utc		7	date	-1002
+-1001	millisecond	7	named	Etc/UTC	7	date	-1006
+-1001	millisecond	10	utc		7	date	-1010
+-1001	minute	1	named	Etc/UTC	7	date	-60000
+-1001	minute	1	utc		7	date	-60000
+-1001	minute	2	named	Etc/UTC	7	date	-120000
+-1001	minute	2	utc		7	date	-120000
+-1001	minute	7	named	Etc/UTC	7	date	-240000
+-1001	minute	10	utc		7	date	-600000
+-1001	month	1	named	Etc/UTC	7	date	-2678400000
+-1001	month	1	utc		7	date	-2678400000
+-1001	month	2	named	Etc/UTC	7	date	-5270400000
+-1001	month	2	utc		7	date	-5270400000
+-1001	month	7	named	Etc/UTC	7	date	-10540800000
+-1001	month	10	utc		7	date	-26438400000
+-1001	quarter	1	named	Etc/UTC	7	date	-7948800000
+-1001	quarter	1	utc		7	date	-7948800000
+-1001	quarter	2	named	Etc/UTC	7	date	-15897600000
+-1001	quarter	2	utc		7	date	-15897600000
+-1001	quarter	7	named	Etc/UTC	7	date	-47433600000
+-1001	quarter	10	utc		7	date	-79056000000
+-1001	second	1	named	Etc/UTC	7	date	-2000
+-1001	second	1	utc		7	date	-2000
+-1001	second	2	named	Etc/UTC	7	date	-2000
+-1001	second	2	utc		7	date	-2000
+-1001	second	7	named	Etc/UTC	7	date	-2000
+-1001	second	10	utc		7	date	-10000
+-1001	week	1	named	Etc/UTC	7	date	-345600000
+-1001	week	1	utc		7	date	-345600000
+-1001	week	2	named	Etc/UTC	7	date	-345600000
+-1001	week	2	utc		7	date	-345600000
+-1001	week	7	named	Etc/UTC	7	date	-1555200000
+-1001	week	10	utc		7	date	-2764800000
+-1001	year	1	named	Etc/UTC	7	date	-31536000000
+-1001	year	1	utc		7	date	-31536000000
+-1001	year	2	named	Etc/UTC	7	date	-63158400000
+-1001	year	2	utc		7	date	-63158400000
+-1001	year	7	named	Etc/UTC	7	date	-157766400000
+-1001	year	10	utc		7	date	-315619200000
+-1	day	1	offset	-12600	7	date	-73800000
+-1	day	1	offset	19800	7	date	-19800000
+-1	day	1	utc		7	date	-86400000
+-1	day	2	offset	-12600	7	date	-73800000
+-1	day	2	offset	19800	7	date	-106200000
+-1	day	2	utc		7	date	-86400000
+-1	day	7	offset	-12600	7	date	-419400000
+-1	day	7	offset	19800	7	date	-451800000
+-1	day	7	utc		7	date	-432000000
+-1	day	10	utc		7	date	-259200000
+-1	day	100000000000	utc		7	date	-8639999053315200000
+-1	day	100000000001	utc		7	error	5439006
+-1	day	9223372036854775807	utc		7	error	5439006
+-1	hour	1	offset	-12600	7	date	-1800000
+-1	hour	1	offset	19800	7	date	-1800000
+-1	hour	1	utc		7	date	-3600000
+-1	hour	2	offset	-12600	7	date	-1800000
+-1	hour	2	offset	19800	7	date	-5400000
+-1	hour	2	utc		7	date	-7200000
+-1	hour	7	offset	-12600	7	date	-16200000
+-1	hour	7	offset	19800	7	date	-23400000
+-1	hour	7	utc		7	date	-3600000
+-1	hour	10	utc		7	date	-7200000
+-1	hour	100000000000	utc		7	date	-359999053315200000
+-1	hour	100000000001	utc		7	date	-359999053318800000
+-1	hour	2562047788014	utc		7	date	-9223371090165600000
+-1	hour	2562047788015	utc		7	date	-9223371090169200000
+-1	hour	2562047788016	utc		7	error	5439002
+-1	hour	9223372036854775807	utc		7	error	5439002
+-1	millisecond	1	offset	-12600	7	date	-1
+-1	millisecond	1	offset	19800	7	date	-1
+-1	millisecond	1	utc		7	date	-1
+-1	millisecond	2	offset	-12600	7	date	-2
+-1	millisecond	2	offset	19800	7	date	-2
+-1	millisecond	2	utc		7	date	-2
+-1	millisecond	7	offset	-12600	7	date	-5
+-1	millisecond	7	offset	19800	7	date	-1
+-1	millisecond	7	utc		7	date	-5
+-1	millisecond	10	utc		7	date	-10
+-1	millisecond	100000000000	utc		7	date	-53315200000
+-1	millisecond	100000000001	utc		7	date	-53315200010
+-1	millisecond	9223372036854775806	utc		7	date	-9223371090169975806
+-1	millisecond	9223372036854775807	utc		7	date	-9223371090169975807
+-1	minute	1	offset	-12600	7	date	-60000
+-1	minute	1	offset	19800	7	date	-60000
+-1	minute	1	utc		7	date	-60000
+-1	minute	2	offset	-12600	7	date	-120000
+-1	minute	2	offset	19800	7	date	-120000
+-1	minute	2	utc		7	date	-120000
+-1	minute	7	offset	-12600	7	date	-240000
+-1	minute	7	offset	19800	7	date	-300000
+-1	minute	7	utc		7	date	-240000
+-1	minute	10	utc		7	date	-600000
+-1	minute	100000000000	utc		7	date	-5999053315200000
+-1	minute	100000000001	utc		7	date	-5999053315260000
+-1	minute	153722867280911	utc		7	date	-9223371090169860000
+-1	minute	153722867280912	utc		7	date	-9223371090169920000
+-1	minute	153722867280913	utc		7	error	5439002
+-1	minute	9223372036854775807	utc		7	error	5439002
+-1	month	1	offset	-12600	7	date	-2665800000
+-1	month	1	offset	19800	7	date	-19800000
+-1	month	1	utc		7	date	-2678400000
+-1	month	2	offset	-12600	7	date	-5257800000
+-1	month	2	offset	19800	7	date	-19800000
+-1	month	2	utc		7	date	-5270400000
+-1	month	7	offset	-12600	7	date	-10528200000
+-1	month	7	offset	19800	7	date	-10560600000
+-1	month	7	utc		7	date	-10540800000
+-1	month	10	utc		7	date	-26438400000
+-1	month	100000000000	utc		7	error	5976500:-100000000000
+-1	month	100000000001	utc		7	error	5439006
+-1	month	9223372036854775807	utc		7	error	5439006
+-1	quarter	1	offset	-12600	7	date	-7936200000
+-1	quarter	1	offset	19800	7	date	-19800000
+-1	quarter	1	utc		7	date	-7948800000
+-1	quarter	2	offset	-12600	7	date	-15885000000
+-1	quarter	2	offset	19800	7	date	-19800000
+-1	quarter	2	utc		7	date	-15897600000
+-1	quarter	7	offset	-12600	7	date	-47421000000
+-1	quarter	7	offset	19800	7	date	-47453400000
+-1	quarter	7	utc		7	date	-47433600000
+-1	quarter	10	utc		7	date	-79056000000
+-1	quarter	100000000000	utc		7	error	5976500:-100000000000
+-1	quarter	100000000001	utc		7	error	5439006
+-1	quarter	9223372036854775807	utc		7	error	5439006
+-1	second	1	offset	-12600	7	date	-1000
+-1	second	1	offset	19800	7	date	-1000
+-1	second	1	utc		7	date	-1000
+-1	second	2	offset	-12600	7	date	-2000
+-1	second	2	offset	19800	7	date	-2000
+-1	second	2	utc		7	date	-2000
+-1	second	7	offset	-12600	7	date	-2000
+-1	second	7	offset	19800	7	date	-6000
+-1	second	7	utc		7	date	-2000
+-1	second	10	utc		7	date	-10000
+-1	second	100000000000	utc		7	date	-99053315200000
+-1	second	100000000001	utc		7	date	-99053315201000
+-1	second	9223372036854774	utc		7	date	-9223371090169974000
+-1	second	9223372036854775	utc		7	date	-9223371090169975000
+-1	second	9223372036854776	utc		7	error	5439002
+-1	second	9223372036854775807	utc		7	error	5439002
+-1	week	1	offset	-12600	7	date	-333000000
+-1	week	1	offset	19800	7	date	-365400000
+-1	week	1	utc		7	date	-345600000
+-1	week	2	offset	-12600	7	date	-333000000
+-1	week	2	offset	19800	7	date	-365400000
+-1	week	2	utc		7	date	-345600000
+-1	week	7	offset	-12600	7	date	-1542600000
+-1	week	7	offset	19800	7	date	-1575000000
+-1	week	7	utc		7	date	-1555200000
+-1	week	10	utc		7	date	-2764800000
+-1	week	100000000000	utc		7	error	5976500:-100000000000
+-1	week	100000000001	utc		7	error	5439006
+-1	week	9223372036854775807	utc		7	error	5439006
+-1	year	1	offset	-12600	7	date	-31523400000
+-1	year	1	offset	19800	7	date	-19800000
+-1	year	1	utc		7	date	-31536000000
+-1	year	2	offset	-12600	7	date	-63145800000
+-1	year	2	offset	19800	7	date	-19800000
+-1	year	2	utc		7	date	-63158400000
+-1	year	7	offset	-12600	7	date	-157753800000
+-1	year	7	offset	19800	7	date	-157786200000
+-1	year	7	utc		7	date	-157766400000
+-1	year	10	utc		7	date	-315619200000
+-1	year	100000000000	utc		7	error	5976500:-100000000000
+-1	year	100000000001	utc		7	error	5439006
+-1	year	9223372036854775807	utc		7	error	5439006
+0	day	1	offset	-362340	7	date	-69660000
+0	day	1	offset	362340	7	date	-16740000
+0	day	1	utc		7	date	0
+0	day	2	offset	-362340	7	date	-69660000
+0	day	2	offset	362340	7	date	-103140000
+0	day	2	utc		7	date	-86400000
+0	day	7	offset	-362340	7	date	-69660000
+0	day	7	offset	362340	7	date	-189540000
+0	day	7	utc		7	date	-432000000
+0	day	10	utc		7	date	-259200000
+0	day	100000000000	utc		7	date	-8639999053315200000
+0	day	100000000001	utc		7	error	5439006
+0	day	9223372036854775807	utc		7	error	5439006
+0	hour	1	offset	-362340	7	date	-1260000
+0	hour	1	offset	362340	7	date	-2340000
+0	hour	1	utc		7	date	0
+0	hour	2	offset	-362340	7	date	-4860000
+0	hour	2	offset	362340	7	date	-2340000
+0	hour	2	utc		7	date	0
+0	hour	7	offset	-362340	7	date	-19260000
+0	hour	7	offset	362340	7	date	-13140000
+0	hour	7	utc		7	date	-3600000
+0	hour	10	utc		7	date	-7200000
+0	hour	100000000000	utc		7	date	-359999053315200000
+0	hour	100000000001	utc		7	date	-359999053318800000
+0	hour	2562047788014	utc		7	date	-9223371090165600000
+0	hour	2562047788015	utc		7	date	-9223371090169200000
+0	hour	2562047788016	utc		7	error	5439002
+0	hour	9223372036854775807	utc		7	error	5439002
+0	millisecond	1	offset	-362340	7	date	0
+0	millisecond	1	offset	362340	7	date	0
+0	millisecond	1	utc		7	date	0
+0	millisecond	2	offset	-362340	7	date	0
+0	millisecond	2	offset	362340	7	date	0
+0	millisecond	2	utc		7	date	0
+0	millisecond	7	offset	-362340	7	date	-4
+0	millisecond	7	offset	362340	7	date	-6
+0	millisecond	7	utc		7	date	-5
+0	millisecond	10	utc		7	date	0
+0	millisecond	100000000000	utc		7	date	-53315200000
+0	millisecond	100000000001	utc		7	date	-53315200010
+0	millisecond	9223372036854775806	utc		7	date	-9223371090169975806
+0	millisecond	9223372036854775807	utc		7	date	-9223371090169975807
+0	minute	1	offset	-362340	7	date	0
+0	minute	1	offset	362340	7	date	0
+0	minute	1	utc		7	date	0
+0	minute	2	offset	-362340	7	date	-60000
+0	minute	2	offset	362340	7	date	-60000
+0	minute	2	utc		7	date	0
+0	minute	7	offset	-362340	7	date	-360000
+0	minute	7	offset	362340	7	date	-120000
+0	minute	7	utc		7	date	-240000
+0	minute	10	utc		7	date	0
+0	minute	100000000000	utc		7	date	-5999053315200000
+0	minute	100000000001	utc		7	date	-5999053315260000
+0	minute	153722867280911	utc		7	date	-9223371090169860000
+0	minute	153722867280912	utc		7	date	-9223371090169920000
+0	minute	153722867280913	utc		7	error	5439002
+0	minute	9223372036854775807	utc		7	error	5439002
+0	month	1	offset	-362340	7	date	-2316060000
+0	month	1	offset	362340	7	date	-362340000
+0	month	1	utc		7	date	0
+0	month	2	offset	-362340	7	date	-4908060000
+0	month	2	offset	362340	7	date	-362340000
+0	month	2	utc		7	date	0
+0	month	7	offset	-362340	7	date	-10178460000
+0	month	7	offset	362340	7	date	-10903140000
+0	month	7	utc		7	date	-10540800000
+0	month	10	utc		7	date	0
+0	month	100000000000	utc		7	error	5976500:-100000000000
+0	month	100000000001	utc		7	error	5439006
+0	month	9223372036854775807	utc		7	error	5439006
+0	quarter	1	offset	-362340	7	date	-7586460000
+0	quarter	1	offset	362340	7	date	-362340000
+0	quarter	1	utc		7	date	0
+0	quarter	2	offset	-362340	7	date	-15535260000
+0	quarter	2	offset	362340	7	date	-362340000
+0	quarter	2	utc		7	date	0
+0	quarter	7	offset	-362340	7	date	-47071260000
+0	quarter	7	offset	362340	7	date	-47795940000
+0	quarter	7	utc		7	date	-47433600000
+0	quarter	10	utc		7	date	0
+0	quarter	100000000000	utc		7	error	5976500:-100000000000
+0	quarter	100000000001	utc		7	error	5439006
+0	quarter	9223372036854775807	utc		7	error	5439006
+0	second	1	offset	-362340	7	date	0
+0	second	1	offset	362340	7	date	0
+0	second	1	utc		7	date	0
+0	second	2	offset	-362340	7	date	0
+0	second	2	offset	362340	7	date	0
+0	second	2	utc		7	date	0
+0	second	7	offset	-362340	7	date	-3000
+0	second	7	offset	362340	7	date	-1000
+0	second	7	utc		7	date	-2000
+0	second	10	utc		7	date	0
+0	second	100000000000	utc		7	date	-99053315200000
+0	second	100000000001	utc		7	date	-99053315201000
+0	second	9223372036854774	utc		7	date	-9223371090169974000
+0	second	9223372036854775	utc		7	date	-9223371090169975000
+0	second	9223372036854776	utc		7	error	5439002
+0	second	9223372036854775807	utc		7	error	5439002
+0	week	1	offset	-362340	7	date	-588060000
+0	week	1	offset	362340	7	date	-103140000
+0	week	1	utc		7	date	-345600000
+0	week	2	offset	-362340	7	date	-1192860000
+0	week	2	offset	362340	7	date	-707940000
+0	week	2	utc		7	date	-345600000
+0	week	7	offset	-362340	7	date	-1192860000
+0	week	7	offset	362340	7	date	-1917540000
+0	week	7	utc		7	date	-1555200000
+0	week	10	utc		7	date	-2764800000
+0	week	100000000000	utc		7	error	5976500:-100000000000
+0	week	100000000001	utc		7	error	5439006
+0	week	9223372036854775807	utc		7	error	5439006
+0	year	1	offset	-362340	7	date	-31173660000
+0	year	1	offset	362340	7	date	-362340000
+0	year	1	utc		7	date	0
+0	year	2	offset	-362340	7	date	-62796060000
+0	year	2	offset	362340	7	date	-362340000
+0	year	2	utc		7	date	0
+0	year	7	offset	-362340	7	date	-157404060000
+0	year	7	offset	362340	7	date	-158128740000
+0	year	7	utc		7	date	-157766400000
+0	year	10	utc		7	date	0
+0	year	100000000000	utc		7	error	5976500:-100000000000
+0	year	100000000001	utc		7	error	5439006
+0	year	9223372036854775807	utc		7	error	5439006
+1	day	1	utc		7	date	0
+1	day	2	utc		7	date	-86400000
+1	day	10	utc		7	date	-259200000
+1	hour	1	utc		7	date	0
+1	hour	2	utc		7	date	0
+1	hour	10	utc		7	date	-7200000
+1	millisecond	1	utc		7	date	1
+1	millisecond	2	utc		7	date	0
+1	millisecond	10	utc		7	date	0
+1	minute	1	utc		7	date	0
+1	minute	2	utc		7	date	0
+1	minute	10	utc		7	date	0
+1	month	1	utc		7	date	0
+1	month	2	utc		7	date	0
+1	month	10	utc		7	date	0
+1	quarter	1	utc		7	date	0
+1	quarter	2	utc		7	date	0
+1	quarter	10	utc		7	date	0
+1	second	1	utc		7	date	0
+1	second	2	utc		7	date	0
+1	second	10	utc		7	date	0
+1	week	1	utc		7	date	-345600000
+1	week	2	utc		7	date	-345600000
+1	week	10	utc		7	date	-2764800000
+1	year	1	utc		7	date	0
+1	year	2	utc		7	date	0
+1	year	10	utc		7	date	0
+63593069999	day	1	named	Africa/Monrovia	7	date	63506670000
+63593069999	day	2	named	Africa/Monrovia	7	date	63506670000
+63593069999	day	7	named	Africa/Monrovia	7	date	63074670000
+63593069999	hour	1	named	Africa/Monrovia	7	date	63590400000
+63593069999	hour	2	named	Africa/Monrovia	7	date	63590400000
+63593069999	hour	7	named	Africa/Monrovia	7	date	63576000000
+63593069999	millisecond	1	named	Africa/Monrovia	7	date	63593069999
+63593069999	millisecond	2	named	Africa/Monrovia	7	date	63593069998
+63593069999	millisecond	7	named	Africa/Monrovia	7	date	63593069997
+63593069999	minute	1	named	Africa/Monrovia	7	date	63593040000
+63593069999	minute	2	named	Africa/Monrovia	7	date	63593040000
+63593069999	minute	7	named	Africa/Monrovia	7	date	63592800000
+63593069999	month	1	named	Africa/Monrovia	7	date	63074670000
+63593069999	month	2	named	Africa/Monrovia	7	date	63074670000
+63593069999	month	7	named	Africa/Monrovia	7	date	63074670000
+63593069999	quarter	1	named	Africa/Monrovia	7	date	63074670000
+63593069999	quarter	2	named	Africa/Monrovia	7	date	63074670000
+63593069999	quarter	7	named	Africa/Monrovia	7	date	63074670000
+63593069999	second	1	named	Africa/Monrovia	7	date	63593069000
+63593069999	second	2	named	Africa/Monrovia	7	date	63593068000
+63593069999	second	7	named	Africa/Monrovia	7	date	63593066000
+63593069999	week	1	named	Africa/Monrovia	7	date	63161070000
+63593069999	week	2	named	Africa/Monrovia	7	date	62556270000
+63593069999	week	7	named	Africa/Monrovia	7	date	61951470000
+63593069999	year	1	named	Africa/Monrovia	7	date	63074670000
+63593069999	year	2	named	Africa/Monrovia	7	date	63074670000
+63593069999	year	7	named	Africa/Monrovia	7	date	63074670000
+63593070000	day	1	named	Africa/Monrovia	7	date	63593070000
+63593070000	day	2	named	Africa/Monrovia	7	date	63506670000
+63593070000	day	7	named	Africa/Monrovia	7	date	63074670000
+63593070000	hour	1	named	Africa/Monrovia	7	date	63590400000
+63593070000	hour	2	named	Africa/Monrovia	7	date	63590400000
+63593070000	hour	7	named	Africa/Monrovia	7	date	63576000000
+63593070000	millisecond	1	named	Africa/Monrovia	7	date	63593070000
+63593070000	millisecond	2	named	Africa/Monrovia	7	date	63593070000
+63593070000	millisecond	7	named	Africa/Monrovia	7	date	63593069997
+63593070000	minute	1	named	Africa/Monrovia	7	date	63593040000
+63593070000	minute	2	named	Africa/Monrovia	7	date	63593040000
+63593070000	minute	7	named	Africa/Monrovia	7	date	63592800000
+63593070000	month	1	named	Africa/Monrovia	7	date	63074670000
+63593070000	month	2	named	Africa/Monrovia	7	date	63074670000
+63593070000	month	7	named	Africa/Monrovia	7	date	63074670000
+63593070000	quarter	1	named	Africa/Monrovia	7	date	63074670000
+63593070000	quarter	2	named	Africa/Monrovia	7	date	63074670000
+63593070000	quarter	7	named	Africa/Monrovia	7	date	63074670000
+63593070000	second	1	named	Africa/Monrovia	7	date	63593070000
+63593070000	second	2	named	Africa/Monrovia	7	date	63593070000
+63593070000	second	7	named	Africa/Monrovia	7	date	63593066000
+63593070000	week	1	named	Africa/Monrovia	7	date	63161070000
+63593070000	week	2	named	Africa/Monrovia	7	date	62556270000
+63593070000	week	7	named	Africa/Monrovia	7	date	61951470000
+63593070000	year	1	named	Africa/Monrovia	7	date	63074670000
+63593070000	year	2	named	Africa/Monrovia	7	date	63074670000
+63593070000	year	7	named	Africa/Monrovia	7	date	63074670000
+504901799999	day	1	named	Asia/Kathmandu	7	date	504815400000
+504901799999	day	2	named	Asia/Kathmandu	7	date	504815400000
+504901799999	day	7	named	Asia/Kathmandu	7	date	504556200000
+504901799999	hour	1	named	Asia/Kathmandu	7	date	504900900000
+504901799999	hour	2	named	Asia/Kathmandu	7	date	504900900000
+504901799999	hour	7	named	Asia/Kathmandu	7	date	504882900000
+504901799999	millisecond	1	named	Asia/Kathmandu	7	date	504901799999
+504901799999	millisecond	2	named	Asia/Kathmandu	7	date	504901799998
+504901799999	millisecond	7	named	Asia/Kathmandu	7	date	504901799993
+504901799999	minute	1	named	Asia/Kathmandu	7	date	504901740000
+504901799999	minute	2	named	Asia/Kathmandu	7	date	504901740000
+504901799999	minute	7	named	Asia/Kathmandu	7	date	504901380000
+504901799999	month	1	named	Asia/Kathmandu	7	date	502223400000
+504901799999	month	2	named	Asia/Kathmandu	7	date	499631400000
+504901799999	month	7	named	Asia/Kathmandu	7	date	486412200000
+504901799999	quarter	1	named	Asia/Kathmandu	7	date	496953000000
+504901799999	quarter	2	named	Asia/Kathmandu	7	date	489004200000
+504901799999	quarter	7	named	Asia/Kathmandu	7	date	449605800000
+504901799999	second	1	named	Asia/Kathmandu	7	date	504901799000
+504901799999	second	2	named	Asia/Kathmandu	7	date	504901798000
+504901799999	second	7	named	Asia/Kathmandu	7	date	504901793000
+504901799999	week	1	named	Asia/Kathmandu	7	date	504642600000
+504901799999	week	2	named	Asia/Kathmandu	7	date	504037800000
+504901799999	week	7	named	Asia/Kathmandu	7	date	502223400000
+504901799999	year	1	named	Asia/Kathmandu	7	date	473365800000
+504901799999	year	2	named	Asia/Kathmandu	7	date	441743400000
+504901799999	year	7	named	Asia/Kathmandu	7	date	283977000000
+504901800000	day	1	named	Asia/Kathmandu	7	date	504901800000
+504901800000	day	2	named	Asia/Kathmandu	7	date	504815400000
+504901800000	day	7	named	Asia/Kathmandu	7	date	504556200000
+504901800000	hour	1	named	Asia/Kathmandu	7	date	504900900000
+504901800000	hour	2	named	Asia/Kathmandu	7	date	504900900000
+504901800000	hour	7	named	Asia/Kathmandu	7	date	504882900000
+504901800000	millisecond	1	named	Asia/Kathmandu	7	date	504901800000
+504901800000	millisecond	2	named	Asia/Kathmandu	7	date	504901800000
+504901800000	millisecond	7	named	Asia/Kathmandu	7	date	504901800000
+504901800000	minute	1	named	Asia/Kathmandu	7	date	504901800000
+504901800000	minute	2	named	Asia/Kathmandu	7	date	504901740000
+504901800000	minute	7	named	Asia/Kathmandu	7	date	504901800000
+504901800000	month	1	named	Asia/Kathmandu	7	date	504901800000
+504901800000	month	2	named	Asia/Kathmandu	7	date	504901800000
+504901800000	month	7	named	Asia/Kathmandu	7	date	504901800000
+504901800000	quarter	1	named	Asia/Kathmandu	7	date	504901800000
+504901800000	quarter	2	named	Asia/Kathmandu	7	date	504901800000
+504901800000	quarter	7	named	Asia/Kathmandu	7	date	504901800000
+504901800000	second	1	named	Asia/Kathmandu	7	date	504901800000
+504901800000	second	2	named	Asia/Kathmandu	7	date	504901800000
+504901800000	second	7	named	Asia/Kathmandu	7	date	504901800000
+504901800000	week	1	named	Asia/Kathmandu	7	date	504642600000
+504901800000	week	2	named	Asia/Kathmandu	7	date	504037800000
+504901800000	week	7	named	Asia/Kathmandu	7	date	502223400000
+504901800000	year	1	named	Asia/Kathmandu	7	date	504901800000
+504901800000	year	2	named	Asia/Kathmandu	7	date	504901800000
+504901800000	year	7	named	Asia/Kathmandu	7	date	504901800000
+945993600000	week	1	named	America/New_York	1	date	945666000000
+945993600000	week	1	named	America/New_York	2	date	945752400000
+945993600000	week	1	named	America/New_York	3	date	945838800000
+945993600000	week	1	named	America/New_York	4	date	945925200000
+945993600000	week	1	named	America/New_York	5	date	945406800000
+945993600000	week	1	named	America/New_York	6	date	945493200000
+945993600000	week	1	named	America/New_York	7	date	945579600000
+945993600000	week	1	utc		1	date	945648000000
+945993600000	week	1	utc		2	date	945734400000
+945993600000	week	1	utc		3	date	945820800000
+945993600000	week	1	utc		4	date	945907200000
+945993600000	week	1	utc		5	date	945993600000
+945993600000	week	1	utc		6	date	945475200000
+945993600000	week	1	utc		7	date	945561600000
+945993600000	week	2	named	America/New_York	1	date	945666000000
+945993600000	week	2	named	America/New_York	2	date	945752400000
+945993600000	week	2	named	America/New_York	3	date	945838800000
+945993600000	week	2	named	America/New_York	4	date	945925200000
+945993600000	week	2	named	America/New_York	5	date	944802000000
+945993600000	week	2	named	America/New_York	6	date	945493200000
+945993600000	week	2	named	America/New_York	7	date	945579600000
+945993600000	week	2	utc		1	date	945648000000
+945993600000	week	2	utc		2	date	945734400000
+945993600000	week	2	utc		3	date	945820800000
+945993600000	week	2	utc		4	date	945907200000
+945993600000	week	2	utc		5	date	945993600000
+945993600000	week	2	utc		6	date	945475200000
+945993600000	week	2	utc		7	date	945561600000
+945993600000	week	10	named	America/New_York	1	date	940824000000
+945993600000	week	10	named	America/New_York	2	date	940910400000
+945993600000	week	10	named	America/New_York	3	date	940996800000
+945993600000	week	10	named	America/New_York	4	date	941083200000
+945993600000	week	10	named	America/New_York	5	date	941169600000
+945993600000	week	10	named	America/New_York	6	date	940651200000
+945993600000	week	10	named	America/New_York	7	date	940737600000
+945993600000	week	10	utc		1	date	940809600000
+945993600000	week	10	utc		2	date	940896000000
+945993600000	week	10	utc		3	date	940982400000
+945993600000	week	10	utc		4	date	941068800000
+945993600000	week	10	utc		5	date	941155200000
+945993600000	week	10	utc		6	date	940636800000
+945993600000	week	10	utc		7	date	940723200000
+946598400000	week	1	named	America/New_York	1	date	946270800000
+946598400000	week	1	named	America/New_York	2	date	946357200000
+946598400000	week	1	named	America/New_York	3	date	946443600000
+946598400000	week	1	named	America/New_York	4	date	946530000000
+946598400000	week	1	named	America/New_York	5	date	946011600000
+946598400000	week	1	named	America/New_York	6	date	946098000000
+946598400000	week	1	named	America/New_York	7	date	946184400000
+946598400000	week	1	utc		1	date	946252800000
+946598400000	week	1	utc		2	date	946339200000
+946598400000	week	1	utc		3	date	946425600000
+946598400000	week	1	utc		4	date	946512000000
+946598400000	week	1	utc		5	date	946598400000
+946598400000	week	1	utc		6	date	946080000000
+946598400000	week	1	utc		7	date	946166400000
+946598400000	week	2	named	America/New_York	1	date	945666000000
+946598400000	week	2	named	America/New_York	2	date	945752400000
+946598400000	week	2	named	America/New_York	3	date	945838800000
+946598400000	week	2	named	America/New_York	4	date	945925200000
+946598400000	week	2	named	America/New_York	5	date	946011600000
+946598400000	week	2	named	America/New_York	6	date	945493200000
+946598400000	week	2	named	America/New_York	7	date	945579600000
+946598400000	week	2	utc		1	date	945648000000
+946598400000	week	2	utc		2	date	945734400000
+946598400000	week	2	utc		3	date	945820800000
+946598400000	week	2	utc		4	date	945907200000
+946598400000	week	2	utc		5	date	945993600000
+946598400000	week	2	utc		6	date	945475200000
+946598400000	week	2	utc		7	date	945561600000
+946598400000	week	10	named	America/New_York	1	date	940824000000
+946598400000	week	10	named	America/New_York	2	date	940910400000
+946598400000	week	10	named	America/New_York	3	date	940996800000
+946598400000	week	10	named	America/New_York	4	date	941083200000
+946598400000	week	10	named	America/New_York	5	date	941169600000
+946598400000	week	10	named	America/New_York	6	date	940651200000
+946598400000	week	10	named	America/New_York	7	date	940737600000
+946598400000	week	10	utc		1	date	940809600000
+946598400000	week	10	utc		2	date	940896000000
+946598400000	week	10	utc		3	date	940982400000
+946598400000	week	10	utc		4	date	941068800000
+946598400000	week	10	utc		5	date	941155200000
+946598400000	week	10	utc		6	date	940636800000
+946598400000	week	10	utc		7	date	940723200000
+946684799999	day	1	utc		7	date	946598400000
+946684799999	day	2	utc		7	date	946512000000
+946684799999	day	7	utc		7	date	946080000000
+946684799999	day	10	utc		7	date	945820800000
+946684799999	day	100000000000	utc		7	date	-8639999053315200000
+946684799999	day	100000000001	utc		7	error	5439006
+946684799999	day	9223372036854775807	utc		7	error	5439006
+946684799999	hour	1	utc		7	date	946681200000
+946684799999	hour	2	utc		7	date	946677600000
+946684799999	hour	7	utc		7	date	946659600000
+946684799999	hour	10	utc		7	date	946648800000
+946684799999	hour	100000000000	utc		7	date	-359999053315200000
+946684799999	hour	100000000001	utc		7	date	-359999053318800000
+946684799999	hour	2562047788014	utc		7	date	-9223371090165600000
+946684799999	hour	2562047788015	utc		7	date	-9223371090169200000
+946684799999	hour	2562047788016	utc		7	error	5439002
+946684799999	hour	9223372036854775807	utc		7	error	5439002
+946684799999	millisecond	1	utc		7	date	946684799999
+946684799999	millisecond	2	utc		7	date	946684799998
+946684799999	millisecond	7	utc		7	date	946684799993
+946684799999	millisecond	10	utc		7	date	946684799990
+946684799999	millisecond	100000000000	utc		7	date	846684800000
+946684799999	millisecond	100000000001	utc		7	date	846684799999
+946684799999	millisecond	9223372036854775806	utc		7	date	-9223371090169975806
+946684799999	millisecond	9223372036854775807	utc		7	date	-9223371090169975807
+946684799999	minute	1	utc		7	date	946684740000
+946684799999	minute	2	utc		7	date	946684680000
+946684799999	minute	7	utc		7	date	946684380000
+946684799999	minute	10	utc		7	date	946684200000
+946684799999	minute	100000000000	utc		7	date	-5999053315200000
+946684799999	minute	100000000001	utc		7	date	-5999053315260000
+946684799999	minute	153722867280911	utc		7	date	-9223371090169860000
+946684799999	minute	153722867280912	utc		7	date	-9223371090169920000
+946684799999	minute	153722867280913	utc		7	error	5439002
+946684799999	minute	9223372036854775807	utc		7	error	5439002
+946684799999	month	1	utc		7	date	944006400000
+946684799999	month	2	utc		7	date	941414400000
+946684799999	month	7	utc		7	date	928195200000
+946684799999	month	10	utc		7	date	920246400000
+946684799999	month	100000000000	utc		7	error	5976500:-100000000000
+946684799999	month	100000000001	utc		7	error	5439006
+946684799999	month	9223372036854775807	utc		7	error	5439006
+946684799999	quarter	1	utc		7	date	938736000000
+946684799999	quarter	2	utc		7	date	930787200000
+946684799999	quarter	7	utc		7	date	891388800000
+946684799999	quarter	10	utc		7	date	867715200000
+946684799999	quarter	100000000000	utc		7	error	5976500:-100000000000
+946684799999	quarter	100000000001	utc		7	error	5439006
+946684799999	quarter	9223372036854775807	utc		7	error	5439006
+946684799999	second	1	utc		7	date	946684799000
+946684799999	second	2	utc		7	date	946684798000
+946684799999	second	7	utc		7	date	946684793000
+946684799999	second	10	utc		7	date	946684790000
+946684799999	second	100000000000	utc		7	date	-99053315200000
+946684799999	second	100000000001	utc		7	date	-99053315201000
+946684799999	second	9223372036854774	utc		7	date	-9223371090169974000
+946684799999	second	9223372036854775	utc		7	date	-9223371090169975000
+946684799999	second	9223372036854776	utc		7	error	5439002
+946684799999	second	9223372036854775807	utc		7	error	5439002
+946684799999	week	1	utc		7	date	946166400000
+946684799999	week	2	utc		7	date	945561600000
+946684799999	week	7	utc		7	date	942537600000
+946684799999	week	10	utc		7	date	940723200000
+946684799999	week	100000000000	utc		7	error	5976500:-100000000000
+946684799999	week	100000000001	utc		7	error	5439006
+946684799999	week	9223372036854775807	utc		7	error	5439006
+946684799999	year	1	utc		7	date	915148800000
+946684799999	year	2	utc		7	date	883612800000
+946684799999	year	7	utc		7	date	725846400000
+946684799999	year	10	utc		7	date	631152000000
+946684799999	year	100000000000	utc		7	error	5976500:-100000000000
+946684799999	year	100000000001	utc		7	error	5439006
+946684799999	year	9223372036854775807	utc		7	error	5439006
+946684800000	day	1	utc		7	date	946684800000
+946684800000	day	2	utc		7	date	946684800000
+946684800000	day	7	utc		7	date	946684800000
+946684800000	day	10	utc		7	date	946684800000
+946684800000	day	100000000000	utc		7	date	946684800000
+946684800000	day	100000000001	utc		7	error	5439006
+946684800000	day	9223372036854775807	utc		7	error	5439006
+946684800000	hour	1	utc		7	date	946684800000
+946684800000	hour	2	utc		7	date	946684800000
+946684800000	hour	7	utc		7	date	946684800000
+946684800000	hour	10	utc		7	date	946684800000
+946684800000	hour	100000000000	utc		7	date	946684800000
+946684800000	hour	100000000001	utc		7	date	946684800000
+946684800000	hour	2562047788014	utc		7	date	946684800000
+946684800000	hour	2562047788015	utc		7	date	946684800000
+946684800000	hour	2562047788016	utc		7	error	5439002
+946684800000	hour	9223372036854775807	utc		7	error	5439002
+946684800000	millisecond	1	utc		7	date	946684800000
+946684800000	millisecond	2	utc		7	date	946684800000
+946684800000	millisecond	7	utc		7	date	946684800000
+946684800000	millisecond	10	utc		7	date	946684800000
+946684800000	millisecond	100000000000	utc		7	date	946684800000
+946684800000	millisecond	100000000001	utc		7	date	946684800000
+946684800000	millisecond	9223372036854775806	utc		7	date	946684800000
+946684800000	millisecond	9223372036854775807	utc		7	date	946684800000
+946684800000	minute	1	utc		7	date	946684800000
+946684800000	minute	2	utc		7	date	946684800000
+946684800000	minute	7	utc		7	date	946684800000
+946684800000	minute	10	utc		7	date	946684800000
+946684800000	minute	100000000000	utc		7	date	946684800000
+946684800000	minute	100000000001	utc		7	date	946684800000
+946684800000	minute	153722867280911	utc		7	date	946684800000
+946684800000	minute	153722867280912	utc		7	date	946684800000
+946684800000	minute	153722867280913	utc		7	error	5439002
+946684800000	minute	9223372036854775807	utc		7	error	5439002
+946684800000	month	1	utc		7	date	946684800000
+946684800000	month	2	utc		7	date	946684800000
+946684800000	month	7	utc		7	date	946684800000
+946684800000	month	10	utc		7	date	946684800000
+946684800000	month	100000000000	utc		7	date	946684800000
+946684800000	month	100000000001	utc		7	error	5439006
+946684800000	month	9223372036854775807	utc		7	error	5439006
+946684800000	quarter	1	utc		7	date	946684800000
+946684800000	quarter	2	utc		7	date	946684800000
+946684800000	quarter	7	utc		7	date	946684800000
+946684800000	quarter	10	utc		7	date	946684800000
+946684800000	quarter	100000000000	utc		7	date	946684800000
+946684800000	quarter	100000000001	utc		7	error	5439006
+946684800000	quarter	9223372036854775807	utc		7	error	5439006
+946684800000	second	1	utc		7	date	946684800000
+946684800000	second	2	utc		7	date	946684800000
+946684800000	second	7	utc		7	date	946684800000
+946684800000	second	10	utc		7	date	946684800000
+946684800000	second	100000000000	utc		7	date	946684800000
+946684800000	second	100000000001	utc		7	date	946684800000
+946684800000	second	9223372036854774	utc		7	date	946684800000
+946684800000	second	9223372036854775	utc		7	date	946684800000
+946684800000	second	9223372036854776	utc		7	error	5439002
+946684800000	second	9223372036854775807	utc		7	error	5439002
+946684800000	week	1	named	America/New_York	1	date	946270800000
+946684800000	week	1	named	America/New_York	2	date	946357200000
+946684800000	week	1	named	America/New_York	3	date	946443600000
+946684800000	week	1	named	America/New_York	4	date	946530000000
+946684800000	week	1	named	America/New_York	5	date	946616400000
+946684800000	week	1	named	America/New_York	6	date	946098000000
+946684800000	week	1	named	America/New_York	7	date	946184400000
+946684800000	week	1	utc		1	date	946252800000
+946684800000	week	1	utc		2	date	946339200000
+946684800000	week	1	utc		3	date	946425600000
+946684800000	week	1	utc		4	date	946512000000
+946684800000	week	1	utc		5	date	946598400000
+946684800000	week	1	utc		6	date	946684800000
+946684800000	week	1	utc		7	date	946166400000
+946684800000	week	2	named	America/New_York	1	date	945666000000
+946684800000	week	2	named	America/New_York	2	date	945752400000
+946684800000	week	2	named	America/New_York	3	date	945838800000
+946684800000	week	2	named	America/New_York	4	date	945925200000
+946684800000	week	2	named	America/New_York	5	date	946011600000
+946684800000	week	2	named	America/New_York	6	date	945493200000
+946684800000	week	2	named	America/New_York	7	date	945579600000
+946684800000	week	2	utc		1	date	945648000000
+946684800000	week	2	utc		2	date	945734400000
+946684800000	week	2	utc		3	date	945820800000
+946684800000	week	2	utc		4	date	945907200000
+946684800000	week	2	utc		5	date	945993600000
+946684800000	week	2	utc		6	date	946684800000
+946684800000	week	2	utc		7	date	945561600000
+946684800000	week	7	utc		7	date	942537600000
+946684800000	week	10	named	America/New_York	1	date	940824000000
+946684800000	week	10	named	America/New_York	2	date	940910400000
+946684800000	week	10	named	America/New_York	3	date	940996800000
+946684800000	week	10	named	America/New_York	4	date	941083200000
+946684800000	week	10	named	America/New_York	5	date	941169600000
+946684800000	week	10	named	America/New_York	6	date	940651200000
+946684800000	week	10	named	America/New_York	7	date	940737600000
+946684800000	week	10	utc		1	date	940809600000
+946684800000	week	10	utc		2	date	940896000000
+946684800000	week	10	utc		3	date	940982400000
+946684800000	week	10	utc		4	date	941068800000
+946684800000	week	10	utc		5	date	941155200000
+946684800000	week	10	utc		6	date	946684800000
+946684800000	week	10	utc		7	date	940723200000
+946684800000	week	100000000000	utc		7	error	5976500:-100000000000
+946684800000	week	100000000001	utc		7	error	5439006
+946684800000	week	9223372036854775807	utc		7	error	5439006
+946684800000	year	1	utc		7	date	946684800000
+946684800000	year	2	utc		7	date	946684800000
+946684800000	year	7	utc		7	date	946684800000
+946684800000	year	10	utc		7	date	946684800000
+946684800000	year	100000000000	utc		7	date	946684800000
+946684800000	year	100000000001	utc		7	error	5439006
+946684800000	year	9223372036854775807	utc		7	error	5439006
+946684800001	day	1	utc		7	date	946684800000
+946684800001	day	2	utc		7	date	946684800000
+946684800001	day	7	utc		7	date	946684800000
+946684800001	day	10	utc		7	date	946684800000
+946684800001	day	100000000000	utc		7	date	946684800000
+946684800001	day	100000000001	utc		7	error	5439006
+946684800001	day	9223372036854775807	utc		7	error	5439006
+946684800001	hour	1	utc		7	date	946684800000
+946684800001	hour	2	utc		7	date	946684800000
+946684800001	hour	7	utc		7	date	946684800000
+946684800001	hour	10	utc		7	date	946684800000
+946684800001	hour	100000000000	utc		7	date	946684800000
+946684800001	hour	100000000001	utc		7	date	946684800000
+946684800001	hour	2562047788014	utc		7	date	946684800000
+946684800001	hour	2562047788015	utc		7	date	946684800000
+946684800001	hour	2562047788016	utc		7	error	5439002
+946684800001	hour	9223372036854775807	utc		7	error	5439002
+946684800001	millisecond	1	utc		7	date	946684800001
+946684800001	millisecond	2	utc		7	date	946684800000
+946684800001	millisecond	7	utc		7	date	946684800000
+946684800001	millisecond	10	utc		7	date	946684800000
+946684800001	millisecond	100000000000	utc		7	date	946684800000
+946684800001	millisecond	100000000001	utc		7	date	946684800000
+946684800001	millisecond	9223372036854775806	utc		7	date	946684800000
+946684800001	millisecond	9223372036854775807	utc		7	date	946684800000
+946684800001	minute	1	utc		7	date	946684800000
+946684800001	minute	2	utc		7	date	946684800000
+946684800001	minute	7	utc		7	date	946684800000
+946684800001	minute	10	utc		7	date	946684800000
+946684800001	minute	100000000000	utc		7	date	946684800000
+946684800001	minute	100000000001	utc		7	date	946684800000
+946684800001	minute	153722867280911	utc		7	date	946684800000
+946684800001	minute	153722867280912	utc		7	date	946684800000
+946684800001	minute	153722867280913	utc		7	error	5439002
+946684800001	minute	9223372036854775807	utc		7	error	5439002
+946684800001	month	1	utc		7	date	946684800000
+946684800001	month	2	utc		7	date	946684800000
+946684800001	month	7	utc		7	date	946684800000
+946684800001	month	10	utc		7	date	946684800000
+946684800001	month	100000000000	utc		7	date	946684800000
+946684800001	month	100000000001	utc		7	error	5439006
+946684800001	month	9223372036854775807	utc		7	error	5439006
+946684800001	quarter	1	utc		7	date	946684800000
+946684800001	quarter	2	utc		7	date	946684800000
+946684800001	quarter	7	utc		7	date	946684800000
+946684800001	quarter	10	utc		7	date	946684800000
+946684800001	quarter	100000000000	utc		7	date	946684800000
+946684800001	quarter	100000000001	utc		7	error	5439006
+946684800001	quarter	9223372036854775807	utc		7	error	5439006
+946684800001	second	1	utc		7	date	946684800000
+946684800001	second	2	utc		7	date	946684800000
+946684800001	second	7	utc		7	date	946684800000
+946684800001	second	10	utc		7	date	946684800000
+946684800001	second	100000000000	utc		7	date	946684800000
+946684800001	second	100000000001	utc		7	date	946684800000
+946684800001	second	9223372036854774	utc		7	date	946684800000
+946684800001	second	9223372036854775	utc		7	date	946684800000
+946684800001	second	9223372036854776	utc		7	error	5439002
+946684800001	second	9223372036854775807	utc		7	error	5439002
+946684800001	week	1	utc		7	date	946166400000
+946684800001	week	2	utc		7	date	945561600000
+946684800001	week	7	utc		7	date	942537600000
+946684800001	week	10	utc		7	date	940723200000
+946684800001	week	100000000000	utc		7	error	5976500:-100000000000
+946684800001	week	100000000001	utc		7	error	5439006
+946684800001	week	9223372036854775807	utc		7	error	5439006
+946684800001	year	1	utc		7	date	946684800000
+946684800001	year	2	utc		7	date	946684800000
+946684800001	year	7	utc		7	date	946684800000
+946684800001	year	10	utc		7	date	946684800000
+946684800001	year	100000000000	utc		7	date	946684800000
+946684800001	year	100000000001	utc		7	error	5439006
+946684800001	year	9223372036854775807	utc		7	error	5439006
+946771200000	week	1	named	America/New_York	1	date	946270800000
+946771200000	week	1	named	America/New_York	2	date	946357200000
+946771200000	week	1	named	America/New_York	3	date	946443600000
+946771200000	week	1	named	America/New_York	4	date	946530000000
+946771200000	week	1	named	America/New_York	5	date	946616400000
+946771200000	week	1	named	America/New_York	6	date	946702800000
+946771200000	week	1	named	America/New_York	7	date	946184400000
+946771200000	week	1	utc		1	date	946252800000
+946771200000	week	1	utc		2	date	946339200000
+946771200000	week	1	utc		3	date	946425600000
+946771200000	week	1	utc		4	date	946512000000
+946771200000	week	1	utc		5	date	946598400000
+946771200000	week	1	utc		6	date	946684800000
+946771200000	week	1	utc		7	date	946771200000
+946771200000	week	2	named	America/New_York	1	date	945666000000
+946771200000	week	2	named	America/New_York	2	date	945752400000
+946771200000	week	2	named	America/New_York	3	date	945838800000
+946771200000	week	2	named	America/New_York	4	date	945925200000
+946771200000	week	2	named	America/New_York	5	date	946011600000
+946771200000	week	2	named	America/New_York	6	date	946702800000
+946771200000	week	2	named	America/New_York	7	date	945579600000
+946771200000	week	2	utc		1	date	945648000000
+946771200000	week	2	utc		2	date	945734400000
+946771200000	week	2	utc		3	date	945820800000
+946771200000	week	2	utc		4	date	945907200000
+946771200000	week	2	utc		5	date	945993600000
+946771200000	week	2	utc		6	date	946684800000
+946771200000	week	2	utc		7	date	946771200000
+946771200000	week	10	named	America/New_York	1	date	940824000000
+946771200000	week	10	named	America/New_York	2	date	940910400000
+946771200000	week	10	named	America/New_York	3	date	940996800000
+946771200000	week	10	named	America/New_York	4	date	941083200000
+946771200000	week	10	named	America/New_York	5	date	941169600000
+946771200000	week	10	named	America/New_York	6	date	946702800000
+946771200000	week	10	named	America/New_York	7	date	940737600000
+946771200000	week	10	utc		1	date	940809600000
+946771200000	week	10	utc		2	date	940896000000
+946771200000	week	10	utc		3	date	940982400000
+946771200000	week	10	utc		4	date	941068800000
+946771200000	week	10	utc		5	date	941155200000
+946771200000	week	10	utc		6	date	946684800000
+946771200000	week	10	utc		7	date	946771200000
+947376000000	week	1	named	America/New_York	1	date	946875600000
+947376000000	week	1	named	America/New_York	2	date	946962000000
+947376000000	week	1	named	America/New_York	3	date	947048400000
+947376000000	week	1	named	America/New_York	4	date	947134800000
+947376000000	week	1	named	America/New_York	5	date	947221200000
+947376000000	week	1	named	America/New_York	6	date	947307600000
+947376000000	week	1	named	America/New_York	7	date	946789200000
+947376000000	week	1	utc		1	date	946857600000
+947376000000	week	1	utc		2	date	946944000000
+947376000000	week	1	utc		3	date	947030400000
+947376000000	week	1	utc		4	date	947116800000
+947376000000	week	1	utc		5	date	947203200000
+947376000000	week	1	utc		6	date	947289600000
+947376000000	week	1	utc		7	date	947376000000
+947376000000	week	2	named	America/New_York	1	date	946875600000
+947376000000	week	2	named	America/New_York	2	date	946962000000
+947376000000	week	2	named	America/New_York	3	date	947048400000
+947376000000	week	2	named	America/New_York	4	date	947134800000
+947376000000	week	2	named	America/New_York	5	date	947221200000
+947376000000	week	2	named	America/New_York	6	date	946702800000
+947376000000	week	2	named	America/New_York	7	date	946789200000
+947376000000	week	2	utc		1	date	946857600000
+947376000000	week	2	utc		2	date	946944000000
+947376000000	week	2	utc		3	date	947030400000
+947376000000	week	2	utc		4	date	947116800000
+947376000000	week	2	utc		5	date	947203200000
+947376000000	week	2	utc		6	date	946684800000
+947376000000	week	2	utc		7	date	946771200000
+947376000000	week	10	named	America/New_York	1	date	946875600000
+947376000000	week	10	named	America/New_York	2	date	946962000000
+947376000000	week	10	named	America/New_York	3	date	947048400000
+947376000000	week	10	named	America/New_York	4	date	947134800000
+947376000000	week	10	named	America/New_York	5	date	947221200000
+947376000000	week	10	named	America/New_York	6	date	946702800000
+947376000000	week	10	named	America/New_York	7	date	946789200000
+947376000000	week	10	utc		1	date	946857600000
+947376000000	week	10	utc		2	date	946944000000
+947376000000	week	10	utc		3	date	947030400000
+947376000000	week	10	utc		4	date	947116800000
+947376000000	week	10	utc		5	date	947203200000
+947376000000	week	10	utc		6	date	946684800000
+947376000000	week	10	utc		7	date	946771200000
+951782400123	day	1	utc		7	date	951782400000
+951782400123	day	2	utc		7	date	951696000000
+951782400123	day	10	utc		7	date	951004800000
+951782400123	hour	1	utc		7	date	951782400000
+951782400123	hour	2	utc		7	date	951782400000
+951782400123	hour	10	utc		7	date	951760800000
+951782400123	millisecond	1	utc		7	date	951782400123
+951782400123	millisecond	2	utc		7	date	951782400122
+951782400123	millisecond	10	utc		7	date	951782400120
+951782400123	minute	1	utc		7	date	951782400000
+951782400123	minute	2	utc		7	date	951782400000
+951782400123	minute	10	utc		7	date	951782400000
+951782400123	month	1	utc		7	date	949363200000
+951782400123	month	2	utc		7	date	946684800000
+951782400123	month	10	utc		7	date	946684800000
+951782400123	quarter	1	utc		7	date	946684800000
+951782400123	quarter	2	utc		7	date	946684800000
+951782400123	quarter	10	utc		7	date	946684800000
+951782400123	second	1	utc		7	date	951782400000
+951782400123	second	2	utc		7	date	951782400000
+951782400123	second	10	utc		7	date	951782400000
+951782400123	week	1	utc		7	date	951609600000
+951782400123	week	2	utc		7	date	951609600000
+951782400123	week	10	utc		7	date	946771200000
+951782400123	year	1	utc		7	date	946684800000
+951782400123	year	2	utc		7	date	946684800000
+951782400123	year	10	utc		7	date	946684800000
+1325239199999	day	1	named	Pacific/Apia	7	date	1325152800000
+1325239199999	day	2	named	Pacific/Apia	7	date	1325152800000
+1325239199999	day	7	named	Pacific/Apia	7	date	1324720800000
+1325239199999	hour	1	named	Pacific/Apia	7	date	1325235600000
+1325239199999	hour	2	named	Pacific/Apia	7	date	1325235600000
+1325239199999	hour	7	named	Pacific/Apia	7	date	1325228400000
+1325239199999	millisecond	1	named	Pacific/Apia	7	date	1325239199999
+1325239199999	millisecond	2	named	Pacific/Apia	7	date	1325239199998
+1325239199999	millisecond	7	named	Pacific/Apia	7	date	1325239199999
+1325239199999	minute	1	named	Pacific/Apia	7	date	1325239140000
+1325239199999	minute	2	named	Pacific/Apia	7	date	1325239080000
+1325239199999	minute	7	named	Pacific/Apia	7	date	1325238900000
+1325239199999	month	1	named	Pacific/Apia	7	date	1322733600000
+1325239199999	month	2	named	Pacific/Apia	7	date	1320141600000
+1325239199999	month	7	named	Pacific/Apia	7	date	1314874800000
+1325239199999	quarter	1	named	Pacific/Apia	7	date	1317463200000
+1325239199999	quarter	2	named	Pacific/Apia	7	date	1309518000000
+1325239199999	quarter	7	named	Pacific/Apia	7	date	1277982000000
+1325239199999	second	1	named	Pacific/Apia	7	date	1325239199000
+1325239199999	second	2	named	Pacific/Apia	7	date	1325239198000
+1325239199999	second	7	named	Pacific/Apia	7	date	1325239194000
+1325239199999	week	1	named	Pacific/Apia	7	date	1324807200000
+1325239199999	week	2	named	Pacific/Apia	7	date	1324202400000
+1325239199999	week	7	named	Pacific/Apia	7	date	1323597600000
+1325239199999	year	1	named	Pacific/Apia	7	date	1293876000000
+1325239199999	year	2	named	Pacific/Apia	7	date	1262343600000
+1325239199999	year	7	named	Pacific/Apia	7	date	1167649200000
+1325239200000	day	1	named	Pacific/Apia	7	date	1325239200000
+1325239200000	day	2	named	Pacific/Apia	7	date	1325239200000
+1325239200000	day	7	named	Pacific/Apia	7	date	1325239200000
+1325239200000	hour	1	named	Pacific/Apia	7	date	1325239200000
+1325239200000	hour	2	named	Pacific/Apia	7	date	1325235600000
+1325239200000	hour	7	named	Pacific/Apia	7	date	1325228400000
+1325239200000	millisecond	1	named	Pacific/Apia	7	date	1325239200000
+1325239200000	millisecond	2	named	Pacific/Apia	7	date	1325239200000
+1325239200000	millisecond	7	named	Pacific/Apia	7	date	1325239199999
+1325239200000	minute	1	named	Pacific/Apia	7	date	1325239200000
+1325239200000	minute	2	named	Pacific/Apia	7	date	1325239200000
+1325239200000	minute	7	named	Pacific/Apia	7	date	1325238900000
+1325239200000	month	1	named	Pacific/Apia	7	date	1322733600000
+1325239200000	month	2	named	Pacific/Apia	7	date	1320141600000
+1325239200000	month	7	named	Pacific/Apia	7	date	1314874800000
+1325239200000	quarter	1	named	Pacific/Apia	7	date	1317463200000
+1325239200000	quarter	2	named	Pacific/Apia	7	date	1309518000000
+1325239200000	quarter	7	named	Pacific/Apia	7	date	1277982000000
+1325239200000	second	1	named	Pacific/Apia	7	date	1325239200000
+1325239200000	second	2	named	Pacific/Apia	7	date	1325239200000
+1325239200000	second	7	named	Pacific/Apia	7	date	1325239194000
+1325239200000	week	1	named	Pacific/Apia	7	date	1324807200000
+1325239200000	week	2	named	Pacific/Apia	7	date	1324202400000
+1325239200000	week	7	named	Pacific/Apia	7	date	1323597600000
+1325239200000	year	1	named	Pacific/Apia	7	date	1293876000000
+1325239200000	year	2	named	Pacific/Apia	7	date	1262343600000
+1325239200000	year	7	named	Pacific/Apia	7	date	1167649200000
+1609459199999	day	1	utc		7	date	1609372800000
+1609459199999	day	2	utc		7	date	1609372800000
+1609459199999	day	10	utc		7	date	1609372800000
+1609459199999	hour	1	utc		7	date	1609455600000
+1609459199999	hour	2	utc		7	date	1609452000000
+1609459199999	hour	10	utc		7	date	1609444800000
+1609459199999	millisecond	1	utc		7	date	1609459199999
+1609459199999	millisecond	2	utc		7	date	1609459199998
+1609459199999	millisecond	10	utc		7	date	1609459199990
+1609459199999	minute	1	utc		7	date	1609459140000
+1609459199999	minute	2	utc		7	date	1609459080000
+1609459199999	minute	10	utc		7	date	1609458600000
+1609459199999	month	1	utc		7	date	1606780800000
+1609459199999	month	2	utc		7	date	1604188800000
+1609459199999	month	10	utc		7	date	1604188800000
+1609459199999	quarter	1	utc		7	date	1601510400000
+1609459199999	quarter	2	utc		7	date	1593561600000
+1609459199999	quarter	10	utc		7	date	1577836800000
+1609459199999	second	1	utc		7	date	1609459199000
+1609459199999	second	2	utc		7	date	1609459198000
+1609459199999	second	10	utc		7	date	1609459190000
+1609459199999	week	1	utc		7	date	1609027200000
+1609459199999	week	2	utc		7	date	1608422400000
+1609459199999	week	10	utc		7	date	1606003200000
+1609459199999	year	1	utc		7	date	1577836800000
+1609459199999	year	2	utc		7	date	1577836800000
+1609459199999	year	10	utc		7	date	1577836800000
+1710053999999	day	1	named	America/New_York	7	date	1710046800000
+1710053999999	day	2	named	America/New_York	7	date	1709960400000
+1710053999999	day	7	named	America/New_York	7	date	1709960400000
+1710053999999	hour	1	named	America/New_York	7	date	1710050400000
+1710053999999	hour	2	named	America/New_York	7	date	1710046800000
+1710053999999	hour	7	named	America/New_York	7	date	1710036000000
+1710053999999	millisecond	1	named	America/New_York	7	date	1710053999999
+1710053999999	millisecond	2	named	America/New_York	7	date	1710053999998
+1710053999999	millisecond	7	named	America/New_York	7	date	1710053999996
+1710053999999	minute	1	named	America/New_York	7	date	1710053940000
+1710053999999	minute	2	named	America/New_York	7	date	1710053880000
+1710053999999	minute	7	named	America/New_York	7	date	1710053640000
+1710053999999	month	1	named	America/New_York	7	date	1709269200000
+1710053999999	month	2	named	America/New_York	7	date	1709269200000
+1710053999999	month	7	named	America/New_York	7	date	1701406800000
+1710053999999	quarter	1	named	America/New_York	7	date	1704085200000
+1710053999999	quarter	2	named	America/New_York	7	date	1704085200000
+1710053999999	quarter	7	named	America/New_York	7	date	1664596800000
+1710053999999	second	1	named	America/New_York	7	date	1710053999000
+1710053999999	second	2	named	America/New_York	7	date	1710053998000
+1710053999999	second	7	named	America/New_York	7	date	1710053997000
+1710053999999	week	1	named	America/New_York	7	date	1710046800000
+1710053999999	week	2	named	America/New_York	7	date	1710046800000
+1710053999999	week	7	named	America/New_York	7	date	1708837200000
+1710053999999	year	1	named	America/New_York	7	date	1704085200000
+1710053999999	year	2	named	America/New_York	7	date	1704085200000
+1710053999999	year	7	named	America/New_York	7	date	1609477200000
+1710054000000	day	1	named	America/New_York	7	date	1710046800000
+1710054000000	day	2	named	America/New_York	7	date	1709960400000
+1710054000000	day	7	named	America/New_York	7	date	1709960400000
+1710054000000	hour	1	named	America/New_York	7	date	1710054000000
+1710054000000	hour	2	named	America/New_York	7	date	1710054000000
+1710054000000	hour	7	named	America/New_York	7	date	1710036000000
+1710054000000	millisecond	1	named	America/New_York	7	date	1710054000000
+1710054000000	millisecond	2	named	America/New_York	7	date	1710054000000
+1710054000000	millisecond	7	named	America/New_York	7	date	1710053999996
+1710054000000	minute	1	named	America/New_York	7	date	1710054000000
+1710054000000	minute	2	named	America/New_York	7	date	1710054000000
+1710054000000	minute	7	named	America/New_York	7	date	1710053640000
+1710054000000	month	1	named	America/New_York	7	date	1709269200000
+1710054000000	month	2	named	America/New_York	7	date	1709269200000
+1710054000000	month	7	named	America/New_York	7	date	1701406800000
+1710054000000	quarter	1	named	America/New_York	7	date	1704085200000
+1710054000000	quarter	2	named	America/New_York	7	date	1704085200000
+1710054000000	quarter	7	named	America/New_York	7	date	1664596800000
+1710054000000	second	1	named	America/New_York	7	date	1710054000000
+1710054000000	second	2	named	America/New_York	7	date	1710054000000
+1710054000000	second	7	named	America/New_York	7	date	1710053997000
+1710054000000	week	1	named	America/New_York	7	date	1710046800000
+1710054000000	week	2	named	America/New_York	7	date	1710046800000
+1710054000000	week	7	named	America/New_York	7	date	1708837200000
+1710054000000	year	1	named	America/New_York	7	date	1704085200000
+1710054000000	year	2	named	America/New_York	7	date	1704085200000
+1710054000000	year	7	named	America/New_York	7	date	1609477200000
+1712415599999	day	1	named	Australia/Lord_Howe	7	date	1712408400000
+1712415599999	day	2	named	Australia/Lord_Howe	7	date	1712322000000
+1712415599999	day	7	named	Australia/Lord_Howe	7	date	1712322000000
+1712415599999	hour	1	named	Australia/Lord_Howe	7	date	1712412000000
+1712415599999	hour	2	named	Australia/Lord_Howe	7	date	1712408400000
+1712415599999	hour	7	named	Australia/Lord_Howe	7	date	1712397600000
+1712415599999	millisecond	1	named	Australia/Lord_Howe	7	date	1712415599999
+1712415599999	millisecond	2	named	Australia/Lord_Howe	7	date	1712415599998
+1712415599999	millisecond	7	named	Australia/Lord_Howe	7	date	1712415599996
+1712415599999	minute	1	named	Australia/Lord_Howe	7	date	1712415540000
+1712415599999	minute	2	named	Australia/Lord_Howe	7	date	1712415480000
+1712415599999	minute	7	named	Australia/Lord_Howe	7	date	1712415240000
+1712415599999	month	1	named	Australia/Lord_Howe	7	date	1711890000000
+1712415599999	month	2	named	Australia/Lord_Howe	7	date	1709211600000
+1712415599999	month	7	named	Australia/Lord_Howe	7	date	1701349200000
+1712415599999	quarter	1	named	Australia/Lord_Howe	7	date	1711890000000
+1712415599999	quarter	2	named	Australia/Lord_Howe	7	date	1704027600000
+1712415599999	quarter	7	named	Australia/Lord_Howe	7	date	1664544600000
+1712415599999	second	1	named	Australia/Lord_Howe	7	date	1712415599000
+1712415599999	second	2	named	Australia/Lord_Howe	7	date	1712415598000
+1712415599999	second	7	named	Australia/Lord_Howe	7	date	1712415597000
+1712415599999	week	1	named	Australia/Lord_Howe	7	date	1712408400000
+1712415599999	week	2	named	Australia/Lord_Howe	7	date	1712408400000
+1712415599999	week	7	named	Australia/Lord_Howe	7	date	1708779600000
+1712415599999	year	1	named	Australia/Lord_Howe	7	date	1704027600000
+1712415599999	year	2	named	Australia/Lord_Howe	7	date	1704027600000
+1712415599999	year	7	named	Australia/Lord_Howe	7	date	1609419600000
+1712415600000	day	1	named	Australia/Lord_Howe	7	date	1712408400000
+1712415600000	day	2	named	Australia/Lord_Howe	7	date	1712322000000
+1712415600000	day	7	named	Australia/Lord_Howe	7	date	1712322000000
+1712415600000	hour	1	named	Australia/Lord_Howe	7	date	1712415600000
+1712415600000	hour	2	named	Australia/Lord_Howe	7	date	1712415600000
+1712415600000	hour	7	named	Australia/Lord_Howe	7	date	1712397600000
+1712415600000	millisecond	1	named	Australia/Lord_Howe	7	date	1712415600000
+1712415600000	millisecond	2	named	Australia/Lord_Howe	7	date	1712415600000
+1712415600000	millisecond	7	named	Australia/Lord_Howe	7	date	1712415599996
+1712415600000	minute	1	named	Australia/Lord_Howe	7	date	1712415600000
+1712415600000	minute	2	named	Australia/Lord_Howe	7	date	1712415600000
+1712415600000	minute	7	named	Australia/Lord_Howe	7	date	1712415240000
+1712415600000	month	1	named	Australia/Lord_Howe	7	date	1711890000000
+1712415600000	month	2	named	Australia/Lord_Howe	7	date	1709211600000
+1712415600000	month	7	named	Australia/Lord_Howe	7	date	1701349200000
+1712415600000	quarter	1	named	Australia/Lord_Howe	7	date	1711890000000
+1712415600000	quarter	2	named	Australia/Lord_Howe	7	date	1704027600000
+1712415600000	quarter	7	named	Australia/Lord_Howe	7	date	1664544600000
+1712415600000	second	1	named	Australia/Lord_Howe	7	date	1712415600000
+1712415600000	second	2	named	Australia/Lord_Howe	7	date	1712415600000
+1712415600000	second	7	named	Australia/Lord_Howe	7	date	1712415597000
+1712415600000	week	1	named	Australia/Lord_Howe	7	date	1712408400000
+1712415600000	week	2	named	Australia/Lord_Howe	7	date	1712408400000
+1712415600000	week	7	named	Australia/Lord_Howe	7	date	1708779600000
+1712415600000	year	1	named	Australia/Lord_Howe	7	date	1704027600000
+1712415600000	year	2	named	Australia/Lord_Howe	7	date	1704027600000
+1712415600000	year	7	named	Australia/Lord_Howe	7	date	1609419600000
+1728142199999	day	1	named	Australia/Lord_Howe	7	date	1728135000000
+1728142199999	day	2	named	Australia/Lord_Howe	7	date	1728048600000
+1728142199999	day	7	named	Australia/Lord_Howe	7	date	1728048600000
+1728142199999	hour	1	named	Australia/Lord_Howe	7	date	1728140400000
+1728142199999	hour	2	named	Australia/Lord_Howe	7	date	1728140400000
+1728142199999	hour	7	named	Australia/Lord_Howe	7	date	1728122400000
+1728142199999	millisecond	1	named	Australia/Lord_Howe	7	date	1728142199999
+1728142199999	millisecond	2	named	Australia/Lord_Howe	7	date	1728142199998
+1728142199999	millisecond	7	named	Australia/Lord_Howe	7	date	1728142199997
+1728142199999	minute	1	named	Australia/Lord_Howe	7	date	1728142140000
+1728142199999	minute	2	named	Australia/Lord_Howe	7	date	1728142080000
+1728142199999	minute	7	named	Australia/Lord_Howe	7	date	1728142140000
+1728142199999	month	1	named	Australia/Lord_Howe	7	date	1727703000000
+1728142199999	month	2	named	Australia/Lord_Howe	7	date	1725111000000
+1728142199999	month	7	named	Australia/Lord_Howe	7	date	1719754200000
+1728142199999	quarter	1	named	Australia/Lord_Howe	7	date	1727703000000
+1728142199999	quarter	2	named	Australia/Lord_Howe	7	date	1719754200000
+1728142199999	quarter	7	named	Australia/Lord_Howe	7	date	1719754200000
+1728142199999	second	1	named	Australia/Lord_Howe	7	date	1728142199000
+1728142199999	second	2	named	Australia/Lord_Howe	7	date	1728142198000
+1728142199999	second	7	named	Australia/Lord_Howe	7	date	1728142196000
+1728142199999	week	1	named	Australia/Lord_Howe	7	date	1728135000000
+1728142199999	week	2	named	Australia/Lord_Howe	7	date	1728135000000
+1728142199999	week	7	named	Australia/Lord_Howe	7	date	1725715800000
+1728142199999	year	1	named	Australia/Lord_Howe	7	date	1704027600000
+1728142199999	year	2	named	Australia/Lord_Howe	7	date	1704027600000
+1728142199999	year	7	named	Australia/Lord_Howe	7	date	1609419600000
+1728142200000	day	1	named	Australia/Lord_Howe	7	date	1728135000000
+1728142200000	day	2	named	Australia/Lord_Howe	7	date	1728048600000
+1728142200000	day	7	named	Australia/Lord_Howe	7	date	1728048600000
+1728142200000	hour	1	named	Australia/Lord_Howe	7	date	1728140400000
+1728142200000	hour	2	named	Australia/Lord_Howe	7	date	1728140400000
+1728142200000	hour	7	named	Australia/Lord_Howe	7	date	1728122400000
+1728142200000	millisecond	1	named	Australia/Lord_Howe	7	date	1728142200000
+1728142200000	millisecond	2	named	Australia/Lord_Howe	7	date	1728142200000
+1728142200000	millisecond	7	named	Australia/Lord_Howe	7	date	1728142199997
+1728142200000	minute	1	named	Australia/Lord_Howe	7	date	1728142200000
+1728142200000	minute	2	named	Australia/Lord_Howe	7	date	1728142200000
+1728142200000	minute	7	named	Australia/Lord_Howe	7	date	1728142140000
+1728142200000	month	1	named	Australia/Lord_Howe	7	date	1727703000000
+1728142200000	month	2	named	Australia/Lord_Howe	7	date	1725111000000
+1728142200000	month	7	named	Australia/Lord_Howe	7	date	1719754200000
+1728142200000	quarter	1	named	Australia/Lord_Howe	7	date	1727703000000
+1728142200000	quarter	2	named	Australia/Lord_Howe	7	date	1719754200000
+1728142200000	quarter	7	named	Australia/Lord_Howe	7	date	1719754200000
+1728142200000	second	1	named	Australia/Lord_Howe	7	date	1728142200000
+1728142200000	second	2	named	Australia/Lord_Howe	7	date	1728142200000
+1728142200000	second	7	named	Australia/Lord_Howe	7	date	1728142196000
+1728142200000	week	1	named	Australia/Lord_Howe	7	date	1728135000000
+1728142200000	week	2	named	Australia/Lord_Howe	7	date	1728135000000
+1728142200000	week	7	named	Australia/Lord_Howe	7	date	1725715800000
+1728142200000	year	1	named	Australia/Lord_Howe	7	date	1704027600000
+1728142200000	year	2	named	Australia/Lord_Howe	7	date	1704027600000
+1728142200000	year	7	named	Australia/Lord_Howe	7	date	1609419600000
+1730613599999	day	1	named	America/New_York	7	date	1730606400000
+1730613599999	day	2	named	America/New_York	7	date	1730520000000
+1730613599999	day	7	named	America/New_York	7	date	1730520000000
+1730613599999	hour	1	named	America/New_York	7	date	1730610000000
+1730613599999	hour	2	named	America/New_York	7	date	1730610000000
+1730613599999	hour	7	named	America/New_York	7	date	1730599200000
+1730613599999	millisecond	1	named	America/New_York	7	date	1730613599999
+1730613599999	millisecond	2	named	America/New_York	7	date	1730613599998
+1730613599999	millisecond	7	named	America/New_York	7	date	1730613599994
+1730613599999	minute	1	named	America/New_York	7	date	1730613540000
+1730613599999	minute	2	named	America/New_York	7	date	1730613480000
+1730613599999	minute	7	named	America/New_York	7	date	1730613480000
+1730613599999	month	1	named	America/New_York	7	date	1730433600000
+1730613599999	month	2	named	America/New_York	7	date	1730433600000
+1730613599999	month	7	named	America/New_York	7	date	1719806400000
+1730613599999	quarter	1	named	America/New_York	7	date	1727755200000
+1730613599999	quarter	2	named	America/New_York	7	date	1719806400000
+1730613599999	quarter	7	named	America/New_York	7	date	1719806400000
+1730613599999	second	1	named	America/New_York	7	date	1730613599000
+1730613599999	second	2	named	America/New_York	7	date	1730613598000
+1730613599999	second	7	named	America/New_York	7	date	1730613599000
+1730613599999	week	1	named	America/New_York	7	date	1730606400000
+1730613599999	week	2	named	America/New_York	7	date	1730606400000
+1730613599999	week	7	named	America/New_York	7	date	1730001600000
+1730613599999	year	1	named	America/New_York	7	date	1704085200000
+1730613599999	year	2	named	America/New_York	7	date	1704085200000
+1730613599999	year	7	named	America/New_York	7	date	1609477200000
+1730613600000	day	1	named	America/New_York	7	date	1730606400000
+1730613600000	day	2	named	America/New_York	7	date	1730520000000
+1730613600000	day	7	named	America/New_York	7	date	1730520000000
+1730613600000	hour	1	named	America/New_York	7	date	1730613600000
+1730613600000	hour	2	named	America/New_York	7	date	1730610000000
+1730613600000	hour	7	named	America/New_York	7	date	1730599200000
+1730613600000	millisecond	1	named	America/New_York	7	date	1730613600000
+1730613600000	millisecond	2	named	America/New_York	7	date	1730613600000
+1730613600000	millisecond	7	named	America/New_York	7	date	1730613599994
+1730613600000	minute	1	named	America/New_York	7	date	1730613600000
+1730613600000	minute	2	named	America/New_York	7	date	1730613600000
+1730613600000	minute	7	named	America/New_York	7	date	1730613480000
+1730613600000	month	1	named	America/New_York	7	date	1730433600000
+1730613600000	month	2	named	America/New_York	7	date	1730433600000
+1730613600000	month	7	named	America/New_York	7	date	1719806400000
+1730613600000	quarter	1	named	America/New_York	7	date	1727755200000
+1730613600000	quarter	2	named	America/New_York	7	date	1719806400000
+1730613600000	quarter	7	named	America/New_York	7	date	1719806400000
+1730613600000	second	1	named	America/New_York	7	date	1730613600000
+1730613600000	second	2	named	America/New_York	7	date	1730613600000
+1730613600000	second	7	named	America/New_York	7	date	1730613599000
+1730613600000	week	1	named	America/New_York	7	date	1730606400000
+1730613600000	week	2	named	America/New_York	7	date	1730606400000
+1730613600000	week	7	named	America/New_York	7	date	1730001600000
+1730613600000	year	1	named	America/New_York	7	date	1704085200000
+1730613600000	year	2	named	America/New_York	7	date	1704085200000
+1730613600000	year	7	named	America/New_York	7	date	1609477200000
+253402300799999	day	1	utc		7	date	253402214400000
+253402300799999	day	2	utc		7	date	253402128000000
+253402300799999	day	10	utc		7	date	253401436800000
+253402300799999	hour	1	utc		7	date	253402297200000
+253402300799999	hour	2	utc		7	date	253402293600000
+253402300799999	hour	10	utc		7	date	253402264800000
+253402300799999	millisecond	1	utc		7	date	253402300799999
+253402300799999	millisecond	2	utc		7	date	253402300799998
+253402300799999	millisecond	10	utc		7	date	253402300799990
+253402300799999	minute	1	utc		7	date	253402300740000
+253402300799999	minute	2	utc		7	date	253402300680000
+253402300799999	minute	10	utc		7	date	253402300200000
+253402300799999	month	1	utc		7	date	253399622400000
+253402300799999	month	2	utc		7	date	253397030400000
+253402300799999	month	10	utc		7	date	253375862400000
+253402300799999	quarter	1	utc		7	date	253394352000000
+253402300799999	quarter	2	utc		7	date	253386403200000
+253402300799999	quarter	10	utc		7	date	253323331200000
+253402300799999	second	1	utc		7	date	253402300799000
+253402300799999	second	2	utc		7	date	253402300798000
+253402300799999	second	10	utc		7	date	253402300790000
+253402300799999	week	1	utc		7	date	253401782400000
+253402300799999	week	2	utc		7	date	253401177600000
+253402300799999	week	10	utc		7	date	253396339200000
+253402300799999	year	1	utc		7	date	253370764800000
+253402300799999	year	2	utc		7	date	253339228800000
+253402300799999	year	10	utc		7	date	253086768000000
+253402300800000	day	1	utc		7	date	253402300800000
+253402300800000	day	2	utc		7	date	253402300800000
+253402300800000	day	10	utc		7	date	253402300800000
+253402300800000	hour	1	utc		7	date	253402300800000
+253402300800000	hour	2	utc		7	date	253402300800000
+253402300800000	hour	10	utc		7	date	253402300800000
+253402300800000	millisecond	1	utc		7	date	253402300800000
+253402300800000	millisecond	2	utc		7	date	253402300800000
+253402300800000	millisecond	10	utc		7	date	253402300800000
+253402300800000	minute	1	utc		7	date	253402300800000
+253402300800000	minute	2	utc		7	date	253402300800000
+253402300800000	minute	10	utc		7	date	253402300800000
+253402300800000	month	1	utc		7	date	253402300800000
+253402300800000	month	2	utc		7	date	253402300800000
+253402300800000	month	10	utc		7	date	253402300800000
+253402300800000	quarter	1	utc		7	date	253402300800000
+253402300800000	quarter	2	utc		7	date	253402300800000
+253402300800000	quarter	10	utc		7	date	253402300800000
+253402300800000	second	1	utc		7	date	253402300800000
+253402300800000	second	2	utc		7	date	253402300800000
+253402300800000	second	10	utc		7	date	253402300800000
+253402300800000	week	1	utc		7	date	253401782400000
+253402300800000	week	2	utc		7	date	253401177600000
+253402300800000	week	10	utc		7	date	253396339200000
+253402300800000	year	1	utc		7	date	253402300800000
+253402300800000	year	2	utc		7	date	253402300800000
+253402300800000	year	10	utc		7	date	253402300800000
+9223372036854775807	day	1	utc		7	date	9223372036828800000
+9223372036854775807	day	2	utc		7	date	9223372036828800000
+9223372036854775807	day	7	utc		7	date	9223372036742400000
+9223372036854775807	day	10	utc		7	date	9223372036828800000
+9223372036854775807	day	100000000000	utc		7	date	8640000946684800000
+9223372036854775807	day	100000000001	utc		7	error	5439006
+9223372036854775807	day	9223372036854775807	utc		7	error	5439006
+9223372036854775807	hour	1	utc		7	date	9223372036854000000
+9223372036854775807	hour	2	utc		7	date	9223372036850400000
+9223372036854775807	hour	7	utc		7	date	9223372036843200000
+9223372036854775807	hour	10	utc		7	date	9223372036828800000
+9223372036854775807	hour	100000000000	utc		7	date	9000000946684800000
+9223372036854775807	hour	100000000001	utc		7	date	9000000946774800000
+9223372036854775807	hour	2562047788014	utc		7	date	946684800000
+9223372036854775807	hour	2562047788015	utc		7	date	946684800000
+9223372036854775807	hour	2562047788016	utc		7	error	5439002
+9223372036854775807	hour	9223372036854775807	utc		7	error	5439002
+9223372036854775807	millisecond	1	utc		7	date	9223372036854775807
+9223372036854775807	millisecond	2	utc		7	date	9223372036854775806
+9223372036854775807	millisecond	7	utc		7	date	9223372036854775802
+9223372036854775807	millisecond	10	utc		7	date	9223372036854775800
+9223372036854775807	millisecond	100000000000	utc		7	date	9223371946684800000
+9223372036854775807	millisecond	100000000001	utc		7	date	9223371946777033710
+9223372036854775807	millisecond	9223372036854775806	utc		7	date	946684800000
+9223372036854775807	millisecond	9223372036854775807	utc		7	date	946684800000
+9223372036854775807	minute	1	utc		7	date	9223372036854720000
+9223372036854775807	minute	2	utc		7	date	9223372036854720000
+9223372036854775807	minute	7	utc		7	date	9223372036854540000
+9223372036854775807	minute	10	utc		7	date	9223372036854600000
+9223372036854775807	minute	100000000000	utc		7	date	9222000946684800000
+9223372036854775807	minute	100000000001	utc		7	date	9222000946777020000
+9223372036854775807	minute	153722867280911	utc		7	date	946684800000
+9223372036854775807	minute	153722867280912	utc		7	date	946684800000
+9223372036854775807	minute	153722867280913	utc		7	error	5439002
+9223372036854775807	minute	9223372036854775807	utc		7	error	5439002
+9223372036854775807	month	1	utc		7	date	9223372035446400000
+9223372036854775807	month	2	utc		7	date	9223372032768000000
+9223372036854775807	month	7	utc		7	date	9223372027497600000
+9223372036854775807	month	10	utc		7	date	9223372022227200000
+9223372036854775807	month	100000000000	utc		7	date	946684800000
+9223372036854775807	month	100000000001	utc		7	error	5439006
+9223372036854775807	month	9223372036854775807	utc		7	error	5439006
+9223372036854775807	quarter	1	utc		7	date	9223372032768000000
+9223372036854775807	quarter	2	utc		7	date	9223372032768000000
+9223372036854775807	quarter	7	utc		7	date	9223372009180800000
+9223372036854775807	quarter	10	utc		7	date	9223371969696000000
+9223372036854775807	quarter	100000000000	utc		7	date	946684800000
+9223372036854775807	quarter	100000000001	utc		7	error	5439006
+9223372036854775807	quarter	9223372036854775807	utc		7	error	5439006
+9223372036854775807	second	1	utc		7	date	9223372036854775000
+9223372036854775807	second	2	utc		7	date	9223372036854774000
+9223372036854775807	second	7	utc		7	date	9223372036854771000
+9223372036854775807	second	10	utc		7	date	9223372036854770000
+9223372036854775807	second	100000000000	utc		7	date	9223300946684800000
+9223372036854775807	second	100000000001	utc		7	date	9223300946777033000
+9223372036854775807	second	9223372036854774	utc		7	date	946684800000
+9223372036854775807	second	9223372036854775	utc		7	date	946684800000
+9223372036854775807	second	9223372036854776	utc		7	error	5439002
+9223372036854775807	second	9223372036854775807	utc		7	error	5439002
+9223372036854775807	week	1	utc		7	date	9223372036828800000
+9223372036854775807	week	2	utc		7	date	9223372036224000000
+9223372036854775807	week	7	utc		7	date	9223372036828800000
+9223372036854775807	week	10	utc		7	date	9223372032595200000
+9223372036854775807	week	100000000000	utc		7	date	946771200000
+9223372036854775807	week	100000000001	utc		7	error	5439006
+9223372036854775807	week	9223372036854775807	utc		7	error	5439006
+9223372036854775807	year	1	utc		7	date	9223372017129600000
+9223372036854775807	year	2	utc		7	date	9223372017129600000
+9223372036854775807	year	7	utc		7	date	9223371953971200000
+9223372036854775807	year	10	utc		7	date	9223371890899200000
+9223372036854775807	year	100000000000	utc		7	date	946684800000
+9223372036854775807	year	100000000001	utc		7	error	5439006
+9223372036854775807	year	9223372036854775807	utc		7	error	5439006

@@ -6,7 +6,9 @@ mod checkpoint;
 mod command;
 mod database;
 mod directory;
+mod disk_usage;
 mod layout;
+mod replication;
 pub use directory::{control_path, Placement};
 #[cfg(feature = "s3-sim")]
 pub use directory::{import_rebuilt_s3, DirtyGeneration};
@@ -19,12 +21,15 @@ mod transaction;
 pub use checkpoint::Checkpoint;
 pub use command::{
     ApplyOutcome, Command, CommandBody, Mutation, Outcome, OutcomeKind, Position, RequestId,
-    MAX_COMMAND_BYTES, MAX_KEY_BYTES, MAX_OPERATIONS,
+    MAX_COMMAND_BYTES, MAX_KEY_BYTES, MAX_OPERATIONS, MAX_REPLICATED_BYTES,
 };
 #[cfg(feature = "test-hooks")]
 pub use database::ApplyFault;
 pub use database::{Database, Table};
-pub use transaction::{Prepared, Transaction, Worker};
+pub use disk_usage::{DiskUsage, FileSystemUsage};
+pub use mako_rocksdb_store::{BlockLayout, FileRetention};
+pub use replication::replication_frames;
+pub use transaction::{Prepared, ReadSnapshot, Transaction, Worker};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug)]

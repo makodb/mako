@@ -1,0 +1,4 @@
+{"source": "drivers/client-side-operations-timeout/tests/README.md", "first": 450, "last": 450, "case": 1, "uri": "mongodb://invalid/?serverSelectionTimeoutMS=10"}
+{"source": "drivers/client-side-operations-timeout/tests/README.md", "first": 457, "last": 457, "case": 2, "uri": "mongodb://invalid/?timeoutMS=10&serverSelectionTimeoutMS=20"}
+{"source": "drivers/client-side-operations-timeout/tests/README.md", "first": 464, "last": 464, "case": 3, "uri": "mongodb://invalid/?timeoutMS=20&serverSelectionTimeoutMS=10"}
+{"source": "drivers/client-side-operations-timeout/tests/README.md", "first": 470, "last": 470, "case": 4, "uri": "mongodb://invalid/?timeoutMS=0&serverSelectionTimeoutMS=10"}

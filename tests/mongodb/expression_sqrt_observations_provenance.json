@@ -1,0 +1,10 @@
+{
+  "reference": "MongoDB Community Server 8.0.38",
+  "bson_fixtures": 8934,
+  "canonical_forms": 27,
+  "sources": {
+    "probe_expression_sqrt_v1.json": "5764dc8f6b2d61368362d3fcca45d45280cb6b54006164fcbca631ee1355afd1",
+    "sqrt_focused_v1_observations.json": "fc7b692e3110f68fea38759304d1db66689d570870a0d32aa6e022def5d6a194",
+    "expression_sqrt_canonical_v1.tsv": "458e6075dbd967f0e4fe5851c0531a5c44ed42d29ad942752a08737577412bba"
+  }
+}

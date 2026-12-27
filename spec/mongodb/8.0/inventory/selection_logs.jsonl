@@ -1,0 +1,6 @@
+{"suite": "standalone", "testIndex": 0, "count": 2, "operation": {"name": "insertOne", "arguments": {"document": {"x": 1}}}}
+{"suite": "sharded", "testIndex": 0, "count": 2, "operation": {"name": "insertOne", "arguments": {"document": {"x": 1}}}}
+{"suite": "replica-set", "testIndex": 0, "count": 4, "operation": {"name": "insertOne", "arguments": {"document": {"x": 1}}}}
+{"suite": "replica-set", "testIndex": 1, "count": 4, "operation": {"name": "find", "arguments": {"filter": {"x": 1}}}, "preference": {"mode": "Secondary", "tagSets": [{"nonexistenttag": "a"}]}}
+{"suite": "operation-id", "testIndex": 0, "count": 2, "operation": {"name": "bulkWrite", "arguments": {"requests": [{"insertOne": {"document": {"x": 1}}}]}}}
+{"suite": "operation-id", "testIndex": 2, "count": 2, "operation": {"name": "clientBulkWrite", "arguments": {"models": [{"insertOne": {"namespace": "logging-tests.server-selection", "document": {"x": 1}}}]}}}

@@ -1,0 +1,245 @@
+{
+  "manual": {
+    "repository": "mongodb/docs",
+    "revision": "050e16bf13c19f42689e75e92d4da213cfc04429",
+    "root": "content/manual/v8.0/source"
+  },
+  "drivers": {
+    "repository": "mongodb/specifications",
+    "revision": "49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d",
+    "root": "source"
+  },
+  "release": {
+    "repository": "mongodb/mongo",
+    "revision": "11d6674e73e4b36060314e68d7a12656d6a12aab",
+    "version": "8.0.38"
+  },
+  "wiki": {
+    "repository": "mongodb/mongo.wiki",
+    "revision": "e21c7d2c7c7fc3327280176518071f1f175b3d8b"
+  },
+  "ietf": {
+    "url": "https://www.ietf.org/archive/id/draft-fge-json-schema-validation-00.txt"
+  },
+  "javaObserver": [
+    {
+      "name": "temurin-jre",
+      "version": "21.0.13.1+2",
+      "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz",
+      "sha256": "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"
+    },
+    {
+      "name": "ecj",
+      "version": "3.47.0",
+      "url": "https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.47.0/ecj-3.47.0.jar",
+      "sha256": "3f3b20eb897228435ed74d7f15de7a2ca637af3156a46e1000a61230bde70562"
+    },
+    {
+      "name": "bson",
+      "version": "5.17.0",
+      "url": "https://repo.maven.apache.org/maven2/org/mongodb/bson/5.17.0/bson-5.17.0.jar",
+      "sha256": "9f62e82e455f836ab077758a08a9f2d96cbce0eaf9a96cb809426bea2491b993"
+    },
+    {
+      "name": "mongodb-driver-core",
+      "version": "5.17.0",
+      "url": "https://repo.maven.apache.org/maven2/org/mongodb/mongodb-driver-core/5.17.0/mongodb-driver-core-5.17.0.jar",
+      "sha256": "107e3e5a4d13571f47b1659a6eab6e01285184fb6f1beba1552231fdc63d487d"
+    },
+    {
+      "name": "mongodb-driver-sync",
+      "version": "5.17.0",
+      "url": "https://repo.maven.apache.org/maven2/org/mongodb/mongodb-driver-sync/5.17.0/mongodb-driver-sync-5.17.0.jar",
+      "sha256": "52b22b8c92558254185d953be28fce9052c3c170aa8b48944a4f937198420091"
+    },
+    {
+      "name": "micrometer-commons",
+      "version": "1.17.1",
+      "url": "https://repo.maven.apache.org/maven2/io/micrometer/micrometer-commons/1.17.1/micrometer-commons-1.17.1.jar",
+      "sha256": "f2cee6ef046e72eec8128474c7f58c6217173b45ae373c30de0289f2a56ab0fd"
+    },
+    {
+      "name": "micrometer-observation",
+      "version": "1.17.1",
+      "url": "https://repo.maven.apache.org/maven2/io/micrometer/micrometer-observation/1.17.1/micrometer-observation-1.17.1.jar",
+      "sha256": "eb34f0cd84a879393ae5c21160fc06385ccdc74f36a4d1e31b199f59acfdaf71"
+    },
+    {
+      "name": "micrometer-tracing",
+      "version": "1.7.1",
+      "url": "https://repo.maven.apache.org/maven2/io/micrometer/micrometer-tracing/1.7.1/micrometer-tracing-1.7.1.jar",
+      "sha256": "435e97807c1e14ae66e6265a0f713b1525e51b8f3531e63b09d9697494010d89"
+    },
+    {
+      "name": "micrometer-tracing-bridge-otel",
+      "version": "1.7.1",
+      "url": "https://repo.maven.apache.org/maven2/io/micrometer/micrometer-tracing-bridge-otel/1.7.1/micrometer-tracing-bridge-otel-1.7.1.jar",
+      "sha256": "3c9de2464049c10ed2f2575de51c15dab79cbe4487ec13e65687e57db9c233b6"
+    },
+    {
+      "name": "context-propagation",
+      "version": "1.2.1",
+      "url": "https://repo.maven.apache.org/maven2/io/micrometer/context-propagation/1.2.1/context-propagation-1.2.1.jar",
+      "sha256": "5b69e2100640879ccf4b20673ced86de560b8e217b55542f85a53d3563b72aaa"
+    },
+    {
+      "name": "slf4j-api",
+      "version": "1.7.36",
+      "url": "https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar",
+      "sha256": "d3ef575e3e4979678dc01bf1dcce51021493b4d11fb7f1be8ad982877c16a1c0"
+    },
+    {
+      "name": "slf4j-jdk14",
+      "version": "1.7.36",
+      "url": "https://repo.maven.apache.org/maven2/org/slf4j/slf4j-jdk14/1.7.36/slf4j-jdk14-1.7.36.jar",
+      "sha256": "5bf64690af4e59876b8902bb0db3dd39c686a40abfed97d3837eeeec7a2922ac"
+    },
+    {
+      "name": "opentelemetry-api",
+      "version": "1.62.0",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-api/1.62.0/opentelemetry-api-1.62.0.jar",
+      "sha256": "d58143928c049233653e6bf1282ff8a767ebdd5e6a82b3f336158c30e40b431d"
+    },
+    {
+      "name": "opentelemetry-context",
+      "version": "1.62.0",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-context/1.62.0/opentelemetry-context-1.62.0.jar",
+      "sha256": "8ec86c3609222b9b6307bf40154c1f1c288d1f18ada0155409e7797adbdbe517"
+    },
+    {
+      "name": "opentelemetry-sdk-common",
+      "version": "1.62.0",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-sdk-common/1.62.0/opentelemetry-sdk-common-1.62.0.jar",
+      "sha256": "bf9d13df9a50e49a5db664ba8ebfad79f73f03219d2ac6f6709d432f6896eba0"
+    },
+    {
+      "name": "opentelemetry-sdk-trace",
+      "version": "1.62.0",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-sdk-trace/1.62.0/opentelemetry-sdk-trace-1.62.0.jar",
+      "sha256": "fb6c0953b229a6da1db813135ae11a621bf9da56b7356c1e93049ed4b088c232"
+    },
+    {
+      "name": "opentelemetry-semconv",
+      "version": "1.41.1",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/semconv/opentelemetry-semconv/1.41.1/opentelemetry-semconv-1.41.1.jar",
+      "sha256": "636ad7dac093d22fb84bf8d928ef836694f2d63c92d72b3df21b86002e8becef"
+    },
+    {
+      "name": "opentelemetry-common",
+      "version": "1.62.0",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-common/1.62.0/opentelemetry-common-1.62.0.jar",
+      "sha256": "d6310bebde67d65c1519696728d8604005315ed08ab14071956fc0826fd71815"
+    }
+  ],
+  "socksFixture": {
+    "url": "https://raw.githubusercontent.com/mongodb-labs/drivers-evergreen-tools/c40ac50523a4500871bcce93ddacc1c708275339/.evergreen/socks5srv.py",
+    "sha256": "4ee68439358b434e47fb6e6213b6895d86c1c0ca48d1b6f732e5fc923d3dbd8f"
+  },
+  "nodeEncryption": [
+    {
+      "name": "mongodb-client-encryption",
+      "version": "7.0.0",
+      "url": "https://registry.npmjs.org/mongodb-client-encryption/-/mongodb-client-encryption-7.0.0.tgz",
+      "sha256": "4170688f9b745234346f33419394f54f0ad930bc9d83e56720b5b67dd8a2528e"
+    },
+    {
+      "name": "node-addon-api",
+      "version": "8.5.0",
+      "url": "https://registry.npmjs.org/node-addon-api/-/node-addon-api-8.5.0.tgz",
+      "sha256": "d12f07c8162283b6213551855f1da8dac162331374629830b5e640f130f07910"
+    }
+  ],
+  "nodeObserver": [
+    {
+      "name": "@mongodb-js/saslprep",
+      "version": "1.6.7",
+      "url": "https://registry.npmjs.org/@mongodb-js/saslprep/-/saslprep-1.6.7.tgz",
+      "sha256": "85664249daa72e2f0fec487c6efbb602169a8760dde7601f6e26c7d89b57b17b"
+    },
+    {
+      "name": "bson",
+      "version": "7.4.0",
+      "url": "https://registry.npmjs.org/bson/-/bson-7.4.0.tgz",
+      "sha256": "fe52eefa7bd953426353202ccd24f291eb383574f28047454430d30ff6ab5b9f"
+    },
+    {
+      "name": "memory-pager",
+      "version": "1.5.0",
+      "url": "https://registry.npmjs.org/memory-pager/-/memory-pager-1.5.0.tgz",
+      "sha256": "c2ce7062e76fc526fdc001dc253cf3bbc908c107998ed792092a4c4c3c47d398"
+    },
+    {
+      "name": "mongodb",
+      "version": "7.1.0",
+      "url": "https://registry.npmjs.org/mongodb/-/mongodb-7.1.0.tgz",
+      "sha256": "442a27b8b4250fcae4710b9a981a352f33e6ae7365b18460ea8269262dc5236b"
+    },
+    {
+      "name": "mongodb-connection-string-url",
+      "version": "7.0.3",
+      "url": "https://registry.npmjs.org/mongodb-connection-string-url/-/mongodb-connection-string-url-7.0.3.tgz",
+      "sha256": "dfe7cff4c5fb46a2937632ba2ad15f41a33959fa2b2e57bb156e8d4b595fa239"
+    },
+    {
+      "name": "punycode",
+      "version": "2.3.1",
+      "url": "https://registry.npmjs.org/punycode/-/punycode-2.3.1.tgz",
+      "sha256": "e4ce59f9fbac44349abab87279ab658f6b4614916bec5e088ae3be9323e193bb"
+    },
+    {
+      "name": "sparse-bitfield",
+      "version": "3.0.3",
+      "url": "https://registry.npmjs.org/sparse-bitfield/-/sparse-bitfield-3.0.3.tgz",
+      "sha256": "54c15bf813909eba25f07e1aae22b863a60db6ccbcd3996e4d073a356adb3c87"
+    },
+    {
+      "name": "tr46",
+      "version": "6.0.0",
+      "url": "https://registry.npmjs.org/tr46/-/tr46-6.0.0.tgz",
+      "sha256": "8737146639e92140a7bf77090b8a09539ec7610b60fcf9a412567cb7280e2881"
+    },
+    {
+      "name": "webidl-conversions",
+      "version": "8.0.1",
+      "url": "https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-8.0.1.tgz",
+      "sha256": "016809c2063e0f2066d11deec4fa7d563455b454fab66c3563ab5b52cccbb9e9"
+    },
+    {
+      "name": "whatwg-url",
+      "version": "15.1.0",
+      "url": "https://registry.npmjs.org/whatwg-url/-/whatwg-url-15.1.0.tgz",
+      "sha256": "278537dd22cd3614905472d13a1c8bab79d5f136b21f7e1e6bd3a9701a6e8bdd"
+    },
+    {
+      "name": "node",
+      "version": "24.15.0",
+      "url": "https://nodejs.org/dist/v24.15.0/node-v24.15.0-linux-x64.tar.xz",
+      "sha256": "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6"
+    }
+  ],
+  "poolObserver": [
+    {
+      "url": "https://files.pythonhosted.org/packages/03/0f/113c5e2f4f12d6beb964276c73fbcf0a82fcbbe46700046c0ab32d95de0a/pymongo-4.20.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "sha256": "9d87dbf0e7ce9cf1b1d3ba6afb29fb947fbeb682232d3a497a5569a5c3913e84",
+      "version": "4.20.3"
+    },
+    {
+      "url": "https://files.pythonhosted.org/packages/ba/5a/18ad964b0086c6e62e2e7500f7edc89e3faa45033c71c1893d34eed2b2de/dnspython-2.8.0-py3-none-any.whl",
+      "sha256": "01d9bbc4a2d76bf0db7c1f729812ded6d912bd318d3b1cf81d30c0f845dbf3af",
+      "version": "2.8.0"
+    }
+  ],
+  "libmongocrypt": {
+    "repository": "mongodb/libmongocrypt",
+    "version": "1.21.3",
+    "url": "https://codeload.github.com/mongodb/libmongocrypt/tar.gz/refs/tags/1.21.3",
+    "sha256": "c8a0d11ab08c6e8591ca2eb6a35a360762691aefff86dc9f296dff30133b5107"
+  },
+  "libmongoc": {
+    "repository": "mongodb/mongo-c-driver",
+    "revision": "278b25d8387b3d8454098dde4f27152b81961d1e",
+    "version": "2.6.1",
+    "url": "https://github.com/mongodb/mongo-c-driver/releases/download/2.6.1/mongo-c-driver-2.6.1.tar.gz",
+    "sha256": "3bf874a0c3070c5fb2790182cf556404244f51f77290f936618ac18cd99383b0"
+  }
+}

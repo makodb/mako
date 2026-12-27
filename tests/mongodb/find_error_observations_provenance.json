@@ -1,0 +1,27 @@
+{
+  "reference_version": "8.0.38",
+  "description": "Exact diagnostic lengths and hashes during find/aggregate execution, cold and active cached planning, failed cursor disposal, BSON reply limits, and computed multikey trial buffering. The frozen full run exposed a deep reply encoding regression; its failure and the Mako-only reproducer are preserved separately from passing comparisons.",
+  "focused_comparisons": 780,
+  "pending_automatic_sort": {
+    "function": "find_error_auto_sort",
+    "cases": 6,
+    "differences": 4,
+    "included_in_passing_totals": false
+  },
+  "sources": {
+    "probe_find_error_context_v1.json": "794651755bcb4b90638ebfba62ad4c9f69acd5c319526d0499e61c0ac7ea151e",
+    "probe_find_error_bounds_v1.json": "a58f85366be6744723a18a50807348bf0c09f6f4d96ee96c8ab9d2fa6210cf83",
+    "probe_find_error_plans_v1.json": "33c18c5df9c3b0a24c805796b6521374a543c51c7854a4b83bcdc314282a76a6",
+    "probe_find_error_cache_v1.json": "ed77c9f783499ab824e678f4f6210bcf71fc7ad77869a99eaa906a28a2f13d74",
+    "probe_aggregate_error_plans_v1.json": "fc81c3f9d198fe77e4486faae6f081e88b82b5df8dcb02b8c36cbec7c6d8bf04",
+    "probe_aggregate_error_cache_v1.json": "ed77c9f783499ab824e678f4f6210bcf71fc7ad77869a99eaa906a28a2f13d74",
+    "find_error_baseline_v1_observations.json": "6edf4a61ad67e281a75ba06190240dcb3b209a3ff55f22ba7b71f692fe0eabcf",
+    "find_error_focused_v1_observations.json": "4032e5d28932bf6a3cf427979448ef81da09c02c6768d538071094949c16ed9d",
+    "find_error_focused_v4_observations.json": "9627045559989bada74393968189c567119b0edead62a477e442a63e25a2a500",
+    "find_error_pending_sort_v3_observations.json": "d52230757da94395be1d8493555d8eaac621f871672a648a23c1fb6294b5189a",
+    "probe_wire_depth_failure_v1.json": "29be3826ff0b1ebb97ae23d4e8eb14e2ec9f8b00ed2984887e15c6bf0bf49155",
+    "full_write_reply_v1_snapshot.json": "93c403e7009561412f725d29facb1061f0b05a661a72ff2002a9484f2d5a7717",
+    "full_write_reply_v1.log": "b7730b9d1d6cae612d2e61b92fd61153fe98dd713b4e75da3b49740d8673aaf3",
+    "full-write-reply-v1-runtime/target/mongodb-results/mako.log": "d20701b5f15ff6201bfb5af83dd0e5fe2341116f875cc5013282a8fa82ca79a7"
+  }
+}

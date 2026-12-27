@@ -1,0 +1,583 @@
+{
+  "advertisedVersion": "8.0.0-mako-0.1.0",
+  "binarySHA256": "066d41d56e676ca0756afb9ed1f3059d9bd2ee3fc24101a2ed30202e96a85c55",
+  "bootstrap": {
+    "historySHA256": {
+      "voter_writes": "d5f56fd176b5bbaffbe5b9e62690f7865939d06b59a63b7219751070a806ac75",
+      "voters-init": "ba78897cfb04359e6ab6d39bcb51aa4003dc8261474326c4f3256ad0fed71282"
+    },
+    "steps": 17
+  },
+  "driver": {
+    "repository": "mongodb/mongo-c-driver",
+    "revision": "278b25d8387b3d8454098dde4f27152b81961d1e",
+    "sha256": "3bf874a0c3070c5fb2790182cf556404244f51f77290f936618ac18cd99383b0",
+    "url": "https://github.com/mongodb/mongo-c-driver/releases/download/2.6.1/mongo-c-driver-2.6.1.tar.gz",
+    "version": "2.6.1"
+  },
+  "driverBinarySHA256": "0c302e25c5a48a0bc1551a1169e58d2672fe21cd7aaa19ef9fbd3e66321472ce",
+  "driverTotals": {
+    "operations": 145,
+    "passed": 53,
+    "skipped": 2
+  },
+  "election": {
+    "killed": 2,
+    "observedSeconds": 2.45,
+    "successor": 1
+  },
+  "harnessSHA256": {
+    "run_upstream.py": "825cc46b1e3824e83031b77cc72f26752dee110fa4cd994de63ec396dd128ad8",
+    "server_cases.py": "25522f56945f4cc3b7dc20a94835697a87f25323da10743b6cf1accb983fe241",
+    "test_accounting.py": "a9e93099a3fc139b6c6f9cf77932198e06d600fd2f2b444e1fe49828b8f516db",
+    "upstream_driver.py": "7da7dcf585db7eea1d71672b7c5830fae7651a30586e9901cb017a8b0b5f2c2e"
+  },
+  "indexBuildAcrossRejoin": {
+    "observedActive": "a_1_b.x_1",
+    "returnedMember": 2
+  },
+  "maxWireVersion": 25,
+  "observer": [
+    {
+      "sha256": "9d87dbf0e7ce9cf1b1d3ba6afb29fb947fbeb682232d3a497a5569a5c3913e84",
+      "version": "4.20.3"
+    },
+    {
+      "sha256": "01d9bbc4a2d76bf0db7c1f729812ded6d912bd318d3b1cf81d30c0f845dbf3af",
+      "version": "2.8.0"
+    }
+  ],
+  "profile": "three local durable Mako Raft voters",
+  "readback": [
+    {
+      "checkedIndexes": false,
+      "namespaces": [
+        "transaction-tests.test"
+      ],
+      "primary": 2,
+      "stage": "before-election",
+      "verifiedMembers": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "checkedIndexes": false,
+      "namespaces": [
+        "transaction-tests.test"
+      ],
+      "primary": 1,
+      "stage": "survivors",
+      "verifiedMembers": [
+        0,
+        1
+      ]
+    },
+    {
+      "checkedIndexes": false,
+      "namespaces": [
+        "transaction-tests.test",
+        "distributed_probe.writes"
+      ],
+      "primary": 1,
+      "stage": "majority-write",
+      "verifiedMembers": [
+        0,
+        1
+      ]
+    },
+    {
+      "checkedIndexes": true,
+      "namespaces": [
+        "transaction-tests.test",
+        "distributed_probe.writes",
+        "test.index_arr1"
+      ],
+      "primary": 1,
+      "stage": "rejoined",
+      "verifiedMembers": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "checkedIndexes": true,
+      "namespaces": [
+        "transaction-tests.test",
+        "distributed_probe.writes",
+        "test.index_arr1"
+      ],
+      "primary": 2,
+      "stage": "full-restart",
+      "verifiedMembers": [
+        0,
+        1,
+        2
+      ]
+    }
+  ],
+  "retrySeedOrder": [
+    0,
+    1,
+    2
+  ],
+  "retryWithTwoVoters": {
+    "passed": [
+      {
+        "description": "InsertOne is committed on first attempt",
+        "index": 0,
+        "operations": 2
+      },
+      {
+        "description": "InsertOne is not committed on first attempt",
+        "index": 1,
+        "operations": 2
+      },
+      {
+        "description": "InsertOne is never committed",
+        "index": 2,
+        "operations": 2
+      }
+    ],
+    "sha256": "0dc5b245683dbc6330672b34105579e0da6eea4362a4bb1b1c9e996dfa187213",
+    "skipped": [],
+    "testFile": "/retryable_writes/unified/insertOne"
+  },
+  "secondsIncludingStartup": 34.911,
+  "serverScripts": [
+    {
+      "file": "jstests/core/query/array/array_match1.js",
+      "sha256": "c975cbbcfa1453fb76f91c7b4867d60101ccd4f0d1d75764c6c09d7037922186",
+      "status": "pass"
+    },
+    {
+      "file": "jstests/core/write/update/update_arraymatch1.js",
+      "sha256": "e91f486141c71eb381555c005b1f790e55a4799725f426067432621615fe36be",
+      "status": "pass"
+    },
+    {
+      "file": "jstests/core/write/update/update_arraymatch4.js",
+      "sha256": "a8c63d6dcacd51ef48b2a2b18e5480ba34ee0b33248acb282efc36bdc3856615",
+      "status": "pass"
+    },
+    {
+      "file": "jstests/core/write/update/update_arraymatch8.js",
+      "sha256": "c92f1e1d7b4f783b834ae0a77777abea6b1608962ed02ebdd7d2c2bb16cb9bb3",
+      "status": "pass"
+    },
+    {
+      "file": "jstests/core/index/index_arr1.js",
+      "sha256": "c1f655624ddbd9754fc231ddf512dde75732771245adb914ddc7922ca71fb633",
+      "status": "pass"
+    }
+  ],
+  "serverTests": {
+    "repository": "mongodb/mongo",
+    "revision": "11d6674e73e4b36060314e68d7a12656d6a12aab",
+    "version": "8.0.38"
+  },
+  "shell": {
+    "sha256": "1af802ab2bc0230487001d1920fd7ef36bce7088812958e24e84d2b42e36c81d",
+    "url": "https://github.com/mongodb-js/mongosh/releases/download/v2.14.4/mongosh-2.14.4-linux-x64.tgz",
+    "version": "2.14.4"
+  },
+  "sourceRevision": "f204f033187166af5349a51abb0b17d27992af5a",
+  "startedUTC": "2026-12-27T01:28:51.687178+00:00",
+  "suites": [
+    {
+      "passed": [
+        {
+          "description": "aggregate with multiple batches works",
+          "index": 0,
+          "operations": 1
+        },
+        {
+          "description": "aggregate with a string comment",
+          "index": 1,
+          "operations": 1
+        },
+        {
+          "description": "aggregate with a document comment",
+          "index": 2,
+          "operations": 1
+        },
+        {
+          "description": "aggregate with comment sets comment on getMore",
+          "index": 4,
+          "operations": 1
+        }
+      ],
+      "sha256": "7f0223f7ef8c65a0aa425d5a3d276775cedc19d03068604fbd35e22395658fc3",
+      "skipped": [
+        {
+          "description": "aggregate with a document comment - pre 4.4",
+          "index": 3,
+          "reason": "runOnRequirements not satisfied"
+        },
+        {
+          "description": "aggregate with comment does not set comment on getMore - pre 4.4",
+          "index": 5,
+          "reason": "runOnRequirements not satisfied"
+        }
+      ],
+      "testFile": "/crud/unified/aggregate"
+    },
+    {
+      "passed": [
+        {
+          "description": "an individual operation fails during an ordered bulkWrite",
+          "index": 0,
+          "operations": 1
+        },
+        {
+          "description": "an individual operation fails during an unordered bulkWrite",
+          "index": 1,
+          "operations": 1
+        },
+        {
+          "description": "detailed results are omitted from error when verboseResults is false",
+          "index": 2,
+          "operations": 1
+        },
+        {
+          "description": "a top-level failure occurs during a bulkWrite",
+          "index": 3,
+          "operations": 2
+        },
+        {
+          "description": "a bulk write with only errors does not report a partial result",
+          "index": 4,
+          "operations": 1
+        },
+        {
+          "description": "a write concern error occurs during a bulkWrite",
+          "index": 5,
+          "operations": 2
+        },
+        {
+          "description": "an empty list of write models is a client-side error",
+          "index": 6,
+          "operations": 1
+        },
+        {
+          "description": "Requesting unacknowledged write with verboseResults is a client-side error",
+          "index": 7,
+          "operations": 1
+        },
+        {
+          "description": "Requesting unacknowledged write with ordered is a client-side error",
+          "index": 8,
+          "operations": 1
+        }
+      ],
+      "sha256": "1d2bae9b04b07a7ee27175760f3eda073d0c56a2924b490f27a225e5c6fc333d",
+      "skipped": [],
+      "testFile": "/crud/unified/client-bulkWrite-errors"
+    },
+    {
+      "passed": [
+        {
+          "description": "findOneAndUpdate DuplicateKey error is accessible",
+          "index": 0,
+          "operations": 2
+        },
+        {
+          "description": "findOneAndUpdate document validation errInfo is accessible",
+          "index": 1,
+          "operations": 2
+        }
+      ],
+      "sha256": "b2694c88a95a528aa056f1315aed59009c83bb612aee6566336104ef9fbe034c",
+      "skipped": [],
+      "testFile": "/crud/unified/findOneAndUpdate-errorResponse"
+    },
+    {
+      "passed": [
+        {
+          "description": "FindOneAndUpdate is committed on first attempt",
+          "index": 0,
+          "operations": 2
+        },
+        {
+          "description": "FindOneAndUpdate is not committed on first attempt",
+          "index": 1,
+          "operations": 2
+        },
+        {
+          "description": "FindOneAndUpdate is never committed",
+          "index": 2,
+          "operations": 2
+        }
+      ],
+      "sha256": "d069b0d8771ad759b3eda16daf87ff19da50b1a1be656202fcd5002aa4ff1847",
+      "skipped": [],
+      "testFile": "/retryable_writes/unified/findOneAndUpdate"
+    },
+    {
+      "passed": [
+        {
+          "description": "InsertOne is committed on first attempt",
+          "index": 0,
+          "operations": 2
+        },
+        {
+          "description": "InsertOne is not committed on first attempt",
+          "index": 1,
+          "operations": 2
+        },
+        {
+          "description": "InsertOne is never committed",
+          "index": 2,
+          "operations": 2
+        }
+      ],
+      "sha256": "0dc5b245683dbc6330672b34105579e0da6eea4362a4bb1b1c9e996dfa187213",
+      "skipped": [],
+      "testFile": "/retryable_writes/unified/insertOne"
+    },
+    {
+      "passed": [
+        {
+          "description": "UpdateOne is committed on first attempt",
+          "index": 0,
+          "operations": 2
+        },
+        {
+          "description": "UpdateOne is not committed on first attempt",
+          "index": 1,
+          "operations": 2
+        },
+        {
+          "description": "UpdateOne is never committed",
+          "index": 2,
+          "operations": 2
+        },
+        {
+          "description": "UpdateOne with upsert is committed on first attempt",
+          "index": 3,
+          "operations": 2
+        },
+        {
+          "description": "UpdateOne with upsert is not committed on first attempt",
+          "index": 4,
+          "operations": 2
+        },
+        {
+          "description": "UpdateOne with upsert is never committed",
+          "index": 5,
+          "operations": 2
+        }
+      ],
+      "sha256": "eacbe9f208a2d799dfc2cb6d4290d18bdd0945e357ded251432d93e9b452359d",
+      "skipped": [],
+      "testFile": "/retryable_writes/unified/updateOne"
+    },
+    {
+      "passed": [
+        {
+          "description": "client bulkWrite in a transaction",
+          "index": 0,
+          "operations": 3
+        },
+        {
+          "description": "client writeConcern ignored for client bulkWrite in transaction",
+          "index": 1,
+          "operations": 3
+        },
+        {
+          "description": "client bulkWrite with writeConcern in a transaction causes a transaction error",
+          "index": 2,
+          "operations": 2
+        }
+      ],
+      "sha256": "f626b32bb5ee1e1df3352cc58cb9d8f41e7d46e6c41862caa5a0e5a7dd53a1f5",
+      "skipped": [],
+      "testFile": "/transactions/unified/client-bulkWrite"
+    },
+    {
+      "passed": [
+        {
+          "description": "commit",
+          "index": 0,
+          "operations": 6
+        },
+        {
+          "description": "rerun commit after empty transaction",
+          "index": 1,
+          "operations": 6
+        },
+        {
+          "description": "multiple commits in a row",
+          "index": 2,
+          "operations": 5
+        },
+        {
+          "description": "write concern error on commit",
+          "index": 3,
+          "operations": 3
+        },
+        {
+          "description": "commit without start",
+          "index": 4,
+          "operations": 1
+        },
+        {
+          "description": "commit after no-op abort",
+          "index": 5,
+          "operations": 3
+        },
+        {
+          "description": "commit after abort",
+          "index": 6,
+          "operations": 4
+        },
+        {
+          "description": "multiple commits after empty transaction",
+          "index": 7,
+          "operations": 9
+        },
+        {
+          "description": "reset session state commit",
+          "index": 8,
+          "operations": 5
+        },
+        {
+          "description": "reset session state abort",
+          "index": 9,
+          "operations": 5
+        }
+      ],
+      "sha256": "178c2da891144035eb1057fd5bf87addd69fb5f7a64e2760d674c2eb7c59a6fd",
+      "skipped": [],
+      "testFile": "/transactions/unified/commit"
+    },
+    {
+      "passed": [
+        {
+          "description": "find does not retry in a transaction",
+          "index": 0,
+          "operations": 3
+        }
+      ],
+      "sha256": "0d7a01f609a4dbbd0af99d54374a955f42bb516336be303d575b61d6a1e4f346",
+      "skipped": [],
+      "testFile": "/transactions/unified/do-not-retry-read-in-transaction"
+    },
+    {
+      "passed": [
+        {
+          "description": "increment txnNumber",
+          "index": 0,
+          "operations": 8
+        },
+        {
+          "description": "writes are not retried",
+          "index": 1,
+          "operations": 4
+        }
+      ],
+      "sha256": "06d9c460d001736b85c880537ba311cc3ecc32d6beeda9f4af4cadc01b96b3fe",
+      "skipped": [],
+      "testFile": "/transactions/unified/retryable-writes"
+    },
+    {
+      "passed": [
+        {
+          "description": "cursors can be created, iterated, and closed",
+          "index": 0,
+          "operations": 5
+        }
+      ],
+      "sha256": "cc0bb9f099adb2f33b4adf479c8d772f6524ebd23b8027d8de1bccee8087c8b1",
+      "skipped": [],
+      "testFile": "/unified/entity-find-cursor"
+    },
+    {
+      "passed": [
+        {
+          "description": "FindOneAndUpdate is committed on first attempt",
+          "index": 0,
+          "operations": 2
+        },
+        {
+          "description": "FindOneAndUpdate is not committed on first attempt",
+          "index": 1,
+          "operations": 2
+        },
+        {
+          "description": "FindOneAndUpdate is never committed",
+          "index": 2,
+          "operations": 2
+        },
+        {
+          "description": "InsertMany succeeds after PrimarySteppedDown",
+          "index": 3,
+          "operations": 2
+        },
+        {
+          "description": "InsertOne fails after connection failure when retryWrites option is false",
+          "index": 4,
+          "operations": 2
+        },
+        {
+          "description": "InsertOne fails after multiple retryable writeConcernErrors",
+          "index": 5,
+          "operations": 2
+        }
+      ],
+      "sha256": "30f8cde55d93210335462e508d8907fd3f38f5df4e73e2980b05fb022e569412",
+      "skipped": [],
+      "testFile": "/unified/poc-retryable-writes"
+    },
+    {
+      "passed": [
+        {
+          "description": "Client side error in command starting transaction",
+          "index": 0,
+          "operations": 3
+        },
+        {
+          "description": "explicitly create collection using create command",
+          "index": 1,
+          "operations": 6
+        },
+        {
+          "description": "create index on a non-existing collection",
+          "index": 2,
+          "operations": 6
+        }
+      ],
+      "sha256": "5ce0e780622fef27d684517a77737379ba14079937e0323b714df35363e77035",
+      "skipped": [],
+      "testFile": "/unified/poc-transactions"
+    }
+  ],
+  "target": "mako-mongodb",
+  "transactionDocumentIds": [
+    1,
+    2,
+    4,
+    5
+  ],
+  "transactionReplay": {
+    "passed": [
+      {
+        "description": "increment txnNumber",
+        "index": 0,
+        "operations": 8
+      }
+    ],
+    "sha256": "06d9c460d001736b85c880537ba311cc3ecc32d6beeda9f4af4cadc01b96b3fe",
+    "skipped": [
+      {
+        "description": "writes are not retried",
+        "index": 1,
+        "reason": "skipped by MONGOC_JSON_SUBTEST"
+      }
+    ],
+    "testFile": "/transactions/unified/retryable-writes"
+  },
+  "verdict": "passed"
+}

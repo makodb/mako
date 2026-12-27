@@ -1,0 +1,13 @@
+{
+  "reference": "MongoDB Community 8.0.38",
+  "implementation_candidate": "older frozen experimental regex V2",
+  "binary_sha256": "0028d1a53197d561f60ec8d32e85131dd8bc570080e48f4c95f155d8082ed8fd",
+  "scope_comparisons": 864,
+  "update_comparisons": 300,
+  "large_subject_comparisons": 60,
+  "source_manifest_sha256": "fa4c7671869c593afc0a7c7bb36c0d3235b0f043d361f853b082c81caa84a3d0",
+  "source_archive_sha256": "08d0441c69db72a32ca19f3c0257254041c652b57319a57d52f3fbdaae360739",
+  "results_sha256": "24479646fcbec6e32ee7e68b2e94b54236cc07a939e704bf6f968390e5c6ed35",
+  "log_sha256": "97786aef90caf4e5572c2efe949b5088a6193befc2322145552d81fa789f67af",
+  "current_candidate_validation": false
+}

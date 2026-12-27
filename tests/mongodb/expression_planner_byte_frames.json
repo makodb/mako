@@ -1,0 +1,704 @@
+{
+  "add": {
+    "aggregate": [
+      139,
+      1
+    ],
+    "projection": [
+      132,
+      1
+    ],
+    "query": [
+      132,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "subtract": {
+    "aggregate": [
+      144,
+      1
+    ],
+    "projection": [
+      137,
+      1
+    ],
+    "query": [
+      137,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "abs": {
+    "aggregate": [
+      119,
+      1
+    ],
+    "projection": [
+      112,
+      1
+    ],
+    "query": [
+      112,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "round": {
+    "aggregate": [
+      141,
+      1
+    ],
+    "projection": [
+      134,
+      1
+    ],
+    "query": [
+      134,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "bitAnd": {
+    "aggregate": [
+      142,
+      1
+    ],
+    "projection": [
+      135,
+      1
+    ],
+    "query": [
+      135,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "bsonSize": {
+    "aggregate": [
+      125,
+      1
+    ],
+    "projection": [
+      118,
+      1
+    ],
+    "query": [
+      118,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "compare": {
+    "aggregate": [
+      78,
+      1
+    ],
+    "projection": [
+      71,
+      1
+    ],
+    "query": [
+      71,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "minimum": {
+    "aggregate": [
+      79,
+      1
+    ],
+    "projection": [
+      72,
+      1
+    ],
+    "query": [
+      72,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "average": {
+    "aggregate": [
+      79,
+      1
+    ],
+    "projection": [
+      72,
+      1
+    ],
+    "query": [
+      72,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "merge": {
+    "aggregate": [
+      96,
+      1
+    ],
+    "projection": [
+      89,
+      1
+    ],
+    "query": [
+      89,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "percentile": {
+    "aggregate": [
+      136,
+      0
+    ],
+    "projection": [
+      129,
+      0
+    ],
+    "query": [
+      129,
+      0
+    ],
+    "group": [
+      7,
+      0
+    ]
+  },
+  "median": {
+    "aggregate": [
+      113,
+      0
+    ],
+    "projection": [
+      106,
+      0
+    ],
+    "query": [
+      106,
+      0
+    ],
+    "group": [
+      7,
+      0
+    ]
+  },
+  "firstN": {
+    "aggregate": [
+      109,
+      0
+    ],
+    "projection": [
+      102,
+      0
+    ],
+    "query": [
+      102,
+      0
+    ],
+    "group": [
+      7,
+      0
+    ]
+  },
+  "size": {
+    "aggregate": [
+      88,
+      1
+    ],
+    "projection": [
+      81,
+      1
+    ],
+    "query": [
+      81,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "slice": {
+    "aggregate": [
+      109,
+      1
+    ],
+    "projection": [
+      102,
+      1
+    ],
+    "query": [
+      102,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "concat": {
+    "aggregate": [
+      104,
+      1
+    ],
+    "projection": [
+      97,
+      1
+    ],
+    "query": [
+      97,
+      1
+    ],
+    "group": [
+      15,
+      1
+    ]
+  },
+  "reverse": {
+    "aggregate": [
+      96,
+      1
+    ],
+    "projection": [
+      89,
+      1
+    ],
+    "query": [
+      89,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "range": {
+    "aggregate": [
+      141,
+      1
+    ],
+    "projection": [
+      134,
+      1
+    ],
+    "query": [
+      134,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "union": {
+    "aggregate": [
+      100,
+      1
+    ],
+    "projection": [
+      93,
+      1
+    ],
+    "query": [
+      93,
+      1
+    ],
+    "group": [
+      15,
+      1
+    ]
+  },
+  "index": {
+    "aggregate": [
+      106,
+      1
+    ],
+    "projection": [
+      99,
+      1
+    ],
+    "query": [
+      99,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "truth": {
+    "aggregate": [
+      99,
+      1
+    ],
+    "projection": [
+      92,
+      1
+    ],
+    "query": [
+      92,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "toObject": {
+    "aggregate": [
+      144,
+      1
+    ],
+    "projection": [
+      137,
+      1
+    ],
+    "query": [
+      137,
+      1
+    ],
+    "group": [
+      24,
+      1
+    ]
+  },
+  "getField": {
+    "aggregate": [
+      99,
+      0
+    ],
+    "projection": [
+      92,
+      0
+    ],
+    "query": [
+      92,
+      0
+    ],
+    "group": [
+      7,
+      0
+    ]
+  },
+  "setField": {
+    "aggregate": [
+      113,
+      0
+    ],
+    "projection": [
+      106,
+      0
+    ],
+    "query": [
+      106,
+      0
+    ],
+    "group": [
+      7,
+      0
+    ]
+  },
+  "zip": {
+    "aggregate": [
+      172,
+      1
+    ],
+    "projection": [
+      165,
+      1
+    ],
+    "query": [
+      165,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "map": {
+    "aggregate": [
+      105,
+      1
+    ],
+    "projection": [
+      98,
+      1
+    ],
+    "query": [
+      98,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "filter": {
+    "aggregate": [
+      127,
+      1
+    ],
+    "projection": [
+      120,
+      1
+    ],
+    "query": [
+      120,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "reduce": {
+    "aggregate": [
+      121,
+      1
+    ],
+    "projection": [
+      114,
+      1
+    ],
+    "query": [
+      114,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "let_unused": {
+    "aggregate": [
+      91,
+      1
+    ],
+    "projection": [
+      84,
+      1
+    ],
+    "query": [
+      84,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "let_used": {
+    "aggregate": [
+      110,
+      1
+    ],
+    "projection": [
+      103,
+      1
+    ],
+    "query": [
+      103,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "sort0": {
+    "aggregate": [
+      109,
+      1
+    ],
+    "projection": [
+      102,
+      1
+    ],
+    "query": [
+      102,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "sort1": {
+    "aggregate": [
+      113,
+      1
+    ],
+    "projection": [
+      106,
+      1
+    ],
+    "query": [
+      106,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "sort2": {
+    "aggregate": [
+      113,
+      1
+    ],
+    "projection": [
+      106,
+      1
+    ],
+    "query": [
+      106,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "sort3": {
+    "aggregate": [
+      121,
+      1
+    ],
+    "projection": [
+      114,
+      1
+    ],
+    "query": [
+      114,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "sort4": {
+    "aggregate": [
+      119,
+      1
+    ],
+    "projection": [
+      112,
+      1
+    ],
+    "query": [
+      112,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "sort5": {
+    "aggregate": [
+      140,
+      1
+    ],
+    "projection": [
+      133,
+      1
+    ],
+    "query": [
+      133,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "$and": {
+    "aggregate": [
+      97,
+      1
+    ],
+    "projection": [
+      90,
+      1
+    ],
+    "query": [
+      90,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "$or": {
+    "aggregate": [
+      97,
+      1
+    ],
+    "projection": [
+      90,
+      1
+    ],
+    "query": [
+      90,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  },
+  "object": {
+    "aggregate": [
+      57,
+      1
+    ],
+    "projection": [
+      50,
+      1
+    ],
+    "query": [
+      50,
+      1
+    ],
+    "group": [
+      7,
+      1
+    ]
+  }
+}

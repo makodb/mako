@@ -1,0 +1,12 @@
+library = "timelib"
+version = "2026.02"
+license = "MIT"
+upstream = "https://github.com/derickr/timelib"
+source_repository = "https://github.com/mongodb/mongo"
+source_tag = "r8.0.38"
+source_path = "src/third_party/timelib/dist"
+source_tree_sha1 = "0ea588d9ad580341eb0e64eeb45f8e0cd1884548"
+source_files = 36
+source_changes = "none"
+# Generated parsers and the timezone database are retained exactly as pinned.
+# SOURCES.sha256 covers every upstream file; compiled-sources.txt lists C inputs.

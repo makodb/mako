@@ -1,0 +1,35 @@
+{"keyword": "additionalItems", "applies": "arrays", "form": "boolean or object", "line": 91}
+{"keyword": "additionalProperties", "applies": "objects", "form": "boolean or object", "line": 96}
+{"keyword": "allOf", "applies": "all types", "form": "array of JSON Schema objects", "line": 105}
+{"keyword": "anyOf", "applies": "all types", "form": "array of JSON Schema objects", "line": 110}
+{"keyword": "bsonType", "applies": "all types", "form": "string alias or array of string aliases", "line": 115}
+{"keyword": "dependencies", "applies": "objects", "form": "object", "line": 121}
+{"keyword": "description", "applies": "N/A", "form": "string", "line": 126}
+{"keyword": "enum", "applies": "all types", "form": "array of values", "line": 134}
+{"keyword": "exclusiveMaximum", "applies": "numbers", "form": "boolean", "line": 139}
+{"keyword": "exclusiveMinimum", "applies": "numbers", "form": "boolean", "line": 145}
+{"keyword": "items", "applies": "arrays", "form": "object or array", "line": 151}
+{"keyword": "maximum", "applies": "numbers", "form": "number", "line": 156}
+{"keyword": "maxItems", "applies": "arrays", "form": "integer", "line": 161}
+{"keyword": "maxLength", "applies": "strings", "form": "integer", "line": 166}
+{"keyword": "maxProperties", "applies": "objects", "form": "integer", "line": 171}
+{"keyword": "minimum", "applies": "numbers", "form": "number", "line": 176}
+{"keyword": "minItems", "applies": "arrays", "form": "integer", "line": 181}
+{"keyword": "minLength", "applies": "strings", "form": "integer", "line": 186}
+{"keyword": "minProperties", "applies": "objects", "form": "integer", "line": 191}
+{"keyword": "multipleOf", "applies": "numbers", "form": "number", "line": 196}
+{"keyword": "not", "applies": "all types", "form": "a JSON Schema object", "line": 201}
+{"keyword": "oneOf", "applies": "all types", "form": "array of JSON Schema objects", "line": 206}
+{"keyword": "pattern", "applies": "strings", "form": "string containing a regex", "line": 211}
+{"keyword": "patternProperties", "applies": "objects", "form": "object", "line": 216}
+{"keyword": "properties", "applies": "objects", "form": "object", "line": 222}
+{"keyword": "required", "applies": "objects", "form": "array of unique strings", "line": 227}
+{"keyword": "title", "applies": "N/A", "form": "string", "line": 233}
+{"keyword": "type", "applies": "all types", "form": "string or array of unique strings", "line": 238}
+{"keyword": "uniqueItems", "applies": "arrays", "form": "boolean", "line": 248}
+{"keyword": "$ref", "omitted": true, "line": 276}
+{"keyword": "$schema", "omitted": true, "line": 278}
+{"keyword": "default", "omitted": true, "line": 280}
+{"keyword": "definitions", "omitted": true, "line": 282}
+{"keyword": "format", "omitted": true, "line": 284}
+{"keyword": "id", "omitted": true, "line": 286}

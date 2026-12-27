@@ -143,6 +143,7 @@ pub(crate) enum Tag {
     },
 }
 pub(crate) enum Job {
+    Inspect(mpsc::Sender<crate::PeerStatus>),
     Rpc { request: WireRequest, tag: Tag },
     Snapshot { image: Image, tag: Tag, term: u64 },
 }
@@ -165,8 +166,9 @@ pub(crate) fn peer_thread(
             };
             let mut connected = false;
             while let Ok(job) = incoming.recv() {
-                let tag = match &job {
-                    Job::Rpc { tag, .. } | Job::Snapshot { tag, .. } => *tag,
+                let (tag, inspect) = match &job {
+                    Job::Rpc { tag, .. } | Job::Snapshot { tag, .. } => (Some(*tag), None),
+                    Job::Inspect(reply) => (None, Some(reply.clone())),
                 };
                 let connect_error = if !connected && !isolation.active() {
                     let code = client.connect(address.as_ptr(), true);
@@ -179,6 +181,9 @@ pub(crate) fn peer_thread(
                     Err("Raft peer isolated by test hook".into())
                 } else if connected {
                     match job {
+                        Job::Inspect(_) => {
+                            call(&client, &config, WireRequest::Inspect, &isolation, membership_index)
+                        }
                         Job::Rpc { request, .. } => {
                             call(&client, &config, request, &isolation, membership_index)
                         }
@@ -207,11 +212,17 @@ pub(crate) fn peer_thread(
                     client.close();
                     connected = false;
                 }
-                if tx
-                    .send(Message::Network(membership_index, tag, result))
-                    .is_err()
-                {
-                    break;
+                if let Some(tag) = tag {
+                    if tx
+                        .send(Message::Network(membership_index, tag, result))
+                        .is_err()
+                    {
+                        break;
+                    }
+                } else if let (Some(reply), Ok(Response::Status(status))) = (inspect, result) {
+                    if status.node == peer.id {
+                        let _ = reply.send(status);
+                    }
                 }
             }
             client.close();

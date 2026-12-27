@@ -6,7 +6,7 @@ use crate::{
     layout::{Store, META},
     Error, Result, Table,
 };
-use mako_rocksdb_store::{BlobOp, Blobs, RocksBlobs};
+use mako_rocksdb_store::{BlobOp, Blobs, BlockLayout, RocksBlobs};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -98,6 +98,7 @@ pub(crate) fn open(
     durable: bool,
     distributed: bool,
     tables: Option<&[Table]>,
+    block_layout: BlockLayout,
     placement: &Placement,
 ) -> Result<Opened> {
     let public = std::path::absolute(path)?;
@@ -131,7 +132,7 @@ pub(crate) fn open(
                 ));
             }
             Placement::Local => {
-                Store::open_existing_strict(&root.join(&name), durability(durable))?
+                Store::open_existing_strict(&root.join(&name), durability(durable), block_layout)?
             }
             #[cfg(feature = "s3-sim")]
             Placement::Simulation(base) => {
@@ -244,7 +245,11 @@ pub(crate) fn open(
         sync(&root)?;
         cut("moved");
     }
-    let native = Arc::new(RocksBlobs::open_strict(&generation, durability(durable))?);
+    let native = Arc::new(RocksBlobs::open_strict_with_layout(
+        &generation,
+        durability(durable),
+        block_layout,
+    )?);
     native.ensure_family(META)?;
     let rocks = Arc::new(Store::from_native(native.clone())?);
     if rocks.get(FORMAT)?.is_none() {

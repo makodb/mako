@@ -16,7 +16,6 @@ pub(super) struct Lease {
     _lock: File,
     dirty: PathBuf,
     failed: AtomicBool,
-    pub(super) families: std::sync::Mutex<Vec<String>>,
 }
 
 impl Lease {
@@ -59,7 +58,6 @@ impl Lease {
             _lock: file,
             dirty,
             failed: AtomicBool::new(true),
-            families: Default::default(),
         })
     }
 }
@@ -77,7 +75,7 @@ impl Drop for Lease {
 impl Drop for RocksBlobs {
     fn drop(&mut self) {
         if let Some(lease) = &self.cloud {
-            if self.flush_cloud(lease).is_err()
+            if self.flush_families().is_err()
                 || !matches!(
                     self.db.property_int_value("rocksdb.background-errors"),
                     Ok(Some(0))
@@ -108,6 +106,8 @@ impl RocksBlobs {
             path: path.into(),
             db,
             cloud: None,
+            family_options: Options::default(),
+            families: Mutex::new(families),
             write: WriteOptions::default(),
             #[cfg(feature = "test-hooks")]
             write_batch_observer: None,
@@ -135,12 +135,13 @@ impl RocksBlobs {
         let mut write = WriteOptions::default();
         write.set_sync(true);
 
-        *lease.families.lock().unwrap() = names;
         lease.failed.store(false, Ordering::Release);
         Ok(Self {
             path,
             db,
             cloud: Some(lease),
+            family_options: Options::default(),
+            families: Mutex::new(names),
             write,
             #[cfg(feature = "test-hooks")]
             write_batch_observer: None,
@@ -148,25 +149,6 @@ impl RocksBlobs {
     }
     pub fn reopen_s3(root: &Path, name: &str, base: &Simulator) -> Result<Self, BlobError> {
         Self::open_cloud(root, name, base, false)
-    }
-    pub(super) fn flush_cloud(&self, lease: &Lease) -> Result<(), BlobError> {
-        let names = lease
-            .families
-            .lock()
-            .map_err(|_| BlobError("cloud family lock".into()))?;
-        let handles = names
-            .iter()
-            .map(|n| {
-                self.db
-                    .cf_handle(n)
-                    .ok_or_else(|| BlobError("missing cloud family".into()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut opts = FlushOptions::default();
-        opts.set_wait(true);
-        self.db
-            .flush_cfs_opt(&handles.iter().collect::<Vec<_>>(), &opts)
-            .map_err(error)
     }
     /// Copy a closed, verified local generation. Never publish this directory
     /// until a cold read has compared every row, including the metadata family.
@@ -207,14 +189,7 @@ impl RocksBlobs {
             cloud.flush()?;
         }
         let cloud = Self::reopen_s3(root, &name, base)?;
-        let mut found = cloud
-            .cloud
-            .as_ref()
-            .unwrap()
-            .families
-            .lock()
-            .unwrap()
-            .clone();
+        let mut found = cloud.families.lock().unwrap().clone();
         found.sort();
         let mut expected = families;
         expected.sort();

@@ -1,0 +1,1 @@
+{"options": {"size": 1234, "max": 4567, "capped": true, "storageEngine": {"wiredTiger": {"configString": "block_compressor=zlib"}}}, "keys": {"hello": 1}, "indexOptions": {"storageEngine": {"wiredTiger": {"configString": "block_compressor=zlib"}}}, "indexPrerequisite": "wiredTiger"}
