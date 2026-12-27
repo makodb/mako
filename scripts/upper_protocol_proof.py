@@ -184,14 +184,39 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                   'inherited_views: BTreeMap<u64, std::sync::Arc<dyn crate::ReadView>>',
                                   'self.inherited_views.values().try_for_each(|view| view.check())',
                                   'self.changes.get(&key_owned).or_else(|| self.inherited.get(&key_owned))',
-                                  'self.changes.len() + self.inherited.len() >= self.limits.keys',
-                                  'bytes.saturating_add(self.inherited_bytes) > self.limits.bytes',
+                                  'keys: self.changes.len(), inherited_keys: self.inherited.len(), '
+                                  'inherited_bytes: self.inherited_bytes,',
+                                  'let usage = verified::budget(&self.journal, request, self.limits).map_err(',
+                                  'verified::install(&mut self.journal, &mut self.changes, key, '
+                                  'value.map(<[u8]>::to_vec), backup, usage,);',
                                   'let staged = self.next_effect(target, &lower, &upper, reverse);',
                                   'if matches!(target, Target::Table(_)) { self.legacy_reads.set(true); }',
-                                  'if let Err(error) = self.healthy() { return Err(self.abort_error(error)); '
-                                  '}',
+                                  'verified::healthy(&self.failed).map_err(Clone::clone)?;',
+                                  'verified::poison(&mut self.failed, error.clone());',
+                                  'pub fn commit(self) -> Result<()> { self.complete(true) }',
+                                  'pub fn rollback(self) -> Result<()> { self.complete(false) }',
+                                  'let id = self.id; verified::complete(&mut self, commit, id) '
+                                  '.map_err(|(error, attempt)| error.with_transaction(attempt))',
+                                  'fn validate_attempt(&mut self) -> Result<()> { self.healthy() }',
+                                  'let result = self.flush_changes(inner.as_mut()); self.inner = Some(inner); result',
+                                  'fn commit_attempt(&mut self) -> Result<()> { '
+                                  'self.inner.take().expect("active staged session").commit() }',
+                                  'fn rollback_attempt(&mut self) -> Result<()> { '
+                                  'self.inner.take().expect("active staged session").rollback() }',
                                   'pub fn catalog_scopes(&self) -> Option<&SqlScopes> { self.scope.as_ref() '
                                   '}'],
+ # Follow the staged wrapper into the shared executable policies. Both inherited
+ # charges and the rollback path on failed validation must survive delegation.
+ 'crates/mako-kv/src/staged/verified.rs': [
+     'let keys = r.keys as u128 + r.inherited_keys as u128 + new_key;',
+     'let bytes = live + undo + r.inherited_bytes as u128;',
+     'if keys > l.keys as u128 || entries > l.undo_entries as u128 || bytes > l.bytes as u128 { '
+     'return Err(Cost { keys, entries, bytes }); }',
+     'let validation = provider.validate_attempt();',
+     'let staged = match validation { Ok(()) => provider.flush_attempt(), Err(e) => Err(e), };',
+     'match staged { Ok(()) => provider.commit_attempt(), Err(operation) => match provider.rollback_attempt() { '
+     'Ok(()) => Err(operation), Err(cleanup) => Err(cleanup), }, }',
+     'Err(error) => Err((error,id)),'],
  'crates/mako-kv/src/staged/aliases.rs': ['self.alias_target(alias)?',
                                           'pub fn exclude_alias_readers(',
                                           'self.admit_alias_write(alias, WriteMode::Reserved)?',
@@ -210,8 +235,10 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                            'StagedSession::capture_scoped(inner, self.state.limits, '
                                            'self.state.scope.clone())?',
                                            'candidate.write_mode = Some(mode)',
-                                           'ErrorKind::UnknownCommit => None',
-                                           'ErrorKind::CommittedFailure => Some(Outcome::Commit)',
+                                           'let outcome = terminal_outcome(committing, &terminal);',
+                                           'let outcome = terminal_outcome(false, &terminal);',
+                                           'crate::error_kind::terminal(commit, result.as_ref().err().map(Error::kind)) '
+                                           '.map(|committed| if committed { Outcome::Commit } else { Outcome::Abort })',
                                            'std::iter::once(&self.base).chain(self.alias_bases.values())',
                                            '.try_for_each(|view| view.check())',
                                            'self.legacy_access()?;',
@@ -220,6 +247,10 @@ ADAPTERS = {'crates/mako-kv/src/queued/reader.rs': ['mpsc::sync_channel::<Read>(
                                            'let original = if alias_only { None }',
                                            '(view.clone(), Some(alias.scope().clone().into()))',
                                            'self.inherited_views.clear();'],
+ 'crates/mako-kv/src/error_kind.rs': ['match failure { None => Some(commit), '
+                                      'Some(ErrorKind::UnknownCommit) => None, '
+                                      'Some(ErrorKind::CommittedFailure) => Some(true), '
+                                      '_ => Some(false), }'],
  'crates/mako-kv/src/staged/retained_aliases.rs': ['state.handle != *writer',
                                                    'let inner = self.base.begin_alias_session()?;',
                                                    'StagedSession::capture_scoped(inner, self.state.limits, '
