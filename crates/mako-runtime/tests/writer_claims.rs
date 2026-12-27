@@ -220,6 +220,12 @@ fn reserved_writer_refuses_competitors_without_losing_their_original_reader() {
         a.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
         Admission::Admitted
     );
+    // An ordinary write request already has sufficient ownership. It must
+    // preserve the reservation against both kinds of competing writer.
+    assert_eq!(
+        a.admit_scoped_write(claim(Mode::Shared)).unwrap(),
+        Admission::Admitted
+    );
     let mut b = right.begin(fixture.store.clone(), &mut rw).unwrap();
     let id = b.id();
     b.capture_read_view().unwrap();
@@ -236,6 +242,12 @@ fn reserved_writer_refuses_competitors_without_losing_their_original_reader() {
         b.admit_scoped_write(claim(Mode::Reserved)).unwrap(),
         Admission::Admitted
     );
+    // The stronger mode must also survive in the durable participant record.
+    assert_eq!(
+        b.admit_scoped_write(claim(Mode::Shared)).unwrap(),
+        Admission::Admitted
+    );
+    assert_eq!(b.id(), id);
     b.commit().unwrap();
     let saved = fixture.store.journal.lookup(id).unwrap().unwrap();
     let participant = saved.participant.unwrap();
@@ -373,11 +385,11 @@ fn disjoint_prefixes_have_independent_reserved_writers_and_whole_table_overlaps_
 }
 
 #[test]
-fn scoped_writer_cannot_publish_an_outside_mutation_or_change_admission_mode() {
+fn scoped_writer_cannot_publish_an_outside_mutation_or_add_an_overlapping_claim() {
     let fixture = Fixture::new();
     let mut caller = client(0);
     let mut worker = fixture.store.database.worker().unwrap();
-    for invalid in 0..4 {
+    for invalid in 0..3 {
         let mut tx = caller.begin(fixture.store.clone(), &mut worker).unwrap();
         tx.capture_read_view().unwrap();
         assert_eq!(
@@ -394,10 +406,9 @@ fn scoped_writer_cannot_publish_an_outside_mutation_or_change_admission_mode() {
                 tx.mutate(&wrong, Mutation::Put, b"db/a", b"bad")
                     .unwrap_err()
             }
-            2 => tx.admit_scoped_write(claim(Mode::Shared)).unwrap_err(),
             _ => tx
                 .admit_scoped_write(Claim {
-                    scope: Scope::new(2, b"db/".to_vec()).unwrap(),
+                    scope: Scope::new(1, b"db/nested/".to_vec()).unwrap(),
                     mode: Mode::Reserved,
                 })
                 .unwrap_err(),
@@ -417,4 +428,27 @@ fn scoped_writer_cannot_publish_an_outside_mutation_or_change_admission_mode() {
         Some(b"base".to_vec())
     );
     check.abort().unwrap();
+}
+
+#[test]
+fn scoped_writer_cannot_claim_another_table_outside_its_captured_view() {
+    let fixture = Fixture::new();
+    let mut caller = client(0);
+    let mut worker = fixture.store.database.worker().unwrap();
+    let mut tx = caller.begin(fixture.store.clone(), &mut worker).unwrap();
+    let reserved = claim(Mode::Reserved);
+    tx.capture_scoped_read_view(reserved.scope.clone()).unwrap();
+    assert_eq!(
+        tx.admit_scoped_write(reserved).unwrap(),
+        Admission::Admitted
+    );
+    let other = Claim {
+        scope: Scope::new(2, b"db/".to_vec()).unwrap(),
+        mode: Mode::Reserved,
+    };
+    assert_eq!(
+        tx.admit_scoped_write(other).unwrap_err().code,
+        ErrorCode::Invalid
+    );
+    tx.abort().unwrap();
 }
