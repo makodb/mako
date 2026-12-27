@@ -12,6 +12,7 @@ import signal
 import sys
 import tempfile
 import time
+import traceback
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "contract"), str(HERE.parents[2] / "spec/mongodb/8.0")]
@@ -20,6 +21,7 @@ import contract_export
 from mongo80 import replica, voters
 import pool_target
 import run
+import rust_runner
 import server_cases
 import shell_client
 import sources
@@ -124,7 +126,15 @@ def wait_for_index(client, task):
     raise RuntimeError("pending index build was not observed")
 
 
-def exercise(group, tools, report):
+def rust_repeat(tools, path, seeds, *, first=False):
+    file, = [f for f in tools[-1] if f["path"] == path and f["reason"] is None]
+    rows = rust_runner.invoke(tools, file, seeds, 0 if first else None)
+    require(len(rows) == (1 if first else len(file["cases"])) and
+            all(row["status"] == "passed" for row in rows), f"Rust repeat failed {path}: {rows}")
+    return {"path": path, "cases": rows}
+
+
+def exercise(group, tools, report, rust=None):
     from pymongo import MongoClient, WriteConcern
 
     driver, source, shell, paths = tools
@@ -149,6 +159,15 @@ def exercise(group, tools, report):
         for name, path in paths.items():
             if name != server_cases.INDEX:
                 scripts.append(server_cases.execute(shell, name, path, uri))
+
+        if rust:
+            seeds = list(group.addresses)
+            seeds.insert(0, seeds.pop(old))
+            report["rustTransactionReplay"] = rust_repeat(rust, TRANSACTIONS, seeds, first=True)
+            test = json.loads((rust[0] / "spec" / TRANSACTIONS).read_bytes())["tests"][0]
+            outcome, = test["outcome"]
+            expected = {(outcome["databaseName"], outcome["collectionName"]): outcome["documents"]}
+            report["rustReadback"] = direct_readback(group, "rust-transaction", expected)
 
         # Run this case again in isolation because its sibling resets the same collection.
         # Expectations come directly from the original test, including the absent aborted row.
@@ -181,6 +200,9 @@ def exercise(group, tools, report):
         retry_uri = f"mongodb://{seeds}/?replicaSet={replica.SET_NAME}"
         report["retrySeedOrder"] = order
         report["retryWithTwoVoters"] = upstream_driver.execute(driver, source, RETRY, retry_uri)
+        if rust:
+            report["rustRetryWithTwoVoters"] = rust_repeat(
+                rust, "retryable-writes/unified/insertOne.json", [group.addresses[i] for i in order])
         marker = client.distributed_probe.get_collection(
             "writes", write_concern=WriteConcern(w="majority", wtimeout=10000))
         require(marker.insert_one(MARKER.copy()).acknowledged, "write after election was not acknowledged")
@@ -215,16 +237,21 @@ def exercise(group, tools, report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--suite", choices=("all", "rust", "c-js"), default="all")
+    parser.add_argument("--rust-jobs", type=int, default=4, choices=range(1, 9),
+                        help="number of separate three-voter groups for the Rust sweep")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     if args.report.exists():
         parser.error("choose a new report path")
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     observers = pool_target.prepare(args.offline)
-    driver, source = upstream_driver.build(args.offline)
+    rust = rust_runner.prepare(args.offline) if args.suite != "c-js" else None
     with tempfile.TemporaryDirectory(prefix="mako-mongo-upstream-") as tmp:
         directory = Path(tmp)
-        shell, paths = server_cases.prepare(directory, args.offline)
+        if args.suite != "rust":
+            driver, source = upstream_driver.build(args.offline)
+            shell, paths = server_cases.prepare(directory, args.offline)
         binary = targets.freeze_executable(targets.binary_for("durable", args.offline), directory)
         # The upstream failure tests use configureFailPoint. Scope test mode to
         # these disposable loopback processes, including after a restart.
@@ -235,17 +262,32 @@ def main():
                   "sourceRevision": os.environ.get("MAKO_MONGODB_SOURCE_REVISION"),
                   "harnessSHA256": {p.name: sources.digest(p.read_bytes()) for p in HERE.glob("*.py")},
                   "binarySHA256": targets.binary_id(binary), "observer": observers,
-                  "serverTests": sources.ORIGINS["release"], "shell": shell_client.RELEASE,
-                  "driver": sources.C_DRIVER, "driverBinarySHA256": targets.binary_id(driver),
+                  "suite": args.suite,
                   "startedUTC": datetime.now(timezone.utc).isoformat()}
         before = time.monotonic()
-        with voter_target.Group("durable", start, directory) as group:
-            exercise(group, (driver, source, shell, paths), report)
-        report.update(verdict="passed", secondsIncludingStartup=round(time.monotonic() - before, 3))
+        verdict = "passed"
+        if args.suite != "rust":
+            report.update(serverTests=sources.ORIGINS["release"], shell=shell_client.RELEASE,
+                          driver=sources.C_DRIVER, driverBinarySHA256=targets.binary_id(driver))
+            try:
+                with voter_target.Group("durable", start, directory) as group:
+                    exercise(group, (driver, source, shell, paths), report, rust)
+            except Exception as error:
+                # A failed replay must not prevent the independent Rust sweep.
+                traceback.print_exc()
+                report["exerciseError"] = str(error)[:1200]
+                verdict = "failed"
+        if rust:
+            report["rust"] = rust_runner.execute(rust, start, bootstrap, args.rust_jobs)
+            if report["rust"]["verdict"] != "passed":
+                verdict = "failed"
+        report.update(verdict=verdict, secondsIncludingStartup=round(time.monotonic() - before, 3))
     with args.report.open("x") as dest:
         json.dump(report, dest, sort_keys=True, indent=2)
         dest.write("\n")
-    print(f"Distributed upstream checks passed in {report['secondsIncludingStartup']} s. Report {args.report}")
+    print(f"Distributed upstream checks {verdict} in {report['secondsIncludingStartup']} s. Report {args.report}")
+    if verdict != "passed":
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
