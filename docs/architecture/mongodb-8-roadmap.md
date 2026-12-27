@@ -69,13 +69,20 @@ retain their own verdicts.
 
 ### Distributed validation beyond core V1
 
-The [three-voter test](../../tests/mongodb/distributed/README.md) runs
-MongoDB's C driver tests and selected server scripts against three local
-Mako Raft processes with separate data directories. Two independent runs
-passed 53 driver cases and five scripts each, including checks around primary
-loss, writes with two voters, index creation across rejoin and a full restart.
-Two old driver cases were inapplicable. This evidence is separate from the
-142 core V1 behaviors. Multi-host operation and sharded deployments remain open.
+The [distributed gate](../../tests/mongodb/distributed/README.md) runs
+MongoDB's Rust and C driver tests and selected server scripts against
+groups of three local Mako Raft processes with separate data directories.
+The [combined report](../../tests/mongodb/distributed/run-rust.json) records
+1,211 passing Rust unified cases, 53 passing C cases and five passing
+scripts. It covers transaction readback on each member, writes with two
+voters, index creation across rejoin and a full restart.
+
+The Rust 3.11.0 runner skipped 511 cases in the selected files. Another
+601 cases require other profiles or features outside this gate. Two old C
+cases were inapplicable. Review each upstream change against the formal
+contract before updating the compatibility layer or the skip list.
+This evidence is separate from the 142 core V1 behaviors. Multi-host
+operation and sharded deployments remain open.
 
 ## What can wait
 
