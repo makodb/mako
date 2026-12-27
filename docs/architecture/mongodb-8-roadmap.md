@@ -67,6 +67,16 @@ retain their own verdicts.
 | Verify the application workflows | Memory passed 139 behaviors. The six histories that reopen a database require durable storage. The durable run passed all 142 behaviors, including the three restart obligations. |
 | Publish evidence | The [implementation reports and reproduction commands](../../tests/mongodb/validation/core-v1/README.md) account for all 6,637 durable positions and record the supplemental predictions separately. |
 
+### Distributed validation beyond core V1
+
+The [three-voter test](../../tests/mongodb/distributed/README.md) runs
+MongoDB's C driver tests and selected server scripts against three local
+Mako Raft processes with separate data directories. Two independent runs
+passed 53 driver cases and five scripts each, including checks around primary
+loss, writes with two voters, index creation across rejoin and a full restart.
+Two old driver cases were inapplicable. This evidence is separate from the
+142 core V1 behaviors. Multi-host operation and sharded deployments remain open.
+
 ## What can wait
 
 - **V1.1 candidates.** Keep [GridFS](../../spec/mongodb/8.0/interface.md#gridfs),
@@ -76,7 +86,7 @@ retain their own verdicts.
   requires ordinary binary documents, compound unique indexes and ordered
   cursor reads. A defect in any of those shared operations needs a core
   case even if a GridFS test exposed it. V1 requires no dedicated file store.
-- **V2 candidates.** Track multi-member elections, secondary reads,
+- **V2 candidates.** Expand coverage of multi-member elections and secondary reads. Track
   sharding, cross-shard transactions, balancing, migrations and advanced
   cluster administration separately.
 - **Separate profiles.** Keep Atlas services, Enterprise auditing,
