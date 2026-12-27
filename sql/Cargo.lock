@@ -1577,6 +1577,7 @@ dependencies = [
  "mako-runtime",
  "mako-storage-api",
  "sto-core",
+ "vstd",
 ]
 
 [[package]]
@@ -1634,6 +1635,7 @@ dependencies = [
  "sto-core",
  "turso_core",
  "turso_sqlite",
+ "vstd",
 ]
 
 [[package]]
@@ -1646,6 +1648,7 @@ dependencies = [
  "serde_json",
  "sto-core",
  "turso_sqlite3",
+ "vstd",
 ]
 
 [[package]]
@@ -1681,6 +1684,9 @@ dependencies = [
 [[package]]
 name = "mako-sql-storage"
 version = "0.1.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "mako-storage-api"

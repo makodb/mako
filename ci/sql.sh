@@ -78,6 +78,37 @@ if [[ "${1:-core}" == formal ]]; then
     exit 0
 fi
 
+# Replay the implementation proof boundaries against the installed frontend.
+# Use the native link environment and one fresh process per history.
+if [[ "${1:-core}" == formal-native ]]; then
+    if [[ $# != 1 ]]; then
+        echo 'Usage: bash ci/sql.sh formal-native' >&2
+        exit 2
+    fi
+    history=(python3 scripts/run_native_rust_tests.py --manifest sql/Cargo.toml
+             --features "$test_features" --timeout 420)
+    run formal-capi "${history[@]}" --package mako-sql-capi --test native \
+        --case c_statements_keep_mako_alive_after_close_v2_and_unregister \
+        --case c_readonly_and_catalog_lifetime_are_preserved \
+        --case c_unknown_commit_preserves_identity_and_blocks_replay_after_resolution \
+        --case c_embedding_owns_one_runtime_across_catalogs_and_connections
+    run formal-session "${history[@]}" --package mako-sql --test native \
+        --case sql_catalog_indexes_and_rollback_survive_restarting_both_mako_engines \
+        --case sql_savepoints_constraints_and_schema_rollback_share_the_mako_transaction \
+        --case sql_writer_commit_keeps_sibling_reader_base_and_own_committed_effects \
+        --case sql_explicit_commit_and_rollback_keep_original_read_cursors \
+        --case lost_sql_commit_reply_retains_identity_and_never_replays_the_update \
+        --case sql_rollback_returning_restores_trigger_effects_and_deferred_foreign_keys \
+        --case failed_unique_index_creation_rolls_back_its_catalog_and_preserves_prior_work \
+        --case competing_unique_inserts_publish_one_row_and_abort_the_loser
+    run formal-distributed "${history[@]}" --package mako-sql --test distributed \
+        --case sql_index_participant_crash_before_prepare_aborts_all_changes \
+        --case sql_prepared_index_participant_recovers_after_losing_commit_delivery \
+        --case sql_uncertain_connection_open_resolves_original_metadata_before_reopening
+    grep 'native Rust tests:' "$run_dir"/formal-*.log
+    exit 0
+fi
+
 # The edit/test loop uses the installed frontend and one combined feature set.
 # Keep patch reconstruction, oracle builds and native qualification in other modes.
 if [[ "${1:-core}" == dev ]]; then
@@ -438,6 +469,6 @@ SUMMARY
     prepare-tests)
         run prepare-tests python3 scripts/sql/test_prepare_turso.py
         ;;
-    *) echo 'Usage: bash ci/sql.sh {formal|dev [test-filter]|dev-corpus [paths...] [--filter pattern]...|dev-c-fixtures [suite...]|dev-tcl [file.test ...]|adapter-model-tcl [file.test ...]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
+    *) echo 'Usage: bash ci/sql.sh {formal|formal-native|dev [test-filter]|dev-corpus [paths...] [--filter pattern]...|dev-c-fixtures [suite...]|dev-tcl [file.test ...]|adapter-model-tcl [file.test ...]|cli|capi|adapter|native-c-fixtures [--suite name|--specs path]|adapter-model [test-filter]|adapter-model-capi [test-filter]|adapter-model-c-fixtures [--suite name|--specs path]|adapter-model-corpus [paths...]|storage|core|model [test-filter]|model-capi [test-filter]|model-corpus [paths...]|mako-corpus [paths...]|conformance|oracle|prepare-tests}' >&2; exit 2 ;;
 esac
 echo "sql: PASS; $run_dir"

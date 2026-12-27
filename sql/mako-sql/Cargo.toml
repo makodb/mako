@@ -13,6 +13,7 @@ masstree-engine = ["native", "mako-kv/masstree-engine", "mako-runtime/masstree-e
 test-hooks = ["native", "mako-kv/test-hooks", "mako-runtime/test-hooks"]
 
 [dependencies]
+vstd = "=0.0.0-2026-08-02-0125"
 mako-kv = { path = "../../crates/mako-kv" }
 mako-sql-storage = { path = "../../crates/mako-sql-storage" }
 mako-runtime = { path = "../../crates/mako-runtime", optional = true, features = ["logging", "rocksdb-engine"] }
@@ -47,3 +48,6 @@ required-features = ["native"]
 [[test]]
 name = "distributed"
 required-features = ["native"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)', 'cfg(verus_keep_ghost_body)'] }

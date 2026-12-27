@@ -80,7 +80,7 @@ impl RetainedSession {
             .try_for_each(|view| view.check())
             .map_err(|e| read_error(e).with_transaction(self.id()));
         if let Err(error) = &result {
-            self.state.failed = Some(error.clone());
+            verified::poison(&mut self.state.failed, error.clone());
         }
         result
     }
@@ -277,6 +277,7 @@ impl StagedSession {
             if saved == Outcome::Abort && !self.changes.is_empty() {
                 self.advance()?;
                 self.changes.clear();
+                self.journal.usage.live = 0;
             }
             Ok(())
         });
@@ -299,15 +300,11 @@ impl StagedSession {
                 reader: None,
             };
         }
-        self.undo.clear();
-        self.marks.clear();
+        self.journal.log.clear();
+        self.journal.marks.clear();
+        self.journal.usage.undo = 0;
         self.inherited_views.clear();
         self.write_mode = None;
-        self.bytes = self
-            .changes
-            .iter()
-            .map(|(key, value)| charge(key, value.as_deref()))
-            .sum();
         self.inner = Some(Box::new(BaseSession {
             id: self.id,
             view: base.clone(),
@@ -352,16 +349,6 @@ fn read_error(error: Error) -> Error {
 }
 
 fn terminal_outcome(commit: bool, result: &Result<()>) -> Option<Outcome> {
-    match result {
-        Ok(()) => Some(if commit {
-            Outcome::Commit
-        } else {
-            Outcome::Abort
-        }),
-        Err(error) => match error.kind() {
-            ErrorKind::UnknownCommit => None,
-            ErrorKind::CommittedFailure => Some(Outcome::Commit),
-            _ => Some(Outcome::Abort),
-        },
-    }
+    crate::error_kind::terminal(commit, result.as_ref().err().map(Error::kind))
+        .map(|committed| if committed { Outcome::Commit } else { Outcome::Abort })
 }

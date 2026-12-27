@@ -12,6 +12,7 @@ mod kv;
 mod record;
 mod session;
 mod sqlite;
+mod verified;
 
 pub use mako_sql_storage::JournalPolicy;
 pub use session::{AttachmentOwner, Connection, Database, OpenError};

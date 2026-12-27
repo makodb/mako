@@ -530,6 +530,35 @@ fn rollback_and_release_reclaim_budget_without_reusing_marks() {
 }
 
 #[test]
+fn equal_offsets_and_tombstones_restore_exact_live_and_undo_charges() {
+    let model = Model::default();
+    model.seed(1, b"k", b"base");
+    let mut session = StagedSession::begin(
+        &model,
+        Limits { keys: 1, undo_entries: 2, savepoints: 3, bytes: 389 },
+    )
+    .unwrap();
+    let outer = session.savepoint().unwrap();
+    let peer = session.savepoint().unwrap();
+    session.delete(1, b"k").unwrap(); // live tombstone 129, logged absence 129
+    let inner = session.savepoint().unwrap();
+    assert!(session.put(1, b"k", b"xxx").is_err()); // 132 + 129 + 129
+    session.put(1, b"k", b"xx").unwrap(); // exact budget
+    session.rollback_to(inner).unwrap();
+    assert_eq!(session.get(1, b"k").unwrap(), None);
+    session.release(inner).unwrap();
+    session.put(1, b"k", b"yy").unwrap();
+    session.rollback_to(peer).unwrap();
+    assert_eq!(session.get(1, b"k").unwrap(), Some(b"base".to_vec()));
+    session.release(peer).unwrap();
+    session.put(1, b"k", &[42; 131]).unwrap(); // 260 + 129
+    session.release(outer).unwrap();
+    session.put(1, b"k", &[45; 260]).unwrap(); // all undo charges gone
+    session.commit().unwrap();
+    assert_eq!(model.rows()[&(1, b"k".to_vec())], vec![45; 260]);
+}
+
+#[test]
 fn byte_budget_and_savepoint_depth_fail_before_any_effect() {
     let model = Model::default();
     let mut session = StagedSession::begin(
@@ -614,6 +643,22 @@ fn failure_while_flushing_aborts_all_effects_and_keeps_uncertain_cleanup_identit
 }
 
 #[test]
+fn terminal_commit_conflict_is_returned_without_second_cleanup() {
+    let model = Model::default();
+    let mut session = model.session();
+    let id = session.id();
+    session.put(1, b"key", b"private").unwrap();
+    model.seed(1, b"key", b"winner");
+    let error = session.commit().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Busy);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert_eq!(model.resolve(id).unwrap(), Outcome::Abort);
+    assert_eq!(model.rows()[&(1, b"key".to_vec())], b"winner");
+    let state = model.0.lock().unwrap();
+    assert_eq!((state.staged, state.commits, state.aborts), (1, 1, 0));
+}
+
+#[test]
 fn lost_commit_reply_retains_the_saved_identity_and_never_replays_or_aborts() {
     let model = Model::default();
     let mut session = model.session();
@@ -626,6 +671,52 @@ fn lost_commit_reply_retains_the_saved_identity_and_never_replays_or_aborts() {
     assert_eq!(model.resolve(id).unwrap(), Outcome::Commit);
     let state = model.0.lock().unwrap();
     assert_eq!((state.staged, state.commits, state.aborts), (1, 1, 0));
+}
+
+#[test]
+fn poisoned_commit_rolls_back_once_and_cleanup_has_error_authority() {
+    for lose_abort in [false, true] {
+        let model = Model::default();
+        let mut session = model.session();
+        let id = session.id();
+        session.put(1, b"private", b"never staged").unwrap();
+        model.0.lock().unwrap().fail_reads = true;
+        let prior = session.get(2, b"missing").unwrap_err();
+        model.0.lock().unwrap().lose_abort = lose_abort;
+        let error = session.commit().unwrap_err();
+        if lose_abort {
+            assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+            assert_eq!(model.resolve(id).unwrap(), Outcome::Abort);
+        } else {
+            assert_eq!(error, prior);
+        }
+        assert_eq!(error.transaction_id(), Some(id));
+        let state = model.0.lock().unwrap();
+        assert_eq!((state.staged, state.commits, state.aborts), (0, 0, 1));
+    }
+}
+
+#[test]
+fn explicit_rollback_bypasses_poison_and_tags_only_the_providers_reply() {
+    for lose_abort in [false, true] {
+        let model = Model::default();
+        let mut session = model.session();
+        let id = session.id();
+        session.put(1, b"private", b"never staged").unwrap();
+        model.0.lock().unwrap().fail_reads = true;
+        session.get(2, b"missing").unwrap_err();
+        model.0.lock().unwrap().lose_abort = lose_abort;
+        let result = session.rollback();
+        if lose_abort {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+            assert_eq!(error.transaction_id(), Some(id));
+        } else {
+            result.unwrap();
+        }
+        let state = model.0.lock().unwrap();
+        assert_eq!((state.staged, state.commits, state.aborts), (0, 0, 1));
+    }
 }
 
 #[test]

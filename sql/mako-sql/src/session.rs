@@ -20,6 +20,7 @@ pub(crate) mod snapshot;
 mod vacuum;
 use crate::cursor::Cursor;
 use crate::kv::{kv_error, sql_error, Failure, Reader, Writer};
+use crate::verified;
 use journal::{Access, JournalState, Membership};
 use mako_kv::staged::{Limits, Savepoint, StagedSession};
 use mako_kv::{
@@ -40,6 +41,10 @@ pub(crate) mod cursor_tests;
 #[cfg(test)]
 #[path = "../tests/support/import_model.rs"]
 mod import_model_tests;
+
+#[cfg(test)]
+#[path = "../tests/support/verified_adapter.rs"]
+mod verified_adapter;
 
 /// Initialization can fail after starting a metadata transaction. Keep its
 /// original outcome identity available even on failure.
@@ -295,13 +300,40 @@ impl logical::Backend for Connector {
     }
 }
 
-#[derive(Default)]
-enum Source {
-    #[default]
-    Empty,
-    Active(Writer),
-    Retained(Reader),
+type Source = verified::Source<Writer, Reader>;
+
+impl verified::Writer<Reader, Error> for Writer {
+    fn commit(self) -> mako_kv::Result<()> {
+        self.session.commit()
+    }
+
+    fn rollback(self) -> mako_kv::Result<()> {
+        self.session.rollback()
+    }
+
+    fn commit_retaining(self) -> (Option<Reader>, mako_kv::Result<()>) {
+        let alias = self.alias().clone();
+        let completed = self.session.commit_retaining();
+        let reader = completed.reader.map(|session| Reader {
+            session,
+            alias,
+            images: self.images,
+        });
+        (reader, completed.result)
+    }
+
+    fn rollback_retaining(self) -> (Option<Reader>, mako_kv::Result<()>) {
+        let alias = self.alias().clone();
+        let completed = self.session.rollback_retaining();
+        let reader = completed.reader.map(|session| Reader {
+            session,
+            alias,
+            images: self.images,
+        });
+        (reader, completed.result)
+    }
 }
+
 #[derive(Clone, Copy, Default)]
 enum RollbackMode {
     #[default]
@@ -359,7 +391,7 @@ struct State {
     generation: u64,
     blob_pins: Vec<std::sync::Weak<BlobPin>>,
     last_error: Option<Error>,
-    fenced: Option<Error>,
+    fenced: bool,
 }
 impl State {
     fn no_import(&self) -> Result<()> {
@@ -372,8 +404,10 @@ impl State {
         self.catalogs.get_mut(&id).expect("registered SQL catalog")
     }
     fn healthy(&mut self) -> Result<()> {
-        if let Some(error) = &self.fenced {
-            return Err(kv_error(error.clone()));
+        if self.fenced {
+            return Err(kv_error(
+                self.last_error.clone().expect("fenced SQL diagnostic"),
+            ));
         }
         let failure = self.catalogs.values().find_map(|catalog| {
             let member = catalog.journal.membership.as_ref()?;
@@ -388,31 +422,25 @@ impl State {
         });
         if let Some(error) = failure {
             self.error(&error);
-            self.fenced = Some(error.clone());
+            self.fenced = true;
             return Err(kv_error(error));
         }
         Ok(())
     }
     fn advance(&mut self) -> Result<()> {
-        self.generation = self
-            .generation
-            .checked_add(1)
+        verified::advance(&mut self.generation)
             .ok_or_else(|| LimboError::InternalError("SQL write generation exhausted".into()))?;
         Ok(())
     }
     fn error(&mut self, error: &Error) {
         // A cleanup error must not replace a possibly committed operation's
         // identity or turn a known commit into an ordinary retryable failure.
-        if self.fenced.is_some() {
-            return;
-        }
-        self.last_error = Some(error.clone());
-        if matches!(
+        verified::diagnose(
+            &mut self.last_error,
+            &mut self.fenced,
+            error.clone(),
             error.kind(),
-            ErrorKind::UnknownCommit | ErrorKind::CommittedFailure
-        ) {
-            self.fenced = Some(error.clone());
-        }
+        );
     }
     fn storage_error(&mut self, error: &mako_sql_storage::Error<Failure>) {
         match error {
@@ -624,6 +652,13 @@ impl Session {
         // Publish connection state only after admission and all private marks
         // succeed. Refusal preserves an earlier reader and completed lease.
         let selected = writer.alias().clone();
+        if !crate::verified::bind_marks(&mut state.marks, &marks) {
+            return Err(self.cancel_candidate(
+                state,
+                writer,
+                mako_sql_storage::Error::Corrupt("incomplete SQL savepoint transfer"),
+            ));
+        }
         snapshot::inherit_images(state, &mut writer, &aliases);
         state.source = Source::Active(writer);
         for (id, alias) in aliases {
@@ -638,9 +673,6 @@ impl Session {
         }
         if let Some(membership) = membership {
             state.catalog(self.catalog_id).journal.membership = Some(membership);
-        }
-        for ((_, token), mark) in state.marks.iter_mut().zip(marks) {
-            *token = Some(mark);
         }
         Ok(())
     }
@@ -837,17 +869,13 @@ impl Session {
         state.healthy()?;
         state.no_import()?;
         state.advance()?;
-        let i = state
-            .marks
-            .iter()
-            .position(|(id, _)| *id == mark)
+        let (cut, token) = verified::select_mark(&state.marks, mark, true)
             .ok_or_else(|| LimboError::InternalError("SQL savepoint missing".into()))?;
         let rollback_observers = if transaction_start {
             snapshot::rollback_observers(&state)
         } else {
             Vec::new()
         };
-        let token = state.marks[i].1;
         if let (Source::Active(s), Some(token)) = (&mut state.source, token) {
             s.session.rollback_to(token).map_err(kv_error)?;
         }
@@ -856,7 +884,7 @@ impl Session {
                 catalog.materialize_current_format(&mut state)?;
             }
         }
-        state.marks.truncate(i + 1);
+        state.marks.truncate(cut);
         for observer in rollback_observers {
             observer.restart();
         }
@@ -871,16 +899,20 @@ impl Session {
         if !commit {
             state.advance()?;
         }
-        let pending_reader = state
-            .catalogs
-            .values()
-            .any(|catalog| catalog.exclusion_requested)
-            && !state.catalogs.values().any(|catalog| catalog.sql_write);
-        if pending_reader && keep {
+        let plan = verified::finish_plan(
+            commit,
+            keep,
+            state
+                .catalogs
+                .values()
+                .any(|catalog| catalog.exclusion_requested),
+            state.catalogs.values().any(|catalog| catalog.sql_write),
+        );
+        if plan.hold {
             // Read-only completion does not release SQLite's pending lock
             // while an unfinished reader still uses it. Keep the private
             // candidate; the final reader close will abort it below.
-            if let Some(mark) = state.marks.iter().find_map(|(_, token)| *token) {
+            if let Some(mark) = verified::earliest(&state.marks) {
                 let Source::Active(writer) = &mut state.source else {
                     return Err(LimboError::InternalError(
                         "SQL pending reader lost its candidate".into(),
@@ -895,7 +927,7 @@ impl Session {
             state.begun = true;
             return Ok(());
         }
-        let publish = commit && !pending_reader;
+        let publish = plan.publish;
         if publish && matches!(state.source, Source::Active(_)) {
             for catalog in self.registered_catalogs(&state) {
                 let cached = state.catalog(catalog.catalog_id);
@@ -928,58 +960,28 @@ impl Session {
         let rollback_observers = snapshot::rollback_observers(&state);
         state.active_import = None;
         let source = std::mem::take(&mut state.source);
-        let result = match source {
-            Source::Empty => Ok(()),
-            Source::Retained(reader) => {
-                if keep {
-                    state.source = Source::Retained(reader);
-                }
-                Ok(())
-            }
-            Source::Active(writer) if keep => {
-                let alias = writer.alias().clone();
-                let images = writer.images;
-                let completed = if publish {
-                    writer.session.commit_retaining()
-                } else {
-                    writer.session.rollback_retaining()
-                };
-                if let Some(session) = completed.reader {
-                    state.source = Source::Retained(Reader {
-                        session,
-                        alias,
-                        images,
-                    });
-                }
-                completed.result
-            }
-            Source::Active(writer) => {
-                if publish {
-                    writer.session.commit()
-                } else {
-                    writer.session.rollback()
-                }
-            }
-        };
+        let (next, result) = verified::finish_source(source, plan);
+        state.source = next;
+        let empty = matches!(state.source, Source::Empty);
+        let effects = verified::effects(plan, commit, result.is_ok(), empty);
         let generation = state.generation;
         for publication in publications {
             let reader = match &mut state.source {
                 Source::Retained(reader) => Some(reader),
                 _ => None,
             };
-            publication.complete(publish && result.is_ok(), reader, generation);
+            publication.complete(effects.published, reader, generation);
         }
-        if !publish || result.is_err() {
+        if !effects.published {
             for observer in rollback_observers {
                 observer.restart();
             }
         }
         state.marks.clear();
-        let empty = matches!(state.source, Source::Empty);
-        state.begun = keep && !empty;
+        state.begun = effects.begun;
         for catalog in state.catalogs.values_mut() {
             if let Some(format) = catalog.vacuum_format.take() {
-                if publish && result.is_ok() {
+                if effects.published {
                     catalog.format = format;
                 }
             }
@@ -990,7 +992,7 @@ impl Session {
                 catalog.journal.effective = None;
                 catalog.alias = None;
             }
-            if commit && result.is_ok() && catalog.journal.schema_probe {
+            if effects.observed && catalog.journal.schema_probe {
                 catalog.journal.schema_seen = true;
             }
             catalog.journal.schema_probe = false;
@@ -1292,11 +1294,8 @@ impl logical::Session for Session {
         let mut state = self.lock_state()?;
         state.healthy()?;
         state.no_import()?;
-        state.next_mark = state
-            .next_mark
-            .checked_add(1)
+        let id = verified::advance(&mut state.next_mark)
             .ok_or_else(|| LimboError::InternalError("SQL marks exhausted".into()))?;
-        let id = state.next_mark;
         let mark = match &mut state.source {
             Source::Active(s) => Some(s.session.savepoint().map_err(kv_error)?),
             _ => None,
@@ -1308,16 +1307,12 @@ impl logical::Session for Session {
         let mut state = self.lock_state()?;
         state.healthy()?;
         state.no_import()?;
-        let i = state
-            .marks
-            .iter()
-            .position(|(id, _)| *id == mark)
+        let (cut, token) = verified::select_mark(&state.marks, mark, false)
             .ok_or_else(|| LimboError::InternalError("SQL savepoint missing".into()))?;
-        let token = state.marks[i].1;
         if let (Source::Active(s), Some(token)) = (&mut state.source, token) {
             s.session.release(token).map_err(kv_error)?;
         }
-        state.marks.truncate(i);
+        state.marks.truncate(cut);
         Ok(())
     }
     fn rollback_to(&self, mark: u64) -> Result<()> {

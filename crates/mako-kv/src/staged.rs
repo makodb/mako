@@ -10,6 +10,8 @@ use crate::{
 use std::collections::BTreeMap;
 mod retained;
 mod aliases;
+mod verified;
+pub use verified::Limits;
 pub use retained::{RetainedCompletion, RetainedSession};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -25,17 +27,6 @@ impl Target {
 type Key = (Target, Vec<u8>);
 type Value = Option<Vec<u8>>;
 
-/// Limits on private state, independent of the final encoded prepare limit.
-/// Byte charges include keys, values and fixed per-entry metadata. They do not
-/// describe allocator overhead or transient returned rows. Native commit still
-/// checks its own durable record budget before publishing any mutation.
-#[derive(Clone, Copy, Debug)]
-pub struct Limits {
-    pub keys: usize,
-    pub undo_entries: usize,
-    pub savepoints: usize,
-    pub bytes: usize,
-}
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -53,14 +44,6 @@ impl Default for Limits {
 pub struct Savepoint {
     transaction: TransactionId,
     sequence: u64,
-}
-struct Mark {
-    token: Savepoint,
-    undo: usize,
-}
-struct Undo {
-    key: Key,
-    previous: Option<Value>,
 }
 
 /// An owned continuation over one transaction and private-write generation.
@@ -104,11 +87,8 @@ pub struct StagedSession {
     inherited_views: BTreeMap<u64, std::sync::Arc<dyn crate::ReadView>>,
     inherited_bytes: usize,
     legacy_reads: std::cell::Cell<bool>,
-    undo: Vec<Undo>,
-    marks: Vec<Mark>,
-    next_mark: u64,
+    journal: verified::Journal<Key, Vec<u8>>,
     generation: u64,
-    bytes: usize,
     limits: Limits,
     write_mode: Option<WriteMode>,
     catalog_modes: Option<SqlWriteModes>,
@@ -182,11 +162,8 @@ impl StagedSession {
             inherited_views: BTreeMap::new(),
             inherited_bytes: 0,
             legacy_reads: std::cell::Cell::new(false),
-            undo: Vec::new(),
-            marks: Vec::new(),
-            next_mark: 0,
+            journal: verified::new(),
             generation: 0,
-            bytes: 0,
             limits,
             write_mode: None,
             catalog_modes: None,
@@ -323,23 +300,23 @@ impl StagedSession {
         Ok(())
     }
     fn healthy(&self) -> Result<()> {
-        self.failed.clone().map_or(Ok(()), Err)?;
+        verified::healthy(&self.failed).map_err(Clone::clone)?;
         self.inherited_views.values().try_for_each(|view| view.check())
             .map_err(|e| e.with_transaction(self.id))
     }
     fn advance(&mut self) -> Result<()> {
-        self.generation = self
-            .generation
-            .checked_add(1)
-            .ok_or_else(|| Error::invalid("staged generation exhausted"))?;
-        Ok(())
+        if verified::advance(&mut self.generation) {
+            Ok(())
+        } else {
+            Err(Error::invalid("staged generation exhausted"))
+        }
     }
     fn call<T>(&mut self, f: impl FnOnce(&mut dyn Session) -> Result<T>) -> Result<T> {
         self.healthy()?;
         let result = f(self.inner.as_mut().expect("active staged session").as_mut())
             .map_err(|error| error.with_transaction(self.id));
         if let Err(error) = &result {
-            self.failed = Some(error.clone());
+            verified::poison(&mut self.failed, error.clone());
         }
         result
     }
@@ -386,31 +363,21 @@ impl StagedSession {
         }
         let key = (target, key.to_vec());
         let previous = self.changes.get(&key);
-        let record_undo = !self.marks.is_empty();
-        let old_charge = previous.map_or(0, |v| charge(&key, v.as_deref()));
-        let undo_charge = if record_undo {
-            charge(&key, previous.and_then(|v| v.as_deref()))
-        } else {
-            0
+        let request = verified::Request {
+            keys: self.changes.len(),
+            inherited_keys: self.inherited.len(),
+            inherited_bytes: self.inherited_bytes,
+            key_len: key.1.len(),
+            previous: previous.map(|v| v.as_ref().map_or(0, Vec::len)),
+            value_len: value.map_or(0, <[u8]>::len),
         };
-        let bytes = self.bytes - old_charge;
-        let bytes = bytes
-            .saturating_add(charge(&key, value))
-            .saturating_add(undo_charge);
-        if (previous.is_none() && self.changes.len() + self.inherited.len() >= self.limits.keys)
-            || (record_undo && self.undo.len() >= self.limits.undo_entries)
-            || bytes.saturating_add(self.inherited_bytes) > self.limits.bytes
-        {
-            return Err(Error::invalid(format!(
+        let usage = verified::budget(&self.journal, request, self.limits).map_err(|cost| {
+            Error::invalid(format!(
                 "staged effects exceed private state budget: keys {}/{}, undo entries {}/{}, bytes {}/{}",
-                self.changes.len() + usize::from(previous.is_none()),
-                self.limits.keys,
-                self.undo.len() + usize::from(record_undo),
-                self.limits.undo_entries,
-                bytes,
-                self.limits.bytes,
-            )));
-        }
+                cost.keys, self.limits.keys, cost.entries, self.limits.undo_entries,
+                cost.bytes, self.limits.bytes,
+            ))
+        })?;
         if matches!(target, Target::Alias { .. }) {
             // The exact alias was admitted above.
         } else if let Some(scopes) = &self.scope {
@@ -424,71 +391,48 @@ impl StagedSession {
             // or absence dependency before accepting a private mutation.
             self.base_get(target, &key.1)?;
         }
-        if record_undo {
-            self.undo.push(Undo {
-                key: key.clone(),
-                previous: self.changes.get(&key).cloned(),
-            });
-        }
-        self.changes.insert(key, value.map(<[u8]>::to_vec));
-        self.bytes = bytes;
+        let backup = (!self.journal.marks.is_empty()).then(|| key.clone());
+        verified::install(
+            &mut self.journal,
+            &mut self.changes,
+            key,
+            value.map(<[u8]>::to_vec),
+            backup,
+            usage,
+        );
         Ok(())
     }
 
     pub fn savepoint(&mut self) -> Result<Savepoint> {
         self.healthy()?;
-        if self.marks.len() >= self.limits.savepoints {
-            return Err(Error::invalid(
-                "savepoint depth exceeds private state budget",
-            ));
-        }
-        self.next_mark = self
-            .next_mark
-            .checked_add(1)
-            .ok_or_else(|| Error::invalid("savepoint identities exhausted"))?;
-        let token = Savepoint {
-            transaction: self.id,
-            sequence: self.next_mark,
-        };
-        self.marks.push(Mark {
-            token,
-            undo: self.undo.len(),
-        });
-        Ok(token)
+        let sequence = verified::save(&mut self.journal, self.limits.savepoints)
+            .map_err(|error| match error {
+                verified::SaveError::Depth => Error::invalid("savepoint depth exceeds private state budget"),
+                verified::SaveError::Exhausted => Error::invalid("savepoint identities exhausted"),
+            })?;
+        Ok(Savepoint { transaction: self.id, sequence })
     }
-    fn mark(&self, token: Savepoint) -> Result<usize> {
+    fn finish_mark(&mut self, token: Savepoint, rollback_to: bool) -> Result<()> {
         self.healthy()?;
-        self.marks
-            .iter()
-            .position(|mark| mark.token == token)
-            .ok_or_else(|| Error::invalid("savepoint is not active in this transaction"))
+        verified::finish_mark(
+            &mut self.journal,
+            &mut self.changes,
+            &mut self.generation,
+            token.transaction == self.id,
+            token.sequence,
+            rollback_to,
+        )
+        .map(|_| ())
+        .map_err(|error| match error {
+            verified::MarkError::Inactive => Error::invalid("savepoint is not active in this transaction"),
+            verified::MarkError::Exhausted => Error::invalid("staged generation exhausted"),
+        })
     }
     pub fn rollback_to(&mut self, token: Savepoint) -> Result<()> {
-        let index = self.mark(token)?;
-        self.advance()?;
-        while self.undo.len() > self.marks[index].undo {
-            let undo = self.undo.pop().expect("undo after mark");
-            self.bytes -= charge(&undo.key, undo.previous.as_ref().and_then(|v| v.as_deref()));
-            if let Some(value) = self.changes.remove(&undo.key) {
-                self.bytes -= charge(&undo.key, value.as_deref());
-            }
-            if let Some(value) = undo.previous {
-                self.bytes += charge(&undo.key, value.as_deref());
-                self.changes.insert(undo.key, value);
-            }
-        }
-        self.marks.truncate(index + 1);
-        Ok(())
+        self.finish_mark(token, true)
     }
     pub fn release(&mut self, token: Savepoint) -> Result<()> {
-        let index = self.mark(token)?;
-        self.marks.truncate(index);
-        if self.marks.is_empty() {
-            for undo in self.undo.drain(..) {
-                self.bytes -= charge(&undo.key, undo.previous.as_ref().and_then(|v| v.as_deref()));
-            }
-        }
-        Ok(())
+        self.finish_mark(token, false)
     }
 
     pub fn cursor(&self, table: u64, lower: Bound, upper: Bound, reverse: bool) -> Result<Cursor> {
@@ -699,33 +643,36 @@ impl StagedSession {
     /// Flush the surviving effects once into the original attempt, then use its
     /// normal atomic commit. A failure consumes this attempt; UnknownCommit must
     /// be resolved by id and must never cause replay of the staged mutations.
-    pub fn commit(mut self) -> Result<()> {
-        if let Err(error) = self.healthy() {
-            return Err(self.abort_error(error));
-        }
+    pub fn commit(self) -> Result<()> {
+        self.complete(true)
+    }
+    pub fn rollback(self) -> Result<()> {
+        self.complete(false)
+    }
+    fn complete(mut self, commit: bool) -> Result<()> {
+        let id = self.id;
+        verified::complete(&mut self, commit, id)
+            .map_err(|(error, attempt)| error.with_transaction(attempt))
+    }
+}
+
+// The terminal calls each consume the original session. Once taken, Drop
+// cannot turn a lost commit reply into a second provider operation.
+impl verified::Completion<Error> for StagedSession {
+    fn validate_attempt(&mut self) -> Result<()> {
+        self.healthy()
+    }
+    fn flush_attempt(&mut self) -> Result<()> {
         let mut inner = self.inner.take().expect("active staged session");
-        if let Err(error) = self.flush_changes(inner.as_mut()) {
-            return Err(inner.rollback().err().unwrap_or(error).with_transaction(self.id));
-        }
-        inner
-            .commit()
-            .map_err(|error| error.with_transaction(self.id))
+        let result = self.flush_changes(inner.as_mut());
+        self.inner = Some(inner);
+        result
     }
-    fn abort_error(&mut self, error: Error) -> Error {
-        self.inner
-            .take()
-            .expect("active staged session")
-            .rollback()
-            .err()
-            .unwrap_or(error)
-            .with_transaction(self.id)
+    fn commit_attempt(&mut self) -> Result<()> {
+        self.inner.take().expect("active staged session").commit()
     }
-    pub fn rollback(mut self) -> Result<()> {
-        self.inner
-            .take()
-            .expect("active staged session")
-            .rollback()
-            .map_err(|error| error.with_transaction(self.id))
+    fn rollback_attempt(&mut self) -> Result<()> {
+        self.inner.take().expect("active staged session").rollback()
     }
 }
 impl Drop for StagedSession {

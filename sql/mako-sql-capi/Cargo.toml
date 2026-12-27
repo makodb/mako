@@ -16,6 +16,7 @@ masstree-engine = ["native", "mako-sql/masstree-engine"]
 test-hooks = ["native", "mako-sql/test-hooks"]
 
 [dependencies]
+vstd = "=0.0.0-2026-08-02-0125"
 serde_json = { version = "1", optional = true }
 mako-runtime = { path = "../../crates/mako-runtime", optional = true, features = ["logging", "rocksdb-engine"] }
 mako-sql = { path = "../mako-sql" }
@@ -40,3 +41,6 @@ crate-type = ["cdylib"]
 name = "c_fixture_native"
 path = "tests/support/c_fixture_native.rs"
 required-features = ["native"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)', 'cfg(verus_keep_ghost_body)'] }

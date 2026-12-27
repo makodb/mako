@@ -24,3 +24,25 @@ obligation. Test the surrounding adapter and report any remaining obligations
 explicitly, including memory safety, codec assumptions and backend callbacks.
 Use fresh proof inputs, the pinned verifier and the existing container. Check
 mainline at stable checkpoints. Keep changes on `feature/turso-sql`.
+
+## Implementation record
+
+The six milestone checks are implemented on `feature/turso-sql`. The
+[verification record](../testing/turso-sql/formal.md) lists commands,
+regression controls and native evidence. Each result below applies to the
+stated operations under the provider contracts described in the linked notes.
+
+| Step | Result | Evidence |
+| --- | --- | --- |
+| 1 | All 14 names match the public header, exported definitions and formal contracts. | [Mako contracts](../../sql/verification/mako.md) |
+| 2 | The production map, undo log, limits, marks and ordinary completion dispatch share executable bodies with Verus. | [Journal](../../sql/verification/journal_bridge.md) |
+| 3 | Node search, edits, balancing, catalog keys, root allocation and atomic cleanup have executable proofs. | [Tree refinement](../../sql/verification/tree_bridge.md) |
+| 4 | The logical session uses the checked scan endpoint, savepoint transfer, writer dispatch and publication decisions. | [Session refinement](../../sql/verification/session_bridge.md) |
+| 5 | Checked registry transitions retain the owning identity. Resolution accepts an original uncertain attempt and refuses a known commit. | [Registry and C diagnostics](../../sql/verification/mako.md#registry-mutation) |
+| 6 | The full proof, mutation suite, KV, storage, mock, focused native tests and standalone C consumer pass on the recorded inputs. | [Qualification](../testing/turso-sql/formal.md#recorded-checks) |
+
+The proof boundary ends at the contracts for callbacks, native storage,
+reference counting and decoding. Whole-program verification of the Rust
+wrappers, raw C pointer safety, all recursive disk-tree traversals and the
+Turso VM remains open. The SQL compatibility and recovery campaign in the
+[main plan](turso-sql.md) continues independently.

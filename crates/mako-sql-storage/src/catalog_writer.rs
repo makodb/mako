@@ -1,5 +1,5 @@
 //! One catalog replacement, including every resumed tree and its metadata.
-use crate::record_writer::undo;
+use crate::verified::undo;
 use crate::{Database, Error, ImportFormat, ImportTree, Record, RecordWriter, Result, Write};
 
 /// The owner supplies complete trees in metadata order and retains the same

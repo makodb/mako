@@ -13,6 +13,37 @@ The check runs independently of the SQL build, the KV mock and live servers.
 The [verification record](../../docs/testing/turso-sql/formal.md) includes a
 separate C probe and explains the two confirmed implementation differences.
 
+## Production implementation
+
+The [milestone plan](../../docs/plans/turso-sql-implementation.md) extends
+the specification to the native Mako interface. Each of the 14 functions
+in [mako_sql.h](../mako-sql-capi/include/mako_sql.h) has a
+[named contract](mako.rs). These cover three runtime calls, four catalog
+and attachment calls, and seven diagnostic and recovery calls.
+
+Cargo and Verus compile the same Rust bodies in five modules. The check
+loads these files directly, verifies their published contracts, checks the
+Verus per-function report, and checks for their use from the adapters.
+The count below excludes proof harnesses, ghost functions, and the imported
+STO protocol. One executable helper may serve multiple public calls.
+
+| Production code | Functions | Checked behavior and assumptions |
+| --- | ---: | --- |
+| [C binding](../mako-sql-capi/src/verified.rs) | 14 | [Registration, ownership, access, diagnostics and resolution](mako.md) |
+| [KV journal](../../crates/mako-kv/src/staged/verified.rs) | 12 | [Admission, rollback, release, poison and completion](journal_bridge.md) |
+| [Storage trees](../../crates/mako-sql-storage/src/verified.rs) | 12 | [Node edits, catalog keys, ordering and atomic cleanup](tree_bridge.md) |
+| [SQL session](../mako-sql/src/verified.rs) | 9 | [Range bounds, generation, savepoints, execution and cleanup](session_bridge.md) |
+| [Outcome classification](../../crates/mako-kv/src/error_kind.rs) | 1 | [Commit, abort and uncertainty across the KV, session and C APIs](session_bridge.md#transaction-completion) |
+
+The public contracts, executable postconditions and bridge proofs answer
+different questions. For example, the production journal pops actual map
+entries. Its bridge proves the effect on a decoded transaction when the
+provider tokens and maps correspond. The native tests exercise the callbacks
+and concrete storage that supply those inputs. The adapter wrappers,
+raw pointer handling, storage decoding and the full Turso VM still require
+separate assurance. Source checks guard against accidental removal or
+disconnection. They cannot prove every call site passes the right arguments.
+
 ## Application contract
 
 The [inventory](../../docs/testing/turso-sql/c-api-audience.tsv) defines the

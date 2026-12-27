@@ -53,15 +53,11 @@ pub unsafe extern "C" fn mako_sql_runtime_open(
             tables,
         })
     })();
-    match result {
-        Ok(runtime) => {
-            unsafe {
-                *out = Box::into_raw(Box::new(runtime));
-            }
-            sqlite::SQLITE_OK
-        }
-        Err(failure) => unsafe { ffi::report(failure, error) },
+    let (code, value) = unsafe { ffi::finish(result, error) };
+    if let Some(runtime) = value {
+        unsafe { *out = Box::into_raw(Box::new(runtime)) };
     }
+    code
 }
 /// # Safety
 /// `runtime` must be live. `error` must be null or writable pointer storage.
@@ -77,13 +73,11 @@ pub unsafe extern "C" fn mako_sql_runtime_wait_ready(
     let Some(runtime) = (unsafe { runtime.as_ref() }) else {
         return sqlite::SQLITE_MISUSE;
     };
-    match runtime
+    let result = runtime
         .backend
         .wait_ready(Duration::from_millis(timeout_ms))
-    {
-        Ok(()) => sqlite::SQLITE_OK,
-        Err(failure) => unsafe { ffi::report(SqlError::storage(failure, None), error) },
-    }
+        .map_err(|failure| SqlError::storage(failure, None));
+    unsafe { ffi::finish(result, error) }.0
 }
 /// Release the caller's runtime reference. Catalogs, SQL handles and retained
 /// errors keep their own references until they are released.
@@ -126,7 +120,7 @@ pub unsafe extern "C" fn mako_sql_catalog_register(
     }
     let result = (|| {
         let name = unsafe { ffi::string(name)? };
-        if !runtime.tables.contains(&table) {
+        if !crate::verified::authorized_table(&runtime.tables, table) {
             return Err(SqlError::new(
                 sqlite::SQLITE_MISUSE,
                 "table is not configured for SQL ownership",
@@ -137,15 +131,11 @@ pub unsafe extern "C" fn mako_sql_catalog_register(
         register(name, Database::new(runtime.backend.clone(), table, prefix))
             .map_err(|e| SqlError::storage(e, None))
     })();
-    match result {
-        Ok(catalog) => {
-            unsafe {
-                *out = Box::into_raw(Box::new(catalog));
-            }
-            sqlite::SQLITE_OK
-        }
-        Err(failure) => unsafe { ffi::report(failure, error) },
+    let (code, value) = unsafe { ffi::finish(result, error) };
+    if let Some(catalog) = value {
+        unsafe { *out = Box::into_raw(Box::new(catalog)) };
     }
+    code
 }
 /// Configure an exact attachment name for future opens of a registration.
 /// This changes configuration only; it does not initialize or attach a catalog.
@@ -177,10 +167,7 @@ pub unsafe extern "C" fn mako_sql_catalog_configure_attachment(
             .configure_attachment(name, &target)
             .map_err(|e| SqlError::new(sqlite::SQLITE_ERROR, e.to_string()))
     })();
-    match result {
-        Ok(()) => sqlite::SQLITE_OK,
-        Err(failure) => unsafe { ffi::report(failure, error) },
-    }
+    unsafe { ffi::finish(result, error) }.0
 }
 /// Initialize catalog metadata through an ordinary Mako transaction. If an
 /// outcome is unknown, resolve the returned error before attempting other work.
@@ -198,10 +185,10 @@ pub unsafe extern "C" fn mako_sql_catalog_initialize(
         return sqlite::SQLITE_MISUSE;
     };
     let database = catalog.database();
-    match database.initialize() {
-        Ok(()) => sqlite::SQLITE_OK,
-        Err(failure) => unsafe { ffi::report(SqlError::initialization(failure, database), error) },
-    }
+    let result = database
+        .initialize()
+        .map_err(|failure| SqlError::initialization(failure, database));
+    unsafe { ffi::finish(result, error) }.0
 }
 /// Future opens fail after unregister. Existing handles retain their catalog.
 /// # Safety

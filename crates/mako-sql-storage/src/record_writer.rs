@@ -2,6 +2,7 @@
 use crate::codec::{Entry, Node, INLINE, MAX_ENTRIES, ROOT};
 use crate::database::{fresh, Root};
 use crate::rebuild::{children, height};
+use crate::verified::undo;
 use crate::{Error, Id, Record, Result, Tree, Write};
 
 /// An unfinished replacement belongs to one transaction and store. The owner
@@ -219,20 +220,4 @@ impl<M: Copy> RecordWriter<M> {
         }
         Ok(())
     }
-}
-
-pub(crate) fn undo<S: Write>(
-    store: &mut S,
-    mark: S::Mark,
-    mut operation: Error<S::Error>,
-) -> Error<S::Error> {
-    for cleanup in [store.rollback_to(mark), store.release(mark)] {
-        if let Err(error) = cleanup {
-            operation = Error::Cleanup {
-                operation: Box::new(operation),
-                cleanup: Box::new(Error::Backend(error)),
-            };
-        }
-    }
-    operation
 }

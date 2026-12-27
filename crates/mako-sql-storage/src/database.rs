@@ -1,4 +1,5 @@
 use crate::codec::{Input, Node, ROOT};
+use crate::verified::{self, RootKey};
 use crate::{atomic, Error, Id, Read, Result, Write};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,7 +171,8 @@ impl Database {
         }
         atomic(store, |store| {
             let mut header = self.header(store)?;
-            let next = self.next_id(store)?.max(*ids.last().expect("catalog") + 1);
+            let next = verified::next_root(self.next_id(store)?, *ids.last().expect("catalog"))
+                .ok_or(Error::Limit("tree identities exhausted"))?;
             let prefix = self.prefix(1);
             let mut after = None;
             loop {
@@ -513,9 +515,8 @@ impl Database {
         atomic(s, |s| {
             self.check(s)?;
             let id = self.next_id(s)?;
-            let next = id
-                .checked_add(1)
-                .ok_or(Error::Limit("tree identities exhausted"))?;
+            let next =
+                verified::next_root(id, id).ok_or(Error::Limit("tree identities exhausted"))?;
             let tree = self.tree(id);
             tree.create(s, kind)?;
             s.put(&self.control(1), &next.to_be_bytes())
@@ -603,9 +604,11 @@ impl Tree {
         self.id
     }
     pub(crate) fn metadata(&self) -> Vec<u8> {
-        let mut key = self.database.prefix(1);
-        key.extend(self.id.to_be_bytes());
-        key
+        verified::catalog_key(
+            self.database.scope_prefix(),
+            self.id.to_be_bytes(),
+            RootKey::Metadata,
+        )
     }
     pub fn kind<S: Read>(&self, s: &mut S) -> Result<Kind, S::Error> {
         Ok(self.load(s)?.kind)
@@ -671,9 +674,11 @@ impl Tree {
         s.put(&root.object(0, ROOT), &empty).map_err(Error::Backend)
     }
     pub(crate) fn retire<S: Write>(&self, s: &mut S, root: &Root) -> Result<(), S::Error> {
-        let mut key = self.database.prefix(3);
-        key.extend(self.id.to_be_bytes());
-        key.extend(root.generation);
+        let key = verified::catalog_key(
+            self.database.scope_prefix(),
+            self.id.to_be_bytes(),
+            RootKey::Retired(root.generation),
+        );
         s.put(&key, &[]).map_err(Error::Backend)
     }
     pub fn clear<S: Write>(&self, s: &mut S) -> Result<u64, S::Error> {
@@ -702,10 +707,11 @@ impl Tree {
 
 impl Root {
     pub fn prefix(&self) -> Vec<u8> {
-        let mut key = self.tree.database.prefix(2);
-        key.extend(self.tree.id.to_be_bytes());
-        key.extend(self.generation);
-        key
+        verified::catalog_key(
+            self.tree.database.scope_prefix(),
+            self.tree.id.to_be_bytes(),
+            RootKey::Live(self.generation),
+        )
     }
     pub fn object(&self, kind: u8, id: Id) -> Vec<u8> {
         let mut key = self.prefix();

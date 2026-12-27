@@ -39,10 +39,10 @@ void mako_sql_runtime_close(mako_sql_runtime *);
 
 /* Register an exact name for one SQL-owned table and 16-byte namespace.
  * Registration does no catalog I/O. Initialize explicitly before first use.
- * sqlite3_open[_v2] reuses this runtime and opens only registered names.
+ * Persistent opens use registered names, including decoded URI names.
+ * Private memory and temporary databases use local execution storage.
  * Existing SQL handles remain valid after unregister/runtime_close.
- * Failed opens return closable diagnostic handles. URI/private opens remain
- * unsupported. */
+ * Close any non-null diagnostic handle returned by a failed open. */
 int mako_sql_catalog_register(const mako_sql_runtime *, const char *name,
                               uint64_t table, const uint8_t namespace_id[16],
                               mako_sql_catalog **out, mako_sql_error **error);

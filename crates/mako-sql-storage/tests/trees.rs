@@ -16,6 +16,7 @@ struct Memory {
     reads: BTreeSet<Vec<u8>>,
     failure: Option<usize>,
     rollback_failure: bool,
+    release_failures: usize,
     maximum_pages: Option<u32>,
 }
 impl Memory {
@@ -98,6 +99,10 @@ impl Write for Memory {
         Ok(())
     }
     fn release(&mut self, mark: Self::Mark) -> std::result::Result<(), Self::Error> {
+        if self.release_failures > 0 {
+            self.release_failures -= 1;
+            return Err("injected release failure");
+        }
         let i = self
             .marks
             .iter()
@@ -601,6 +606,42 @@ fn cleanup_errors_preserve_the_original_failure() {
     s.rollback_failure = true;
     assert!(
         matches!(tree.put(&mut s, b"key", b"value", compare), Err(Error::Cleanup { operation, cleanup }) if *operation == Error::Backend("injected write failure") && *cleanup == Error::Backend("injected rollback failure"))
+    );
+}
+
+#[test]
+fn failed_release_restores_catalog_without_consuming_the_outer_mark() {
+    let (mut s, db, tree) = setup();
+    let outer = s.savepoint().unwrap();
+    insert(&mut s, tree, 1);
+    let before = s.rows.clone();
+    s.release_failures = 1;
+    assert_eq!(
+        db.create_tree(&mut s, Kind::Index),
+        Err(Error::Backend("injected release failure"))
+    );
+    assert_eq!(s.rows, before);
+    assert_eq!(s.marks.len(), 1);
+    s.rollback_to(outer).unwrap();
+    s.release(outer).unwrap();
+    assert_eq!(tree.count(&mut s).unwrap(), 0);
+}
+
+#[test]
+fn failed_rollback_and_release_preserve_both_cleanup_failures() {
+    let (mut s, _, tree) = setup();
+    s.failure = Some(1);
+    s.rollback_failure = true;
+    s.release_failures = 1;
+    assert_eq!(
+        tree.put(&mut s, b"key", b"value", compare),
+        Err(Error::Cleanup {
+            operation: Box::new(Error::Cleanup {
+                operation: Box::new(Error::Backend("injected write failure")),
+                cleanup: Box::new(Error::Backend("injected rollback failure")),
+            }),
+            cleanup: Box::new(Error::Backend("injected release failure")),
+        }),
     );
 }
 

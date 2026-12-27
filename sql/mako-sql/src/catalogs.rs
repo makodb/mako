@@ -111,13 +111,17 @@ impl Session {
                 ))
             }
         };
+        if !crate::verified::bind_marks(&mut state.marks, &marks) {
+            return Err(self.cancel_candidate(
+                state,
+                writer,
+                mako_sql_storage::Error::Corrupt("incomplete SQL savepoint transfer"),
+            ));
+        }
         snapshot::inherit_images(state, &mut writer, &aliases);
         state.source = Source::Active(writer);
         for (id, alias) in aliases {
             state.catalog(id).alias = Some(alias);
-        }
-        for ((_, token), mark) in state.marks.iter_mut().zip(marks) {
-            *token = Some(mark);
         }
         Ok(())
     }

@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod error;
+mod error_kind;
 mod catalog_alias;
 pub use catalog_alias::{AliasCapture, CatalogAlias, CatalogPublication, CatalogSnapshot};
 mod replication;
@@ -19,7 +20,8 @@ mod scope;
 mod write_modes;
 pub mod staged;
 
-pub use error::{Error, ErrorKind, Result};
+pub use error::{Error, Result};
+pub use error_kind::ErrorKind;
 pub use scope::{SqlScope, SqlScopes};
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
 pub use sto_core::protocol::reader_exclusion::Admission as ReaderExclusion;

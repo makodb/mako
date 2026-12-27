@@ -15,6 +15,7 @@ mod payload;
 mod rebuild;
 mod record_writer;
 mod tree;
+mod verified;
 
 pub use capacity::{PageUsage, MAX_PAGE_COUNT};
 pub use catalog_writer::CatalogWriter;
@@ -120,6 +121,41 @@ pub trait Write: Read {
     fn release(&mut self, mark: Self::Mark) -> std::result::Result<(), Self::Error>;
 }
 
+// Provider boundary for the verified savepoint algorithm. The Write
+// contract requires rollback to preserve the mark until explicit release.
+impl<S: Write> verified::Savepoints<Error<S::Error>> for S {
+    type Mark = S::Mark;
+
+    fn save(&mut self) -> Result<Self::Mark, S::Error> {
+        self.savepoint().map_err(Error::Backend)
+    }
+
+    fn restore(&mut self, mark: Self::Mark) -> Result<(), S::Error> {
+        self.rollback_to(mark).map_err(Error::Backend)
+    }
+
+    fn release_mark(&mut self, mark: Self::Mark) -> Result<(), S::Error> {
+        self.release(mark).map_err(Error::Backend)
+    }
+
+    fn combine(operation: Error<S::Error>, cleanup: Error<S::Error>) -> Error<S::Error> {
+        Error::Cleanup {
+            operation: Box::new(operation),
+            cleanup: Box::new(cleanup),
+        }
+    }
+}
+
+impl<S, T, F> verified::Attempt<S, T, Error<S::Error>> for F
+where
+    S: Write,
+    F: FnOnce(&mut S) -> Result<T, S::Error>,
+{
+    fn run(self, store: &mut S) -> Result<T, S::Error> {
+        self(store)
+    }
+}
+
 /// Mutating tree operations never leave a half-split tree after an ordinary
 /// storage or budget error. If cleanup fails, the provider must refuse further
 /// use; both errors remain available to the SQL outcome mapper.
@@ -127,22 +163,7 @@ fn atomic<S: Write, T>(
     store: &mut S,
     f: impl FnOnce(&mut S) -> Result<T, S::Error>,
 ) -> Result<T, S::Error> {
-    let mark = store.savepoint().map_err(Error::Backend)?;
-    let result = f(store).and_then(|v| store.release(mark).map(|()| v).map_err(Error::Backend));
-    match result {
-        Ok(v) => Ok(v),
-        Err(mut operation) => {
-            for cleanup in [store.rollback_to(mark), store.release(mark)] {
-                if let Err(e) = cleanup {
-                    operation = Error::Cleanup {
-                        operation: Box::new(operation),
-                        cleanup: Box::new(Error::Backend(e)),
-                    };
-                }
-            }
-            Err(operation)
-        }
-    }
+    verified::atomic(store, f)
 }
 
 /// Byte ordering of table keys matches SQLite's signed 64-bit rowids.

@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -24,6 +25,25 @@ DOCS = Path("docs/testing/turso-sql")
 ROWID = Path("crates/mako-sql-storage/src/lib.rs")
 AUDIENCE = DOCS / "c-api-audience.tsv"
 SYMBOLS = DOCS / "c-api-symbols.tsv"
+HEADER = Path("sql/mako-sql-capi/include/mako_sql.h")
+# The Rust compiler and Verus must see the same production files.
+PRODUCTION = {
+    "error_kind": Path("crates/mako-kv/src/error_kind.rs"),
+    "sql_verified": Path("sql/mako-sql/src/verified.rs"),
+    "capi_verified": Path("sql/mako-sql-capi/src/verified.rs"),
+    "kv_verified": Path("crates/mako-kv/src/staged/verified.rs"),
+    "tree_verified": Path("crates/mako-sql-storage/src/verified.rs"),
+}
+# Require real use from each adapter, independent of any call from a proof.
+CALLERS = {
+    "error_kind": {"staged/retained": "terminal"},
+    "sql_verified": {"kv": "upper_bound advance", "session": "bind_marks select_mark earliest finish_plan finish_source effects diagnose", "catalogs": "bind_marks"},
+    "capi_verified": {"ffi": "primary original identity outcome escape complete take_slot error_code", "registry": "reserved original take_slot claim withdraw replace_binding access",
+                      "runtime": "authorized_table"},
+    "kv_verified": {"staged": "advance poison save finish_mark install budget healthy complete"},
+    "tree_verified": {"lib": "atomic", "tree": "locate seek_node edit split promote merge rotate",
+                      "database": "catalog_key next_root"},
+}
 AREA = {
     "Application utilities": "utilities",
     "BLOBs and data transfer": "transfer",
@@ -37,6 +57,27 @@ AREA = {
 # Each mutation must typecheck and break the indicated proof in isolation.
 # A compilation failure, timeout or resource limit cannot satisfy a control.
 CONTROLS = [
+    ("error_kind", "terminal", "Some(ErrorKind::UnknownCommit) => None,",
+     "Some(ErrorKind::UnknownCommit) => Some(false),"),
+    ("kv_verified", "complete", "Err(cleanup) => Err(cleanup),", "Err(_) => Err(operation),"),
+    ("capi_verified", "error_code", "Some(ErrorKind::CommittedFailure) => 10,",
+     "Some(ErrorKind::CommittedFailure) => 9,"),
+    ("capi_verified", "original",
+     "if kind != 9 { return Err(Refusal::NotUncertain); }",
+     "if kind != 9 && kind != 10 { return Err(Refusal::NotUncertain); }"),
+    ("capi_verified", "withdraw", "if same(current,owner) {", "if !same(current,owner) {"),
+    ("capi_verified", "escape", "v.push(92u8);", "v.push(0u8);"),
+    ("kv_verified", "rollback", "let keep = index + 1;", "let keep = index;"),
+    ("kv_verified", "poison", "if failed.is_none() { *failed = Some(error); }", "*failed = Some(error);"),
+    ("tree_verified", "atomic", "Err(undo(store, mark, error))", "Err(error)"),
+    ("tree_verified", "locate", "Ordering::Equal if !upper => return Ok((i, true)),",
+     "Ordering::Equal if upper => return Ok((i, true)),"),
+    ("tree_verified", "next_root", "else { Some(largest + 1) }", "else { Some(largest) }"),
+    ("sql_verified", "upper_bound", "if last < 255 {", "if last < 254 {"),
+    ("sql_verified", "select_mark", "if rollback { i + 1 } else { i }", "if rollback { i } else { i }"),
+    ("sql_verified", "finish_source", "w.commit_retaining()", "w.rollback_retaining()"),
+    ("sql_verified", "diagnose", "matches!(kind, ErrorKind::UnknownCommit | ErrorKind::CommittedFailure)",
+     "matches!(kind, ErrorKind::UnknownCommit)"),
     ("connection", "busy_close_keeps_ownership",
      "} else if !deferred && retained(c) {", "} else if retained(c) {"),
     ("statements", "reset_keeps_bindings",
@@ -98,6 +139,68 @@ def check_rowid(root):
             + decoded + ")", "decode_rowid changed")
 
 
+def production_callers(module):
+    folder = PRODUCTION[module].parent
+    if module == "kv_verified":
+        folder = folder.parent
+    callers = {folder / (name + ".rs"): functions.split() for name, functions in CALLERS[module].items()}
+    callers.setdefault(folder / "lib.rs", [])
+    return callers
+
+
+def production_coverage(root, proofs):
+    entry = (root / SQL / "verify.rs").read_text()
+    functions = []
+    for module, path in PRODUCTION.items():
+        include = f'#[path = "../../{path}"]\npub mod {module};'
+        require(entry.count(include) == 1, f"Verus must load {path}")
+        parent = path.parent.with_suffix(".rs") if module == "kv_verified" else path.with_name("lib.rs")
+        require(re.search(rf"^mod {path.stem};$", (root / parent).read_text(), re.M),
+                f"missing {parent} import")
+        code = (root / path).read_text()
+        names = re.findall(r"^pub fn (\w+)\b", code, re.M)
+        require(names and len(names) == len(set(names)), f"unexpected executable inventory {path}")
+        for name in names:
+            functions.append(f"verify::{module}::{name}")
+        for caller, required in production_callers(module).items():
+            text = re.sub(r"//[^\n]*", "", (root / caller).read_text())
+            for name in required:
+                require(name in names and re.search(rf"\b{path.stem}::{name}\s*\(", text),
+                        f"missing {module}::{name} call in {caller}")
+        for name in re.findall(r"^pub proof fn (\w+)\b", code, re.M):
+            proofs.add(f"verify::{module}::{name}")
+    proofs.update(functions)
+    return sorted(functions)
+
+
+def native_coverage(root):
+    header = re.sub(r"/\*.*?\*/", "", (root / HEADER).read_text(), flags=re.S)
+    # Numeric enum values form part of the public C ABI too.
+    kinds = ["NO_STORAGE_ERROR", "BUSY", "TRY_AGAIN", "INVALID_ARGUMENT", "NOT_SUPPORTED",
+             "IO_ERROR", "CORRUPTION", "ABORTED", "INCOMPLETE", "UNKNOWN_COMMIT", "COMMITTED_FAILURE"]
+    codes = {name: int(n) for name, n in re.findall(r"MAKO_SQL_(\w+)\s*=\s*(\d+)", header)}
+    require(codes == {**{name: n for n, name in enumerate(kinds)}, "COMMIT": 1, "ABORT": 2},
+            "Mako diagnostic enum drift")
+    prototypes = re.findall(r"^[^;\n{}]*\b(mako_sql_\w+)\s*\([^;]*\);", header, re.M)
+    native = {}
+    for p in production_callers("capi_verified"):
+        text = (root / p).read_text()
+        for fn in re.finditer(r'^pub (?:unsafe )?extern "C" fn (mako_sql_\w+)\(', text, re.M):
+            require(fn[1] not in native, f"duplicate C entry point {fn[1]}")
+            native[fn[1]] = {"source": str(p), "line": 1 + text.count("\n", 0, fn.start())}
+    require(len(prototypes) == len(native) == 14 and set(prototypes) == native.keys(),
+            f"header and native C interface drift {set(prototypes) ^ native.keys()}")
+    seen = set()
+    for p in (root / SQL).glob("*.rs"):
+        text = p.read_text()
+        for fn in re.finditer(r"^pub open spec fn (mako_sql_\w+)\(", text, re.M):
+            require(fn[1] in native and fn[1] not in seen, f"unexpected native contract {fn[1]}")
+            seen.add(fn[1])
+            native[fn[1]].update(module=p.stem, contract_line=1 + text.count("\n", 0, fn.start()))
+    require(seen == native.keys(), f"missing native contracts {native.keys() - seen}")
+    return native
+
+
 def coverage(root):
     check_rowid(root)
     audience = read_table(root / AUDIENCE, "function")
@@ -122,8 +225,9 @@ def coverage(root):
     sources = root / SQL
     modules = set(re.findall(r"^pub mod (\w+);$", (sources / "verify.rs").read_text(), re.M))
     require(modules == {p.stem for p in sources.glob("*.rs") if p.stem != "verify"} |
-            {"occ", "two_phase"}, "unaccounted proof module")
-    trusted = verus_gate.trust_sites(sources) + verus_gate.trust_sites(root / STO)
+            {"occ", "two_phase"} | PRODUCTION.keys(), "unaccounted proof module")
+    # Only the attested Rust inputs have been copied into this private tree.
+    trusted = verus_gate.trust_sites(root)
     require(not trusted, f"unexpected trust sites {trusted}")
     for path in sorted(sources.glob("*.rs")):
         source = path.read_text()
@@ -143,9 +247,11 @@ def coverage(root):
             if fn := re.match(r"\s*pub (?:proof )?fn (\w+)\b", line):
                 proofs.add(f"verify::{path.stem}::{prefix}{fn[1]}")
     require(contracts.keys() == expected.keys(), f"missing contracts {expected.keys() - contracts.keys()}")
+    functions = production_coverage(root, proofs)
+    native = native_coverage(root)
     for module, fn, _, _ in CONTROLS:
         require(f"verify::{module}::{fn}" in proofs, f"missing control target {fn}")
-    return contracts, excluded, proofs
+    return contracts, excluded, proofs, functions, native
 
 
 def verifier(cache, work):
@@ -188,20 +294,24 @@ def main():
     paths += [STO / "occ.rs", STO / "two_phase.rs", AUDIENCE, SYMBOLS, ROWID,
               Path("scripts/sql/verify_spec.py"), Path("scripts/upper_check.py"),
               Path("scripts/verus/verus_gate.py"), Path("ci/sql.sh")]
+    paths += [HEADER, *PRODUCTION.values()]
+    for module in PRODUCTION:
+        paths.extend(production_callers(module))
     inputs = {p: (ROOT / p).read_bytes() for p in paths}
     with tempfile.TemporaryDirectory(dir=output) as temp:
         work = Path(temp)
         for path, data in inputs.items():
             (work / path).parent.mkdir(parents=True, exist_ok=True)
             (work / path).write_bytes(data)
-        contracts, excluded, proofs = coverage(work)
+        contracts, excluded, proofs, functions, native = coverage(work)
+        print(f"{len(native)} Mako C contracts, {len(functions)} production functions", flush=True)
         print(f"{len(contracts)} application contracts, {len(excluded)} unsupported", flush=True)
         executable = verifier(args.cache, work)
 
-        def verify(label, options):
+        def verify(label, options, directory=work):
             command = [executable, "--triggers-mode", "silent", "--crate-type=lib", *options, "verify.rs"]
             log = output / f"{label}.log"
-            result = subprocess.run(command, cwd=work / SQL, env=env, stdout=subprocess.PIPE,
+            result = subprocess.run(command, cwd=directory / SQL, env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, timeout=180)
             log.write_text(result.stdout)
             print(f"{label} logged in {log}", flush=True)
@@ -216,21 +326,35 @@ def main():
         missing = proofs - {name for name, ok in checked.items() if ok}
         require(not missing, f"missing proof results {missing}")
         print(f"Verus checked {status['verified']} items with zero errors", flush=True)
-        controls = []
-        for module, fn, old, new in CONTROLS:
-            path = work / SQL / f"{module}.rs"
-            original = path.read_text()
-            require(original.count(old) == 1, f"stale mutation in {module} for {fn}")
-            path.write_text(original.replace(old, new))
-            result = verify(fn, ["--verify-only-module", module, "--verify-function", fn])
-            upper.validate_proof(result, reject=True)
-            path.write_text(original)
-            controls.append(f"{module}::{fn}")
-        require(all((ROOT / p).read_bytes() == data for p, data in inputs.items()),
-                "proof inputs changed during verification")
+        # Each process gets an independent input tree. Never alter the tree
+        # from the complete positive run or reuse a prior mutant result.
+        def reject(control):
+            module, fn, old, new = control
+            target = PRODUCTION.get(module, SQL / f"{module}.rs")
+            label = f"{module}-{fn}"
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                directory = Path(tmp)
+                for path, data in inputs.items():
+                    if path.suffix != ".rs":
+                        continue
+                    if path == target:
+                        require(data.count(old.encode()) == 1, f"stale mutation {label}")
+                        data = data.replace(old.encode(), new.encode())
+                    (directory / path).parent.mkdir(parents=True, exist_ok=True)
+                    (directory / path).write_bytes(data)
+                result = verify(label, ["--verify-only-module", module, "--verify-function", fn],
+                                directory)
+                upper.validate_proof(result, reject=True)
+            return f"{module}::{fn}"
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            controls = list(pool.map(reject, CONTROLS))
+        changed = [str(p) for p, data in inputs.items() if (ROOT / p).read_bytes() != data]
+        require(not changed, f"proof inputs changed during verification {changed}")
         result = dict(rustc=rustc, verus=upper.VERSION, verus_sha256=upper.SHA,
                       inputs={str(p): hashlib.sha256(b).hexdigest() for p, b in inputs.items()},
                       contracts=contracts, unsupported=excluded, checked=sorted(proofs),
+                      native=native, production_functions=functions,
                       verification=status, rejected=controls)
         print(f"Checked {len(proofs)} SQL proofs and harness functions")
         (output / "report.json").write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")

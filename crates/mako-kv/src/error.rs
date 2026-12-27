@@ -1,21 +1,4 @@
-use crate::TransactionId;
-
-/// Client error categories, including an explicitly uncertain distributed outcome.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ErrorKind {
-    Busy,
-    TryAgain,
-    InvalidArgument,
-    NotSupported,
-    IOError,
-    Corruption,
-    Aborted,
-    Incomplete,
-    UnknownCommit,
-    /// Every participant confirmed Commit, but the retained reader was lost.
-    /// Never retry the write or resolve this as an uncertain transaction.
-    CommittedFailure,
-}
+use crate::{ErrorKind, TransactionId};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error {

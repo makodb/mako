@@ -1,5 +1,6 @@
 use crate::codec::{Entry, Node, DEGREE, INLINE, MAX_DEPTH, MAX_ENTRIES, ROOT};
 use crate::database::{fresh, Root};
+use crate::verified::{self, Edit};
 use crate::{atomic, Error, Id, Read, Result, Tree, Write};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -17,6 +18,14 @@ pub enum Seek {
     Lt,
 }
 type Compare<'a, E> = dyn FnMut(&[u8], &[u8]) -> Result<Ordering, E> + 'a;
+
+// Key fetch and comparison can fail. Successful comparisons must keep
+// the same order for the duration of the search, including prefix seeks.
+impl<E, F: FnMut(&Entry) -> Result<Ordering, E>> verified::Compare<Entry, Error<E>> for F {
+    fn compare(&mut self, entry: &Entry) -> Result<Ordering, E> {
+        self(entry)
+    }
+}
 
 /// A forward traversal in stored order, without key comparisons. The caller
 /// must retain the same transaction view for the whole traversal.
@@ -127,7 +136,11 @@ impl Tree {
                     if old_key.len() > INLINE && key.len() <= INLINE {
                         root.delete_payload(s, 1, record_id)?;
                     }
-                    node.entries[i] = Entry::new(record_id, key);
+                    verified::edit(
+                        &mut node.entries,
+                        i,
+                        Edit::Replace(Entry::new(record_id, key)),
+                    );
                     root.put_node(s, id, &node)?;
                 }
                 root.put_payload(s, 2, record_id, value)?;
@@ -243,25 +256,10 @@ impl Root {
                 fresh = self.node(s, id)?;
                 &fresh
             };
-            let mut position = 0;
-            while position < node.entries.len() {
-                let key = self.key(s, &node.entries[position])?;
-                let order = compare(&key, query)?;
-                let before = if reverse {
-                    order.is_lt() || (!strict && order.is_eq())
-                } else {
-                    order.is_lt() || (strict && order.is_eq())
-                };
-                if !before {
-                    break;
-                }
-                position += 1;
-            }
-            let selected = if reverse {
-                position.checked_sub(1)
-            } else {
-                (position < node.entries.len()).then_some(position)
-            };
+            let (position, selected) =
+                verified::seek_node(&node.entries, reverse, strict, |entry: &Entry| {
+                    compare(&self.key(s, entry)?, query)
+                })?;
             if let Some(i) = selected {
                 candidate = Some(node.entries[i].clone());
             }
@@ -317,14 +315,9 @@ impl Root {
         key: &[u8],
         compare: &mut Compare<'_, S::Error>,
     ) -> Result<(usize, bool), S::Error> {
-        for (i, e) in node.entries.iter().enumerate() {
-            match compare(&self.key(s, e)?, key)? {
-                Ordering::Less => (),
-                Ordering::Equal => return Ok((i, true)),
-                Ordering::Greater => return Ok((i, false)),
-            }
-        }
-        Ok((node.entries.len(), false))
+        verified::locate(&node.entries, false, |entry: &Entry| {
+            compare(&self.key(s, entry)?, key)
+        })
     }
     fn find<S: Read>(
         &self,
@@ -404,17 +397,17 @@ impl Root {
             return Err(Error::Corrupt("split arity"));
         }
         let right_id = fresh(s)?;
-        let entries = left.entries.split_off(DEGREE);
-        let pivot = left.entries.pop().expect("full child");
-        let children = if left.leaf() {
-            Vec::new()
-        } else {
-            left.children.split_off(DEGREE)
-        };
+        let (pivot, entries, children) =
+            verified::split(&mut left.entries, &mut left.children, DEGREE);
         self.put_node(s, left_id, &left)?;
         self.put_node(s, right_id, &Node { entries, children })?;
-        parent.entries.insert(position, pivot);
-        parent.children.insert(position + 1, right_id);
+        verified::promote(
+            &mut parent.entries,
+            &mut parent.children,
+            position,
+            pivot,
+            right_id,
+        );
         Ok(())
     }
     fn insert<S: Write>(
@@ -434,7 +427,7 @@ impl Root {
                 return Err(Error::Corrupt("comparison changed during insertion"));
             }
             if node.leaf() {
-                node.entries.insert(position, entry);
+                verified::edit(&mut node.entries, position, Edit::Insert(entry));
                 return self.put_node(s, id, &node);
             }
             let mut child = self.node(s, node.children[position])?;
@@ -468,9 +461,13 @@ impl Root {
         if left.leaf() != right.leaf() {
             return Err(Error::Corrupt("mixed child levels"));
         }
-        left.entries.push(parent.entries.remove(i));
-        left.entries.extend(right.entries);
-        left.children.extend(right.children);
+        verified::merge(
+            &mut left.entries,
+            &mut left.children,
+            parent.entries.remove(i),
+            right.entries,
+            right.children,
+        );
         self.put_node(s, left_id, &left)?;
         self.put_node(s, parent_id, parent)?;
         self.delete_object(s, 0, right_id)?;
@@ -491,7 +488,7 @@ impl Root {
         let (i, equal) = self.position(s, &node, key, compare)?;
         if equal {
             if node.leaf() {
-                node.entries.remove(i);
+                verified::edit(&mut node.entries, i, Edit::Remove);
                 return self.put_node(s, id, &node);
             }
             let left = self.node(s, node.children[i])?;
@@ -508,7 +505,7 @@ impl Root {
                     .extreme(s, child, last)?
                     .ok_or(Error::Corrupt("empty replacement subtree"))?;
                 let next_key = self.key(s, &entry)?;
-                node.entries[i] = entry;
+                verified::edit(&mut node.entries, i, Edit::Replace(entry));
                 self.put_node(s, id, &node)?;
                 return self.remove(s, child, &next_key, compare, depth + 1);
             }
@@ -527,13 +524,17 @@ impl Root {
             let sibling_id = node.children[i - 1];
             let mut sibling = self.node(s, sibling_id)?;
             if sibling.entries.len() >= DEGREE {
-                child.entries.insert(0, node.entries[i - 1].clone());
-                node.entries[i - 1] = sibling.entries.pop().expect("nonempty sibling");
-                if !sibling.leaf() {
-                    child
-                        .children
-                        .insert(0, sibling.children.pop().expect("internal sibling"));
+                if sibling.leaf() != child.leaf() {
+                    return Err(Error::Corrupt("mixed child levels"));
                 }
+                verified::rotate(
+                    &mut sibling.entries,
+                    &mut sibling.children,
+                    &mut node.entries[i - 1],
+                    &mut child.entries,
+                    &mut child.children,
+                    true,
+                );
                 self.put_node(s, sibling_id, &sibling)?;
                 self.put_node(s, child_id, &child)?;
                 self.put_node(s, id, &node)?;
@@ -544,11 +545,17 @@ impl Root {
             let sibling_id = node.children[i + 1];
             let mut sibling = self.node(s, sibling_id)?;
             if sibling.entries.len() >= DEGREE {
-                child.entries.push(node.entries[i].clone());
-                node.entries[i] = sibling.entries.remove(0);
-                if !sibling.leaf() {
-                    child.children.push(sibling.children.remove(0));
+                if sibling.leaf() != child.leaf() {
+                    return Err(Error::Corrupt("mixed child levels"));
                 }
+                verified::rotate(
+                    &mut child.entries,
+                    &mut child.children,
+                    &mut node.entries[i],
+                    &mut sibling.entries,
+                    &mut sibling.children,
+                    false,
+                );
                 self.put_node(s, sibling_id, &sibling)?;
                 self.put_node(s, child_id, &child)?;
                 self.put_node(s, id, &node)?;

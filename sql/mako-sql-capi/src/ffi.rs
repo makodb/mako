@@ -1,6 +1,7 @@
 //! Owned diagnostics for C callers. See include/mako_sql.h for lifetimes.
-use crate::{registry::OpenFailure, sqlite, Context};
-use mako_kv::{Error, ErrorKind, Outcome, TransactionId};
+pub use crate::verified::SqlTransactionId;
+use crate::{registry::OpenFailure, sqlite, verified, Context};
+use mako_kv::{Error, Outcome, TransactionId};
 use mako_sql::Database;
 #[cfg(feature = "native")]
 use std::ffi::CStr;
@@ -17,19 +18,14 @@ impl SqlError {
     pub(crate) fn new(code: i32, message: impl AsRef<str>) -> Self {
         Self {
             code,
-            message: CString::new(message.as_ref().replace('\0', "\\0"))
+            message: CString::new(verified::escape(message.as_ref().as_bytes()))
                 .expect("escaped diagnostic"),
             storage: None,
             database: None,
         }
     }
     pub(crate) fn storage(error: Error, database: Option<Database>) -> Self {
-        let code = match error.kind() {
-            ErrorKind::Busy | ErrorKind::TryAgain => sqlite::SQLITE_BUSY,
-            ErrorKind::InvalidArgument | ErrorKind::NotSupported => sqlite::SQLITE_ERROR,
-            ErrorKind::Corruption => sqlite::SQLITE_CORRUPT,
-            _ => sqlite::SQLITE_IOERR,
-        };
+        let code = verified::primary(kind(Some(&error)));
         Self {
             storage: Some(error.clone()),
             database: database.map(Box::new),
@@ -59,36 +55,24 @@ impl SqlError {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SqlTransactionId {
-    pub coordinator: u32,
-    pub worker: u32,
-    pub incarnation: u64,
-    pub attempt: u64,
-}
 impl From<TransactionId> for SqlTransactionId {
     fn from(id: TransactionId) -> Self {
-        Self {
-            coordinator: id.coordinator,
-            worker: id.worker,
-            incarnation: id.incarnation,
-            attempt: id.attempt,
-        }
+        verified::identity(id.coordinator, id.worker, id.incarnation, id.attempt)
     }
 }
 
-/// Write an optional owned error and return its SQLite primary result code.
+/// Publish the optional diagnostic and transfer the success value to the caller.
 /// # Safety
 /// `out`, if non-null, must point to writable pointer storage.
-pub(crate) unsafe fn report(error: SqlError, out: *mut *mut SqlError) -> i32 {
-    let code = error.code;
-    if !out.is_null() {
-        unsafe {
-            *out = Box::into_raw(Box::new(error));
-        }
+pub(crate) unsafe fn finish<T>(
+    result: Result<T, SqlError>,
+    out: *mut *mut SqlError,
+) -> (i32, Option<T>) {
+    let answer = verified::complete(result.map_err(|e| (e.code, e)), !out.is_null());
+    if let Some(error) = answer.error {
+        unsafe { *out = Box::into_raw(Box::new(error)) };
     }
-    code
+    (answer.code, answer.value)
 }
 /// # Safety
 /// `out`, if non-null, must point to writable pointer storage. The caller owns
@@ -119,21 +103,11 @@ pub unsafe extern "C" fn mako_sql_error_message(error: *const SqlError) -> *cons
 /// `error` must be null or a live error allocated by this library.
 #[no_mangle]
 pub unsafe extern "C" fn mako_sql_error_kind(error: *const SqlError) -> i32 {
-    let Some(error) = (unsafe { error.as_ref() }).and_then(|error| error.storage.as_ref()) else {
-        return 0;
-    };
-    match error.kind() {
-        ErrorKind::Busy => 1,
-        ErrorKind::TryAgain => 2,
-        ErrorKind::InvalidArgument => 3,
-        ErrorKind::NotSupported => 4,
-        ErrorKind::IOError => 5,
-        ErrorKind::Corruption => 6,
-        ErrorKind::Aborted => 7,
-        ErrorKind::Incomplete => 8,
-        ErrorKind::UnknownCommit => 9,
-        ErrorKind::CommittedFailure => 10,
-    }
+    kind(unsafe { error.as_ref() }.and_then(|error| error.storage.as_ref()))
+}
+
+pub(crate) fn kind(storage: Option<&Error>) -> i32 {
+    verified::error_code(storage.map(Error::kind))
 }
 /// # Safety
 /// `error` must be null or live. `out` must be null or writable for one identity.
@@ -143,38 +117,26 @@ pub unsafe extern "C" fn mako_sql_error_transaction(
     error: *const SqlError,
     out: *mut SqlTransactionId,
 ) -> i32 {
-    if out.is_null() {
-        return sqlite::SQLITE_MISUSE;
-    }
-    let Some(id) = (unsafe { error.as_ref() })
+    let mut id = unsafe { error.as_ref() }
         .and_then(|error| error.storage.as_ref())
-        .and_then(Error::transaction_id)
-    else {
-        return sqlite::SQLITE_NOTFOUND;
-    };
-    unsafe {
-        *out = id.into();
+        .and_then(Error::transaction_id);
+    let (code, value) = verified::take_slot(&mut id, !out.is_null());
+    if let Some(id) = value {
+        unsafe { *out = id.into() };
     }
-    sqlite::SQLITE_OK
+    code
 }
 /// Transfer the last failed-open diagnostic from this thread to the caller.
 /// # Safety
 /// `out` must point to writable pointer storage. Free the returned error once.
 #[no_mangle]
 pub unsafe extern "C" fn mako_sql_last_open_error(out: *mut *mut SqlError) -> i32 {
-    if out.is_null() {
-        return sqlite::SQLITE_MISUSE;
+    unsafe { clear(out) };
+    let (code, value) = crate::registry::transfer_open_failure(!out.is_null());
+    if let Some(error) = value {
+        unsafe { *out = Box::into_raw(Box::new(SqlError::open(error))) };
     }
-    unsafe {
-        clear(out);
-    }
-    let Some(error) = crate::take_open_failure() else {
-        return sqlite::SQLITE_NOTFOUND;
-    };
-    unsafe {
-        *out = Box::into_raw(Box::new(SqlError::open(error)));
-    }
-    sqlite::SQLITE_OK
+    code
 }
 /// Copy the current storage diagnostic without altering the SQL connection.
 /// # Safety
@@ -196,16 +158,12 @@ pub unsafe extern "C" fn mako_sql_storage_error(
     let Some(context) = db.external_context::<Context>() else {
         return sqlite::SQLITE_NOTFOUND;
     };
-    let Some(error) = context.storage_error() else {
-        return sqlite::SQLITE_NOTFOUND;
-    };
-    unsafe {
-        *out = Box::into_raw(Box::new(SqlError::storage(
-            error,
-            context.database().cloned(),
-        )));
+    let (code, value) = verified::take_slot(&mut context.storage_error(), true);
+    if let Some(error) = value {
+        let owned = SqlError::storage(error, context.database().cloned());
+        unsafe { *out = Box::into_raw(Box::new(owned)) };
     }
-    sqlite::SQLITE_OK
+    code
 }
 /// Resolve only this diagnostic's original uncertain transaction. It does not
 /// replay SQL or reactivate any failed connection. Commit=1, Abort=2.
@@ -227,33 +185,23 @@ pub unsafe extern "C" fn mako_sql_error_resolve(
     let Some(error) = (unsafe { error.as_ref() }) else {
         return sqlite::SQLITE_MISUSE;
     };
-    let Some(storage) = error
-        .storage
-        .as_ref()
-        .filter(|e| e.kind() == ErrorKind::UnknownCommit)
-    else {
+    let storage = error.storage.as_ref();
+    let Ok((id, database)) = verified::original(
+        kind(storage),
+        storage.and_then(Error::transaction_id),
+        error.database.as_deref(),
+    ) else {
         return sqlite::SQLITE_MISUSE;
     };
-    let (Some(id), Some(database)) = (storage.transaction_id(), error.database.as_ref()) else {
-        return sqlite::SQLITE_MISUSE;
-    };
-    match database.resolve(id) {
-        Ok(result) => {
-            unsafe {
-                *outcome = match result {
-                    Outcome::Commit => 1,
-                    Outcome::Abort => 2,
-                };
-            }
-            sqlite::SQLITE_OK
-        }
-        Err(error) => unsafe {
-            report(
-                SqlError::storage(error, Some(database.as_ref().clone())),
-                failure,
-            )
-        },
+    let result = database
+        .resolve(id)
+        .map(|o| verified::outcome(matches!(o, Outcome::Commit)))
+        .map_err(|e| SqlError::storage(e, Some(database.clone())));
+    let (code, decision) = unsafe { finish(result, failure) };
+    if let Some(value) = decision {
+        unsafe { *outcome = value };
     }
+    code
 }
 
 /// # Safety
@@ -266,3 +214,7 @@ pub(crate) unsafe fn string<'a>(value: *const c_char) -> Result<&'a CStr, SqlErr
         Ok(unsafe { CStr::from_ptr(value) })
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/diagnostics.rs"]
+mod diagnostic_tests;

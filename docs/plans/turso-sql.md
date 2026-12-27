@@ -153,7 +153,10 @@ maintained series reconstructs `c0454f276d7d56d43741e10d73d5b4116e624290`. See t
 
 ## Current work
 
-The [implementation milestones](turso-sql-implementation.md) track direct verification of the Mako compatibility layer and its native C API.
+The [implementation milestones](turso-sql-implementation.md) now cover the
+14 native Mako contracts and 48 production functions used by the SQL
+compatibility layer. Run `bash ci/sql.sh formal-native` once with each
+storage engine for the focused C, SQL and distributed recovery histories.
 
 The [application and storage specification](../../sql/verification/README.md)
 covers all 135 exported application functions. Run `bash ci/sql.sh formal`

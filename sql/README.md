@@ -8,7 +8,10 @@ not store authoritative user data.
 
 Run `SQL_BUILD_DIR=/build bash ci/sql.sh formal` in the build container to
 check the [SQLite application contracts and storage proofs](verification/README.md).
-This mode runs independently of the frontend build. See the
+This mode runs independently of the frontend build. It checks 135 SQLite
+contracts, 14 native Mako contracts and 48 shared production functions.
+Run `bash ci/sql.sh formal-native` with the installed frontend and native
+linker for the matching integration tests on the selected engine. See the
 [verification record and C probe](../docs/testing/turso-sql/formal.md)
 for the boundaries of the proofs and known differences.
 

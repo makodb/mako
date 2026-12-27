@@ -240,7 +240,7 @@ impl Write for Writer {
         Ok(())
     }
     fn allocate_id(&mut self) -> Result<Id, Failure> {
-        self.next_object = self.next_object.checked_add(1).ok_or_else(|| {
+        let next = crate::verified::advance(&mut self.next_object).ok_or_else(|| {
             Failure::Kv(Error::new(
                 ErrorKind::InvalidArgument,
                 "SQL object identities exhausted",
@@ -252,7 +252,7 @@ impl Write for Writer {
         id[4..8].copy_from_slice(&tx.worker.to_be_bytes());
         id[8..16].copy_from_slice(&tx.incarnation.to_be_bytes());
         id[16..24].copy_from_slice(&tx.attempt.to_be_bytes());
-        id[24..].copy_from_slice(&self.next_object.to_be_bytes());
+        id[24..].copy_from_slice(&next.to_be_bytes());
         Ok(id)
     }
     fn savepoint(&mut self) -> Result<Savepoint, Failure> {
@@ -266,14 +266,7 @@ impl Write for Writer {
     }
 }
 fn upper(prefix: &[u8]) -> Bound {
-    let mut end = prefix.to_vec();
-    while let Some(last) = end.pop() {
-        if last < 255 {
-            end.push(last + 1);
-            return Bound::Excluded(end);
-        }
-    }
-    Bound::Unbounded
+    crate::verified::upper_bound(prefix.to_vec()).map_or(Bound::Unbounded, Bound::Excluded)
 }
 
 pub(crate) fn sql_error(error: mako_sql_storage::Error<Failure>) -> turso_core::LimboError {

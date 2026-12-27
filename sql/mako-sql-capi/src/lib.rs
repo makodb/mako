@@ -16,6 +16,7 @@ pub mod ffi;
 mod registry;
 #[cfg(feature = "native")]
 pub mod runtime;
+mod verified;
 pub use registry::{last_open_failure, register, take_open_failure, OpenFailure, Registration};
 pub use turso_sqlite3 as sqlite;
 

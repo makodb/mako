@@ -620,6 +620,7 @@ dependencies = [
  "mako-storage-api",
  "serde_json",
  "sto-core",
+ "vstd",
 ]
 
 [[package]]
@@ -682,6 +683,9 @@ dependencies = [
 [[package]]
 name = "mako-sql-storage"
 version = "0.1.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "mako-storage-api"

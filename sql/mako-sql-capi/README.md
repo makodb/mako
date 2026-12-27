@@ -6,6 +6,11 @@ runtime and catalog functions in `include/mako_sql.h` from C. Each SQL handle
 retains its Mako connection and backend; prepared statements retain that owner
 through `sqlite3_close_v2`.
 
+All 14 functions in `mako_sql.h` have [Mako API contracts](../verification/mako.md).
+The [verification record](../../docs/testing/turso-sql/formal.md) covers the
+production registry, ownership and recovery decisions and the remaining
+C boundary assumptions.
+
 Mako SQL excludes [nine SQLite application functions](../../docs/testing/turso-sql/c-api-symbols.md#unsupported-application-functions)
 that Turso's C binding does not implement. Both storage engines omit these
 symbols. Check the list before linking a client that uses SQLite callbacks,

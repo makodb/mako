@@ -1,7 +1,9 @@
 # Logical SQL trees and catalog format
 
 `mako-sql-storage` implements comparison-aware B-trees over a transactional KV
-session. The crate has no dependencies and owns no runtime, physical engine,
+session. The crate uses the pinned Verus standard library for its
+[verified tree operations](../../../sql/verification/tree_bridge.md).
+It owns no runtime, physical engine,
 threads or transaction coordinator. Its provider supplies a stable view,
 read-your-writes, dependency tracking, private savepoints and atomic completion.
 The SQL frontend supplies a stable total-order comparator, including collations.

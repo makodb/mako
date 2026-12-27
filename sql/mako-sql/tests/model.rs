@@ -738,3 +738,46 @@ fn attached_journal_headers_share_one_decision() {
         assert!(backend.unavailable_contracts().is_empty());
     }
 }
+
+#[test]
+fn nested_marks_before_first_write_rebind_both_catalogs() {
+    let backend = Arc::new(MemoryBackend::new([1]));
+    let main = Database::new(backend.clone(), 1, [0xff; 16]);
+    let other = Database::new(backend.clone(), 1, [0xfe; 16]);
+    main.initialize().unwrap();
+    other.initialize().unwrap();
+    let main = main.with_catalog("other", &other).unwrap();
+    let conn = main.connect().unwrap();
+    conn.execute(
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, n INTEGER UNIQUE);
+         ATTACH 'other' AS aux;
+         CREATE TABLE aux.t(id INTEGER PRIMARY KEY, n INTEGER UNIQUE);
+         BEGIN; SAVEPOINT outer_mark; SAVEPOINT inner_mark;
+         INSERT INTO t VALUES(1,11);
+         INSERT INTO aux.t VALUES(2,22);
+         ROLLBACK TO inner_mark; RELEASE inner_mark;
+         INSERT INTO t VALUES(3,33); INSERT INTO aux.t VALUES(4,44);",
+    )
+    .unwrap();
+    assert_eq!(
+        integers(&conn, "SELECT n FROM t UNION ALL SELECT n FROM aux.t"),
+        [vec![33], vec![44]]
+    );
+    assert!(conn
+        .execute("INSERT INTO aux.t VALUES(5,55),(6,44)")
+        .is_err());
+    assert_eq!(integers(&conn, "SELECT id FROM aux.t"), [vec![4]]);
+    conn.execute(
+        "ROLLBACK TO outer_mark; RELEASE outer_mark;
+         INSERT INTO t VALUES(7,11); INSERT INTO aux.t VALUES(8,22); COMMIT",
+    )
+    .unwrap();
+    drop(conn);
+    let conn = main.connect().unwrap();
+    assert_eq!(integers(&conn, "SELECT id FROM t WHERE n=11"), [vec![7]]);
+    assert_eq!(
+        integers(&other.connect().unwrap(), "SELECT id FROM t WHERE n=22"),
+        [vec![8]]
+    );
+    assert!(backend.unavailable_contracts().is_empty());
+}

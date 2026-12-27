@@ -1,5 +1,5 @@
-use crate::{handle, sqlite, Context};
-use mako_kv::{Error, ErrorKind, Outcome};
+use crate::{handle, sqlite, verified, Context};
+use mako_kv::{Error, Outcome};
 use mako_sql::Database;
 use sqlite::external_storage::{OpenError, OpenOptions};
 use std::cell::RefCell;
@@ -20,6 +20,10 @@ pub struct Registration {
     name: Vec<u8>,
     database: Arc<Database>,
 }
+fn same_owner(binding: &Weak<Database>, owner: &Arc<Database>) -> bool {
+    binding.ptr_eq(&Arc::downgrade(owner))
+}
+
 impl Registration {
     pub fn database(&self) -> Database {
         (*self.database).clone()
@@ -36,9 +40,13 @@ impl Registration {
         let replacement = Arc::new(self.database().with_catalog(name, database)?);
         let mut catalogs = CATALOGS.lock().expect("SQL catalog registry");
         let registered = catalogs.get_mut(&self.name).expect("live registration");
-        assert!(registered.ptr_eq(&Arc::downgrade(&self.database)));
-        *registered = Arc::downgrade(&replacement);
-        self.database = replacement;
+        assert!(verified::replace_binding(
+            registered,
+            &mut self.database,
+            replacement,
+            same_owner,
+            Arc::downgrade,
+        ));
         Ok(())
     }
 }
@@ -46,12 +54,7 @@ impl Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         let mut catalogs = CATALOGS.lock().expect("SQL catalog registry");
-        if catalogs
-            .get(&self.name)
-            .is_some_and(|current| current.ptr_eq(&Arc::downgrade(&self.database)))
-        {
-            catalogs.remove(&self.name);
-        }
+        verified::withdraw(&mut *catalogs, &self.name, &self.database, same_owner);
     }
 }
 
@@ -60,7 +63,7 @@ impl Drop for Registration {
 /// Private and URI names are reserved for their SQLite meanings.
 pub fn register(name: &CStr, database: Database) -> mako_kv::Result<Registration> {
     let name = name.to_bytes();
-    if name.is_empty() || name == b":memory:" || name.starts_with(b"file:") {
+    if verified::reserved(name) {
         return Err(Error::invalid("private or URI catalog name is reserved"));
     }
     if !*INSTALLED
@@ -68,12 +71,18 @@ pub fn register(name: &CStr, database: Database) -> mako_kv::Result<Registration
     {
         return Err(Error::invalid("another SQLite open provider is installed"));
     }
-    let mut catalogs = CATALOGS.lock().expect("SQL catalog registry");
-    if catalogs.get(name).and_then(Weak::upgrade).is_some() {
+    let database = Arc::new(database);
+    let key = name.to_vec();
+    let inserted = verified::claim(
+        &mut *CATALOGS.lock().expect("SQL catalog registry"),
+        key,
+        &database,
+        |entry| entry.upgrade().is_some(),
+        Arc::downgrade,
+    );
+    if !inserted {
         return Err(Error::invalid("SQL catalog name is already registered"));
     }
-    let database = Arc::new(database);
-    catalogs.insert(name.to_vec(), Arc::downgrade(&database));
     Ok(Registration {
         name: name.to_vec(),
         database,
@@ -94,18 +103,20 @@ impl OpenFailure {
     /// Resolve only the uncertain transaction captured by this failed open.
     /// This does not retry catalog initialization or open a SQL connection.
     pub fn resolve(&self) -> mako_kv::Result<Outcome> {
-        let error = self
-            .storage
-            .as_ref()
-            .filter(|e| e.kind() == ErrorKind::UnknownCommit)
-            .ok_or_else(|| Error::invalid("open has no uncertain transaction"))?;
-        let id = error
-            .transaction_id()
-            .ok_or_else(|| Error::invalid("missing outcome identity"))?;
-        self.database
-            .as_ref()
-            .ok_or_else(|| Error::invalid("missing outcome authority"))?
-            .resolve(id)
+        let storage = self.storage.as_ref();
+        let (id, authority) = verified::original(
+            crate::ffi::kind(storage),
+            storage.and_then(Error::transaction_id),
+            self.database.as_ref(),
+        )
+        .map_err(|why| {
+            Error::invalid(match why {
+                verified::Refusal::NotUncertain => "open has no uncertain transaction",
+                verified::Refusal::NoIdentity => "missing outcome identity",
+                verified::Refusal::NoAuthority => "missing outcome authority",
+            })
+        })?;
+        authority.resolve(id)
     }
 }
 
@@ -114,7 +125,11 @@ pub fn last_open_failure() -> Option<OpenFailure> {
 }
 /// Transfer the last failed-open diagnostic out of this thread's slot.
 pub fn take_open_failure() -> Option<OpenFailure> {
-    OPEN_FAILURE.with(|slot| slot.borrow_mut().take())
+    transfer_open_failure(true).1
+}
+
+pub(crate) fn transfer_open_failure(writable: bool) -> (i32, Option<OpenFailure>) {
+    OPEN_FAILURE.with(|slot| verified::take_slot(&mut *slot.borrow_mut(), writable))
 }
 fn failure(error: OpenFailure) -> OpenError {
     OPEN_FAILURE.with(|slot| *slot.borrow_mut() = Some(error.clone()));
@@ -190,12 +205,13 @@ fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, 
             "SQL catalog name is not registered",
         );
     };
-    let connection = if flags & sqlite::SQLITE_OPEN_READONLY != 0 {
-        database.connect_readonly()
-    } else if options.flags & sqlite::SQLITE_OPEN_READONLY != 0 {
-        database.connect_readonly_main()
-    } else {
-        database.connect()
+    let connection = match verified::access(
+        flags & sqlite::SQLITE_OPEN_READONLY != 0,
+        options.flags & sqlite::SQLITE_OPEN_READONLY != 0,
+    ) {
+        verified::Access::ReadOnly => database.connect_readonly(),
+        verified::Access::MainReadOnly => database.connect_readonly_main(),
+        verified::Access::ReadWrite => database.connect(),
     };
     match connection {
         Ok(connection) => Ok(handle((*database).clone(), connection, name)),
@@ -214,7 +230,7 @@ fn open(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite::sqlite3, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mako_kv::{Backend, MetadataRead, Session, SqlScope, TransactionId};
+    use mako_kv::{Backend, ErrorKind, MetadataRead, Session, SqlScope, TransactionId};
     use std::sync::atomic::{AtomicUsize, Ordering};
     struct Uncertain {
         fail_open: bool,
@@ -406,6 +422,75 @@ mod tests {
         drop(registration);
         drop(register(c"occupied-catalog", second).unwrap());
     }
+    #[test]
+    fn attachment_replacement_is_atomic_and_preserves_open_snapshots() {
+        let (main, backend) = database();
+        let target = Database::new(backend.clone(), 1, [7; 16]);
+        let other = Database::new(backend, 1, [8; 16]);
+        let (foreign, _) = database();
+        let name = c"verified-attachment-owner";
+        let mut registration = register(name, main).unwrap();
+        let snapshot = lookup(name.to_bytes()).unwrap();
+        registration
+            .configure_attachment("attached", &target)
+            .unwrap();
+        let current = lookup(name.to_bytes()).unwrap();
+        assert!(!Arc::ptr_eq(&current, &snapshot));
+        assert!(Arc::ptr_eq(&current, &registration.database));
+        assert!((*snapshot).clone().with_catalog("attached", &other).is_ok());
+        assert!((*current).clone().with_catalog("attached", &other).is_err());
+        assert!(registration
+            .configure_attachment("attached", &other)
+            .is_err());
+        assert!(registration
+            .configure_attachment("foreign", &foreign)
+            .is_err());
+        assert!(Arc::ptr_eq(&current, &lookup(name.to_bytes()).unwrap()));
+        registration
+            .configure_attachment("attached", &target)
+            .unwrap();
+        let own = registration.database();
+        registration.configure_attachment("self", &own).unwrap();
+        drop(registration);
+        assert!(lookup(name.to_bytes()).is_none());
+        assert!((*current).clone().with_catalog("attached", &target).is_ok());
+    }
+
+    #[test]
+    fn stale_registration_cannot_remove_or_replace_a_different_owner() {
+        let key = vec![0xfe, 0xff];
+        let mut registry = BTreeMap::new();
+        let mut old = Arc::new(database().0);
+        let current = Arc::new(database().0);
+        let expired = Arc::downgrade(&Arc::new(database().0));
+        registry.insert(key.clone(), expired);
+        assert!(verified::claim(
+            &mut registry,
+            key.clone(),
+            &current,
+            |w| w.upgrade().is_some(),
+            Arc::downgrade,
+        ));
+        assert!(!verified::withdraw(&mut registry, &key, &old, same_owner));
+        let before = old.clone();
+        assert!(!verified::replace_binding(
+            registry.get_mut(&key).unwrap(),
+            &mut old,
+            Arc::new(database().0),
+            same_owner,
+            Arc::downgrade,
+        ));
+        assert!(Arc::ptr_eq(&old, &before));
+        assert!(same_owner(&registry[&key], &current));
+        assert!(verified::withdraw(
+            &mut registry,
+            &key,
+            &current,
+            same_owner
+        ));
+        assert!(registry.is_empty());
+    }
+
     #[test]
     fn invalid_flags_and_unknown_names_never_reach_storage() {
         let (database, backend) = database();
