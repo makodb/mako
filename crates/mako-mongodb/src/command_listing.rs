@@ -143,6 +143,11 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
             "configureFailPoint",
             crate::deployment_command::test_commands::listing(),
         );
+        commands.insert(
+            "testVersion2",
+            doc! {"help":"no help defined","requiresAuth":true,"secondaryOk":true,
+            "adminOnly":false,"apiVersions":["2"],"deprecatedApiVersions":[]},
+        );
         commands.insert("refreshLogicalSessionCacheNow", doc! {"help": "force the logical session cache to refresh. Test command only.", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
     }
     doc! {"commands":commands,"ok":1.0}

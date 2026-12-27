@@ -118,24 +118,36 @@ fn each_listener_owns_its_faults_across_connections() {
 }
 
 #[test]
-fn routed_transaction_labels_depend_on_the_phase_and_allow_explicit_override() {
+fn transaction_labels_depend_on_the_phase_and_allow_explicit_override() {
     let mut ctx = Context::new(engine(true)).unwrap();
-    ctx.endpoint = Endpoint::SecondRouter;
     let transient = vec![Bson::String("TransientTransactionError".into())];
     for (command, code, name, labeled) in [
         ("insert", 91, "ShutdownInProgress", true),
+        ("insert", 10107, "NotWritablePrimary", true),
+        ("insert", 112, "WriteConflict", true),
+        ("insert", 251, "NoSuchTransaction", true),
         ("insert", 11601, "Interrupted", false),
+        ("aggregate", 50, "MaxTimeMSExpired", false),
         ("abortTransaction", 91, "ShutdownInProgress", false),
         ("abortTransaction", 24, "LockTimeout", true),
         ("commitTransaction", 24, "LockTimeout", true),
+        ("commitTransaction", 50, "MaxTimeMSExpired", false),
+        ("commitTransaction", 112, "WriteConflict", true),
+        ("commitTransaction", 246, "SnapshotUnavailable", true),
+        ("commitTransaction", 251, "NoSuchTransaction", true),
+        (
+            "commitTransaction",
+            267,
+            "PreparedTransactionInProgress",
+            true,
+        ),
+        ("commitTransaction", 10107, "NotWritablePrimary", false),
     ] {
         let request =
             doc! {command:1, "lsid":{}, "txnNumber":1_i64, "autocommit":false, "$db":"admin"};
-        let mut data = doc! {"failCommands":[command],"errorCode":code};
-        for explicit in [false, true] {
-            if explicit {
-                data.insert("errorLabels", Vec::<String>::new());
-            }
+        for endpoint in [Endpoint::Member, Endpoint::SecondRouter] {
+            ctx.endpoint = endpoint;
+            let mut data = doc! {"failCommands":[command],"errorCode":code};
             let arm = config("alwaysOn".into(), data.clone());
             assert_eq!(ctx.execute(&arm, 1).get_f64("ok"), Ok(1.0));
             let reply = ctx.execute(&request, 1);
@@ -143,10 +155,15 @@ fn routed_transaction_labels_depend_on_the_phase_and_allow_explicit_override() {
             assert_eq!(reply.get_str("codeName"), Ok(name));
             assert_eq!(
                 reply.get_array("errorLabels").ok(),
-                (labeled && !explicit).then_some(&transient)
+                labeled.then_some(&transient)
             );
-            let plain = doc! {command:1,"$db":"admin"};
+            let plain = doc! {command:1,"lsid":{}, "txnNumber":1_i64, "$db":"admin"};
             assert!(!ctx.execute(&plain, 1).contains_key("errorLabels"));
+
+            data.insert("errorLabels", Vec::<String>::new());
+            let suppress = config("alwaysOn".into(), data);
+            assert_eq!(ctx.execute(&suppress, 1).get_f64("ok"), Ok(1.0));
+            assert!(!ctx.execute(&request, 1).contains_key("errorLabels"));
         }
     }
 }
@@ -154,7 +171,7 @@ fn routed_transaction_labels_depend_on_the_phase_and_allow_explicit_override() {
 #[test]
 fn commit_fault_preserves_no_such_transaction_and_the_requested_retry_label() {
     let point = Control::default();
-    let commit = doc! {"commitTransaction":1, "txnNumber":1_i64, "autocommit":false, "$db":"admin"};
+    let commit = doc! {"commitTransaction":1, "lsid":{}, "txnNumber":1_i64, "autocommit":false, "$db":"admin"};
     for label in [
         "UnknownTransactionCommitResult",
         "TransientTransactionError",

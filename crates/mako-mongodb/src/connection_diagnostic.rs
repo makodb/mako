@@ -32,7 +32,10 @@ pub(crate) fn execute(
         command,
         raw,
         name,
-        matches!(name, "buildInfo" | "whatsmyuri" | "listCommands") && has_document_sequences,
+        matches!(
+            name,
+            "buildInfo" | "whatsmyuri" | "listCommands" | "testVersion2"
+        ) && has_document_sequences,
     )?;
     let fields = &request.fields;
     let mut privileges = false;
@@ -74,6 +77,18 @@ pub(crate) fn execute(
     ))?;
     if name == "buildInfo" {
         return Ok(build_info());
+    }
+    if name == "testVersion2" {
+        // The test command is outside Stable API V1. Request::parse has
+        // already enforced strict mode and validated the supplied API flags.
+        let mut reply = Document::new();
+        for key in ["apiVersion", "apiStrict", "apiDeprecationErrors"] {
+            if let Some(value) = request.metadata.command.get(key) {
+                reply.insert(key, value.clone());
+            }
+        }
+        reply.insert("ok", 1.0);
+        return Ok(reply);
     }
     if name == "whatsmyuri" {
         return Ok(doc! {"you":crate::operation::client_address()?,"ok":1.0});
@@ -286,7 +301,50 @@ mod tests {
         assert!(commands.contains_key("validateDBMetadata"));
         assert!(commands.remove("refreshLogicalSessionCacheNow").is_some());
         assert!(commands.remove("configureFailPoint").is_some());
+        let probe = commands.get_document("testVersion2").unwrap();
+        assert_eq!(
+            probe.get_array("apiVersions").unwrap()[0].as_str(),
+            Some("2")
+        );
+        commands.remove("testVersion2");
         assert_eq!(ordinary, testing);
+    }
+
+    #[test]
+    fn test_version_probe_requires_test_commands_and_obeys_stable_api() {
+        use crate::document::{Context, Engine};
+        use crate::session_options::Options;
+        use crate::storage::Store;
+
+        let context = |options| {
+            Context::new(Engine::with_session_options(
+                Store::in_memory().unwrap(),
+                options,
+            ))
+            .unwrap()
+        };
+        let mut ordinary = context(Options::default());
+        let mut options = Options::default();
+        options.set_parameter("enableTestCommands=1").unwrap();
+        let mut testing = context(options);
+        let mut probe =
+            doc! {"testVersion2":1, "$db":"example", "apiVersion":"1", "apiStrict":true};
+        assert_eq!(ordinary.execute(&probe, 1).get_i32("code"), Ok(59));
+        let strict = testing.execute(&probe, 1);
+        assert_eq!(strict.get_i32("code"), Ok(323));
+        assert_eq!(strict.get_str("codeName"), Ok("APIStrictError"));
+        assert!(strict
+            .get_str("errmsg")
+            .unwrap()
+            .contains("command testVersion2 is not in API Version 1"));
+
+        probe.insert("apiStrict", false);
+        assert_eq!(
+            testing.execute(&probe, 1),
+            doc! {"apiVersion":"1", "apiStrict":false, "ok":1.0}
+        );
+        probe.insert("apiVersion", "2");
+        assert_eq!(testing.execute(&probe, 1).get_i32("code"), Ok(322));
     }
 
     #[test]

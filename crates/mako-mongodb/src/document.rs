@@ -1346,7 +1346,9 @@ impl Context {
                 )
                 .unwrap_or_else(|error| error.response());
         }
-        if crate::connection_diagnostic::handles(name) {
+        if crate::connection_diagnostic::handles(name)
+            || (name == "testVersion2" && self.engine.parameters.sessions.enable_test_commands)
+        {
             return crate::connection_diagnostic::execute(
                 command,
                 raw,

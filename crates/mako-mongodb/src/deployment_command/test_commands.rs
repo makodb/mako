@@ -341,18 +341,24 @@ impl Action {
                 doc! {"ok": 0.0, "code": code, "errmsg": "command failed by failCommand"};
             let name = match code {
                 24 => Some("LockTimeout"),
+                50 => Some("MaxTimeMSExpired"),
                 91 => Some("ShutdownInProgress"),
+                112 => Some("WriteConflict"),
+                246 => Some("SnapshotUnavailable"),
                 251 => Some("NoSuchTransaction"),
+                267 => Some("PreparedTransactionInProgress"),
+                10107 => Some("NotWritablePrimary"),
                 11601 => Some("Interrupted"),
                 _ => None,
             };
             if let Some(name) = name {
                 reply.insert("codeName", name);
             }
-            // A router labels statement and completion failures differently.
-            // An explicit errorLabels (even an empty array) overrides this.
-            if crate::router::active()
-                && command.get_bool("autocommit") == Ok(false)
+            // The transactions and convenient API specs distinguish errors
+            // that permit restarting the whole transaction from failures
+            // that leave the commit outcome unknown. The driver owns
+            // UnknownTransactionCommitResult, including for MaxTimeMSExpired.
+            if command.get_bool("autocommit") == Ok(false)
                 && command.contains_key("lsid")
                 && command.contains_key("txnNumber")
             {
@@ -360,10 +366,13 @@ impl Action {
                     crate::command::command_name(command)?,
                     "commitTransaction" | "abortTransaction"
                 );
-                if code == 24 || (code == 91 && !terminal) {
+                if matches!(code, 24 | 112 | 246 | 251 | 267)
+                    || (!terminal && matches!(code, 91 | 10107))
+                {
                     reply.insert("errorLabels", vec!["TransientTransactionError"]);
                 }
             }
+            // Explicit errorLabels, including an empty array, take precedence.
             self.labels(&mut reply);
             return Ok(Decision::Reply(reply));
         }
