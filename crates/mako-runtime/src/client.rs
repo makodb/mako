@@ -5,7 +5,7 @@ use crate::{
     wire::*,
 };
 use mako_storage_api as sto;
-use std::{collections::BTreeMap, io::Read, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, io::Read, sync::Arc, time::{Duration, Instant}};
 use sto_core::clock::MakoTimestamp;
 use sto_core::protocol::{
     commit::{self, Effects},
@@ -14,6 +14,19 @@ use sto_core::protocol::{
 };
 
 pub use crate::wire::Target;
+#[path = "connection_exclusion_client.rs"]
+mod connection_exclusion_client;
+#[path = "catalog_extension_client.rs"]
+mod catalog_extension_client;
+#[path = "catalog_view_client.rs"]
+mod catalog_view_client;
+#[path = "catalog_connection_client.rs"]
+mod catalog_connection_client;
+pub use catalog_view_client::{CatalogCapture, CatalogReadView};
+#[path = "catalog_writers.rs"]
+mod catalog_writers;
+#[path = "catalog_alias_writer_client.rs"]
+mod catalog_alias_writer_client;
 
 pub struct Client {
     network: Arc<Network>,
@@ -169,8 +182,30 @@ impl Client {
             failed: None,
             receipt: None,
             retain_snapshot: false,
+            accessed: false,
+            writes: false,
+            writer_admitted: false,
+            writer_claims: Vec::new(),
+            read_view: None,
+            read_scopes: None,
+            catalog_view_serial: 0,
+            catalog_writer_serial: 0,
+            catalog_views: BTreeMap::new(),
+            catalog_exports: BTreeMap::new(),
+            catalog_read_sources: BTreeMap::new(),
+            catalog_connections: BTreeMap::new(),
+            catalog_connection_sources: BTreeMap::new(),
+            exclusion_source: None,
+            connection_source: None,
+            read_view_requested: false,
+            exported_read_view: None,
+            exported_connection: None,
+            prior_read_views: Vec::new(),
+            prior_connections: Vec::new(),
+            last_read_view_heartbeat: Instant::now(),
+            network: self.network.clone(),
+            timeout: self.timeout,
             read_snapshot: None,
-            wrote: false,
         })
     }
     /// A body error runs cleanup before returning. Unknown outcomes and failed
@@ -282,6 +317,7 @@ pub fn resolve_transaction(
             format!("saved {outcome:?}; completion pending: {error}"),
         ));
     }
+    store.release_quarantine(id);
     Ok(outcome)
 }
 
@@ -296,10 +332,306 @@ pub struct Transaction<'client, 'worker> {
     failed: Option<Error>,
     receipt: Option<GatewayReceipt>,
     retain_snapshot: bool,
+    accessed: bool,
+    writes: bool,
+    writer_admitted: bool,
+    writer_claims: Vec<sto_core::protocol::write_reservations::Claim>,
+    read_view: Option<Vec<u32>>,
+    read_scopes: Option<sto_core::protocol::scope_set::ScopeSet>,
+    catalog_view_serial: u64,
+    catalog_writer_serial: u64,
+    catalog_views: BTreeMap<u64, sto_core::protocol::catalog_view::Descriptor>,
+    catalog_exports: BTreeMap<u64, Arc<crate::retained_client::RetainedReadView>>,
+    catalog_read_sources: BTreeMap<u64, (Arc<crate::retained_client::RetainedReadView>, BTreeMap<u32, sto_core::protocol::read_lease::Id>)>,
+    catalog_connections: BTreeMap<u64, Arc<crate::retained_connection::RetainedConnection>>,
+    catalog_connection_sources: BTreeMap<u64, (Arc<crate::retained_connection::RetainedConnection>, BTreeMap<u32, ConnectionLeaseId>)>,
+    exclusion_source: Option<(Arc<crate::retained_client::RetainedReadView>, BTreeMap<u32, sto_core::protocol::read_lease::Id>)>,
+    connection_source: Option<(Arc<crate::retained_connection::RetainedConnection>, BTreeMap<u32, ConnectionLeaseId>)>,
+    read_view_requested: bool,
+    last_read_view_heartbeat: Instant,
+    exported_read_view: Option<Arc<crate::retained_client::RetainedReadView>>,
+    exported_connection: Option<Arc<crate::retained_connection::RetainedConnection>>,
+    prior_read_views: Vec<Arc<crate::retained_client::RetainedReadView>>,
+    prior_connections: Vec<Arc<crate::retained_connection::RetainedConnection>>,
+    network: Arc<Network>,
+    timeout: Duration,
     read_snapshot: Option<ReadSnapshot>,
-    wrote: bool,
 }
 impl Transaction<'_, '_> {
+    /// Export membership from the current certified SQL capture. Completion
+    /// releases the lane and all data/epoch pins while the connection remains.
+    pub fn export_connection(&mut self) -> Result<Arc<crate::retained_connection::RetainedConnection>> {
+        self.attempt(|this| {
+            if let Some(connection) = &this.exported_connection { return Ok(connection.clone()); }
+            if this.writes || this.read_scopes.is_none() {
+                return Err(Error::new(ErrorCode::Invalid, "connection export requires captured SQL before native writes"));
+            }
+            let owners = this.read_view.as_ref().ok_or_else(|| Error::new(ErrorCode::Invalid, "connection export requires a certified view"))?;
+            let authority = this.store.connection_authority(this.protection.as_ref().expect("transaction epoch"))?;
+            let remotes = this.remotes.export_connections(owners)?;
+            let connection = Arc::new(crate::retained_connection::RetainedConnection::new(remotes, authority, this.timeout, this.read_scopes.as_ref().expect("captured SQL scope").clone()));
+            this.exported_connection = Some(connection.clone());
+            Ok(connection)
+        })
+    }
+    /// Preserve this certified base beyond transaction completion. Export before
+    /// staging native writes; staged SQL effects remain private until commit.
+    /// Repeated exports share one owner and never open replacement snapshots.
+    pub fn export_read_view(&mut self) -> Result<Arc<crate::retained_client::RetainedReadView>> {
+        self.attempt(|this| {
+            if let Some(view) = &this.exported_read_view { return Ok(view.clone()); }
+            if this.writes { return Err(Error::new(ErrorCode::Invalid, "export must precede native writes")); }
+            let owners = this.read_view.as_ref().ok_or_else(|| Error::new(
+                ErrorCode::Invalid, "export requires a certified read view"))?;
+            let remotes = this.remotes.export_read_views(owners)?;
+            let view = Arc::new(crate::retained_client::RetainedReadView::new(
+                remotes, this.protection.as_ref().expect("transaction epoch").clone(),
+                this.store.owner, this.store.migration, this.timeout, this.read_scopes.clone(),
+            ));
+            this.exported_read_view = Some(view.clone());
+            Ok(view)
+        })
+    }
+    /// Capture every owner in this transaction's fixed endpoint/replica map,
+    /// then certify the complete view before any data access. Repeating this
+    /// operation retains the original view. Start deferred SQL transactions
+    /// only at their first storage access, not at BEGIN DEFERRED itself.
+    pub fn capture_read_view(&mut self) -> Result<()> {
+        self.capture_view(None)
+    }
+    /// Capture the fixed SQL table/prefix on every original owner before access.
+    pub fn capture_scoped_read_view(
+        &mut self,
+        scope: sto_core::protocol::write_reservations::Scope,
+    ) -> Result<()> {
+        self.capture_view(Some(scope.into()))
+    }
+    /// Capture one certified view authorized for independent catalog scopes.
+    /// This is initial capture only; changing a live collection is refused.
+    pub fn capture_catalog_read_view(&mut self, scopes: sto_core::protocol::scope_set::ScopeSet) -> Result<()> {
+        self.capture_view(Some(scopes))
+    }
+    fn capture_view(
+        &mut self,
+        scope: Option<sto_core::protocol::scope_set::ScopeSet>,
+    ) -> Result<()> {
+        self.attempt(|this| {
+            if this.read_snapshot.is_some() {
+                return Err(Error::new(ErrorCode::Invalid, "historical reads cannot capture a certified view"));
+            }
+            if this.read_view.is_some() {
+                if this.read_scopes != scope {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "captured reader scope changed",
+                    ));
+                }
+                return this.maintain_read_view();
+            }
+            if this.accessed {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "read view must precede data access",
+                ));
+            }
+            this.read_view_requested = true;
+            this.read_scopes = scope;
+            this.read_view = Some(match &this.read_scopes {
+                Some(scope) => this.remotes.capture_catalog_read_view(scope)?,
+                None => this.remotes.capture_read_view()?,
+            });
+            this.last_read_view_heartbeat = Instant::now();
+            Ok(())
+        })
+    }
+    pub fn read_view_is_current(&mut self) -> Result<bool> {
+        self.attempt(|this| {
+            let owners = this.read_view.as_ref().ok_or_else(|| {
+                Error::new(ErrorCode::Invalid, "transaction has no captured read view")
+            })?;
+            this.remotes.read_view_is_current(owners)
+        })
+    }
+    /// Admit private writer work while the original view is current. Admission
+    /// persists through staging and savepoints, but creates no physical write
+    /// or reservation. Later flush still uses normal per-key/range OCC checks.
+    pub fn admit_write(&mut self) -> Result<bool> {
+        self.attempt(|this| {
+            if this.writer_admitted { return Ok(true); }
+            let owners = this.read_view.as_ref().ok_or_else(|| Error::new(
+                ErrorCode::Invalid, "write admission requires a captured view"))?;
+            if !this.remotes.read_view_is_current(owners)? { return Ok(false); }
+            this.writer_admitted = true;
+            Ok(true)
+        })
+    }
+    /// Retain the exact completed source before exposing a SQL successor. This
+    /// does not refresh the candidate's snapshot or admit reader exclusion.
+    pub fn bind_exclusion_source(
+        &mut self,
+        source: Arc<crate::retained_client::RetainedReadView>,
+    ) -> Result<()> {
+        self.attempt(|this| {
+            if let Some((prior, _)) = &this.exclusion_source {
+                return if Arc::ptr_eq(prior, &source) {
+                    Ok(())
+                } else {
+                    Err(Error::new(ErrorCode::Invalid, "successor source changed"))
+                };
+            }
+            if this.accessed || this.writes {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "source transfer must precede successor access",
+                ));
+            }
+            let scope = this.read_scopes.as_ref().ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Invalid,
+                    "source transfer requires scoped capture",
+                )
+            })?;
+            let owners = this.read_view.as_ref().ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Invalid,
+                    "source transfer requires a certified view",
+                )
+            })?;
+            let sources = source.exclusion_sources(scope, owners)?;
+            this.exclusion_source = Some((source, sources));
+            Ok(())
+        })
+    }
+    /// Request exclusion on every original owner. Pending/Capacity retain all
+    /// partial gates and private effects; errors poison this exact attempt.
+    pub fn exclude_readers(&mut self) -> Result<sto_core::protocol::reader_exclusion::Admission> {
+        let scope = self.attempt(|this| this.single_writer_scope())?;
+        self.exclude_catalog_readers(scope)
+    }
+    /// Exclude readers of one exact catalog while retaining all other claims.
+    pub fn exclude_catalog_readers(&mut self, scope: sto_core::protocol::write_reservations::Scope) -> Result<sto_core::protocol::reader_exclusion::Admission> {
+        self.attempt(|this| {
+            let started = Instant::now();
+            this.maintain_read_view()?;
+            let claim = this.writer_claims.iter().find(|claim| claim.scope == scope).ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Invalid,
+                    "reader exclusion requires Reserved ownership",
+                )
+            })?;
+            if claim.mode != sto_core::protocol::write_reservations::Mode::Reserved
+                || this.read_scopes.as_ref().is_none_or(|scopes| !scopes.contains_scope(&claim.scope))
+            {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "reader exclusion requires the captured Reserved scope",
+                ));
+            }
+            let owners = this.read_view.as_ref().ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Invalid,
+                    "reader exclusion requires a certified view",
+                )
+            })?;
+            let sources = this.exclusion_source.as_ref()
+                .filter(|(source, _)| source.contains_scope(&scope)).map(|(_, sources)| sources);
+            let admission = this
+                .remotes
+                .exclude_readers(owners, &claim.scope, sources)?;
+            if started.elapsed() >= Duration::from_millis(crate::prepared::IDLE_MILLIS / 2) {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "reader exclusion reply exceeded the participant lease budget",
+                ));
+            }
+            Ok(admission)
+        })
+    }
+    fn retract_writer_claims(
+        &mut self,
+        acquired: &[sto_core::protocol::write_reservations::Id],
+    ) -> Result<()> {
+        let mut failure = None;
+        for &id in acquired {
+            let result = self
+                .remotes
+                .call(id.owner, Action::CancelWriter { id })
+                .and_then(|reply| {
+                    if reply == Value::Done {
+                        Ok(())
+                    } else {
+                        Err(Error::new(
+                            ErrorCode::Transport,
+                            "missing writer claim cancellation",
+                        ))
+                    }
+                });
+            if let Err(error) = result {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+    fn revert_writer_promotions(
+        &mut self,
+        promoted: &[sto_core::protocol::write_reservations::Id],
+    ) -> Result<()> {
+        let mut failure = None;
+        for &id in promoted {
+            let result = self
+                .remotes
+                .call(id.owner, Action::RevertWriterPromotion { id })
+                .and_then(|reply| {
+                    if reply == Value::Done {
+                        Ok(())
+                    } else {
+                        Err(Error::new(
+                            ErrorCode::Transport,
+                            "missing writer promotion reversal",
+                        ))
+                    }
+                });
+            if let Err(error) = result {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+    /// Keep the original participants alive. Failure poisons this attempt; it
+    /// never selects fresh endpoints or reconstructs a newer snapshot.
+    pub fn heartbeat(&mut self) -> Result<()> {
+        self.attempt(|this| {
+            this.remotes.heartbeat()?;
+            this.last_read_view_heartbeat = Instant::now();
+            Ok(())
+        })
+    }
+    fn maintain_read_view(&mut self) -> Result<()> {
+        // Foreground traffic to one owner must not starve the other captured
+        // owners. Idle callers still schedule heartbeat through their owner lane.
+        if self.read_view.is_some()
+            && self.last_read_view_heartbeat.elapsed() >= Duration::from_secs(5)
+        {
+            self.heartbeat()?;
+        }
+        Ok(())
+    }
+    fn access_owner(&mut self, owner: u32) -> Result<()> {
+        if self
+            .read_view
+            .as_ref()
+            .is_some_and(|owners| owners.binary_search(&owner).is_err())
+        {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "owner is outside the captured read view",
+            ));
+        }
+        self.maintain_read_view()?;
+        self.accessed = true;
+        Ok(())
+    }
+
     /// The immutable log authority retained for this attempt, independent of
     /// the client stream term and of later replica-status observations.
     pub fn authority(&self) -> Option<u64> {
@@ -333,11 +665,13 @@ impl Transaction<'_, '_> {
 
     /// Restrict this attempt to historical reads and rollback cleanup.
     pub fn set_read_snapshot(&mut self, snapshot: ReadSnapshot) -> Result<()> {
-        if !sto_core::protocol::verified::admission::historical_attempt(
-            self.wrote,
-            snapshot.timestamp.is_valid(),
-            self.read_snapshot.is_none_or(|old| old == snapshot),
-        ) {
+        if self.read_view_requested || self.accessed
+            || !sto_core::protocol::verified::admission::historical_attempt(
+                self.writes,
+                snapshot.timestamp.is_valid(),
+                self.read_snapshot.is_none_or(|old| old == snapshot),
+            )
+        {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "snapshot cannot join a read/write attempt",
@@ -378,11 +712,10 @@ impl Transaction<'_, '_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<()> {
-        self.attempt(|this| {
-            let target = this.routed_target(schema, table, key)?;
-            this.mutate(&target, mutation, key, value)
-        })
+        let target = self.attempt(|this| this.routed_target(schema, table, key))?;
+        self.mutate(&target, mutation, key, value)
     }
+
     /// Scan all captured routing segments in key order. The existing checked
     /// cursor/page core bounds each RPC and verifies order, EOF and snapshot
     /// provenance before rows are delivered. Limit applies across all segments.
@@ -395,7 +728,7 @@ impl Transaction<'_, '_> {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
-        self.scan_routed_with(schema, table, lower, upper, reverse, (limit, false))
+        self.scan_routed_with(schema, table, lower, upper, reverse, (limit, false, None))
     }
     /// Read one bounded page. An empty result certifies EOF across all captured
     /// routing segments; continuation uses the last returned binary key.
@@ -407,13 +740,13 @@ impl Transaction<'_, '_> {
         upper: Bound,
         reverse: bool,
     ) -> Result<Vec<Row>> {
-        if self.read_snapshot.is_none() {
+        if self.read_snapshot.is_none() && self.read_view.is_none() {
             return Err(Error::new(
                 ErrorCode::Invalid,
-                "paged scans require a read-only snapshot",
+                "paged scans require a historical snapshot or certified read view",
             ));
         }
-        self.scan_routed_with(schema, table, lower, upper, reverse, (64, true))
+        self.scan_routed_with(schema, table, lower, upper, reverse, (64, true, None))
     }
     fn scan_routed_with(
         &mut self,
@@ -422,10 +755,20 @@ impl Transaction<'_, '_> {
         lower: Bound,
         upper: Bound,
         reverse: bool,
-        limit: (usize, bool),
+        limit: (usize, bool, Option<&CatalogReadView>),
     ) -> Result<Vec<Row>> {
-        let (limit, single_page) = limit;
+        let (limit, single_page, catalog_view) = limit;
         self.attempt(|this| {
+            if let Some(view) = catalog_view {
+                this.check_catalog_view(view)?;
+                let scopes: sto_core::protocol::scope_set::ScopeSet = view.scope().clone().into();
+                if table.warehouse != 0 || !scopes.contains_range(table.table, &lower, &upper) {
+                    return Err(Error::new(ErrorCode::Invalid, "scan exceeds selected catalog view scope"));
+                }
+            }
+            if this.read_scopes.as_ref().is_some_and(|scopes| table.warehouse != 0 || !scopes.contains_range(table.table, &lower, &upper)) {
+                return Err(Error::new(ErrorCode::Invalid, "routed scan exceeds captured SQL scopes"));
+            }
             if limit == 0 {
                 return Ok(Vec::new());
             }
@@ -458,7 +801,7 @@ impl Transaction<'_, '_> {
                         segment.upper,
                         reverse,
                         &mut rows,
-                        (limit, single_page),
+                        (limit, single_page, catalog_view),
                     )?;
                     if rows.len() == limit || (single_page && !rows.is_empty()) {
                         break;
@@ -481,7 +824,7 @@ impl Transaction<'_, '_> {
                     upper,
                     reverse,
                     &mut rows,
-                    (limit, single_page),
+                    (limit, single_page, catalog_view),
                 )?;
             }
             Ok(rows)
@@ -494,29 +837,39 @@ impl Transaction<'_, '_> {
         upper: Option<Vec<u8>>,
         reverse: bool,
         rows: &mut Vec<Row>,
-        limit: (usize, bool),
+        limit: (usize, bool, Option<&CatalogReadView>),
     ) -> Result<()> {
-        let (limit, single_page) = limit;
+        self.access_owner(target.owner)?;
+        let (limit, single_page, catalog_view) = limit;
         let identity = self.remotes.remote_identity(target.owner)?;
         let mut driver = crate::scan::Driver::new(target, identity, lower, upper, reverse)?;
         loop {
+            // A single routed scan can spend longer than the lease idle period
+            // on one owner. Retain all views between its bounded RPC pages.
+            self.maintain_read_view()?;
             let request = driver.request()?;
-            let response = self.remotes.call(
-                target.owner,
-                match self.read_snapshot {
-                    Some(snapshot) => Action::SnapshotScanPage {
-                        access: target.access.clone(),
-                        request,
-                        timestamp: snapshot.timestamp,
+            let bytes = if let Some(view) = catalog_view {
+                use sto_core::protocol::catalog_view::{Operation, Reply};
+                match self.catalog_view_call(target.owner, &view.descriptor, Operation::ScanPage {
+                    access: target.access.clone(), request,
+                })? {
+                    Reply::Page { bytes } => bytes,
+                    _ => return Err(Error::new(ErrorCode::Transport, "missing catalog scan page")),
+                }
+            } else {
+                let response = self.remotes.call(
+                    target.owner,
+                    match self.read_snapshot {
+                        Some(snapshot) => Action::SnapshotScanPage {
+                            access: target.access.clone(), request, timestamp: snapshot.timestamp,
+                        },
+                        None => Action::ScanPage { access: target.access.clone(), request },
                     },
-                    None => Action::ScanPage {
-                        access: target.access.clone(),
-                        request,
-                    },
-                },
-            )?;
-            let Value::Page { bytes, .. } = response else {
-                return Err(Error::new(ErrorCode::Transport, "missing scan page"));
+                )?;
+                let Value::Page { bytes, .. } = response else {
+                    return Err(Error::new(ErrorCode::Transport, "missing scan page"));
+                };
+                bytes
             };
             if driver.consume(&bytes, rows, limit)? || (single_page && !rows.is_empty()) {
                 return Ok(());
@@ -547,6 +900,7 @@ impl Transaction<'_, '_> {
     }
     pub fn get(&mut self, target: &Target, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.attempt(|this| {
+            this.access_owner(target.owner)?;
             if key.len() > MAX_KEY {
                 return Err(Error::new(
                     ErrorCode::Capacity,
@@ -582,14 +936,25 @@ impl Transaction<'_, '_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<()> {
+        if !self.catalog_views.is_empty() {
+            return Err(Error::new(ErrorCode::Invalid, "alias views require explicit catalog writer adoption before mutation"));
+        }
         if self.read_snapshot.is_some() {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "snapshot attempt is read-only",
             ));
         }
-        self.wrote = true;
+        // Refusing a stale upgrade leaves the read-only view usable, matching
+        // SQLite's BUSY_SNAPSHOT lifecycle. Do this before staging any effect.
+        if self.read_view.is_some() && !self.writes && !self.admit_write()? {
+            return Err(Error::new(
+                ErrorCode::Busy,
+                "retained snapshot cannot upgrade to a writer",
+            ));
+        }
         self.attempt(|this| {
+            this.access_owner(target.owner)?;
             if key.len() > MAX_KEY || value.len() > MAX_VALUE {
                 return Err(Error::new(
                     ErrorCode::Capacity,
@@ -598,9 +963,12 @@ impl Transaction<'_, '_> {
             }
             this.remotes.bind_target(target, key)?;
             this.remotes
-                .stage(target.owner, target.log_id, mutation, key, value)
+                .stage(target.owner, target.log_id, mutation, key, value)?;
+            this.writes = true;
+            Ok(())
         })
     }
+
     pub fn scan(
         &mut self,
         target: &Target,
@@ -616,6 +984,7 @@ impl Transaction<'_, '_> {
             ));
         }
         self.attempt(|this| {
+            this.access_owner(target.owner)?;
             let action = Action::Scan {
                 access: target.access.clone(),
                 lower,
@@ -663,22 +1032,35 @@ impl Transaction<'_, '_> {
             durable: None,
             receipt: self.receipt.take(),
             registered: false,
+            registration: None,
+            read_only_view: self.read_view.is_some() && !self.writes,
         };
-        let result = match commit::coordinate(&mut effects) {
+        let completion = commit::coordinate(&mut effects);
+        let acknowledged = completion.as_ref().ok().filter(|c| c.acknowledged).map(|c| c.outcome);
+        let mut result = match completion {
             Ok(completion) if completion.outcome == Outcome::Commit && completion.acknowledged => {
                 Ok(())
             }
             Ok(completion) if completion.outcome == Outcome::Abort && completion.acknowledged => {
                 Err(completion
                     .failure
-                    .filter(|error| {
-                        matches!(
+                    .map(|error| {
+                        if matches!(
                             error.code,
                             ErrorCode::Conflict
                                 | ErrorCode::RouteChanged
                                 | ErrorCode::Busy
                                 | ErrorCode::Capacity
-                        )
+                        ) {
+                            error
+                        } else {
+                            // Abort is confirmed at every participant. Keep it
+                            // retryable, but retain the failure that caused it.
+                            Error::new(
+                                ErrorCode::Conflict,
+                                format!("transaction aborted by coordinator: {error}"),
+                            )
+                        }
                     })
                     .unwrap_or_else(|| {
                         Error::new(ErrorCode::Conflict, "transaction aborted by coordinator")
@@ -695,9 +1077,43 @@ impl Transaction<'_, '_> {
         };
         if matches!(&result, Err(error) if !matches!(error.code, ErrorCode::Conflict | ErrorCode::RouteChanged | ErrorCode::Busy | ErrorCode::Capacity | ErrorCode::Invalid))
         {
+            let registered = effects.registered;
+            let registration = effects.registration.take();
+            // No Prepare can have been sent if registration did not return.
+            // Keep its exact descriptor if its acknowledgement was lost.
+            if !registered && self.read_view_requested
+                && self.cancel_unprepared(registration).is_ok()
+            {
+                return Err(Error::new(ErrorCode::Conflict, "unprepared transaction was durably aborted"));
+            }
             *self.client_fenced = true;
-            self.retain_snapshot = !effects.registered;
+            self.retain_snapshot = !registered;
+            if !registered {
+                result = result.map_err(|error| Error::new(ErrorCode::Unknown, error.to_string()));
+            }
         }
+        let mut export_failure = None;
+        for view in self.prior_read_views.iter().chain(self.exported_read_view.iter()) {
+            if let Some(outcome) = acknowledged {
+                if let Err(error) = view.activate(outcome) {
+                    if result.is_ok() {
+                        export_failure.get_or_insert_with(|| Error::new(ErrorCode::CommittedFailure,
+                            format!("transaction committed but its read view failed: {error}")));
+                    }
+                }
+            } else { view.abandon_pending(); }
+        }
+        for connection in self.prior_connections.iter().chain(self.exported_connection.iter()) {
+            if let Some(outcome) = acknowledged {
+                if let Err(error) = connection.activate(outcome) {
+                    if result.is_ok() {
+                        export_failure.get_or_insert_with(|| Error::new(ErrorCode::CommittedFailure,
+                            format!("transaction committed but its connection lease failed: {error}")));
+                    }
+                }
+            } else { connection.abandon_pending(); }
+        }
+        if let Some(error) = export_failure { return Err(error); }
         result
     }
     pub fn abort(mut self) -> Result<()> {
@@ -708,22 +1124,80 @@ impl Transaction<'_, '_> {
             return Ok(());
         }
         self.finished = true;
-        self.remotes.abort().map_err(|error| {
+        let result = self.remotes.abort();
+        let result = if result.is_err() && self.read_view_requested {
+            self.cancel_unprepared(None)
+        } else {
+            result
+        };
+        let result = result.map_err(|error| {
             *self.client_fenced = true;
             self.retain_snapshot = true;
             Error::new(
                 ErrorCode::Unknown,
                 format!("transaction cleanup was not confirmed: {error}"),
             )
-        })
+        });
+        let mut export_failure = None;
+        for view in self.prior_read_views.iter().chain(self.exported_read_view.iter()) {
+            if result.is_ok() {
+                if let Err(error) = view.activate(Outcome::Abort) {
+                    export_failure.get_or_insert_with(|| Error::new(ErrorCode::Closed,
+                        format!("transaction aborted but its read view failed: {error}")));
+                }
+            } else { view.abandon_pending(); }
+        }
+        for connection in self.prior_connections.iter().chain(self.exported_connection.iter()) {
+            if result.is_ok() {
+                if let Err(error) = connection.activate(Outcome::Abort) {
+                    export_failure.get_or_insert_with(|| Error::new(ErrorCode::Closed,
+                        format!("transaction aborted but its connection lease failed: {error}")));
+                }
+            } else { connection.abandon_pending(); }
+        }
+        if let Some(error) = export_failure { return Err(error); }
+        result
+    }
+
+    /// This path is reachable only before any Prepare was sent. Ordinary Abort
+    /// can lose an old lease after restart. A saved Abort lets every original
+    /// authority confirm cleanup without opening a replacement read view.
+    fn cancel_unprepared(&mut self, registration: Option<journal::Transaction>) -> Result<()> {
+        use sto_core::clock::distributed::{CommitTime, DistributedTerm};
+        let transaction = if let Some(transaction) = registration {
+            transaction
+        } else {
+            let term = DistributedTerm::new(self.remotes.identity().term)
+                .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
+            journal::Transaction {
+                version: journal::VERSION,
+                id: self.remotes.transaction_id(),
+                // Abort publishes no rows and needs no commit timestamp. This
+                // valid descriptor is never used to send Lock or Prepare.
+                commit_time: CommitTime::new(MakoTimestamp::new(0, 0, 1).unwrap(), term),
+                durable: self.store.journal.durable(),
+                members: self.remotes.members(),
+            }
+        };
+        transaction.validate()?;
+        self.store.journal.apply(&Record::Begin(transaction.clone()))?;
+        if crate::prepared::local_decision(&self.store, &transaction, true)? != Some(Outcome::Abort) {
+            return Err(Error::new(ErrorCode::Unknown, "cancellation has no saved Abort"));
+        }
+        match resolve_transaction(self.network.clone(), self.store.clone(), transaction.id, self.timeout)? {
+            Outcome::Abort => Ok(()),
+            Outcome::Commit => Err(Error::new(ErrorCode::Unknown, "cancellation resolved as Commit")),
+        }
     }
 }
 impl Drop for Transaction<'_, '_> {
     fn drop(&mut self) {
+        for view in self.prior_read_views.iter().chain(self.exported_read_view.iter()) { view.abandon_pending(); }
+        for connection in self.prior_connections.iter().chain(self.exported_connection.iter()) { connection.abandon_pending(); }
         let _ = self.abort_inner();
         if self.retain_snapshot {
             if let Some(protection) = self.protection.take() {
-                self.store.quarantine(protection);
+                self.store.quarantine_transaction(self.remotes.transaction_id(), protection);
             }
         }
     }
@@ -737,16 +1211,22 @@ struct NativeEffects<'a> {
     durable: Option<bool>,
     receipt: Option<GatewayReceipt>,
     registered: bool,
+    registration: Option<journal::Transaction>,
+    read_only_view: bool,
 }
 impl Effects for NativeEffects<'_> {
     fn participants(&self) -> usize {
         self.owners.len()
     }
     fn lock(&mut self, member: usize) -> Result<()> {
-        match self
-            .remotes
-            .transaction_call(self.owners[member], TransactionAction::Lock)?
-        {
+        match self.remotes.transaction_call(
+            self.owners[member],
+            if self.read_only_view {
+                TransactionAction::LockReadView
+            } else {
+                TransactionAction::Lock
+            },
+        )? {
             TransactionValue::Locked { timestamp, durable } => {
                 if !timestamp.is_valid() {
                     return Err(Error::new(
@@ -770,6 +1250,7 @@ impl Effects for NativeEffects<'_> {
             )),
         }
     }
+
     fn register(&mut self) -> Result<journal::Transaction> {
         use sto_core::clock::distributed::{CommitTime, DistributedTerm};
         let origin = self
@@ -791,10 +1272,15 @@ impl Effects for NativeEffects<'_> {
             members: self.remotes.members(),
         };
         transaction.validate()?;
+        self.registration = Some(transaction.clone());
         self.store
             .journal
             .apply(&Record::Begin(transaction.clone()))?;
+        #[cfg(feature = "test-hooks")]
+        registration_reply::after(transaction.id)?;
         self.registered = true;
+        #[cfg(feature = "test-hooks")]
+        completion_pause::registered(transaction.id)?;
         Ok(transaction)
     }
     fn prepare(&mut self, member: usize, transaction: &journal::Transaction) -> Result<()> {
@@ -843,7 +1329,11 @@ impl Effects for NativeEffects<'_> {
                 outcome,
             },
         )? {
-            TransactionValue::Completed(saved) if saved == outcome => Ok(()),
+            TransactionValue::Completed(saved) if saved == outcome => {
+                #[cfg(feature = "test-hooks")]
+                completion_pause::after(transaction.id, self.owners[member], outcome)?;
+                Ok(())
+            }
             _ => Err(Error::new(
                 ErrorCode::Unknown,
                 "missing participant completion acknowledgement",
@@ -856,3 +1346,168 @@ impl Effects for NativeEffects<'_> {
             .map(|_| ())
     }
 }
+
+
+/// Drop a saved registration's acknowledgement for one exact attempt.
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod registration_reply {
+    use super::{journal::TransactionId, Error, ErrorCode, Result};
+    use std::sync::Mutex;
+
+    static LOST: Mutex<Option<TransactionId>> = Mutex::new(None);
+    pub struct Guard(TransactionId);
+    pub fn lose_once(id: TransactionId) -> Result<Guard> {
+        let mut lost = LOST.lock().expect("registration reply injection");
+        if lost.is_some() {
+            return Err(Error::new(ErrorCode::Busy, "registration reply injection occupied"));
+        }
+        *lost = Some(id);
+        Ok(Guard(id))
+    }
+    pub(super) fn after(id: TransactionId) -> Result<()> {
+        let mut lost = LOST.lock().expect("registration reply injection");
+        if *lost == Some(id) {
+            lost.take();
+            return Err(Error::new(ErrorCode::Transport, "injected lost registration acknowledgement"));
+        }
+        Ok(())
+    }
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let mut lost = LOST.lock().expect("registration reply injection");
+            if *lost == Some(self.0) {
+                lost.take();
+            }
+        }
+    }
+}
+
+/// Controlled native completion schedules. Absent from production builds.
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod completion_pause {
+    use super::{journal::TransactionId, Error, ErrorCode, Outcome, Result};
+    use std::{
+        sync::{mpsc, Mutex},
+        time::Duration,
+    };
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Point {
+        Registered,
+        Applied(u32),
+    }
+
+    struct Hook {
+        id: TransactionId,
+        point: Point,
+        reached: mpsc::SyncSender<()>,
+        release: mpsc::Receiver<()>,
+    }
+    static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
+
+    pub struct Pause {
+        id: TransactionId,
+        point: Point,
+        reached: mpsc::Receiver<()>,
+        release: mpsc::SyncSender<()>,
+    }
+    /// Pause this exact attempt after the owner's saved Commit is installed and
+    /// acknowledged. Other participants have prepared, but need not be complete.
+    pub fn arm(id: TransactionId, owner: u32) -> Result<Pause> {
+        arm_at(id, Point::Applied(owner))
+    }
+    /// Stop after durable registration, before issuing the first prepare.
+    pub fn before_prepare(id: TransactionId) -> Result<Pause> {
+        arm_at(id, Point::Registered)
+    }
+    fn arm_at(id: TransactionId, point: Point) -> Result<Pause> {
+        let mut slot = HOOK.lock().expect("completion test hook");
+        if slot.is_some() {
+            return Err(Error::new(
+                ErrorCode::Busy,
+                "completion test hook already armed",
+            ));
+        }
+        let (reached_tx, reached_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        *slot = Some(Hook {
+            id,
+            point,
+            reached: reached_tx,
+            release: release_rx,
+        });
+        Ok(Pause {
+            id,
+            point,
+            reached: reached_rx,
+            release: release_tx,
+        })
+    }
+    impl Pause {
+        pub fn wait(&self, timeout: Duration) -> Result<()> {
+            self.reached
+                .recv_timeout(timeout)
+                .map_err(|e| Error::new(ErrorCode::Transport, format!("completion pause: {e}")))
+        }
+        pub fn resume(self) {
+            drop(self);
+        }
+    }
+    impl Drop for Pause {
+        fn drop(&mut self) {
+            let mut slot = HOOK.lock().expect("completion test hook");
+            if slot
+                .as_ref()
+                .is_some_and(|hook| hook.id == self.id && hook.point == self.point)
+            {
+                slot.take();
+            }
+            // Also release on test unwind, before the scope joins its writer.
+            let _ = self.release.try_send(());
+        }
+    }
+    pub(super) fn after(id: TransactionId, owner: u32, outcome: Outcome) -> Result<()> {
+        if outcome != Outcome::Commit {
+            return Ok(());
+        }
+        reach(id, Point::Applied(owner))
+    }
+    pub(super) fn registered(id: TransactionId) -> Result<()> {
+        reach(id, Point::Registered)
+    }
+    fn reach(id: TransactionId, point: Point) -> Result<()> {
+        let hook = {
+            let mut slot = HOOK.lock().expect("completion test hook");
+            if slot
+                .as_ref()
+                .is_some_and(|hook| hook.id == id && hook.point == point)
+            {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        if let Some(hook) = hook {
+            if hook.reached.send(()).is_err() {
+                return Ok(());
+            }
+            hook.release
+                .recv_timeout(Duration::from_secs(20))
+                .map_err(|e| {
+                    Error::new(ErrorCode::Unknown, format!("completion pause expired: {e}"))
+                })?;
+        }
+        Ok(())
+    }
+}
+
+#[path = "checkpoint_client.rs"]
+mod checkpoint_client;
+pub use checkpoint_client::ShardCheckpoint;
+
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+#[path = "checkpoint_pause.rs"]
+pub mod checkpoint_pause;

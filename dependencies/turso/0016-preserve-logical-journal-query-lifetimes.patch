@@ -1,0 +1,808 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 678b7f9a3..7903581ee 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -565,6 +565,9 @@ pub struct Connection {
+     /// This is currently only 0 or 1. We return Busy instead of allowing a
+     /// second same-connection writer to start.
+     pub(crate) n_active_writes: AtomicI32,
++    /// Logical journal-mode statements hold implicit completion open without
++    /// excluding a data writer or opening a storage read view themselves.
++    pub(crate) n_active_logical_journals: AtomicI32,
+     /// Number of active root statements currently executing on this connection.
+     /// This is Turso's equivalent of SQLite's top-level active-VDBE count
+     /// (`db->nVdbeActive`) for user statements, excluding internal helpers and
+diff --git a/core/database.rs b/core/database.rs
+index 621dcc495..672d69f28 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3142,6 +3142,7 @@ impl Database {
+             triggers_enabled: AtomicBool::new(true),
+             writes_stored_values: AtomicBool::new(false),
+             n_active_writes: AtomicI32::new(0),
++            n_active_logical_journals: AtomicI32::new(0),
+             n_active_root_statements: AtomicI32::new(0),
+             n_active_blob_statements: AtomicI32::new(0),
+             n_active_read_statements: AtomicI32::new(0),
+diff --git a/core/statement.rs b/core/statement.rs
+index d5867475e..5e66d63a5 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -1129,8 +1129,10 @@ impl Statement {
+         // already exposed. Reprepare against that view's schema; ending it here
+         // would make both cursors observe a newer snapshot midway through use.
+         let shared_logical_view = conn.logical_session.is_some()
+-            && conn.n_active_read_statements.load(Ordering::SeqCst)
+-                > i32::from(self.state.is_active_read);
++            && (conn.n_active_read_statements.load(Ordering::SeqCst)
++                > i32::from(self.state.is_active_read)
++                || conn.n_active_logical_journals.load(Ordering::SeqCst)
++                    > i32::from(self.state.is_active_logical_journal));
+         if conn.get_auto_commit() && has_implicit_txn_state && !shared_logical_view {
+             conn.rollback_current_txn_state(&main_pager, true);
+             self.state.auto_txn_cleanup = vdbe::TxnCleanup::None;
+@@ -1742,14 +1744,13 @@ impl Statement {
+         let mut statement_failed = false;
+         if self.state.execution_state.is_running() {
+             if self.query_mode == QueryMode::Normal
+-                && self.program.change_cnt_on
++                && (self.program.change_cnt_on || self.state.is_active_logical_journal)
+                 && self.has_returned_row
+                 && !self.state.logical_commit_busy
+             {
+-                // Write statement with RETURNING, user got at least one Row.
+-                // With ephemeral-buffered RETURNING, ALL DML completed before any
+-                // rows were yielded. The remaining work is just the scan-back
+-                // (in-memory) + Halt. Commit the transaction via halt().
++                // Buffered RETURNING has finished its writes before Row.
++                // A journal query may also own later implicit writes. Both
++                // finish through Halt when their returned row is abandoned.
+                 let mut halt_completed = false;
+                 loop {
+                     match vdbe::execute::halt(
+@@ -1805,18 +1806,34 @@ impl Statement {
+ 
+                 statement_failed = !halt_completed;
+                 if !halt_completed {
++                    // Reset cannot retry a declined implicit commit. Treat
++                    // precommit BUSY as abandonment so abort rolls back, while
++                    // preserving BUSY as the reset result after cleanup.
++                    let abandon_busy_commit = self.state.logical_commit_busy;
++                    let cause = if abandon_busy_commit {
++                        None
++                    } else {
++                        reset_error.as_ref()
++                    };
+                     if let Err(abort_err) = self.program.abort(
+                         &self.connection,
+                         &self.pager,
+-                        reset_error.as_ref(),
++                        cause,
+                         &mut self.state,
+                         self.counted_as_active_root,
+                     ) {
+-                        capture_reset_error(
+-                            &mut reset_error,
+-                            abort_err,
+-                            "Abort failed during statement reset",
+-                        );
++                        if abandon_busy_commit {
++                            reset_error = Some(LimboError::LogicalCleanupFailure {
++                                operation: Box::new(reset_error.take().unwrap_or(LimboError::Busy)),
++                                cleanup: Box::new(abort_err),
++                            });
++                        } else {
++                            capture_reset_error(
++                                &mut reset_error,
++                                abort_err,
++                                "Abort failed during statement reset",
++                            );
++                        }
+                     }
+                 }
+             } else {
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index cb9fd8400..bfeb4ac8c 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -4023,15 +4023,30 @@ pub fn halt(
+             let deferred_violations = connection.fk_deferred_violations.swap(0, Ordering::AcqRel);
+             if deferred_violations > 0 {
+                 vtab_rollback_all(connection)?;
+-                if let Some(mv_store) = mv_store.as_ref() {
+-                    if let Some(tx_id) = connection.get_mv_tx_id() {
+-                        mv_store.rollback_tx(tx_id, pager.clone(), connection, MAIN_DB_ID);
+-                    }
+-                    pager.end_read_tx();
++                if connection.logical_session.is_some() {
++                    let keep_read = connection.n_active_read_statements.load(Ordering::SeqCst)
++                        > i32::from(state.is_active_read);
++                    let cleanup = connection
++                        .rollback_current_txn_state_with_read_view(pager, true, keep_read);
++                    return Err(Program::error_after_cleanup(
++                        connection,
++                        LimboError::ForeignKeyConstraint(
++                            "FOREIGN KEY constraint failed".to_string(),
++                        ),
++                        cleanup,
++                    )
++                    .into());
+                 } else {
+-                    pager.rollback_tx(connection);
++                    if let Some(mv_store) = mv_store.as_ref() {
++                        if let Some(tx_id) = connection.get_mv_tx_id() {
++                            mv_store.rollback_tx(tx_id, pager.clone(), connection, MAIN_DB_ID);
++                        }
++                        pager.end_read_tx();
++                    } else {
++                        pager.rollback_tx(connection);
++                    }
++                    connection.set_tx_state(TransactionState::None);
+                 }
+-                connection.set_tx_state(TransactionState::None);
+                 return Err(LimboError::ForeignKeyConstraint(
+                     "FOREIGN KEY constraint failed".to_string(),
+                 )
+@@ -4994,7 +5009,12 @@ pub fn op_transaction_inner(
+                         conn.materialize_logical_savepoints()?;
+                     }
+                     if conn.get_auto_commit() && !conn.is_nested_stmt() {
+-                        state.auto_txn_cleanup = TxnCleanup::RollbackTxn;
++                        state.auto_txn_cleanup =
++                            if conn.n_active_logical_journals.load(Ordering::SeqCst) > 0 {
++                                TxnCleanup::None
++                            } else {
++                                TxnCleanup::RollbackTxn
++                            };
+                     }
+                 } else if let Some(mv_store) = mv_store.as_ref() {
+                     if is_secondary_db {
+@@ -5443,7 +5463,10 @@ pub fn op_transaction_inner(
+                                 WriteBaseline::capture(mv_store.as_deref(), connection, &pager);
+                         }
+                     }
+-                    if is_main_db && in_explicit_txn && state.has_stmt_transaction {
++                    if is_main_db
++                        && (in_explicit_txn || state.logical_statement.is_some())
++                        && state.has_stmt_transaction
++                    {
+                         state.auto_txn_cleanup = TxnCleanup::RollbackSavepoint;
+                     }
+                 }
+@@ -5451,6 +5474,7 @@ pub fn op_transaction_inner(
+                     && is_main_db
+                     && auto_commit
+                     && state.auto_txn_cleanup == TxnCleanup::None
++                    && connection.n_active_logical_journals.load(Ordering::SeqCst) == 0
+                 {
+                     let active_root_statements =
+                         connection.n_active_root_statements.load(Ordering::SeqCst);
+@@ -5599,7 +5623,8 @@ pub fn op_auto_commit(
+     if valid_transition {
+         if (matches!(tx_op, TxOp::Commit)
+             || (matches!(tx_op, TxOp::Rollback) && conn.logical_session.is_none()))
+-            && conn.n_active_writes.load(Ordering::SeqCst) > 0
++            && (conn.n_active_writes.load(Ordering::SeqCst) > 0
++                || conn.n_active_logical_journals.load(Ordering::SeqCst) > 0)
+         {
+             return Err(LimboError::StatementsInProgress(match tx_op {
+                 TxOp::Commit => "cannot commit transaction",
+@@ -5783,7 +5808,8 @@ pub fn op_savepoint(
+     // Logical rollback invalidates the suspended writer. Opening/releasing a
+     // savepoint still waits for that writer; native storage keeps its guard.
+     if !conn.is_nested_stmt()
+-        && conn.n_active_writes.load(Ordering::SeqCst) > 0
++        && (conn.n_active_writes.load(Ordering::SeqCst) > 0
++            || conn.n_active_logical_journals.load(Ordering::SeqCst) > 0)
+         && (!matches!(*op, SavepointOp::RollbackTo) || conn.logical_session.is_none())
+     {
+         return Err(LimboError::StatementsInProgress(match *op {
+@@ -14374,6 +14400,12 @@ pub fn op_destroy(
+     check_db_write_allowed(program, state, None)?;
+     if *db == crate::MAIN_DB_ID {
+         if let Some(session) = &connection.logical_session {
++            // Journal-mode VMs count as readers for SQLite's Destroy guard,
++            // although they hold no storage cursor. The statement savepoint
++            // restores any schema rows already removed by this DROP.
++            if connection.n_active_logical_journals.load(Ordering::SeqCst) > 0 {
++                return Err(LimboError::TableLocked.into());
++            }
+             return_if_io!(state, session.destroy_tree(*root));
+             state.registers[*former_root_reg].set_int(0);
+             state.pc += 1;
+@@ -19639,6 +19671,12 @@ pub fn op_journal_mode(
+             .into());
+         }
+         let mode = session.journal_mode(new_mode.as_deref())?;
++        if !connection.is_nested_stmt() && !state.is_active_logical_journal {
++            connection
++                .n_active_logical_journals
++                .fetch_add(1, Ordering::SeqCst);
++            state.is_active_logical_journal = true;
++        }
+         state.registers[*dest].set_text(Text::new(mode))?;
+         state.pc += 1;
+         return Ok(InsnFunctionStepResult::Step);
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index d869796db..b4a89eb79 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1255,6 +1255,8 @@ pub struct ProgramState {
+     uses_subjournal: bool,
+     /// Whether this statement is an active write inside an explicit transaction.
+     pub(crate) is_active_write: bool,
++    /// This root statement has executed a logical JournalMode instruction.
++    pub(crate) is_active_logical_journal: bool,
+     /// Whether this statement has passed a `Transaction` instruction and is
+     /// counted in `Connection::n_active_read_statements`.
+     pub(crate) is_active_read: bool,
+@@ -1382,6 +1384,7 @@ impl ProgramState {
+             ephemeral_temp_files: HashMap::default(),
+             uses_subjournal: false,
+             is_active_write: false,
++            is_active_logical_journal: false,
+             is_active_read: false,
+             is_active_destroy: false,
+             tx_read_only_at_start: false,
+@@ -1476,7 +1479,7 @@ impl ProgramState {
+ 
+     pub fn reset(&mut self, max_registers: Option<usize>, max_cursors: Option<usize>) {
+         turso_assert!(
+-            !self.is_active_read && !self.is_active_destroy,
++            !self.is_active_read && !self.is_active_destroy && !self.is_active_logical_journal,
+             "resetting a statement still counted as an active reader"
+         );
+         self.io_completions = None;
+@@ -1605,9 +1608,15 @@ impl ProgramState {
+         self.pending_fresh_tx = None;
+     }
+ 
+-    /// Removes this statement from the connection's counts of reading and
+-    /// dropping statements. The next `Transaction` instruction counts it again.
++    /// Release database activity counts when the statement finishes or resets.
+     pub(crate) fn stop_counting_as_reader(&mut self, connection: &Connection) {
++        if self.is_active_logical_journal {
++            let previous = connection
++                .n_active_logical_journals
++                .fetch_sub(1, Ordering::SeqCst);
++            turso_assert!(previous > 0, "journal statement count underflow");
++            self.is_active_logical_journal = false;
++        }
+         if self.is_active_read {
+             connection
+                 .n_active_read_statements
+@@ -1672,6 +1681,29 @@ impl ProgramState {
+             );
+         }
+         if connection.logical_session.is_some() {
++            let journals = connection.n_active_logical_journals.load(Ordering::SeqCst);
++            if journals > i32::from(self.is_active_logical_journal) {
++                return false;
++            }
++            if connection.get_auto_commit() {
++                // The final journal query publishes deferred writes, even if
++                // data readers remain. It takes no view for a bare query.
++                let finishes_journal = self.is_active_logical_journal
++                    && active_writers == 0
++                    && match connection.get_tx_state() {
++                        TransactionState::Write { .. } => true,
++                        TransactionState::Read => {
++                            connection.n_active_read_statements.load(Ordering::SeqCst) == 0
++                        }
++                        _ => false,
++                    };
++                // A data writer may outlive the journal query that made it
++                // use a statement savepoint. It now owns implicit completion.
++                if finishes_journal || self.is_active_write {
++                    self.auto_txn_cleanup = TxnCleanup::RollbackTxn;
++                    return true;
++                }
++            }
+             // A cursor opened inside BEGIN can outlive COMMIT. It then owns
+             // cleanup of the retained implicit read view, just like a cursor
+             // that originally opened in autocommit mode.
+@@ -1918,9 +1950,9 @@ impl ProgramState {
+     /// Attached DB savepoints are opened per-DB in `op_transaction_inner`
+     /// when each DB's Transaction opcode is executed.
+     ///
+-    /// Pager/MVCC savepoints are only opened for write statements inside an
+-    /// explicit transaction. In autocommit mode, a statement abort is a
+-    /// transaction abort, so savepoints are unnecessary.
++    /// A write needs a savepoint inside an explicit transaction, or when a
++    /// logical journal statement holds earlier implicit writes open. Other
++    /// autocommit writers can undo the whole transaction on statement abort.
+     pub fn begin_statement(
+         &mut self,
+         connection: &Connection,
+@@ -1928,7 +1960,9 @@ impl ProgramState {
+         write: bool,
+     ) -> IOResultOr<()> {
+         let in_explicit_txn = !connection.auto_commit.load(Ordering::SeqCst);
+-        if write && in_explicit_txn {
++        let joined_logical_txn = connection.logical_session.is_some()
++            && connection.n_active_logical_journals.load(Ordering::SeqCst) > 0;
++        if write && (in_explicit_txn || joined_logical_txn) {
+             // A statement mark covers schema and data in the same backend transaction.
+             if let Some(session) = &connection.logical_session {
+                 let mark = session.savepoint()?;
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index 13e0de1c4..3b868a172 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -313,10 +313,21 @@ PRAGMA journal_mode = wal;
+ Turso supports WAL (Write-Ahead Logging) mode. Rollback journal modes (DELETE, TRUNCATE, PERSIST, MEMORY) are not supported.
+ 
+ Logical storage providers handle this pragma through `Session::journal_mode`
+-when the statement executes. Mako reports `wal` as its fixed SQL concurrency
+-policy. Querying the policy or requesting WAL again does not open, commit or
+-roll back a transaction. As in SQLite, an unknown mode returns the current mode.
+-Mako rejects other recognized modes, including OFF and Turso's native MVCC mode.
++when the statement executes. Mako persists a WAL or rollback concurrency
++policy when initializing a database. Rollback connections accept DELETE,
++TRUNCATE, PERSIST and MEMORY. Switching between WAL and rollback at runtime,
++OFF and Turso's native MVCC mode are not yet supported. An unknown mode returns
++the current mode.
++
++A logical journal-mode query opens no storage transaction itself. Its unfinished
++result cursor holds later implicit reads and writes on the same connection
++open. The last journal cursor finishes deferred writes on Done, reset or close,
++while unfinished data readers retain their view. Explicit COMMIT, SAVEPOINT and
++RELEASE return BUSY until the query finishes. ROLLBACK and ROLLBACK TO remain
++available. DROP TABLE and DROP INDEX return LOCKED while the query is open.
++Statement ABORT preserves earlier private writes. Deferred foreign-key failure,
++interruption or declined BUSY at implicit completion rolls back the deferred
++transaction. A lost commit reply remains owned by the original backend attempt.
+ 
+ For Mako, WAL compatibility describes SQL transaction behavior. Mako's own
+ logging configuration controls durability; no SQLite WAL file stores user data.
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index e9f1b95f8..698c03344 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -2709,3 +2709,446 @@ fn logical_precommit_busy_rolls_back_plain_and_fail_writes_before_restart() {
+         );
+     }
+ }
++
++#[test]
++fn logical_journal_query_defers_writes_until_done_reset_or_drop() {
++    for finish in 0..3 {
++        let (model, conn) = journal_query_fixture();
++        let empty = conn.get_tx_state();
++        let version = model.store.lock().unwrap().version;
++        let mut query = conn.prepare("PRAGMA journal_mode").unwrap();
++        assert!(matches!(query.step().unwrap(), turso_core::StepResult::Row));
++        assert_eq!(conn.get_tx_state(), empty);
++        conn.execute("INSERT INTO t VALUES(2,20)").unwrap();
++        assert!(conn.is_in_write_tx());
++        assert_eq!(model.store.lock().unwrap().version, version);
++        assert_eq!(
++            conn.execute("SAVEPOINT s")
++                .unwrap_err()
++                .sqlite_result_code(),
++            5
++        );
++        match finish {
++            0 => assert!(matches!(
++                query.step().unwrap(),
++                turso_core::StepResult::Done
++            )),
++            1 => query.reset().unwrap(),
++            _ => {}
++        }
++        drop(query);
++        assert_eq!(conn.get_tx_state(), empty);
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(2)]]
++        );
++    }
++}
++
++#[test]
++fn logical_journal_query_blocks_commit_but_survives_rollback() {
++    for (begin, finish) in [("BEGIN", "COMMIT"), ("SAVEPOINT s", "RELEASE s")] {
++        let (model, conn) = journal_query_fixture();
++        conn.execute(begin).unwrap();
++        let mut query = conn.prepare("PRAGMA journal_mode").unwrap();
++        assert!(matches!(query.step().unwrap(), turso_core::StepResult::Row));
++        conn.execute("INSERT INTO t VALUES(2,20)").unwrap();
++        assert_eq!(conn.execute(finish).unwrap_err().sqlite_result_code(), 5);
++        assert!(!conn.get_auto_commit());
++        conn.execute("ROLLBACK; INSERT INTO t VALUES(3,30)")
++            .unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(1)]]
++        );
++        drop(query);
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT id FROM t WHERE id<>1"),
++            vec![vec![rusqlite::types::Value::Integer(3)]]
++        );
++    }
++}
++
++#[test]
++fn logical_journal_query_keeps_prior_writes_on_statement_abort_or_fail() {
++    for fail in [false, true] {
++        let (model, conn) = journal_query_fixture();
++        let mut query = conn.prepare("PRAGMA journal_mode").unwrap();
++        assert!(matches!(query.step().unwrap(), turso_core::StepResult::Row));
++        conn.execute("INSERT INTO t VALUES(2,20)").unwrap();
++        let sql = if fail {
++            "INSERT OR FAIL INTO t VALUES(3,30),(4,20)"
++        } else {
++            "INSERT INTO t VALUES(3,30),(4,20)"
++        };
++        assert_eq!(conn.execute(sql).unwrap_err().sqlite_result_code(), 19);
++        let count = if fail { 3 } else { 2 };
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(count)]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(1)]]
++        );
++        drop(query);
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(count)]]
++        );
++    }
++}
++
++#[test]
++fn logical_journal_query_last_cursor_commits_and_preserves_data_reader() {
++    let (model, conn) = journal_query_fixture();
++    let empty = conn.get_tx_state();
++    let mut first = conn.prepare("PRAGMA journal_mode").unwrap();
++    let mut last = conn.prepare("PRAGMA journal_mode=WAL").unwrap();
++    assert!(matches!(first.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(last.step().unwrap(), turso_core::StepResult::Row));
++    conn.execute("INSERT INTO t VALUES(2,20)").unwrap();
++    let mut reader = conn.prepare("SELECT id FROM t ORDER BY id").unwrap();
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    drop(first);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++    drop(last);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(2)]]
++    );
++    assert_ne!(conn.get_tx_state(), empty);
++    assert!(!conn.is_in_write_tx());
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(reader.row().unwrap().get::<i64>(0).unwrap(), 2);
++    drop(reader);
++    assert_eq!(conn.get_tx_state(), empty);
++}
++
++#[test]
++fn logical_journal_query_rolls_back_deferred_fk_or_interrupted_writes() {
++    for interrupted in [false, true] {
++        let (model, conn) = journal_query_fixture();
++        let empty = conn.get_tx_state();
++        conn.execute("PRAGMA foreign_keys=ON; CREATE TABLE child(id INTEGER REFERENCES t(id) DEFERRABLE INITIALLY DEFERRED)").unwrap();
++        let mut query = conn.prepare("PRAGMA journal_mode").unwrap();
++        assert!(matches!(query.step().unwrap(), turso_core::StepResult::Row));
++        conn.execute("INSERT INTO child VALUES(99)").unwrap();
++        if interrupted {
++            conn.interrupt();
++        }
++        if interrupted {
++            assert!(matches!(
++                query.step().unwrap(),
++                turso_core::StepResult::Interrupt
++            ));
++        } else {
++            assert_eq!(query.step().unwrap_err().sqlite_result_code(), 19);
++        }
++        drop(query);
++        assert_eq!(conn.get_tx_state(), empty);
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM child"),
++            vec![vec![rusqlite::types::Value::Integer(0)]]
++        );
++        conn.execute("INSERT INTO child VALUES(1)").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM child"),
++            vec![vec![rusqlite::types::Value::Integer(1)]]
++        );
++    }
++}
++
++#[test]
++fn logical_journal_query_owns_pending_commit_and_unknown_outcome() {
++    for unknown in [false, true] {
++        let (model, conn) = journal_query_fixture();
++        let mut query = conn.prepare("PRAGMA journal_mode").unwrap();
++        assert!(matches!(query.step().unwrap(), turso_core::StepResult::Row));
++        conn.execute("INSERT INTO t VALUES(2,20)").unwrap();
++        let completion = Completion::new_wait();
++        *model.pause_commit.lock().unwrap() = Some(completion.clone());
++        assert!(matches!(query.step().unwrap(), turso_core::StepResult::IO));
++        assert_eq!(
++            conn.execute("INSERT INTO t VALUES(3,30)")
++                .unwrap_err()
++                .sqlite_result_code(),
++            5
++        );
++        if unknown {
++            completion.error(turso_core::CompletionError::IOError(
++                std::io::ErrorKind::Other,
++                "journal commit reply for attempt query-73",
++            ));
++            let error = query.step().unwrap_err();
++            assert_eq!(error.sqlite_result_code(), 10, "{error}");
++            assert!(error.to_string().contains("query-73"), "{error}");
++            assert!(matches!(error, LimboError::LogicalCleanupFailure { .. }));
++        } else {
++            completion.complete(0);
++            assert!(matches!(
++                query.step().unwrap(),
++                turso_core::StepResult::Done
++            ));
++        }
++        drop(query);
++        drop(conn);
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(2)]]
++        );
++    }
++}
++
++#[test]
++fn logical_journal_query_holds_later_read_view_without_opening_one_itself() {
++    let (model, conn) = journal_query_fixture();
++    let empty = conn.get_tx_state();
++    let mut bare = conn.prepare("PRAGMA journal_mode").unwrap();
++    let events = model.store.lock().unwrap().events.len();
++    assert!(matches!(bare.step().unwrap(), turso_core::StepResult::Row));
++    assert!(matches!(bare.step().unwrap(), turso_core::StepResult::Done));
++    let after = model.store.lock().unwrap().events.len();
++    assert_eq!(after, events);
++    drop(bare);
++    let mut journal = conn.prepare("PRAGMA journal_mode").unwrap();
++    assert!(matches!(
++        journal.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT v FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(10)]]
++    );
++    assert_ne!(conn.get_tx_state(), empty);
++    model.open().execute("UPDATE t SET v=11").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT v FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(10)]]
++    );
++    drop(journal);
++    assert_eq!(conn.get_tx_state(), empty);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT v FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(11)]]
++    );
++}
++
++#[test]
++fn logical_journal_query_refuses_drop_without_losing_private_schema_or_rows() {
++    let (model, conn) = journal_query_fixture();
++    let mut journal = conn.prepare("PRAGMA journal_mode").unwrap();
++    assert!(matches!(
++        journal.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    conn.execute("INSERT INTO t VALUES(2,20); CREATE INDEX ix ON t(v)")
++        .unwrap();
++    for sql in ["DROP TABLE t", "DROP INDEX ix"] {
++        assert_eq!(
++            conn.execute(sql).unwrap_err().sqlite_result_code(),
++            6,
++            "{sql}"
++        );
++        assert!(conn.is_in_write_tx());
++    }
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT v FROM t INDEXED BY ix ORDER BY v"),
++        vec![
++            vec![rusqlite::types::Value::Integer(10)],
++            vec![rusqlite::types::Value::Integer(20)]
++        ]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++    drop(journal);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t INDEXED BY ix"),
++        vec![vec![rusqlite::types::Value::Integer(2)]]
++    );
++    conn.execute("DROP INDEX ix; DROP TABLE t").unwrap();
++}
++
++#[test]
++fn logical_journal_query_preserves_private_changes_during_schema_reprepare() {
++    let (model, conn) = journal_query_fixture();
++    let mut stale = conn.prepare("SELECT * FROM t ORDER BY id").unwrap();
++    let mut journal = conn.prepare("PRAGMA journal_mode").unwrap();
++    assert!(matches!(
++        journal.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    conn.execute("INSERT INTO t VALUES(2,20); ALTER TABLE t ADD COLUMN z DEFAULT 7")
++        .unwrap();
++    assert!(matches!(stale.step().unwrap(), turso_core::StepResult::Row));
++    assert_eq!(stale.row().unwrap().len(), 3);
++    assert_eq!(stale.row().unwrap().get::<i64>(2).unwrap(), 7);
++    assert!(matches!(stale.step().unwrap(), turso_core::StepResult::Row));
++    assert_eq!(stale.row().unwrap().get::<i64>(0).unwrap(), 2);
++    drop(stale);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++    drop(journal);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT sum(z) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(14)]]
++    );
++}
++
++#[test]
++fn logical_journal_query_can_finish_before_joined_returning_writer() {
++    let (model, conn) = journal_query_fixture();
++    let mut journal = conn.prepare("PRAGMA journal_mode").unwrap();
++    assert!(matches!(
++        journal.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    let mut writer = conn
++        .prepare("INSERT INTO t VALUES(2,20) RETURNING id")
++        .unwrap();
++    assert!(matches!(
++        writer.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    drop(journal);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++    drop(writer);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(2)]]
++    );
++}
++
++#[test]
++fn logical_journal_query_busy_completion_rolls_back_deferred_writes() {
++    for reset in [false, true] {
++        let (model, conn) = journal_query_fixture();
++        let empty = conn.get_tx_state();
++        let mut journal = conn.prepare("PRAGMA journal_mode").unwrap();
++        assert!(matches!(
++            journal.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        conn.execute("INSERT INTO t VALUES(2,20)").unwrap();
++        model.busy_commit.store(true, AtomicOrdering::SeqCst);
++        if reset {
++            assert_eq!(journal.reset().unwrap_err().sqlite_result_code(), 5);
++        } else {
++            assert!(matches!(
++                journal.step().unwrap(),
++                turso_core::StepResult::Busy
++            ));
++        }
++        assert_eq!(conn.get_tx_state(), empty);
++        drop(journal);
++        model.busy_commit.store(false, AtomicOrdering::SeqCst);
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(1)]]
++        );
++        conn.execute("INSERT INTO t VALUES(3,30)").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(2)]]
++        );
++    }
++}
++
++#[test]
++fn logical_precommit_busy_during_returning_reset_aborts_the_write() {
++    let (model, conn) = journal_query_fixture();
++    let empty = conn.get_tx_state();
++    let mut writer = conn
++        .prepare("INSERT INTO t VALUES(2,20) RETURNING id")
++        .unwrap();
++    assert!(matches!(
++        writer.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    model.busy_commit.store(true, AtomicOrdering::SeqCst);
++    assert_eq!(writer.reset().unwrap_err().sqlite_result_code(), 5);
++    assert_eq!(conn.get_tx_state(), empty);
++    drop(writer);
++    model.busy_commit.store(false, AtomicOrdering::SeqCst);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++}
++
++#[test]
++fn logical_journal_query_busy_reset_reports_failed_cleanup() {
++    let (model, conn) = journal_query_fixture();
++    let mut journal = conn.prepare("PRAGMA journal_mode").unwrap();
++    assert!(matches!(
++        journal.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    conn.execute("INSERT INTO t VALUES(2,20)").unwrap();
++    model.busy_commit.store(true, AtomicOrdering::SeqCst);
++    model.fail_rollback.store(true, AtomicOrdering::SeqCst);
++    let error = journal.reset().unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 10, "{error}");
++    assert!(error.to_string().contains("rollback failure"), "{error}");
++    assert!(matches!(error, LimboError::LogicalCleanupFailure { .. }));
++    assert!(conn.execute("INSERT INTO t VALUES(3,30)").is_err());
++    model.fail_rollback.store(false, AtomicOrdering::SeqCst);
++    model.busy_commit.store(false, AtomicOrdering::SeqCst);
++    drop(journal);
++    drop(conn);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++}
++
++#[test]
++fn logical_journal_query_deferred_fk_error_keeps_failed_rollback_detail() {
++    let (model, conn) = journal_query_fixture();
++    conn.execute("PRAGMA foreign_keys=ON; CREATE TABLE child(id INTEGER REFERENCES t(id) DEFERRABLE INITIALLY DEFERRED)").unwrap();
++    let mut journal = conn.prepare("PRAGMA journal_mode").unwrap();
++    assert!(matches!(
++        journal.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    conn.execute("INSERT INTO child VALUES(99)").unwrap();
++    model.fail_rollback.store(true, AtomicOrdering::SeqCst);
++    let error = journal.step().unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 10, "{error}");
++    assert!(error.to_string().contains("FOREIGN KEY"), "{error}");
++    assert!(error.to_string().contains("rollback failure"), "{error}");
++    assert!(matches!(error, LimboError::LogicalCleanupFailure { .. }));
++    assert!(conn.execute("INSERT INTO child VALUES(1)").is_err());
++    model.fail_rollback.store(false, AtomicOrdering::SeqCst);
++    drop(journal);
++    drop(conn);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM child"),
++        vec![vec![rusqlite::types::Value::Integer(0)]]
++    );
++}
++
++fn journal_query_fixture() -> (Model, Arc<Connection>) {
++    let model = Model::new();
++    *model.journal_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,v UNIQUE); INSERT INTO t VALUES(1,10)")
++        .unwrap();
++    (model, conn)
++}

@@ -1,0 +1,1807 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 56cd697ed..5433db1d2 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -4153,7 +4153,12 @@ unsafe fn set_db_err(db: &mut sqlite3Inner, err: LimboError) -> i32 {
+     } else {
+         limbo_err_code(&err)
+     };
+-    set_db_err_msg(db, code, &format!("{err}")) & db.err_mask
++    // Application callbacks supply the complete SQLite diagnostic.
++    let message = match &err {
++        LimboError::ExtensionError(message) => message.clone(),
++        _ => err.to_string(),
++    };
++    set_db_err_msg(db, code, &message) & db.err_mask
+ }
+ 
+ unsafe fn set_db_err_msg(db: &mut sqlite3Inner, code: i32, err_msg: &str) -> i32 {
+diff --git a/bindings/c/tests/sqlite3_group_length_callbacks_tests.c b/bindings/c/tests/sqlite3_group_length_callbacks_tests.c
+new file mode 100644
+index 000000000..f6dd2abbf
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_group_length_callbacks_tests.c
+@@ -0,0 +1,27 @@
++#include <assert.h>
++#include <stdio.h>
++#include "sqlite3.h"
++static int calls, fail_at;
++static void piece(sqlite3_context *ctx,int argc,sqlite3_value **argv) {
++ assert(argc==1);++calls;
++ if(fail_at && calls==fail_at) {sqlite3_result_error(ctx,"later callback failure",-1);return;}
++ if(sqlite3_value_type(argv[0])==SQLITE_NULL) {sqlite3_result_null(ctx);return;}
++ sqlite3_result_text(ctx,"abcdefghijklmnop",16,SQLITE_STATIC);
++}
++static void quote(const char *s){putchar('"');for(;*s;++s){unsigned char c=(unsigned char)*s;if(c=='"'||c=='\\'){putchar('\\');putchar(c);}else if(c<32)printf("\\u%04x",c);else putchar(c);}putchar('"');}
++static void observe(sqlite3 *db,const char *name,const char *sql,int failure) {
++ calls=0;fail_at=failure;sqlite3_stmt *s=NULL;int prep=sqlite3_prepare_v2(db,sql,-1,&s,NULL),step=prep,rows=0;
++ printf("{\"name\":");quote(name);printf(",\"prepare\":%d,\"rows\":[",prep);
++ if(prep==SQLITE_OK)while((step=sqlite3_step(s))==SQLITE_ROW){if(rows++)putchar(',');int type=sqlite3_column_type(s,0),n=sqlite3_column_bytes(s,0);printf("[%d,%d]",type,n);assert(rows<10);}
++ printf("],\"step\":%d,\"calls\":%d,\"error\":",step,calls);quote(sqlite3_errmsg(db));printf(",\"extended\":%d,\"finalize\":",sqlite3_extended_errcode(db));printf("%d}\n",sqlite3_finalize(s));
++}
++int main(void) {
++ sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);assert(sqlite3_create_function_v2(db,"piece",1,SQLITE_UTF8,NULL,piece,NULL,NULL,NULL)==SQLITE_OK);sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32);
++observe(db,"aggregate-all","WITH t(v) AS (VALUES(1),(2),(3)) SELECT group_concat(piece(v),'') AS q FROM t",0);
++observe(db,"aggregate-late-error","WITH t(v) AS (VALUES(1),(2),(3)) SELECT group_concat(piece(v),'') AS q FROM t",3);
++observe(db,"window-running","WITH t(v) AS (VALUES(1),(2),(3)) SELECT group_concat(piece(v),'') OVER (ORDER BY v ROWS UNBOUNDED PRECEDING) AS q FROM t",0);
++observe(db,"window-following","WITH t(v) AS (VALUES(1),(2),(3)) SELECT group_concat(piece(v),'') OVER (ORDER BY v ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) AS q FROM t",0);
++observe(db,"window-moving","WITH t(v) AS (VALUES(1),(2),(3)) SELECT group_concat(piece(v),'') OVER (ORDER BY v ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS q FROM t",0);
++observe(db,"aggregate-under","WITH t(v) AS (VALUES(1)) SELECT group_concat(piece(v),'') AS q FROM t",0);
++observe(db,"aggregate-null","WITH t(v) AS (VALUES(NULL),(NULL)) SELECT group_concat(piece(v),'') AS q FROM t",0);
++assert(sqlite3_close(db)==SQLITE_OK);return 0;}
+diff --git a/bindings/c/tests/sqlite3_printf_growth_tests.c b/bindings/c/tests/sqlite3_printf_growth_tests.c
+new file mode 100644
+index 000000000..cdeef58a5
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_printf_growth_tests.c
+@@ -0,0 +1,162 @@
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++static void quote(const char *s) { putchar('"'); for (;*s;++s) { unsigned char c=(unsigned char)*s; if(c=='"'||c=='\\') {putchar('\\');putchar(c);} else if(c<32) printf("\\u%04x",c); else putchar(c); } putchar('"'); }
++static void observe(sqlite3 *db,const char *name,const char *sql) {
++ sqlite3_stmt *s=NULL;const char *tail=NULL;
++ int prep=sqlite3_prepare_v2(db,sql,-1,&s,&tail),step=prep,rows=0,type=-1,bytes=-1;sqlite3_int64 value=0;
++ if(prep==SQLITE_OK) {while((step=sqlite3_step(s))==SQLITE_ROW) {if(rows==0&&sqlite3_column_count(s)>0){type=sqlite3_column_type(s,0);value=sqlite3_column_int64(s,0);bytes=sqlite3_column_bytes(s,0);}++rows;assert(rows<100);}}
++ printf("{\"name\":");quote(name);printf(",\"prepare\":%d,\"tail\":%ld,\"step\":%d,\"rows\":%d,\"type\":%d,\"bytes\":%d,\"integer\":%lld,\"extended\":%d,\"error\":",prep,tail?(long)(tail-sql):-1L,step,rows,type,bytes,(long long)value,sqlite3_extended_errcode(db));quote(sqlite3_errmsg(db));
++ int fin=sqlite3_finalize(s);printf(",\"finalize\":%d}\n",fin);
++}
++int main(void) { sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);assert(sqlite3_exec(db,"CREATE TABLE t(v);INSERT INTO t VALUES(zeroblob(33));CREATE TABLE u(a,b)",NULL,NULL,NULL)==SQLITE_OK);sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32);
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-zero-fit","SELECT length(printf('%0*d',31,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-zero-boundary","SELECT length(printf('%0*d',32,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-space-left","SELECT length(printf('%-*d',32,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-space-right","SELECT length(printf('%*d',32,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-prefix","SELECT length(printf('x%0*d',31,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-ignored-prefix","SELECT length(printf('%n%0*d',32,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-split","SELECT length(printf('%0*d%0*d',16,1,16,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-repeat","SELECT length(printf('%.*c',32,'x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-repeat-wide","SELECT length(printf('%.*c',16,'é')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-float-scratch-fit","SELECT length(printf('%.*f',17,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-float-scratch-over","SELECT length(printf('%.*f',18,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-general-scratch","SELECT length(printf('%.*g',32,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-bang-scratch","SELECT length(printf('%!.*f',32,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32); observe(db,"32-prefix-scratch","SELECT length(printf('x%.*g',32,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-zero-fit","SELECT length(printf('%0*d',63,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-zero-boundary","SELECT length(printf('%0*d',64,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-space-left","SELECT length(printf('%-*d',64,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-space-right","SELECT length(printf('%*d',64,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-prefix","SELECT length(printf('x%0*d',63,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-ignored-prefix","SELECT length(printf('%n%0*d',64,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-split","SELECT length(printf('%0*d%0*d',32,1,32,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-repeat","SELECT length(printf('%.*c',64,'x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-repeat-wide","SELECT length(printf('%.*c',32,'é')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-float-scratch-fit","SELECT length(printf('%.*f',49,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-float-scratch-over","SELECT length(printf('%.*f',50,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-general-scratch","SELECT length(printf('%.*g',64,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-bang-scratch","SELECT length(printf('%!.*f',64,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,64); observe(db,"64-prefix-scratch","SELECT length(printf('x%.*g',64,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-zero-fit","SELECT length(printf('%0*d',126,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-zero-boundary","SELECT length(printf('%0*d',127,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-space-left","SELECT length(printf('%-*d',127,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-space-right","SELECT length(printf('%*d',127,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-prefix","SELECT length(printf('x%0*d',126,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-ignored-prefix","SELECT length(printf('%n%0*d',127,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-split","SELECT length(printf('%0*d%0*d',63,1,64,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-repeat","SELECT length(printf('%.*c',127,'x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-repeat-wide","SELECT length(printf('%.*c',63,'é')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-float-scratch-fit","SELECT length(printf('%.*f',112,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-float-scratch-over","SELECT length(printf('%.*f',113,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-general-scratch","SELECT length(printf('%.*g',127,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-bang-scratch","SELECT length(printf('%!.*f',127,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,127); observe(db,"127-prefix-scratch","SELECT length(printf('x%.*g',127,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-zero-fit","SELECT length(printf('%0*d',127,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-zero-boundary","SELECT length(printf('%0*d',128,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-space-left","SELECT length(printf('%-*d',128,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-space-right","SELECT length(printf('%*d',128,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-prefix","SELECT length(printf('x%0*d',127,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-ignored-prefix","SELECT length(printf('%n%0*d',128,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-split","SELECT length(printf('%0*d%0*d',64,1,64,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-repeat","SELECT length(printf('%.*c',128,'x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-repeat-wide","SELECT length(printf('%.*c',64,'é')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-float-scratch-fit","SELECT length(printf('%.*f',113,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-float-scratch-over","SELECT length(printf('%.*f',114,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-general-scratch","SELECT length(printf('%.*g',128,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-bang-scratch","SELECT length(printf('%!.*f',128,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"128-prefix-scratch","SELECT length(printf('x%.*g',128,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-zero-fit","SELECT length(printf('%0*d',128,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-zero-boundary","SELECT length(printf('%0*d',129,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-space-left","SELECT length(printf('%-*d',129,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-space-right","SELECT length(printf('%*d',129,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-prefix","SELECT length(printf('x%0*d',128,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-ignored-prefix","SELECT length(printf('%n%0*d',129,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-split","SELECT length(printf('%0*d%0*d',64,1,65,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-repeat","SELECT length(printf('%.*c',129,'x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-repeat-wide","SELECT length(printf('%.*c',64,'é')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-float-scratch-fit","SELECT length(printf('%.*f',114,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-float-scratch-over","SELECT length(printf('%.*f',115,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-general-scratch","SELECT length(printf('%.*g',129,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-bang-scratch","SELECT length(printf('%!.*f',129,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,129); observe(db,"129-prefix-scratch","SELECT length(printf('x%.*g',129,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-zero-fit","SELECT length(printf('%0*d',199,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-zero-boundary","SELECT length(printf('%0*d',200,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-space-left","SELECT length(printf('%-*d',200,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-space-right","SELECT length(printf('%*d',200,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-prefix","SELECT length(printf('x%0*d',199,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-ignored-prefix","SELECT length(printf('%n%0*d',200,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-split","SELECT length(printf('%0*d%0*d',100,1,100,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-repeat","SELECT length(printf('%.*c',200,'x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-repeat-wide","SELECT length(printf('%.*c',100,'é')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-float-scratch-fit","SELECT length(printf('%.*f',185,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-float-scratch-over","SELECT length(printf('%.*f',186,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-general-scratch","SELECT length(printf('%.*g',200,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-bang-scratch","SELECT length(printf('%!.*f',200,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,200); observe(db,"200-prefix-scratch","SELECT length(printf('x%.*g',200,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-zero-fit","SELECT length(printf('%0*d',1198,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-zero-boundary","SELECT length(printf('%0*d',1199,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-space-left","SELECT length(printf('%-*d',1199,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-space-right","SELECT length(printf('%*d',1199,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-prefix","SELECT length(printf('x%0*d',1198,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-ignored-prefix","SELECT length(printf('%n%0*d',1199,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-split","SELECT length(printf('%0*d%0*d',599,1,600,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-repeat","SELECT length(printf('%.*c',1199,'x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-repeat-wide","SELECT length(printf('%.*c',599,'é')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-float-scratch-fit","SELECT length(printf('%.*f',1184,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-float-scratch-over","SELECT length(printf('%.*f',1185,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-general-scratch","SELECT length(printf('%.*g',1199,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-bang-scratch","SELECT length(printf('%!.*f',1199,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1199); observe(db,"1199-prefix-scratch","SELECT length(printf('x%.*g',1199,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-zero-fit","SELECT length(printf('%0*d',1199,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-zero-boundary","SELECT length(printf('%0*d',1200,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-space-left","SELECT length(printf('%-*d',1200,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-space-right","SELECT length(printf('%*d',1200,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-prefix","SELECT length(printf('x%0*d',1199,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-ignored-prefix","SELECT length(printf('%n%0*d',1200,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-split","SELECT length(printf('%0*d%0*d',600,1,600,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-repeat","SELECT length(printf('%.*c',1200,'x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-repeat-wide","SELECT length(printf('%.*c',600,'é')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-float-scratch-fit","SELECT length(printf('%.*f',1185,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-float-scratch-over","SELECT length(printf('%.*f',1186,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-general-scratch","SELECT length(printf('%.*g',1200,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-bang-scratch","SELECT length(printf('%!.*f',1200,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1200); observe(db,"1200-prefix-scratch","SELECT length(printf('x%.*g',1200,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-zero-fit","SELECT length(printf('%0*d',1200,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-zero-boundary","SELECT length(printf('%0*d',1201,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-space-left","SELECT length(printf('%-*d',1201,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-space-right","SELECT length(printf('%*d',1201,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-prefix","SELECT length(printf('x%0*d',1200,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-ignored-prefix","SELECT length(printf('%n%0*d',1201,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-split","SELECT length(printf('%0*d%0*d',600,1,601,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-repeat","SELECT length(printf('%.*c',1201,'x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-repeat-wide","SELECT length(printf('%.*c',600,'é')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-float-scratch-fit","SELECT length(printf('%.*f',1186,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-float-scratch-over","SELECT length(printf('%.*f',1187,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-general-scratch","SELECT length(printf('%.*g',1201,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-bang-scratch","SELECT length(printf('%!.*f',1201,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1201); observe(db,"1201-prefix-scratch","SELECT length(printf('x%.*g',1201,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-zero-fit","SELECT length(printf('%0*d',2047,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-zero-boundary","SELECT length(printf('%0*d',2048,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-space-left","SELECT length(printf('%-*d',2048,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-space-right","SELECT length(printf('%*d',2048,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-prefix","SELECT length(printf('x%0*d',2047,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-ignored-prefix","SELECT length(printf('%n%0*d',2048,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-split","SELECT length(printf('%0*d%0*d',1024,1,1024,1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-repeat","SELECT length(printf('%.*c',2048,'x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-repeat-wide","SELECT length(printf('%.*c',1024,'é')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-float-scratch-fit","SELECT length(printf('%.*f',2033,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-float-scratch-over","SELECT length(printf('%.*f',2034,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-general-scratch","SELECT length(printf('%.*g',2048,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-bang-scratch","SELECT length(printf('%!.*f',2048,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2048); observe(db,"2048-prefix-scratch","SELECT length(printf('x%.*g',2048,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2000000); observe(db,"fixed-1001","SELECT length(printf('%.1001f',1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2000000); observe(db,"exp-1001","SELECT length(printf('%.1001e',1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2000000); observe(db,"general-1001","SELECT length(printf('%#.1001g',1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2000000); observe(db,"width-1000001","SELECT length(printf('%1000001s','x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2000000); observe(db,"zero-1000001","SELECT length(printf('%01000001d',1)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2000000); observe(db,"char-1000001","SELECT length(printf('%.1000001c','x')) AS q");
++ assert(sqlite3_close(db)==SQLITE_OK);return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_printf_length_tests.c b/bindings/c/tests/sqlite3_printf_length_tests.c
+new file mode 100644
+index 000000000..2c5811dc9
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_printf_length_tests.c
+@@ -0,0 +1,44 @@
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++static void quote(const char *s) { putchar('"'); for (;*s;++s) { unsigned char c=(unsigned char)*s; if(c=='"'||c=='\\') {putchar('\\');putchar(c);} else if(c<32) printf("\\u%04x",c); else putchar(c); } putchar('"'); }
++static void observe(sqlite3 *db,const char *name,const char *sql) {
++ sqlite3_stmt *s=NULL;const char *tail=NULL;
++ int prep=sqlite3_prepare_v2(db,sql,-1,&s,&tail),step=prep,rows=0,type=-1,bytes=-1;sqlite3_int64 value=0;
++ if(prep==SQLITE_OK) {while((step=sqlite3_step(s))==SQLITE_ROW) {if(rows==0&&sqlite3_column_count(s)>0){type=sqlite3_column_type(s,0);value=sqlite3_column_int64(s,0);bytes=sqlite3_column_bytes(s,0);}++rows;assert(rows<100);}}
++ printf("{\"name\":");quote(name);printf(",\"prepare\":%d,\"tail\":%ld,\"step\":%d,\"rows\":%d,\"type\":%d,\"bytes\":%d,\"integer\":%lld,\"extended\":%d,\"error\":",prep,tail?(long)(tail-sql):-1L,step,rows,type,bytes,(long long)value,sqlite3_extended_errcode(db));quote(sqlite3_errmsg(db));
++ int fin=sqlite3_finalize(s);printf(",\"finalize\":%d}\n",fin);
++}
++int main(void) { sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);assert(sqlite3_exec(db,"CREATE TABLE t(v);INSERT INTO t VALUES(zeroblob(33));CREATE TABLE u(a,b)",NULL,NULL,NULL)==SQLITE_OK);sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32);
++ observe(db,"width31","SELECT length(printf('%031d',1)) AS q");
++ observe(db,"width32","SELECT length(printf('%032d',1)) AS q");
++ observe(db,"width33","SELECT length(printf('%033d',1)) AS q");
++ observe(db,"width-left","SELECT length(printf('%-32d',1)) AS q");
++ observe(db,"literal31","SELECT length(printf('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')) AS q");
++ observe(db,"literal32","SELECT length(printf('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')) AS q");
++ observe(db,"pieces31","SELECT length(printf('%015d%016d',1,1)) AS q");
++ observe(db,"pieces32","SELECT length(printf('%016d%016d',1,1)) AS q");
++ observe(db,"prefix32","SELECT length(printf('x%031d',1)) AS q");
++ observe(db,"unknown-width","SELECT length(printf('%032J',1)) AS q");
++ observe(db,"ignored-n-width","SELECT length(printf('%032n',1)) AS q");
++ observe(db,"integer-precision31","SELECT length(printf('%.31d',1)) AS q");
++ observe(db,"integer-precision32","SELECT length(printf('%.32d',1)) AS q");
++ observe(db,"general-large-precision","SELECT length(printf('%.1000g',1.0)) AS q");
++ observe(db,"alternate-general-large","SELECT length(printf('%#.1000g',1.0)) AS q");
++ observe(db,"bang-fixed-large","SELECT length(printf('%!.1000f',1.0)) AS q");
++ observe(db,"width-argument","SELECT length(printf('%*d',2147483647,1)) AS q");
++ observe(db,"string-width","SELECT length(printf('%1000000s','')) AS q");
++ observe(db,"string-precision","SELECT length(printf('%.1000000s','x')) AS q");
++ observe(db,"repeat-char31","SELECT length(printf('%.31c','x')) AS q");
++ observe(db,"repeat-char32","SELECT length(printf('%.32c','x')) AS q");
++ observe(db,"repeat-wide-char","SELECT length(printf('%.16c','é')) AS q");
++ observe(db,"quoted32","SELECT length(printf('%q','''''''''''''''''''''''''''''''''')) AS q");
++ observe(db,"quoted-null","SELECT length(printf('%Q',NULL)) AS q");
++ observe(db,"quoted-control","SELECT length(printf('%#Q',char(1))) AS q");
++ observe(db,"infinity-large-precision","SELECT length(printf('%.1000000f',1e999)) AS q");
++ observe(db,"finite-large-precision","SELECT length(printf('%.1000000f',1.0)) AS q");
++ observe(db,"bang-width-wide","SELECT length(printf('%!31s','é')) AS q");
++ assert(sqlite3_close(db)==SQLITE_OK);return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_printf_numeric_fields_tests.c b/bindings/c/tests/sqlite3_printf_numeric_fields_tests.c
+new file mode 100644
+index 000000000..649523250
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_printf_numeric_fields_tests.c
+@@ -0,0 +1,26 @@
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++static void quote(const char *s) { putchar('"'); for (;*s;++s) { unsigned char c=(unsigned char)*s; if(c=='"'||c=='\\') {putchar('\\');putchar(c);} else if(c<32) printf("\\u%04x",c); else putchar(c); } putchar('"'); }
++static void observe(sqlite3 *db,const char *name,const char *sql) {
++ sqlite3_stmt *s=NULL;const char *tail=NULL;
++ int prep=sqlite3_prepare_v2(db,sql,-1,&s,&tail),step=prep,rows=0,type=-1,bytes=-1;sqlite3_int64 value=0;
++ if(prep==SQLITE_OK) {while((step=sqlite3_step(s))==SQLITE_ROW) {if(rows==0&&sqlite3_column_count(s)>0){type=sqlite3_column_type(s,0);value=sqlite3_column_int64(s,0);bytes=sqlite3_column_bytes(s,0);}++rows;assert(rows<100);}}
++ printf("{\"name\":");quote(name);printf(",\"prepare\":%d,\"tail\":%ld,\"step\":%d,\"rows\":%d,\"type\":%d,\"bytes\":%d,\"integer\":%lld,\"extended\":%d,\"error\":",prep,tail?(long)(tail-sql):-1L,step,rows,type,bytes,(long long)value,sqlite3_extended_errcode(db));quote(sqlite3_errmsg(db));
++ int fin=sqlite3_finalize(s);printf(",\"finalize\":%d}\n",fin);
++}
++int main(void) { sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);assert(sqlite3_exec(db,"CREATE TABLE t(v);INSERT INTO t VALUES(zeroblob(33));CREATE TABLE u(a,b)",NULL,NULL,NULL)==SQLITE_OK);sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32);
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"width-int31","SELECT length(printf('%2147483648s','x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"width-int32","SELECT length(printf('%4294967297s','x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"width-decimal-wrap","SELECT length(printf('%18446744073709551617s','x')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"precision-int31","SELECT length(printf('%.2147483648f',1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"precision-int32","SELECT length(printf('%.4294967297f',1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"precision-min","SELECT length(printf('%.*f',-2147483648,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"string-precision-min","SELECT length(printf('%.*s',-2147483648,'abc')) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"float-precision-max","SELECT length(printf('%.*f',2147483647,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"exp-precision-max","SELECT length(printf('%.*e',2147483647,1.0)) AS q");
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,128); observe(db,"general-precision-max","SELECT length(printf('%.*g',2147483647,1.0)) AS q");
++ assert(sqlite3_close(db)==SQLITE_OK);return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_value_length_tests.c b/bindings/c/tests/sqlite3_value_length_tests.c
+new file mode 100644
+index 000000000..5c4b34b55
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_value_length_tests.c
+@@ -0,0 +1,50 @@
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++static void quote(const char *s) { putchar('"'); for (;*s;++s) { unsigned char c=(unsigned char)*s; if(c=='"'||c=='\\') {putchar('\\');putchar(c);} else if(c<32) printf("\\u%04x",c); else putchar(c); } putchar('"'); }
++static void observe(sqlite3 *db,const char *name,const char *sql) {
++ sqlite3_stmt *s=NULL;const char *tail=NULL;
++ int prep=sqlite3_prepare_v2(db,sql,-1,&s,&tail),step=prep,rows=0,type=-1,bytes=-1;sqlite3_int64 value=0;
++ if(prep==SQLITE_OK) {while((step=sqlite3_step(s))==SQLITE_ROW) {if(rows==0&&sqlite3_column_count(s)>0){type=sqlite3_column_type(s,0);value=sqlite3_column_int64(s,0);bytes=sqlite3_column_bytes(s,0);}++rows;assert(rows<100);}}
++ printf("{\"name\":");quote(name);printf(",\"prepare\":%d,\"tail\":%ld,\"step\":%d,\"rows\":%d,\"type\":%d,\"bytes\":%d,\"integer\":%lld,\"extended\":%d,\"error\":",prep,tail?(long)(tail-sql):-1L,step,rows,type,bytes,(long long)value,sqlite3_extended_errcode(db));quote(sqlite3_errmsg(db));
++ int fin=sqlite3_finalize(s);printf(",\"finalize\":%d}\n",fin);
++}
++int main(void) { sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);assert(sqlite3_exec(db,"CREATE TABLE t(v);INSERT INTO t VALUES(zeroblob(33));CREATE TABLE u(a,b)",NULL,NULL,NULL)==SQLITE_OK);sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32);
++ observe(db,"literal32","SELECT '12345678901234567890123456789012' AS q");
++ observe(db,"literal33","SELECT '123456789012345678901234567890123' AS q");
++ observe(db,"blob32","SELECT length(zeroblob(32)) AS q");
++ observe(db,"blob33","SELECT length(zeroblob(33)) AS q");
++ observe(db,"negative-blob","SELECT length(zeroblob(-1)) AS q");
++ observe(db,"random32","SELECT length(randomblob(32)) AS q");
++ observe(db,"random33","SELECT length(randomblob(33)) AS q");
++ observe(db,"concat32","SELECT length('1234567890123456'||'1234567890123456') AS q");
++ observe(db,"concat33","SELECT length('1234567890123456'||'12345678901234567') AS q");
++ observe(db,"concat-null","SELECT zeroblob(33)||NULL AS q");
++ observe(db,"concat-fn","SELECT length(concat('1234567890123456','12345678901234567')) AS q");
++ observe(db,"concat-ws","SELECT length(concat_ws('x','1234567890123456','1234567890123456')) AS q");
++ observe(db,"printf32","SELECT length(printf('%032d',1)) AS q");
++ observe(db,"printf33","SELECT length(printf('%033d',1)) AS q");
++ observe(db,"replace32","SELECT length(replace('aaaa','a','12345678')) AS q");
++ observe(db,"replace36","SELECT length(replace('aaaa','a','123456789')) AS q");
++ observe(db,"hex32","SELECT length(hex(zeroblob(16))) AS q");
++ observe(db,"hex34","SELECT length(hex(zeroblob(17))) AS q");
++ observe(db,"quote32","SELECT length(quote('123456789012345678901234567890')) AS q");
++ observe(db,"quote33","SELECT length(quote('1234567890123456789012345678901')) AS q");
++ observe(db,"insert30","INSERT INTO t VALUES(zeroblob(30))");
++ observe(db,"insert31","INSERT INTO t VALUES(zeroblob(31))");
++ observe(db,"read-wide","SELECT v AS q FROM t WHERE rowid=1");
++ observe(db,"length-wide","SELECT length(v) AS q FROM t WHERE rowid=1");
++ observe(db,"octet-length-wide","SELECT octet_length(v) AS q FROM t WHERE rowid=1");
++ observe(db,"substr-wide","SELECT length(substr(v,1,2)) AS q FROM t WHERE rowid=1");
++ observe(db,"group32","WITH x(v) AS (VALUES('1234567890123456'),('1234567890123456')) SELECT length(group_concat(v,'')) AS q FROM x");
++ observe(db,"group33","WITH x(v) AS (VALUES('1234567890123456'),('1234567890123456')) SELECT length(group_concat(v,'x')) AS q FROM x");
++ observe(db,"json32","SELECT length(json_array('1234567890123456789012345678')) AS q");
++ observe(db,"json33","SELECT length(json_array('12345678901234567890123456789')) AS q");
++ observe(db,"utf8-bytes","SELECT length('ééééééééééééééééé') AS q");
++ observe(db,"blob-literal33","SELECT length(x'000000000000000000000000000000000000000000000000000000000000000000') AS q");
++ observe(db,"multi-column-record","INSERT INTO u VALUES('123456789012345','123456789012345')");
++ observe(db,"record30","INSERT INTO u VALUES('12345678901234','12345678901234')");
++ assert(sqlite3_close(db)==SQLITE_OK);return 0;
++}
+diff --git a/core/functions/builtin.rs b/core/functions/builtin.rs
+index b37169c7a..53dc18c33 100644
+--- a/core/functions/builtin.rs
++++ b/core/functions/builtin.rs
+@@ -8,7 +8,7 @@ use crate::functions::datetime::{
+ };
+ use crate::functions::datetime_input::exec_temporal_encode;
+ use crate::functions::math::{exec_gcd, exec_lcm};
+-use crate::functions::printf::exec_printf;
++use crate::functions::printf::exec_printf_with_limit;
+ use crate::functions::string::{exec_lpad, exec_repeat, exec_rpad};
+ use crate::info;
+ #[cfg(feature = "json")]
+@@ -643,12 +643,19 @@ pub fn call_builtin_scalar(
+                 ScalarFunc::Typeof => Some(reg_value.exec_typeof()),
+                 ScalarFunc::Unicode => Some(reg_value.exec_unicode()),
+                 ScalarFunc::Unistr => Some(reg_value.exec_unistr()?),
+-                ScalarFunc::Quote => Some(reg_value.exec_quote()),
++                ScalarFunc::Quote => Some(
++                    reg_value
++                        .exec_quote_with_limit(connection.limit(crate::limits::Limit::Length))?,
++                ),
+                 ScalarFunc::UnistrQuote => Some(reg_value.exec_unistr_quote()),
+-                ScalarFunc::RandomBlob => {
+-                    Some(reg_value.exec_randomblob(|dest| context.io.fill_bytes(dest))?)
+-                }
+-                ScalarFunc::ZeroBlob => Some(reg_value.exec_zeroblob()?),
++                ScalarFunc::RandomBlob => Some(reg_value.exec_randomblob_with_limit(
++                    connection.limit(crate::limits::Limit::Length),
++                    |dest| context.io.fill_bytes(dest),
++                )?),
++                ScalarFunc::ZeroBlob => Some(
++                    reg_value
++                        .exec_zeroblob_with_limit(connection.limit(crate::limits::Limit::Length))?,
++                ),
+                 ScalarFunc::Soundex => Some(reg_value.exec_soundex()),
+                 _ => unreachable!(),
+             };
+@@ -657,7 +664,9 @@ pub fn call_builtin_scalar(
+                 None => Value::Null,
+             })
+         }
+-        ScalarFunc::Hex => Ok(args[0].get_value().exec_hex()),
++        ScalarFunc::Hex => args[0]
++            .get_value()
++            .exec_hex_with_limit(connection.limit(crate::limits::Limit::Length)),
+         ScalarFunc::Unhex => {
+             let ignored_chars = if args.len() == 2 { args.get(1) } else { None };
+             Ok(args[0]
+@@ -767,7 +776,9 @@ pub fn call_builtin_scalar(
+             )?)
+         }
+         ScalarFunc::StrfTime => Ok(exec_strftime(context.clock, registers_to_ref_values(args))),
+-        ScalarFunc::Printf => exec_printf(args),
++        ScalarFunc::Printf => {
++            exec_printf_with_limit(args, connection.limit(crate::limits::Limit::Length))
++        }
+         ScalarFunc::TableColumnsJsonArray => {
+             assert_eq!(args.len(), 1);
+             #[cfg(not(feature = "json"))]
+diff --git a/core/functions/printf.rs b/core/functions/printf.rs
+index 7f9d15381..89af91086 100644
+--- a/core/functions/printf.rs
++++ b/core/functions/printf.rs
+@@ -17,6 +17,7 @@ struct FormatFlags {
+     alt_form_2: bool,
+ }
+ 
++#[derive(Clone)]
+ struct FormatSpec {
+     flags: FormatFlags,
+     width: Option<usize>,
+@@ -66,7 +67,8 @@ fn parse_number<I: Iterator<Item = char>>(chars: &mut Peekable<I>) -> Option<usi
+     let mut found = false;
+     while let Some(&c) = chars.peek() {
+         if let Some(d) = c.to_digit(10) {
+-            n = n.saturating_mul(10).saturating_add(d as usize);
++            // SQLite parses into an unsigned int, then keeps its low 31 bits.
++            n = n.wrapping_mul(10).wrapping_add(d as usize) & 0x7fff_ffff;
+             found = true;
+             chars.next();
+         } else {
+@@ -80,11 +82,6 @@ fn parse_number<I: Iterator<Item = char>>(chars: &mut Peekable<I>) -> Option<usi
+     }
+ }
+ 
+-/// Maximum width/precision to prevent OOM from adversarial format strings.
+-/// SQLite uses int for width and caps output at SQLITE_MAX_LENGTH (1 billion),
+-/// but we use a tighter limit since f64 only has ~17 meaningful digits anyway.
+-const MAX_WIDTH: usize = 1_000_000;
+-
+ /// Parse a full format specifier after the initial '%'.
+ /// May consume arguments from `values` for `*` width/precision.
+ fn parse_format_spec<I: Iterator<Item = char>>(
+@@ -103,28 +100,27 @@ fn parse_format_spec<I: Iterator<Item = char>>(
+             flags.left_justify = true;
+             // SQLite: width = width >= -2147483647 ? -width : 0
+             if w > i32::MIN {
+-                Some(((-w) as usize).min(MAX_WIDTH))
++                Some((-w) as usize)
+             } else {
+                 Some(0)
+             }
+         } else {
+-            Some((w as usize).min(MAX_WIDTH))
++            Some(w as usize)
+         }
+     } else {
+-        parse_number(chars).map(|w| w.min(MAX_WIDTH))
++        parse_number(chars)
+     };
+ 
+-    // Precision — SQLite casts * precision to C int (int32), then negates if negative.
+-    // For i32::MIN, negation wraps back to i32::MIN (still negative), treated as 0.
++    // SQLite treats i32::MIN as unspecified precision; other negative
++    // star precisions become positive.
+     let precision = if chars.peek() == Some(&'.') {
+         chars.next();
+         if chars.peek() == Some(&'*') {
+             chars.next();
+             let p = get_arg_i64(values, args_index) as i32;
+-            let p = if p < 0 { p.wrapping_neg() } else { p };
+-            Some((p.max(0) as usize).min(MAX_WIDTH))
++            p.checked_abs().map(|p| p as usize)
+         } else {
+-            Some(parse_number(chars).unwrap_or(0).min(MAX_WIDTH))
++            Some(parse_number(chars).unwrap_or(0))
+         }
+     } else {
+         None
+@@ -791,8 +787,7 @@ fn format_float_decimal(output: &mut String, value: &Value, spec: &FormatSpec) {
+         return;
+     }
+ 
+-    // Cap precision to avoid extreme allocations
+-    let precision = spec.precision.unwrap_or(6).min(1000);
++    let precision = spec.precision.unwrap_or(6);
+     let negative = f < 0.0;
+     let abs_f = f.abs();
+ 
+@@ -861,7 +856,7 @@ fn format_exponential(output: &mut String, value: &Value, spec: &FormatSpec, upp
+ }
+ 
+ fn format_exponential_inner(output: &mut String, f: f64, spec: &FormatSpec, uppercase: bool) {
+-    let precision = spec.precision.unwrap_or(6).min(1000);
++    let precision = spec.precision.unwrap_or(6);
+     let negative = f < 0.0;
+     let abs_f = f.abs();
+     let e_char = if uppercase { 'E' } else { 'e' };
+@@ -917,7 +912,7 @@ fn format_general(output: &mut String, value: &Value, spec: &FormatSpec, upperca
+ 
+ fn format_general_inner(output: &mut String, f: f64, spec: &FormatSpec, uppercase: bool) {
+     // SQLite: if precision == 0, set to 1 (line 32491)
+-    let precision = spec.precision.unwrap_or(6).clamp(1, 1000);
++    let precision = spec.precision.unwrap_or(6).max(1);
+     let negative = f < 0.0;
+     let abs_f = f.abs();
+     let e_char = if uppercase { 'E' } else { 'e' };
+@@ -1044,29 +1039,29 @@ fn format_general_inner(output: &mut String, f: f64, spec: &FormatSpec, uppercas
+ 
+ /// SQLite measures ! width by subtracting continuation bytes, even when
+ /// a continuation byte has no preceding lead byte.
+-fn apply_text_width(output: &mut Vec<u8>, content: &[u8], width: usize, flags: &FormatFlags) {
++fn apply_text_width(output: &mut PrintfBuffer, content: &[u8], width: usize, flags: &FormatFlags) {
+     let length = if flags.alt_form_2 {
+         content.iter().filter(|&&b| b & 0xc0 != 0x80).count()
+     } else {
+         content.len()
+     };
+     let padding = width.saturating_sub(length);
+-    if !flags.left_justify {
+-        output.extend(std::iter::repeat_n(b' ', padding));
++    if !flags.left_justify && padding > 0 {
++        output.repeat(b' ', padding);
+     }
+-    output.extend_from_slice(content);
+-    if flags.left_justify {
+-        output.extend(std::iter::repeat_n(b' ', padding));
++    output.append(content);
++    if flags.left_justify && padding > 0 {
++        output.repeat(b' ', padding);
+     }
+ }
+ 
+-fn format_string(output: &mut Vec<u8>, value: &Value, spec: &FormatSpec) {
++fn format_string(output: &mut PrintfBuffer, value: &Value, spec: &FormatSpec) {
+     let text = value.cast_text_bytes().unwrap_or_default();
+     let text = truncate_to_precision(&text, spec.precision, &spec.flags);
+     apply_text_width(output, text, spec.width.unwrap_or(0), &spec.flags);
+ }
+ 
+-fn format_char(output: &mut Vec<u8>, value: &Value, spec: &FormatSpec) {
++fn format_char(output: &mut PrintfBuffer, value: &Value, spec: &FormatSpec) {
+     let text = value.cast_text_bytes().unwrap_or_default();
+     // SQL %c copies at most four bytes of the first SQLite UTF-8 unit.
+     // Empty arguments produce a NUL, which still contributes to the length.
+@@ -1082,18 +1077,21 @@ fn format_char(output: &mut Vec<u8>, value: &Value, spec: &FormatSpec) {
+     let repeat = spec.precision.unwrap_or(1).max(1);
+     let mut width = spec.width.unwrap_or(0).saturating_sub(repeat - 1);
+     if repeat > 1 && width > 1 && !spec.flags.left_justify {
+-        output.extend(std::iter::repeat_n(b' ', width - 1));
++        output.repeat(b' ', width - 1);
+         width = 0;
+     }
+     for _ in 1..repeat {
+-        output.extend_from_slice(&unit[..length]);
++        output.append(&unit[..length]);
++        if output.failed {
++            return;
++        }
+     }
+     let mut flags = spec.flags.clone();
+     flags.alt_form_2 = true;
+     apply_text_width(output, &unit[..length], width, &flags);
+ }
+ 
+-fn format_sql_quote(output: &mut Vec<u8>, value: &Value, spec: &FormatSpec) {
++fn format_sql_quote(output: &mut PrintfBuffer, value: &Value, spec: &FormatSpec) {
+     let text = value.cast_text_bytes();
+     let quote = if spec.spec_type == 'w' { b'"' } else { b'\'' };
+     let fallback: &[u8] = if spec.spec_type == 'Q' {
+@@ -1110,7 +1108,31 @@ fn format_sql_quote(output: &mut Vec<u8>, value: &Value, spec: &FormatSpec) {
+     let escape_controls = spec.flags.alternate
+         && spec.spec_type != 'w'
+         && (spec.spec_type == 'q' || source.iter().any(|&b| b <= 0x1f));
+-    let mut escaped = Vec::with_capacity(source.len() + 10);
++    let quote_count = memchr::memchr_iter(quote, source).count();
++    let control_extra = if escape_controls {
++        source
++            .iter()
++            .map(|&b| {
++                if b <= 0x1f {
++                    5
++                } else {
++                    usize::from(b == b'\\')
++                }
++            })
++            .sum::<usize>()
++    } else {
++        0
++    };
++    let scratch = source
++        .len()
++        .saturating_add(quote_count)
++        .saturating_add(control_extra)
++        .saturating_add(3)
++        .saturating_add(if wrap && escape_controls { 10 } else { 0 });
++    if scratch > 70 && !output.temporary(scratch) {
++        return;
++    }
++    let mut escaped = Vec::with_capacity(scratch);
+     if wrap {
+         escaped.extend_from_slice(if escape_controls { b"unistr('" } else { b"'" });
+     }
+@@ -1201,14 +1223,217 @@ fn truncate_to_precision<'a>(
+     &bytes[..end]
+ }
+ 
++/// Allocation classes used by the formatter. SQL uses SQLite's default
++/// two-size lookaside classes; C formatting has no connection lookaside.
++/// Configurable lookaside and pool exhaustion still need connection ownership.
++#[derive(Clone, Copy)]
++enum PrintfAllocation {
++    SqlDefault,
++    Heap,
++}
++
++struct PrintfBuffer {
++    bytes: Vec<u8>,
++    allocated: usize,
++    limit: usize,
++    allocation: PrintfAllocation,
++    failed: bool,
++    out_of_memory: bool,
++}
++
++impl PrintfBuffer {
++    fn new(limit: usize, allocation: PrintfAllocation) -> Self {
++        Self {
++            bytes: Vec::new(),
++            allocated: 0,
++            limit,
++            allocation,
++            failed: false,
++            out_of_memory: false,
++        }
++    }
++
++    /// SQLite checks its limit when growing the accumulator, including its
++    /// terminating byte. Appends that fit an existing allocation do not grow it.
++    fn reserve_append(&mut self, count: usize) -> bool {
++        if self.failed {
++            return false;
++        }
++        let Some(length) = self.bytes.len().checked_add(count) else {
++            self.failed = true;
++            return false;
++        };
++        if length < self.allocated {
++            return true;
++        }
++        let Some(mut requested) = length.checked_add(1).filter(|&n| n <= self.limit) else {
++            self.failed = true;
++            return false;
++        };
++        if let Some(grown) = requested
++            .checked_add(self.bytes.len())
++            .filter(|&n| n <= self.limit)
++        {
++            requested = grown;
++        }
++        // Keep this logical capacity independent of Vec's allocator rounding.
++        // The pinned SQLite build uses 128/1200-byte default lookaside slots.
++        let capacity = match self.allocation {
++            PrintfAllocation::SqlDefault if requested <= 128 => 128,
++            PrintfAllocation::SqlDefault if requested <= 1200 => 1200,
++            _ => requested.saturating_add(7) & !7,
++        };
++        if self
++            .bytes
++            .try_reserve_exact(capacity - self.bytes.len())
++            .is_err()
++        {
++            self.failed = true;
++            self.out_of_memory = true;
++            return false;
++        }
++        self.allocated = capacity;
++        true
++    }
++
++    fn append(&mut self, bytes: &[u8]) {
++        if self.reserve_append(bytes.len()) {
++            self.bytes.extend_from_slice(bytes);
++        }
++    }
++
++    fn repeat(&mut self, byte: u8, count: usize) {
++        if self.reserve_append(count) {
++            self.bytes.resize(self.bytes.len() + count, byte);
++        }
++    }
++
++    /// Conversion scratch buffers may use the current accumulator capacity,
++    /// even when that capacity exceeds a subsequently applied length bound.
++    fn temporary(&mut self, count: usize) -> bool {
++        if count > self.limit && count > self.allocated {
++            self.failed = true;
++        }
++        !self.failed
++    }
++
++    fn finish(self) -> crate::Result<Value> {
++        if self.out_of_memory {
++            Err(crate::LimboError::OutOfMemory)
++        } else if self.failed || self.allocated == 0 {
++            Ok(Value::Null)
++        } else {
++            Ok(Value::Text(crate::types::Text::from_bytes(self.bytes)))
++        }
++    }
++}
++
++/// Check SQLite's conversion scratch allocation before rendering. The
++/// 70-byte stack buffer is independent of the connection length limit.
++fn check_printf_temporary(output: &mut PrintfBuffer, value: &Value, spec: &FormatSpec) -> bool {
++    let width = spec.width.unwrap_or(0);
++    match spec.spec_type {
++        'd' | 'i' | 'u' | 'x' | 'X' | 'o' | 'p' | 'r' => {
++            let signed = matches!(spec.spec_type, 'd' | 'i' | 'r');
++            let prefix = usize::from(
++                signed
++                    && (coerce_to_i64(value) < 0 || spec.flags.force_sign || spec.flags.space_sign),
++            );
++            let mut precision = spec.precision.unwrap_or(0);
++            if spec.flags.zero_pad {
++                precision = precision.max(width.saturating_sub(prefix));
++            }
++            if precision >= 70 - 10 - 70 / 3 {
++                let comma = spec.flags.comma_sep && matches!(spec.spec_type, 'd' | 'i' | 'u');
++                let needed = precision.saturating_add(10).saturating_add(if comma {
++                    precision / 3
++                } else {
++                    0
++                });
++                return output.temporary(needed);
++            }
++        }
++        'f' | 'e' | 'E' | 'g' | 'G' => {
++            let value = coerce_to_f64(value);
++            if value.is_nan() || (value.is_infinite() && !spec.flags.zero_pad) {
++                return true;
++            }
++            let generic = matches!(spec.spec_type, 'g' | 'G');
++            let mut precision = spec.precision.unwrap_or(6);
++            if generic {
++                precision = precision.max(1);
++            }
++            // Reject unbounded precision before passing it to the signed
++            // decimal decoder. The full scratch calculation follows below.
++            if precision > 70 && !output.temporary(precision) {
++                return false;
++            }
++            let rounding = if spec.spec_type == 'f' {
++                -(precision as i32)
++            } else if generic {
++                precision as i32
++            } else {
++                precision as i32 + 1
++            };
++            let exponent = if value == 0.0 {
++                0
++            } else {
++                fp_decode(
++                    value.abs(),
++                    rounding,
++                    if spec.flags.alt_form_2 { 26 } else { 16 },
++                )
++                .1 - 1
++            };
++            let mut exponential = matches!(spec.spec_type, 'e' | 'E');
++            if generic {
++                precision -= 1;
++                exponential = exponent < -4 || exponent > precision as i32;
++                if !exponential {
++                    precision = (precision as i64 - i64::from(exponent)) as usize;
++                }
++            }
++            let integer = if exponential {
++                0
++            } else {
++                exponent.max(0) as usize
++            };
++            let needed = integer
++                .saturating_add(precision)
++                .saturating_add(width)
++                .saturating_add(15)
++                .saturating_add(if spec.flags.comma_sep && integer > 0 {
++                    integer.div_ceil(3)
++                } else {
++                    0
++                });
++            if needed > 70 {
++                return output.temporary(needed);
++            }
++        }
++        _ => {}
++    }
++    true
++}
++
+ // ── Main entry point ────────────────────────────────────────────
+ 
+-pub fn exec_printf(values: &[Register]) -> crate::Result<Value> {
++#[cfg(test)]
++fn exec_printf(values: &[Register]) -> crate::Result<Value> {
++    exec_printf_with_limit(values, Value::MAX_BLOB_LENGTH as usize)
++}
++
++pub(crate) fn exec_printf_with_limit(values: &[Register], limit: usize) -> crate::Result<Value> {
+     if values.is_empty() {
+         return Ok(Value::Null);
+     }
+     let args: Vec<&Value> = values[1..].iter().map(|r| r.get_value()).collect();
+-    exec_printf_values(values[0].get_value(), &args)
++    format_printf(
++        values[0].get_value(),
++        &args,
++        limit,
++        PrintfAllocation::SqlDefault,
++    )
+ }
+ 
+ /// The C type a sqlite3_mprintf-style caller passes for one argument slot,
+@@ -1308,6 +1533,20 @@ pub fn printf_c_char(code: u32) -> Value {
+ /// and the C API's sqlite3_mprintf/sqlite3_snprintf bridge so there is a
+ /// single formatting implementation.
+ pub fn exec_printf_values(format: &Value, args: &[&Value]) -> crate::Result<Value> {
++    format_printf(
++        format,
++        args,
++        Value::MAX_BLOB_LENGTH as usize,
++        PrintfAllocation::Heap,
++    )
++}
++
++fn format_printf(
++    format: &Value,
++    args: &[&Value],
++    limit: usize,
++    allocation: PrintfAllocation,
++) -> crate::Result<Value> {
+     let Some(format) = format.cast_text_bytes() else {
+         return Ok(Value::Null);
+     };
+@@ -1315,37 +1554,38 @@ pub fn exec_printf_values(format: &Value, args: &[&Value]) -> crate::Result<Valu
+     if format.is_empty() {
+         return Ok(Value::Null);
+     }
+-    let mut result = Vec::new();
++    let mut result = PrintfBuffer::new(limit, allocation);
+     let mut numeric = String::new();
+     let mut args_index = 0;
+     // Conversion grammar is ASCII; literal bytes pass through unchanged.
+     let mut chars = format.iter().copied().map(char::from).peekable();
+ 
+-    // Track whether any output or specifier processing happened. SQLite's
+-    // internal StrAccum buffer stays NULL until something triggers allocation
+-    // (any literal text, %%, trailing %, or any specifier including %n).
+-    // When an unknown specifier triggers early return before any allocation,
+-    // the result is NULL. Otherwise it's the accumulated text (possibly "").
+-    let mut touched = false;
+-
+     while let Some(c) = chars.next() {
++        if result.failed {
++            break;
++        }
+         if c != '%' {
+-            touched = true;
+-            result.push(c as u8);
++            // SQLite appends a contiguous literal as one chunk.
++            let remaining = chars.clone().count();
++            let start = format.len() - remaining - 1;
++            while chars.peek().is_some_and(|&next| next != '%') {
++                chars.next();
++            }
++            let end = format.len() - chars.clone().count();
++            result.append(&format[start..end]);
+             continue;
+         }
+ 
+         // Check for %%
+         if chars.peek() == Some(&'%') {
+-            touched = true;
+             chars.next();
+-            result.push(b'%');
++            result.append(b"%");
+             continue;
+         }
+ 
+         // Trailing '%' at end of format string is preserved
+         if chars.peek().is_none() {
+-            result.push(b'%');
++            result.append(b"%");
+             break;
+         }
+ 
+@@ -1367,40 +1607,94 @@ pub fn exec_printf_values(format: &Value, args: &[&Value]) -> crate::Result<Valu
+             &null_val
+         };
+ 
++        if !check_printf_temporary(&mut result, arg, &spec) {
++            break;
++        }
+         numeric.clear();
+-        match spec.spec_type {
+-            'd' | 'i' => format_signed_int(&mut numeric, arg, &spec),
+-            'u' => format_unsigned_int(&mut numeric, arg, &spec),
+-            'f' => format_float_decimal(&mut numeric, arg, &spec),
+-            'e' => format_exponential(&mut numeric, arg, &spec, false),
+-            'E' => format_exponential(&mut numeric, arg, &spec, true),
+-            'g' => format_general(&mut numeric, arg, &spec, false),
+-            'G' => format_general(&mut numeric, arg, &spec, true),
+-            'x' => format_hex(&mut numeric, arg, &spec, false),
+-            'X' => format_hex(&mut numeric, arg, &spec, true),
+-            'o' => format_octal(&mut numeric, arg, &spec),
+-            'p' => format_hex(&mut numeric, arg, &spec, true),
+-            's' | 'z' => format_string(&mut result, arg, &spec),
+-            'c' => format_char(&mut result, arg, &spec),
+-            'q' | 'Q' | 'w' => format_sql_quote(&mut result, arg, &spec),
+-            'r' => format_ordinal(&mut numeric, arg, &spec),
+-            'n' => { /* silently ignored, no arg consumed */ }
+-            _ => {
+-                // Unknown specifier: return NULL if nothing was processed
+-                // before this point, otherwise return accumulated text.
+-                // This matches SQLite where the internal buffer (zText) stays
+-                // NULL until any append is attempted.
+-                if !touched {
+-                    return Ok(Value::Null);
+-                }
+-                break;
++        // Space padding is a separate append in SQLite. Zero padding belongs
++        // to the numeric conversion, so it must remain in that single chunk.
++        let float = matches!(spec.spec_type, 'f' | 'e' | 'E' | 'g' | 'G');
++        let special_float = float && coerce_to_f64(arg).is_nan();
++        let zero_padding =
++            spec.flags.zero_pad && !(float && spec.flags.left_justify) && !special_float;
++        let mut numeric_spec = spec.clone();
++        if !zero_padding {
++            numeric_spec.width = None;
++        }
++        let numeric_conversion = match spec.spec_type {
++            'd' | 'i' => {
++                format_signed_int(&mut numeric, arg, &numeric_spec);
++                true
++            }
++            'u' => {
++                format_unsigned_int(&mut numeric, arg, &numeric_spec);
++                true
++            }
++            'f' => {
++                format_float_decimal(&mut numeric, arg, &numeric_spec);
++                true
++            }
++            'e' => {
++                format_exponential(&mut numeric, arg, &numeric_spec, false);
++                true
++            }
++            'E' => {
++                format_exponential(&mut numeric, arg, &numeric_spec, true);
++                true
++            }
++            'g' => {
++                format_general(&mut numeric, arg, &numeric_spec, false);
++                true
++            }
++            'G' => {
++                format_general(&mut numeric, arg, &numeric_spec, true);
++                true
+             }
++            'x' => {
++                format_hex(&mut numeric, arg, &numeric_spec, false);
++                true
++            }
++            'X' | 'p' => {
++                format_hex(&mut numeric, arg, &numeric_spec, true);
++                true
++            }
++            'o' => {
++                format_octal(&mut numeric, arg, &numeric_spec);
++                true
++            }
++            's' | 'z' => {
++                format_string(&mut result, arg, &spec);
++                false
++            }
++            'c' => {
++                format_char(&mut result, arg, &spec);
++                false
++            }
++            'q' | 'Q' | 'w' => {
++                format_sql_quote(&mut result, arg, &spec);
++                false
++            }
++            'r' => {
++                format_ordinal(&mut numeric, arg, &numeric_spec);
++                true
++            }
++            'n' => {
++                result.append(b"");
++                false
++            }
++            _ => break,
++        };
++        if numeric_conversion {
++            apply_text_width(
++                &mut result,
++                numeric.as_bytes(),
++                spec.width.unwrap_or(0),
++                &spec.flags,
++            );
+         }
+-        result.extend_from_slice(numeric.as_bytes());
+-        touched = true;
+     }
+ 
+-    Ok(Value::Text(crate::types::Text::from_bytes(result)))
++    result.finish()
+ }
+ 
+ /// Append `value` as `printf('%.<precision>g', value)` writes it.
+diff --git a/core/types.rs b/core/types.rs
+index b017be201..c890fb10d 100644
+--- a/core/types.rs
++++ b/core/types.rs
+@@ -2129,6 +2129,18 @@ mod immutable_record {
+             Self::build(registers.into_iter().map(|x| x.get_value()), buf)
+         }
+ 
++        /// Builds a record under the executing connection's length limit.
++        pub(crate) fn build_from_registers_with_limit<
++            'a,
++            I: Iterator<Item = &'a Register> + Clone,
++        >(
++            registers: impl IntoIterator<Item = &'a Register, IntoIter = I>,
++            buf: RecordBuf,
++            limit: usize,
++        ) -> Result<Self> {
++            Self::build_with_limit(registers.into_iter().map(|x| x.get_value()), buf, limit)
++        }
++
+         pub fn from_values<'a>(
+             values: impl IntoIterator<Item = impl AsValueRef + 'a> + Clone,
+             _len: usize,
+@@ -2145,6 +2157,15 @@ mod immutable_record {
+         pub fn build<'a>(
+             values: impl IntoIterator<Item = impl AsValueRef + 'a> + Clone,
+             buf: RecordBuf,
++        ) -> Result<Self> {
++            Self::build_with_limit(values, buf, Value::MAX_BLOB_LENGTH as usize)
++        }
++
++        #[turso_macros::allocation_site(crate::alloc::ValueBlobAllocationSite::RecordBuild)]
++        fn build_with_limit<'a>(
++            values: impl IntoIterator<Item = impl AsValueRef + 'a> + Clone,
++            buf: RecordBuf,
++            limit: usize,
+         ) -> Result<Self> {
+             let RecordBuf(mut buf) = buf;
+             let mut size_header = 0;
+@@ -2160,7 +2181,7 @@ mod immutable_record {
+ 
+             let header_size = Record::calc_header_size(size_header);
+             let total_size = header_size + size_values;
+-            if total_size > Value::MAX_BLOB_LENGTH as usize {
++            if total_size > limit {
+                 return Err(LimboError::TooBig);
+             }
+             buf.try_reserve_exact(total_size)?;
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index b46edc724..9d4fab19e 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -1985,7 +1985,7 @@ pub fn op_column(
+     program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+-    _connection: &Arc<Connection>,
++    connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(
+@@ -2000,11 +2000,14 @@ pub fn op_column(
+     if state.active_op_state.is_idle() && state.deferred_seeks[*cursor_id].is_none() {
+         let result = op_column_fetch(program, state, *cursor_id, *column, *dest, default)?;
+         if matches!(result, InsnFunctionStepResult::Step) {
++            state.registers[*dest]
++                .get_value()
++                .check_length_limit_with_max(connection.limit(crate::limits::Limit::Length))?;
+             state.pc += 1;
+         }
+         return Ok(result);
+     }
+-    op_column_deferred(
++    let result = op_column_deferred(
+         program,
+         state,
+         *cursor_id,
+@@ -2013,7 +2016,13 @@ pub fn op_column(
+             dest: *dest,
+             default,
+         },
+-    )
++    )?;
++    if matches!(result, InsnFunctionStepResult::Step) {
++        state.registers[*dest]
++            .get_value()
++            .check_length_limit_with_max(connection.limit(crate::limits::Limit::Length))?;
++    }
++    Ok(result)
+ }
+ 
+ // Not in test builds: inline(always) makes fn-item coercions produce
+@@ -2024,7 +2033,7 @@ pub fn op_column_range(
+     program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+-    _connection: &Arc<Connection>,
++    connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(
+@@ -2040,11 +2049,16 @@ pub fn op_column_range(
+         let result =
+             op_column_range_fetch(program, state, *cursor_id, *start_column, *dest, defaults)?;
+         if matches!(result, InsnFunctionStepResult::Step) {
++            for register in &state.registers[*dest..*dest + defaults.len()] {
++                register
++                    .get_value()
++                    .check_length_limit_with_max(connection.limit(crate::limits::Limit::Length))?;
++            }
+             state.pc += 1;
+         }
+         return Ok(result);
+     }
+-    op_column_deferred(
++    let result = op_column_deferred(
+         program,
+         state,
+         *cursor_id,
+@@ -2053,7 +2067,15 @@ pub fn op_column_range(
+             dest: *dest,
+             defaults,
+         },
+-    )
++    )?;
++    if matches!(result, InsnFunctionStepResult::Step) {
++        for register in &state.registers[*dest..*dest + defaults.len()] {
++            register
++                .get_value()
++                .check_length_limit_with_max(connection.limit(crate::limits::Limit::Length))?;
++        }
++    }
++    Ok(result)
+ }
+ 
+ /// What a Column-family instruction fetches once the cursor is positioned.
+@@ -3532,13 +3554,17 @@ pub fn op_array_slice(
+     Ok(InsnFunctionStepResult::Step)
+ }
+ 
+-pub fn op_make_record<C, P>(
++pub fn op_make_record<P>(
+     _program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+-    _connection: &C,
++    connection: &Arc<Connection>,
+     _pager: &P,
+ ) -> InsnResult {
++    make_record(state, insn, connection.limit(crate::limits::Limit::Length))
++}
++
++fn make_record(state: &mut ProgramState, insn: &Insn, limit: usize) -> InsnResult {
+     load_insn!(
+         MakeRecord {
+             start_reg,
+@@ -3581,7 +3607,7 @@ pub fn op_make_record<C, P>(
+     // paths become allocation-free once the buffer has grown to the row size.
+     let buf = state.registers[dest_reg].take_buf();
+     let regs = &state.registers[start_reg..start_reg + count];
+-    let record = ImmutableRecord::build_from_registers(regs, buf)?;
++    let record = ImmutableRecord::build_from_registers_with_limit(regs, buf, limit)?;
+     state.registers[dest_reg].put_record_into_null_register(record);
+     state.pc += 1;
+     Ok(InsnFunctionStepResult::Step)
+@@ -6923,10 +6949,13 @@ pub fn op_string8(
+     _program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+-    _connection: &Arc<Connection>,
++    connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(String8 { value, dest }, insn);
++    if value.len() > connection.limit(crate::limits::Limit::Length) {
++        return Err(LimboError::TooBig.into());
++    }
+     // A register that holds text keeps its buffer: copy the string into it,
+     // without first copying the string into a String that is then freed.
+     match &mut state.registers[*dest] {
+@@ -6941,11 +6970,16 @@ pub fn op_blob(
+     _program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+-    _connection: &Arc<Connection>,
++    connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(Blob { value, dest }, insn);
+-    state.registers[*dest].set_blob(value.clone())?;
++    // SQLite's Blob opcode ignores an oversized assignment and leaves NULL.
++    if value.len() > connection.limit(crate::limits::Limit::Length) {
++        state.registers[*dest].set_null();
++    } else {
++        state.registers[*dest].set_blob(value.clone())?;
++    }
+     state.pc += 1;
+     Ok(InsnFunctionStepResult::Step)
+ }
+@@ -8142,7 +8176,7 @@ fn init_agg_payload(func: &AggFunc, payload: &mut crate::alloc::Vec<Value>) -> R
+             payload.push(Value::Null);
+         }
+         AggFunc::GroupConcat | AggFunc::StringAgg => {
+-            payload.try_reserve_exact(4)?;
++            payload.try_reserve_exact(5)?;
+             // Use Null as sentinel to distinguish "no values yet" from an
+             // accumulated empty string. SQLite normally remembers one
+             // separator length and only materializes the per-separator queue
+@@ -8151,6 +8185,8 @@ fn init_agg_payload(func: &AggFunc, payload: &mut crate::alloc::Vec<Value>) -> R
+             payload.push(Value::from_i64(0));
+             payload.push(Value::from_i64(0));
+             payload.push(Value::Blob(crate::alloc::vec![]));
++            // A failed append is reported by xValue/xFinal, after later inputs run.
++            payload.push(Value::from_i64(0));
+         }
+         AggFunc::ArrayAgg => {
+             payload.try_reserve_exact(1)?;
+@@ -8219,7 +8255,7 @@ fn init_agg_payload(func: &AggFunc, payload: &mut crate::alloc::Vec<Value>) -> R
+ /// - **Min/Max**: `[current_extreme: Value]` - tracks min/max seen so far
+ /// - **GroupConcat/StringAgg**:
+ ///   `[accumulated: Null|Text, count: Integer, first_separator_len: Integer,
+-///     separator_lengths: Blob]`
++///     separator_lengths: Blob, length_error: Integer]`
+ /// - **JsonGroup***: `[raw_jsonb: Blob]` - accumulated raw JSONB bytes
+ /// - **ArrayAgg/Mode/PercentileCont/PercentileDisc**: buffer every input value by growing the
+ ///   payload `Vec` (one push per row); the leading slots hold a running count and, for the
+@@ -8232,6 +8268,7 @@ fn update_agg_payload(
+     payload: &mut crate::alloc::Vec<Value>,
+     collation: CollationSeq,
+     counts_infinite_inputs: bool,
++    length_limit: usize,
+ ) -> Result<()> {
+     match func {
+         AggFunc::Count => {
+@@ -8435,10 +8472,10 @@ fn update_agg_payload(
+             if matches!(arg, Value::Null) {
+                 return Ok(());
+             }
+-            let [acc, count_slot, first_separator_len_slot, separator_lengths_slot, ..] =
++            let [acc, count_slot, first_separator_len_slot, separator_lengths_slot, error_slot] =
+                 payload.as_mut_slice()
+             else {
+-                unreachable!("GroupConcat payload is initialized with four slots");
++                unreachable!("GroupConcat payload is initialized with five slots");
+             };
+             let Value::Numeric(Numeric::Integer(count)) = count_slot else {
+                 unreachable!("GroupConcat count slot is Integer");
+@@ -8450,7 +8487,32 @@ fn update_agg_payload(
+             let Value::Blob(separator_lengths) = separator_lengths_slot else {
+                 unreachable!("GroupConcat separator queue is Blob");
+             };
++            let Value::Numeric(Numeric::Integer(length_error)) = error_slot else {
++                unreachable!("GroupConcat length error slot is Integer");
++            };
++            if *length_error != 0 {
++                *count = count.checked_add(1).or_overflow()?;
++                return Ok(());
++            }
+             let first_term = *count == 0;
++            let argument_length = arg.cast_text_bytes().map_or(0, |bytes| bytes.len());
++            let separator_length = if first_term {
++                0
++            } else {
++                maybe_arg2.map_or(1, |value| {
++                    value.cast_text_bytes().map_or(0, |bytes| bytes.len())
++                })
++            };
++            let accumulated_length = acc.cast_text_bytes().map_or(0, |bytes| bytes.len());
++            if accumulated_length
++                .checked_add(separator_length)
++                .and_then(|n| n.checked_add(argument_length))
++                .is_none_or(|n| n >= length_limit)
++            {
++                *length_error = 1;
++                *count = count.checked_add(1).or_overflow()?;
++                return Ok(());
++            }
+             if first_term {
+                 // Start an empty Text accumulator; append below without an
+                 // intermediate String for Text inputs.
+@@ -9003,6 +9065,9 @@ fn finalize_agg_payload(func: &AggFunc, payload: &mut [Value], take_first: bool)
+         }
+         AggFunc::Min | AggFunc::Max => first_payload_value(payload, take_first),
+         AggFunc::GroupConcat | AggFunc::StringAgg => {
++            if payload[4].as_int() != Some(0) {
++                return Err(LimboError::TooBig);
++            }
+             if matches!(
+                 &*payload,
+                 [Value::Null, Value::Numeric(Numeric::Integer(count)), ..] if *count > 0
+@@ -9996,9 +10061,10 @@ fn inverse_agg_payload(
+             if matches!(arg, Value::Null) {
+                 return Ok(());
+             }
+-            let [acc, count_slot, first_separator_len_slot, separator_lengths_slot, ..] = payload
++            let [acc, count_slot, first_separator_len_slot, separator_lengths_slot, error_slot] =
++                payload
+             else {
+-                unreachable!("GroupConcat payload is initialized with four slots");
++                unreachable!("GroupConcat payload is initialized with five slots");
+             };
+             let Value::Numeric(Numeric::Integer(count)) = count_slot else {
+                 unreachable!("GroupConcat count slot is Integer");
+@@ -10011,6 +10077,10 @@ fn inverse_agg_payload(
+                 unreachable!("GroupConcat separator queue is Blob");
+             };
+             debug_assert!(*count > 0, "GroupConcat xInverse without matching xStep");
++            if error_slot.as_int() != Some(0) {
++                *count -= 1;
++                return Ok(());
++            }
+             let old_count = usize::try_from(*count)
+                 .map_err(|_| LimboError::InternalError("negative GroupConcat count".into()))?;
+             let expected_separator_bytes = old_count
+@@ -10433,9 +10503,6 @@ fn op_agg_step_slow(
+             unreachable!("extension aggregates are stepped above")
+         }
+         _ => {
+-            let counts_infinite_inputs =
+-                matches!(func, AggFunc::Sum | AggFunc::Total | AggFunc::Avg)
+-                    && connection.dialect_ref().sum_counts_infinite_inputs();
+             let arg2_reg = match func {
+                 AggFunc::GroupConcat | AggFunc::StringAgg => Some(*delimiter),
+                 #[cfg(feature = "json")]
+@@ -10456,7 +10523,7 @@ fn op_agg_step_slow(
+                     *acc_reg,
+                     Some(arg2_slot.get_value()),
+                     collation,
+-                    counts_infinite_inputs,
++                    connection,
+                 )?,
+                 _ => {
+                     let maybe_arg2 = match arg2_reg {
+@@ -10479,7 +10546,7 @@ fn op_agg_step_slow(
+                         *acc_reg,
+                         maybe_arg2.as_ref(),
+                         collation,
+-                        counts_infinite_inputs,
++                        connection,
+                     )?;
+                 }
+             }
+@@ -10492,8 +10559,7 @@ fn op_agg_step_slow(
+ 
+ /// Steps the builtin aggregate in `acc_slot`, register `acc_reg`, with the
+ /// value of `arg_reg`, and with `arg2` for an aggregate with a second
+-/// argument. `counts_infinite_inputs` is the argument of the same name of
+-/// [update_agg_payload].
++/// argument. Connection settings supply aggregate semantics and resource limits.
+ fn step_builtin_agg(
+     func: &AggFunc,
+     arg_reg: &Register,
+@@ -10501,7 +10567,7 @@ fn step_builtin_agg(
+     acc_reg: usize,
+     arg2: Option<&Value>,
+     collation: CollationSeq,
+-    counts_infinite_inputs: bool,
++    connection: &Connection,
+ ) -> Result<()> {
+     let arg = arg_reg.get_value();
+     let Register::Aggregate(agg) = acc_slot else {
+@@ -10515,7 +10581,9 @@ fn step_builtin_agg(
+         arg2,
+         agg.payload_vec_mut(),
+         collation,
+-        counts_infinite_inputs,
++        matches!(func, AggFunc::Sum | AggFunc::Total | AggFunc::Avg)
++            && connection.dialect_ref().sum_counts_infinite_inputs(),
++        connection.limit(crate::limits::Limit::Length),
+     )
+ }
+ 
+@@ -12416,7 +12484,9 @@ pub fn op_function(
+             unreachable!("Window functions should not be handled here")
+         }
+     }
+-    state.registers[*dest].get_value().check_length_limit()?;
++    state.registers[*dest]
++        .get_value()
++        .check_length_limit_with_max(connection.limit(crate::limits::Limit::Length))?;
+     state.pc += 1;
+     Ok(InsnFunctionStepResult::Step)
+ }
+@@ -16965,10 +17035,14 @@ pub fn op_concat(
+     _program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+-    _connection: &Arc<Connection>,
++    connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(Concat { lhs, rhs, dest }, insn);
++    state.registers[*lhs].get_value().check_concat_limit(
++        state.registers[*rhs].get_value(),
++        connection.limit(crate::limits::Limit::Length),
++    )?;
+     // A destination register that holds TEXT, as it does from the second
+     // row of a loop on, gets the result in its buffer. A new value for each
+     // row costs an allocation and a free.
+@@ -21531,8 +21605,6 @@ mod tests {
+ 
+     #[test]
+     fn test_make_record_overlapping_dest_returns_error() {
+-        let program = empty_program();
+-
+         let mut state = ProgramState::new(3, 0);
+         for i in 0..3 {
+             state.set_register(i, Register::Value(Value::from_i64(i as i64)));
+@@ -21545,7 +21617,7 @@ mod tests {
+             affinity_str: None,
+         };
+ 
+-        let err = match op_make_record(&program, &mut state, &insn, &NO_CONNECTION, &NO_PAGER) {
++        let err = match make_record(&mut state, &insn, Value::MAX_BLOB_LENGTH as usize) {
+             Ok(_) => panic!("overlapping destination register must fail"),
+             Err(err) => err,
+         };
+@@ -21799,6 +21871,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         assert_eq!(payload[0], Value::from_i64(5)); // unchanged
+@@ -21814,6 +21887,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         assert_eq!(payload[0], Value::from_i64(6));
+@@ -21837,6 +21911,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         assert_eq!(payload[0], Value::from_i64(10));
+@@ -21848,6 +21923,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         assert_eq!(payload[0], Value::from_i64(15));
+@@ -21871,6 +21947,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         assert_eq!(payload[0], Value::from_i64(10)); // unchanged
+@@ -21887,6 +21964,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         assert_eq!(payload[0], Value::from_i64(5));
+@@ -21899,6 +21977,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         assert_eq!(payload[0], Value::from_i64(3));
+@@ -21911,6 +21990,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         assert_eq!(payload[0], Value::from_i64(3));
+@@ -21933,6 +22013,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         assert_eq!(payload[0], Value::from_f64(10.0));
+@@ -21945,6 +22026,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         assert_eq!(payload[0], Value::from_f64(30.0));
+@@ -22003,6 +22085,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+         update_agg_payload(
+@@ -22012,6 +22095,7 @@ mod tests {
+             &mut payload,
+             CollationSeq::BINARY,
+             false,
++            Value::MAX_BLOB_LENGTH as usize,
+         )
+         .unwrap();
+ 
+diff --git a/core/vdbe/value.rs b/core/vdbe/value.rs
+index 98bddc9b6..8c2ced331 100644
+--- a/core/vdbe/value.rs
++++ b/core/vdbe/value.rs
+@@ -380,18 +380,29 @@ impl Value {
+     pub const MAX_BLOB_LENGTH: i64 = 1_000_000_000;
+ 
+     pub fn check_length_limit(&self) -> Result<()> {
++        self.check_length_limit_with_max(Self::MAX_BLOB_LENGTH as usize)
++    }
++
++    pub(crate) fn check_length_limit_with_max(&self, limit: usize) -> Result<()> {
+         let len = match self {
+             Value::Text(text) => text.as_bytes().len(),
+             Value::Blob(blob) => blob.len(),
+             _ => 0,
+         };
+-        if len > Self::MAX_BLOB_LENGTH as usize {
++        if len > limit {
+             return Err(LimboError::TooBig);
+         }
+         Ok(())
+     }
+ 
+     pub fn exec_randomblob<F>(&self, fill_bytes: F) -> Result<Value>
++    where
++        F: Fn(&mut [u8]),
++    {
++        self.exec_randomblob_with_limit(Self::MAX_BLOB_LENGTH as usize, fill_bytes)
++    }
++
++    pub(crate) fn exec_randomblob_with_limit<F>(&self, limit: usize, fill_bytes: F) -> Result<Value>
+     where
+         F: Fn(&mut [u8]),
+     {
+@@ -403,7 +414,7 @@ impl Value {
+         }
+         .max(1);
+ 
+-        if length > Self::MAX_BLOB_LENGTH {
++        if length as u64 > limit as u64 {
+             return Err(LimboError::TooBig);
+         }
+ 
+@@ -412,6 +423,29 @@ impl Value {
+         Ok(Value::Blob(blob))
+     }
+ 
++    /// SQLite's quote accumulator reserves one byte for its terminator.
++    pub(crate) fn exec_quote_with_limit(&self, limit: usize) -> Result<Self> {
++        let length = match self {
++            Value::Blob(bytes) => bytes.len().checked_mul(2).and_then(|n| n.checked_add(3)),
++            Value::Text(text) => {
++                let bytes = sqlite_byte_prefix(text.as_bytes());
++                bytes
++                    .len()
++                    .checked_add(memchr::memchr_iter(b'\'', bytes).count())
++                    .and_then(|n| n.checked_add(2))
++            }
++            _ => {
++                let result = self.exec_quote();
++                result.check_length_limit_with_max(limit.saturating_sub(1))?;
++                return Ok(result);
++            }
++        };
++        if length.is_none_or(|n| n >= limit) {
++            return Err(LimboError::TooBig);
++        }
++        Ok(self.exec_quote())
++    }
++
+     pub fn exec_quote(&self) -> Self {
+         match self {
+             Value::Null => Value::build_text("NULL"),
+@@ -628,6 +662,15 @@ impl Value {
+         }
+     }
+ 
++    pub(crate) fn exec_hex_with_limit(&self, limit: usize) -> Result<Value> {
++        let bytes = self.cast_text_bytes();
++        let length = bytes.as_deref().unwrap_or_default().len();
++        if length.checked_mul(2).is_none_or(|n| n >= limit) {
++            return Err(LimboError::TooBig);
++        }
++        Ok(self.exec_hex())
++    }
++
+     pub fn exec_hex(&self) -> Value {
+         match self {
+             Value::Text(text) => Value::build_text(hex_upper(text.as_bytes())),
+@@ -925,6 +968,10 @@ impl Value {
+     }
+ 
+     pub fn exec_zeroblob(&self) -> Result<Value> {
++        self.exec_zeroblob_with_limit(Self::MAX_BLOB_LENGTH as usize)
++    }
++
++    pub(crate) fn exec_zeroblob_with_limit(&self, limit: usize) -> Result<Value> {
+         let length: i64 = match self {
+             Value::Numeric(Numeric::Integer(i)) => *i,
+             Value::Numeric(Numeric::Float(f)) => f64::from(*f) as i64,
+@@ -933,7 +980,7 @@ impl Value {
+         }
+         .max(0);
+ 
+-        if length > Self::MAX_BLOB_LENGTH {
++        if length as u64 > limit as u64 {
+             return Err(LimboError::TooBig);
+         }
+ 
+@@ -1253,6 +1300,21 @@ impl Value {
+         }
+     }
+ 
++    /// Check converted byte lengths before allocating the concatenation.
++    pub(crate) fn check_concat_limit(&self, rhs: &Value, limit: usize) -> Result<()> {
++        let (Some(left), Some(right)) = (self.cast_text_bytes(), rhs.cast_text_bytes()) else {
++            return Ok(());
++        };
++        if left
++            .len()
++            .checked_add(right.len())
++            .is_none_or(|n| n > limit)
++        {
++            return Err(LimboError::TooBig);
++        }
++        Ok(())
++    }
++
+     #[turso_macros::allocation_site(crate::alloc::ValueBlobAllocationSite::Concat)]
+     pub fn exec_concat(&self, rhs: &Value) -> Result<Value> {
+         if let (Value::Blob(lhs), Value::Blob(rhs)) = (self, rhs) {
+diff --git a/docs/sql-reference/runtime-limits.mdx b/docs/sql-reference/runtime-limits.mdx
+index 4953e71cb..907a8d765 100644
+--- a/docs/sql-reference/runtime-limits.mdx
++++ b/docs/sql-reference/runtime-limits.mdx
+@@ -15,6 +15,31 @@ bytecode allocation, and value/record length are still incomplete. Reading or
+ changing their settings does not establish that the requested bound is enforced.
+ The parser retains its separate stack-protection limit.
+ 
++The value-length draft checks text literal byte counts, scalar function results,
++and concatenation. `zeroblob` and `randomblob` check the connection limit before
++allocating their result buffers. Record construction checks the encoded header
++and value sizes before reserving its buffer. Column instructions check the bytes
++of each fetched value. These checks run during statement execution, including
++when a connection limit is lowered after preparation. Column reads still need
++checks before allocating their buffers. Aggregate buffers, special function
++boundaries and result metadata still need their own enforcement.
++`hex` and `quote` account for their terminating byte before allocating output.
++`group_concat` retains a length failure in its accumulator and reports it when
++returning the aggregate value. Later input expressions still run before that
++error, including callbacks that can replace it with their own error. The C API
++preserves callback error text without a Rust error prefix. An oversized blob
++literal becomes NULL when loaded, matching SQLite's blob opcode behavior. This does not qualify the complete length
++limit contract.
++
++The formatting draft checks conversion scratch buffers and each accumulator
++growth before allocating. Failed growth returns NULL, and space padding keeps
++its own append order. Its SQL allocation policy follows the pinned build's
++default 128/1200-byte lookaside classes. Configurable lookaside, pool exhaustion,
++platform heap rounding remain unqualified. Width and precision now use SQLite's
++32-bit field parsing. The connection bound replaces the former one-million
++width and one-thousand floating precision caps.
++The C formatter uses a separate heap allocation policy.
++
+ The expression-depth draft counts SQLite expression nodes separately from that
+ stack bound. Parentheses do not add a level. COLLATE retains a fixed height of
+ one. CAST adds a level but defers its own depth check until name resolution or
+diff --git a/sqlite/conformance/sqlite-sqltests/printf-field-limits.sqltest b/sqlite/conformance/sqlite-sqltests/printf-field-limits.sqltest
+new file mode 100644
+index 000000000..5be30a9bc
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/printf-field-limits.sqltest
+@@ -0,0 +1,92 @@
++@database :memory:
++
++test fixed-1001 {
++    SELECT length(printf('%.1001f',1.0)) AS q;
++}
++expect {
++    1003
++}
++
++test exp-1001 {
++    SELECT length(printf('%.1001e',1.0)) AS q;
++}
++expect {
++    1007
++}
++
++test general-1001 {
++    SELECT length(printf('%#.1001g',1.0)) AS q;
++}
++expect {
++    1002
++}
++
++test width-1000001 {
++    SELECT length(printf('%1000001s','x')) AS q;
++}
++expect {
++    1000001
++}
++
++test zero-1000001 {
++    SELECT length(printf('%01000001d',1)) AS q;
++}
++expect {
++    1000001
++}
++
++test char-1000001 {
++    SELECT length(printf('%.1000001c','x')) AS q;
++}
++expect {
++    1000001
++}
++
++test width-int31 {
++    SELECT length(printf('%2147483648s','x')) AS q;
++}
++expect {
++    1
++}
++
++test width-int32 {
++    SELECT length(printf('%4294967297s','x')) AS q;
++}
++expect {
++    1
++}
++
++test width-decimal-wrap {
++    SELECT length(printf('%18446744073709551617s','x')) AS q;
++}
++expect {
++    1
++}
++
++test precision-int31 {
++    SELECT length(printf('%.2147483648f',1.0)) AS q;
++}
++expect {
++    1
++}
++
++test precision-int32 {
++    SELECT length(printf('%.4294967297f',1.0)) AS q;
++}
++expect {
++    3
++}
++
++test precision-min {
++    SELECT length(printf('%.*f',-2147483648,1.0)) AS q;
++}
++expect {
++    8
++}
++
++test string-precision-min {
++    SELECT length(printf('%.*s',-2147483648,'abc')) AS q;
++}
++expect {
++    3
++}

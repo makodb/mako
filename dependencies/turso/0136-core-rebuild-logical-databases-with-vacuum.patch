@@ -1,0 +1,799 @@
+From 3ec221bb0e44d4c424aba54260c5b26448006599 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 15:44:40 +0000
+Subject: [PATCH] core: rebuild logical databases with vacuum
+
+Route in-place VACUUM through the admitted logical writer, retain deferred format requests across catalogs, and invalidate prepared plans after completion. Resolve index collations during preparation so callbacks and schema retries retain the correct tree descriptors. Cover SQL behavior, resumable I/O and reset cleanup.
+---
+ core/connection.rs                            |   5 +-
+ core/database.rs                              |   1 +
+ core/storage/logical.rs                       |  30 +++
+ core/translate/integrity_check.rs             |   4 +-
+ core/translate/mod.rs                         |   2 +-
+ core/translate/pragma.rs                      |   1 +
+ core/translate/vacuum.rs                      |  29 ++
+ core/vdbe/builder.rs                          |   5 +
+ core/vdbe/execute.rs                          |  43 ++-
+ core/vdbe/explain.rs                          |   2 +-
+ core/vdbe/insn.rs                             |   5 +-
+ core/vdbe/mod.rs                              |   2 +
+ docs/sql-reference/pragmas.mdx                |   5 +-
+ docs/sql-reference/statements/vacuum.mdx      |  21 ++
+ .../sqlite-sqltests/vacuum-logical.sqltest    | 248 ++++++++++++++++++
+ testing/logical-model/mod.rs                  |  44 ++++
+ tests/integration/logical_storage.rs          |  96 +++++++
+ 17 files changed, 531 insertions(+), 12 deletions(-)
+ create mode 100644 sqlite/conformance/sqlite-sqltests/vacuum-logical.sqltest
+
+diff --git a/core/connection.rs b/core/connection.rs
+index 9691e8c93..95577275e 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -482,6 +482,7 @@ pub struct Connection {
+     /// Page size from the last `PRAGMA page_size` on any database of this connection, or 0.
+     /// Like SQLite's `db->nextPagesize`, `VACUUM INTO` uses it for the output database.
+     pub(super) next_page_size: AtomicU32,
++    pub(crate) next_logical_auto_vacuum: Mutex<Option<crate::storage::logical::AutoVacuumMode>>,
+     /// Allowed automatic WAL maintenance actions for this connection.
+     /// Stored as the `bits()` of a `WalAutoActions`. Default is
+     /// `WalAutoActions::all_enabled()`. `wal_auto_actions_disable` clears
+@@ -3302,9 +3303,7 @@ impl Connection {
+                     "invalid logical page-size metadata".into(),
+                 ));
+             }
+-            if database_id == crate::MAIN_DB_ID {
+-                self.next_page_size.store(size, Ordering::SeqCst);
+-            }
++            self.next_page_size.store(size, Ordering::SeqCst);
+             if before != after {
+                 self.bump_prepare_context_generation();
+             }
+diff --git a/core/database.rs b/core/database.rs
+index 8f99880d0..f8dd17989 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3076,6 +3076,7 @@ impl Database {
+             logical_cursor_epoch: Arc::new(AtomicU64::new(0)),
+             logical_write_epoch: Arc::new(AtomicU64::new(0)),
+             logical_statement_marks: Mutex::new(Vec::new()),
++            next_logical_auto_vacuum: Mutex::new(None),
+             context: context.value,
+             hooks: context.hooks,
+             pager: ArcSwap::new(pager),
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 284f21ab1..284e203d7 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -74,6 +74,18 @@ pub struct JournalMode {
+     pub transaction: JournalTransaction,
+ }
+ 
++/// Connection-wide requests applied by the next logical VACUUM.
++#[derive(Clone, Copy, Default)]
++pub struct VacuumOptions {
++    pub page_size: Option<u32>,
++    pub auto_vacuum: Option<AutoVacuumMode>,
++}
++
++pub struct VacuumResult {
++    /// In-place WAL vacuum consumes the pending page-size request without changing geometry.
++    pub clear_page_size_request: bool,
++}
++
+ pub trait Backend: Send + Sync {
+     /// Immutable SQL access mode. A read-only backend must also reject every
+     /// persistent mutation in its sessions; query_only cannot disable this mode.
+@@ -191,6 +203,24 @@ pub trait Catalog: Send + Sync {
+         .into())
+     }
+ 
++    /// Rebuild the complete catalog in the admitted writer, preserving row keys
++    /// and values. Apply permitted format requests in that same transaction;
++    /// never commit independently. Refresh cached format only after known commit.
++    /// Poll `check_interrupt` during long work, including validation and copying.
++    /// Cleanup must remain possible after interruption. Re-entry after IO resumes
++    /// the same rebuild. SQL handles schema cookies and statement completion.
++    fn vacuum(
++        &self,
++        _roots: &[(i64, Tree)],
++        _options: VacuumOptions,
++        _check_interrupt: &dyn Fn() -> Result<()>,
++    ) -> IOResultOr<VacuumResult> {
++        Err(crate::LimboError::InvalidArgument(
++            "vacuum is not implemented for logical storage".into(),
++        )
++        .into())
++    }
++
+     /// Allocation count in the current transaction, including private writes.
+     /// Providers define their allocation units; these need not be file pages.
+     /// Errors propagate, including an unavailable or invalid retained view.
+diff --git a/core/translate/integrity_check.rs b/core/translate/integrity_check.rs
+index 4ac10646e..14b386aca 100644
+--- a/core/translate/integrity_check.rs
++++ b/core/translate/integrity_check.rs
+@@ -27,7 +27,7 @@ use crate::{types::StrictType, Result};
+ /// short circuit the procedure and return early to not waste time. SQLite uses 100 as default.
+ pub const MAX_INTEGRITY_CHECK_ERRORS: usize = 100;
+ 
+-pub(super) struct IntegrityCheckOptions {
++pub(crate) struct IntegrityCheckOptions {
+     pub max_errors: usize,
+     pub table: Option<(NamespaceId, String)>,
+ }
+@@ -854,7 +854,7 @@ fn emit_checked_column(
+     Ok(col_value_reg)
+ }
+ 
+-fn logical_roots(
++pub(crate) fn logical_roots(
+     schema: &Schema,
+     options: &IntegrityCheckOptions,
+ ) -> Result<Vec<(i64, crate::storage::logical::Tree)>> {
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index f3276c014..07b223325 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -352,7 +352,7 @@ fn translate_statement(
+     );
+     let is_vacuum = matches!(stmt, ast::Stmt::Vacuum { .. });
+ 
+-    if is_vacuum && connection.get_query_only() {
++    if is_vacuum && connection.get_query_only() && connection.logical_session.is_none() {
+         bail_parse_error!("Cannot execute VACUUM in query_only mode")
+     }
+ 
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 472dcac30..dca1d10fe 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -695,6 +695,7 @@ fn update_pragma(
+             if let Some(catalog) = connection.logical_catalog(database_id) {
+                 let requested = requested_mode.expect("parsed auto-vacuum mode");
+                 let current = catalog.auto_vacuum(Some(requested))?;
++                *connection.next_logical_auto_vacuum.lock() = Some(requested);
+                 if current != requested || requested == AutoVacuumMode::None {
+                     return Ok(TransactionMode::None);
+                 }
+diff --git a/core/translate/vacuum.rs b/core/translate/vacuum.rs
+index a367dcf00..672be7914 100644
+--- a/core/translate/vacuum.rs
++++ b/core/translate/vacuum.rs
+@@ -87,6 +87,34 @@ pub fn translate_vacuum(
+             Ok(())
+         }
+         None => {
++            if connection.logical_session.is_some() {
++                let db = connection.get_database_id_by_name(&schema_name)?;
++                if db == TEMP_DB_ID {
++                    return Ok(());
++                }
++                let cookie = resolver.with_schema(db, |schema| schema.schema_version);
++                program.begin_write_on_database(db, cookie)?;
++                let roots = resolver.with_schema(db, |schema| {
++                    super::integrity_check::logical_roots(
++                        schema,
++                        &super::integrity_check::IntegrityCheckOptions {
++                            max_errors: usize::MAX,
++                            table: None,
++                        },
++                    )
++                })?;
++                program.emit_insn(Insn::Vacuum {
++                    db,
++                    logical_roots: Some(roots),
++                });
++                program.emit_insn(Insn::SetCookie {
++                    db,
++                    cookie: crate::vdbe::insn::Cookie::SchemaVersion,
++                    value: cookie.wrapping_add(1) as i32,
++                    p5: 0,
++                });
++                return Ok(());
++            }
+             if !connection.experimental_vacuum_enabled() {
+                 return Err(LimboError::ParseError(
+                     "VACUUM is an experimental feature. Enable with --experimental-vacuum flag"
+@@ -108,6 +136,7 @@ pub fn translate_vacuum(
+             }
+             program.emit_insn(Insn::Vacuum {
+                 db: crate::MAIN_DB_ID,
++                logical_roots: None,
+             });
+             Ok(())
+         }
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index fbba71e42..0977d5315 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -2937,7 +2937,12 @@ impl ProgramBuilder {
+         let needs_stmt_subtransactions =
+             !self.write_databases.is_empty() && self.flags.is_multi_write() && self.may_abort();
+ 
++        let vacuum = self
++            .insns
++            .iter()
++            .any(|(insn, _)| matches!(insn, Insn::Vacuum { .. }));
+         let prepared = PreparedProgram {
++            vacuum,
+             max_registers: self.next_free_register,
+             insns: self.insns,
+             cursor_ref: self.cursor_ref,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index a7471803f..82f735dcd 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -5080,6 +5080,20 @@ pub fn op_transaction_inner(
+     loop {
+         match *state.active_op_state.transaction() {
+             OpTransactionState::CheckAccess => {
++                if is_logical && program.vacuum {
++                    if !connection.get_auto_commit() {
++                        return Err(LimboError::TxError(
++                            "cannot VACUUM from within a transaction".into(),
++                        )
++                        .into());
++                    }
++                    if connection.n_active_root_statements.load(Ordering::SeqCst) != 1 {
++                        return Err(LimboError::TxError(
++                            "cannot VACUUM - SQL statements in progress".into(),
++                        )
++                        .into());
++                    }
++                }
+                 if requested_write
+                     && connection.logical_session.is_some()
+                     && connection.get_query_only()
+@@ -21678,8 +21692,35 @@ pub fn op_vacuum(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    load_insn!(Vacuum { db, logical_roots }, insn);
++    if let Some(catalog) = connection.logical_catalog(*db) {
++        let roots = logical_roots.as_deref().ok_or_else(|| {
++            LimboError::InternalError("logical VACUUM is missing prepared tree descriptors".into())
++        })?;
++        let size = connection.next_page_size.load(Ordering::SeqCst);
++        let options = crate::storage::logical::VacuumOptions {
++            page_size: (size.is_power_of_two() && (512..=65536).contains(&size)).then_some(size),
++            auto_vacuum: *connection.next_logical_auto_vacuum.lock(),
++        };
++        let deadline = state.query_deadline;
++        let check_interrupt = || {
++            if connection.is_interrupted()
++                || deadline
++                    .is_some_and(|deadline| connection.db.io.current_time_monotonic() >= deadline)
++            {
++                Err(LimboError::Interrupt)
++            } else {
++                Ok(())
++            }
++        };
++        let result = return_if_io!(state, catalog.vacuum(roots, options, &check_interrupt));
++        if result.clear_page_size_request {
++            connection.next_page_size.store(0, Ordering::SeqCst);
++        }
++        state.pc += 1;
++        return Ok(InsnFunctionStepResult::Step);
++    }
+     connection.require_native_storage("VACUUM")?;
+-    load_insn!(Vacuum { db }, insn);
+ 
+     if matches!(state.op_vacuum_state, VacuumOpState::None) {
+         state.op_vacuum_state = VacuumOpState::InPlace(Box::new(VacuumInPlaceOpContext::new(*db)));
+diff --git a/core/vdbe/explain.rs b/core/vdbe/explain.rs
+index 3bc2fe800..10058dd98 100644
+--- a/core/vdbe/explain.rs
++++ b/core/vdbe/explain.rs
+@@ -2939,7 +2939,7 @@ pub fn insn_to_row(
+             0,
+             format!("schema={schema_name}, dest=r[{dest_reg}]"),
+         ),
+-        Insn::Vacuum { db } => (
++        Insn::Vacuum { db, .. } => (
+             "Vacuum",
+             *db as i64,
+             0,
+diff --git a/core/vdbe/insn.rs b/core/vdbe/insn.rs
+index 8feead1c0..a6fbd4936 100644
+--- a/core/vdbe/insn.rs
++++ b/core/vdbe/insn.rs
+@@ -2452,11 +2452,12 @@ pub enum Insn {
+         dest_reg: usize,
+     },
+ 
+-    /// In-place VACUUM - compact the database (by writing to a temporary location and then copying
+-    /// back)
++    /// Rebuild the selected database through its logical or native storage backend.
+     Vacuum {
+         /// Database index to vacuum (0 = main)
+         db: usize,
++        /// Prepared descriptors retain this connection's resolved index collations.
++        logical_roots: Option<Vec<(i64, crate::storage::logical::Tree)>>,
+     },
+ 
+     /// Reclaim one free unit, or jump when no work remains. The surrounding
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index d4a606e4c..548be0d80 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -2745,6 +2745,8 @@ pub struct PreparedProgram {
+     /// Whether the program frees a b-tree (`Insn::Destroy`) or the storage of an
+     /// index method (`Insn::IndexMethodDestroy`), as DROP TABLE and DROP INDEX do.
+     pub destroys_btree: bool,
++    /// In-place VACUUM checks transaction and active-statement admission before writing.
++    pub(crate) vacuum: bool,
+ }
+ 
+ #[derive(Clone)]
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index 3e211918b..02a5d17b0 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -474,8 +474,9 @@ cached during preparation and persisted when an accepted enabled-mode statement
+ executes. FULL reclaims unused logical allocation units at commit. INCREMENTAL
+ keeps those units until explicit reclamation. Neither mode removes versions
+ still owned by retained readers. Allocation units need not equal SQLite file
+-pages. Switching between disabled and enabled formats requires `VACUUM`; logical
+-`VACUUM` support is still pending.
++pages. Switching between disabled and enabled formats takes effect at the next
++logical `VACUUM`. The pending request belongs to the connection and can apply
++to a subsequently vacuumed attachment.
+ 
+ ### incremental_vacuum
+ 
+diff --git a/docs/sql-reference/statements/vacuum.mdx b/docs/sql-reference/statements/vacuum.mdx
+index df9b6a13e..c6289a4f5 100644
+--- a/docs/sql-reference/statements/vacuum.mdx
++++ b/docs/sql-reference/statements/vacuum.mdx
+@@ -20,6 +20,27 @@ VACUUM [schema-name] INTO filename;
+ | `schema-name` | The database to vacuum. For in-place `VACUUM` only `main` is supported. For `VACUUM INTO` any attached schema is accepted; `temp` is a no-op and produces no file. Defaults to `main`. |
+ | `filename` | An expression giving the destination file path for `VACUUM INTO`, for example a string literal, a bind parameter, or a scalar subquery. It must evaluate to text, otherwise the statement fails with `non-text filename`. |
+ 
++## Logical storage
++
++With a logical storage backend, in-place `VACUUM` rebuilds the selected catalog,
++including its tables and indexes, through that backend's original transaction.
++It supports `main` and attached logical catalogs without the native experimental
++flag. `VACUUM temp` is a no-op. A database-wide rebuild preserves row keys and
++values, advances the schema cookie and discards free logical allocation units.
++The backend owns retained versions and physical reclamation.
++
++An explicit transaction or another active statement on the same connection
++prevents the operation. Readonly and query-only connections cannot vacuum a
++persistent catalog. Prepared statements that have not started may remain open.
++Pending `auto_vacuum` and `page_size` requests are connection-wide and may affect
++a subsequently vacuumed attachment. WAL keeps existing page geometry; permitted
++rollback-policy geometry changes belong to the same rebuild transaction.
++
++Providers poll interruption during storage work and preserve uncertain commit
++ownership. Backend transaction and integrity-validation limits still apply.
++Logical `VACUUM INTO` is not implemented. The remaining sections describe the
++native page-storage implementation.
++
+ ## Common Requirements
+ 
+ These rules apply to both `VACUUM` and `VACUUM INTO`:
+diff --git a/sqlite/conformance/sqlite-sqltests/vacuum-logical.sqltest b/sqlite/conformance/sqlite-sqltests/vacuum-logical.sqltest
+new file mode 100644
+index 000000000..17f9bccb7
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/vacuum-logical.sqltest
+@@ -0,0 +1,248 @@
++@database :memory:
++
++test vacuum-empty-database {
++    PRAGMA page_count;
++    PRAGMA schema_version;
++    VACUUM;
++    PRAGMA page_count;
++    PRAGMA schema_version;
++}
++expect {
++    0
++    0
++    1
++    1
++}
++
++test vacuum-preserves-schema-data-and-metadata {
++    CREATE TABLE t(id INTEGER PRIMARY KEY AUTOINCREMENT, v INTEGER);
++    CREATE INDEX i ON t(v);
++    CREATE VIEW view_t AS SELECT v FROM t;
++    CREATE TABLE audit(v);
++    CREATE TRIGGER log_t AFTER INSERT ON t BEGIN INSERT INTO audit VALUES(new.v); END;
++    INSERT INTO t(v) VALUES(10),(20),(30);
++    DELETE FROM t WHERE id=3;
++    PRAGMA user_version=42;
++    PRAGMA application_id=1234;
++    VACUUM;
++    SELECT id,v FROM t INDEXED BY i ORDER BY v;
++    SELECT v FROM view_t ORDER BY v;
++    SELECT count(*) FROM audit;
++    INSERT INTO t(v) VALUES(40);
++    SELECT max(id) FROM t;
++    SELECT count(*) FROM audit;
++    PRAGMA user_version;
++    PRAGMA application_id;
++    PRAGMA freelist_count;
++    PRAGMA integrity_check;
++}
++expect {
++    1|10
++    2|20
++    10
++    20
++    3
++    4
++    4
++    42
++    1234
++    0
++    ok
++}
++
++test vacuum-without-rowid-and-secondary-index {
++    CREATE TABLE t(a TEXT,b INTEGER,c TEXT,PRIMARY KEY(a,b)) WITHOUT ROWID;
++    CREATE INDEX i ON t(c);
++    INSERT INTO t VALUES('x',2,'z'),('x',1,'a'),('y',1,'m');
++    VACUUM;
++    SELECT a,b,c FROM t INDEXED BY i ORDER BY c;
++    UPDATE t SET c='b' WHERE a='y';
++    SELECT a,b FROM t ORDER BY a,b;
++    PRAGMA integrity_check;
++}
++expect {
++    x|1|a
++    y|1|m
++    x|2|z
++    x|1
++    x|2
++    y|1
++    ok
++}
++
++test vacuum-temp-is-noop-in-query-only-mode {
++    CREATE TABLE t(v);
++    PRAGMA query_only=1;
++    VACUUM temp;
++    PRAGMA schema_version;
++}
++expect {1}
++
++test vacuum-requires-write-admission {
++    CREATE TABLE t(v);
++    PRAGMA query_only=1;
++    VACUUM;
++}
++expect error {}
++
++test vacuum-mode-0-0 {
++    PRAGMA auto_vacuum=0;
++    CREATE TABLE t(v);
++    INSERT INTO t VALUES(42);
++    PRAGMA auto_vacuum=0;
++    VACUUM;
++    PRAGMA auto_vacuum;
++    SELECT v FROM t;
++    PRAGMA freelist_count;
++    PRAGMA integrity_check;
++}
++expect {
++    0
++    42
++    0
++    ok
++}
++
++test vacuum-mode-0-1 {
++    PRAGMA auto_vacuum=0;
++    CREATE TABLE t(v);
++    INSERT INTO t VALUES(42);
++    PRAGMA auto_vacuum=1;
++    VACUUM;
++    PRAGMA auto_vacuum;
++    SELECT v FROM t;
++    PRAGMA freelist_count;
++    PRAGMA integrity_check;
++}
++expect {
++    1
++    42
++    0
++    ok
++}
++
++test vacuum-mode-0-2 {
++    PRAGMA auto_vacuum=0;
++    CREATE TABLE t(v);
++    INSERT INTO t VALUES(42);
++    PRAGMA auto_vacuum=2;
++    VACUUM;
++    PRAGMA auto_vacuum;
++    SELECT v FROM t;
++    PRAGMA freelist_count;
++    PRAGMA integrity_check;
++}
++expect {
++    2
++    42
++    0
++    ok
++}
++
++test vacuum-mode-1-0 {
++    PRAGMA auto_vacuum=1;
++    CREATE TABLE t(v);
++    INSERT INTO t VALUES(42);
++    PRAGMA auto_vacuum=0;
++    VACUUM;
++    PRAGMA auto_vacuum;
++    SELECT v FROM t;
++    PRAGMA freelist_count;
++    PRAGMA integrity_check;
++}
++expect {
++    0
++    42
++    0
++    ok
++}
++
++test vacuum-mode-1-1 {
++    PRAGMA auto_vacuum=1;
++    CREATE TABLE t(v);
++    INSERT INTO t VALUES(42);
++    PRAGMA auto_vacuum=1;
++    VACUUM;
++    PRAGMA auto_vacuum;
++    SELECT v FROM t;
++    PRAGMA freelist_count;
++    PRAGMA integrity_check;
++}
++expect {
++    1
++    42
++    0
++    ok
++}
++
++test vacuum-mode-1-2 {
++    PRAGMA auto_vacuum=1;
++    CREATE TABLE t(v);
++    INSERT INTO t VALUES(42);
++    PRAGMA auto_vacuum=2;
++    VACUUM;
++    PRAGMA auto_vacuum;
++    SELECT v FROM t;
++    PRAGMA freelist_count;
++    PRAGMA integrity_check;
++}
++expect {
++    2
++    42
++    0
++    ok
++}
++
++test vacuum-mode-2-0 {
++    PRAGMA auto_vacuum=2;
++    CREATE TABLE t(v);
++    INSERT INTO t VALUES(42);
++    PRAGMA auto_vacuum=0;
++    VACUUM;
++    PRAGMA auto_vacuum;
++    SELECT v FROM t;
++    PRAGMA freelist_count;
++    PRAGMA integrity_check;
++}
++expect {
++    0
++    42
++    0
++    ok
++}
++
++test vacuum-mode-2-1 {
++    PRAGMA auto_vacuum=2;
++    CREATE TABLE t(v);
++    INSERT INTO t VALUES(42);
++    PRAGMA auto_vacuum=1;
++    VACUUM;
++    PRAGMA auto_vacuum;
++    SELECT v FROM t;
++    PRAGMA freelist_count;
++    PRAGMA integrity_check;
++}
++expect {
++    1
++    42
++    0
++    ok
++}
++
++test vacuum-mode-2-2 {
++    PRAGMA auto_vacuum=2;
++    CREATE TABLE t(v);
++    INSERT INTO t VALUES(42);
++    PRAGMA auto_vacuum=2;
++    VACUUM;
++    PRAGMA auto_vacuum;
++    SELECT v FROM t;
++    PRAGMA freelist_count;
++    PRAGMA integrity_check;
++}
++expect {
++    2
++    42
++    0
++    ok
++}
+diff --git a/testing/logical-model/mod.rs b/testing/logical-model/mod.rs
+index 3994098ef..9ae75993e 100644
+--- a/testing/logical-model/mod.rs
++++ b/testing/logical-model/mod.rs
+@@ -228,6 +228,7 @@ impl ModelSession {
+                 | "clear_tree"
+                 | "write_cookie"
+                 | "incremental_vacuum"
++                | "vacuum"
+         ) {
+             if self.model.readonly {
+                 return Err(LimboError::ReadOnly);
+@@ -389,6 +390,49 @@ impl Catalog for ModelSession {
+             }
+         })?))
+     }
++    fn vacuum(
++        &self,
++        roots: &[(i64, Tree)],
++        options: VacuumOptions,
++        check_interrupt: &dyn Fn() -> Result<()>,
++    ) -> IOResultOr<VacuumResult> {
++        if !self.model.capacity_enabled.load(AtomicOrdering::SeqCst) {
++            return Err(LimboError::InvalidArgument("model capacity disabled".into()).into());
++        }
++        check_interrupt()?;
++        if self.model.fail_capacity.swap(false, AtomicOrdering::SeqCst) {
++            return Err(LimboError::Corrupt("injected allocation metadata failure".into()).into());
++        }
++        if let Some(completion) = self.model.pause_capacity.lock().unwrap().take() {
++            return Ok(IOResult::IO(IOCompletions(completion)));
++        }
++        match self.integrity_check_roots(roots, true)? {
++            IOResult::IO(io) => return Ok(IOResult::IO(io)),
++            IOResult::Done(Some(error)) => return Err(LimboError::Corrupt(error).into()),
++            IOResult::Done(None) => {}
++        }
++        self.event("vacuum")?;
++        // This model's ordered record vectors have no node fragmentation. It
++        // tests transactional dispatch and seeded capacity. The Mako adapter
++        // model exercises the real generation rebuild and allocation ledger.
++        self.image(|image| {
++            image.cookies.insert(Cookie::FreePageCount as u8, 0);
++            if let Some(mode) = options.auto_vacuum {
++                image.cookies.insert(
++                    Cookie::LargestRootPageNumber as u8,
++                    i64::from(mode != AutoVacuumMode::None),
++                );
++                image.cookies.insert(
++                    Cookie::IncrementalVacuum as u8,
++                    i64::from(mode == AutoVacuumMode::Incremental),
++                );
++            }
++            Ok(())
++        })?;
++        Ok(IOResult::Done(VacuumResult {
++            clear_page_size_request: true,
++        }))
++    }
+     fn begin_schema_probe(&self) -> IOResultOr<()> {
+         assert!(matches!(self.begin(false)?, IOResult::Done(())));
+         self.local.lock().unwrap().schema_probe = true;
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 2c776bec2..05c6e6ee4 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -9505,3 +9505,99 @@ fn logical_incremental_vacuum_error_rolls_back_completed_steps() {
+         3
+     );
+ }
++
++#[test]
++fn logical_vacuum_resumes_rebuild_and_commit_without_repeating_effects() {
++    let model = incremental_vacuum_model();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(7)")
++        .unwrap();
++    let mut statement = conn.prepare("VACUUM").unwrap();
++    assert!(!statement.access().metadata().readonly);
++    let rebuild = Completion::new_wait();
++    *model.pause_capacity.lock().unwrap() = Some(rebuild.clone());
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::IO
++    ));
++    assert_eq!(
++        model.store.lock().unwrap().image.cookies[&(Cookie::FreePageCount as u8)],
++        4
++    );
++    rebuild.complete(0);
++    let commit = Completion::new_wait();
++    *model.pause_commit.lock().unwrap() = Some(commit.clone());
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::IO
++    ));
++    commit.complete(0);
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    let store = model.store.lock().unwrap();
++    assert_eq!(store.image.cookies[&(Cookie::FreePageCount as u8)], 0);
++    assert_eq!(
++        store
++            .events
++            .iter()
++            .filter(|&&event| event == "vacuum")
++            .count(),
++        1
++    );
++}
++
++#[test]
++fn logical_vacuum_reset_or_drop_during_rebuild_aborts_the_original_writer() {
++    for reset in [false, true] {
++        let model = incremental_vacuum_model();
++        model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++        let conn = model.open();
++        conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(7)")
++            .unwrap();
++        let mut statement = conn.prepare("VACUUM").unwrap();
++        let completion = Completion::new_wait();
++        *model.pause_capacity.lock().unwrap() = Some(completion.clone());
++        assert!(matches!(
++            statement.step().unwrap(),
++            turso_core::StepResult::IO
++        ));
++        completion.complete(0);
++        if reset {
++            statement.reset().unwrap();
++        }
++        drop(statement);
++        assert!(conn.get_auto_commit());
++        assert_eq!(
++            model.store.lock().unwrap().image.cookies[&(Cookie::FreePageCount as u8)],
++            4
++        );
++        conn.execute("VACUUM").unwrap();
++        assert_eq!(
++            model.store.lock().unwrap().image.cookies[&(Cookie::FreePageCount as u8)],
++            0
++        );
++    }
++}
++
++#[test]
++fn logical_vacuum_callback_error_preserves_schema_and_data() {
++    let model = incremental_vacuum_model();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(7)")
++        .unwrap();
++    let mut statement = conn.prepare("VACUUM").unwrap();
++    model.fail_capacity.store(true, AtomicOrdering::SeqCst);
++    assert_eq!(statement.step().unwrap_err().sqlite_result_code(), 11);
++    drop(statement);
++    assert!(conn.get_auto_commit());
++    assert_eq!(
++        model.store.lock().unwrap().image.cookies[&(Cookie::FreePageCount as u8)],
++        4
++    );
++    conn.execute("SELECT * FROM t; VACUUM; SELECT * FROM t")
++        .unwrap();
++}
+-- 
+2.43.0
+

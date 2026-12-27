@@ -1,0 +1,701 @@
+From 39ac8bc68ca8c4388a0386d8e1d5b371c5f08def Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Thu, 3 Dec 2026 16:17:28 +0000
+Subject: [PATCH] core: retarget incremental blob handles within their
+ transaction
+
+---
+ bindings/c/include/sqlite3.h                  |  13 ++-
+ bindings/c/src/lib.rs                         |  20 ++++
+ .../tests/sqlite3_blob_reopen_failure_tests.c |  55 ++++++++++
+ .../c/tests/sqlite3_blob_reopen_more_tests.c  |  24 ++++
+ .../tests/sqlite3_blob_reopen_reader_tests.c  |  23 ++++
+ bindings/c/tests/sqlite3_blob_reopen_tests.c  |  17 +++
+ core/error.rs                                 |   2 +
+ core/incremental_blob.rs                      | 103 ++++++++++++++++--
+ core/storage/btree.rs                         |  21 +++-
+ core/storage/logical/cursor.rs                |   4 +
+ core/vdbe/execute.rs                          |  37 ++++++-
+ core/vdbe/explain.rs                          |  10 ++
+ core/vdbe/insn.rs                             |   8 ++
+ docs/sql-reference/compatibility.mdx          |  10 ++
+ tests/integration/blob_io.rs                  |  82 ++++++++++++++
+ 15 files changed, 405 insertions(+), 24 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_blob_reopen_failure_tests.c
+ create mode 100644 bindings/c/tests/sqlite3_blob_reopen_more_tests.c
+ create mode 100644 bindings/c/tests/sqlite3_blob_reopen_reader_tests.c
+ create mode 100644 bindings/c/tests/sqlite3_blob_reopen_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index a451e9fdb..e32ecb9e2 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -72,6 +72,7 @@ typedef void (*sqlite3_destructor_type)(void*);
+ typedef struct sqlite3 sqlite3;
+ 
+ typedef struct sqlite3_stmt sqlite3_stmt;
++typedef struct sqlite3_blob sqlite3_blob;
+ typedef int64_t sqlite3_int64;
+ typedef sqlite3_int64 sqlite_int64;
+ 
+@@ -364,15 +365,17 @@ int sqlite3_blob_open(sqlite3 *_db,
+                       const char *_column_name,
+                       int64_t _rowid,
+                       int _flags,
+-                      void **_blob_out);
++                      sqlite3_blob **_blob_out);
+ 
+-int sqlite3_blob_read(void *_blob, void *_data, int _n, int _offset);
++int sqlite3_blob_read(sqlite3_blob *_blob, void *_data, int _n, int _offset);
+ 
+-int sqlite3_blob_write(void *_blob, const void *_data, int _n, int _offset);
++int sqlite3_blob_write(sqlite3_blob *_blob, const void *_data, int _n, int _offset);
+ 
+-int sqlite3_blob_bytes(void *_blob);
++int sqlite3_blob_bytes(sqlite3_blob *_blob);
+ 
+-int sqlite3_blob_close(void *_blob);
++int sqlite3_blob_close(sqlite3_blob *_blob);
++
++int sqlite3_blob_reopen(sqlite3_blob *_blob, sqlite3_int64 _rowid);
+ 
+ int sqlite3_stricmp(const char *_a, const char *_b);
+ 
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 697b58aab..3c8fd7440 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -3220,6 +3220,26 @@ fn blob_result(handle: &SqliteBlob, result: turso_core::Result<()>) -> ffi::c_in
+     }
+ }
+ 
++#[no_mangle]
++#[deny(unsafe_op_in_unsafe_fn)]
++pub unsafe extern "C" fn sqlite3_blob_reopen(blob: *mut ffi::c_void, rowid: i64) -> ffi::c_int {
++    let _api = unsafe { enter_blob(blob) };
++    // SAFETY: a non-null pointer denotes a live handle owned by the caller.
++    let Some(handle) = (unsafe { (blob as *mut SqliteBlob).as_ref() }) else {
++        return SQLITE_MISUSE;
++    };
++    // SAFETY: the connection admission lock serializes mutable blob access.
++    let blob = unsafe { (&mut *handle.inner.get()).as_mut().unwrap() };
++    if blob.is_expired() {
++        // SQLite leaves the previous connection diagnostic intact here.
++        return SQLITE_ABORT;
++    }
++    match blob.reopen(rowid) {
++        Ok(()) => SQLITE_OK,
++        Err(error) => blob_result(handle, Err(error)),
++    }
++}
++
+ #[no_mangle]
+ #[deny(unsafe_op_in_unsafe_fn)]
+ pub unsafe extern "C" fn sqlite3_blob_read(
+diff --git a/bindings/c/tests/sqlite3_blob_reopen_failure_tests.c b/bindings/c/tests/sqlite3_blob_reopen_failure_tests.c
+new file mode 100644
+index 000000000..31bddde30
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_blob_reopen_failure_tests.c
+@@ -0,0 +1,55 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <string.h>
++static void exec(sqlite3 *db, const char *sql) {
++  int rc=sqlite3_exec(db,sql,0,0,0);
++  if(rc) fprintf(stderr,"%s: %d %s\n",sql,rc,sqlite3_errmsg(db));
++  assert(rc==SQLITE_OK);
++}
++static void state(sqlite3 *db, sqlite3_blob *blob, const char *stage, int rc) {
++  printf("{\"stage\":\"%s\",\"rc\":%d,\"extended\":%d,\"bytes\":%d,\"auto\":%d}\n",stage,rc,sqlite3_extended_errcode(db),sqlite3_blob_bytes(blob),sqlite3_get_autocommit(db));
++}
++static void row(sqlite3 *db, const char *stage) {
++  sqlite3_stmt *st=0;
++  assert(!sqlite3_prepare_v2(db,"SELECT hex(v) FROM t WHERE rowid=1",-1,&st,0));
++  assert(sqlite3_step(st)==SQLITE_ROW);
++  printf("{\"stage\":\"%s\",\"value\":\"%s\"}\n",stage,sqlite3_column_text(st,0));
++  assert(!sqlite3_finalize(st));
++}
++int main(int argc,char **argv) {
++  assert(argc==3); setvbuf(stdout,0,_IONBF,0);
++  int (*reopen)(sqlite3_blob*,sqlite3_int64)=(int (*)(sqlite3_blob*,sqlite3_int64))dlsym(RTLD_DEFAULT,"sqlite3_blob_reopen");
++  printf("{\"available\":%s}\n",reopen?"true":"false"); if(!reopen)return 0;
++  void (*enable)(void)=(void (*)(void))dlsym(RTLD_DEFAULT,"turso_enable_experimental"); if(enable)enable();
++  const char *mode=argv[1]; sqlite3 *db=0,*peer=0; sqlite3_blob *b=0,*other=0;
++  assert(!sqlite3_open(argv[2],&db));
++  exec(db,"PRAGMA journal_mode=WAL;CREATE TABLE t(v);INSERT INTO t VALUES(x'01020304'),(x'0506'),(7),(NULL)");
++  assert(!sqlite3_open(argv[2],&peer));
++  int explicit_tx=strstr(mode,"explicit")!=0;
++  int ro=strstr(mode,"readonly")!=0;
++  int sibling=strstr(mode,"sibling")!=0;
++  if(explicit_tx) exec(db,"BEGIN");
++  if(sibling) assert(!sqlite3_blob_open(db,"main","t","v",2,1,&other));
++  assert(!sqlite3_blob_open(db,"main","t","v",1,!ro,&b));
++  unsigned char bytes[6]={42,43,44,45,46,47};
++  if(!ro) state(db,b,"write-before",sqlite3_blob_write(b,bytes,1,0));
++  row(peer,"peer-before");
++  sqlite3_int64 id=strstr(mode,"integer")?3:strstr(mode,"null")?4:99;
++  int rc=reopen(b,id); state(db,b,"reopen-failure",rc);
++  row(peer,"peer-after-failure");
++  row(db,"owner-after-failure");
++  state(db,b,"read-in-bounds",sqlite3_blob_read(b,bytes,1,0));
++  state(db,b,"read-past-end",sqlite3_blob_read(b,bytes,1,4));
++  state(db,b,"read-negative-size",sqlite3_blob_read(b,bytes,-1,0));
++  state(db,b,"read-zero-at-end",sqlite3_blob_read(b,bytes,0,4));
++  state(db,b,"write-in-bounds",sqlite3_blob_write(b,bytes,1,0));
++  state(db,b,"write-past-end",sqlite3_blob_write(b,bytes,1,4));
++  state(db,b,"reopen-again",reopen(b,1));
++  rc=sqlite3_blob_close(b); b=0; state(db,b,"close-failed",rc);
++  row(peer,"peer-after-close");
++  if(sibling) {rc=sqlite3_blob_close(other);other=0;state(db,other,"close-sibling",rc);row(peer,"peer-after-sibling-close");}
++  if(explicit_tx) {exec(db,strstr(mode,"rollback")?"ROLLBACK":"COMMIT");row(peer,"peer-after-transaction");}
++  assert(!sqlite3_close(peer));assert(!sqlite3_close(db));return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_blob_reopen_more_tests.c b/bindings/c/tests/sqlite3_blob_reopen_more_tests.c
+new file mode 100644
+index 000000000..aea95c932
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_blob_reopen_more_tests.c
+@@ -0,0 +1,24 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <string.h>
++static void exec(sqlite3 *db,const char *sql){int rc=sqlite3_exec(db,sql,0,0,0);if(rc)fprintf(stderr,"%s: %d %s\n",sql,rc,sqlite3_errmsg(db));assert(!rc);}
++static void status(sqlite3 *db,sqlite3_blob *b,const char *stage,int rc){printf("{\"stage\":\"%s\",\"rc\":%d,\"extended\":%d,\"bytes\":%d,\"auto\":%d}\n",stage,rc,sqlite3_extended_errcode(db),sqlite3_blob_bytes(b),sqlite3_get_autocommit(db));}
++static void read_bytes(sqlite3 *db,sqlite3_blob *b,const char *stage){unsigned char v[2]={99,99};int rc=sqlite3_blob_read(b,v,2,0);printf("{\"stage\":\"%s\",\"rc\":%d,\"extended\":%d,\"bytes\":%d,\"value\":[%u,%u]}\n",stage,rc,sqlite3_extended_errcode(db),sqlite3_blob_bytes(b),v[0],v[1]);}
++int main(int argc,char **argv){assert(argc==3);setvbuf(stdout,0,_IONBF,0);int (*reopen)(sqlite3_blob*,sqlite3_int64)=(int (*)(sqlite3_blob*,sqlite3_int64))dlsym(RTLD_DEFAULT,"sqlite3_blob_reopen");printf("{\"available\":%s}\n",reopen?"true":"false");if(!reopen)return 0;void (*enable)(void)=(void (*)(void))dlsym(RTLD_DEFAULT,"turso_enable_experimental");if(enable)enable();sqlite3 *db=0;assert(!sqlite3_open(argv[2],&db));exec(db,"PRAGMA journal_mode=WAL;CREATE TABLE t(v);INSERT INTO t VALUES(x'01020304'),(x'0506'),(7),(NULL)");const char *mode=argv[1];if(!strcmp(mode,"zero")||!strcmp(mode,"negative"))exec(db,"INSERT INTO t(rowid,v) VALUES(0,x'0708'),(-2,x'090A')");if(!strcmp(mode,"rollback"))exec(db,"BEGIN");sqlite3_blob *b=0;assert(!sqlite3_blob_open(db,"main","t","v",1,strcmp(mode,"readonly-error")!=0,&b));unsigned char value=42;int rc=sqlite3_blob_write(b,&value,1,0);status(db,b,"write-before",rc);sqlite3_int64 row=2;
++if(!strcmp(mode,"range-error")){unsigned char tmp[1]={0};status(db,b,"range-error",sqlite3_blob_read(b,tmp,1,99));}
++if(!strcmp(mode,"busy-close"))status(db,b,"busy-close",sqlite3_close(db));
++if(!strcmp(mode,"same-row-expired")){exec(db,"UPDATE t SET v=v WHERE rowid=1");row=1;}
++if(!strcmp(mode,"same-row"))row=1;
++if(!strcmp(mode,"zero"))row=0;
++if(!strcmp(mode,"negative"))row=-2;
++
++if(!strcmp(mode,"missing"))row=99;
++if(!strcmp(mode,"integer"))row=3;
++if(!strcmp(mode,"null"))row=4;
++if(!strncmp(mode,"expired-",8)){exec(db,"UPDATE t SET v=v WHERE rowid=1");if(!strcmp(mode,"expired-observed"))read_bytes(db,b,"observe-expiry");}
++if(!strcmp(mode,"rollback"))exec(db,"ROLLBACK");
++rc=reopen(b,row);status(db,b,"reopen",rc);read_bytes(db,b,"read");rc=sqlite3_blob_write(b,&value,1,0);status(db,b,"write-after",rc);rc=reopen(b,1);status(db,b,"back-to-first",rc);read_bytes(db,b,"read-first");
++if(!strcmp(mode,"visibility")){sqlite3 *peer=0;assert(!sqlite3_open(argv[2],&peer));sqlite3_stmt *st=0;assert(!sqlite3_prepare_v2(peer,"SELECT hex(v) FROM t WHERE rowid=1",-1,&st,0));assert(sqlite3_step(st)==SQLITE_ROW);printf("{\"peer\":\"%s\"}\n",sqlite3_column_text(st,0));assert(!sqlite3_finalize(st));assert(!sqlite3_close(peer));}
++rc=sqlite3_blob_close(b);status(db,0,"close",rc);assert(!sqlite3_close(db));return 0;}
+diff --git a/bindings/c/tests/sqlite3_blob_reopen_reader_tests.c b/bindings/c/tests/sqlite3_blob_reopen_reader_tests.c
+new file mode 100644
+index 000000000..2008da1f8
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_blob_reopen_reader_tests.c
+@@ -0,0 +1,23 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <string.h>
++static void exec(sqlite3 *db,const char *sql){int rc=sqlite3_exec(db,sql,0,0,0);if(rc)fprintf(stderr,"%s: %d %s\n",sql,rc,sqlite3_errmsg(db));assert(!rc);}
++static void query(sqlite3 *db,const char *stage){sqlite3_stmt *s=0;assert(!sqlite3_prepare_v2(db,"SELECT hex(v) FROM t WHERE rowid=2",-1,&s,0));assert(sqlite3_step(s)==SQLITE_ROW);printf("{\"stage\":\"%s\",\"value\":\"%s\"}\n",stage,sqlite3_column_text(s,0));assert(!sqlite3_finalize(s));}
++int main(int argc,char **argv){
++ assert(argc==3);setvbuf(stdout,0,_IONBF,0);
++ int (*reopen)(sqlite3_blob*,sqlite3_int64)=(int (*)(sqlite3_blob*,sqlite3_int64))dlsym(RTLD_DEFAULT,"sqlite3_blob_reopen");printf("{\"available\":%s}\n",reopen?"true":"false");if(!reopen)return 0;
++ void (*enable)(void)=(void (*)(void))dlsym(RTLD_DEFAULT,"turso_enable_experimental");if(enable)enable();
++ sqlite3 *db=0,*peer=0;sqlite3_blob *b=0;assert(!sqlite3_open(argv[2],&db));exec(db,"PRAGMA journal_mode=WAL;CREATE TABLE t(v);INSERT INTO t VALUES(x'0102'),(x'0304')");assert(!sqlite3_open(argv[2],&peer));
++ const char *mode=argv[1];int zombie=!strcmp(mode,"close-v2");int savepoint=!strcmp(mode,"reader-savepoint");
++ if(!zombie)exec(db,savepoint?"SAVEPOINT s":"BEGIN");
++ assert(!sqlite3_blob_open(db,"main","t","v",1,zombie,&b));
++ if(zombie){printf("{\"stage\":\"close-v2\",\"rc\":%d}\n",sqlite3_close_v2(db));}
++ else {exec(db,savepoint?"ROLLBACK TO s":!strcmp(mode,"reader-commit")?"COMMIT":"ROLLBACK");exec(peer,"UPDATE t SET v=x'090A' WHERE rowid=2");query(peer,"peer-committed");}
++ int rc=reopen(b,2);printf("{\"stage\":\"reopen\",\"rc\":%d,\"bytes\":%d}\n",rc,sqlite3_blob_bytes(b));unsigned char value[2]={99,99};rc=sqlite3_blob_read(b,value,2,0);printf("{\"stage\":\"read\",\"rc\":%d,\"value\":[%u,%u]}\n",rc,value[0],value[1]);
++ if(zombie){value[0]=42;printf("{\"stage\":\"write\",\"rc\":%d}\n",sqlite3_blob_write(b,value,1,0));query(peer,"peer-before-close");}
++ printf("{\"stage\":\"close\",\"rc\":%d}\n",sqlite3_blob_close(b));
++ if(!zombie){if(savepoint)exec(db,"RELEASE s");query(db,"owner-after-close");assert(!sqlite3_close(db));}else query(peer,"peer-after-close");
++ assert(!sqlite3_close(peer));return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_blob_reopen_tests.c b/bindings/c/tests/sqlite3_blob_reopen_tests.c
+new file mode 100644
+index 000000000..e9c55e553
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_blob_reopen_tests.c
+@@ -0,0 +1,17 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <string.h>
++static void exec(sqlite3 *db,const char *sql){int rc=sqlite3_exec(db,sql,0,0,0);if(rc)fprintf(stderr,"%s: %d %s\n",sql,rc,sqlite3_errmsg(db));assert(!rc);}
++static void status(sqlite3 *db,sqlite3_blob *b,const char *stage,int rc){printf("{\"stage\":\"%s\",\"rc\":%d,\"extended\":%d,\"bytes\":%d,\"auto\":%d}\n",stage,rc,sqlite3_extended_errcode(db),sqlite3_blob_bytes(b),sqlite3_get_autocommit(db));}
++static void read_bytes(sqlite3 *db,sqlite3_blob *b,const char *stage){unsigned char v[2]={99,99};int rc=sqlite3_blob_read(b,v,2,0);printf("{\"stage\":\"%s\",\"rc\":%d,\"extended\":%d,\"bytes\":%d,\"value\":[%u,%u]}\n",stage,rc,sqlite3_extended_errcode(db),sqlite3_blob_bytes(b),v[0],v[1]);}
++int main(int argc,char **argv){assert(argc==3);setvbuf(stdout,0,_IONBF,0);int (*reopen)(sqlite3_blob*,sqlite3_int64)=(int (*)(sqlite3_blob*,sqlite3_int64))dlsym(RTLD_DEFAULT,"sqlite3_blob_reopen");printf("{\"available\":%s}\n",reopen?"true":"false");if(!reopen)return 0;void (*enable)(void)=(void (*)(void))dlsym(RTLD_DEFAULT,"turso_enable_experimental");if(enable)enable();sqlite3 *db=0;assert(!sqlite3_open(argv[2],&db));exec(db,"PRAGMA journal_mode=WAL;CREATE TABLE t(v);INSERT INTO t VALUES(x'01020304'),(x'0506'),(7),(NULL)");const char *mode=argv[1];if(!strcmp(mode,"rollback"))exec(db,"BEGIN");sqlite3_blob *b=0;assert(!sqlite3_blob_open(db,"main","t","v",1,1,&b));unsigned char value=42;int rc=sqlite3_blob_write(b,&value,1,0);status(db,b,"write-before",rc);sqlite3_int64 row=2;
++if(!strcmp(mode,"missing"))row=99;
++if(!strcmp(mode,"integer"))row=3;
++if(!strcmp(mode,"null"))row=4;
++if(!strncmp(mode,"expired-",8)){exec(db,"UPDATE t SET v=v WHERE rowid=1");if(!strcmp(mode,"expired-observed"))read_bytes(db,b,"observe-expiry");}
++if(!strcmp(mode,"rollback"))exec(db,"ROLLBACK");
++rc=reopen(b,row);status(db,b,"reopen",rc);read_bytes(db,b,"read");rc=sqlite3_blob_write(b,&value,1,0);status(db,b,"write-after",rc);rc=reopen(b,1);status(db,b,"back-to-first",rc);read_bytes(db,b,"read-first");
++if(!strcmp(mode,"visibility")){sqlite3 *peer=0;assert(!sqlite3_open(argv[2],&peer));sqlite3_stmt *st=0;assert(!sqlite3_prepare_v2(peer,"SELECT hex(v) FROM t WHERE rowid=1",-1,&st,0));assert(sqlite3_step(st)==SQLITE_ROW);printf("{\"peer\":\"%s\"}\n",sqlite3_column_text(st,0));assert(!sqlite3_finalize(st));assert(!sqlite3_close(peer));}
++rc=sqlite3_blob_close(b);status(db,0,"close",rc);assert(!sqlite3_close(db));return 0;}
+diff --git a/core/error.rs b/core/error.rs
+index 3678cbe5f..d191d615b 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -231,6 +231,8 @@ pub enum LimboError {
+     NullValue,
+     #[error("invalid column type")]
+     InvalidColumnType,
++    #[error("cannot open value of type {0}")]
++    BlobTypeMismatch(String),
+     #[error("Invalid blob size, expected {0}")]
+     InvalidBlobSize(usize),
+     /// An incremental-blob handle was invalidated because the row it points to
+diff --git a/core/incremental_blob.rs b/core/incremental_blob.rs
+index 096ed6920..ad085ea94 100644
+--- a/core/incremental_blob.rs
++++ b/core/incremental_blob.rs
+@@ -87,13 +87,12 @@ fn pump_step(stmt: &mut Statement, pager: &Pager) -> Result<StepOutcome> {
+ pub struct Blob {
+     stmt: Statement,
+     pager: Arc<crate::storage::pager::Pager>,
+-    /// Byte length of the value; fixed for the handle's lifetime (the API cannot
+-    /// resize). Captured by the handle's own program, so it can't race other statements.
++    /// Byte length at the last successful open or reopen. Retain it after failure
++    /// because SQLite checks bounds before reporting expiry.
+     len: usize,
+     read_only: bool,
+-    /// Latched when an op reports [`LimboError::BlobHandleExpired`] (the handle's row
+-    /// was written after open). The paused program stays alive, but every later op
+-    /// keeps failing — SQLite's SQLITE_ABORT contract for expired handles.
++    /// Latched after observed row expiry or failed reopen. The backing program
++    /// has finished; subsequent operations report SQLite's SQLITE_ABORT.
+     expired: bool,
+ }
+ 
+@@ -122,6 +121,51 @@ impl Blob {
+         self.expired
+     }
+ 
++    /// Move to another row of the same table and column without committing.
++    /// A failed reopen closes the backing statement and invalidates this handle.
++    pub fn reopen(&mut self, rowid: i64) -> Result<()> {
++        if self.expired {
++            return Err(LimboError::BlobHandleExpired);
++        }
++        if self
++            .stmt
++            .state
++            .writer_invalidated(self.stmt.get_connection())
++        {
++            self.expired = true;
++            self.stmt.reset()?;
++            return Err(LimboError::BlobHandleExpired);
++        }
++        let result = (|| {
++            self.bind(1, 3)?;
++            self.bind(2, rowid)?;
++            self.step_op()
++        })();
++        let error = match result {
++            Ok(Value::Numeric(Numeric::Integer(len))) if len >= 0 => {
++                self.len = len as usize;
++                return Ok(());
++            }
++            Ok(Value::Numeric(Numeric::Integer(-1))) => {
++                LimboError::InternalError(format!("no such rowid: {rowid}"))
++            }
++            Ok(Value::Text(kind)) => LimboError::BlobTypeMismatch(kind.as_str()?.to_owned()),
++            Ok(other) => LimboError::InternalError(format!(
++                "blob reopen returned unexpected value {other:?}"
++            )),
++            Err(error) => {
++                self.expired = true;
++                self.stmt.reset()?;
++                return Err(error);
++            }
++        };
++        // Missing rows and wrong value types are API failures, not transaction
++        // failures. Finish normally to preserve writes made through this handle.
++        self.expired = true;
++        self.finish_program()?;
++        Err(error)
++    }
++
+     /// Read `buf.len()` bytes starting at `offset` (`sqlite3_blob_read`).
+     pub fn read(&mut self, offset: usize, buf: &mut [u8]) -> Result<()> {
+         self.check_in_bounds(offset, buf.len())?;
+@@ -207,8 +251,7 @@ impl Blob {
+     }
+ 
+     /// Reject a `[offset, offset+len)` access that overflows or reaches past the
+-    /// value. The value's length is fixed for the handle's lifetime, so this is the
+-    /// same check for reads and writes.
++    /// value. Reads and writes use the length from the last successful open/reopen.
+     fn check_in_bounds(&self, offset: usize, len: usize) -> Result<()> {
+         if offset.checked_add(len).is_none_or(|end| end > self.len) {
+             return Err(LimboError::InternalError(
+@@ -592,7 +635,8 @@ fn check_blob_privileges(
+ }
+ 
+ /// Build the paused loop that holds the row's cursor open and services read/write ops
+-/// via bound parameters: p1 = op (1 read, 2 write, 0 close), p2 = offset, p3 = amount
++/// via bound parameters: p1 = op (1 read, 2 write, 3 reopen, 0 close), p2 = offset
++/// or new rowid for reopen, p3 = amount
+ /// (read), p4 = source blob (write). Each op yields one result row. The "ready" row
+ /// stepped to by `blob_open` carries the column value's byte length via `BlobLen`,
+ /// which also enforces that the value is TEXT or BLOB — both checked by the program
+@@ -651,11 +695,15 @@ fn build_blob_program(
+         cursor,
+         column: record_column,
+         dest: r_ready,
++        fail_softly: false,
+     });
+     b.emit_result_row(r_ready, 1);
+ 
+     let l_loop = b.allocate_label();
+     let l_write = b.allocate_label();
++    let l_reopen = b.allocate_label();
++    let l_reopen_missing = b.allocate_label();
++    let l_reopen_result = b.allocate_label();
+     let l_done = b.allocate_label();
+     let l_end = b.allocate_label();
+ 
+@@ -682,6 +730,18 @@ fn build_blob_program(
+         index: NonZero::new(2).unwrap(),
+         dest: r_off,
+     });
++    let r_three = b.alloc_register();
++    b.emit_insn(Insn::Integer {
++        value: 3,
++        dest: r_three,
++    });
++    b.emit_insn(Insn::Eq {
++        lhs: r_op,
++        rhs: r_three,
++        target_pc: l_reopen,
++        flags: CmpInsFlags::default(),
++        collation: CollationSeq::for_internal_values(),
++    });
+     let r_two = b.alloc_register();
+     b.emit_insn(Insn::Integer {
+         value: 2,
+@@ -730,6 +790,33 @@ fn build_blob_program(
+     b.emit_result_row(r_ack, 1);
+     b.emit_insn(Insn::Goto { target_pc: l_loop });
+ 
++    // op == 3: retarget within the existing cursor and transaction. Reset once,
++    // then let SeekRowid and BlobLen retain their normal IO-resumption state.
++    b.preassign_label_to_next_insn(l_reopen);
++    b.emit_insn(Insn::BlobReset { cursor });
++    b.emit_insn(Insn::SeekRowid {
++        cursor_id: cursor,
++        src_reg: r_off,
++        target_pc: l_reopen_missing,
++    });
++    b.emit_insn(Insn::BlobLen {
++        cursor,
++        column: record_column,
++        dest: r_ack,
++        fail_softly: true,
++    });
++    b.emit_insn(Insn::Goto {
++        target_pc: l_reopen_result,
++    });
++    b.preassign_label_to_next_insn(l_reopen_missing);
++    b.emit_insn(Insn::Integer {
++        value: -1,
++        dest: r_ack,
++    });
++    b.preassign_label_to_next_insn(l_reopen_result);
++    b.emit_result_row(r_ack, 1);
++    b.emit_insn(Insn::Goto { target_pc: l_loop });
++
+     b.preassign_label_to_next_insn(l_done);
+     b.emit_insn(Insn::Goto { target_pc: l_end });
+     b.preassign_label_to_next_insn(l_notfound);
+diff --git a/core/storage/btree.rs b/core/storage/btree.rs
+index 6364ce515..8bf222bdc 100644
+--- a/core/storage/btree.rs
++++ b/core/storage/btree.rs
+@@ -783,6 +783,13 @@ pub trait CursorTrait: Any + Send + Sync {
+         )
+         .into())
+     }
++    /// Release the old BLOB pin before seeking another row in the same transaction.
++    /// An unobserved row expiry may be cleared by reopen; rollback authority may not.
++    fn blob_reset(&mut self) -> Result<()> {
++        Err(LimboError::InternalError(
++            "incremental blob reopen is only supported on table rows".to_string(),
++        ))
++    }
+     /// Byte length of column `column`'s value on the current row, validating that
+     /// the value is byte-addressable (TEXT or BLOB).
+     fn blob_column_len(&mut self, _column: usize) -> IOResultOr<usize> {
+@@ -1232,9 +1239,7 @@ pub fn blob_column_range(payload: &[u8], column: usize) -> Result<std::ops::Rang
+             7 => "real",
+             _ => "integer",
+         };
+-        return Err(LimboError::InternalError(format!(
+-            "cannot open value of type {type_name}"
+-        )));
++        return Err(LimboError::BlobTypeMismatch(type_name.to_owned()));
+     }
+     Ok(offset..offset + len)
+ }
+@@ -6138,9 +6143,7 @@ impl BTreeCursor {
+             7 => "real",
+             _ => "integer",
+         };
+-        Err(LimboError::InternalError(format!(
+-            "cannot open value of type {type_name}"
+-        )))
++        Err(LimboError::BlobTypeMismatch(type_name.to_owned()))
+     }
+ 
+     /// Ensure `blob_cache.overflow_pages` holds at least `upto + 1` entries, extending
+@@ -6867,6 +6870,12 @@ impl CursorTrait for BTreeCursor {
+     fn blob_write_column(&mut self, column: usize, off: usize, data: &[u8]) -> IOResultOr<()> {
+         self.blob_write_column_inherent(column, off, data)
+     }
++    fn blob_reset(&mut self) -> Result<()> {
++        self.blob_pinned_rowid = None;
++        self.blob_expired = false;
++        self.blob_cache.reset();
++        Ok(())
++    }
+     fn blob_column_len(&mut self, column: usize) -> IOResultOr<usize> {
+         self.blob_column_len_inherent(column)
+     }
+diff --git a/core/storage/logical/cursor.rs b/core/storage/logical/cursor.rs
+index 216bbac08..393ea18a9 100644
+--- a/core/storage/logical/cursor.rs
++++ b/core/storage/logical/cursor.rs
+@@ -106,6 +106,10 @@ impl CursorTrait for SchemaGuard {
+         self.check()?;
+         self.cursor.blob_write_column(column, off, data)
+     }
++    fn blob_reset(&mut self) -> Result<()> {
++        self.check()?;
++        self.cursor.blob_reset()
++    }
+     fn blob_column_len(&mut self, column: usize) -> IOResultOr<usize> {
+         self.check()?;
+         self.cursor.blob_column_len(column)
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index bfc94108e..0ca9f9c42 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -3701,14 +3701,24 @@ pub fn op_blob_len(
+         BlobLen {
+             cursor,
+             column,
+-            dest
++            dest,
++            fail_softly
+         },
+         insn
+     );
+-    let len = return_if_io!(
+-        state,
+-        blob_btree_cursor(state, *cursor, "BlobLen")?.blob_column_len(*column)
+-    );
++    let len = match blob_btree_cursor(state, *cursor, "BlobLen")?.blob_column_len(*column) {
++        Ok(IOResult::Done(len)) => len,
++        Ok(IOResult::IO(io)) => return Ok(state.suspend_on_io(io)),
++        Err(err) if *fail_softly && matches!(*err, LimboError::BlobTypeMismatch(_)) => {
++            let LimboError::BlobTypeMismatch(kind) = *err else {
++                unreachable!()
++            };
++            state.registers[*dest].set_value(Value::build_text(kind));
++            state.pc += 1;
++            return Ok(InsnFunctionStepResult::Step);
++        }
++        Err(err) => return Err(err),
++    };
+     let len = i64::try_from(len)
+         .map_err(|_| LimboError::Corrupt("column byte length does not fit in i64".to_string()))?;
+     state.registers[*dest].set_value(Value::Numeric(Numeric::Integer(len)));
+@@ -3716,6 +3726,23 @@ pub fn op_blob_len(
+     Ok(InsnFunctionStepResult::Step)
+ }
+ 
++/// Clear only the BLOB row pin. Transaction and schema authority remain live.
++pub fn op_blob_reset(
++    _program: &Program,
++    state: &mut ProgramState,
++    insn: &Insn,
++    connection: &Arc<Connection>,
++    _pager: &Arc<Pager>,
++) -> InsnResult {
++    if state.writer_invalidated(connection) {
++        return Err(LimboError::AbortRollback.into());
++    }
++    load_insn!(BlobReset { cursor }, insn);
++    blob_btree_cursor(state, *cursor, "BlobReset")?.blob_reset()?;
++    state.pc += 1;
++    Ok(InsnFunctionStepResult::Step)
++}
++
+ /// Write a blob's bytes into a column's value at an offset, in place — the VDBE
+ /// backing for sqlite3_blob_write.
+ pub fn op_blob_write(
+diff --git a/core/vdbe/explain.rs b/core/vdbe/explain.rs
+index 8d6339116..daadd63ef 100644
+--- a/core/vdbe/explain.rs
++++ b/core/vdbe/explain.rs
+@@ -934,10 +934,20 @@ pub fn insn_to_row(
+                 0,
+                 format!("blob(cur={cursor} col={column}) @r[{offset}]=r[{src}]; r[{dest}]=ok"),
+             ),
++            Insn::BlobReset { cursor } => (
++                "BlobReset",
++                *cursor as i64,
++                0,
++                0,
++                Value::build_text(""),
++                0,
++                "release old blob pin before reopen".to_owned(),
++            ),
+             Insn::BlobLen {
+                 cursor,
+                 column,
+                 dest,
++                fail_softly: _,
+             } => (
+                 "BlobLen",
+                 *cursor as i64,
+diff --git a/core/vdbe/insn.rs b/core/vdbe/insn.rs
+index 45bfb133a..b907ff466 100644
+--- a/core/vdbe/insn.rs
++++ b/core/vdbe/insn.rs
+@@ -1149,6 +1149,13 @@ pub enum Insn {
+         cursor: CursorID,
+         column: usize,
+         dest: usize,
++        /// Return a non-byte value's type as TEXT instead of aborting the VM.
++        /// Reopen must finish normally so preceding BLOB writes survive.
++        fail_softly: bool,
++    },
++    /// Clear the old BLOB pin once before the ordinary SeekRowid/BlobLen steps.
++    BlobReset {
++        cursor: CursorID,
+     },
+     /// Concatenate/append/prepend arrays. PostgreSQL-compatible semantics:
+     /// - blob || blob → array_cat
+@@ -2551,6 +2558,7 @@ impl InsnVariants {
+             InsnVariants::BlobRead => execute::op_blob_read,
+             InsnVariants::BlobWrite => execute::op_blob_write,
+             InsnVariants::BlobLen => execute::op_blob_len,
++            InsnVariants::BlobReset => execute::op_blob_reset,
+             InsnVariants::ArrayConcat => execute::op_array_concat,
+             InsnVariants::ArraySetElement => execute::op_array_set_element,
+             InsnVariants::ArraySlice => execute::op_array_slice,
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 090c29f3d..154081c27 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -148,3 +148,13 @@ remains unsupported. These settings do not add timeout enforcement, row-level
+ security, function-body validation, synchronized scans, or additional diagnostic
+ message levels. Previously accepted no-op requests for unsupported modes now
+ raise an error rather than reporting that those modes took effect.
++
++## Incremental BLOB handles
++
++`sqlite3_blob_reopen` moves an open handle to another row of the same table and
++column. It keeps the current transaction and updates the reported byte length.
++A missing row or a value other than TEXT/BLOB invalidates the handle and finishes
++its statement while preserving earlier writes. An explicit transaction or other
++active statement can still retain those writes. Closing an invalidated handle
++releases it. Subsequent read/write/reopen calls fail with `SQLITE_ABORT`, except
++that invalid byte ranges continue to return `SQLITE_ERROR` first.
+diff --git a/tests/integration/blob_io.rs b/tests/integration/blob_io.rs
+index 96f258dae..2fac30568 100644
+--- a/tests/integration/blob_io.rs
++++ b/tests/integration/blob_io.rs
+@@ -925,3 +925,85 @@ fn blob_open_checks_the_privileges_of_the_current_role() {
+     blob.write(0, &[1, 2, 3]).unwrap();
+     blob.close().unwrap();
+ }
++
++#[test]
++fn blob_reopen_reloads_overflow_layout_and_new_row_pin() {
++    check_blob_reopen_overflow(fresh_db());
++}
++
++#[cfg(feature = "io_memory_yield")]
++#[test]
++fn blob_reopen_reloads_overflow_layout_after_io_yields() {
++    let io: Arc<dyn IO> = Arc::new(turso_core::io::MemoryYieldIO::new());
++    let db = Database::open_file(io, ":memory:", Arc::new(SqliteDialect)).unwrap();
++    let conn = db
++        .connect(ConnectOpts::new(SessionRole::Superuser))
++        .unwrap();
++    check_blob_reopen_overflow(conn);
++}
++
++fn check_blob_reopen_overflow(conn: Arc<Connection>) {
++    exec(&conn, "PRAGMA page_size=512; PRAGMA cache_size=10");
++    let cols: Vec<String> = (0..600).map(|i| format!("c{i}")).collect();
++    exec(
++        &conn,
++        &format!(
++            "CREATE TABLE t(id INTEGER PRIMARY KEY, {}, data BLOB)",
++            cols.join(",")
++        ),
++    );
++    let ones = vec!["1"; 600].join(",");
++    exec(
++        &conn,
++        &format!("INSERT INTO t VALUES(1,{ones},zeroblob(30000)),(2,{ones},x'0506')"),
++    );
++    let pattern: Vec<u8> = (0..600).map(|i| (i % 251) as u8).collect();
++    let mut blob = conn.blob_open("t", "data", 1, true).unwrap();
++    blob.write(29000, &pattern).unwrap();
++    blob.reopen(2).unwrap();
++    assert_eq!(blob.bytes(), 2);
++    let mut tiny = [0; 2];
++    blob.read(0, &mut tiny).unwrap();
++    assert_eq!(tiny, [5, 6]);
++    blob.write(0, &[42]).unwrap();
++    // Rewriting the previous row must not expire the new row pin.
++    exec(&conn, "UPDATE t SET c599=c599 WHERE id=1");
++    blob.read(0, &mut tiny).unwrap();
++    assert_eq!(tiny, [42, 6]);
++    blob.reopen(1).unwrap();
++    assert_eq!(blob.bytes(), 30000);
++    let mut read = vec![0; pattern.len()];
++    blob.read(29000, &mut read).unwrap();
++    assert_eq!(read, pattern);
++    blob.close().unwrap();
++    let mut query = conn
++        .query("SELECT substr(data,29001,600),c599 FROM t WHERE id=1")
++        .unwrap()
++        .unwrap();
++    let rows = query.run_collect_rows().unwrap();
++    assert_eq!(blob_bytes(&rows[0][0]), pattern);
++    assert_eq!(rows[0][1], Value::Numeric(turso_core::Numeric::Integer(1)));
++}
++
++#[test]
++fn blob_reopen_clears_only_unobserved_expiry() {
++    let conn = fresh_db();
++    exec(
++        &conn,
++        "CREATE TABLE t(v); INSERT INTO t VALUES(x'0102'),(x'0304')",
++    );
++    let mut blob = conn.blob_open("t", "v", 1, true).unwrap();
++    exec(&conn, "UPDATE t SET v=v WHERE rowid=1");
++    blob.reopen(1).unwrap();
++    let mut bytes = [0; 2];
++    blob.read(0, &mut bytes).unwrap();
++    assert_eq!(bytes, [1, 2]);
++    exec(&conn, "UPDATE t SET v=v WHERE rowid=1");
++    assert!(matches!(
++        blob.read(0, &mut bytes),
++        Err(LimboError::BlobHandleExpired)
++    ));
++    assert_eq!(blob.bytes(), 0);
++    assert!(matches!(blob.reopen(2), Err(LimboError::BlobHandleExpired)));
++    blob.close().unwrap();
++}
+-- 
+2.43.0
+

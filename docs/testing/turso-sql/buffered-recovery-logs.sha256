@@ -1,0 +1,12 @@
+c8a7e4d099a3d5e60fc4ce323245cd6cb13d8c4121fbcc534c2007b1b4730158  /build/artifacts/sql-buffered-abort-01/sql/mako-sql/tests/distributed.rs
+8467c0540a0c56156e15edd79254b764b530522b93d6d7974c472a5fcd145c21  /build/logs/sql-binding-native-inputs-01.json
+8a256b174d4805652c50a8b0fb52538b10fed8c439e4d0189aff7c6bc501b907  /build/logs/sql-writerloss-lint-01.json
+9fc0e7fe20fa5389e4fabc2365e810a278f46a8f9977057f3641e9a58f9faa05  /build/logs/sql-writerloss-recover-masstree-01.json
+73a1a743bac1f426c98253d3121e26015f754adc30965e125e90104d99014c32  /build/logs/sql-writerloss-recover-rocksdb-01.json
+354881197aee43ab98d74e672873def9e83f5201ae40965959eed71ecedc8132  /workspace/build_sql/cold-artifacts/sql-writerloss-lint-01/command.log
+d021fdbb8e72ffe54550f56a19239d10156a22a8f27466a1ce4e0a91b1a7d2c1  /workspace/build_sql/cold-artifacts/sql-writerloss-lint-01/draft.diff
+deee4a56e6c62021a6eb850bde0926a3d51617a3415924e9a70d5a655c5a421b  /workspace/build_sql/cold-artifacts/sql-writerloss-recover-masstree-01/command.log
+d021fdbb8e72ffe54550f56a19239d10156a22a8f27466a1ce4e0a91b1a7d2c1  /workspace/build_sql/cold-artifacts/sql-writerloss-recover-masstree-01/draft.diff
+87d754844c972a9e38719dad9f6fda917a80ed90a674aa25c65c9f4f41429291  /workspace/build_sql/cold-artifacts/sql-writerloss-recover-rocksdb-01/command.log
+d021fdbb8e72ffe54550f56a19239d10156a22a8f27466a1ce4e0a91b1a7d2c1  /workspace/build_sql/cold-artifacts/sql-writerloss-recover-rocksdb-01/draft.diff
+e40f832e0325ca24ea98c4a5838f4273bfa17a8672b8bbb2cc04390de41680a2  /workspace/scripts/run_native_rust_tests.py

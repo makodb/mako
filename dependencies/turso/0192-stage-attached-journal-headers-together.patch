@@ -1,0 +1,80 @@
+From 3e27e30804964ac221da1621b01e0a52918dea39 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 09:58:32 +0000
+Subject: [PATCH] sqlite: share one decision across attached journal changes
+
+---
+ core/backup_destination.rs |  1 +
+ core/storage/logical.rs    |  2 ++
+ core/vdbe/execute.rs       | 22 ++++++----------------
+ 3 files changed, 9 insertions(+), 16 deletions(-)
+
+diff --git a/core/backup_destination.rs b/core/backup_destination.rs
+index 864c25b18..00e40a4c7 100644
+--- a/core/backup_destination.rs
++++ b/core/backup_destination.rs
+@@ -86,6 +86,7 @@ impl Destination {
+                     .journal_mode(
+                         None,
+                         &mut JournalContext {
++                            continuing: false,
+                             pending: None,
+                             can_change_class: false,
+                         },
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 079d9227f..9cf403eb0 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -145,6 +145,8 @@ pub enum ReservationMode {
+ /// Providers apply this after dirty-write precedence and same-class handling.
+ pub struct JournalContext {
+     pub can_change_class: bool,
++    /// An earlier catalog in the same statement owns a logical transaction.
++    pub continuing: bool,
+     /// On Busy, return the pending reservation only when entering WAL can
+     /// wait for readers. Other refusals must release their candidate.
+     pub pending: Option<Box<dyn JournalWait>>,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index c11362771..fd485977a 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -20863,22 +20863,6 @@ pub fn op_journal_mode(
+     pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(JournalMode { db, dest, new_mode }, insn);
+-    if connection.logical_session.is_some()
+-        && state.is_active_logical_journal
+-        && state.auto_txn_cleanup == TxnCleanup::RollbackTxn
+-        && connection.get_auto_commit()
+-    {
+-        // An unqualified setting visits several catalogs. SQLite completes
+-        // each transition before the next one, so a later busy catalog cannot
+-        // undo an earlier success. Only finish this statement's journal-owned
+-        // attempt; an existing explicit transaction remains untouched.
+-        program.prepare_logical_commit(state, connection)?;
+-        return_if_io!(state, connection.finish_logical(false, false));
+-        state.logical_commit_admitted = false;
+-        state.logical_commit_busy = false;
+-        state.logical_commit_keep_read = None;
+-        state.auto_txn_cleanup = TxnCleanup::None;
+-    }
+     if *db == crate::TEMP_DB_ID {
+         let mode = connection.temp_journal_mode(new_mode.as_deref())?;
+         state.registers[*dest].set_text(Text::new(mode))?;
+@@ -20892,7 +20876,13 @@ pub fn op_journal_mode(
+     }
+     if let Some(session) = connection.logical_catalog(*db) {
+         use crate::storage::logical::{JournalContext, JournalTransaction};
++        // An unqualified setting visits several catalogs. Keep staged
++        // headers on this VM's transaction through the result row. A later
++        // refusal still leaves the earlier connection-local modes visible.
+         let mut context = JournalContext {
++            continuing: state.is_active_logical_journal
++                && state.auto_txn_cleanup == TxnCleanup::RollbackTxn
++                && connection.get_auto_commit(),
+             pending: None,
+             can_change_class: connection.get_auto_commit()
+                 && connection.n_active_read_statements.load(Ordering::SeqCst)
+-- 
+2.43.0
+

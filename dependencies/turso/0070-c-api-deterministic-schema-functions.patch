@@ -1,0 +1,1132 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 8debc49a8..d7d2046d4 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -81,6 +81,9 @@ macro_rules! stub {
+     };
+ }
+ 
++/// The application promises equal results for equal arguments.
++pub const SQLITE_DETERMINISTIC: ffi::c_int = 0x0000_0800;
++
+ /* generic error-codes */
+ pub const SQLITE_OK: ffi::c_int = 0; /* Successful result */
+ pub const SQLITE_ERROR: ffi::c_int = 1; /* Generic error */
+@@ -3176,7 +3179,7 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+     db: *mut sqlite3,
+     name: *const ffi::c_char,
+     n_args: ffi::c_int,
+-    _enc: ffi::c_int,
++    enc: ffi::c_int,
+     context: *mut ffi::c_void,
+     func: Option<unsafe extern "C" fn()>,
+     step: Option<unsafe extern "C" fn()>,
+@@ -3237,7 +3240,7 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+         api.ctx,
+         name,
+         n_args,
+-        false,
++        enc & SQLITE_DETERMINISTIC != 0,
+         core_context,
+         dispatch_scalar_callback,
+         Some(destroy_scalar_callback),
+diff --git a/core/connection.rs b/core/connection.rs
+index 7eb1bea61..0f11e70db 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -372,8 +372,8 @@ impl StorageStatsRead {
+ }
+ 
+ mod logical;
+-mod logical_schemas;
+ mod logical_attach;
++mod logical_schemas;
+ pub(crate) use logical_schemas::LogicalSchemaSnapshot;
+ 
+ /// Database connection handle.
+@@ -628,6 +628,12 @@ pub struct Connection {
+     /// Internal helper statements used during reload must not recursively
+     /// trigger another schema reparse on the same connection.
+     pub(crate) schema_reparse_in_progress: AtomicBool,
++    /// Schemas this connection has checked against its application functions.
++    /// Registering a new function does not reload an already checked schema.
++    pub(crate) schema_function_checks: Mutex<HashSet<usize>>,
++    /// A failed logical schema load must be retried before the next preparation
++    /// that uses that catalog. Constant statements do not read its schema.
++    pub(crate) logical_schema_load_failed: Mutex<HashSet<usize>>,
+     /// Generation counter bumped whenever any setting that affects PrepareContext
+     /// changes. Allows prepared statements to cheaply detect when they need to be
+     /// reprepared (single u64 comparison instead of rebuilding the full context).
+@@ -1105,14 +1111,28 @@ impl Connection {
+             return Ok(false);
+         };
+         if self.logical_session.is_some() {
+-            return self.refresh_logical_schemas_for_lookup();
++            // Providers without an independent metadata probe still support an
++            // idle schema read. Preserve pre-read savepoints through that path.
++            let version = self.schema.read().schema_version;
++            self.maybe_reparse_schema()?;
++            let changed = self.refresh_logical_schemas_for_lookup()?;
++            return Ok(changed || version != self.schema.read().schema_version);
+         }
+-        if !msg.contains("no such table") && !msg.contains("table not found") {
++        if !msg.contains("no such table")
++            && !msg.contains("table not found")
++            && !msg.contains("no such column")
++            && !msg.contains("column not found")
++        {
+             return Ok(false);
+         }
+         if self.get_tx_state() != TransactionState::None {
+             return Ok(false);
+         }
++        let version = self.schema.read().schema_version;
++        self.maybe_update_schema();
++        if version != self.schema.read().schema_version {
++            return Ok(true);
++        }
+         if self.db.shared_wal_coordination()?.is_none() {
+             return Ok(false);
+         }
+@@ -1130,10 +1150,21 @@ impl Connection {
+         // Query, consume and batch APIs also compile directly. Reject a failed
+         // connection before translation can apply a connection-setting pragma.
+         self.check_logical_connection()?;
+-        if self.logical_session.is_some() && !self.prepare_cached_logical_format(&cmd)? {
++        let eager_schema_refresh = self.dialect().eager_schema_refresh_on_prepare();
++        if self.logical_session.is_some()
++            && !self.prepare_cached_logical_format(&cmd)?
++            && (eager_schema_refresh || !self.logical_schema_initialized.load(Ordering::SeqCst))
++        {
+             self.maybe_reparse_schema()?;
+         }
+-        self.maybe_update_schema();
++        if eager_schema_refresh
++            || !self
++                .schema_function_checks
++                .lock()
++                .contains(&crate::MAIN_DB_ID)
++        {
++            self.maybe_update_schema();
++        }
+ 
+         let syms = self.syms.read();
+         let pager = self.pager.load().clone();
+@@ -1150,7 +1181,10 @@ impl Connection {
+             input,
+             origin,
+         ) {
+-            Ok(program) => Ok((program, pager, mode)),
++            Ok(program) => {
++                drop(syms);
++                self.finish_compiled_program(program, pager, mode, input, origin)
++            }
+             Err(err) => {
+                 // Schema parsing uses the connection's symbols too. Release
+                 // this borrow before any provider probe or schema refresh.
+@@ -1184,9 +1218,50 @@ impl Connection {
+                     input,
+                     origin,
+                 )
+-                .map(|program| (program, pager, mode))
++                .and_then(|program| {
++                    drop(syms);
++                    self.finish_compiled_program(program, pager, mode, input, origin)
++                })
++            }
++        }
++    }
++
++    fn finish_compiled_program(
++        self: &Arc<Self>,
++        program: Program,
++        pager: Arc<Pager>,
++        mode: QueryMode,
++        input: &str,
++        origin: StatementOrigin,
++    ) -> Result<(Program, Arc<Pager>, QueryMode)> {
++        if self.logical_session.is_some() && !self.schema_reparse_in_progress() {
++            let mut reload = {
++                let failed = self.logical_schema_load_failed.lock();
++                program
++                    .read_databases
++                    .iter()
++                    .chain(program.write_databases.iter())
++                    .filter(|id| failed.contains(id))
++                    .collect::<Vec<_>>()
++            };
++            reload.sort_unstable();
++            reload.dedup();
++            if !reload.is_empty() {
++                for id in reload {
++                    self.refresh_logical_catalog_schema(id)?;
++                }
++                // Loading may add or remove objects. Translate again against
++                // the successful load rather than returning the old program.
++                let (cmd, _) = self.parse_sql(input)?;
++                let cmd = cmd.ok_or_else(|| {
++                    LimboError::InternalError("schema retry requires a SQL statement".into())
++                })?;
++                return self.compile_cmd(cmd, input, origin);
+             }
+         }
++        let syms = self.syms.read();
++        self.validate_program_schema_functions(&program, &syms)?;
++        Ok((program, pager, mode))
+     }
+ 
+     pub fn prepare(self: &Arc<Connection>, sql: impl AsRef<str>) -> Result<Statement> {
+@@ -1347,6 +1422,31 @@ impl Connection {
+             .store(true, Ordering::SeqCst);
+     }
+ 
++    pub(crate) fn validate_program_schema_functions(
++        &self,
++        program: &Program,
++        syms: &SymbolTable,
++    ) -> Result<()> {
++        if self.schema_reparse_in_progress() {
++            return Ok(());
++        }
++        let dialect = self.dialect();
++        let mut checked = self.schema_function_checks.lock();
++        for id in program
++            .read_databases
++            .iter()
++            .chain(program.write_databases.iter())
++        {
++            if !checked.contains(&id) {
++                self.with_schema(id, |schema| {
++                    schema.validate_function_registrations(dialect.as_ref(), syms)
++                })?;
++                checked.insert(id);
++            }
++        }
++        Ok(())
++    }
++
+     /// Parse schema from scratch if version of schema for the connection differs from the schema cookie in the root page.
+     /// This function must be called outside of any transaction because internally it will start transaction session by itself.
+     /// In multi-process mode, this is the only way to discover schema changes made by other processes.
+@@ -1930,6 +2030,9 @@ impl Connection {
+                 }
+             }
+             *self.schema.write() = adopted;
++            self.schema_function_checks
++                .lock()
++                .remove(&crate::MAIN_DB_ID);
+             self.bump_prepare_context_generation();
+         }
+     }
+@@ -2026,6 +2129,9 @@ impl Connection {
+             let shared_schema = self.db.schema.lock().clone();
+             if shared_schema.schema_version == cookie {
+                 *self.schema.write() = shared_schema;
++                self.schema_function_checks
++                    .lock()
++                    .remove(&crate::MAIN_DB_ID);
+             } else {
+                 self.reparse_schema()?;
+             }
+@@ -2040,6 +2146,9 @@ impl Connection {
+                     .has_mvcc_schema_snapshot_changed_with_same_version(&current_schema, &schema))
+         {
+             *self.schema.write() = schema;
++            self.schema_function_checks
++                .lock()
++                .remove(&crate::MAIN_DB_ID);
+             self.bump_prepare_context_generation();
+         }
+         Ok(())
+@@ -2772,12 +2881,14 @@ impl Connection {
+                 .is_some_and(|temp_db| temp_db.db.is_readonly()),
+             _ => {
+                 let catalog = self.attached_databases.read();
+-                let entry = catalog.index_to_data.get(&index)
++                let entry = catalog
++                    .index_to_data
++                    .get(&index)
+                     .expect("readonly lookup requires an attached database");
+-                entry.logical.as_ref().map_or_else(
+-                    || entry.db.is_readonly(),
+-                    |logical| logical.readonly,
+-                )
++                entry
++                    .logical
++                    .as_ref()
++                    .map_or_else(|| entry.db.is_readonly(), |logical| logical.readonly)
+             }
+         }
+     }
+@@ -2794,10 +2905,16 @@ impl Connection {
+             let before = catalog.page_size(None)?;
+             let after = catalog.page_size(Some(size))?;
+             if PageSize::new(after).is_none() {
+-                return Err(LimboError::Corrupt("invalid logical page-size metadata".into()));
++                return Err(LimboError::Corrupt(
++                    "invalid logical page-size metadata".into(),
++                ));
++            }
++            if database_id == crate::MAIN_DB_ID {
++                self.next_page_size.store(size, Ordering::SeqCst);
++            }
++            if before != after {
++                self.bump_prepare_context_generation();
+             }
+-            if database_id == crate::MAIN_DB_ID { self.next_page_size.store(size, Ordering::SeqCst); }
+-            if before != after { self.bump_prepare_context_generation(); }
+             return Ok(());
+         }
+         if self
+@@ -3499,6 +3616,10 @@ impl Connection {
+     /// Removes the qualifier `name` and returns the database it referred to.
+     pub fn remove_qualifier(&self, name: &str) -> Option<usize> {
+         let database_id = self.qualifiers.remove(name);
++        if let Some(id) = database_id {
++            self.schema_function_checks.lock().remove(&id);
++            self.logical_schema_load_failed.lock().remove(&id);
++        }
+         self.bump_prepare_context_generation();
+         database_id
+     }
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index 74f58db86..a8317a9f7 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -316,8 +316,25 @@ impl Connection {
+             if force
+                 || !self.logical_schema_initialized.load(Ordering::SeqCst)
+                 || cookie != self.schema.read().schema_version
++                || self
++                    .logical_schema_load_failed
++                    .lock()
++                    .contains(&crate::MAIN_DB_ID)
+             {
+-                self.reparse_schema()?;
++                let loaded = self.reparse_schema();
++                if loaded.is_err() {
++                    self.logical_schema_load_failed
++                        .lock()
++                        .insert(crate::MAIN_DB_ID);
++                } else {
++                    self.logical_schema_load_failed
++                        .lock()
++                        .remove(&crate::MAIN_DB_ID);
++                }
++                self.schema_function_checks
++                    .lock()
++                    .remove(&crate::MAIN_DB_ID);
++                loaded?;
+             }
+             Ok(())
+         })();
+diff --git a/core/connection/logical_attach.rs b/core/connection/logical_attach.rs
+index 7c6a7de6d..4e881d956 100644
+--- a/core/connection/logical_attach.rs
++++ b/core/connection/logical_attach.rs
+@@ -24,6 +24,9 @@ impl Connection {
+     ) -> Result<Arc<Schema>> {
+         let dialect = self.dialect();
+         let mut schema = dialect.new_schema(self.db.experimental_custom_types_enabled())?;
++        if id == crate::MAIN_DB_ID {
++            schema.copy_table_valued_functions(&self.schema.read());
++        }
+         let qualifiers = self.current_qualifiers();
+         let attached_resolver = |name: &str| {
+             if alias.is_some_and(|alias| alias.eq_ignore_ascii_case(name)) {
+@@ -91,6 +94,22 @@ impl Connection {
+         Ok(Arc::new(schema))
+     }
+ 
++    fn parse_reloaded_logical_schema(
++        &self,
++        id: usize,
++        cookie: i64,
++        records: &[Vec<u8>],
++    ) -> Result<Arc<Schema>> {
++        let result = self.parse_logical_schema(id, None, cookie, records);
++        if result.is_err() {
++            self.logical_schema_load_failed.lock().insert(id);
++        } else {
++            self.logical_schema_load_failed.lock().remove(&id);
++        }
++        self.schema_function_checks.lock().remove(&id);
++        result
++    }
++
+     #[cfg(feature = "fs")]
+     pub(crate) fn attach_logical_database(&self, name: &str, alias: &str) -> Result<()> {
+         if self.is_closed() {
+@@ -193,10 +212,13 @@ impl Connection {
+             } else {
+                 self.cached_non_main_schema(id).schema_version
+             };
+-            if version == snapshot.cookie as u32 {
++            if version == snapshot.cookie as u32
++                && !self.logical_schema_load_failed.lock().contains(&id)
++            {
+                 continue;
+             }
+-            let schema = self.parse_logical_schema(id, None, snapshot.cookie, &snapshot.records)?;
++            let schema =
++                self.parse_reloaded_logical_schema(id, snapshot.cookie, &snapshot.records)?;
+             if id == crate::MAIN_DB_ID {
+                 *self.schema.write() = schema;
+             } else {
+@@ -246,7 +268,7 @@ impl Connection {
+                 records.push(payload);
+                 self.db.io.block(|| cursor.next())?;
+             }
+-            let schema = self.parse_logical_schema(id, None, cookie, &records)?;
++            let schema = self.parse_reloaded_logical_schema(id, cookie, &records)?;
+             if id == crate::MAIN_DB_ID {
+                 *self.schema.write() = schema;
+             } else {
+diff --git a/core/database.rs b/core/database.rs
+index 8b0b34afe..0fad9fdc5 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -1037,7 +1037,11 @@ impl Database {
+         let db = Self::open(
+             Arc::new(crate::MemoryIO::new()),
+             ":memory:",
+-            OpenOptions::new(dialect).db_opts(DatabaseOpts::new().with_without_rowid(true).with_attach(true)),
++            OpenOptions::new(dialect).db_opts(
++                DatabaseOpts::new()
++                    .with_without_rowid(true)
++                    .with_attach(true),
++            ),
+         )?;
+         db.logical_backend
+             .set(backend)
+@@ -3165,6 +3169,8 @@ impl Database {
+             has_index_method_tx_cursors: crate::sync::atomic::AtomicBool::new(false),
+             named_savepoints: RwLock::new(Vec::new()),
+             schema_reparse_in_progress: AtomicBool::new(false),
++            schema_function_checks: Mutex::new(HashSet::default()),
++            logical_schema_load_failed: Mutex::new(HashSet::default()),
+             prepare_context_generation: AtomicU64::new(0),
+             session_role: role,
+             current_role: RwLock::new(role),
+@@ -4300,9 +4306,16 @@ impl DatabaseCatalog {
+         logical: LogicalCatalog,
+     ) -> usize {
+         let idx = self.allocate_index();
+-        self.index_to_data.insert(idx, AttachedDatabase {
+-            db, pager, sync_mode: SyncMode::Full, logical: Some(logical), private: None,
+-        });
++        self.index_to_data.insert(
++            idx,
++            AttachedDatabase {
++                db,
++                pager,
++                sync_mode: SyncMode::Full,
++                logical: Some(logical),
++                private: None,
++            },
++        );
+         idx
+     }
+ 
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 9664373b5..cf1ac3ffc 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -349,6 +349,13 @@ pub trait Dialect: Send + Sync + 'static {
+         false
+     }
+ 
++    /// Whether preparing against a loaded schema first adopts another
++    /// connection's changes. SQLite keeps its cache until execution or an
++    /// unresolved schema lookup requires a refresh.
++    fn eager_schema_refresh_on_prepare(&self) -> bool {
++        true
++    }
++
+     /// Run built-in scalar function `func` on the registers that hold its
+     /// arguments.
+     ///
+diff --git a/core/function.rs b/core/function.rs
+index e766e015b..cbe891e63 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -2286,6 +2286,12 @@ impl Func {
+     /// A minimum-arity builtin such as coalesce (-4) is distinct from an
+     /// application's unrestricted variadic registration (-1).
+     pub fn builtin_registration_has_arity(name: &str, argc: i32) -> bool {
++        if matches!(
++            crate::util::normalize_ident(name).as_str(),
++            "current_date" | "current_time" | "current_timestamp"
++        ) {
++            return argc == 0;
++        }
+         let Ok(Some(function)) = Self::resolve_function(name, argc.max(0) as usize) else {
+             return false;
+         };
+@@ -2370,6 +2376,15 @@ impl Func {
+             push(f.to_string(), "s", f.arities(), f.is_deterministic());
+         }
+ 
++        for name in ["current_date", "current_time", "current_timestamp"] {
++            funcs.push(FunctionListEntry {
++                name: name.into(),
++                func_type: "s",
++                narg: 0,
++                deterministic: false,
++            });
++        }
++
+         // Aliases: functions callable under multiple names.
+         // These are additional names that resolve_function() accepts
+         // but that map to existing enum variants.
+diff --git a/core/functions/builtin.rs b/core/functions/builtin.rs
+index b036c9068..8cc167b37 100644
+--- a/core/functions/builtin.rs
++++ b/core/functions/builtin.rs
+@@ -82,6 +82,17 @@ pub(crate) fn resolve_builtin_function_name(
+ ) -> crate::Result<Option<Func>> {
+     let normalized_name = crate::util::normalize_ident(name);
+     match normalized_name.as_str() {
++        "current_date" | "current_time" | "current_timestamp" => {
++            if arg_count != 0 {
++                crate::bail_parse_error!("wrong number of arguments to function {}()", name);
++            }
++            let function = match normalized_name.as_str() {
++                "current_date" => ScalarFunc::Date,
++                "current_time" => ScalarFunc::Time,
++                _ => ScalarFunc::DateTime,
++            };
++            Ok(Some(Func::Scalar(function)))
++        }
+         "avg" => {
+             if arg_count != 1 {
+                 crate::bail_parse_error!("wrong number of arguments to function {}()", name)
+diff --git a/core/schema.rs b/core/schema.rs
+index 727de8445..c47ac29bc 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -1833,6 +1833,43 @@ impl Schema {
+             .flat_map(|objects| objects.indexes.values().flatten())
+     }
+ 
++    /// A database may share parsed objects, but application registrations are
++    /// connection-local. Check a newly adopted schema against this connection.
++    pub(crate) fn validate_function_registrations(
++        &self,
++        dialect: &dyn crate::dialect::Dialect,
++        syms: &SymbolTable,
++    ) -> Result<()> {
++        for table in self.all_tables() {
++            if let Table::BTree(table) = table.as_ref() {
++                validate_loaded_table_functions(table, dialect, syms)?;
++            }
++        }
++        for index in self.all_indexes() {
++            for column in &index.columns {
++                if let Some(expr) = column.expression() {
++                    validate_loaded_schema_functions(
++                        expr,
++                        &index.name,
++                        "index expressions",
++                        dialect,
++                        syms,
++                    )?;
++                }
++            }
++            if let Some(expr) = &index.where_clause {
++                validate_loaded_schema_functions(
++                    expr,
++                    &index.name,
++                    "partial index WHERE clauses",
++                    dialect,
++                    syms,
++                )?;
++            }
++        }
++        Ok(())
++    }
++
+     /// The indexes of every namespace of the schema, to change.
+     pub fn all_indexes_mut(&mut self) -> impl Iterator<Item = &mut Arc<Index>> {
+         self.namespaces
+@@ -4495,6 +4532,7 @@ impl Schema {
+                     self.add_virtual_table(NamespaceId::ROOT, vtab)?;
+                 } else {
+                     let mut table = dialect.parse_table_sql(sql, root_page)?;
++                    validate_loaded_table_functions(&table, dialect, syms)?;
+                     let (namespace, table_name) = self.demangle_name(&table.name);
+                     if !namespace.is_root() {
+                         table.name = table_name.to_string();
+@@ -7373,6 +7411,95 @@ fn string_literal_eq(value: &str, expected: &str) -> bool {
+     value.trim_matches('\'').eq_ignore_ascii_case(expected)
+ }
+ 
++/// Validate the functions selected by this connection. Schema parsing can
++/// retain an unresolved application function; new DDL must resolve every call.
++pub(crate) fn validate_schema_function_calls(
++    expr: &Expr,
++    context: &str,
++    allow_missing: bool,
++    resolve: impl Fn(&str, usize) -> Result<Option<Func>>,
++) -> Result<()> {
++    walk_expr(expr, &mut |expr| -> Result<WalkControl> {
++        let empty: &[Box<Expr>] = &[];
++        let (name, argc, args) = match expr {
++            Expr::FunctionCall { filter_over, .. }
++            | Expr::FunctionCallStar { filter_over, .. }
++                if filter_over.over_clause.is_some() =>
++            {
++                bail_parse_error!("window functions prohibited in {context}");
++            }
++            Expr::FunctionCall { name, args, .. } => (name.as_str(), args.len(), args.as_slice()),
++            Expr::FunctionCallStar { name, .. } => (name.as_str(), 0, empty),
++            Expr::Like { op, escape, .. } => {
++                let name = match op {
++                    ast::LikeOperator::Like => "like",
++                    ast::LikeOperator::Glob => "glob",
++                    ast::LikeOperator::Match => "match",
++                    ast::LikeOperator::Regexp => "regexp",
++                };
++                (name, if escape.is_some() { 3 } else { 2 }, empty)
++            }
++            Expr::Literal(ast::Literal::CurrentDate) => ("current_date", 0, empty),
++            Expr::Literal(ast::Literal::CurrentTime) => ("current_time", 0, empty),
++            Expr::Literal(ast::Literal::CurrentTimestamp) => ("current_timestamp", 0, empty),
++            _ => return Ok(WalkControl::Continue),
++        };
++        let Some(function) = resolve(name, argc)? else {
++            if allow_missing {
++                return Ok(WalkControl::Continue);
++            }
++            bail_parse_error!("no such function: {name}");
++        };
++        if matches!(function, Func::Agg(_)) {
++            bail_parse_error!("aggregate functions prohibited in {context}");
++        }
++        if !is_deterministic_schema_function_call(&function, args) {
++            bail_parse_error!("non-deterministic functions prohibited in {context}");
++        }
++        Ok(WalkControl::Continue)
++    })?;
++    Ok(())
++}
++
++fn validate_loaded_schema_functions(
++    expr: &Expr,
++    object: &str,
++    context: &str,
++    dialect: &dyn crate::dialect::Dialect,
++    syms: &SymbolTable,
++) -> Result<()> {
++    validate_schema_function_calls(expr, context, true, |name, argc| {
++        if dialect.application_functions_override_builtins() {
++            syms.resolve_sql_function_with(name, argc, || dialect.resolve_function(name, argc))
++        } else {
++            Ok(dialect
++                .resolve_function(name, argc)?
++                .or_else(|| syms.resolve_function(name, argc).map(Func::External)))
++        }
++    })
++    .map_err(|error| LimboError::Corrupt(format!("malformed database schema ({object}) - {error}")))
++}
++
++fn validate_loaded_table_functions(
++    table: &BTreeTable,
++    dialect: &dyn crate::dialect::Dialect,
++    syms: &SymbolTable,
++) -> Result<()> {
++    for column in table.columns() {
++        if let Some(expr) = column.generated_expr() {
++            validate_loaded_schema_functions(
++                expr,
++                &table.name,
++                "generated columns",
++                dialect,
++                syms,
++            )?;
++        }
++    }
++    Ok(())
++}
++
++/// Check expression structure without capturing a connection's registrations.
+ pub(crate) fn validate_generated_expr(expr: &Expr) -> Result<()> {
+     use ast::Expr;
+     match expr {
+@@ -7392,49 +7519,20 @@ pub(crate) fn validate_generated_expr(expr: &Expr) -> Result<()> {
+         }
+ 
+         Expr::FunctionCall {
+-            name,
+-            args,
+-            filter_over,
+-            ..
++            args, filter_over, ..
+         } => {
+             if filter_over.over_clause.is_some() {
+                 bail_parse_error!("window functions prohibited in generated columns");
+             }
+-            let arg_count = args.len();
+-            let Some(func) = Func::resolve_function(name.as_str(), arg_count)? else {
+-                return Err(LimboError::ParseError(format!(
+-                    "could not resolve function {}",
+-                    name.as_str()
+-                )));
+-            };
+-            if matches!(func, Func::Agg(_)) {
+-                bail_parse_error!("aggregate functions prohibited in generated columns");
+-            }
+-            if !is_deterministic_schema_function_call(&func, args) {
+-                bail_parse_error!("non-deterministic functions prohibited in generated columns");
+-            }
+             for arg in args {
+                 validate_generated_expr(arg)?;
+             }
+         }
+ 
+-        Expr::FunctionCallStar { name, filter_over } => {
++        Expr::FunctionCallStar { filter_over, .. } => {
+             if filter_over.over_clause.is_some() {
+                 bail_parse_error!("window functions prohibited in generated columns");
+             }
+-            let Some(func) = Func::resolve_function(name.as_str(), 0)? else {
+-                return Err(LimboError::ParseError(format!(
+-                    "could not resolve function {}",
+-                    name.as_str()
+-                )));
+-            };
+-
+-            if matches!(func, Func::Agg(_)) {
+-                bail_parse_error!("aggregate functions prohibited in generated columns");
+-            }
+-            if !func.is_deterministic() {
+-                bail_parse_error!("non-deterministic functions prohibited in generated columns");
+-            }
+         }
+ 
+         Expr::Binary(lhs, _, rhs) => {
+@@ -7497,15 +7595,6 @@ pub(crate) fn validate_generated_expr(expr: &Expr) -> Result<()> {
+         Expr::IsNull(inner) | Expr::NotNull(inner) => {
+             validate_generated_expr(inner)?;
+         }
+-        // CURRENT_TIME/DATE/TIMESTAMP parse as literals but evaluate to a
+-        // different value on every read; SQLite rejects them like any other
+-        // non-deterministic function (an index on such a column goes stale
+-        // as soon as the value is recomputed).
+-        Expr::Literal(
+-            ast::Literal::CurrentDate | ast::Literal::CurrentTime | ast::Literal::CurrentTimestamp,
+-        ) => {
+-            bail_parse_error!("non-deterministic functions prohibited in generated columns");
+-        }
+         _ => {}
+     }
+     Ok(())
+@@ -9452,6 +9541,26 @@ impl Index {
+                     .stored_schema_name(idx_name.name.as_str(), &index_name)
+                     .to_string();
+                 let index_columns = resolve_sorted_columns(table, &columns, schema, syms)?;
++                for column in &index_columns {
++                    if let Some(expr) = column.expression() {
++                        validate_loaded_schema_functions(
++                            expr,
++                            &index_name,
++                            "index expressions",
++                            dialect,
++                            syms,
++                        )?;
++                    }
++                }
++                if let Some(expr) = &where_clause {
++                    validate_loaded_schema_functions(
++                        expr,
++                        &index_name,
++                        "partial index WHERE clauses",
++                        dialect,
++                        syms,
++                    )?;
++                }
+                 if let Some(using) = using {
+                     if where_clause.is_some() {
+                         bail_parse_error!("custom index module do not support partial indices");
+@@ -9677,12 +9786,16 @@ impl Index {
+             })
+         };
+         let is_tbl = |ns: &str| normalize_ident(ns) == tbl_norm;
+-        let is_deterministic_fn = |name: &str, argc: usize| {
+-            let n = normalize_ident(name);
+-            resolver
+-                .resolve_function(&n, argc)
+-                .is_ok_and(|f| f.is_some_and(|f| f.is_deterministic()))
+-        };
++        if validate_schema_function_calls(
++            where_clause,
++            "partial index WHERE clauses",
++            false,
++            |name, argc| resolver.resolve_function(name, argc),
++        )
++        .is_err()
++        {
++            return false;
++        }
+ 
+         let mut ok = true;
+         let _ = walk_expr(where_clause.as_ref(), &mut |e: &Expr| -> crate::Result<
+@@ -9692,13 +9805,6 @@ impl Index {
+                 return Ok(WalkControl::SkipChildren);
+             }
+             match e {
+-                Expr::Literal(
+-                    ast::Literal::CurrentDate
+-                    | ast::Literal::CurrentTime
+-                    | ast::Literal::CurrentTimestamp,
+-                ) => {
+-                    ok = false;
+-                }
+                 Expr::Literal(_) | Expr::RowId { .. } => {}
+                 // Unqualified identifier: must be a column of the target table or ROWID
+                 Expr::Id(n) => {
+@@ -9713,27 +9819,10 @@ impl Index {
+                         ok = false;
+                     }
+                 }
+-                Expr::FunctionCall {
+-                    name, filter_over, ..
+-                }
+-                | Expr::FunctionCallStar {
+-                    name, filter_over, ..
+-                } => {
+-                    // reject windowed
++                Expr::FunctionCall { filter_over, .. }
++                | Expr::FunctionCallStar { filter_over, .. } => {
+                     if filter_over.over_clause.is_some() {
+                         ok = false;
+-                    } else {
+-                        let argc = match e {
+-                            Expr::FunctionCall { args, .. } => args.len(),
+-                            Expr::FunctionCallStar { .. } => 0,
+-                            _ => unreachable!(),
+-                        };
+-                        // Reject non-deterministic functions. Function arguments can reference
+-                        // columns of the indexed table (e.g., LENGTH(t0.c0)), which will be
+-                        // validated by the Expr::Id and Expr::Qualified cases during the walk.
+-                        if !is_deterministic_fn(name.as_str(), argc) {
+-                            ok = false;
+-                        }
+                     }
+                 }
+                 // Explicitly disallowed constructs
+diff --git a/core/statement.rs b/core/statement.rs
+index c0ca5d69d..cab7c0672 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -1238,7 +1238,7 @@ impl Statement {
+             crate::turso_assert_eq!(QueryMode::new(&cmd), mode);
+             let (Cmd::Stmt(stmt) | Cmd::Explain(stmt) | Cmd::ExplainQueryPlan { stmt, .. }) = cmd;
+             let schema = conn.schema.read().clone();
+-            translate::translate(
++            let program = translate::translate(
+                 &schema,
+                 stmt,
+                 self.pager.clone(),
+@@ -1247,7 +1247,9 @@ impl Statement {
+                 mode,
+                 &self.program.sql,
+                 self.origin,
+-            )?
++            )?;
++            conn.validate_program_schema_functions(&program, &syms)?;
++            program
+         };
+ 
+         // Save parameters before they are reset
+diff --git a/core/translate/expr/emission.rs b/core/translate/expr/emission.rs
+index 40c992fca..9f3d1f75e 100644
+--- a/core/translate/expr/emission.rs
++++ b/core/translate/expr/emission.rs
+@@ -8,6 +8,7 @@ pub fn emit_literal(
+     program: &mut ProgramBuilder,
+     literal: &ast::Literal,
+     target_register: usize,
++    resolver: &Resolver,
+ ) -> Result<usize> {
+     match literal {
+         ast::Literal::Numeric(val) => {
+@@ -68,26 +69,30 @@ pub fn emit_literal(
+             Ok(target_register)
+         }
+         ast::Literal::CurrentDate => {
+-            emit_current_time_function(program, ScalarFunc::Date, target_register)
++            emit_current_time_function(program, "current_date", target_register, resolver)
+         }
+         ast::Literal::CurrentTime => {
+-            emit_current_time_function(program, ScalarFunc::Time, target_register)
++            emit_current_time_function(program, "current_time", target_register, resolver)
+         }
+         ast::Literal::CurrentTimestamp => {
+-            emit_current_time_function(program, ScalarFunc::DateTime, target_register)
++            emit_current_time_function(program, "current_timestamp", target_register, resolver)
+         }
+     }
+ }
+ 
+ fn emit_current_time_function(
+     program: &mut ProgramBuilder,
+-    func: ScalarFunc,
++    name: &str,
+     target_register: usize,
++    resolver: &Resolver,
+ ) -> Result<usize> {
++    let Some(func) = resolver.resolve_function(name, 0)? else {
++        crate::bail_parse_error!("no such function: {}", name);
++    };
+     emit_function_call(
+         program,
+         FuncCtx {
+-            func: Func::Scalar(func),
++            func,
+             arg_count: 0,
+             collation: CollationSeq::BINARY,
+         },
+diff --git a/core/translate/expr/expr_type.rs b/core/translate/expr/expr_type.rs
+index 316e24102..6cf8238d9 100644
+--- a/core/translate/expr/expr_type.rs
++++ b/core/translate/expr/expr_type.rs
+@@ -314,7 +314,18 @@ impl<'a> TypeEnv<'a> {
+ pub(crate) fn type_of(expr: &ast::Expr, env: &TypeEnv) -> ExprType {
+     let expr = without_wrappers(expr);
+     match expr {
+-        ast::Expr::Literal(literal) => literal_type(literal),
++        ast::Expr::Literal(literal) => {
++            let function = match literal {
++                ast::Literal::CurrentDate => Some("current_date"),
++                ast::Literal::CurrentTime => Some("current_time"),
++                ast::Literal::CurrentTimestamp => Some("current_timestamp"),
++                _ => None,
++            };
++            match function {
++                Some(name) => function_type(&ast::Name::exact(name.to_string()), &[], env),
++                None => literal_type(literal),
++            }
++        },
+         ast::Expr::Column { table, column, .. } => {
+             column_reference_type(*table, *column, env).unwrap_or_else(|| affinity_type(expr, env))
+         }
+diff --git a/core/translate/expr/translator.rs b/core/translate/expr/translator.rs
+index 7aad64aa8..2f81d79da 100644
+--- a/core/translate/expr/translator.rs
++++ b/core/translate/expr/translator.rs
+@@ -240,7 +240,7 @@ fn translate_expr_by_kind(
+         ast::Expr::Like { .. } => {
+             translate_like_expr(program, referenced_tables, expr, target_register, resolver)
+         }
+-        ast::Expr::Literal(lit) => emit_literal(program, lit, target_register),
++        ast::Expr::Literal(lit) => emit_literal(program, lit, target_register, resolver),
+         ast::Expr::Name(_) => {
+             crate::bail_parse_error!("ast::Expr::Name is not supported in this position")
+         }
+diff --git a/core/translate/expr/walk.rs b/core/translate/expr/walk.rs
+index 0e3727eee..7aca09197 100644
+--- a/core/translate/expr/walk.rs
++++ b/core/translate/expr/walk.rs
+@@ -360,6 +360,15 @@ pub(super) fn expr_contains_function(
+                 };
+                 resolver.resolve_function(name, if escape.is_some() { 3 } else { 2 })?
+             }
++            ast::Expr::Literal(ast::Literal::CurrentDate) => {
++                resolver.resolve_function("current_date", 0)?
++            }
++            ast::Expr::Literal(ast::Literal::CurrentTime) => {
++                resolver.resolve_function("current_time", 0)?
++            }
++            ast::Expr::Literal(ast::Literal::CurrentTimestamp) => {
++                resolver.resolve_function("current_timestamp", 0)?
++            }
+             _ => None,
+         };
+ 
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index d8ab7340a..3427dd6de 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -2,7 +2,6 @@ use crate::alloc::{TryClone, TursoIteratorExt, TursoVecExt};
+ use crate::ast::{self, Expr, QualifiedName, SortOrder, SortedColumn};
+ use crate::dialect::{CatalogCmd, CmdContext, CreateIndex, DropIndex};
+ use crate::error::SQLITE_CONSTRAINT_UNIQUE;
+-use crate::function::Func;
+ use crate::index_method::IndexMethodConfiguration;
+ use crate::namespace::{is_reserved_object_name, NamespaceRef};
+ use crate::numeric::Numeric;
+@@ -28,10 +27,7 @@ use crate::vdbe::builder::{CursorKey, ProgramBuilderOpts, SelfTableContext};
+ use crate::vdbe::insn::{to_u32, ClearBtreeCount, Cookie};
+ use crate::{bail_parse_error, LimboError, SymbolTable, MAIN_DB_ID, TEMP_DB_ID};
+ use crate::{
+-    schema::{
+-        is_deterministic_schema_function_call, BTreeTable, Index, IndexColumn, PseudoCursorType,
+-        SchemaObjectType,
+-    },
++    schema::{BTreeTable, Index, IndexColumn, PseudoCursorType, SchemaObjectType},
+     storage::pager::CreateBTreeFlags,
+     util::{normalize_ident, PRIMARY_KEY_AUTOMATIC_INDEX_NAME_PREFIX},
+     vdbe::{
+@@ -1255,7 +1251,7 @@ fn validate_index_expression(
+     expr: &Expr,
+     table: &BTreeTable,
+     resolver: Option<&CatalogContext>,
+-    syms: &SymbolTable,
++    _syms: &SymbolTable,
+ ) -> bool {
+     // A top-level string literal would have been handled by resolve_index_column().
+     // If we get here with a string literal, it means the column doesn't exist.
+@@ -1274,16 +1270,18 @@ fn validate_index_expression(
+             .any(|c| c.name.as_ref().is_some_and(|cn| normalize_ident(cn) == n))
+     };
+     let is_tbl = |ns: &str| normalize_ident(ns).eq_ignore_ascii_case(&tbl_norm);
+-    let is_deterministic_fn = |name: &str, args: &[Box<Expr>]| {
+-        let n = normalize_ident(name);
+-        let resolved = match resolver {
+-            Some(resolver) => resolver.resolve_function(&n, args.len()),
+-            None => syms.resolve_sql_function_with(&n, args.len(), || {
+-                Func::resolve_function(&n, args.len())
+-            }),
+-        };
+-        resolved.is_ok_and(|f| f.is_some_and(|f| is_deterministic_schema_function_call(&f, args)))
+-    };
++    if let Some(resolver) = resolver {
++        if crate::schema::validate_schema_function_calls(
++            expr,
++            "index expressions",
++            false,
++            |name, argc| resolver.resolve_function(name, argc),
++        )
++        .is_err()
++        {
++            return false;
++        }
++    }
+ 
+     let mut ok = true;
+     let _ = walk_expr(expr, &mut |e: &Expr| -> crate::Result<WalkControl> {
+@@ -1294,13 +1292,6 @@ fn validate_index_expression(
+             // String literals inside expressions are allowed (e.g., `c0 || 'suffix'`).
+             // Standalone string literals are handled by resolve_index_column() which interprets
+             // them as column names (SQLite backwards compat quirk).
+-            Expr::Literal(
+-                ast::Literal::CurrentDate
+-                | ast::Literal::CurrentTime
+-                | ast::Literal::CurrentTimestamp,
+-            ) => {
+-                ok = false;
+-            }
+             Expr::Literal(_) | Expr::RowId { .. } => {}
+             // must be a column of the target table
+             Expr::Id(n) | Expr::Name(n) => {
+@@ -1314,24 +1305,9 @@ fn validate_index_expression(
+                     ok = false;
+                 }
+             }
+-            Expr::FunctionCall {
+-                name, filter_over, ..
+-            }
+-            | Expr::FunctionCallStar {
+-                name, filter_over, ..
+-            } => {
+-                // reject windowed
++            Expr::FunctionCall { filter_over, .. } | Expr::FunctionCallStar { filter_over, .. } => {
+                 if filter_over.over_clause.is_some() {
+                     ok = false;
+-                } else {
+-                    let argc = match e {
+-                        Expr::FunctionCall { args, .. } => args.as_slice(),
+-                        Expr::FunctionCallStar { .. } => &[] as &[Box<Expr>],
+-                        _ => unreachable!(),
+-                    };
+-                    if !is_deterministic_fn(name.as_str(), argc) {
+-                        ok = false;
+-                    }
+                 }
+             }
+             // Explicitly disallowed constructs
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index 30cc7e8e1..ae6063b2d 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -4342,9 +4342,11 @@ impl Optimizable for ast::Expr {
+                 ast::Literal::Null => false,
+                 ast::Literal::True => true,
+                 ast::Literal::False => true,
+-                ast::Literal::CurrentDate => true,
+-                ast::Literal::CurrentTime => true,
+-                ast::Literal::CurrentTimestamp => true,
++                // An application may replace these functions with callbacks
++                // that return NULL.
++                ast::Literal::CurrentDate
++                | ast::Literal::CurrentTime
++                | ast::Literal::CurrentTimestamp => false,
+             },
+             Expr::Name(..) => false,
+             Expr::NotNull(..) => true,
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index e7593e86d..7aa2107c4 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -904,23 +904,9 @@ pub(crate) fn validate_generated_function_calls(
+     expr: &ast::Expr,
+     resolver: &CatalogContext,
+ ) -> Result<()> {
+-    walk_expr(expr, &mut |e: &ast::Expr| -> Result<WalkControl> {
+-        let (name, argc) = match e {
+-            ast::Expr::FunctionCall { name, args, .. } => (name, args.len()),
+-            ast::Expr::FunctionCallStar { name, .. } => (name, 0),
+-            _ => return Ok(WalkControl::Continue),
+-        };
+-        let Some(function) = resolver.resolve_function(name.as_str(), argc)? else {
+-            bail_parse_error!("no such function: {}", name.as_str());
+-        };
+-        // Stored-schema parsing checks builtin expression structure separately.
+-        // New DDL must also check the callback actually selected by this connection.
+-        if matches!(function, Func::External(_)) && !function.is_deterministic() {
+-            bail_parse_error!("non-deterministic functions prohibited in generated columns");
+-        }
+-        Ok(WalkControl::Continue)
+-    })?;
+-    Ok(())
++    crate::schema::validate_schema_function_calls(expr, "generated columns", false, |name, argc| {
++        resolver.resolve_function(name, argc)
++    })
+ }
+ 
+ /// Schema information derived from a CTAS SELECT.
+diff --git a/sqlite/frontend/lib.rs b/sqlite/frontend/lib.rs
+index a2f5f3ac5..8e57ce1ae 100644
+--- a/sqlite/frontend/lib.rs
++++ b/sqlite/frontend/lib.rs
+@@ -20,6 +20,10 @@ impl Dialect for SqliteDialect {
+         true
+     }
+ 
++    fn eager_schema_refresh_on_prepare(&self) -> bool {
++        false
++    }
++
+     fn name(&self) -> &'static str {
+         "sqlite"
+     }
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index aa7986bcb..1547f7cf8 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -3844,7 +3844,13 @@ fn logical_schema_cookie_decreases_and_wraps_without_adopting_stale_schema() {
+     conn.execute("PRAGMA schema_version=0; DROP TABLE u; CREATE INDEX t_v ON t(v)")
+         .unwrap();
+     schema_cookie_rows(&conn, 2);
+-    assert!(peer.prepare("SELECT * FROM u").is_err());
++    // SQLite prepares against the cached table and reports the foreign DROP
++    // during the first step. Verified by the shared C schema-lookup fixture.
++    let mut dropped = peer.prepare("SELECT * FROM u").unwrap();
++    assert!(
++        matches!(dropped.step(), Err(LimboError::ParseError(message)) if message.contains("no such table: u"))
++    );
++    drop(dropped);
+     assert!(matches!(
+         prepared.step().unwrap(),
+         turso_core::StepResult::Row

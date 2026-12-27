@@ -1,0 +1,1872 @@
+diff --git a/core/dialect/catalog.rs b/core/dialect/catalog.rs
+index 275f50236..6d5f64adc 100644
+--- a/core/dialect/catalog.rs
++++ b/core/dialect/catalog.rs
+@@ -250,6 +250,7 @@ pub struct CreateIndex<'a> {
+     pub written_name: &'a ast::Name,
+     pub table: &'a str,
+     pub written_table: &'a ast::Name,
++    pub declared_table: &'a str,
+     pub statement: &'a ast::Stmt,
+     pub root_reg: usize,
+ }
+@@ -426,6 +427,8 @@ pub struct DropColumn<'a> {
+ /// table of another database, so the table comes with its own database.
+ #[derive(Debug, Clone, Copy)]
+ pub struct CreateTrigger<'a> {
++    pub written_name: &'a str,
++    pub written_table: &'a str,
+     pub namespace: NamespaceId,
+     pub name: &'a str,
+     pub table_namespace: NamespaceRef,
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 102135ecb..7211dec65 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -248,9 +248,9 @@ pub trait Dialect: Send + Sync + 'static {
+         self.format_schema_sql(input, format_table_sql(tbl_name, body)?)
+     }
+ 
+-    /// The table name stored in the catalog row. SQLite retains its declared
++    /// The object name stored in a catalog row. SQLite retains its declared
+     /// spelling; a dialect with another catalog can keep its normalized key.
+-    fn stored_table_name<'a>(&self, written: &'a str, _normalized: &'a str) -> &'a str {
++    fn stored_schema_name<'a>(&self, written: &'a str, _normalized: &'a str) -> &'a str {
+         written
+     }
+ 
+diff --git a/core/incremental/view.rs b/core/incremental/view.rs
+index 83bdb5d02..89ef45e30 100644
+--- a/core/incremental/view.rs
++++ b/core/incremental/view.rs
+@@ -113,6 +113,7 @@ pub fn create_dbsp_state_index(
+         })?;
+     }
+     Ok(Index {
++        declared_name: None,
+         primary_key: None,
+         name: "dbsp_state_pk".to_string(),
+         table_name: state_table.name.clone(),
+diff --git a/core/mvcc/database/tests.rs b/core/mvcc/database/tests.rs
+index 6018c8979..aab7916ef 100644
+--- a/core/mvcc/database/tests.rs
++++ b/core/mvcc/database/tests.rs
+@@ -2420,6 +2420,7 @@ fn test_checkpoint_index_writer_overwrites_existing_interior_key() {
+     let db = MvccTestDb::new();
+     let pager = db.conn.pager.load().clone();
+     let index = crate::schema::Index {
++        declared_name: None,
+         primary_key: None,
+         name: "testindex".to_string(),
+         table_name: "test".to_string(),
+diff --git a/core/schema.rs b/core/schema.rs
+index db7d22485..4c038a053 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -3899,6 +3899,9 @@ impl Schema {
+             )?;
+             let index_name = self.demangle_name(&index.name).1.to_string();
+             index.name = index_name;
++            if let Some(declared_name) = &mut index.declared_name {
++                *declared_name = self.demangle_name(declared_name).1.to_string();
++            }
+             index.table_name.clone_from(&table.name);
+             self.add_index(namespace, Arc::new(index))?;
+         }
+@@ -3912,9 +3915,12 @@ impl Schema {
+         view_info: HashMap<String, StoredView>,
+     ) -> Result<Vec<(String, StoredView)>> {
+         let mut view_info = view_info;
+-        let keys = view_info.keys().cloned().collect::<HashSet<_>>();
+-        let mut indegree = keys
+-            .iter()
++        let keys = view_info
++            .keys()
++            .map(|key| (normalize_ident(key), key.clone()))
++            .collect::<HashMap<_, _>>();
++        let mut indegree = view_info
++            .keys()
+             .map(|key| (key.clone(), 0usize))
+             .collect::<HashMap<_, _>>();
+         let mut dependents: HashMap<String, Vec<String>> = HashMap::default();
+@@ -3937,14 +3943,14 @@ impl Schema {
+                 self.materialized_view_dependencies(*namespace, &select)
+             {
+                 let dependency = mangle_name(table_namespace, &table_name);
+-                if keys.contains(&dependency) {
++                if let Some(dependency) = keys.get(&normalize_ident(&dependency)) {
+                     *indegree.get_mut(view_key).ok_or_else(|| {
+                         LimboError::Corrupt(format!(
+                             "view {view_key} disappeared while ordering schema"
+                         ))
+                     })? += 1;
+                     dependents
+-                        .entry(dependency)
++                        .entry(dependency.clone())
+                         .or_insert_with(|| vec![])
+                         .push(view_key.clone());
+                 }
+@@ -4670,7 +4676,7 @@ impl Schema {
+ 
+                 let sql = maybe_sql.expect("sql should be present for trigger");
+                 let (namespace, trigger_name) = self.demangle_name(name);
+-                let trigger_name = trigger_name.to_string();
++                let trigger_name = normalize_ident(trigger_name);
+                 if !namespace.is_root() {
+                     self.add_namespace_of_object(namespace);
+                 }
+@@ -5316,6 +5322,7 @@ impl TryClone for Index {
+ 
+     fn try_clone(&self) -> Result<Self, Self::Error> {
+         Ok(Self {
++            declared_name: self.declared_name.clone(),
+             primary_key: self.primary_key.try_clone()?,
+             name: self.name.clone(),
+             table_name: self.table_name.clone(),
+@@ -9176,6 +9183,8 @@ pub fn sqlite_schema_table() -> Result<BTreeTable> {
+ #[allow(dead_code)]
+ #[derive(Debug, Clone)]
+ pub struct Index {
++    /// Catalog spelling, absent for synthesized or ephemeral indexes.
++    pub declared_name: Option<String>,
+     /// Complete table primary-key positions and any auxiliary stored fields.
+     /// Declared key fields stay in `columns` for UNIQUE prefix checks.
+     pub primary_key: Option<IndexPrimaryKey>,
+@@ -9331,6 +9340,10 @@ impl IndexColumn {
+ }
+ 
+ impl Index {
++    pub fn declared_name(&self) -> &str {
++        self.declared_name.as_deref().unwrap_or(&self.name)
++    }
++
+     fn constraint_order(
+         name: &str,
+         on_conflict: Option<ResolveType>,
+@@ -9435,6 +9448,9 @@ impl Index {
+                 ..
+             })) => {
+                 let index_name = normalize_ident(idx_name.name.as_str());
++                let declared_name = dialect
++                    .stored_schema_name(idx_name.name.as_str(), &index_name)
++                    .to_string();
+                 let index_columns = resolve_sorted_columns(table, &columns, schema, syms)?;
+                 if let Some(using) = using {
+                     if where_clause.is_some() {
+@@ -9455,6 +9471,7 @@ impl Index {
+                     };
+                     let descriptor = module.attach(dialect, &configuration)?;
+                     Ok(Index {
++                        declared_name: Some(declared_name),
+                         primary_key: None,
+                         name: index_name,
+                         table_name: normalize_ident(tbl_name.as_str()),
+@@ -9470,6 +9487,7 @@ impl Index {
+                     })
+                 } else {
+                     Ok(Index {
++                        declared_name: Some(declared_name),
+                         primary_key: None,
+                         name: index_name,
+                         table_name: normalize_ident(tbl_name.as_str()),
+@@ -9548,6 +9566,7 @@ impl Index {
+         assert!(primary_keys.len() == column_count);
+ 
+         Ok(Index {
++            declared_name: Some(index_name.clone()),
+             primary_key: None,
+             name: normalize_ident(index_name.as_str()),
+             table_name: table.name.clone(),
+@@ -9603,6 +9622,7 @@ impl Index {
+         }
+ 
+         Ok(Index {
++            declared_name: Some(index_name.clone()),
+             primary_key: None,
+             name: normalize_ident(index_name.as_str()),
+             table_name: table.name.clone(),
+diff --git a/core/storage/btree.rs b/core/storage/btree.rs
+index b679c95d4..f31e4f22d 100644
+--- a/core/storage/btree.rs
++++ b/core/storage/btree.rs
+@@ -12118,6 +12118,7 @@ mod tests {
+                 .block(|| pager.btree_create(&CreateBTreeFlags::new_index()))
+                 .unwrap() as i64;
+             let index_def = Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: "testindex".to_string(),
+                 where_clause: None,
+@@ -12293,6 +12294,7 @@ mod tests {
+                 .block(|| pager.btree_create(&CreateBTreeFlags::new_index()))
+                 .unwrap() as i64;
+             let index_def = Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: "testindex".to_string(),
+                 where_clause: None,
+@@ -12696,6 +12698,7 @@ mod tests {
+                 .block(|| pager.btree_create(&CreateBTreeFlags::new_index()))
+                 .unwrap() as i64;
+             let index_def = Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: "testindex".to_string(),
+                 where_clause: None,
+@@ -14445,6 +14448,7 @@ mod tests {
+         )
+         .unwrap() as i64;
+         let index = Index {
++            declared_name: None,
+             primary_key: None,
+             name: "seek_empty_index".to_string(),
+             where_clause: None,
+@@ -15279,6 +15283,7 @@ mod tests {
+             )
+             .unwrap() as i64;
+             let index = Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: "peer_index".to_string(),
+                 where_clause: None,
+diff --git a/core/translate/compound_select.rs b/core/translate/compound_select.rs
+index 092f7bfe5..8c410c0b4 100644
+--- a/core/translate/compound_select.rs
++++ b/core/translate/compound_select.rs
+@@ -745,6 +745,7 @@ fn create_dedupe_index(
+     }
+ 
+     let dedupe_index = Arc::new(Index {
++        declared_name: None,
+         primary_key: None,
+         columns: dedupe_columns,
+         name: "compound_dedupe".to_string(),
+@@ -949,6 +950,7 @@ fn create_collection_index(
+     }
+ 
+     let index = Arc::new(Index {
++        declared_name: None,
+         primary_key: None,
+         columns,
+         name: "compound_collection".to_string(),
+diff --git a/core/translate/delete.rs b/core/translate/delete.rs
+index 62142a345..1359f9417 100644
+--- a/core/translate/delete.rs
++++ b/core/translate/delete.rs
+@@ -573,6 +573,7 @@ fn ensure_delete_uses_key_set(program: &mut ProgramBuilder, plan: &mut DeletePla
+             columns.try_push(key)?;
+         }
+         let index = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: "delete_primary_keys".to_string(),
+             table_name: String::new(),
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index 099ce05e3..5448dab6a 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -298,6 +298,7 @@ pub fn translate_create_index(
+     }
+     let idx = Arc::new(
+         Index {
++            declared_name: None,
+             primary_key: None,
+             name: idx_name.clone(),
+             table_name: tbl.name.clone(),
+@@ -357,6 +358,7 @@ pub fn translate_create_index(
+             written_name: &original_idx_name.name,
+             table: &tbl_name,
+             written_table: &original_tbl_name,
++            declared_table: &tbl.declared_name,
+             statement: &written_stmt,
+             root_reg: root_page_reg,
+         }),
+@@ -382,7 +384,8 @@ pub fn translate_create_index(
+     });
+     // Parse the schema table to get the index root page and add new index to Schema
+     let escaped_idx_name = escape_sql_string_literal(&resolver.mangle_name(namespace, &idx_name));
+-    let parse_schema_where_clause = format!("name = '{escaped_idx_name}' AND type = 'index'");
++    let parse_schema_where_clause =
++        format!("name = '{escaped_idx_name}' COLLATE NOCASE AND type = 'index'");
+     program.emit_insn(Insn::ParseSchema {
+         db: database_id,
+         where_clause: Some(parse_schema_where_clause),
+diff --git a/core/translate/main_loop/in_seek.rs b/core/translate/main_loop/in_seek.rs
+index 760900741..ac709a2a6 100644
+--- a/core/translate/main_loop/in_seek.rs
++++ b/core/translate/main_loop/in_seek.rs
+@@ -149,6 +149,7 @@ pub(super) fn open_in_seek_source_cursor(
+                 .and_then(|idx| idx.columns.first())
+                 .map_or(CollationSeq::BINARY, |c| c.collation);
+             let ephemeral_index = Arc::new(Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: String::new(),
+                 table_name: String::new(),
+diff --git a/core/translate/main_loop/init.rs b/core/translate/main_loop/init.rs
+index 3c3ad8285..53dda98b6 100644
+--- a/core/translate/main_loop/init.rs
++++ b/core/translate/main_loop/init.rs
+@@ -611,6 +611,7 @@ fn right_join_metadata(
+     };
+     let key_len = key_columns.len();
+     let matched_rows_index = Arc::new(Index {
++        declared_name: None,
+         primary_key: None,
+         name: format!("right_join_matches_{}", usize::from(table.internal_id)),
+         table_name: table.table.get_name().to_string(),
+diff --git a/core/translate/optimizer/access_method.rs b/core/translate/optimizer/access_method.rs
+index 7262502f1..931bc46f0 100644
+--- a/core/translate/optimizer/access_method.rs
++++ b/core/translate/optimizer/access_method.rs
+@@ -2237,6 +2237,7 @@ fn materialized_subquery_ephemeral_index(
+     }
+ 
+     Ok(Arc::new(Index {
++        declared_name: None,
+         primary_key: None,
+         // Match the runtime autoindex naming so EQP and bytecode make it clear
+         // that this is a synthetic probe/index-on-temp-table path.
+diff --git a/core/translate/optimizer/join.rs b/core/translate/optimizer/join.rs
+index 2e1a51395..739243f35 100644
+--- a/core/translate/optimizer/join.rs
++++ b/core/translate/optimizer/join.rs
+@@ -3319,6 +3319,7 @@ mod tests {
+         let mut access_methods_arena = Vec::new();
+         let mut available_indexes = AvailableIndexes::default();
+         let index = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: "sqlite_autoindex_test_table_1".to_string(),
+             table_name: "test_table".to_string(),
+@@ -3418,6 +3419,7 @@ mod tests {
+         let mut available_indexes = AvailableIndexes::default();
+         // Index on the outer table (table1)
+         let index1 = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: "index1".to_string(),
+             table_name: "table1".to_string(),
+@@ -3563,6 +3565,7 @@ mod tests {
+                 // add primary key index called sqlite_autoindex_<tablename>_1
+                 let index_name = format!("sqlite_autoindex_{table_name}_1");
+                 let index = Arc::new(Index {
++                    declared_name: None,
+                     primary_key: None,
+                     name: index_name,
+                     where_clause: None,
+@@ -3587,6 +3590,7 @@ mod tests {
+                 );
+             });
+         let customer_id_idx = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: "orders_customer_id_idx".to_string(),
+             table_name: "orders".to_string(),
+@@ -3605,6 +3609,7 @@ mod tests {
+             constraint_name: None,
+         });
+         let order_id_idx = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: "order_items_order_id_idx".to_string(),
+             table_name: "order_items".to_string(),
+@@ -4121,6 +4126,7 @@ mod tests {
+ 
+         // Create a two-column index on (x,y)
+         let index = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: "idx_xy".to_string(),
+             table_name: "t1".to_string(),
+@@ -4227,6 +4233,7 @@ mod tests {
+         let columns = _create_column_list(&["c1", "c2", "c3"], Type::Integer);
+         let table = _create_btree_table("t1", columns);
+         let index = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: "idx1".to_string(),
+             table_name: "t1".to_string(),
+@@ -4352,6 +4359,7 @@ mod tests {
+         let columns = _create_column_list(&["c1", "c2", "c3"], Type::Integer);
+         let table = _create_btree_table("t1", columns);
+         let index = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: "idx1".to_string(),
+             table_name: "t1".to_string(),
+@@ -4539,6 +4547,7 @@ mod tests {
+         unique: bool,
+     ) -> Arc<Index> {
+         Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: name.to_string(),
+             table_name: table_name.to_string(),
+@@ -4699,6 +4708,7 @@ mod tests {
+         // Index on t2.a
+         let mut available_indexes = AvailableIndexes::default();
+         let index_t2_a = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: "idx_t2_a".to_string(),
+             table_name: "t2".to_string(),
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index 1c3b75eb7..69a04fd09 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -4649,6 +4649,7 @@ fn ephemeral_index_build(
+         }
+     }
+     let ephemeral_index = Index {
++        declared_name: None,
+         primary_key: None,
+         name: format!(
+             "ephemeral_{}_{}",
+diff --git a/core/translate/optimizer/multi_index.rs b/core/translate/optimizer/multi_index.rs
+index 5386da742..90f1d17b7 100644
+--- a/core/translate/optimizer/multi_index.rs
++++ b/core/translate/optimizer/multi_index.rs
+@@ -1556,6 +1556,7 @@ mod tests {
+             &joined_tables,
+             "item",
+             VecDeque::from([Arc::new(Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: "idx_item_id".to_string(),
+                 table_name: "item".to_string(),
+@@ -1704,6 +1705,7 @@ mod tests {
+             &joined_tables,
+             "item",
+             VecDeque::from([Arc::new(Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: "idx_item_a".to_string(),
+                 table_name: "item".to_string(),
+@@ -1821,6 +1823,7 @@ mod tests {
+             &joined_tables,
+             "item",
+             VecDeque::from([Arc::new(Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: "idx_item_id_kind".to_string(),
+                 table_name: "item".to_string(),
+@@ -2007,6 +2010,7 @@ mod tests {
+             &joined_tables,
+             "item",
+             VecDeque::from([Arc::new(Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: "idx_item_id".to_string(),
+                 table_name: "item".to_string(),
+diff --git a/core/translate/order_by.rs b/core/translate/order_by.rs
+index 43b64baa9..70af580e4 100644
+--- a/core/translate/order_by.rs
++++ b/core/translate/order_by.rs
+@@ -173,6 +173,7 @@ impl EmitOrderBy {
+                 ))?;
+             }
+             let index = Arc::new(Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: index_name,
+                 table_name: String::new(),
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 8638c09b4..7776201b1 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -184,7 +184,10 @@ fn emit_table_list_rows_for_schema(
+             };
+             emit_table_row(
+                 program,
+-                table.get_name(),
++                table
++                    .btree()
++                    .as_ref()
++                    .map_or(table.get_name(), |bt| bt.declared_name.as_str()),
+                 "table",
+                 table.columns().len(),
+                 wr,
+@@ -209,7 +212,7 @@ fn emit_table_list_rows_for_schema(
+         };
+         emit_table_row(
+             program,
+-            &bt.name,
++            &bt.declared_name,
+             "table",
+             bt.columns().len(),
+             !bt.has_rowid,
+@@ -1223,7 +1226,14 @@ fn query_pragma(
+                     )? {
+                         for (seqno, col) in index.columns.iter().enumerate() {
+                             program.emit_int(seqno as i64, base_reg);
+-                            emit_index_column_cid_and_name(program, col, base_reg + 1);
++                            emit_index_column_cid_and_name(
++                                program,
++                                col,
++                                schema
++                                    .get_btree_table(index_namespace.id, &index.table_name)
++                                    .as_deref(),
++                                base_reg + 1,
++                            );
+                             program.emit_result_row(base_reg, 3);
+                         }
+                     }
+@@ -1265,7 +1275,14 @@ fn query_pragma(
+                             let coll = col.collation.to_string().to_uppercase();
+ 
+                             program.emit_int(seqno as i64, base_reg);
+-                            emit_index_column_cid_and_name(program, col, base_reg + 1);
++                            emit_index_column_cid_and_name(
++                                program,
++                                col,
++                                schema
++                                    .get_btree_table(index_namespace.id, &index.table_name)
++                                    .as_deref(),
++                                base_reg + 1,
++                            );
+                             program.emit_int(desc as i64, base_reg + 3);
+                             program.emit_string8(coll, base_reg + 4);
+                             program.emit_int(i64::from(seqno < index.columns.len()), base_reg + 5);
+@@ -1365,7 +1382,7 @@ fn query_pragma(
+                             };
+ 
+                             program.emit_int(seq as i64, base_reg);
+-                            program.emit_string8(index.name.clone(), base_reg + 1);
++                            program.emit_string8(index.declared_name().to_string(), base_reg + 1);
+                             program.emit_int(index.unique as i64, base_reg + 2);
+                             program.emit_string8(origin.to_string(), base_reg + 3);
+                             program.emit_int(index.where_clause.is_some() as i64, base_reg + 4);
+@@ -2057,9 +2074,14 @@ fn without_rowid_primary_key_index(table: &BTreeTable) -> Result<Option<Index>>
+         .without_rowid_primary_index_name()
+         .expect("WITHOUT ROWID table has an automatic primary-key name");
+     let primary_key = table.unique_sets.iter().find(|us| us.is_primary_key);
++    let declared_name = name.replacen(
++        &format!("sqlite_autoindex_{}_", table.name),
++        &format!("sqlite_autoindex_{}_", table.declared_name),
++        1,
++    );
+     let index = Index::automatic_from_primary_key(
+         table,
+-        (name, table.root_page),
++        (declared_name, table.root_page),
+         table.primary_key_columns.len(),
+         primary_key.and_then(|us| us.conflict_clause),
+         primary_key.map_or(&[], |us| us.columns.as_slice()),
+@@ -2070,13 +2092,22 @@ fn without_rowid_primary_key_index(table: &BTreeTable) -> Result<Option<Index>>
+ 
+ /// Emits the `cid` and `name` of PRAGMA index_info / index_xinfo. Like SQLite,
+ /// an expression column has cid -2 and a NULL name.
+-fn emit_index_column_cid_and_name(program: &mut ProgramBuilder, col: &IndexColumn, dest: usize) {
++fn emit_index_column_cid_and_name(
++    program: &mut ProgramBuilder,
++    col: &IndexColumn,
++    table: Option<&BTreeTable>,
++    dest: usize,
++) {
+     if col.pos_in_table == EXPR_INDEX_SENTINEL {
+         program.emit_int(-2, dest);
+         program.emit_null(dest + 1, None);
+     } else {
+         program.emit_int(col.pos_in_table as i64, dest);
+-        program.emit_string8(col.name.clone(), dest + 1);
++        let name = table
++            .and_then(|table| table.columns().get(col.pos_in_table))
++            .and_then(|column| column.name.as_ref())
++            .unwrap_or(&col.name);
++        program.emit_string8(name.clone(), dest + 1);
+     }
+ }
+ 
+diff --git a/core/translate/recursive_cte.rs b/core/translate/recursive_cte.rs
+index 62e5152e0..af4afe5e7 100644
+--- a/core/translate/recursive_cte.rs
++++ b/core/translate/recursive_cte.rs
+@@ -272,6 +272,7 @@ fn open_recursive_cte_cursors(
+                 ))?;
+             }
+             let index = Arc::new(Index {
++                declared_name: None,
+                 primary_key: None,
+                 name: queue_name,
+                 table_name: String::new(),
+@@ -316,6 +317,7 @@ fn open_recursive_cte_cursors(
+             })?;
+         }
+         let seen_row_index = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: format!("recursive-distinct-{}", recursive_cte.name),
+             table_name: String::new(),
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index 79849f9ae..d010af7b5 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -1521,12 +1521,12 @@ pub fn translate_create_table(
+         }
+     }
+ 
+-    let stored_table_name = resolver.mangle_name(
++    let stored_schema_name = resolver.mangle_name(
+         namespace,
+         resolver
+             .catalog
+             .dialect
+-            .stored_table_name(tbl_name.name.as_str(), &normalized_tbl_name),
++            .stored_schema_name(tbl_name.name.as_str(), &normalized_tbl_name),
+     );
+     let automatic_indexes: Vec<AutomaticIndex> = index_regs
+         .into_iter()
+@@ -1534,7 +1534,7 @@ pub fn translate_create_table(
+         .map(|(idx, root_reg)| AutomaticIndex {
+             name: format!(
+                 "{PRIMARY_KEY_AUTOMATIC_INDEX_NAME_PREFIX}{}_{}",
+-                stored_table_name, idx
++                stored_schema_name, idx
+             ),
+             root_reg,
+         })
+diff --git a/core/translate/schema/sqlite_schema_rows.rs b/core/translate/schema/sqlite_schema_rows.rs
+index 473cb8884..cbdcaaf69 100644
+--- a/core/translate/schema/sqlite_schema_rows.rs
++++ b/core/translate/schema/sqlite_schema_rows.rs
+@@ -91,7 +91,7 @@ fn emit_create_table_rows(
+         resolver
+             .catalog
+             .dialect
+-            .stored_table_name(table.written_name.as_str(), table.name),
++            .stored_schema_name(table.written_name.as_str(), table.name),
+     );
+     let sql = table_sql(resolver, namespace, table)?;
+ 
+@@ -169,7 +169,13 @@ fn emit_create_index_row(
+         database_id: ctx.database_id,
+         id: index.namespace,
+     };
+-    let stored_name = resolver.mangle_name(namespace, index.name);
++    let stored_name = resolver.mangle_name(
++        namespace,
++        resolver
++            .catalog
++            .dialect
++            .stored_schema_name(index.written_name.as_str(), index.name),
++    );
+     let sql = canonical_create_index_sql(
+         index.statement,
+         resolver.name_in_sql(namespace, index.written_name),
+@@ -194,7 +200,13 @@ fn emit_create_index_row(
+         cdc_table.map(|x| x.0),
+         SchemaEntryType::Index,
+         &stored_name,
+-        &resolver.mangle_name(namespace, index.table),
++        &resolver.mangle_name(
++            namespace,
++            resolver
++                .catalog
++                .dialect
++                .stored_schema_name(index.declared_table, index.table),
++        ),
+         index.root_reg,
+         Some(sql),
+     )?;
+@@ -696,7 +708,13 @@ fn emit_create_view_row(
+         database_id: ctx.database_id,
+         id: view.namespace,
+     };
+-    let stored_name = resolver.mangle_name(namespace, view.name);
++    let stored_name = resolver.mangle_name(
++        namespace,
++        resolver
++            .catalog
++            .dialect
++            .stored_schema_name(view.written_name.as_str(), view.name),
++    );
+     let sql = create_view_sql(
+         "VIEW",
+         &resolver
+@@ -817,7 +835,7 @@ fn emit_drop_view_row(
+         rhs: view_name_reg,
+         target_pc: skip_delete_label,
+         flags: CmpInsFlags::default(),
+-        collation: CollationSeq::for_internal_values(),
++        collation: CollationSeq::NOCASE,
+     });
+     program.emit_insn(Insn::RowId {
+         cursor_id: sqlite_schema_cursor_id,
+@@ -880,8 +898,20 @@ fn emit_create_trigger_row(
+         // Changes of triggers are not captured.
+         None,
+         SchemaEntryType::Trigger,
+-        &resolver.mangle_name(namespace, trigger.name),
+-        &resolver.mangle_name(trigger.table_namespace, trigger.table),
++        &resolver.mangle_name(
++            namespace,
++            resolver
++                .catalog
++                .dialect
++                .stored_schema_name(trigger.written_name, trigger.name),
++        ),
++        &resolver.mangle_name(
++            trigger.table_namespace,
++            resolver
++                .catalog
++                .dialect
++                .stored_schema_name(trigger.written_table, trigger.table),
++        ),
+         // A trigger has no B-tree.
+         0,
+         Some(trigger.sql.to_string()),
+@@ -943,7 +973,7 @@ fn emit_delete_trigger_row(
+         rhs: trigger_name_str_reg,
+         target_pc: skip_non_trigger_label,
+         flags: CmpInsFlags::default(),
+-        collation: CollationSeq::for_internal_values(),
++        collation: CollationSeq::NOCASE,
+     });
+ 
+     program.emit_insn(Insn::Delete {
+diff --git a/core/translate/subquery.rs b/core/translate/subquery.rs
+index 18b730489..e18817f31 100644
+--- a/core/translate/subquery.rs
++++ b/core/translate/subquery.rs
+@@ -1210,6 +1210,7 @@ fn get_subquery_parser<'a>(
+                     .try_collect::<Result<crate::alloc::Vec<_>>>()??;
+ 
+                 let ephemeral_index = Arc::new(Index {
++                    declared_name: None,
+                     primary_key: None,
+                     columns,
+                     name: format!("ephemeral_index_where_sub_{subquery_id}"),
+diff --git a/core/translate/trigger.rs b/core/translate/trigger.rs
+index 49d3d8ab9..d16d18319 100644
+--- a/core/translate/trigger.rs
++++ b/core/translate/trigger.rs
+@@ -271,6 +271,8 @@ pub fn translate_create_trigger(
+         program,
+         &cmd_context,
+         &CatalogCmd::CreateTrigger(CreateTrigger {
++            written_name: trigger_name.name.as_str(),
++            written_table: tbl_name.name.as_str(),
+             namespace: namespace.id,
+             name: &normalized_trigger_name,
+             table_namespace: target_table_namespace,
+@@ -293,7 +295,7 @@ pub fn translate_create_trigger(
+     program.emit_insn(Insn::ParseSchema {
+         db: database_id,
+         where_clause: Some(format!(
+-            "name = '{escaped_trigger_name}' AND type = 'trigger'"
++            "name = '{escaped_trigger_name}' COLLATE NOCASE AND type = 'trigger'"
+         )),
+         trigger_target_database_id: (temporary && tbl_name.namespace.is_none())
+             .then_some(target_table_database_id),
+diff --git a/core/translate/view.rs b/core/translate/view.rs
+index 2992098c8..fe8c5b19c 100644
+--- a/core/translate/view.rs
++++ b/core/translate/view.rs
+@@ -436,7 +436,7 @@ pub fn translate_create_view(
+         escape_sql_string_literal(&resolver.mangle_name(namespace, &normalized_view_name));
+     program.emit_insn(Insn::ParseSchema {
+         db: database_id,
+-        where_clause: Some(format!("name = '{escaped_view_name}'")),
++        where_clause: Some(format!("name = '{escaped_view_name}' COLLATE NOCASE")),
+         trigger_target_database_id: None,
+     });
+ 
+diff --git a/core/translate/window.rs b/core/translate/window.rs
+index 473d8de23..a29b0329a 100644
+--- a/core/translate/window.rs
++++ b/core/translate/window.rs
+@@ -714,6 +714,7 @@ fn allocate_window_minmax(
+             .expect("min/max window calls must have one argument");
+         let collation = ExprContext::new(Some(table_references), resolver).expr_collation(arg)?;
+         let index = Arc::new(Index {
++            declared_name: None,
+             primary_key: None,
+             name: format!("window_minmax_{}_{}", program.offset().as_offset_int(), i),
+             table_name: String::new(),
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index beac61fa5..0708e8ce8 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -17702,6 +17702,10 @@ pub fn op_rename_table(
+     let conn = connection.clone();
+ 
+     conn.with_database_schema_mut(*db, |schema| -> crate::Result<()> {
++        let declared_from = schema
++            .get_btree_table(*namespace, &normalized_from)
++            .map(|table| table.declared_name.clone());
++        let declared_to = conn.dialect().stored_schema_name(to, &normalized_to);
+         if let Some(mut indexes) = schema.take_indices(*namespace, &normalized_from) {
+             // An automatic index is named after the table's mangled name, the
+             // name its schema row has.
+@@ -17716,6 +17720,15 @@ pub fn op_rename_table(
+                     &mangled_to,
+                 ) {
+                     index.name = name;
++                    if let (Some(declared_index), Some(declared_table)) =
++                        (&index.declared_name, &declared_from)
++                    {
++                        index.declared_name = crate::util::renamed_automatic_index_name(
++                            declared_index,
++                            declared_table,
++                            declared_to,
++                        );
++                    }
+                 }
+             });
+ 
+@@ -17753,7 +17766,7 @@ pub fn op_rename_table(
+                 }
+ 
+                 normalized_to.clone_into(&mut btree.name);
+-                normalized_to.clone_into(&mut btree.declared_name);
++                declared_to.clone_into(&mut btree.declared_name);
+             }
+             Table::Virtual(vtab) => {
+                 Arc::make_mut(vtab).name.clone_from(&normalized_to);
+diff --git a/docs/sql-reference/statements/alter-table.mdx b/docs/sql-reference/statements/alter-table.mdx
+index d676906e4..e2f66c197 100644
+--- a/docs/sql-reference/statements/alter-table.mdx
++++ b/docs/sql-reference/statements/alter-table.mdx
+@@ -371,3 +371,7 @@ SQLite's stored SQL and error behavior in this case.
+ 
+ Automatic index names retain the declared table name's case. Renaming the table
+ updates those names together with the catalog's table name.
++
++The SQLite frontend preserves the written table name in `PRAGMA table_list`
++after a rename. Automatic index names reported by `PRAGMA index_list` follow
++the new table spelling immediately, after savepoint rollback, and after reopen.
+diff --git a/docs/sql-reference/statements/create-index.mdx b/docs/sql-reference/statements/create-index.mdx
+index e6c05891f..df10345d8 100644
+--- a/docs/sql-reference/statements/create-index.mdx
++++ b/docs/sql-reference/statements/create-index.mdx
+@@ -228,3 +228,11 @@ CREATE INDEX idx_pending_tasks ON tasks (assignee, due_date)
+ - [REINDEX](/docs/sql-reference/statements/reindex) for rebuilding indexes
+ - [CREATE TABLE](/docs/sql-reference/statements/create-table) for inline UNIQUE and PRIMARY KEY constraints
+ - [EXPLAIN](/docs/sql-reference/statements/explain) for verifying index usage in query plans
++
++### Stored names
++
++`sqlite_schema.name` and `PRAGMA index_list` retain the declared index spelling.
++The catalog row's `tbl_name` uses the table's declared spelling, even when the
++`ON` clause uses different case. Index lookup and `DROP INDEX` remain insensitive
++to ASCII case. Automatic index names retain the declared table spelling, and
++`index_info` and `index_xinfo` report the table's declared column names.
+diff --git a/docs/sql-reference/statements/create-trigger.mdx b/docs/sql-reference/statements/create-trigger.mdx
+index 372d1eddb..2c0bbba48 100644
+--- a/docs/sql-reference/statements/create-trigger.mdx
++++ b/docs/sql-reference/statements/create-trigger.mdx
+@@ -301,3 +301,10 @@ END;
+ - [DROP TRIGGER](/docs/sql-reference/statements/drop-trigger) for removing triggers
+ - [CREATE VIEW](/docs/sql-reference/statements/create-view) for views that can use INSTEAD OF triggers
+ - [INSERT](/docs/sql-reference/statements/insert), [UPDATE](/docs/sql-reference/statements/update), [DELETE](/docs/sql-reference/statements/delete) for the statements that fire triggers
++
++### Stored names
++
++`sqlite_schema.name` retains the trigger's declared spelling. Its `tbl_name`
++retains the table or view spelling in the `ON` clause. This also applies to a
++TEMP trigger that targets another database. Lookup and `DROP TRIGGER` match
++ASCII case insensitively.
+diff --git a/docs/sql-reference/statements/create-view.mdx b/docs/sql-reference/statements/create-view.mdx
+index dce9f69a2..ea097df4c 100644
+--- a/docs/sql-reference/statements/create-view.mdx
++++ b/docs/sql-reference/statements/create-view.mdx
+@@ -88,3 +88,9 @@ names must stay stable after an underlying column is renamed.
+ - [DROP VIEW](/docs/sql-reference/statements/drop-view) for removing views
+ - [SELECT](/docs/sql-reference/statements/select) for the query syntax used in view definitions
+ - [CREATE TRIGGER](/docs/sql-reference/statements/create-trigger) for INSTEAD OF triggers that make views writable
++
++### Stored names
++
++`sqlite_schema.name`, `sqlite_schema.tbl_name` and `PRAGMA table_list` retain the
++view's declared spelling. Lookup, dependent-view loading and `DROP VIEW` match
++ASCII case insensitively, including after reopening or undoing schema changes.
+diff --git a/postgres/frontend/catalog.rs b/postgres/frontend/catalog.rs
+index 8d240455d..6c81e162a 100644
+--- a/postgres/frontend/catalog.rs
++++ b/postgres/frontend/catalog.rs
+@@ -238,7 +238,7 @@ impl Dialect for PostgresDialect {
+         .to_string())
+     }
+ 
+-    fn stored_table_name<'a>(&self, _written: &'a str, normalized: &'a str) -> &'a str {
++    fn stored_schema_name<'a>(&self, _written: &'a str, normalized: &'a str) -> &'a str {
+         normalized
+     }
+ 
+diff --git a/sqlite/conformance/sqlite-sqltests/catalog-names.sqltest b/sqlite/conformance/sqlite-sqltests/catalog-names.sqltest
+new file mode 100644
+index 000000000..aa26c5846
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/catalog-names.sqltest
+@@ -0,0 +1,901 @@
++@database :memory:
++
++test catalog-names-main-rowid-index {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE UNIQUE INDEX main.IxMix ON cAmEl(B) WHERE B>0;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO main.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT) FROM main.camel INDEXED BY iXmIx WHERE B=10 AND B>0;
++DROP INDEX main.iXmIx;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    main|index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    1
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++}
++
++test catalog-names-main-rowid-index-pragmas {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE UNIQUE INDEX main.IxMix ON cAmEl(B) WHERE B>0;
++PRAGMA main.index_list('cAmEl');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++}
++expect {
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|-1||0|BINARY|0
++}
++
++test catalog-names-main-rowid-view {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE VIEW main.ViEwMix AS SELECT K,A,B FROM cAmEl;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO main.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT),A FROM main.vIeWmIx;
++DROP VIEW main.vIeWmIx;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    main|view|ViEwMix|ViEwMix|435245415445205649455720566945774D69782041532053454C454354204B2C412C422046524F4D2063416D456C
++    1|first
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++}
++
++test catalog-names-main-rowid-table-list {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE VIEW main.ViEwMix AS SELECT K,A,B FROM cAmEl;
++PRAGMA main.table_list('cAmEl');
++PRAGMA main.table_list('vIeWmIx');
++}
++expect {
++    main|Camel|table|3|0|0
++    main|ViEwMix|view|3|0|0
++}
++
++test catalog-names-main-rowid-trigger {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE TABLE main.Audit(V);
++CREATE TRIGGER main.TrMix AFTER INSERT ON cAmEl BEGIN INSERT INTO Audit VALUES(new.A); END;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO main.camel VALUES(1,'first',10);
++DROP TRIGGER main.tRmIx;
++INSERT INTO main.camel VALUES(2,'second',20);
++SELECT V FROM main.audit;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Audit|Audit|435245415445205441424C45204175646974285629
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    main|trigger|TrMix|cAmEl|43524541544520545249474745522054724D697820414654455220494E53455254204F4E2063416D456C20424547494E20494E5345525420494E544F2041756469742056414C554553286E65772E41293B20454E44
++    first
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Audit|Audit|435245415445205441424C45204175646974285629
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++}
++
++test catalog-names-main-rowid-undo {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE TABLE main.Audit(V);
++CREATE UNIQUE INDEX main.IxMix ON cAmEl(B) WHERE B>0;
++CREATE VIEW main.ViEwMix AS SELECT K,A,B FROM cAmEl;
++CREATE TRIGGER main.TrMix AFTER INSERT ON cAmEl BEGIN INSERT INTO Audit VALUES(new.A); END;
++SAVEPOINT s;
++DROP TRIGGER main.tRmIx;
++DROP VIEW main.vIeWmIx;
++DROP INDEX main.iXmIx;
++ROLLBACK TO s;
++RELEASE s;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO main.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT),A FROM main.vIeWmIx;
++SELECT V FROM main.audit;
++PRAGMA main.index_list('camel');
++}
++expect {
++    main|index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Audit|Audit|435245415445205441424C45204175646974285629
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    main|trigger|TrMix|cAmEl|43524541544520545249474745522054724D697820414654455220494E53455254204F4E2063416D456C20424547494E20494E5345525420494E544F2041756469742056414C554553286E65772E41293B20454E44
++    main|view|ViEwMix|ViEwMix|435245415445205649455720566945774D69782041532053454C454354204B2C412C422046524F4D2063416D456C
++    1|first
++    first
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_1|1|u|0
++}
++
++test catalog-names-main-without-rowid-index {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE UNIQUE INDEX main.IxMix ON cAmEl(B) WHERE B>0;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO main.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT) FROM main.camel INDEXED BY iXmIx WHERE B=10 AND B>0;
++DROP INDEX main.iXmIx;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    main|index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    1
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++}
++
++test catalog-names-main-without-rowid-index-pragmas {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE UNIQUE INDEX main.IxMix ON cAmEl(B) WHERE B>0;
++PRAGMA main.index_list('cAmEl');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++}
++expect {
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_2|1|pk|0
++    2|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|0|K|0|BINARY|0
++}
++
++test catalog-names-main-without-rowid-view {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE VIEW main.ViEwMix AS SELECT K,A,B FROM cAmEl;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO main.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT),A FROM main.vIeWmIx;
++DROP VIEW main.vIeWmIx;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    main|view|ViEwMix|ViEwMix|435245415445205649455720566945774D69782041532053454C454354204B2C412C422046524F4D2063416D456C
++    1|first
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++}
++
++test catalog-names-main-without-rowid-table-list {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE VIEW main.ViEwMix AS SELECT K,A,B FROM cAmEl;
++PRAGMA main.table_list('cAmEl');
++PRAGMA main.table_list('vIeWmIx');
++}
++expect {
++    main|Camel|table|3|1|0
++    main|ViEwMix|view|3|0|0
++}
++
++test catalog-names-main-without-rowid-trigger {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE TABLE main.Audit(V);
++CREATE TRIGGER main.TrMix AFTER INSERT ON cAmEl BEGIN INSERT INTO Audit VALUES(new.A); END;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO main.camel VALUES(1,'first',10);
++DROP TRIGGER main.tRmIx;
++INSERT INTO main.camel VALUES(2,'second',20);
++SELECT V FROM main.audit;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Audit|Audit|435245415445205441424C45204175646974285629
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    main|trigger|TrMix|cAmEl|43524541544520545249474745522054724D697820414654455220494E53455254204F4E2063416D456C20424547494E20494E5345525420494E544F2041756469742056414C554553286E65772E41293B20454E44
++    first
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Audit|Audit|435245415445205441424C45204175646974285629
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++}
++
++test catalog-names-main-without-rowid-undo {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE TABLE main.Audit(V);
++CREATE UNIQUE INDEX main.IxMix ON cAmEl(B) WHERE B>0;
++CREATE VIEW main.ViEwMix AS SELECT K,A,B FROM cAmEl;
++CREATE TRIGGER main.TrMix AFTER INSERT ON cAmEl BEGIN INSERT INTO Audit VALUES(new.A); END;
++SAVEPOINT s;
++DROP TRIGGER main.tRmIx;
++DROP VIEW main.vIeWmIx;
++DROP INDEX main.iXmIx;
++ROLLBACK TO s;
++RELEASE s;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO main.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT),A FROM main.vIeWmIx;
++SELECT V FROM main.audit;
++PRAGMA main.index_list('camel');
++}
++expect {
++    main|index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    main|index|sqlite_autoindex_Camel_1|Camel|
++    main|table|Audit|Audit|435245415445205441424C45204175646974285629
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    main|trigger|TrMix|cAmEl|43524541544520545249474745522054724D697820414654455220494E53455254204F4E2063416D456C20424547494E20494E5345525420494E544F2041756469742056414C554553286E65772E41293B20454E44
++    main|view|ViEwMix|ViEwMix|435245415445205649455720566945774D69782041532053454C454354204B2C412C422046524F4D2063416D456C
++    1|first
++    first
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_2|1|pk|0
++    2|sqlite_autoindex_Camel_1|1|u|0
++}
++
++test catalog-names-temp-rowid-index {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE UNIQUE INDEX temp.IxMix ON cAmEl(B) WHERE B>0;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO temp.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT) FROM temp.camel INDEXED BY iXmIx WHERE B=10 AND B>0;
++DROP INDEX temp.iXmIx;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    temp|index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    1
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++}
++
++test catalog-names-temp-rowid-index-pragmas {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE UNIQUE INDEX temp.IxMix ON cAmEl(B) WHERE B>0;
++PRAGMA temp.index_list('cAmEl');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++}
++expect {
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|-1||0|BINARY|0
++}
++
++test catalog-names-temp-rowid-view {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE VIEW temp.ViEwMix AS SELECT K,A,B FROM cAmEl;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO temp.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT),A FROM temp.vIeWmIx;
++DROP VIEW temp.vIeWmIx;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    temp|view|ViEwMix|ViEwMix|435245415445205649455720566945774D69782041532053454C454354204B2C412C422046524F4D2063416D456C
++    1|first
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++}
++
++test catalog-names-temp-rowid-table-list {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE VIEW temp.ViEwMix AS SELECT K,A,B FROM cAmEl;
++PRAGMA temp.table_list('cAmEl');
++PRAGMA temp.table_list('vIeWmIx');
++}
++expect {
++    temp|Camel|table|3|0|0
++    temp|ViEwMix|view|3|0|0
++}
++
++test catalog-names-temp-rowid-trigger {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE TABLE temp.Audit(V);
++CREATE TRIGGER temp.TrMix AFTER INSERT ON cAmEl BEGIN INSERT INTO Audit VALUES(new.A); END;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO temp.camel VALUES(1,'first',10);
++DROP TRIGGER temp.tRmIx;
++INSERT INTO temp.camel VALUES(2,'second',20);
++SELECT V FROM temp.audit;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Audit|Audit|435245415445205441424C45204175646974285629
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    temp|trigger|TrMix|cAmEl|43524541544520545249474745522054724D697820414654455220494E53455254204F4E2063416D456C20424547494E20494E5345525420494E544F2041756469742056414C554553286E65772E41293B20454E44
++    first
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Audit|Audit|435245415445205441424C45204175646974285629
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++}
++
++test catalog-names-temp-rowid-undo {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE TABLE temp.Audit(V);
++CREATE UNIQUE INDEX temp.IxMix ON cAmEl(B) WHERE B>0;
++CREATE VIEW temp.ViEwMix AS SELECT K,A,B FROM cAmEl;
++CREATE TRIGGER temp.TrMix AFTER INSERT ON cAmEl BEGIN INSERT INTO Audit VALUES(new.A); END;
++SAVEPOINT s;
++DROP TRIGGER temp.tRmIx;
++DROP VIEW temp.vIeWmIx;
++DROP INDEX temp.iXmIx;
++ROLLBACK TO s;
++RELEASE s;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO temp.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT),A FROM temp.vIeWmIx;
++SELECT V FROM temp.audit;
++PRAGMA temp.index_list('camel');
++}
++expect {
++    temp|index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Audit|Audit|435245415445205441424C45204175646974285629
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    temp|trigger|TrMix|cAmEl|43524541544520545249474745522054724D697820414654455220494E53455254204F4E2063416D456C20424547494E20494E5345525420494E544F2041756469742056414C554553286E65772E41293B20454E44
++    temp|view|ViEwMix|ViEwMix|435245415445205649455720566945774D69782041532053454C454354204B2C412C422046524F4D2063416D456C
++    1|first
++    first
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_1|1|u|0
++}
++
++test catalog-names-temp-without-rowid-index {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE UNIQUE INDEX temp.IxMix ON cAmEl(B) WHERE B>0;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO temp.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT) FROM temp.camel INDEXED BY iXmIx WHERE B=10 AND B>0;
++DROP INDEX temp.iXmIx;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    temp|index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    1
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++}
++
++test catalog-names-temp-without-rowid-index-pragmas {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE UNIQUE INDEX temp.IxMix ON cAmEl(B) WHERE B>0;
++PRAGMA temp.index_list('cAmEl');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++}
++expect {
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_2|1|pk|0
++    2|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|0|K|0|BINARY|0
++}
++
++test catalog-names-temp-without-rowid-view {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE VIEW temp.ViEwMix AS SELECT K,A,B FROM cAmEl;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO temp.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT),A FROM temp.vIeWmIx;
++DROP VIEW temp.vIeWmIx;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    temp|view|ViEwMix|ViEwMix|435245415445205649455720566945774D69782041532053454C454354204B2C412C422046524F4D2063416D456C
++    1|first
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++}
++
++test catalog-names-temp-without-rowid-table-list {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE VIEW temp.ViEwMix AS SELECT K,A,B FROM cAmEl;
++PRAGMA temp.table_list('cAmEl');
++PRAGMA temp.table_list('vIeWmIx');
++}
++expect {
++    temp|Camel|table|3|1|0
++    temp|ViEwMix|view|3|0|0
++}
++
++test catalog-names-temp-without-rowid-trigger {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE TABLE temp.Audit(V);
++CREATE TRIGGER temp.TrMix AFTER INSERT ON cAmEl BEGIN INSERT INTO Audit VALUES(new.A); END;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO temp.camel VALUES(1,'first',10);
++DROP TRIGGER temp.tRmIx;
++INSERT INTO temp.camel VALUES(2,'second',20);
++SELECT V FROM temp.audit;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Audit|Audit|435245415445205441424C45204175646974285629
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    temp|trigger|TrMix|cAmEl|43524541544520545249474745522054724D697820414654455220494E53455254204F4E2063416D456C20424547494E20494E5345525420494E544F2041756469742056414C554553286E65772E41293B20454E44
++    first
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Audit|Audit|435245415445205441424C45204175646974285629
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++}
++
++test catalog-names-temp-without-rowid-undo {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE TABLE temp.Audit(V);
++CREATE UNIQUE INDEX temp.IxMix ON cAmEl(B) WHERE B>0;
++CREATE VIEW temp.ViEwMix AS SELECT K,A,B FROM cAmEl;
++CREATE TRIGGER temp.TrMix AFTER INSERT ON cAmEl BEGIN INSERT INTO Audit VALUES(new.A); END;
++SAVEPOINT s;
++DROP TRIGGER temp.tRmIx;
++DROP VIEW temp.vIeWmIx;
++DROP INDEX temp.iXmIx;
++ROLLBACK TO s;
++RELEASE s;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO temp.camel VALUES(1,'first',10);
++SELECT CAST(K AS TEXT),A FROM temp.vIeWmIx;
++SELECT V FROM temp.audit;
++PRAGMA temp.index_list('camel');
++}
++expect {
++    temp|index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    temp|index|sqlite_autoindex_Camel_1|Camel|
++    temp|table|Audit|Audit|435245415445205441424C45204175646974285629
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    temp|trigger|TrMix|cAmEl|43524541544520545249474745522054724D697820414654455220494E53455254204F4E2063416D456C20424547494E20494E5345525420494E544F2041756469742056414C554553286E65772E41293B20454E44
++    temp|view|ViEwMix|ViEwMix|435245415445205649455720566945774D69782041532053454C454354204B2C412C422046524F4D2063416D456C
++    1|first
++    first
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_2|1|pk|0
++    2|sqlite_autoindex_Camel_1|1|u|0
++}
++
++test catalog-names-temp-trigger-main-owner {
++CREATE TABLE Camel(A);
++CREATE TEMP TABLE Camel(A);
++CREATE TEMP TABLE Audit(V);
++CREATE TEMP TRIGGER TrMix AFTER INSERT ON main.cAmEl BEGIN INSERT INTO Audit VALUES(new.A); END;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO main.Camel VALUES('main');
++INSERT INTO temp.Camel VALUES('temp');
++SELECT V FROM Audit;
++DROP TRIGGER tRmIx;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284129
++    temp|table|Audit|Audit|435245415445205441424C45204175646974285629
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284129
++    temp|trigger|TrMix|cAmEl|43524541544520545249474745522054724D697820414654455220494E53455254204F4E206D61696E2E63416D456C20424547494E20494E5345525420494E544F2041756469742056414C554553286E65772E41293B20454E44
++    main
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284129
++    temp|table|Audit|Audit|435245415445205441424C45204175646974285629
++    temp|table|Camel|Camel|435245415445205441424C452043616D656C284129
++}
++
++test catalog-names-instead-of-view-owner {
++CREATE TABLE Camel(A);
++CREATE VIEW ViEwMix AS SELECT A FROM Camel;
++CREATE TRIGGER TrMix INSTEAD OF INSERT ON vIeWmIx BEGIN INSERT INTO Camel VALUES(new.A); END;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++INSERT INTO vIeWmIx VALUES('view');
++SELECT A FROM Camel;
++DROP TRIGGER tRmIx;
++DROP VIEW vIeWmIx;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284129
++    main|trigger|TrMix|vIeWmIx|43524541544520545249474745522054724D697820494E5354454144204F4620494E53455254204F4E20764965576D497820424547494E20494E5345525420494E544F2043616D656C2056414C554553286E65772E41293B20454E44
++    main|view|ViEwMix|ViEwMix|435245415445205649455720566945774D69782041532053454C45435420412046524F4D2043616D656C
++    view
++    main|table|Camel|Camel|435245415445205441424C452043616D656C284129
++}
++
++test catalog-names-quoted-identifiers {
++CREATE TABLE [Odd ' Table](K INTEGER PRIMARY KEY,A UNIQUE);
++CREATE INDEX [Odd ' Index] ON [odd ' table](A);
++CREATE VIEW [Odd ' View] AS SELECT * FROM [odd ' table];
++CREATE TRIGGER [Odd ' Trigger] AFTER INSERT ON [odd ' table] BEGIN SELECT new.A; END;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++PRAGMA index_list('odd '' table');
++PRAGMA table_list('odd '' view');
++DROP TRIGGER [oDD ' tRIGGER];
++DROP VIEW [oDD ' vIEW];
++DROP INDEX [oDD ' iNDEX];
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    main|index|Odd ' Index|Odd ' Table|43524541544520494E444558205B4F6464202720496E6465785D204F4E205B6F64642027207461626C655D284129
++    main|index|sqlite_autoindex_Odd ' Table_1|Odd ' Table|
++    main|table|Odd ' Table|Odd ' Table|435245415445205441424C45205B4F64642027205461626C655D284B20494E5445474552205052494D415259204B45592C4120554E4951554529
++    main|trigger|Odd ' Trigger|odd ' table|4352454154452054524947474552205B4F6464202720547269676765725D20414654455220494E53455254204F4E205B6F64642027207461626C655D20424547494E2053454C454354206E65772E413B20454E44
++    main|view|Odd ' View|Odd ' View|4352454154452056494557205B4F6464202720566965775D2041532053454C454354202A2046524F4D205B6F64642027207461626C655D
++    0|Odd ' Index|0|c|0
++    1|sqlite_autoindex_Odd ' Table_1|1|u|0
++    main|Odd ' View|view|2|0|0
++    main|index|sqlite_autoindex_Odd ' Table_1|Odd ' Table|
++    main|table|Odd ' Table|Odd ' Table|435245415445205441424C45205B4F64642027205461626C655D284B20494E5445474552205052494D415259204B45592C4120554E4951554529
++}
++
++test catalog-names-utf8-identifiers {
++CREATE TABLE [ÄTable](K INTEGER PRIMARY KEY,A UNIQUE);
++CREATE INDEX [ÄIndex] ON [ÄtABLE](A);
++CREATE VIEW [ÄView] AS SELECT * FROM [ÄtABLE];
++CREATE TRIGGER [ÄTrigger] AFTER INSERT ON [ÄtABLE] BEGIN SELECT new.A; END;
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++PRAGMA index_list('ÄtABLE');
++PRAGMA table_list('ÄvIEW');
++DROP TRIGGER [ÄtRIGGER];
++DROP VIEW [ÄvIEW];
++DROP INDEX [ÄiNDEX];
++SELECT 'main',type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema UNION ALL SELECT 'temp',type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY 1,2,3;
++}
++expect {
++    main|index|sqlite_autoindex_ÄTable_1|ÄTable|
++    main|index|ÄIndex|ÄTable|43524541544520494E444558205BC384496E6465785D204F4E205BC3847441424C455D284129
++    main|table|ÄTable|ÄTable|435245415445205441424C45205BC3845461626C655D284B20494E5445474552205052494D415259204B45592C4120554E4951554529
++    main|trigger|ÄTrigger|ÄtABLE|4352454154452054524947474552205BC384547269676765725D20414654455220494E53455254204F4E205BC3847441424C455D20424547494E2053454C454354206E65772E413B20454E44
++    main|view|ÄView|ÄView|4352454154452056494557205BC384566965775D2041532053454C454354202A2046524F4D205BC3847441424C455D
++    0|ÄIndex|0|c|0
++    1|sqlite_autoindex_ÄTable_1|1|u|0
++    main|ÄView|view|2|0|0
++    main|index|sqlite_autoindex_ÄTable_1|ÄTable|
++    main|table|ÄTable|ÄTable|435245415445205441424C45205BC3845461626C655D284B20494E5445474552205052494D415259204B45592C4120554E4951554529
++}
++
++test catalog-names-rename-main-rowid {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE UNIQUE INDEX main.IxMix ON cAmEl(B) WHERE B>0;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema ORDER BY type,name;
++PRAGMA main.index_list('cAmEl');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++PRAGMA main.table_list('cAmEl');
++SAVEPOINT s;
++ALTER TABLE main.cAmEl RENAME TO Renamed;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema ORDER BY type,name;
++PRAGMA main.index_list('rEnAmEd');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++PRAGMA main.table_list('rEnAmEd');
++ALTER TABLE main.rEnAmEd RENAME B TO NewColumn;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema ORDER BY type,name;
++PRAGMA main.index_list('rEnAmEd');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++PRAGMA main.table_list('rEnAmEd');
++ROLLBACK TO s;
++RELEASE s;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema ORDER BY type,name;
++PRAGMA main.index_list('cAmEl');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++PRAGMA main.table_list('cAmEl');
++ALTER TABLE main.cAmEl RENAME TO Renamed;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema ORDER BY type,name;
++PRAGMA main.index_list('rEnAmEd');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++PRAGMA main.table_list('rEnAmEd');
++}
++expect {
++    index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    index|sqlite_autoindex_Camel_1|Camel|
++    table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|-1||0|BINARY|0
++    main|Camel|table|3|0|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D65642228422920574845524520423E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|-1||0|BINARY|0
++    main|Renamed|table|3|0|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D656422284E6577436F6C756D6E29205748455245204E6577436F6C756D6E3E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204E6577436F6C756D6E20494E5429
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|NewColumn
++    0|2|NewColumn|0|BINARY|1
++    1|-1||0|BINARY|0
++    main|Renamed|table|3|0|0
++    index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    index|sqlite_autoindex_Camel_1|Camel|
++    table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|-1||0|BINARY|0
++    main|Camel|table|3|0|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D65642228422920574845524520423E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|-1||0|BINARY|0
++    main|Renamed|table|3|0|0
++}
++
++test catalog-names-rename-main-without-rowid {
++CREATE TABLE main.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE UNIQUE INDEX main.IxMix ON cAmEl(B) WHERE B>0;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema ORDER BY type,name;
++PRAGMA main.index_list('cAmEl');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++PRAGMA main.table_list('cAmEl');
++SAVEPOINT s;
++ALTER TABLE main.cAmEl RENAME TO Renamed;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema ORDER BY type,name;
++PRAGMA main.index_list('rEnAmEd');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++PRAGMA main.table_list('rEnAmEd');
++ALTER TABLE main.rEnAmEd RENAME B TO NewColumn;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema ORDER BY type,name;
++PRAGMA main.index_list('rEnAmEd');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++PRAGMA main.table_list('rEnAmEd');
++ROLLBACK TO s;
++RELEASE s;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema ORDER BY type,name;
++PRAGMA main.index_list('cAmEl');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++PRAGMA main.table_list('cAmEl');
++ALTER TABLE main.cAmEl RENAME TO Renamed;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM main.sqlite_schema ORDER BY type,name;
++PRAGMA main.index_list('rEnAmEd');
++PRAGMA main.index_info('iXmIx');
++PRAGMA main.index_xinfo('iXmIx');
++PRAGMA main.table_list('rEnAmEd');
++}
++expect {
++    index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    index|sqlite_autoindex_Camel_1|Camel|
++    table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_2|1|pk|0
++    2|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|0|K|0|BINARY|0
++    main|Camel|table|3|1|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D65642228422920574845524520423E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_2|1|pk|0
++    2|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|0|K|0|BINARY|0
++    main|Renamed|table|3|1|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D656422284E6577436F6C756D6E29205748455245204E6577436F6C756D6E3E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204E6577436F6C756D6E20494E542920574954484F555420524F574944
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_2|1|pk|0
++    2|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|NewColumn
++    0|2|NewColumn|0|BINARY|1
++    1|0|K|0|BINARY|0
++    main|Renamed|table|3|1|0
++    index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    index|sqlite_autoindex_Camel_1|Camel|
++    table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_2|1|pk|0
++    2|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|0|K|0|BINARY|0
++    main|Camel|table|3|1|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D65642228422920574845524520423E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_2|1|pk|0
++    2|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|0|K|0|BINARY|0
++    main|Renamed|table|3|1|0
++}
++
++test catalog-names-rename-temp-rowid {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT);
++CREATE UNIQUE INDEX temp.IxMix ON cAmEl(B) WHERE B>0;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY type,name;
++PRAGMA temp.index_list('cAmEl');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++PRAGMA temp.table_list('cAmEl');
++SAVEPOINT s;
++ALTER TABLE temp.cAmEl RENAME TO Renamed;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY type,name;
++PRAGMA temp.index_list('rEnAmEd');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++PRAGMA temp.table_list('rEnAmEd');
++ALTER TABLE temp.rEnAmEd RENAME B TO NewColumn;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY type,name;
++PRAGMA temp.index_list('rEnAmEd');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++PRAGMA temp.table_list('rEnAmEd');
++ROLLBACK TO s;
++RELEASE s;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY type,name;
++PRAGMA temp.index_list('cAmEl');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++PRAGMA temp.table_list('cAmEl');
++ALTER TABLE temp.cAmEl RENAME TO Renamed;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY type,name;
++PRAGMA temp.index_list('rEnAmEd');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++PRAGMA temp.table_list('rEnAmEd');
++}
++expect {
++    index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    index|sqlite_autoindex_Camel_1|Camel|
++    table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|-1||0|BINARY|0
++    temp|Camel|table|3|0|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D65642228422920574845524520423E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|-1||0|BINARY|0
++    temp|Renamed|table|3|0|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D656422284E6577436F6C756D6E29205748455245204E6577436F6C756D6E3E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204E6577436F6C756D6E20494E5429
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|NewColumn
++    0|2|NewColumn|0|BINARY|1
++    1|-1||0|BINARY|0
++    temp|Renamed|table|3|0|0
++    index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    index|sqlite_autoindex_Camel_1|Camel|
++    table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|-1||0|BINARY|0
++    temp|Camel|table|3|0|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D65642228422920574845524520423E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E5429
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|-1||0|BINARY|0
++    temp|Renamed|table|3|0|0
++}
++
++test catalog-names-rename-temp-without-rowid {
++CREATE TABLE temp.Camel(K INTEGER PRIMARY KEY, A TEXT UNIQUE, B INT) WITHOUT ROWID;
++CREATE UNIQUE INDEX temp.IxMix ON cAmEl(B) WHERE B>0;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY type,name;
++PRAGMA temp.index_list('cAmEl');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++PRAGMA temp.table_list('cAmEl');
++SAVEPOINT s;
++ALTER TABLE temp.cAmEl RENAME TO Renamed;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY type,name;
++PRAGMA temp.index_list('rEnAmEd');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++PRAGMA temp.table_list('rEnAmEd');
++ALTER TABLE temp.rEnAmEd RENAME B TO NewColumn;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY type,name;
++PRAGMA temp.index_list('rEnAmEd');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++PRAGMA temp.table_list('rEnAmEd');
++ROLLBACK TO s;
++RELEASE s;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY type,name;
++PRAGMA temp.index_list('cAmEl');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++PRAGMA temp.table_list('cAmEl');
++ALTER TABLE temp.cAmEl RENAME TO Renamed;
++SELECT type,name,tbl_name,COALESCE(hex(sql),'') FROM temp.sqlite_schema ORDER BY type,name;
++PRAGMA temp.index_list('rEnAmEd');
++PRAGMA temp.index_info('iXmIx');
++PRAGMA temp.index_xinfo('iXmIx');
++PRAGMA temp.table_list('rEnAmEd');
++}
++expect {
++    index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    index|sqlite_autoindex_Camel_1|Camel|
++    table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_2|1|pk|0
++    2|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|0|K|0|BINARY|0
++    temp|Camel|table|3|1|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D65642228422920574845524520423E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_2|1|pk|0
++    2|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|0|K|0|BINARY|0
++    temp|Renamed|table|3|1|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D656422284E6577436F6C756D6E29205748455245204E6577436F6C756D6E3E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204E6577436F6C756D6E20494E542920574954484F555420524F574944
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_2|1|pk|0
++    2|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|NewColumn
++    0|2|NewColumn|0|BINARY|1
++    1|0|K|0|BINARY|0
++    temp|Renamed|table|3|1|0
++    index|IxMix|Camel|43524541544520554E4951554520494E4445582049784D6978204F4E2063416D456C28422920574845524520423E30
++    index|sqlite_autoindex_Camel_1|Camel|
++    table|Camel|Camel|435245415445205441424C452043616D656C284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Camel_2|1|pk|0
++    2|sqlite_autoindex_Camel_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|0|K|0|BINARY|0
++    temp|Camel|table|3|1|0
++    index|IxMix|Renamed|43524541544520554E4951554520494E4445582049784D6978204F4E202252656E616D65642228422920574845524520423E30
++    index|sqlite_autoindex_Renamed_1|Renamed|
++    table|Renamed|Renamed|435245415445205441424C45202252656E616D656422284B20494E5445474552205052494D415259204B45592C2041205445585420554E495155452C204220494E542920574954484F555420524F574944
++    0|IxMix|1|c|1
++    1|sqlite_autoindex_Renamed_2|1|pk|0
++    2|sqlite_autoindex_Renamed_1|1|u|0
++    0|2|B
++    0|2|B|0|BINARY|1
++    1|0|K|0|BINARY|0
++    temp|Renamed|table|3|1|0
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index ffa5b09ed..37a7e5b89 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -7870,3 +7870,64 @@ fn logical_page_size_reprepare_keeps_cached_metadata_without_catalog_admission()
+     );
+     assert!(model.store.lock().unwrap().events.is_empty());
+ }
++
++#[test]
++fn logical_catalog_spelling_survives_rename_undo_and_reopen() {
++    for without_rowid in [false, true] {
++        let model = Model::new();
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        let suffix = if without_rowid { " WITHOUT ROWID" } else { "" };
++        let setup = format!("CREATE TABLE Camel(K INTEGER PRIMARY KEY,A TEXT UNIQUE,B INT){suffix}; CREATE TABLE Audit(V); CREATE UNIQUE INDEX IxMix ON cAmEl(B) WHERE B>0; CREATE VIEW ZView AS SELECT K,A,B FROM cAmEl; CREATE VIEW AView AS SELECT * FROM zViEw; CREATE TRIGGER TrMix AFTER INSERT ON cAmEl BEGIN INSERT INTO Audit VALUES(new.A); END; INSERT INTO Camel VALUES(1,'one',10)");
++        conn.execute(&setup).unwrap();
++        sqlite.execute_batch(&setup).unwrap();
++        let compare = |connection: &Arc<Connection>| {
++            for sql in [
++                "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
++                "SELECT * FROM aViEw ORDER BY K",
++                "SELECT * FROM Audit ORDER BY V",
++                "PRAGMA index_list('Camel')",
++                "PRAGMA index_list('Renamed')",
++                "PRAGMA index_xinfo('iXmIx')",
++                "PRAGMA table_list('aViEw')",
++                "PRAGMA table_list('Camel')",
++                "PRAGMA table_list('Renamed')",
++            ] {
++                assert_eq!(
++                    super::common::limbo_exec_rows(connection, sql),
++                    super::common::sqlite_exec_rows(&sqlite, sql),
++                    "{suffix}: {sql}"
++                );
++            }
++        };
++        compare(&conn);
++        for sql in [
++            "SAVEPOINT s",
++            "ALTER TABLE cAmEl RENAME TO Renamed",
++            "ALTER TABLE rEnAmEd RENAME B TO RenamedColumn",
++            "INSERT INTO Renamed VALUES(2,'two',20)",
++            "ROLLBACK TO s; RELEASE s",
++            "ALTER TABLE cAmEl RENAME TO Renamed",
++            "INSERT INTO rEnAmEd VALUES(3,'three',30)",
++        ] {
++            conn.execute(sql).unwrap();
++            sqlite.execute_batch(sql).unwrap();
++            compare(&conn);
++        }
++        drop(conn);
++        let conn = model.open();
++        compare(&conn);
++        let sql = "INSERT INTO rEnAmEd VALUES(4,'four',40); DROP TRIGGER tRmIx; DROP VIEW aViEw; DROP VIEW zViEw; DROP INDEX iXmIx; DROP TABLE rEnAmEd";
++        conn.execute(sql).unwrap();
++        sqlite.execute_batch(sql).unwrap();
++        for sql in [
++            "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name",
++            "SELECT * FROM Audit ORDER BY V",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), sql),
++                super::common::sqlite_exec_rows(&sqlite, sql)
++            );
++        }
++    }
++}

@@ -1,0 +1,1312 @@
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index 4f0727833..c1f75475b 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -164,6 +164,8 @@ pub struct InsertEmitCtx<'a> {
+     pub yield_reg_opt: Option<usize>,
+     /// The register to hold the rowid of a conflicting row
+     pub conflict_rowid_reg: usize,
++    /// Complete conflicting primary key, in storage order, for WITHOUT ROWID.
++    pub conflict_primary_key_start: Option<usize>,
+     /// The cursor id of the table being inserted into
+     pub cursor_id: usize,
+
+@@ -236,6 +238,8 @@ impl<'a> InsertEmitCtx<'a> {
+             statement_on_conflict: on_conflict,
+             yield_reg_opt: None,
+             conflict_rowid_reg: program.alloc_register(),
++            conflict_primary_key_start: (!table.has_rowid)
++                .then(|| program.alloc_registers(table.primary_key_columns.len())),
+             cursor_id: 0, // set later in emit_source_emission
+             halt_label: program.allocate_label(),
+             loop_labels,
+@@ -448,16 +452,13 @@ pub fn translate_insert(
+             crate::bail_parse_error!("foreign keys on WITHOUT ROWID tables are not supported");
+         }
+         if on_conflict == Some(ResolveType::Replace)
+-            || !upsert_actions.is_empty()
+             || (on_conflict.is_none()
+                 && btree_table
+                     .unique_sets
+                     .iter()
+                     .any(|set| set.conflict_clause == Some(ResolveType::Replace)))
+         {
+-            crate::bail_parse_error!(
+-                "UPSERT and REPLACE on WITHOUT ROWID tables are not supported"
+-            );
++            crate::bail_parse_error!("REPLACE on WITHOUT ROWID tables are not supported");
+         }
+         if cdc_table.is_some() {
+             crate::bail_parse_error!("CDC on WITHOUT ROWID tables is not supported");
+@@ -3155,6 +3156,17 @@ fn emit_pk_uniqueness_check(
+             num_regs: ctx.table.primary_key_columns.len(),
+         });
+         if let Some(position) = position.or(upsert_catch_all) {
++            for i in 0..ctx.table.primary_key_columns.len() {
++                program.emit_insn(Insn::Column {
++                    cursor_id: ctx.cursor_id,
++                    column: i,
++                    dest: ctx
++                        .conflict_primary_key_start
++                        .expect("primary key registers")
++                        + i,
++                    default: None,
++                });
++            }
+             program.emit_insn(Insn::Goto {
+                 target_pc: preflight.upsert_actions[position].1,
+             });
+@@ -3376,10 +3388,40 @@ fn emit_unique_index_check(
+             }
+             UpsertDo::Set { .. } => {
+                 // Route to DO UPDATE: capture conflicting rowid then jump
+-                program.emit_insn(Insn::IdxRowId {
+-                    cursor_id: idx_cursor_id,
+-                    dest: ctx.conflict_rowid_reg,
+-                });
++                if let Some(start) = ctx.conflict_primary_key_start {
++                    let primary = index.primary_key.as_ref().expect("secondary primary key");
++                    for (i, column) in primary.positions.iter().enumerate() {
++                        program.emit_insn(Insn::Column {
++                            cursor_id: idx_cursor_id,
++                            column: *column,
++                            dest: start + i,
++                            default: None,
++                        });
++                    }
++                    // A secondary conflict must identify an existing table row.
++                    // Re-seeks after BEFORE triggers may skip deleted rows, but
++                    // a missing row at initial conflict routing is corruption.
++                    let found = program.allocate_label();
++                    program.emit_insn(Insn::Found {
++                        cursor_id: ctx.cursor_id,
++                        target_pc: found,
++                        record_reg: start,
++                        num_regs: primary.positions.len(),
++                    });
++                    program.emit_insn(Insn::Halt {
++                        constraint_info: None,
++                        err_code: crate::error::SQLITE_CORRUPT,
++                        description: "secondary index entry has no primary-key row".to_string(),
++                        on_error: program.constraint_halt_on_error(ResolveType::Abort),
++                        description_reg: None,
++                    });
++                    program.preassign_label_to_next_insn(found);
++                } else {
++                    program.emit_insn(Insn::IdxRowId {
++                        cursor_id: idx_cursor_id,
++                        dest: ctx.conflict_rowid_reg,
++                    });
++                }
+                 program.emit_insn(Insn::Goto {
+                     target_pc: preflight.upsert_actions[position].1,
+                 });
+diff --git a/core/translate/update.rs b/core/translate/update.rs
+index e7dafb8d7..c624f02e2 100644
+--- a/core/translate/update.rs
++++ b/core/translate/update.rs
+@@ -691,7 +691,9 @@ fn collect_update_set_clauses(
+ }
+
+ pub(crate) fn rowid_name_column_index(table: &Table, name: &str) -> Option<usize> {
+-    if !ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(name)) {
++    if table.btree().is_some_and(|table| !table.has_rowid)
++        || !ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(name))
++    {
+         return None;
+     }
+     Some(
+diff --git a/core/translate/upsert.rs b/core/translate/upsert.rs
+index dd233b032..b6a0290d3 100644
+--- a/core/translate/upsert.rs
++++ b/core/translate/upsert.rs
+@@ -1,5 +1,5 @@
+ use crate::translate::collate::CollationSeq;
+-use crate::translate::emitter::RegisterColumn;
++use crate::translate::emitter::{DmlKey, RegisterColumn};
+ use rustc_hash::FxHashMap as HashMap;
+ use std::borrow::Cow;
+ use std::num::NonZeroUsize;
+@@ -228,7 +228,7 @@ fn referenced_index_cols(idx: &Index, table: &Table) -> crate::Result<ColumnMask
+     if let Some(expr) = &idx.where_clause {
+         index_expression_cols(table, &mut referenced_cols, expr);
+     }
+-    for ic in &idx.columns {
++    for ic in idx.record_columns() {
+         if let Some(expr) = &ic.expr {
+             index_expression_cols(table, &mut referenced_cols, expr);
+         } else {
+@@ -456,10 +456,35 @@ pub fn resolve_upsert_target(
+         return Ok(ResolvedUpsertTarget::PrimaryKey);
+     }
+
+-    // Otherwise match a UNIQUE index, also covering non-rowid PRIMARY KEYs
+-    for idx in schema.get_indices(namespace, table.get_name()) {
+-        if idx.unique && upsert_matches_index(upsert, idx, table) {
+-            return Ok(ResolvedUpsertTarget::Index(Arc::clone(idx)));
++    let indices: Vec<_> = schema.get_indices(namespace, table.get_name()).collect();
++    let primary_table = table.btree().filter(|bt| !bt.has_rowid);
++    let primary_position = primary_table.as_ref().and_then(|bt| {
++        bt.without_rowid_primary_key_position(indices.iter().map(|index| index.as_ref()))
++    });
++    for position in 0..=indices.len() {
++        if primary_position == Some(position) {
++            let bt = primary_table.as_ref().expect("primary tree");
++            let constraint = bt
++                .unique_sets
++                .iter()
++                .find(|set| set.is_primary_key)
++                .expect("primary constraint");
++            let primary = Index::automatic_from_primary_key(
++                bt,
++                (bt.without_rowid_primary_index_name().unwrap(), bt.root_page),
++                bt.primary_key_columns.len(),
++                constraint.conflict_clause,
++                &constraint.columns,
++                bt.primary_key_constraint_name.clone(),
++            )?;
++            if upsert_matches_index(upsert, &primary, table) {
++                return Ok(ResolvedUpsertTarget::PrimaryKey);
++            }
++        }
++        if let Some(index) = indices.get(position) {
++            if index.unique && upsert_matches_index(upsert, index, table) {
++                return Ok(ResolvedUpsertTarget::Index(Arc::clone(index)));
++            }
+         }
+     }
+     crate::bail_parse_error!(
+@@ -512,11 +537,18 @@ pub fn emit_upsert(
+     let constraint_on_error = do_update_constraint_on_error(program);
+
+     // Seek & snapshot CURRENT
+-    program.emit_insn(Insn::SeekRowid {
+-        cursor_id: ctx.cursor_id,
+-        src_reg: ctx.conflict_rowid_reg,
+-        target_pc: ctx.loop_labels.row_done,
+-    });
++    let old_key =
++        ctx.conflict_primary_key_start
++            .map_or(DmlKey::Rowid(ctx.conflict_rowid_reg), |start_reg| {
++                DmlKey::PrimaryKey {
++                    start_reg,
++                    count: ctx.table.primary_key_columns.len(),
++                }
++            });
++    old_key.seek(program, ctx.cursor_id, ctx.loop_labels.row_done);
++    if !ctx.table.has_rowid {
++        program.emit_null(ctx.conflict_rowid_reg, None);
++    }
+     if let Some(written_rowids_cursor_id) = ctx.written_rowids_cursor_id {
+         let row_not_written = program.allocate_label();
+         program.emit_insn(Insn::NotExists {
+@@ -549,17 +581,18 @@ pub fn emit_upsert(
+     emit_row_from_cursor(program, ctx.table, ctx.cursor_id, &current_regs, resolver)?;
+
+     // BEFORE for index maintenance / CDC
+-    let before_start = if ctx.cdc_table.is_some() || !ctx.idx_cursors.is_empty() {
+-        let s = program.alloc_registers(num_cols);
+-        program.emit_insn(Insn::Copy {
+-            src_reg: current_start,
+-            dst_reg: s,
+-            extra_amount: num_cols - 1,
+-        });
+-        Some(s)
+-    } else {
+-        None
+-    };
++    let before_start =
++        if ctx.cdc_table.is_some() || !ctx.idx_cursors.is_empty() || !ctx.table.has_rowid {
++            let s = program.alloc_registers(num_cols);
++            program.emit_insn(Insn::Copy {
++                src_reg: current_start,
++                dst_reg: s,
++                extra_amount: num_cols - 1,
++            });
++            Some(s)
++        } else {
++            None
++        };
+
+     // NEW = CURRENT, then apply SET
+     let new_start = program.alloc_registers(num_cols);
+@@ -993,6 +1026,10 @@ pub fn emit_upsert(
+     }
+
+     let (directly_changed_cols, rowid_changed) = collect_changed_cols(table, set_pairs);
++    let updates_primary_key = !ctx.table.has_rowid
++        && ctx.table.primary_key_columns.iter().any(|(name, _)| {
++            directly_changed_cols.get(ctx.table.get_column(name).expect("primary column").0)
++        });
+
+     // Fire BEFORE UPDATE triggers
+     let upsert_namespace: NamespaceRef = ctx.namespace;
+@@ -1061,11 +1098,7 @@ pub fn emit_upsert(
+             }
+
+             // BEFORE UPDATE triggers may have altered the btree, need to re-seek
+-            program.emit_insn(Insn::NotExists {
+-                cursor: ctx.cursor_id,
+-                rowid_reg: ctx.conflict_rowid_reg,
+-                target_pc: ctx.loop_labels.row_done,
+-            });
++            old_key.seek(program, ctx.cursor_id, ctx.loop_labels.row_done);
+
+             // The triggers may also have changed this row, so re-read it:
+             // index deletion must use the row as it is on disk now, or the
+@@ -1288,23 +1321,44 @@ pub fn emit_upsert(
+         record_reg: usize,
+     }
+
++    let mut pending_rebuilds: Vec<PendingIndexRebuild> = Vec::new();
+     if let Some(before) = before_start {
+-        let mut pending_rebuilds: Vec<PendingIndexRebuild> = Vec::new();
++        let indices: Vec<_> = ctx
++            .idx_cursors
++            .iter()
++            .map(|(name, _, _)| {
++                resolver.with_schema(ctx.namespace.database_id, |schema| {
++                    schema
++                        .get_index(ctx.namespace.id, table.get_name(), name)
++                        .cloned()
++                        .expect("index exists")
++                })
++            })
++            .collect();
++        let primary_position = ctx
++            .table
++            .without_rowid_primary_key_position(indices.iter().map(|index| index.as_ref()))
++            .filter(|_| updates_primary_key);
+
+         // Pass 1: compute the NEW key for every affected index and probe the
+         // unique ones for conflicts, without modifying any index yet.
+-        for (idx_name, _root, idx_cid) in &ctx.idx_cursors {
+-            let idx_meta = resolver
+-                .with_schema(ctx.namespace.database_id, |s| {
+-                    s.get_index(ctx.namespace.id, table.get_name(), idx_name)
+-                        .cloned()
+-                })
+-                .expect("index exists");
++        for (position, (idx_name, _root, idx_cid)) in ctx.idx_cursors.iter().enumerate() {
++            if primary_position == Some(position) {
++                emit_upsert_primary_key_check(
++                    program,
++                    resolver,
++                    ctx,
++                    new_start,
++                    constraint_on_error,
++                )?;
++            }
++            let idx_meta = indices[position].clone();
+
+             if !upsert_index_is_affected(table, &idx_meta, &directly_changed_cols, rowid_changed)? {
+                 continue; // skip untouched index completely
+             }
+             let k = idx_meta.columns.len();
++            let record_count = idx_meta.record_column_count();
+
+             let before_pred_reg = eval_partial_pred_for_row_image(
+                 program,
+@@ -1333,8 +1387,8 @@ pub fn emit_upsert(
+             });
+
+             // NEW key (use NEW rowid if present)
+-            let ins = program.alloc_registers(k + 1);
+-            for (i, ic) in idx_meta.columns.iter().enumerate() {
++            let ins = program.alloc_registers(record_count);
++            for (i, ic) in idx_meta.record_columns().enumerate() {
+                 if ic.expression().is_some() {
+                     emit_upsert_expr_index_value(
+                         program,
+@@ -1355,16 +1409,18 @@ pub fn emit_upsert(
+                     });
+                 }
+             }
+-            program.emit_insn(Insn::Copy {
+-                src_reg: new_rowid,
+-                dst_reg: ins + k,
+-                extra_amount: 0,
+-            });
++            if idx_meta.has_rowid {
++                program.emit_insn(Insn::Copy {
++                    src_reg: new_rowid,
++                    dst_reg: ins + k,
++                    extra_amount: 0,
++                });
++            }
+
+             let rec = program.alloc_register();
+             program.emit_insn(Insn::MakeRecord {
+                 start_reg: to_u32(ins),
+-                count: to_u32(k + 1),
++                count: to_u32(record_count),
+                 dest_reg: to_u32(rec),
+                 index_name: Some((*idx_name).clone()),
+                 affinity_str: None,
+@@ -1400,20 +1456,44 @@ pub fn emit_upsert(
+                     record_reg: ins,
+                     num_regs: k,
+                 });
+-                let hit = program.alloc_register();
+-                program.emit_insn(Insn::IdxRowId {
+-                    cursor_id: *idx_cid,
+-                    dest: hit,
+-                });
+-                // A hit on the row being updated is not a conflict: its old
+-                // key is deleted before the new one is inserted below.
+-                program.emit_insn(Insn::Eq {
+-                    lhs: ctx.conflict_rowid_reg,
+-                    rhs: hit,
+-                    target_pc: ok,
+-                    flags: CmpInsFlags::default(),
+-                    collation: CollationSeq::for_internal_values(),
+-                });
++                if let Some(primary) = idx_meta.primary_key.as_ref() {
++                    let conflict = program.allocate_label();
++                    let info = crate::types::IndexInfo::new_from_primary_key(ctx.table)?;
++                    for (i, column) in primary.positions.iter().enumerate() {
++                        let hit = program.alloc_register();
++                        program.emit_insn(Insn::Column {
++                            cursor_id: *idx_cid,
++                            column: *column,
++                            dest: hit,
++                            default: None,
++                        });
++                        program.emit_insn(Insn::Ne {
++                            lhs: ctx
++                                .conflict_primary_key_start
++                                .expect("primary key registers")
++                                + i,
++                            rhs: hit,
++                            target_pc: conflict,
++                            flags: CmpInsFlags::default(),
++                            collation: info.key_info[i].collation,
++                        });
++                    }
++                    program.emit_insn(Insn::Goto { target_pc: ok });
++                    program.preassign_label_to_next_insn(conflict);
++                } else {
++                    let hit = program.alloc_register();
++                    program.emit_insn(Insn::IdxRowId {
++                        cursor_id: *idx_cid,
++                        dest: hit,
++                    });
++                    program.emit_insn(Insn::Eq {
++                        lhs: ctx.conflict_rowid_reg,
++                        rhs: hit,
++                        target_pc: ok,
++                        flags: CmpInsFlags::default(),
++                        collation: CollationSeq::for_internal_values(),
++                    });
++                }
+                 let bt = table.require_btree()?;
+                 let description = format_unique_violation_desc(&bt, &idx_meta);
+                 let regs: Vec<usize> = (0..k).map(|i| ins + i).collect();
+@@ -1444,10 +1524,14 @@ pub fn emit_upsert(
+             });
+         }
+
+-        // Pass 2: every UNIQUE constraint holds, so the index mutations can
+-        // no longer be interrupted by a constraint failure.
+-        for pending in pending_rebuilds {
++        if primary_position == Some(indices.len()) {
++            emit_upsert_primary_key_check(program, resolver, ctx, new_start, constraint_on_error)?;
++        }
++
++        // All constraints hold before the first old index entry is removed.
++        for pending in &pending_rebuilds {
+             let k = pending.idx_meta.columns.len();
++            let record_count = pending.idx_meta.record_column_count();
+
+             // Skip delete if BEFORE predicate false/NULL
+             let maybe_skip_del = pending.before_pred_reg.map(|r| {
+@@ -1461,8 +1545,8 @@ pub fn emit_upsert(
+             });
+
+             // DELETE old key
+-            let del = program.alloc_registers(k + 1);
+-            for (i, ic) in pending.idx_meta.columns.iter().enumerate() {
++            let del = program.alloc_registers(record_count);
++            for (i, ic) in pending.idx_meta.record_columns().enumerate() {
+                 if ic.expression().is_some() {
+                     emit_upsert_expr_index_value(
+                         program,
+@@ -1483,21 +1567,26 @@ pub fn emit_upsert(
+                     });
+                 }
+             }
+-            program.emit_insn(Insn::Copy {
+-                src_reg: ctx.conflict_rowid_reg,
+-                dst_reg: del + k,
+-                extra_amount: 0,
+-            });
++            if pending.idx_meta.has_rowid {
++                program.emit_insn(Insn::Copy {
++                    src_reg: ctx.conflict_rowid_reg,
++                    dst_reg: del + k,
++                    extra_amount: 0,
++                });
++            }
+             program.emit_insn(Insn::IdxDelete {
+                 start_reg: del,
+-                num_regs: k + 1,
++                num_regs: record_count,
+                 cursor_id: pending.idx_cid,
+                 raise_error_if_no_matching_entry: true,
+             });
+             if let Some(label) = maybe_skip_del {
+                 program.preassign_label_to_next_insn(label);
+             }
+-
++        }
++    }
++    let emit_index_inserts = |program: &mut ProgramBuilder| {
++        for pending in &pending_rebuilds {
+             // Skip insert if NEW predicate false/NULL
+             let maybe_skip_ins = pending.new_pred_reg.map(|r| {
+                 let lbl = program.allocate_label();
+@@ -1513,7 +1602,7 @@ pub fn emit_upsert(
+                 cursor_id: pending.idx_cid,
+                 record_reg: pending.record_reg,
+                 unpacked_start: Some(pending.ins_start),
+-                unpacked_count: Some((k + 1) as u32),
++                unpacked_count: Some(pending.idx_meta.record_column_count() as u32),
+                 flags: IdxInsertFlags::new().nchange(true),
+             });
+
+@@ -1521,6 +1610,9 @@ pub fn emit_upsert(
+                 program.preassign_label_to_next_insn(lbl);
+             }
+         }
++    };
++    if ctx.table.has_rowid {
++        emit_index_inserts(program);
+     }
+
+     // Build NEW table payload. An INTEGER PRIMARY KEY is stored only as the
+@@ -1530,14 +1622,42 @@ pub fn emit_upsert(
+         program.emit_null(layout.to_register(new_start, alias_idx), None);
+     }
+     let record_reg = program.alloc_register();
+-    emit_make_record(program, table.columns().iter(), new_start, record_reg);
++    emit_make_record(
++        program,
++        (0..ctx.table.columns().len())
++            .filter_map(|offset| ctx.table.column_at_physical_offset(offset)),
++        new_start,
++        record_reg,
++    );
+
+     let cdc_wants_before =
+         ctx.cdc_table.is_some() && program.capture_data_changes_info().has_before();
+
+     // If rowid changed, delete+insert (uniqueness of the new rowid was
+     // already verified before index maintenance above)
+-    let cdc_before_rec = if let Some(rnew) = new_rowid_reg {
++    let cdc_before_rec = if !ctx.table.has_rowid {
++        old_key.seek(program, ctx.cursor_id, ctx.loop_labels.row_done);
++        if updates_primary_key {
++            program.emit_insn(Insn::Delete {
++                cursor_id: ctx.cursor_id,
++                table_name: table.get_name().to_string(),
++                is_part_of_update: true,
++            });
++        }
++        emit_index_inserts(program);
++        let mut flags = InsertFlags::new().require_seek().skip_last_rowid();
++        if updates_primary_key {
++            flags = flags.update_rowid_change();
++        }
++        program.emit_insn(Insn::Insert {
++            cursor: ctx.cursor_id,
++            key_reg: ctx.conflict_rowid_reg,
++            record_reg,
++            flag: flags,
++            table_name: table.get_name().to_string(),
++        });
++        None
++    } else if let Some(rnew) = new_rowid_reg {
+         // important: the cursor was repositioned in the earlier rowid uniqueness
+         // probe via NotExists, so we need to re-seek to the row under update.
+         program.emit_insn(Insn::SeekRowid {
+@@ -2186,10 +2306,11 @@ fn rewrite_expr_to_registers(
+
+     // Map a column name to its register within the row image at `base_start`.
+     let col_reg_from_row_image = |name: &str| -> Option<Expr> {
+-        if ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(name)) {
+-            return Some(Expr::register(rowid_reg));
+-        }
+-        let (idx, c) = table.get_column_by_name(name)?;
++        let Some((idx, c)) = table.get_column_by_name(name) else {
++            return (table.btree().is_some_and(|bt| bt.has_rowid)
++                && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(name)))
++            .then(|| Expr::register(rowid_reg));
++        };
+         if c.is_rowid_alias() {
+             Some(Expr::register(rowid_reg))
+         } else {
+@@ -2219,7 +2340,10 @@ fn rewrite_expr_to_registers(
+                     if allow_excluded && ns.eq_ignore_ascii_case("excluded") && !is_target_namespace
+                     {
+                         if let Some(ins) = insertion {
+-                            if ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&c)) {
++                            if table.get_column_by_name(&c).is_none()
++                                && table.btree().is_some_and(|bt| bt.has_rowid)
++                                && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&c))
++                            {
+                                 *expr = Expr::register(ins.key_register());
+                             } else if let Some(cm) = ins.get_col_mapping_by_name(&c) {
+                                 if cm.column.is_rowid_alias() {
+@@ -2277,3 +2401,62 @@ fn rewrite_expr_to_registers(
+         },
+     )
+ }
++
++fn emit_upsert_primary_key_check(
++    program: &mut ProgramBuilder,
++    resolver: &Resolver,
++    ctx: &InsertEmitCtx,
++    new_start: usize,
++    on_error: Option<ast::ResolveType>,
++) -> crate::Result<()> {
++    let count = ctx.table.primary_key_columns.len();
++    let old_start = ctx
++        .conflict_primary_key_start
++        .expect("primary key registers");
++    let changed = program.allocate_label();
++    let unique = program.allocate_label();
++    let info = crate::types::IndexInfo::new_from_primary_key(ctx.table)?;
++    for i in 0..count {
++        program.emit_insn(Insn::Ne {
++            lhs: old_start + i,
++            rhs: new_start + i,
++            target_pc: changed,
++            flags: CmpInsFlags::default(),
++            collation: info.key_info[i].collation,
++        });
++    }
++    program.emit_insn(Insn::Goto { target_pc: unique });
++    program.preassign_label_to_next_insn(changed);
++    program.emit_insn(Insn::NoConflict {
++        cursor_id: ctx.cursor_id,
++        target_pc: unique,
++        record_reg: new_start,
++        num_regs: count,
++    });
++    let mut constraint = ConstraintInfo::primary_key(
++        &ctx.table.name,
++        ctx.table.primary_key_constraint_name.clone(),
++        ctx.table
++            .primary_key_columns
++            .iter()
++            .map(|(name, _)| name.clone())
++            .collect(),
++        (0..count).map(|i| new_start + i).collect(),
++    );
++    emit_constraint_values_decode(program, resolver, ctx.table, &mut constraint)?;
++    program.emit_insn(Insn::Halt {
++        constraint_info: Some(Box::new(constraint)),
++        err_code: SQLITE_CONSTRAINT_PRIMARYKEY,
++        description: ctx
++            .table
++            .primary_key_columns
++            .iter()
++            .map(|(name, _)| format!("{}.{name}", ctx.table.name))
++            .collect::<Vec<_>>()
++            .join(", "),
++        on_error,
++        description_reg: None,
++    });
++    program.preassign_label_to_next_insn(unique);
++    Ok(())
++}
+diff --git a/docs/sql-reference/statements/update.mdx b/docs/sql-reference/statements/update.mdx
+index c22a6d2c0..63fdb7e9b 100644
+--- a/docs/sql-reference/statements/update.mdx
++++ b/docs/sql-reference/statements/update.mdx
+@@ -61,6 +61,9 @@ WHERE department = 'IT';
+
+ The `SET` clause assigns new values to one or more columns. Each assignment consists of a column name, an equals sign, and an expression. The expression can reference other columns of the same row, and it sees the original (pre-update) values of all columns.
+
++On a `WITHOUT ROWID` table, assigning `rowid`, `_rowid_` or `oid` requires a
++declared column with that name. A hidden row ID is not available.
++
+ ```sql
+ UPDATE products
+ SET price = price * 1.10,
+diff --git a/docs/sql-reference/statements/upsert.mdx b/docs/sql-reference/statements/upsert.mdx
+index b00bfe454..a68caec35 100644
+--- a/docs/sql-reference/statements/upsert.mdx
++++ b/docs/sql-reference/statements/upsert.mdx
+@@ -47,7 +47,7 @@ ON CONFLICT DO NOTHING;
+
+ ### DO UPDATE
+
+-`DO UPDATE` causes the `INSERT` to update the existing row when a constraint violation occurs. The `SET` clause specifies which columns to update and what values to assign. A conflict target is required for `DO UPDATE`.
++`DO UPDATE` causes the `INSERT` to update the existing row when a constraint violation occurs. The `SET` clause specifies which columns to update and what values to assign. The last `ON CONFLICT` clause may omit its conflict target.
+
+ ```sql
+ INSERT INTO counters (name, value) VALUES ('hits', 1)
+@@ -107,7 +107,7 @@ ON CONFLICT (email) DO NOTHING;
+ ```
+
+ <Info>
+-At most one `ON CONFLICT` clause can omit the conflict target. A clause without a conflict target acts as a catch-all and must appear last. Only `DO NOTHING` is allowed without a conflict target.
++At most one `ON CONFLICT` clause can omit the conflict target. A clause without a conflict target acts as a catch-all and must appear last. It can use `DO NOTHING` or `DO UPDATE`.
+ </Info>
+
+ ### Combining with an OR Clause
+@@ -120,6 +120,20 @@ INSERT OR IGNORE INTO users (id, email, name) VALUES (1, 'alice@example.com', 'A
+ ON CONFLICT (id) DO UPDATE SET name = excluded.name;
+ ```
+
++### WITHOUT ROWID tables
++
++An upsert on a `WITHOUT ROWID` table can target its composite primary key or a
++secondary unique index, including a partial or expression index. `DO UPDATE`
++can change primary-key columns and maintains the table's secondary indexes.
++Each constraint uses its declared collation when matching conflicting keys.
++
++A constraint failure within `DO UPDATE` uses `ABORT`, including when the outer
++insert uses `OR IGNORE`, `OR FAIL` or `OR ROLLBACK`. Earlier changes from that
++statement are undone; earlier statements in an explicit transaction remain.
++
++These tables have no hidden `rowid`, `_rowid_` or `oid`. Declared columns with
++those names work in `SET`, `WHERE`, `excluded` references and `RETURNING`.
++
+ ## Examples
+
+ ### Upsert a counter
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-upsert-extra.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-upsert-extra.sqltest
+new file mode 100644
+index 000000000..70f18c3d5
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-upsert-extra.sqltest
+@@ -0,0 +1,157 @@
++@database :memory:
++
++test without-rowid-upsert-strict-physical-order {
++    CREATE TABLE t(v INTEGER,k TEXT PRIMARY KEY,n REAL) STRICT, WITHOUT ROWID;
++    CREATE UNIQUE INDEX by_v ON t(v);
++    INSERT INTO t VALUES(7,'001',2.5);
++    INSERT INTO t VALUES('7','002',3.5) ON CONFLICT(v) DO UPDATE SET k=excluded.k,n=excluded.n RETURNING k,v,n,typeof(k),typeof(v),typeof(n);
++    PRAGMA integrity_check;
++}
++expect {
++    002|7|3.5|text|integer|real
++    ok
++}
++
++test without-rowid-upsert-partial-predicate-moves {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT,active INTEGER) WITHOUT ROWID;
++    CREATE UNIQUE INDEX by_v ON t(v) WHERE active=1;
++    INSERT INTO t VALUES('a','one',1),('b','two',0);
++    INSERT INTO t VALUES('a','unused',0) ON CONFLICT(k) DO UPDATE SET active=excluded.active;
++    INSERT INTO t VALUES('b','one',1) ON CONFLICT(k) DO UPDATE SET active=excluded.active,v=excluded.v;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM t INDEXED BY by_v WHERE active=1;
++    PRAGMA integrity_check;
++}
++expect {
++    a|one|0
++    b|one|1
++    b|one|1
++    ok
++}
++
++test without-rowid-upsert-target-collation-priority {
++    CREATE TABLE t(k TEXT PRIMARY KEY COLLATE NOCASE,v TEXT);
++    INSERT INTO t VALUES('A','one');
++    CREATE UNIQUE INDEX binary_k ON t(k COLLATE BINARY);
++    INSERT INTO t VALUES('A','two') ON CONFLICT(k) DO UPDATE SET v='binary' ON CONFLICT(k COLLATE NOCASE) DO UPDATE SET v='nocase';
++    SELECT * FROM t;
++    CREATE TABLE u(k TEXT PRIMARY KEY COLLATE NOCASE,v TEXT) WITHOUT ROWID;
++    CREATE UNIQUE INDEX binary_u ON u(k COLLATE BINARY);
++    INSERT INTO u VALUES('A','one');
++    INSERT INTO u VALUES('A','two') ON CONFLICT(k) DO UPDATE SET v='binary' ON CONFLICT(k COLLATE NOCASE) DO UPDATE SET v='nocase';
++    SELECT * FROM u;
++    INSERT INTO u VALUES('a','three') ON CONFLICT(k) DO NOTHING ON CONFLICT(k COLLATE NOCASE) DO UPDATE SET v='nocase';
++    SELECT * FROM u;
++    PRAGMA integrity_check;
++}
++expect {
++    A|binary
++    A|binary
++    A|nocase
++    ok
++}
++
++test without-rowid-update-hidden-set-rowid {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one'); UPDATE t SET rowid=1;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-upsert-hidden-t-rowid {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one'); INSERT INTO t VALUES('a','two') ON CONFLICT(k) DO UPDATE SET v=t.rowid;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-upsert-hidden-excluded-rowid {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one'); INSERT INTO t VALUES('a','two') ON CONFLICT(k) DO UPDATE SET v=excluded.rowid;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-upsert-hidden-set-rowid {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one') ON CONFLICT(k) DO UPDATE SET rowid=1;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-update-hidden-set-_rowid_ {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one'); UPDATE t SET _rowid_=1;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-upsert-hidden-t-_rowid_ {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one'); INSERT INTO t VALUES('a','two') ON CONFLICT(k) DO UPDATE SET v=t._rowid_;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-upsert-hidden-excluded-_rowid_ {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one'); INSERT INTO t VALUES('a','two') ON CONFLICT(k) DO UPDATE SET v=excluded._rowid_;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-upsert-hidden-set-_rowid_ {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one') ON CONFLICT(k) DO UPDATE SET _rowid_=1;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-update-hidden-set-oid {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one'); UPDATE t SET oid=1;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-upsert-hidden-t-oid {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one'); INSERT INTO t VALUES('a','two') ON CONFLICT(k) DO UPDATE SET v=t.oid;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-upsert-hidden-excluded-oid {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one'); INSERT INTO t VALUES('a','two') ON CONFLICT(k) DO UPDATE SET v=excluded.oid;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-upsert-hidden-set-oid {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one') ON CONFLICT(k) DO UPDATE SET oid=1;
++}
++expect error {
++    no such column
++}
++
++test without-rowid-upsert-primary-aborts-or-ignore {
++    CREATE TABLE t(k TEXT PRIMARY KEY ON CONFLICT IGNORE,v TEXT) WITHOUT ROWID; INSERT INTO t VALUES('a','one'),('b','two'); INSERT OR IGNORE INTO t VALUES('a','new') ON CONFLICT(k) DO UPDATE SET k='b';
++}
++expect error {
++    UNIQUE constraint failed: t.k
++}
++
++test without-rowid-upsert-secondary-aborts-or-ignore {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT UNIQUE ON CONFLICT IGNORE) WITHOUT ROWID; INSERT INTO t VALUES('a','one'),('b','two'); INSERT OR IGNORE INTO t VALUES('a','new') ON CONFLICT(k) DO UPDATE SET v='two';
++}
++expect error {
++    UNIQUE constraint failed: t.v
++}
++
++test without-rowid-upsert-mismatched-primary-collation {
++    CREATE TABLE t(k TEXT,v INTEGER,PRIMARY KEY(k COLLATE NOCASE)) WITHOUT ROWID; INSERT INTO t VALUES('a',1) ON CONFLICT(k COLLATE BINARY) DO NOTHING;
++}
++expect error {
++    ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-upsert.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-upsert.sqltest
+new file mode 100644
+index 000000000..51a4b1d5b
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-upsert.sqltest
+@@ -0,0 +1,268 @@
++@database :memory:
++
++test without-rowid-upsert-self-select-materializes {
++    CREATE TABLE t(v INTEGER UNIQUE,k TEXT,n INTEGER,PRIMARY KEY(n DESC,k)) WITHOUT ROWID;
++    CREATE INDEX by_k ON t(k);
++    INSERT INTO t VALUES(1,'001',1),(2,'002',2),(3,'003',3);
++    BEGIN;
++    SAVEPOINT s;
++    INSERT INTO t SELECT v,k||'!',n+100 FROM t WHERE true ON CONFLICT(v) DO UPDATE SET k=excluded.k,n=excluded.n;
++    SELECT v,k,n FROM t INDEXED BY by_k ORDER BY k;
++    SELECT changes(),last_insert_rowid();
++    PRAGMA integrity_check;
++    ROLLBACK TO s;
++    RELEASE s;
++    SELECT v,k,n FROM t ORDER BY v;
++    COMMIT;
++}
++expect {
++    1|001!|101
++    2|002!|102
++    3|003!|103
++    3|0
++    ok
++    1|001|1
++    2|002|2
++    3|003|3
++}
++
++test without-rowid-upsert-blob-real-primary {
++    CREATE TABLE t(v TEXT UNIQUE,k BLOB,n REAL,PRIMARY KEY(n DESC,k)) WITHOUT ROWID;
++    CREATE INDEX by_k ON t(k);
++    INSERT INTO t VALUES('one',x'0001',1);
++    INSERT INTO t VALUES('one',x'0002',4) ON CONFLICT(v) DO UPDATE SET k=excluded.k,n=excluded.n WHERE typeof(excluded.n)='real' RETURNING v,hex(k),n,typeof(k),typeof(n);
++    SELECT v,hex(k),n FROM t INDEXED BY by_k WHERE k=x'0002';
++    PRAGMA integrity_check;
++}
++expect {
++    one|0002|4.0|blob|real
++    one|0002|4.0
++    ok
++}
++
++test without-rowid-upsert-primary {
++    CREATE TABLE t(v TEXT,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID;
++    INSERT INTO t VALUES('one','Alpha',1),('two','Beta',2);
++    INSERT INTO t VALUES('new','alpha',1) ON CONFLICT(a,b) DO UPDATE SET v=excluded.v,a=excluded.a RETURNING a,b,v;
++    SELECT a,b,v FROM t ORDER BY b;
++    PRAGMA integrity_check;
++}
++expect {
++    alpha|1|new
++    alpha|1|new
++    Beta|2|two
++    ok
++}
++
++test without-rowid-upsert-secondary-moves-primary {
++    CREATE TABLE t(v TEXT UNIQUE,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID;
++    CREATE INDEX by_a ON t(a COLLATE BINARY);
++    INSERT INTO t VALUES('one','Alpha',1),('two','Beta',2);
++    INSERT INTO t VALUES('one','Gamma',3) ON CONFLICT(v) DO UPDATE SET a=excluded.a,b=excluded.b RETURNING a,b,v;
++    SELECT a,b,v FROM t INDEXED BY by_a ORDER BY a;
++    PRAGMA integrity_check;
++}
++expect {
++    Gamma|3|one
++    Beta|2|two
++    Gamma|3|one
++    ok
++}
++
++test without-rowid-upsert-nothing-and-catchall {
++    CREATE TABLE t(a TEXT,b INTEGER,v TEXT UNIQUE,PRIMARY KEY(a,b)) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',1,'one');
++    INSERT INTO t VALUES('a',1,'ignored') ON CONFLICT(b,a) DO NOTHING;
++    INSERT INTO t VALUES('b',2,'one') ON CONFLICT DO NOTHING;
++    INSERT INTO t VALUES('c',3,'one') ON CONFLICT DO UPDATE SET b=b+10;
++    SELECT * FROM t;
++    PRAGMA integrity_check;
++}
++expect {
++    a|11|one
++    ok
++}
++
++test without-rowid-upsert-multiple-targets {
++    CREATE TABLE t(a TEXT,b INTEGER,v TEXT UNIQUE,PRIMARY KEY(a,b)) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',1,'one'),('b',2,'two');
++    INSERT INTO t VALUES('a',1,'two') ON CONFLICT(v) DO UPDATE SET b=excluded.b+10 ON CONFLICT(a,b) DO NOTHING;
++    INSERT INTO t VALUES('a',1,'new') ON CONFLICT(v) DO NOTHING ON CONFLICT(a,b) DO UPDATE SET v=excluded.v;
++    SELECT * FROM t ORDER BY a;
++    PRAGMA integrity_check;
++}
++expect {
++    a|1|new
++    b|11|two
++    ok
++}
++
++test without-rowid-upsert-partial-expression {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT,active INTEGER) WITHOUT ROWID;
++    CREATE UNIQUE INDEX by_v ON t(lower(v)) WHERE active=1;
++    CREATE INDEX by_length ON t(length(v),k DESC);
++    INSERT INTO t VALUES('a','One',1),('b','Two',0);
++    INSERT INTO t VALUES('c','ONE',1) ON CONFLICT(lower(v)) WHERE active=1 DO UPDATE SET k=excluded.k,v='Changed';
++    INSERT INTO t VALUES('b','THREE',1) ON CONFLICT(k) DO UPDATE SET v=excluded.v,active=excluded.active;
++    SELECT * FROM t ORDER BY k;
++    SELECT k FROM t INDEXED BY by_v WHERE active=1 ORDER BY lower(v);
++    PRAGMA integrity_check;
++}
++expect {
++    b|THREE|1
++    c|Changed|1
++    c
++    b
++    ok
++}
++
++test without-rowid-upsert-affinity-where {
++    CREATE TABLE t(k TEXT COLLATE NOCASE PRIMARY KEY,n INTEGER,v TEXT) WITHOUT ROWID;
++    INSERT INTO t VALUES('A',1,'old');
++    INSERT INTO t VALUES('a','2',99) ON CONFLICT(k) DO UPDATE SET n=excluded.n,v=excluded.v WHERE n<'2' AND k='a';
++    INSERT INTO t VALUES('a',3,'ignored') ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE n<'2';
++    SELECT k,n,v,typeof(n),typeof(v) FROM t;
++    PRAGMA integrity_check;
++}
++expect {
++    A|2|99|integer|text
++    ok
++}
++
++test without-rowid-upsert-generated {
++    CREATE TABLE t(v INTEGER,k TEXT PRIMARY KEY,g INTEGER AS(v*2) STORED,h INTEGER AS(v+1) VIRTUAL) WITHOUT ROWID;
++    CREATE UNIQUE INDEX by_g ON t(g);
++    CREATE INDEX by_h ON t(h);
++    INSERT INTO t(v,k) VALUES(2,'a');
++    INSERT INTO t(v,k) VALUES(4,'a') ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k,v,g,h;
++    SELECT k,v,g,h FROM t INDEXED BY by_h WHERE h=5;
++    PRAGMA integrity_check;
++}
++expect {
++    a|4|8|5
++    a|4|8|5
++    ok
++}
++
++test without-rowid-upsert-savepoint {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v INTEGER UNIQUE) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',1);
++    BEGIN;
++    SAVEPOINT s;
++    INSERT INTO t VALUES('b',1) ON CONFLICT(v) DO UPDATE SET k=excluded.k;
++    SELECT * FROM t;
++    ROLLBACK TO s;
++    RELEASE s;
++    SELECT * FROM t;
++    COMMIT;
++    PRAGMA integrity_check;
++}
++expect {
++    b|1
++    a|1
++    ok
++}
++
++test without-rowid-upsert-before-after {
++    CREATE TABLE t(v TEXT,k TEXT PRIMARY KEY,n INTEGER) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER before_u BEFORE UPDATE ON t BEGIN UPDATE t SET v='trigger' WHERE k=old.k; END;
++    CREATE TRIGGER after_u AFTER UPDATE ON t BEGIN INSERT INTO audit VALUES(old.v||':'||new.v||':'||new.n); END;
++    INSERT INTO t VALUES('old','a',1);
++    INSERT INTO t VALUES('excluded','a',2) ON CONFLICT(k) DO UPDATE SET n=excluded.n RETURNING k,v,n;
++    SELECT * FROM t;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    a|trigger|2
++    trigger|a|2
++    old:trigger:1
++    old:trigger:2
++    ok
++}
++
++test without-rowid-upsert-before-delete {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    CREATE TRIGGER before_u BEFORE UPDATE ON t BEGIN DELETE FROM t WHERE k=old.k; END;
++    INSERT INTO t VALUES('a','one');
++    INSERT INTO t VALUES('a','two') ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k;
++    SELECT count(*) FROM t;
++    PRAGMA integrity_check;
++}
++expect {
++    0
++    ok
++}
++
++test without-rowid-upsert-subquery-returning {
++    CREATE TABLE t(v TEXT,k TEXT PRIMARY KEY,n INTEGER) WITHOUT ROWID;
++    INSERT INTO t VALUES('one','a',1),('two','b',2);
++    INSERT INTO t VALUES('new','a',5) ON CONFLICT(k) DO UPDATE SET (v,n)=(SELECT excluded.v,n+excluded.n) RETURNING k,v,n,(SELECT n FROM t WHERE k='a');
++    SELECT * FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    a|new|6|6
++    new|a|6
++    two|b|2
++    ok
++}
++
++test without-rowid-upsert-declared-rowid {
++    CREATE TABLE t(rowid TEXT PRIMARY KEY,_rowid_ TEXT,oid INTEGER,v TEXT) WITHOUT ROWID;
++    INSERT INTO t VALUES('a','old',1,'first');
++    INSERT INTO t VALUES('a','new',2,'second') ON CONFLICT(rowid) DO UPDATE SET _rowid_=excluded._rowid_,oid=t.oid+excluded.oid,v=rowid||excluded.v RETURNING rowid,_rowid_,oid,v;
++    SELECT * FROM t;
++    PRAGMA integrity_check;
++}
++expect {
++    a|new|3|asecond
++    a|new|3|asecond
++    ok
++}
++
++test rowid-upsert-declared-alias-control {
++    CREATE TABLE t(k TEXT PRIMARY KEY,rowid TEXT,_rowid_ TEXT,oid INTEGER);
++    INSERT INTO t VALUES('a','old','before',1);
++    INSERT INTO t VALUES('a','new','after',2) ON CONFLICT(k) DO UPDATE SET rowid=excluded.rowid,_rowid_=excluded._rowid_,oid=t.oid+excluded.oid RETURNING k,rowid,_rowid_,oid;
++    SELECT * FROM t;
++    PRAGMA integrity_check;
++}
++expect {
++    a|new|after|3
++    a|new|after|3
++    ok
++}
++
++test without-rowid-upsert-repeated-target-and-changes {
++    CREATE TABLE t(k TEXT PRIMARY KEY,v INTEGER) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',1);
++    INSERT INTO t VALUES('a',2),('a',3),('b',4) ON CONFLICT(k) DO UPDATE SET v=v+excluded.v RETURNING k,v;
++    SELECT changes(),last_insert_rowid();
++    SELECT * FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    a|3
++    a|6
++    b|4
++    3|0
++    a|6
++    b|4
++    ok
++}
++
++test without-rowid-upsert-primary-collation-target {
++    CREATE TABLE t(k TEXT,v INTEGER,PRIMARY KEY(k COLLATE NOCASE)) WITHOUT ROWID;
++    CREATE UNIQUE INDEX binary_k ON t(k COLLATE BINARY);
++    INSERT INTO t VALUES('A',1);
++    INSERT INTO t VALUES('a',2) ON CONFLICT(k COLLATE NOCASE) DO UPDATE SET v=v+excluded.v,k=excluded.k;
++    SELECT * FROM t;
++    PRAGMA integrity_check;
++}
++expect {
++    a|3
++    ok
++}
+diff --git a/sqlite/conformance/turso-sqltests/without_rowid.sqltest b/sqlite/conformance/turso-sqltests/without_rowid.sqltest
+index d700f2344..26d76f54d 100644
+--- a/sqlite/conformance/turso-sqltests/without_rowid.sqltest
++++ b/sqlite/conformance/turso-sqltests/without_rowid.sqltest
+@@ -96,7 +96,7 @@ test without-rowid-insert-or-replace-rejected {
+     INSERT OR REPLACE INTO t VALUES ('k', 1);
+ }
+ expect error {
+-    UPSERT and REPLACE on WITHOUT ROWID tables are not supported
++    REPLACE on WITHOUT ROWID tables are not supported
+ }
+
+ test without-rowid-insert-or-ignore {
+@@ -110,13 +110,14 @@ expect {
+     m|3
+ }
+
+-test without-rowid-upsert-rejected {
++test without-rowid-upsert {
+     CREATE TABLE t(a TEXT PRIMARY KEY, b INTEGER) WITHOUT ROWID;
+     INSERT INTO t VALUES ('k', 1);
+     INSERT INTO t VALUES ('k', 2) ON CONFLICT DO UPDATE SET b = excluded.b;
++    SELECT a,b FROM t;
+ }
+-expect error {
+-    UPSERT and REPLACE on WITHOUT ROWID tables are not supported
++expect {
++    k|2
+ }
+
+ test without-rowid-foreign-keys-rejected {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index a3e676069..efb532385 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -4598,3 +4598,160 @@ fn logical_secondary_constraint_order_survives_schema_reload() {
+         );
+     }
+ }
++
++#[test]
++fn logical_without_rowid_upsert_constraint_failure_aborts_only_the_statement() {
++    use rusqlite::types::Value::{Integer, Text};
++    for mode in ["ABORT", "FAIL", "IGNORE", "ROLLBACK"] {
++        for (set, code) in [("k='b'", 1555), ("v='two'", 2067)] {
++            let model = Model::new();
++            model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++            let conn = model.open();
++            conn.execute("CREATE TABLE t(k TEXT PRIMARY KEY ON CONFLICT IGNORE,v TEXT UNIQUE ON CONFLICT FAIL) WITHOUT ROWID; INSERT INTO t VALUES('a','one'),('b','two'); BEGIN; INSERT INTO t VALUES('pending','kept')").unwrap();
++            let mut statement = conn.prepare(format!("INSERT OR {mode} INTO t VALUES('fresh','added'),('a','conflict') ON CONFLICT(k) DO UPDATE SET {set}")).unwrap();
++            let error = statement.step_with_structured_errors().unwrap_err();
++            assert_eq!(
++                error.sqlite_extended_result_code(),
++                code,
++                "{mode} {set}: {error:?}"
++            );
++            drop(statement);
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT k,v FROM t ORDER BY k"),
++                vec![
++                    vec![Text("a".into()), Text("one".into())],
++                    vec![Text("b".into()), Text("two".into())],
++                    vec![Text("pending".into()), Text("kept".into())]
++                ]
++            );
++            conn.execute("COMMIT").unwrap();
++            let reopened = model.open();
++            assert_eq!(
++                super::common::limbo_exec_rows(&reopened, "SELECT count(*) FROM t"),
++                vec![vec![Integer(3)]]
++            );
++            assert_eq!(
++                super::common::limbo_exec_rows(&reopened, "PRAGMA integrity_check"),
++                vec![vec![Text("ok".into())]]
++            );
++        }
++    }
++}
++
++#[test]
++fn logical_without_rowid_upsert_preserves_snapshots_savepoints_and_reopen() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v INTEGER UNIQUE,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID; CREATE INDEX by_a ON t(a COLLATE BINARY); INSERT INTO t VALUES(7,'001',1),(8,'002',2)").unwrap();
++    let reader = model.open();
++    reader.execute("BEGIN").unwrap();
++    let original =
++        super::common::limbo_exec_rows(&reader, "SELECT a,b,v FROM t INDEXED BY by_a ORDER BY a");
++    conn.execute("BEGIN; SAVEPOINT s; INSERT INTO t VALUES(7,'003',3) ON CONFLICT(v) DO UPDATE SET a=excluded.a,b=excluded.b").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT a,b FROM t WHERE v=7"),
++        vec![vec![Text("003".into()), Integer(3)]]
++    );
++    conn.execute("ROLLBACK TO s; RELEASE s").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT a,b,v FROM t INDEXED BY by_a ORDER BY a"),
++        original
++    );
++    conn.execute("INSERT INTO t VALUES(7,'004',4) ON CONFLICT(v) DO UPDATE SET a=excluded.a,b=excluded.b; COMMIT").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reader, "SELECT a,b,v FROM t INDEXED BY by_a ORDER BY a"),
++        original
++    );
++    reader.execute("COMMIT").unwrap();
++    let reopened = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &reopened,
++            "SELECT a,b,v FROM t INDEXED BY by_a WHERE a='004'"
++        ),
++        vec![vec![Text("004".into()), Integer(4), Integer(7)]]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}
++
++#[test]
++fn logical_without_rowid_upsert_deletes_all_old_records_before_new_entries() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v TEXT UNIQUE,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID; CREATE INDEX by_a ON t(a COLLATE BINARY); INSERT INTO t VALUES('one','Alpha',1)").unwrap();
++    model.store.lock().unwrap().events.clear();
++    conn.execute("INSERT INTO t VALUES('one','Beta',2) ON CONFLICT(v) DO UPDATE SET a=excluded.a,b=excluded.b").unwrap();
++    let writes = model
++        .store
++        .lock()
++        .unwrap()
++        .events
++        .iter()
++        .copied()
++        .filter(|event| matches!(*event, "insert" | "delete"))
++        .collect::<Vec<_>>();
++    assert_eq!(
++        writes,
++        vec!["delete", "delete", "delete", "insert", "insert", "insert"]
++    );
++    model.store.lock().unwrap().events.clear();
++    conn.execute("INSERT INTO t VALUES('one','unused',3) ON CONFLICT(v) DO UPDATE SET v='two'")
++        .unwrap();
++    let writes = model
++        .store
++        .lock()
++        .unwrap()
++        .events
++        .iter()
++        .copied()
++        .filter(|event| matches!(*event, "insert" | "delete"))
++        .collect::<Vec<_>>();
++    assert_eq!(
++        writes,
++        vec!["delete", "insert", "insert"],
++        "an unchanged primary key overwrites its row after the affected secondary index"
++    );
++}
++
++#[test]
++fn logical_without_rowid_upsert_refuses_a_missing_primary_row() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(k TEXT PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID; INSERT INTO t VALUES('old','indexed')").unwrap();
++    let root = match super::common::limbo_exec_rows(
++        &conn,
++        "SELECT rootpage FROM sqlite_schema WHERE name='t'",
++    )[0][0]
++    {
++        Integer(root) => root,
++        ref value => panic!("unexpected root: {value:?}"),
++    };
++    let reader = model.open();
++    reader.execute("BEGIN").unwrap();
++    let original = super::common::limbo_exec_rows(&reader, "SELECT k,v FROM t");
++    assert_eq!(
++        original,
++        vec![vec![Text("old".into()), Text("indexed".into())]]
++    );
++    {
++        let mut store = model.store.lock().unwrap();
++        store.image.trees.get_mut(&root).unwrap().clear();
++        store.version += 1;
++    }
++    let broken = model.open();
++    let error = broken
++        .execute("INSERT INTO t VALUES('new','indexed') ON CONFLICT(v) DO UPDATE SET k=excluded.k")
++        .unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 11, "{error:?}");
++    assert!(matches!(error, LimboError::Corrupt(_)), "{error:?}");
++    assert_eq!(
++        super::common::limbo_exec_rows(&reader, "SELECT k,v FROM t"),
++        original
++    );
++}

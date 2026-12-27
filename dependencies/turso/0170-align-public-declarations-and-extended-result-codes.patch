@@ -1,0 +1,313 @@
+From 422adfeccff51634979806132347b9be3d08a492 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 03:49:37 +0000
+Subject: [PATCH] bindings/c: align public declarations and extended result
+ codes
+
+Use SQLite integer aliases, typed callbacks, and opaque context and value pointers for the C and C++ interface. Expose the extended result code constants from SQLite 3.50.4.
+---
+ bindings/c/include/sqlite3.h | 157 ++++++++++++++++++++++++++---------
+ 1 file changed, 118 insertions(+), 39 deletions(-)
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index b56383241..91717f505 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -37,7 +37,84 @@ typedef unsigned long long sqlite3_uint64;
+ #define SQLITE_ROW 100
+ #define SQLITE_DONE 101
+ 
+-#define SQLITE_ABORT_ROLLBACK (SQLITE_ABORT | (2 << 8))
++/* Extended result codes from SQLite 3.50.4. */
++#define SQLITE_ERROR_MISSING_COLLSEQ   (SQLITE_ERROR | (1 << 8))
++#define SQLITE_ERROR_RETRY             (SQLITE_ERROR | (2 << 8))
++#define SQLITE_ERROR_SNAPSHOT          (SQLITE_ERROR | (3 << 8))
++#define SQLITE_IOERR_READ              (SQLITE_IOERR | (1 << 8))
++#define SQLITE_IOERR_SHORT_READ        (SQLITE_IOERR | (2 << 8))
++#define SQLITE_IOERR_WRITE             (SQLITE_IOERR | (3 << 8))
++#define SQLITE_IOERR_FSYNC             (SQLITE_IOERR | (4 << 8))
++#define SQLITE_IOERR_DIR_FSYNC         (SQLITE_IOERR | (5 << 8))
++#define SQLITE_IOERR_TRUNCATE          (SQLITE_IOERR | (6 << 8))
++#define SQLITE_IOERR_FSTAT             (SQLITE_IOERR | (7 << 8))
++#define SQLITE_IOERR_UNLOCK            (SQLITE_IOERR | (8 << 8))
++#define SQLITE_IOERR_RDLOCK            (SQLITE_IOERR | (9 << 8))
++#define SQLITE_IOERR_DELETE            (SQLITE_IOERR | (10 << 8))
++#define SQLITE_IOERR_BLOCKED           (SQLITE_IOERR | (11 << 8))
++#define SQLITE_IOERR_NOMEM             (SQLITE_IOERR | (12 << 8))
++#define SQLITE_IOERR_ACCESS            (SQLITE_IOERR | (13 << 8))
++#define SQLITE_IOERR_CHECKRESERVEDLOCK (SQLITE_IOERR | (14 << 8))
++#define SQLITE_IOERR_LOCK              (SQLITE_IOERR | (15 << 8))
++#define SQLITE_IOERR_CLOSE             (SQLITE_IOERR | (16 << 8))
++#define SQLITE_IOERR_DIR_CLOSE         (SQLITE_IOERR | (17 << 8))
++#define SQLITE_IOERR_SHMOPEN           (SQLITE_IOERR | (18 << 8))
++#define SQLITE_IOERR_SHMSIZE           (SQLITE_IOERR | (19 << 8))
++#define SQLITE_IOERR_SHMLOCK           (SQLITE_IOERR | (20 << 8))
++#define SQLITE_IOERR_SHMMAP            (SQLITE_IOERR | (21 << 8))
++#define SQLITE_IOERR_SEEK              (SQLITE_IOERR | (22 << 8))
++#define SQLITE_IOERR_DELETE_NOENT      (SQLITE_IOERR | (23 << 8))
++#define SQLITE_IOERR_MMAP              (SQLITE_IOERR | (24 << 8))
++#define SQLITE_IOERR_GETTEMPPATH       (SQLITE_IOERR | (25 << 8))
++#define SQLITE_IOERR_CONVPATH          (SQLITE_IOERR | (26 << 8))
++#define SQLITE_IOERR_VNODE             (SQLITE_IOERR | (27 << 8))
++#define SQLITE_IOERR_AUTH              (SQLITE_IOERR | (28 << 8))
++#define SQLITE_IOERR_BEGIN_ATOMIC      (SQLITE_IOERR | (29 << 8))
++#define SQLITE_IOERR_COMMIT_ATOMIC     (SQLITE_IOERR | (30 << 8))
++#define SQLITE_IOERR_ROLLBACK_ATOMIC   (SQLITE_IOERR | (31 << 8))
++#define SQLITE_IOERR_DATA              (SQLITE_IOERR | (32 << 8))
++#define SQLITE_IOERR_CORRUPTFS         (SQLITE_IOERR | (33 << 8))
++#define SQLITE_IOERR_IN_PAGE           (SQLITE_IOERR | (34 << 8))
++#define SQLITE_LOCKED_SHAREDCACHE      (SQLITE_LOCKED | (1 << 8))
++#define SQLITE_LOCKED_VTAB             (SQLITE_LOCKED | (2 << 8))
++#define SQLITE_BUSY_RECOVERY           (SQLITE_BUSY | (1 << 8))
++#define SQLITE_BUSY_SNAPSHOT           (SQLITE_BUSY | (2 << 8))
++#define SQLITE_BUSY_TIMEOUT            (SQLITE_BUSY | (3 << 8))
++#define SQLITE_CANTOPEN_NOTEMPDIR      (SQLITE_CANTOPEN | (1 << 8))
++#define SQLITE_CANTOPEN_ISDIR          (SQLITE_CANTOPEN | (2 << 8))
++#define SQLITE_CANTOPEN_FULLPATH       (SQLITE_CANTOPEN | (3 << 8))
++#define SQLITE_CANTOPEN_CONVPATH       (SQLITE_CANTOPEN | (4 << 8))
++#define SQLITE_CANTOPEN_DIRTYWAL       (SQLITE_CANTOPEN | (5 << 8))
++#define SQLITE_CANTOPEN_SYMLINK        (SQLITE_CANTOPEN | (6 << 8))
++#define SQLITE_CORRUPT_VTAB            (SQLITE_CORRUPT | (1 << 8))
++#define SQLITE_CORRUPT_SEQUENCE        (SQLITE_CORRUPT | (2 << 8))
++#define SQLITE_CORRUPT_INDEX           (SQLITE_CORRUPT | (3 << 8))
++#define SQLITE_READONLY_RECOVERY       (SQLITE_READONLY | (1 << 8))
++#define SQLITE_READONLY_CANTLOCK       (SQLITE_READONLY | (2 << 8))
++#define SQLITE_READONLY_ROLLBACK       (SQLITE_READONLY | (3 << 8))
++#define SQLITE_READONLY_DBMOVED        (SQLITE_READONLY | (4 << 8))
++#define SQLITE_READONLY_CANTINIT       (SQLITE_READONLY | (5 << 8))
++#define SQLITE_READONLY_DIRECTORY      (SQLITE_READONLY | (6 << 8))
++#define SQLITE_ABORT_ROLLBACK          (SQLITE_ABORT | (2 << 8))
++#define SQLITE_CONSTRAINT_CHECK        (SQLITE_CONSTRAINT | (1 << 8))
++#define SQLITE_CONSTRAINT_COMMITHOOK   (SQLITE_CONSTRAINT | (2 << 8))
++#define SQLITE_CONSTRAINT_FOREIGNKEY   (SQLITE_CONSTRAINT | (3 << 8))
++#define SQLITE_CONSTRAINT_FUNCTION     (SQLITE_CONSTRAINT | (4 << 8))
++#define SQLITE_CONSTRAINT_NOTNULL      (SQLITE_CONSTRAINT | (5 << 8))
++#define SQLITE_CONSTRAINT_PRIMARYKEY   (SQLITE_CONSTRAINT | (6 << 8))
++#define SQLITE_CONSTRAINT_TRIGGER      (SQLITE_CONSTRAINT | (7 << 8))
++#define SQLITE_CONSTRAINT_UNIQUE       (SQLITE_CONSTRAINT | (8 << 8))
++#define SQLITE_CONSTRAINT_VTAB         (SQLITE_CONSTRAINT | (9 << 8))
++#define SQLITE_CONSTRAINT_ROWID        (SQLITE_CONSTRAINT | (10 << 8))
++#define SQLITE_CONSTRAINT_PINNED       (SQLITE_CONSTRAINT | (11 << 8))
++#define SQLITE_CONSTRAINT_DATATYPE     (SQLITE_CONSTRAINT | (12 << 8))
++#define SQLITE_NOTICE_RECOVER_WAL      (SQLITE_NOTICE | (1 << 8))
++#define SQLITE_NOTICE_RECOVER_ROLLBACK (SQLITE_NOTICE | (2 << 8))
++#define SQLITE_NOTICE_RBU              (SQLITE_NOTICE | (3 << 8))
++#define SQLITE_WARNING_AUTOINDEX       (SQLITE_WARNING | (1 << 8))
++#define SQLITE_AUTH_USER               (SQLITE_AUTH | (1 << 8))
++#define SQLITE_OK_LOAD_PERMANENTLY     (SQLITE_OK | (1 << 8))
++#define SQLITE_OK_SYMLINK              (SQLITE_OK | (2 << 8))
+ 
+ #define SQLITE_STATE_OPEN 118
+ 
+@@ -71,6 +148,8 @@ typedef unsigned long long sqlite3_uint64;
+ #define SQLITE_ANY 5
+ #define SQLITE_UTF16_ALIGNED 8
+ #define SQLITE_DETERMINISTIC 0x000000800
++#define SQLITE_DIRECTONLY    0x000080000
++#define SQLITE_INNOCUOUS     0x000200000
+ 
+ #define SQLITE_INTEGER  1
+ #define SQLITE_FLOAT    2
+@@ -89,7 +168,7 @@ typedef struct sqlite3_stmt sqlite3_stmt;
+ typedef struct sqlite3_blob sqlite3_blob;
+ typedef struct sqlite3_context sqlite3_context;
+ typedef struct sqlite3_value sqlite3_value;
+-typedef int64_t sqlite3_int64;
++typedef long long sqlite3_int64;
+ typedef sqlite3_int64 sqlite_int64;
+ 
+ typedef int (*exec_callback)(void *context, int n_column, char **argv, char **colv);
+@@ -174,7 +253,7 @@ int sqlite3_set_authorizer(sqlite3 *db,
+ #define SQLITE_COPY                  0
+ #define SQLITE_RECURSIVE            33
+ 
+-void *sqlite3_context_db_handle(void *_context);
++sqlite3 *sqlite3_context_db_handle(sqlite3_context *_context);
+ 
+ int sqlite3_prepare_v2(sqlite3 *db, const char *sql, int _len, sqlite3_stmt **out_stmt, const char **_tail);
+ 
+@@ -198,7 +277,7 @@ int sqlite3_clear_bindings(sqlite3_stmt *stmt);
+ 
+ int sqlite3_changes(sqlite3 *_db);
+ 
+-int64_t sqlite3_changes64(sqlite3 *_db);
++sqlite3_int64 sqlite3_changes64(sqlite3 *_db);
+ 
+ int sqlite3_stmt_readonly(sqlite3_stmt *_stmt);
+ int sqlite3_stmt_isexplain(sqlite3_stmt *stmt);
+@@ -224,7 +303,7 @@ int sqlite3_stmt_status(sqlite3_stmt *stmt, int op, int resetFlg);
+ sqlite3_stmt *sqlite3_next_stmt(sqlite3 *db, sqlite3_stmt *stmt);
+ 
+ #define SQLITE_SERIALIZE_NOCOPY 1
+-unsigned char *sqlite3_serialize(sqlite3 *db, const char *schema, int64_t *size, unsigned int flags);
++unsigned char *sqlite3_serialize(sqlite3 *db, const char *schema, sqlite3_int64 *size, unsigned int flags);
+ 
+ #define SQLITE_DESERIALIZE_FREEONCLOSE 1
+ #define SQLITE_DESERIALIZE_RESIZEABLE 2
+@@ -239,9 +318,9 @@ int sqlite3_get_autocommit(sqlite3 *_db);
+ 
+ int sqlite3_total_changes(sqlite3 *_db);
+ 
+-int64_t sqlite3_total_changes64(sqlite3 *_db);
++sqlite3_int64 sqlite3_total_changes64(sqlite3 *_db);
+ 
+-int64_t sqlite3_last_insert_rowid(sqlite3 *_db);
++sqlite3_int64 sqlite3_last_insert_rowid(sqlite3 *_db);
+ void sqlite3_set_last_insert_rowid(sqlite3 *db, sqlite3_int64 rowid);
+ 
+ void sqlite3_interrupt(sqlite3 *_db);
+@@ -291,7 +370,7 @@ int sqlite3_limit(sqlite3 *db, int id, int new_value);
+ 
+ void *sqlite3_malloc(int _n);
+ 
+-void *sqlite3_malloc64(uint64_t _n);
++void *sqlite3_malloc64(sqlite3_uint64 _n);
+ 
+ void *sqlite3_realloc(void *ptr, int n);
+ 
+@@ -307,7 +386,7 @@ int sqlite3_errcode(sqlite3 *_db);
+ 
+ const char *sqlite3_errstr(int _err);
+ 
+-void *sqlite3_user_data(void *_context);
++void *sqlite3_user_data(sqlite3_context *_context);
+ 
+ typedef struct sqlite3_backup sqlite3_backup;
+ 
+@@ -339,13 +418,13 @@ int sqlite3_bind_zeroblob64(sqlite3_stmt *stmt, int idx, sqlite3_uint64 len);
+ 
+ int sqlite3_bind_int(sqlite3_stmt *_stmt, int _idx, int _val);
+ 
+-int sqlite3_bind_int64(sqlite3_stmt *_stmt, int _idx, int64_t _val);
++int sqlite3_bind_int64(sqlite3_stmt *_stmt, int _idx, sqlite3_int64 _val);
+ 
+ int sqlite3_bind_double(sqlite3_stmt *_stmt, int _idx, double _val);
+ 
+-int sqlite3_bind_text(sqlite3_stmt *_stmt, int _idx, const char *_text, int _len, void *_destroy);
++int sqlite3_bind_text(sqlite3_stmt *_stmt, int _idx, const char *_text, int _len, sqlite3_destructor_type _destroy);
+ 
+-int sqlite3_bind_blob(sqlite3_stmt *_stmt, int _idx, const void *_blob, int _len, void *_destroy);
++int sqlite3_bind_blob(sqlite3_stmt *_stmt, int _idx, const void *_blob, int _len, sqlite3_destructor_type _destroy);
+ 
+ int sqlite3_bind_text16(sqlite3_stmt *, int, const void *, int, sqlite3_destructor_type);
+ int sqlite3_bind_text64(sqlite3_stmt *, int, const char *, sqlite3_uint64,
+@@ -374,7 +453,7 @@ const void *sqlite3_column_database_name16(sqlite3_stmt *_stmt, int _idx);
+ const void *sqlite3_column_origin_name16(sqlite3_stmt *_stmt, int _idx);
+ 
+ int sqlite3_column_int(sqlite3_stmt *stmt, int idx);
+-int64_t sqlite3_column_int64(sqlite3_stmt *_stmt, int _idx);
++sqlite3_int64 sqlite3_column_int64(sqlite3_stmt *_stmt, int _idx);
+ 
+ double sqlite3_column_double(sqlite3_stmt *_stmt, int _idx);
+ 
+@@ -384,21 +463,21 @@ int sqlite3_column_bytes(sqlite3_stmt *_stmt, int _idx);
+ int sqlite3_column_bytes16(sqlite3_stmt *stmt, int idx);
+ const void *sqlite3_column_text16(sqlite3_stmt *stmt, int idx);
+ 
+-void *sqlite3_column_value(sqlite3_stmt *_stmt, int _idx);
++sqlite3_value *sqlite3_column_value(sqlite3_stmt *_stmt, int _idx);
+ 
+-int sqlite3_value_type(void *value);
++int sqlite3_value_type(sqlite3_value *value);
+ 
+-int64_t sqlite3_value_int64(void *value);
++sqlite3_int64 sqlite3_value_int64(sqlite3_value *value);
+ 
+-int sqlite3_value_int(void *value);
++int sqlite3_value_int(sqlite3_value *value);
+ 
+-double sqlite3_value_double(void *value);
++double sqlite3_value_double(sqlite3_value *value);
+ 
+-const unsigned char *sqlite3_value_text(void *value);
++const unsigned char *sqlite3_value_text(sqlite3_value *value);
+ 
+-const void *sqlite3_value_blob(void *value);
++const void *sqlite3_value_blob(sqlite3_value *value);
+ 
+-int sqlite3_value_bytes(void *value);
++int sqlite3_value_bytes(sqlite3_value *value);
+ int sqlite3_value_bytes16(sqlite3_value *value);
+ int sqlite3_value_encoding(sqlite3_value *value);
+ int sqlite3_value_numeric_type(sqlite3_value *value);
+@@ -406,9 +485,9 @@ const void *sqlite3_value_text16(sqlite3_value *value);
+ const void *sqlite3_value_text16le(sqlite3_value *value);
+ const void *sqlite3_value_text16be(sqlite3_value *value);
+ 
+-void *sqlite3_value_dup(void *value);
++sqlite3_value *sqlite3_value_dup(const sqlite3_value *value);
+ 
+-void sqlite3_value_free(void *value);
++void sqlite3_value_free(sqlite3_value *value);
+ 
+ const unsigned char *sqlite3_column_text(sqlite3_stmt *stmt, int idx);
+ 
+@@ -418,17 +497,17 @@ int sqlite3_get_table(sqlite3 *db, const char *sql, char ***paz_result, int *pn_
+ 
+ void sqlite3_free_table(char **az_result);
+ 
+-void sqlite3_result_null(void *_context);
++void sqlite3_result_null(sqlite3_context *_context);
+ 
+-void sqlite3_result_int64(void *_context, int64_t _val);
++void sqlite3_result_int64(sqlite3_context *_context, sqlite3_int64 _val);
+ 
+-void sqlite3_result_int(void *_context, int _val);
++void sqlite3_result_int(sqlite3_context *_context, int _val);
+ 
+-void sqlite3_result_double(void *_context, double _val);
++void sqlite3_result_double(sqlite3_context *_context, double _val);
+ 
+-void sqlite3_result_text(void *_context, const char *_text, int _len, void *_destroy);
++void sqlite3_result_text(sqlite3_context *_context, const char *_text, int _len, sqlite3_destructor_type _destroy);
+ 
+-void sqlite3_result_blob(void *_context, const void *_blob, int _len, void *_destroy);
++void sqlite3_result_blob(sqlite3_context *_context, const void *_blob, int _len, sqlite3_destructor_type _destroy);
+ void sqlite3_result_text16(sqlite3_context *, const void *, int, sqlite3_destructor_type);
+ void sqlite3_result_text16be(sqlite3_context *, const void *, int, sqlite3_destructor_type);
+ void sqlite3_result_text16le(sqlite3_context *, const void *, int, sqlite3_destructor_type);
+@@ -443,19 +522,19 @@ void sqlite3_result_value(sqlite3_context *_context, sqlite3_value *_value);
+ 
+ void sqlite3_result_error_code(sqlite3_context *_context, int _code);
+ 
+-void sqlite3_result_error_nomem(void *_context);
++void sqlite3_result_error_nomem(sqlite3_context *_context);
+ 
+-void sqlite3_result_error_toobig(void *_context);
++void sqlite3_result_error_toobig(sqlite3_context *_context);
+ 
+-void sqlite3_result_error(void *_context, const char *_err, int _len);
++void sqlite3_result_error(sqlite3_context *_context, const char *_err, int _len);
+ 
+-void *sqlite3_aggregate_context(void *_context, int _n);
++void *sqlite3_aggregate_context(sqlite3_context *_context, int _n);
+ 
+ int sqlite3_blob_open(sqlite3 *_db,
+                       const char *_db_name,
+                       const char *_table_name,
+                       const char *_column_name,
+-                      int64_t _rowid,
++                      sqlite3_int64 _rowid,
+                       int _flags,
+                       sqlite3_blob **_blob_out);
+ 
+@@ -522,11 +601,11 @@ int sqlite3_create_window_function(sqlite3 *_db,
+                                    int _n_args,
+                                    int _enc,
+                                    void *_context,
+-                                   void (*_x_step)(void),
+-                                   void (*_x_final)(void),
+-                                   void (*_x_value)(void),
+-                                   void (*_x_inverse)(void),
+-                                   void (*_destroy)(void));
++                                   void (*_x_step)(sqlite3_context *, int, sqlite3_value **),
++                                   void (*_x_final)(sqlite3_context *),
++                                   void (*_x_value)(sqlite3_context *),
++                                   void (*_x_inverse)(sqlite3_context *, int, sqlite3_value **),
++                                   void (*_destroy)(void *));
+ 
+ const char *sqlite3_errmsg(sqlite3 *_db);
+ 
+-- 
+2.43.0
+

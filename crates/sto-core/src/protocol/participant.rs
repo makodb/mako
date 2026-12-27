@@ -50,9 +50,10 @@ impl<E: ParticipantEngine> Lane<E> {
                 "transaction execution is frozen",
             );
         }
+        let id = self.session.transaction_id(&request);
         let result = self
             .engine
-            .execute(&request, matches!(admission, Admission::Begin));
+            .execute(&request, id, matches!(admission, Admission::Begin));
         let response = Response {
             identity: request.identity,
             result,

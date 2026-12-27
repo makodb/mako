@@ -1,0 +1,845 @@
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index aa72a43e292db729c0d0829e37cd28061bf7fb2c..05a23563c93a8e2fefabf7a345e728aab1a93e0a 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -321,6 +321,7 @@ int sqlite3_bind_text(sqlite3_stmt *_stmt, int _idx, const char *_text, int _len
+
+ int sqlite3_bind_blob(sqlite3_stmt *_stmt, int _idx, const void *_blob, int _len, void *_destroy);
+
++int sqlite3_bind_text16(sqlite3_stmt *, int, const void *, int, sqlite3_destructor_type);
+ int sqlite3_bind_text64(sqlite3_stmt *, int, const char *, sqlite3_uint64,
+                         void (*)(void *), unsigned char);
+
+@@ -387,6 +388,9 @@ void sqlite3_result_double(void *_context, double _val);
+ void sqlite3_result_text(void *_context, const char *_text, int _len, void *_destroy);
+
+ void sqlite3_result_blob(void *_context, const void *_blob, int _len, void *_destroy);
++void sqlite3_result_text16(sqlite3_context *, const void *, int, sqlite3_destructor_type);
++void sqlite3_result_text16be(sqlite3_context *, const void *, int, sqlite3_destructor_type);
++void sqlite3_result_text16le(sqlite3_context *, const void *, int, sqlite3_destructor_type);
+ void sqlite3_result_text64(sqlite3_context *, const char *, sqlite3_uint64,
+                            void (*)(void *), unsigned char);
+ void sqlite3_result_blob64(sqlite3_context *, const void *, sqlite3_uint64,
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 7f251325bbe6bee0dad4a3786e46fb5a909b9a7d..2e6a5c8767ee459539365ef66aba9e3988a32453 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -16,7 +16,10 @@ mod aggregate;
+ mod api_lock;
+ mod scalar;
+ mod text64;
+-pub use text64::{sqlite3_bind_text64, sqlite3_result_text64};
++pub use text64::{
++    sqlite3_bind_text16, sqlite3_bind_text64, sqlite3_result_text16, sqlite3_result_text16be,
++    sqlite3_result_text16le, sqlite3_result_text64,
++};
+ mod trace_callback;
+ use api_lock::{ApiGuard, ApiLock};
+ #[cfg(any(not(feature = "external-storage"), test))]
+diff --git a/bindings/c/src/text64.rs b/bindings/c/src/text64.rs
+index 3ec920ee9a6e09e1e5c49f41df75ce76904f58c6..324b6d96b23ca67b18c89db72d5e4fad254a2d0c 100644
+--- a/bindings/c/src/text64.rs
++++ b/bindings/c/src/text64.rs
+@@ -6,6 +6,77 @@ const UTF16LE: u8 = 2;
+ const UTF16BE: u8 = 3;
+ const UTF16: u8 = 4;
+
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_bind_text16(
++    stmt: *mut sqlite3_stmt,
++    index: ffi::c_int,
++    text: *const ffi::c_void,
++    length: ffi::c_int,
++    destructor: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
++) -> ffi::c_int {
++    sqlite3_bind_text64(
++        stmt,
++        index,
++        text.cast(),
++        length as i64 as u64,
++        destructor,
++        UTF16,
++    )
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_result_text16(
++    context: *mut ffi::c_void,
++    text: *const ffi::c_void,
++    length: ffi::c_int,
++    destructor: Option<extern "C" fn(*mut ffi::c_void)>,
++) {
++    result_text16(context, text, length, destructor, UTF16);
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_result_text16be(
++    context: *mut ffi::c_void,
++    text: *const ffi::c_void,
++    length: ffi::c_int,
++    destructor: Option<extern "C" fn(*mut ffi::c_void)>,
++) {
++    result_text16(context, text, length, destructor, UTF16BE);
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_result_text16le(
++    context: *mut ffi::c_void,
++    text: *const ffi::c_void,
++    length: ffi::c_int,
++    destructor: Option<extern "C" fn(*mut ffi::c_void)>,
++) {
++    result_text16(context, text, length, destructor, UTF16LE);
++}
++
++unsafe fn result_text16(
++    context: *mut ffi::c_void,
++    text: *const ffi::c_void,
++    length: ffi::c_int,
++    destructor: Option<extern "C" fn(*mut ffi::c_void)>,
++    encoding: u8,
++) {
++    let count = if length < 0 && !text.is_null() && !context.is_null() {
++        let limit = (*(context as *mut SqliteContext)).length_limit();
++        let bytes = text.cast::<u8>();
++        let mut count = 0;
++        // A UTF-16 terminator starts at an even byte offset. SQLite stops
++        // scanning once the connection's byte limit has been exceeded.
++        while count <= limit && (*bytes.add(count) != 0 || *bytes.add(count + 1) != 0) {
++            count += 2;
++        }
++        count as u64
++    } else {
++        length.max(0) as u64
++    };
++    sqlite3_result_text64(context, text.cast(), count, destructor, encoding);
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_bind_text64(
+     stmt: *mut sqlite3_stmt,
+diff --git a/bindings/c/tests/sqlite3_bind_text16_tests.c b/bindings/c/tests/sqlite3_bind_text16_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4f4e9b0c5e3d97519b533b4664e122d0b880492
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_bind_text16_tests.c
+@@ -0,0 +1,96 @@
++#include "sqlite3.h"
++#include <assert.h>
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++typedef int (*bind_text16_fn)(sqlite3_stmt *, int, const void *, int,
++                            sqlite3_destructor_type);
++static unsigned char old_bytes[] = {9, 8, 7};
++static unsigned char input_bytes[64];
++static int old_releases, input_releases, null_releases, order;
++
++static void release(void *p) {
++    if (p == old_bytes) { old_releases++; order = order * 10 + 1; }
++    else if (p == input_bytes) { input_releases++; order = order * 10 + 2; }
++    else { assert(p == NULL); null_releases++; order = order * 10 + 3; }
++}
++
++static void quote(const char *s) {
++    putchar('"');
++    for (; *s; s++) {
++        unsigned char c = (unsigned char)*s;
++        if (c == '"' || c == '\\') putchar('\\');
++        if (c < 32) printf("\\u%04x", c); else putchar(c);
++    }
++    putchar('"');
++}
++
++static void note(sqlite3 *db, sqlite3_stmt *stmt, int scenario, int owner,
++                 int null_input, unsigned size, const char *phase, int rc) {
++    int type = -1, bytes = -1, checksum = -1;
++    if (stmt && rc == SQLITE_ROW) {
++        type = sqlite3_column_type(stmt, 0);
++        bytes = sqlite3_column_bytes(stmt, 0);
++        const unsigned char *p = sqlite3_column_blob(stmt, 0);
++        checksum = 0;
++        for (int i = 0; i < bytes; i++) checksum += p[i];
++    }
++    printf("{\"scenario\":%d,\"owner\":%d,\"null\":%d,\"size\":%u,"
++           "\"phase\":\"%s\",\"rc\":%d,\"code\":%d,\"old\":%d,"
++           "\"input\":%d,\"null_release\":%d,\"order\":%d,\"type\":%d,"
++           "\"bytes\":%d,\"checksum\":%d,\"message\":",
++           scenario, owner, null_input, size, phase, rc,
++           sqlite3_extended_errcode(db), old_releases, input_releases,
++           null_releases, order, type, bytes, checksum);
++    quote(sqlite3_errmsg(db)); puts("}");
++}
++
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    bind_text16_fn bind16 = (bind_text16_fn)dlsym(RTLD_DEFAULT, "sqlite3_bind_text16");
++    if (!bind16) { puts("{\"available\":0}"); return 0; }
++    puts("{\"available\":1}");
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    for (size_t i = 0; i + 2 < sizeof(input_bytes); i += 2) input_bytes[i] = (unsigned char)(65 + i % 20);
++    const int sizes[] = {0, 1, 3, 31, 32, 33, INT_MAX, -1, -2, INT_MIN};
++    for (int scenario = 0; scenario < 7; scenario++) {
++        for (int owner = 0; owner < 3; owner++) {
++            for (int null_input = 0; null_input < 2; null_input++) {
++                for (unsigned size = 0; size < sizeof(sizes) / sizeof(sizes[0]); size++) {
++                    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1024);
++                    sqlite3_stmt *stmt = NULL;
++                    assert(sqlite3_prepare_v2(db, "SELECT ?1", -1, &stmt, NULL) == SQLITE_OK);
++                    old_releases = input_releases = null_releases = order = 0;
++                    assert(sqlite3_bind_blob(stmt, 1, old_bytes, 3, release) == SQLITE_OK);
++                    if (scenario == 4 || scenario == 5) {
++                        assert(sqlite3_step(stmt) == SQLITE_ROW);
++                        if (scenario == 5) assert(sqlite3_step(stmt) == SQLITE_DONE);
++                    }
++                    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 32);
++                    sqlite3_destructor_type destroy = owner == 0 ? SQLITE_STATIC :
++                        owner == 1 ? SQLITE_TRANSIENT : release;
++                    const void *input = null_input ? NULL : input_bytes;
++                    int index = scenario == 1 ? 0 : scenario == 2 ? 2 : scenario == 3 ? -1 : 1;
++                    sqlite3_stmt *target = scenario == 6 ? NULL : stmt;
++                    int rc = bind16(target, index, input, sizes[size], destroy);
++                    note(db, stmt, scenario, owner, null_input, size, "bind", rc);
++                    rc = sqlite3_reset(stmt);
++                    note(db, stmt, scenario, owner, null_input, size, "reset", rc);
++                    rc = sqlite3_step(stmt);
++                    note(db, stmt, scenario, owner, null_input, size, "step", rc);
++                    rc = sqlite3_clear_bindings(stmt);
++                    note(db, stmt, scenario, owner, null_input, size, "clear", rc);
++                    rc = sqlite3_finalize(stmt);
++                    note(db, NULL, scenario, owner, null_input, size, "finalize", rc);
++                }
++            }
++        }
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_result_text16_tests.c b/bindings/c/tests/sqlite3_result_text16_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..653521d50e304125348ea5274b01afae5b969b86
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_text16_tests.c
+@@ -0,0 +1,136 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static void (*text16)(sqlite3_context *, const void *, int, void (*)(void *));
++static unsigned char encoding;
++static int owner, prior, null_input;
++static int length;
++static void *old_pointer;
++static char events[16], callback_events[16];
++static size_t event_count;
++static unsigned char static_bytes[66];
++
++static void release(void *pointer) {
++    assert(event_count + 1 < sizeof(events));
++    events[event_count++] = pointer == old_pointer && pointer != NULL ? 'P' : 'N';
++    events[event_count] = 0;
++    free(pointer);
++}
++
++static void result(sqlite3_context *context, int argc, sqlite3_value **argv) {
++    (void)argc;
++    (void)argv;
++    old_pointer = NULL;
++    if (prior == 1) sqlite3_result_int(context, 29);
++    if (prior == 2) {
++        old_pointer = malloc(4);
++        assert(old_pointer);
++        memcpy(old_pointer, "old", 4);
++        sqlite3_result_text(context, old_pointer, -1, release);
++    }
++    if (prior == 3) sqlite3_result_error(context, "seed", -1);
++
++    unsigned char temporary[66];
++    unsigned char *bytes = owner == 0 ? static_bytes : temporary;
++    if (owner == 2) {
++        bytes = malloc(66);
++        assert(bytes);
++    }
++    for (int i = 0; i < 64; i++) bytes[i] = i % 2 == 0 ? (unsigned char)(65 + i % 20) : 0;
++    bytes[64] = bytes[65] = 0;
++    if (null_input) {
++        if (owner == 2) free(bytes);
++        bytes = NULL;
++    }
++    text16(context, bytes, length,
++           owner == 0 ? SQLITE_STATIC : owner == 1 ? SQLITE_TRANSIENT : release);
++    if (owner == 1) memset(temporary, 0xee, sizeof(temporary));
++    strcpy(callback_events, events);
++}
++
++static void hex(const unsigned char *bytes, int count, char *out) {
++    static const char digits[] = "0123456789abcdef";
++    assert(count >= 0 && count <= 128);
++    for (int i = 0; i < count; i++) {
++        out[i * 2] = digits[bytes[i] >> 4];
++        out[i * 2 + 1] = digits[bytes[i] & 15];
++    }
++    out[count * 2] = 0;
++}
++
++int main(int argc, char **argv) {
++    assert(argc >= 2);
++    encoding = (unsigned char)strtoul(argv[1], NULL, 10);
++    assert(encoding >= SQLITE_UTF16LE && encoding <= SQLITE_UTF16);
++    argc--; argv++;
++    int selected = -1;
++    if (argc > 1 && strcmp(argv[1], "all") != 0) {
++        char *end = NULL;
++        long value = strtol(argv[1], &end, 10);
++        assert(end && !*end && value >= 0 && value < 24);
++        selected = (int)value;
++    }
++    setvbuf(stdout, NULL, _IONBF, 0);
++    const char *symbol = encoding == SQLITE_UTF16LE ? "sqlite3_result_text16le" :
++        encoding == SQLITE_UTF16BE ? "sqlite3_result_text16be" : "sqlite3_result_text16";
++    *(void **)(&text16) = dlsym(RTLD_DEFAULT, symbol);
++    printf("{\"text16\":%d}\n", text16 != NULL);
++    if (!text16) return 1;
++    const int sizes[] = {
++        0, 1, 31, 32, 33, 63, 64, 65, INT_MAX, -1, -2, INT_MIN
++    };
++    const int limits[] = {32, 64};
++    for (owner = 0; owner < 3; owner++)
++    for (prior = 0; prior < 4; prior++)
++    for (null_input = 0; null_input < 2; null_input++) {
++        int group = owner * 8 + prior * 2 + null_input;
++        if (selected >= 0 && selected != group) continue;
++        sqlite3 *db = NULL;
++        assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++        assert(sqlite3_create_function_v2(db, "f", 0, SQLITE_UTF8, NULL,
++                                         result, NULL, NULL, NULL) == SQLITE_OK);
++        int original_limit = sqlite3_limit(db, SQLITE_LIMIT_LENGTH, -1);
++        for (int limit = 0; limit < 2; limit++)
++        for (size_t n = 0; n < sizeof(sizes) / sizeof(sizes[0]); n++) {
++            sqlite3_limit(db, SQLITE_LIMIT_LENGTH, original_limit);
++            sqlite3_stmt *statement = NULL;
++            assert(sqlite3_prepare_v2(db, "SELECT f()", -1, &statement, NULL) == SQLITE_OK);
++            sqlite3_limit(db, SQLITE_LIMIT_LENGTH, limits[limit]);
++            length = sizes[n];
++            event_count = 0;
++            events[0] = callback_events[0] = 0;
++            int step = sqlite3_step(statement);
++            int detail = sqlite3_extended_errcode(db);
++            int type = -1, count = -1;
++            char data[257] = "", error[129] = "";
++            if (step == SQLITE_ROW) {
++                type = sqlite3_column_type(statement, 0);
++                count = sqlite3_column_bytes(statement, 0);
++                hex(sqlite3_column_blob(statement, 0), count, data);
++            } else {
++                const char *message = sqlite3_errmsg(db);
++                hex((const unsigned char *)message, (int)strlen(message), error);
++            }
++            char step_events[16], reset_events[16];
++            strcpy(step_events, events);
++            int reset = sqlite3_reset(statement);
++            strcpy(reset_events, events);
++            int finalize = sqlite3_finalize(statement);
++            printf("{\"group\":%d,\"limit\":%d,\"n\":%zu,\"step\":%d,"
++                   "\"detail\":%d,\"type\":%d,\"bytes\":%d,\"data\":\"%s\","
++                   "\"error\":\"%s\",\"callback_events\":\"%s\","
++                   "\"step_events\":\"%s\",\"reset\":%d,\"reset_events\":\"%s\","
++                   "\"finalize\":%d,\"final_events\":\"%s\"}\n",
++                   group, limits[limit], n, step, detail, type, count, data, error,
++                   callback_events, step_events, reset, reset_events, finalize, events);
++        }
++        assert(sqlite3_close(db) == SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_text16_memory_tests.c b/bindings/c/tests/sqlite3_text16_memory_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7f369e6304418340c91a8a6ef7aa56a0f43c6a1
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_text16_memory_tests.c
+@@ -0,0 +1,70 @@
++#define _GNU_SOURCE
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/resource.h>
++
++static int (*bind16)(sqlite3_stmt *, int, const void *, int, sqlite3_destructor_type);
++static void (*result16)(sqlite3_context *, const void *, int, sqlite3_destructor_type);
++static unsigned char *input;
++static size_t input_length;
++static char old[] = "old";
++static int owner, prior_releases, input_releases;
++static void release(void *pointer) {
++    assert(pointer == input || pointer == old);
++    if (pointer == input) input_releases++; else prior_releases++;
++}
++static sqlite3_destructor_type destroy(void) {
++    return owner == 0 ? SQLITE_STATIC : owner == 1 ? SQLITE_TRANSIENT : release;
++}
++static void callback(sqlite3_context *context, int argc, sqlite3_value **argv) {
++    (void)argc; (void)argv;
++    sqlite3_result_text(context, old, -1, release);
++    result16(context, input, -1, destroy());
++    printf("{\"phase\":\"callback\",\"old\":%d,\"input\":%d}\n",prior_releases,input_releases);
++}
++static void note(sqlite3 *db, const char *phase, int code) {
++    printf("{\"phase\":\"%s\",\"rc\":%d,\"code\":%d,\"old\":%d,\"input\":%d}\n",phase,code,sqlite3_extended_errcode(db),prior_releases,input_releases);
++}
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    int result = !strncmp(argv[1],"result-",7); assert(result || !strncmp(argv[1],"bind-",5));
++    int encoding=atoi(argv[1]+(result?7:5));assert(encoding>=2&&encoding<=4);assert(result||encoding==4);
++    int bom=strstr(argv[1],"-bom")!=NULL;
++    input_length=(strstr(argv[1],"-copy")?240u:160u)*1024u*1024u;
++    owner = atoi(argv[2]); assert(owner >= 0 && owner < 3);
++    setvbuf(stdout,NULL,_IONBF,0);
++    *(void **)(&bind16) = dlsym(RTLD_DEFAULT,"sqlite3_bind_text16");
++    const char *symbol=encoding==2?"sqlite3_result_text16le":encoding==3?"sqlite3_result_text16be":"sqlite3_result_text16";
++    *(void **)(&result16) = dlsym(RTLD_DEFAULT,symbol);
++    assert(bind16 && result16);
++    input = mmap(NULL,input_length,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
++    assert(input != MAP_FAILED);
++    const unsigned short one=1;
++    int little=encoding==2||(encoding==4&&*(const unsigned char *)&one==1);
++    for(size_t i=0;i<input_length-2;i+=2)input[i+(little?0:1)]='A';
++    if(bom){input[0]=(unsigned char)(little?0xff:0xfe);input[1]=(unsigned char)(little?0xfe:0xff);}
++    assert(input[input_length-2]==0&&input[input_length-1]==0);
++    sqlite3 *db = NULL; assert(sqlite3_open(":memory:",&db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db,"f",0,SQLITE_UTF8,NULL,callback,NULL,NULL,NULL)==SQLITE_OK);
++    sqlite3_stmt *stmt = NULL;
++    assert(sqlite3_prepare_v2(db,result ? "SELECT f()" : "SELECT length(?1),typeof(?1)",-1,&stmt,NULL)==SQLITE_OK);
++    if (!result) assert(sqlite3_bind_text(stmt,1,old,-1,release)==SQLITE_OK);
++    struct rlimit saved, bounded; assert(getrlimit(RLIMIT_AS,&saved)==0);bounded=saved;bounded.rlim_cur=384u*1024u*1024u;assert(setrlimit(RLIMIT_AS,&bounded)==0);
++    if (result) note(db,"step",sqlite3_step(stmt));
++    else note(db,"bind",bind16(stmt,1,input,-1,destroy()));
++    assert(setrlimit(RLIMIT_AS,&saved)==0);
++    note(db,"reset",sqlite3_reset(stmt));
++    if (!result) {
++        int rc=sqlite3_step(stmt);
++        printf("{\"phase\":\"restored_step\",\"rc\":%d,\"type\":%d,\"length\":%d,\"old\":%d,\"input\":%d}\n",rc,rc==SQLITE_ROW?sqlite3_column_type(stmt,0):-1,rc==SQLITE_ROW?sqlite3_column_int(stmt,0):-1,prior_releases,input_releases);
++    }
++    note(db,"clear",sqlite3_clear_bindings(stmt));
++    note(db,"finalize",sqlite3_finalize(stmt));
++    assert(sqlite3_close(db)==SQLITE_OK);assert(munmap(input,input_length)==0);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_text16_reentry_inputs_tests.c b/bindings/c/tests/sqlite3_text16_reentry_inputs_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..37f9fac49cf8357c7fd38a2da6d871499944a210
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_text16_reentry_inputs_tests.c
+@@ -0,0 +1,61 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static int (*bind16)(sqlite3_stmt *, int, const void *, int, sqlite3_destructor_type);
++static void (*result16)(sqlite3_context *, const void *, int, sqlite3_destructor_type);
++static sqlite3 *db;
++static sqlite3_stmt *inspected;
++static unsigned char input[32];
++static int size, phase, destroyed, negative;
++static unsigned char encoding;
++static void release(void *pointer) {
++    assert(pointer == input); destroyed++;
++    char *sql=sqlite3_expanded_sql(inspected); assert(sql);
++    int rebind=sqlite3_bind_int(inspected,2,9);
++    sqlite3_stmt *sibling=NULL;
++    int prepared=sqlite3_prepare_v2(db,"SELECT 8",-1,&sibling,NULL);
++    int step=prepared==SQLITE_OK?sqlite3_step(sibling):-1;
++    int value=step==SQLITE_ROW?sqlite3_column_int(sibling,0):-1;
++    int finish=sqlite3_finalize(sibling);
++    printf("{\"event\":\"release\",\"phase\":%d,\"count\":%d,\"rebind\":%d,\"prepare\":%d,\"step\":%d,\"value\":%d,\"finalize\":%d,\"sql\":",phase,destroyed,rebind,prepared,step,value,finish);
++    putchar('"');for(const unsigned char *p=(const unsigned char *)sql;*p;p++)printf("%02x",*p);puts("\"}");sqlite3_free(sql);
++}
++static void note(const char *event,int rc) {
++    printf("{\"event\":\"%s\",\"phase\":%d,\"rc\":%d,\"error\":%d,\"destroyed\":%d}\n",event,phase,rc,sqlite3_extended_errcode(db),destroyed);
++}
++static void function(sqlite3_context *context,int argc,sqlite3_value **argv) {
++    (void)argc;(void)argv;
++    sqlite3_result_int(context,27);
++    result16(context,input,negative ? -1 : size,release);
++    note("result",0);
++}
++int main(int argc,char **argv) {
++    assert(argc==2);int result=!strncmp(argv[1],"result-",7);assert(result||!strncmp(argv[1],"bind-",5));
++    encoding=(unsigned char)atoi(argv[1]+(result?7:5));assert(encoding>=2&&encoding<=4);assert(result||encoding==4);
++    negative=strstr(argv[1],"-negative")!=NULL;
++    *(void **)(&bind16)=dlsym(RTLD_DEFAULT,"sqlite3_bind_text16");const char *symbol=encoding==2?"sqlite3_result_text16le":encoding==3?"sqlite3_result_text16be":"sqlite3_result_text16";
++    *(void **)(&result16)=dlsym(RTLD_DEFAULT,symbol);
++    setvbuf(stdout,NULL,_IONBF,0);printf("{\"available\":%d}\n",bind16&&result16);if(!bind16||!result16)return 1;
++    if(encoding==SQLITE_UTF8){input[0]='A';input[1]='z';size=2;}
++    else {const unsigned short one=1;int little=encoding==SQLITE_UTF16LE||(encoding==SQLITE_UTF16&&*(const unsigned char *)&one==1);input[little?0:1]='A';input[little?2:3]='z';size=4;}
++    if(strstr(argv[1],"-bom")&&encoding!=SQLITE_UTF8){memmove(input+2,input,(size_t)size);input[0]=0xff;input[1]=0xfe;size+=2;}
++    if(strstr(argv[1],"-quote")){for(int i=0;i<size;i++)if(input[i]=='A')input[i]='\'';}
++    if(strstr(argv[1],"-nul")){for(int i=0;i<size;i++)if(input[i]=='A')input[i]=0;}
++    if(strstr(argv[1],"-wide")&&encoding!=SQLITE_UTF8){input[0]=0x4e;input[1]=0x4e;input[2]=0x4e;input[3]=0x4e;}
++    assert(sqlite3_open(":memory:",&db)==SQLITE_OK);
++    assert(sqlite3_prepare_v2(db,"SELECT ?1,?2",-1,&inspected,NULL)==SQLITE_OK);
++    assert(sqlite3_bind_int(inspected,1,7)==SQLITE_OK);assert(sqlite3_bind_int(inspected,2,3)==SQLITE_OK);
++    sqlite3_stmt *executed=inspected;
++    if(result){assert(sqlite3_create_function_v2(db,"text16_result",0,SQLITE_UTF8,NULL,function,NULL,NULL,NULL)==SQLITE_OK);assert(sqlite3_prepare_v2(db,"SELECT text16_result(),3",-1,&executed,NULL)==SQLITE_OK);}
++    phase=1;if(!result)note("bind",bind16(inspected,1,input,negative ? -1 : size,release));
++    phase=2;int step=sqlite3_step(executed),bytes=-1,second=-1;char hex[33]="";
++    if(step==SQLITE_ROW){bytes=sqlite3_column_bytes(executed,0);assert(bytes>=0&&bytes<=16);const unsigned char *value=sqlite3_column_blob(executed,0);for(int i=0;i<bytes;i++)sprintf(hex+2*i,"%02x",value[i]);second=sqlite3_column_int(executed,1);}
++    printf("{\"event\":\"step\",\"phase\":%d,\"rc\":%d,\"error\":%d,\"bytes\":%d,\"hex\":\"%s\",\"second\":%d,\"destroyed\":%d}\n",phase,step,sqlite3_extended_errcode(db),bytes,hex,second,destroyed);
++    phase=3;note("reset",sqlite3_reset(executed));phase=4;note("clear",sqlite3_clear_bindings(executed));
++    phase=5;note("finalize",sqlite3_finalize(executed));if(result)assert(sqlite3_finalize(inspected)==SQLITE_OK);
++    assert(sqlite3_close(db)==SQLITE_OK);assert(destroyed==1);return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_text16_scan_tests.c b/bindings/c/tests/sqlite3_text16_scan_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e60a4922a1521c22e8ad30812dcadce4f0827b3f
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_text16_scan_tests.c
+@@ -0,0 +1,82 @@
++#define _GNU_SOURCE
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++static int (*bind16)(sqlite3_stmt *, int, const void *, int, sqlite3_destructor_type);
++static void (*result16[3])(sqlite3_context *, const void *, int, sqlite3_destructor_type);
++static unsigned char old[] = "old", *input;
++static int old_releases, input_releases, api, owner, length;
++static void release(void *pointer) {
++    assert(pointer == old || pointer == input);
++    if (pointer == old) old_releases++; else input_releases++;
++}
++static sqlite3_destructor_type destructor(void) {
++    return owner == 0 ? SQLITE_STATIC : owner == 1 ? SQLITE_TRANSIENT : release;
++}
++static void callback(sqlite3_context *context, int argc, sqlite3_value **argv) {
++    (void)argc; (void)argv;
++    sqlite3_result_text(context, (const char *)old, -1, release);
++    result16[api - 1](context, input, length, destructor());
++}
++int main(void) {
++    *(void **)(&bind16) = dlsym(RTLD_DEFAULT, "sqlite3_bind_text16");
++    const char *names[] = {"sqlite3_result_text16", "sqlite3_result_text16le", "sqlite3_result_text16be"};
++    int available = bind16 != NULL;
++    for (int i = 0; i < 3; i++) {
++        *(void **)(&result16[i]) = dlsym(RTLD_DEFAULT, names[i]);
++        available += result16[i] != NULL;
++    }
++    setvbuf(stdout, NULL, _IONBF, 0);
++    printf("{\"available\":%d}\n", available);
++    if (available != 4) return 1;
++    long page = sysconf(_SC_PAGESIZE);
++    assert(page >= 4096);
++    const int limits[] = {31, 32}, lengths[] = {-1, INT_MIN};
++    for (api = 0; api < 4; api++)
++    for (owner = 0; owner < 3; owner++)
++    for (int l = 0; l < 2; l++)
++    for (int n = 0; n < 2; n++) {
++        unsigned char *mapping = mmap(NULL, (size_t)page * 2, PROT_READ | PROT_WRITE,
++                                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++        assert(mapping != MAP_FAILED);
++        assert(mprotect(mapping + page, (size_t)page, PROT_NONE) == 0);
++        int readable = (limits[l] / 2 + 1) * 2;
++        input = mapping + page - readable;
++        memset(input, 0x41, (size_t)readable);
++        assert(mprotect(mapping, (size_t)page, PROT_READ) == 0);
++        sqlite3 *db = NULL;
++        sqlite3_stmt *statement = NULL;
++        assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++        assert(sqlite3_create_function_v2(db, "f", 0, SQLITE_UTF8, NULL,
++                                          callback, NULL, NULL, NULL) == SQLITE_OK);
++        assert(sqlite3_prepare_v2(db, api == 0 ? "SELECT ?1" : "SELECT f()", -1,
++                                  &statement, NULL) == SQLITE_OK);
++        old_releases = input_releases = 0;
++        length = lengths[n];
++        if (api == 0) assert(sqlite3_bind_text(statement, 1, (const char *)old, -1, release) == SQLITE_OK);
++        sqlite3_limit(db, SQLITE_LIMIT_LENGTH, limits[l]);
++        int bind = api == 0 ? bind16(statement, 1, input, length, destructor()) : 0;
++        int bind_code = sqlite3_extended_errcode(db);
++        int step = sqlite3_step(statement);
++        int step_code = sqlite3_extended_errcode(db);
++        int type = step == SQLITE_ROW ? sqlite3_column_type(statement, 0) : -1;
++        int after_step_old = old_releases, after_step_input = input_releases;
++        int reset = sqlite3_reset(statement);
++        int finalize = sqlite3_finalize(statement);
++        printf("{\"api\":%d,\"owner\":%d,\"limit\":%d,\"n\":%d,\"bind\":%d,"
++               "\"bind_code\":%d,\"step\":%d,\"step_code\":%d,\"type\":%d,"
++               "\"step_old\":%d,\"step_input\":%d,\"reset\":%d,\"finalize\":%d,"
++               "\"final_old\":%d,\"final_input\":%d}\n",
++               api, owner, limits[l], n, bind, bind_code, step, step_code, type,
++               after_step_old, after_step_input, reset, finalize, old_releases, input_releases);
++        assert(sqlite3_close(db) == SQLITE_OK);
++        assert(munmap(mapping, (size_t)page * 2) == 0);
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_text16_storage_tests.c b/bindings/c/tests/sqlite3_text16_storage_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..1a495c9c65cec5198985b5180e3b050d9af34855
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_text16_storage_tests.c
+@@ -0,0 +1,111 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static int (*bind16)(sqlite3_stmt *, int, const void *, int, sqlite3_destructor_type);
++static void (*result16)(sqlite3_context *, const void *, int, sqlite3_destructor_type);
++static unsigned char encoding;
++static int released, negative;
++
++static void release(void *pointer) { released++; free(pointer); }
++
++/* A quoted ASCII prefix, a non-ASCII character, and a distinct suffix. */
++static unsigned char *input(int number, int *length) {
++    unsigned char *bytes = calloc(16, 1);
++    assert(bytes);
++    if (encoding == SQLITE_UTF8) {
++        bytes[0]='\''; bytes[1]=0xce; bytes[2]=0xa9; bytes[3]=(unsigned char)('a'+number);
++        *length=4;
++    } else {
++        const unsigned short one=1;
++        int little=encoding==SQLITE_UTF16LE ||
++            (encoding==SQLITE_UTF16 && *(const unsigned char *)&one==1);
++        unsigned short units[]={0xfeff, '\'', 0x03a9, (unsigned short)('a'+number)};
++        for (int i=0; i<4; i++) {
++            bytes[2*i+(little?0:1)]=(unsigned char)units[i];
++            bytes[2*i+(little?1:0)]=(unsigned char)(units[i]>>8);
++        }
++        *length=8;
++    }
++    return bytes;
++}
++
++static void function(sqlite3_context *context,int argc,sqlite3_value **argv) {
++    assert(argc==1); int length;
++    unsigned char *bytes=input(sqlite3_value_int(argv[0]),&length);
++    result16(context,bytes,negative ? -1 : length,release);
++}
++
++static void sql(sqlite3 *db,const char *label,const char *text) {
++    int rc=sqlite3_exec(db,text,NULL,NULL,NULL);
++    printf("{\"event\":\"%s\",\"rc\":%d,\"autocommit\":%d}\n",label,rc,sqlite3_get_autocommit(db));
++    assert(rc==SQLITE_OK);
++}
++
++static void rows(sqlite3 *db,const char *label,const char *query,int parameter) {
++    sqlite3_stmt *statement=NULL;
++    assert(sqlite3_prepare_v2(db,query,-1,&statement,NULL)==SQLITE_OK);
++    if (parameter>=0) {
++        int length; unsigned char *bytes=input(parameter,&length);
++        int rc=bind16(statement,1,bytes,negative ? -1 : length,SQLITE_TRANSIENT);
++        free(bytes); assert(rc==SQLITE_OK);
++    }
++    int rc,count=0;
++    while ((rc=sqlite3_step(statement))==SQLITE_ROW) {
++        const unsigned char *hex=sqlite3_column_text(statement,1);
++        const unsigned char *type=sqlite3_column_text(statement,2);
++        assert(hex&&type);
++        printf("{\"event\":\"%s\",\"id\":%d,\"hex\":\"%s\",\"type\":\"%s\"}\n",
++               label,sqlite3_column_int(statement,0),hex,type);
++        count++;
++    }
++    printf("{\"event\":\"%s-done\",\"rc\":%d,\"rows\":%d}\n",label,rc,count);
++    assert(rc==SQLITE_DONE); assert(sqlite3_finalize(statement)==SQLITE_OK);
++}
++
++int main(int argc,char **argv) {
++    assert(argc==3);
++    int result=!strncmp(argv[1],"result-",7);
++    assert(result||!strncmp(argv[1],"bind-",5));
++    encoding=(unsigned char)atoi(argv[1]+(result?7:5));assert(encoding>=2&&encoding<=4);assert(result||encoding==4);
++    negative=strstr(argv[1],"-negative")!=NULL;
++    *(void **)(&bind16)=dlsym(RTLD_DEFAULT,"sqlite3_bind_text16");
++    const char *symbol=encoding==2?"sqlite3_result_text16le":encoding==3?"sqlite3_result_text16be":"sqlite3_result_text16";
++    *(void **)(&result16)=dlsym(RTLD_DEFAULT,symbol);
++    setvbuf(stdout,NULL,_IONBF,0);
++    printf("{\"available\":%d}\n",bind16&&result16);if(!bind16||!result16)return 1;
++    sqlite3 *db=NULL;assert(sqlite3_open(argv[2],&db)==SQLITE_OK);
++    assert(sqlite3_create_function_v2(db,"text16_value",1,SQLITE_UTF8,NULL,function,NULL,NULL,NULL)==SQLITE_OK);
++    sql(db,"schema","CREATE TABLE t(id INTEGER PRIMARY KEY,v TEXT UNIQUE); CREATE INDEX t_v ON t(v,id)");
++    sqlite3_stmt *insert=NULL;
++    assert(sqlite3_prepare_v2(db,result?"INSERT INTO t VALUES(?1,text16_value(?1))":"INSERT INTO t VALUES(?1,?2)",-1,&insert,NULL)==SQLITE_OK);
++    for(int id=1;id<=3;id++) {
++        assert(sqlite3_bind_int(insert,1,id)==SQLITE_OK);
++        if(!result) {
++            int length;unsigned char *bytes=input(id,&length);
++            assert(bind16(insert,2,bytes,negative ? -1 : length,release)==SQLITE_OK);
++        }
++        int rc=sqlite3_step(insert);
++        printf("{\"event\":\"insert\",\"id\":%d,\"rc\":%d}\n",id,rc);
++        assert(rc==SQLITE_DONE);assert(sqlite3_reset(insert)==SQLITE_OK);
++    }
++    assert(sqlite3_finalize(insert)==SQLITE_OK);
++    printf("{\"event\":\"owners\",\"released\":%d}\n",released);assert(released==3);
++    rows(db,"index","SELECT id,hex(v),typeof(v) FROM t INDEXED BY t_v WHERE v=?1",2);
++    sql(db,"savepoint","SAVEPOINT s");
++    sql(db,"change","UPDATE t SET v=text16_value(9) WHERE id=1; DELETE FROM t WHERE id=3");
++    rows(db,"changed","SELECT id,hex(v),typeof(v) FROM t ORDER BY id",-1);
++    sql(db,"rollback-to","ROLLBACK TO s; RELEASE s");
++    rows(db,"restored","SELECT id,hex(v),typeof(v) FROM t ORDER BY id",-1);
++    sql(db,"rename","ALTER TABLE t RENAME TO texts; CREATE INDEX texts_desc ON texts(v DESC)");
++    sql(db,"rollback","BEGIN; DELETE FROM texts; ROLLBACK");
++    int closed=sqlite3_close(db);printf("{\"event\":\"close\",\"rc\":%d}\n",closed);assert(closed==SQLITE_OK);
++    assert(sqlite3_open(argv[2],&db)==SQLITE_OK);
++    rows(db,"reopen","SELECT id,hex(v),typeof(v) FROM texts ORDER BY id",-1);
++    rows(db,"reopen-index","SELECT id,hex(v),typeof(v) FROM texts INDEXED BY texts_desc WHERE v=?1",3);
++    closed=sqlite3_close(db);printf("{\"event\":\"close-again\",\"rc\":%d,\"released\":%d}\n",closed,released);
++    assert(closed==SQLITE_OK);assert(released==4);return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_text16_unicode_tests.c b/bindings/c/tests/sqlite3_text16_unicode_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd63dc95ace0c388483a2375e89f87f84791d575
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_text16_unicode_tests.c
+@@ -0,0 +1,112 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static int (*bind_text16)(sqlite3_stmt *, int, const void *, int, sqlite3_destructor_type);
++static void (*result_text16)(sqlite3_context *, const void *, int, sqlite3_destructor_type);
++static unsigned char input[64], old[] = "old";
++static unsigned char encoding;
++static int owner, size, terminated;
++static char events[16], callback_events[16];
++static unsigned event_count;
++static void release(void *pointer) {
++    assert(pointer == old || pointer == input);
++    assert(event_count + 1 < sizeof(events));
++    events[event_count++] = pointer == old ? 'P' : 'N';
++    events[event_count] = 0;
++}
++static sqlite3_destructor_type destroy(void) {
++    return owner == 0 ? SQLITE_STATIC : owner == 1 ? SQLITE_TRANSIENT : release;
++}
++static void result(sqlite3_context *context, int argc, sqlite3_value **argv) {
++    (void)argc; (void)argv;
++    sqlite3_result_text(context, (const char *)old, -1, release);
++    result_text16(context, input, terminated ? -1 : size, destroy());
++    if (owner == 1) memset(input, 0xee, sizeof(input));
++    strcpy(callback_events, events);
++}
++static void setup(int sample, int odd) {
++    static const uint16_t units[][4] = {
++        {0}, {'A','Z'}, {0,'A',0}, {0xe9,0x20ac,0x4e2d}, {0xd83d,0xde42,'A'},
++        {0xfeff,'A',0x20ac}, {0xfffe,0x4100,0xac20}, {0xfeff},
++        {0xd800}, {0xdc00}, {0xd800,'A'}, {0xdc00,0xd800}, {0xfeff,0xfeff,'A'}
++    };
++    static const int counts[] = {0,2,3,3,3,3,3,1,1,1,2,2,3};
++    static const unsigned char utf8[][16] = {
++        {0}, {'A','Z'}, {0,'A',0}, {0xc3,0xa9,0xe2,0x82,0xac,0xe4,0xb8,0xad},
++        {0xf0,0x9f,0x99,0x82,'A'}, {0xef,0xbb,0xbf,'A',0xe2,0x82,0xac},
++        {0xff,0xfe,'A'}, {0xef,0xbb,0xbf}, {0xed,0xa0,0x80}, {0xed,0xb0,0x80},
++        {0xc0,0x80,'A'}, {0x80,0xbf}, {0xef,0xbb,0xbf,0xef,0xbb,0xbf,'A'}
++    };
++    static const int bytes[] = {0,2,3,8,5,7,3,3,3,3,3,2,7};
++    memset(input, 0, sizeof(input));
++    if (encoding == SQLITE_UTF8) { size = bytes[sample]; memcpy(input, utf8[sample], (size_t)size); }
++    else {
++        const uint16_t one = 1;
++        int little = encoding == SQLITE_UTF16LE ||
++            (encoding == SQLITE_UTF16 && *(const unsigned char *)&one == 1);
++        size = 2 * counts[sample];
++        for (int i = 0; i < counts[sample]; i++) {
++            input[2*i] = (unsigned char)(little ? units[sample][i] : units[sample][i] >> 8);
++            input[2*i+1] = (unsigned char)(little ? units[sample][i] >> 8 : units[sample][i]);
++        }
++    }
++    if (odd) input[size++] = 0x7f;
++}
++int main(int argc, char **argv) {
++    assert(argc == 4);
++    terminated = !strcmp(argv[3], "terminated");
++    assert(terminated || !strcmp(argv[3], "explicit"));
++    int is_result = !strcmp(argv[1], "result");
++    assert(is_result || !strcmp(argv[1], "bind"));
++    encoding = (unsigned char)strtoul(argv[2], NULL, 10);
++    assert(encoding >= SQLITE_UTF16LE && encoding <= SQLITE_UTF16);
++    assert(is_result || encoding == SQLITE_UTF16);
++    *(void **)(&bind_text16) = dlsym(RTLD_DEFAULT, "sqlite3_bind_text16");
++    const char *symbol = encoding == SQLITE_UTF16LE ? "sqlite3_result_text16le" :
++        encoding == SQLITE_UTF16BE ? "sqlite3_result_text16be" : "sqlite3_result_text16";
++    *(void **)(&result_text16) = dlsym(RTLD_DEFAULT, symbol);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    int available = is_result ? result_text16 != NULL : bind_text16 != NULL;
++    printf("{\"available\":%d}\n", available);
++    if (!available) return 1;
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "f", 0, SQLITE_UTF8, NULL, result, NULL, NULL, NULL) == SQLITE_OK);
++    for (int sample = 0; sample < 13; sample++)
++    for (int odd = 0; odd < 2; odd++)
++    for (owner = 0; owner < 3; owner++) {
++        setup(sample, odd);
++        sqlite3_stmt *stmt = NULL;
++        assert(sqlite3_prepare_v2(db, is_result ? "SELECT f()" : "SELECT ?1", -1, &stmt, NULL) == SQLITE_OK);
++        event_count = 0; events[0] = callback_events[0] = 0;
++        int bind = SQLITE_OK;
++        if (!is_result) {
++            assert(sqlite3_bind_text(stmt, 1, (const char *)old, -1, release) == SQLITE_OK);
++            bind = bind_text16(stmt, 1, input, terminated ? -1 : size, destroy());
++            if (owner == 1) memset(input, 0xee, sizeof(input));
++            strcpy(callback_events, events);
++        }
++        int step = sqlite3_step(stmt), type = -1, count = -1;
++        char hex[257] = "", step_events[16], reset_events[16];
++        if (step == SQLITE_ROW) {
++            type = sqlite3_column_type(stmt, 0); count = sqlite3_column_bytes(stmt, 0);
++            assert(count >= 0 && count <= 128);
++            const unsigned char *value = sqlite3_column_blob(stmt, 0);
++            for (int i = 0; i < count; i++) sprintf(hex + 2*i, "%02x", value[i]);
++        }
++        strcpy(step_events, events);
++        int reset = sqlite3_reset(stmt); strcpy(reset_events, events);
++        int finalize = sqlite3_finalize(stmt);
++        printf("{\"sample\":%d,\"odd\":%d,\"owner\":%d,\"bind\":%d,\"step\":%d,"
++               "\"type\":%d,\"bytes\":%d,\"hex\":\"%s\",\"callback\":\"%s\",\"step_events\":\"%s\","
++               "\"reset\":%d,\"reset_events\":\"%s\",\"finalize\":%d,\"final_events\":\"%s\"}\n",
++               sample,odd,owner,bind,step,type,count,hex,callback_events,step_events,reset,reset_events,finalize,events);
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/docs/sql-reference/data-types.mdx b/docs/sql-reference/data-types.mdx
+index 061e765af0c7d45682703506e62e53c76a216cdf..6243b60023c5d4993646a63f7c8abb4fde7921d1 100644
+--- a/docs/sql-reference/data-types.mdx
++++ b/docs/sql-reference/data-types.mdx
+@@ -327,3 +327,10 @@ releases custom input ownership even when it fails. A failed copy leaves a NULL
+ binding; if the copy succeeds and conversion fails, the binding retains the
+ copy for a later read. Callback results retain the copied input until cleanup
+ when conversion fails.
++
++The C APIs `sqlite3_bind_text16`, `sqlite3_result_text16`,
++`sqlite3_result_text16le` and `sqlite3_result_text16be` accept signed byte
++lengths. Negative lengths scan for an aligned UTF-16 zero terminator within
++the connection byte limit; nonnegative odd lengths omit the final byte.
++They share the text64 conversion and ownership rules, including BOM handling
++and retained input after conversion allocation failure.

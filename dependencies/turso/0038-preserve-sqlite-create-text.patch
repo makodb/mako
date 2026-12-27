@@ -1,0 +1,902 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index a0d2d472e..509e6a409 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -2895,6 +2895,7 @@ impl Connection {
+             };
+             for (ty, name, table_name, root_page, sql) in &rows_data {
+                 match schema.handle_schema_row(
++                    crate::MAIN_DB_ID,
+                     ty,
+                     name,
+                     table_name,
+diff --git a/core/dialect/cannot_parse.rs b/core/dialect/cannot_parse.rs
+index d9e4ab113..43b1ed3cd 100644
+--- a/core/dialect/cannot_parse.rs
++++ b/core/dialect/cannot_parse.rs
+@@ -33,6 +33,10 @@ impl Dialect for DialectThatCannotParse {
+         Err(asked_to_parse(sql))
+     }
+
++    fn format_schema_sql(&self, input: &str, _canonical: String) -> Result<String> {
++        Err(asked_to_parse(input))
++    }
++
+     fn get_internal_dialect(&self) -> Arc<dyn Dialect> {
+         Arc::new(DialectThatCannotParse)
+     }
+diff --git a/core/dialect/catalog.rs b/core/dialect/catalog.rs
+index 4f5ff579c..275f50236 100644
+--- a/core/dialect/catalog.rs
++++ b/core/dialect/catalog.rs
+@@ -244,6 +244,7 @@ pub struct AutomaticIndex {
+ /// method that stores the index elsewhere.
+ #[derive(Debug, Clone, Copy)]
+ pub struct CreateIndex<'a> {
++    pub input: &'a str,
+     pub namespace: NamespaceId,
+     pub name: &'a str,
+     pub written_name: &'a ast::Name,
+@@ -295,6 +296,7 @@ pub struct DropTable<'a> {
+ /// A new view.
+ #[derive(Debug, Clone, Copy)]
+ pub struct CreateView<'a> {
++    pub input: &'a str,
+     pub namespace: NamespaceId,
+     pub name: &'a str,
+     pub written_name: &'a ast::Name,
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 66082a52b..7a62b67be 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -231,16 +231,26 @@ pub trait Dialect: Send + Sync + 'static {
+     ///
+     /// `input` is the original statement text as the user wrote it, in the
+     /// frontend's dialect; `tbl_name` and `body` are the translated AST.
+-    /// The SQLite dialect formats canonical SQLite text from the AST; a
+-    /// frontend dialect typically stores `input` with a marker it can
++    /// The SQLite dialect preserves the CREATE statement's source text;
++    /// another frontend dialect can store `input` with a marker it can
+     /// recognize in [`Dialect::parse_table_sql`].
+     fn format_table_sql(
+         &self,
+-        _input: &str,
++        input: &str,
+         tbl_name: &QualifiedName,
+         body: &CreateTableBody,
+     ) -> Result<String> {
+-        format_table_sql(tbl_name, body)
++        self.format_schema_sql(input, format_table_sql(tbl_name, body)?)
++    }
++
++    /// Choose the stored text of a CREATE statement. SQLite preserves its
++    /// source spelling after normalizing the CREATE prefix; other dialects
++    /// can keep the canonical SQLite representation of their translated AST.
++    /// The default delegates to the internal SQLite dialect. A dialect that
++    /// returns itself from get_internal_dialect must implement this method.
++    fn format_schema_sql(&self, input: &str, canonical: String) -> Result<String> {
++        self.get_internal_dialect()
++            .format_schema_sql(input, canonical)
+     }
+
+     /// Produce stored SQL after the engine rewrites a `CREATE TABLE` AST.
+diff --git a/core/mvcc/database/mod.rs b/core/mvcc/database/mod.rs
+index 31a69bfaa..652e023ac 100644
+--- a/core/mvcc/database/mod.rs
++++ b/core/mvcc/database/mod.rs
+@@ -10577,6 +10577,7 @@ impl<Clock: LogicalClock, A: ConcurrentAllocator> MvStore<Clock, A> {
+                     .database_id(&crate::util::normalize_ident(alias))
+             };
+             fresh.handle_schema_row(
++                crate::MAIN_DB_ID,
+                 row.row_type,
+                 row.name,
+                 row.table_name,
+diff --git a/core/schema.rs b/core/schema.rs
+index c8b663a44..db7d22485 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -3557,6 +3557,7 @@ impl Schema {
+                     // maps to `Some(INVALID_DB_ID)` until a connection-scoped
+                     // reparse runs with a real resolver.
+                     self.handle_schema_row(
++                        crate::MAIN_DB_ID,
+                         &ty,
+                         &name,
+                         &table_name,
+@@ -4423,6 +4424,7 @@ impl Schema {
+     #[allow(clippy::too_many_arguments)]
+     pub fn handle_schema_row(
+         &mut self,
++        database_id: usize,
+         ty: &str,
+         name: &str,
+         table_name: &str,
+@@ -4725,7 +4727,9 @@ impl Schema {
+                         for_each_row,
+                         when_clause.map(|e| *e),
+                         commands,
+-                        temporary,
++                        // SQLite omits TEMP from stored CREATE text. Schema
++                        // ownership must still enable cross-database triggers.
++                        temporary || database_id == crate::TEMP_DB_ID,
+                         target_database_id,
+                     ),
+                     table_name,
+diff --git a/core/schema/load.rs b/core/schema/load.rs
+index 9ba286384..f7612ec82 100644
+--- a/core/schema/load.rs
++++ b/core/schema/load.rs
+@@ -332,6 +332,7 @@ impl LoadStep for SchemaRows {
+         let root_page = row.get::<i64>(3)?;
+         let sql = row.get::<&str>(4).ok();
+         Schema::try_make_mut(&mut load.schema)?.handle_schema_row(
++            crate::MAIN_DB_ID,
+             ty,
+             name,
+             table_name,
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index 6a2425765..099ce05e3 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -102,6 +102,7 @@ pub fn translate_create_index(
+     connection: &Arc<crate::Connection>,
+     resolver: &Resolver,
+     stmt: ast::Stmt,
++    input: &str,
+ ) -> crate::Result<()> {
+     let written_stmt = stmt.clone();
+     let ast::Stmt::CreateIndex {
+@@ -350,6 +351,7 @@ pub fn translate_create_index(
+         program,
+         &cmd_context,
+         &CatalogCmd::CreateIndex(CreateIndex {
++            input,
+             namespace: namespace.id,
+             name: &idx_name,
+             written_name: &original_idx_name.name,
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index 60298ff00..fd500c1b4 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -386,7 +386,7 @@ fn translate_statement(
+             translate_tx_commit(name, resolver.schema(), resolver, program)?
+         }
+         ast::Stmt::CreateIndex { .. } => {
+-            translate_create_index(program, connection, resolver, stmt)?;
++            translate_create_index(program, connection, resolver, stmt, input)?;
+         }
+         ast::Stmt::CreateTable {
+             temporary,
+@@ -415,6 +415,7 @@ fn translate_statement(
+             when_clause,
+             commands,
+         } => trigger::translate_create_trigger(
++            input,
+             trigger_name,
+             resolver,
+             temporary,
+@@ -443,6 +444,7 @@ fn translate_statement(
+             if_not_exists,
+             connection,
+             program,
++            input,
+         )?,
+         ast::Stmt::CreateMaterializedView {
+             view_name,
+diff --git a/core/translate/schema/sqlite_schema_rows.rs b/core/translate/schema/sqlite_schema_rows.rs
+index dfd1af7f7..6b39201d6 100644
+--- a/core/translate/schema/sqlite_schema_rows.rs
++++ b/core/translate/schema/sqlite_schema_rows.rs
+@@ -127,8 +127,8 @@ fn emit_create_table_rows(
+ /// The SQL text to store for a new table. The resolver's dialect is the
+ /// one the statement was parsed with: the engine's own for an engine schema
+ /// statement, which stores plain SQLite text, the connection's otherwise.
+-/// The SQLite dialect renders canonical text from the AST; a frontend
+-/// dialect keeps its own input text.
++/// Each dialect chooses the stored representation from the original
++/// statement or the rewritten AST.
+ fn table_sql(
+     resolver: &Resolver,
+     namespace: NamespaceRef,
+@@ -169,6 +169,10 @@ fn emit_create_index_row(
+         resolver.name_in_sql(namespace, index.written_name),
+         resolver.name_in_sql(namespace, index.written_table),
+     );
++    let sql = resolver
++        .catalog
++        .dialect
++        .format_schema_sql(index.input, sql)?;
+
+     let sqlite_schema_cursor_id = ctx.sqlite_schema_cursor(program);
+     let cdc_table = prepare_cdc_if_necessary(
+@@ -695,6 +699,10 @@ fn emit_create_view_row(
+         view.columns,
+         view.select,
+     );
++    let sql = resolver
++        .catalog
++        .dialect
++        .format_schema_sql(view.input, sql)?;
+
+     let sqlite_schema_cursor_id = ctx.sqlite_schema_cursor(program);
+     emit_schema_entry(
+diff --git a/core/translate/trigger.rs b/core/translate/trigger.rs
+index 70c465c0b..49d3d8ab9 100644
+--- a/core/translate/trigger.rs
++++ b/core/translate/trigger.rs
+@@ -88,6 +88,7 @@ pub(crate) fn create_trigger_to_sql(
+ /// Translate CREATE TRIGGER statement
+ #[allow(clippy::too_many_arguments)]
+ pub fn translate_create_trigger(
++    input: &str,
+     trigger_name: QualifiedName,
+     resolver: &Resolver,
+     temporary: bool,
+@@ -150,6 +151,7 @@ pub fn translate_create_trigger(
+         when_clause,
+         commands,
+     );
++    let sql = resolver.catalog.dialect.format_schema_sql(input, sql)?;
+     let mangled_trigger_name = resolver.mangle_name(namespace, &normalized_trigger_name);
+     // Temp triggers are allowed to reference tables in other databases.
+     if target_table_database_id != database_id && database_id != crate::TEMP_DB_ID {
+diff --git a/core/translate/view.rs b/core/translate/view.rs
+index ae196910f..2992098c8 100644
+--- a/core/translate/view.rs
++++ b/core/translate/view.rs
+@@ -353,6 +353,7 @@ pub fn translate_create_view(
+     if_not_exists: bool,
+     connection: &Arc<crate::Connection>,
+     program: &mut ProgramBuilder,
++    input: &str,
+ ) -> Result<()> {
+     // TEMP views always live in the temp schema. The parser rejects
+     // CREATE TEMP VIEW with a database name other than "temp".
+@@ -421,6 +422,7 @@ pub fn translate_create_view(
+         program,
+         &cmd_context,
+         &CatalogCmd::CreateView(CreateView {
++            input,
+             namespace: namespace.id,
+             name: &normalized_view_name,
+             written_name: &view_name.name,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index a1cd453b7..527dd6aa2 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -15839,6 +15839,7 @@ fn op_parse_schema_step(state: &mut ProgramState, conn: &Arc<Connection>) -> Ins
+                     let mut materialized_view_info = crate::HashMap::default();
+                     for row in &rows {
+                         schema.handle_schema_row(
++                            db,
+                             &row.ty,
+                             &row.name,
+                             &row.tbl_name,
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index 42c21eb48..dd3e4ab0d 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -141,6 +141,19 @@ PRAGMA user_version;
+ PRAGMA user_version = 3;
+ ```
+
++## Stored CREATE statements
++
++For ordinary tables, indexes, views and triggers, the SQLite frontend preserves
++the source text in `sqlite_schema.sql` after SQLite's CREATE-prefix
++normalization. CREATE and the object kind use uppercase with one space between
++them. TEMP, IF NOT EXISTS and the created object's database qualifier are
++removed. The object name, body, comments and spacing retain their original
++spelling. The stored end follows SQLite's rules for each object kind, including
++trailing comments on indexes and views. CREATE TABLE AS SELECT retains its
++generated table definition.
++
++Other SQL dialects continue to choose their own stored representation.
++
+ ## Schema Introspection
+
+ ### table_info
+diff --git a/postgres/frontend/catalog.rs b/postgres/frontend/catalog.rs
+index 5f9347da4..f1d104ab3 100644
+--- a/postgres/frontend/catalog.rs
++++ b/postgres/frontend/catalog.rs
+@@ -234,6 +234,11 @@ impl Dialect for PostgresDialect {
+         .to_string())
+     }
+
++    fn format_schema_sql(&self, _input: &str, canonical: String) -> Result<String> {
++        // The translated AST is SQLite syntax even when the source is PostgreSQL.
++        Ok(canonical)
++    }
++
+     fn format_table_sql(
+         &self,
+         input: &str,
+diff --git a/sqlite/conformance/sqlite-sqltests/schema-create-text.sqltest b/sqlite/conformance/sqlite-sqltests/schema-create-text.sqltest
+new file mode 100644
+index 000000000..9241cb9da
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/schema-create-text.sqltest
+@@ -0,0 +1,239 @@
++@database :memory:
++
++test stored-create-sql-compact-table {
++CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER);
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C452074286B20494E5445474552205052494D415259204B45592C6E20494E544547455229
++}
++
++test stored-create-sql-prefix-comments {
++  /* before */ cReAtE /* one */ tEmP /* two */ TaBlE IF NOT EXISTS temp."t q"(a TEXT,b DEFAULT('x;/*q*/')) /* after */;;
++SELECT hex(sql) FROM temp.sqlite_schema WHERE name='t q';
++}
++expect {
++    435245415445205441424C45202274207122286120544558542C622044454641554C542827783B2F2A712A2F272929
++}
++
++test stored-create-sql-quoted-namespace {
++create table main.[t q](a,b);
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t q';
++}
++expect {
++    435245415445205441424C45205B7420715D28612C6229
++}
++
++test stored-create-sql-body-comments {
++CREATE TABLE t(a /* first */,
++ b TEXT DEFAULT 'a''b', c CHECK(c>0)) -- after
++;;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C4520742861202F2A206669727374202A2F2C0A206220544558542044454641554C54202761272762272C206320434845434B28633E302929
++}
++
++test stored-create-sql-table-options {
++create table t(a TEXT,b INTEGER,primary key(a,b)) without rowid,strict;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C452074286120544558542C6220494E54454745522C7072696D617279206B657928612C62292920776974686F757420726F7769642C737472696374
++}
++
++test stored-create-sql-if-not-exists {
++CREATE TABLE t(a,b);
++CREATE TABLE IF NOT EXISTS t(a);
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C45207428612C6229
++}
++
++test stored-create-sql-ctas {
++CREATE TABLE t AS SELECT 1 AS "a b",cast(2 as TEXT) AS c;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C4520742822612062222C63205445585429
++}
++
++test stored-create-sql-index {
++CREATE TABLE t(a,b);
++create index main.ix on t(a DESC,b) where b>0;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='ix';
++}
++expect {
++    43524541544520494E444558206978206F6E2074286120444553432C622920776865726520623E30
++}
++
++test stored-create-sql-unique-index {
++CREATE TABLE t(a,b);
++cReAtE UnIqUe InDeX IF NOT EXISTS main."i q" on t(a collate nocase) /* after */;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='i q';
++}
++expect {
++    43524541544520554E4951554520494E444558202269207122206F6E2074286120636F6C6C617465206E6F6361736529202F2A206166746572202A2F
++}
++
++test stored-create-sql-temp-index {
++CREATE TEMP TABLE t(a,b);
++create index temp.ix on t(a,b);
++SELECT hex(sql) FROM temp.sqlite_schema WHERE name='ix';
++}
++expect {
++    43524541544520494E444558206978206F6E207428612C6229
++}
++
++test stored-create-sql-view {
++CREATE TABLE t(a,b);
++create view main.v AS select a,b from t;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='v';
++}
++expect {
++    435245415445205649455720762041532073656C65637420612C622066726F6D2074
++}
++
++test stored-create-sql-temp-view {
++CREATE TABLE t(a,b);
++create temporary view IF NOT EXISTS temp.[v q]("x y",z) AS SELECT a,b FROM main.t;
++SELECT hex(sql) FROM temp.sqlite_schema WHERE name='v q';
++}
++expect {
++    4352454154452056494557205B7620715D2822782079222C7A292041532053454C45435420612C622046524F4D206D61696E2E74
++}
++
++test stored-create-sql-trigger {
++CREATE TABLE t(a,b);
++create trigger main.tr after insert on t when new.a>0 begin update t set b=new.a where a=new.a; end /* after */;;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='tr';
++}
++expect {
++    435245415445205452494747455220747220616674657220696E73657274206F6E2074207768656E206E65772E613E3020626567696E2075706461746520742073657420623D6E65772E6120776865726520613D6E65772E613B20656E64
++}
++
++test stored-create-sql-temp-trigger {
++CREATE TABLE t(a,b);
++CREATE TEMP TRIGGER IF NOT EXISTS tr AFTER UPDATE OF a,b ON main.t FOR EACH ROW WHEN new.a>0 BEGIN SELECT 1; END;;
++SELECT hex(sql) FROM temp.sqlite_schema WHERE name='tr';
++}
++expect {
++    435245415445205452494747455220747220414654455220555044415445204F4620612C62204F4E206D61696E2E7420464F52204541434820524F57205748454E206E65772E613E3020424547494E2053454C45435420313B20454E44
++}
++
++test stored-create-sql-table-trailing-space {
++CREATE TABLE t(a)
++ /* tail */ ;;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C452074286129
++}
++
++test stored-create-sql-table-options-trailing {
++CREATE TABLE t(a INTEGER PRIMARY KEY) WITHOUT ROWID /* tail */  ;;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C452074286120494E5445474552205052494D415259204B45592920574954484F555420524F574944202F2A207461696C202A2F2020
++}
++
++test stored-create-sql-index-trailing-space {
++CREATE TABLE t(a);
++CREATE INDEX ix ON t(a) /* tail */  ;;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='ix';
++}
++expect {
++    43524541544520494E444558206978204F4E2074286129202F2A207461696C202A2F2020
++}
++
++test stored-create-sql-view-trailing-comment {
++CREATE VIEW v AS SELECT 1 AS a /* tail */  ;;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='v';
++}
++expect {
++    435245415445205649455720762041532053454C45435420312041532061202F2A207461696C202A2F
++}
++
++test stored-create-sql-view-line-comment {
++CREATE VIEW v AS SELECT 1 AS a -- tail
++ ;;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='v';
++}
++expect {
++    435245415445205649455720762041532053454C45435420312041532061202D2D207461696C
++}
++
++test stored-create-sql-trigger-trailing-space {
++CREATE TABLE t(a);
++CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END /* tail */  ;;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='tr';
++}
++expect {
++    435245415445205452494747455220747220414654455220494E53455254204F4E207420424547494E2053454C45435420313B20454E44
++}
++
++test stored-create-sql-bracket-punctuation {
++CREATE TABLE main.[a;/*' b](x);
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='a;/*'' b';
++}
++expect {
++    435245415445205441424C45205B613B2F2A2720625D287829
++}
++
++test stored-create-sql-unicode-identifier {
++CREATE TABLE "日本 café"(a DEFAULT 'été');
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='日本 café';
++}
++expect {
++    435245415445205441424C452022E697A5E69CAC20636166C3A92228612044454641554C542027C3A974C3A92729
++}
++
++test stored-create-sql-escaped-quotes {
++CREATE TABLE main."t""q"(a);
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t"q';
++}
++expect {
++    435245415445205441424C4520227422227122286129
++}
++
++test stored-create-sql-single-quoted-name {
++CREATE TABLE 't q'(a);
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t q';
++}
++expect {
++    435245415445205441424C45202774207127286129
++}
++
++test stored-create-sql-multiple-statements {
++CREATE TABLE t(a); CREATE TABLE u(b);;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C452074286129
++}
++
++test stored-create-sql-multiple-view-statements {
++CREATE VIEW v AS SELECT 1 AS a; CREATE TABLE t(b);;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='v';
++}
++expect {
++    435245415445205649455720762041532053454C45435420312041532061
++}
++
++test stored-create-sql-prefix-semicolons {
++; ; CREATE TABLE t(a); ; /* tail */;
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C452074286129
++}
++
++test stored-create-sql-qualified-prefix-comments {
++CREATE TABLE main /* db */ . /* name */ t /* columns */ (a);
++SELECT hex(sql) FROM main.sqlite_schema WHERE name='t';
++}
++expect {
++    435245415445205441424C452074202F2A20636F6C756D6E73202A2F20286129
++}
+diff --git a/sqlite/conformance/turso-sqltests/attach/writes.sqltest b/sqlite/conformance/turso-sqltests/attach/writes.sqltest
+index 04b201146..cceb3b74d 100644
+--- a/sqlite/conformance/turso-sqltests/attach/writes.sqltest
++++ b/sqlite/conformance/turso-sqltests/attach/writes.sqltest
+@@ -707,14 +707,14 @@ expect {
+     table|t1|t1
+ }
+
+-test attach-write-schema-with-index-sql-canonical {
++test attach-write-schema-with-index-source-sql {
+     ATTACH ':memory:' AS aux;
+     CREATE TABLE aux.t1(id INTEGER PRIMARY KEY, name TEXT);
+     CREATE INDEX aux.idx1 ON t1(name);
+     SELECT sql FROM aux.sqlite_schema WHERE type='index' AND name='idx1';
+ }
+ expect {
+-    CREATE INDEX idx1 ON t1 (name)
++    CREATE INDEX idx1 ON t1(name)
+ }
+
+ # =============================================================================
+diff --git a/sqlite/conformance/turso-sqltests/create-index-nulls-first-last.sqltest b/sqlite/conformance/turso-sqltests/create-index-nulls-first-last.sqltest
+index ab52d9194..917f2de55 100644
+--- a/sqlite/conformance/turso-sqltests/create-index-nulls-first-last.sqltest
++++ b/sqlite/conformance/turso-sqltests/create-index-nulls-first-last.sqltest
+@@ -17,14 +17,14 @@ test schema-roundtrip-all-variants {
+     SELECT sql FROM sqlite_schema WHERE type='index' AND sql IS NOT NULL ORDER BY name;
+ }
+ expect {
+-    CREATE INDEX i1 ON t (a NULLS LAST)
+-    CREATE INDEX i2 ON t (a ASC NULLS LAST)
+-    CREATE INDEX i3 ON t (a DESC NULLS FIRST)
+-    CREATE INDEX i4 ON t (a NULLS FIRST)
+-    CREATE INDEX i5 ON t (a DESC NULLS LAST)
+-    CREATE INDEX i6 ON t (a NULLS LAST, b DESC NULLS FIRST, c)
+-    CREATE UNIQUE INDEX i7 ON t (b NULLS LAST)
+-    CREATE INDEX i8 ON t (a COLLATE NOCASE NULLS LAST)
++    CREATE INDEX i1 ON t(a NULLS LAST)
++    CREATE INDEX i2 ON t(a ASC NULLS LAST)
++    CREATE INDEX i3 ON t(a DESC NULLS FIRST)
++    CREATE INDEX i4 ON t(a NULLS FIRST)
++    CREATE INDEX i5 ON t(a DESC NULLS LAST)
++    CREATE INDEX i6 ON t(a NULLS LAST, b DESC NULLS FIRST, c)
++    CREATE UNIQUE INDEX i7 ON t(b NULLS LAST)
++    CREATE INDEX i8 ON t(a COLLATE NOCASE NULLS LAST)
+ }
+
+ test index-xinfo-unaffected-by-nulls {
+@@ -654,8 +654,8 @@ test pk-schema-roundtrip {
+     SELECT sql FROM sqlite_schema WHERE type='table' ORDER BY name;
+ }
+ expect {
+-    CREATE TABLE t (a INT, b, PRIMARY KEY (a NULLS LAST))
+-    CREATE TABLE t2 (a INT, b, PRIMARY KEY (a DESC NULLS FIRST, b NULLS LAST))
++    CREATE TABLE t(a INT, b, PRIMARY KEY(a NULLS LAST))
++    CREATE TABLE t2(a INT, b, PRIMARY KEY(a DESC NULLS FIRST, b NULLS LAST))
+ }
+
+ @setup pk_data
+@@ -802,7 +802,7 @@ test unique-constraint-schema-roundtrip {
+     SELECT sql FROM sqlite_schema WHERE type='table';
+ }
+ expect {
+-    CREATE TABLE t (a INT, b, UNIQUE (a NULLS LAST), UNIQUE (b DESC NULLS FIRST))
++    CREATE TABLE t(a INT, b, UNIQUE(a NULLS LAST), UNIQUE(b DESC NULLS FIRST))
+ }
+
+ test unique-constraint-nulls-last-ordering-elided {
+diff --git a/sqlite/frontend/lib.rs b/sqlite/frontend/lib.rs
+index bd183cefc..8d04e881b 100644
+--- a/sqlite/frontend/lib.rs
++++ b/sqlite/frontend/lib.rs
+@@ -4,6 +4,8 @@
+ //! SQL and `sqlite_schema` rows are canonical SQLite text, parsed with the
+ //! SQLite parser.
+
++mod schema_text;
++
+ use std::{ops::Range, sync::Arc};
+ use turso_core::{ast, Dialect, Result};
+ use turso_parser::{lexer::Lexer, parser::Parser, token::TokenType};
+@@ -44,6 +46,10 @@ impl Dialect for SqliteDialect {
+         Ok(markers)
+     }
+
++    fn format_schema_sql(&self, input: &str, canonical: String) -> Result<String> {
++        schema_text::format_create_sql(input, canonical)
++    }
++
+     fn get_internal_dialect(&self) -> Arc<dyn Dialect> {
+         Arc::new(SqliteDialect)
+     }
+diff --git a/sqlite/frontend/schema_text.rs b/sqlite/frontend/schema_text.rs
+new file mode 100644
+index 000000000..b9af215e8
+--- /dev/null
++++ b/sqlite/frontend/schema_text.rs
+@@ -0,0 +1,134 @@
++use turso_core::{ast::Name, Result};
++use turso_parser::{lexer::Lexer, parser::Parser, token::TokenType};
++
++pub(crate) fn format_create_sql(input: &str, canonical: String) -> Result<String> {
++    // A prepare input can contain more statements. Preserve only the one
++    // whose AST is being compiled, including trigger-body semicolons.
++    let mut parser = Parser::new(input.as_bytes());
++    if parser.next_cmd()?.is_none() {
++        return Ok(canonical);
++    }
++    let input = &input[..parser.offset()];
++    let Some(source) = create_span(input)? else {
++        return Ok(canonical);
++    };
++    let Some(stored) = create_span(&canonical)? else {
++        return Ok(canonical);
++    };
++    // Engine namespaces can rewrite the object's name. Such definitions
++    // must retain the translated name so they can be parsed after reopening.
++    if source.prefix != stored.prefix
++        || !Name::from_string(source.name)
++            .as_str()
++            .eq_ignore_ascii_case(Name::from_string(stored.name).as_str())
++    {
++        return Ok(canonical);
++    }
++    Ok(format!(
++        "{} {}",
++        source.prefix,
++        &input[source.start..source.end]
++    ))
++}
++
++struct CreateSpan<'a> {
++    prefix: &'static str,
++    name: &'a str,
++    start: usize,
++    end: usize,
++}
++
++fn create_span(sql: &str) -> Result<Option<CreateSpan<'_>>> {
++    use TokenType::*;
++    let mut tokens = Vec::new();
++    let mut lexer = Lexer::new(sql.as_bytes());
++    while !lexer.remaining().is_empty() {
++        let start = sql.len() - lexer.remaining().len();
++        let token = lexer.next().expect("nonempty SQL has a token")?;
++        // SQLite accepts any bytes up to ']' in a bracket-quoted name.
++        // Do not lex quotes, comment markers or semicolons inside that name.
++        if token.token_type == TK_LBRACKET {
++            while let Some(byte) = lexer.eat() {
++                if byte == b']' {
++                    break;
++                }
++            }
++        }
++        let end = sql.len() - lexer.remaining().len();
++        if token.token_type != TK_NONE {
++            tokens.push((token.token_type, start, end));
++        }
++    }
++    let kind = |index: usize| tokens.get(index).map(|t| t.0);
++    let mut index = 0;
++    while kind(index) == Some(TK_SEMI) {
++        index += 1;
++    }
++    if kind(index) == Some(TK_EXPLAIN) {
++        index += 1;
++        if kind(index) == Some(TK_QUERY) && kind(index + 1) == Some(TK_PLAN) {
++            index += 2;
++        }
++    }
++    if kind(index) != Some(TK_CREATE) {
++        return Ok(None);
++    }
++    index += 1;
++    if kind(index) == Some(TK_TEMP) {
++        index += 1;
++    }
++    let unique = kind(index) == Some(TK_UNIQUE);
++    if unique {
++        index += 1;
++    }
++    let prefix = match (unique, kind(index)) {
++        (false, Some(TK_TABLE)) => "CREATE TABLE",
++        (false, Some(TK_VIEW)) => "CREATE VIEW",
++        (false, Some(TK_TRIGGER)) => "CREATE TRIGGER",
++        (false, Some(TK_INDEX)) => "CREATE INDEX",
++        (true, Some(TK_INDEX)) => "CREATE UNIQUE INDEX",
++        _ => return Ok(None),
++    };
++    index += 1;
++    if kind(index) == Some(TK_IF)
++        && kind(index + 1) == Some(TK_NOT)
++        && kind(index + 2) == Some(TK_EXISTS)
++    {
++        index += 3;
++    }
++    while kind(index + 1) == Some(TK_DOT) {
++        index += 2;
++    }
++    let Some(name) = tokens.get(index) else {
++        return Ok(None);
++    };
++    let Some(last) = tokens.iter().rev().find(|t| t.0 != TK_SEMI) else {
++        return Ok(None);
++    };
++    let start = name.1;
++    // SQLite's grammar uses the closing ')' for an ordinary table and END
++    // for a trigger. Indexes, views and tables with options use the statement
++    // terminator; views alone trim trailing ASCII whitespace before it.
++    let mut end = match prefix {
++        "CREATE INDEX" | "CREATE UNIQUE INDEX" | "CREATE VIEW" => tokens[index..]
++            .iter()
++            .find(|t| t.0 == TK_SEMI)
++            .map_or(sql.len(), |t| t.1),
++        "CREATE TABLE" if last.0 != TK_RP => tokens[index..]
++            .iter()
++            .find(|t| t.0 == TK_SEMI)
++            .map_or(sql.len(), |t| t.1),
++        _ => last.2,
++    };
++    if prefix == "CREATE VIEW" {
++        end = sql[..end]
++            .trim_end_matches(|c: char| c.is_ascii_whitespace())
++            .len();
++    }
++    Ok(Some(CreateSpan {
++        prefix,
++        name: &sql[start..name.2],
++        start,
++        end,
++    }))
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 74f2a63b2..810b24644 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -6906,3 +6906,41 @@ fn logical_temp_store_replacement_reprepares_cached_names() {
+         vec![vec![Integer(10)]]
+     );
+ }
++
++#[test]
++fn logical_stored_create_text_survives_schema_rollback_and_reopen() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    let conn = model.open();
++    // One prepare input contains several definitions and trigger-body semicolons.
++    conn.execute("/* prefix */ create table main.\"t q\"(k INTEGER PRIMARY KEY,n INTEGER); create index main.ix on \"t q\"(n DESC) /* keep */; create view main.v AS select k,n from \"t q\"; create trigger main.vi instead of insert on v begin insert into \"t q\" values(new.k,new.n); end;").unwrap();
++    let query =
++        "SELECT name,sql FROM sqlite_schema WHERE name IN('t q','ix','v','vi') ORDER BY name";
++    let expected = vec![
++        vec![Text("ix".into()), Text("CREATE INDEX ix on \"t q\"(n DESC) /* keep */".into())],
++        vec![Text("t q".into()), Text("CREATE TABLE \"t q\"(k INTEGER PRIMARY KEY,n INTEGER)".into())],
++        vec![Text("v".into()), Text("CREATE VIEW v AS select k,n from \"t q\"".into())],
++        vec![Text("vi".into()), Text("CREATE TRIGGER vi instead of insert on v begin insert into \"t q\" values(new.k,new.n); end".into())],
++    ];
++    assert_eq!(super::common::limbo_exec_rows(&conn, query), expected);
++    conn.execute("INSERT INTO v VALUES(1,10); BEGIN; SAVEPOINT s; DROP VIEW v; DROP INDEX ix; ALTER TABLE \"t q\" ADD COLUMN extra TEXT; ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++    assert_eq!(super::common::limbo_exec_rows(&conn, query), expected);
++    conn.execute("CREATE TEMP TABLE t(x); CREATE TEMP VIEW tv AS SELECT x FROM t")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT sql FROM temp.sqlite_schema WHERE name='t'"),
++        vec![vec![Text("CREATE TABLE t(x)".into())]]
++    );
++    drop(conn);
++    let reopened = model.open();
++    assert_eq!(super::common::limbo_exec_rows(&reopened, query), expected);
++    assert!(reopened.prepare("SELECT * FROM tv").is_err());
++    reopened.execute("INSERT INTO v VALUES(2,20)").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &reopened,
++            "SELECT k,n FROM \"t q\" INDEXED BY ix ORDER BY n DESC"
++        ),
++        vec![vec![Integer(2), Integer(20)], vec![Integer(1), Integer(10)]]
++    );
++}
+diff --git a/tests/integration/native_extension.rs b/tests/integration/native_extension.rs
+index 5d3655431..1b1c7e081 100644
+--- a/tests/integration/native_extension.rs
++++ b/tests/integration/native_extension.rs
+@@ -1355,6 +1355,7 @@ fn native_module_creation_and_reload_receive_sql_arguments_as_core_values() {
+     let mut schema = <dyn Dialect>::new_schema(&SqliteDialect, true).unwrap();
+     schema
+         .handle_schema_row(
++            turso_core::MAIN_DB_ID,
+             "table",
+             "reloaded",
+             "reloaded",
+diff --git a/tests/integration/schema.rs b/tests/integration/schema.rs
+index 08d981175..537631a2c 100644
+--- a/tests/integration/schema.rs
++++ b/tests/integration/schema.rs
+@@ -113,6 +113,7 @@ fn test_schema_loading_accepts_generated_columns() {
+
+     schema
+         .handle_schema_row(
++            turso_core::MAIN_DB_ID,
+             "table",
+             "t1",
+             "t1",
+@@ -138,6 +139,7 @@ fn test_schema_row_vtab_with_nonzero_root_page_is_corrupt() {
+     let mut schema = <dyn Dialect>::new_schema(&SqliteDialect, true).unwrap();
+
+     let result = schema.handle_schema_row(
++        turso_core::MAIN_DB_ID,
+         "table",
+         "v1",
+         "v1",
+@@ -166,6 +168,7 @@ fn test_schema_row_with_zero_root_page_takes_virtual_table_path() {
+     // module registered, that path fails module resolution instead of
+     // creating a B-tree table with an invalid root page.
+     let result = schema.handle_schema_row(
++        turso_core::MAIN_DB_ID,
+         "table",
+         "v1",
+         "v1",
+@@ -189,6 +192,7 @@ fn test_schema_row_with_zero_root_page_rejects_malformed_sql() {
+     let mut schema = <dyn Dialect>::new_schema(&SqliteDialect, true).unwrap();
+
+     let result = schema.handle_schema_row(
++        turso_core::MAIN_DB_ID,
+         "table",
+         "v1",
+         "v1",
+@@ -215,6 +219,7 @@ fn test_schema_row_table_with_virtual_table_substring_is_btree() {
+     // (e.g. in a DEFAULT literal) must classify as a B-tree table.
+     schema
+         .handle_schema_row(
++            turso_core::MAIN_DB_ID,
+             "table",
+             "t1",
+             "t1",
+@@ -242,6 +247,7 @@ fn test_named_unique_constraint_propagates_through_schema() {
+
+     schema
+         .handle_schema_row(
++            turso_core::MAIN_DB_ID,
+             "table",
+             "t_u",
+             "t_u",

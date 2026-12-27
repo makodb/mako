@@ -10,6 +10,8 @@ mod application;
 #[cfg(feature = "runtime-storage")]
 pub mod client;
 #[cfg(feature = "runtime-storage")]
+mod writer_claims;
+#[cfg(feature = "runtime-storage")]
 pub mod configuration;
 pub mod epoch;
 #[cfg(feature = "runtime-storage")]
@@ -37,12 +39,21 @@ pub mod node;
 #[cfg(feature = "runtime-storage")]
 mod prepared;
 #[cfg(feature = "runtime-storage")]
+mod read_view;
+#[cfg(feature = "runtime-storage")]
+mod connection_lease;
+#[cfg(feature = "runtime-storage")]
+pub mod retained_client;
+#[cfg(feature = "runtime-storage")]
+pub mod retained_connection;
+#[cfg(feature = "runtime-storage")]
 pub mod process;
 #[cfg(feature = "runtime-storage")]
 pub mod receiver;
 #[cfg(feature = "runtime-storage")]
 pub mod redis;
 pub mod redo;
+mod local_call;
 pub mod rpc;
 #[cfg(feature = "runtime-storage")]
 mod scan;

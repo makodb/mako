@@ -271,6 +271,159 @@ fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
 fn position(index: u64) -> Position {
     Position { index, term: 1 }
 }
+
+#[test]
+fn writer_claim_and_redo_survive_reopen_and_checkpoint_as_one_prepare() {
+    use sto_core::protocol::write_reservations::{Claim, Mode, Scope};
+    for (mode, exclusive, connections) in [
+        (Mode::Shared, false, false),
+        (Mode::Reserved, false, false),
+        (Mode::Reserved, true, false),
+        (Mode::Reserved, true, true),
+    ] {
+        for empty in [false, true] {
+            for outcome in [Outcome::Commit, Outcome::Abort] {
+                let directory = tempfile::tempdir().unwrap();
+                let replica = tempfile::tempdir().unwrap();
+                let snapshots = tempfile::tempdir().unwrap();
+                let tx = Transaction {
+                    version: journal::VERSION,
+                    id: TransactionId {
+                        coordinator: 0,
+                        worker: 1,
+                        incarnation: 19,
+                        attempt: 1,
+                    },
+                    commit_time: commit(40),
+                    durable: true,
+                    members: vec![Member {
+                        owner: 0,
+                        endpoints: vec!["shard-0".into()],
+                        lease: 20,
+                    }],
+                };
+                let writer = Claim {
+                    scope: Scope::new(1, b"db/".to_vec()).unwrap(),
+                    mode,
+                };
+                let redo = if empty {
+                    vec![]
+                } else {
+                    vec![row(1, b"db/key", Some(b"v"), commit(40))]
+                };
+                let prepare = if connections {
+                    Record::PrepareConnectionExclusive {
+                        transaction: tx.clone(), rows: redo.clone(), writer: writer.clone(),
+                    }
+                } else if exclusive {
+                    Record::PrepareExclusive {
+                        transaction: tx.clone(),
+                        rows: redo.clone(),
+                        writer: writer.clone(),
+                    }
+                } else {
+                    Record::PrepareWriter {
+                        transaction: tx.clone(),
+                        rows: redo.clone(),
+                        writer: writer.clone(),
+                    }
+                };
+                let checkpoint = snapshots.path().join("prepared");
+                let saved;
+                {
+                    let db = Fixture::open(directory.path(), 9, true, b"writer-schema").unwrap();
+                    db.apply_journal(position(1), b"begin", 0, &Record::Begin(tx.clone()))
+                        .unwrap();
+                    let (rows, entry) = db
+                        .apply_journal(position(2), b"prepare", 0, &prepare)
+                        .unwrap();
+                    assert!(rows.is_empty() && all(&db).is_empty());
+                    assert!(entry.unresolved());
+                    assert_eq!(
+                        entry.participant.as_ref().unwrap().writer,
+                        Some(writer.clone())
+                    );
+                    assert_eq!(entry.participant.as_ref().unwrap().rows, Some(redo.clone()));
+                    assert_eq!(
+                        entry.participant.as_ref().unwrap().reader_exclusion,
+                        exclusive
+                    );
+                    assert_eq!(entry.participant.as_ref().unwrap().connection_exclusion, connections);
+                    saved = entry;
+                    db.create_checkpoint(&checkpoint, position(2)).unwrap();
+                }
+                {
+                    let db = Fixture::open(directory.path(), 9, true, b"writer-schema").unwrap();
+                    assert_eq!(db.transaction(tx.id).unwrap(), Some(saved.clone()));
+                    assert!(all(&db).is_empty());
+                }
+                {
+                    let follower =
+                        Fixture::open(replica.path(), 9, true, b"writer-schema").unwrap();
+                    follower
+                        .publish_checkpoint(&checkpoint, position(2))
+                        .unwrap();
+                    follower
+                        .publish_checkpoint(&checkpoint, position(2))
+                        .unwrap();
+                    assert_eq!(follower.transaction(tx.id).unwrap(), Some(saved));
+                    assert!(all(&follower).is_empty());
+                    follower
+                        .apply_journal(
+                            position(3),
+                            b"decision",
+                            0,
+                            &Record::Decide {
+                                transaction: tx.clone(),
+                                outcome,
+                            },
+                        )
+                        .unwrap();
+                    assert!(all(&follower).is_empty());
+                    assert!(follower.transaction(tx.id).unwrap().unwrap().unresolved());
+                }
+                {
+                    let follower =
+                        Fixture::open(replica.path(), 9, true, b"writer-schema").unwrap();
+                    let pending = follower.transaction(tx.id).unwrap().unwrap();
+                    assert!(pending.unresolved());
+                    assert_eq!(
+                        pending.participant.as_ref().unwrap().reader_exclusion,
+                        exclusive
+                    );
+                    assert_eq!(pending.participant.as_ref().unwrap().connection_exclusion, connections);
+                    assert_eq!(pending.participant.unwrap().writer, Some(writer.clone()));
+                    let complete = Record::Complete {
+                        transaction: tx.clone(),
+                        outcome,
+                    };
+                    let (published, finished) = follower
+                        .apply_journal(position(4), b"complete", 0, &complete)
+                        .unwrap();
+                    let expected = if outcome == Outcome::Commit {
+                        redo
+                    } else {
+                        vec![]
+                    };
+                    assert_eq!(published, expected);
+                    assert_eq!(all(&follower), expected);
+                    assert!(!finished.unresolved());
+                    assert_eq!(finished.participant.as_ref().unwrap().writer, Some(writer));
+                    assert_eq!(
+                        finished.participant.as_ref().unwrap().reader_exclusion,
+                        exclusive
+                    );
+                    let (repeated, same) = follower
+                        .apply_journal(position(5), b"repeat", 0, &complete)
+                        .unwrap();
+                    assert!(repeated.is_empty());
+                    assert_eq!(same, finished);
+                }
+            }
+        }
+    }
+}
+
 fn row(table: u16, key: &[u8], value: Option<&[u8]>, commit_time: CommitTime) -> Row {
     Row {
         table,

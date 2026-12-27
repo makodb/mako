@@ -1,0 +1,195 @@
+From 88bdd7e0dc09b0680e0b8b0ec36f8a3d11b19dd4 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 04:53:57 +0000
+Subject: [PATCH] bindings/c: count aggregate and inverse callbacks per
+ accumulator
+
+Expose sqlite3_aggregate_count independently of group storage allocation, including failing steps and cleanup.
+---
+ bindings/c/include/sqlite3.h                  |  1 +
+ bindings/c/src/aggregate.rs                   |  4 +
+ bindings/c/src/lib.rs                         | 10 ++
+ bindings/c/src/scalar.rs                      |  1 +
+ .../c/tests/sqlite3_aggregate_count_tests.c   | 96 +++++++++++++++++++
+ 5 files changed, 112 insertions(+)
+ create mode 100644 bindings/c/tests/sqlite3_aggregate_count_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 55b8db79d..72c68d6a1 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -534,6 +534,7 @@ void sqlite3_result_error(sqlite3_context *_context, const char *_err, int _len)
+ void sqlite3_result_error16(sqlite3_context *_context, const void *_err, int _len);
+ 
+ void *sqlite3_aggregate_context(sqlite3_context *_context, int _n);
++int sqlite3_aggregate_count(sqlite3_context *_context);
+ 
+ int sqlite3_blob_open(sqlite3 *_db,
+                       const char *_db_name,
+diff --git a/bindings/c/src/aggregate.rs b/bindings/c/src/aggregate.rs
+index 9e19a9ec7..bf4a39f36 100644
+--- a/bindings/c/src/aggregate.rs
++++ b/bindings/c/src/aggregate.rs
+@@ -59,6 +59,7 @@ impl AggregateFunction for Factory {
+                 p_app: owner.p_app as *mut ffi::c_void,
+                 db: self.0.db as *mut super::sqlite3,
+                 aggregate: Some(std::ptr::null_mut()),
++                aggregate_count: 0,
+                 aggregate_started: false,
+             }),
+             _owner: owner,
+@@ -186,6 +187,9 @@ impl Accumulator {
+             .map(|value| value as *mut sqlite3_value as *mut ffi::c_void)
+             .collect::<Vec<_>>();
+         let context = self.context.get_mut().unwrap();
++        // SQLite increments the legacy counter before both xStep and
++        // xInverse. It counts invocations even when the callback fails.
++        context.aggregate_count = context.aggregate_count.wrapping_add(1);
+         // C sees borrowed values and context for this invocation only.
+         unsafe {
+             callback(
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 6d37ce227..d54d6d0c6 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -688,6 +688,8 @@ pub struct SqliteContext {
+     pub(crate) db: *mut sqlite3,
+     /// None for scalars; aggregate groups start with a null allocation.
+     aggregate: Option<*mut ffi::c_void>,
++    /// Per accumulator, independent of whether the callback requests storage.
++    aggregate_count: ffi::c_int,
+     /// A positive context request enables xFinal during aborted cleanup,
+     /// including when that allocation fails. Normal finalization is explicit.
+     aggregate_started: bool,
+@@ -3948,6 +3950,14 @@ pub unsafe extern "C" fn sqlite3_result_error(
+     ctx.set_error(SQLITE_ERROR, result);
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_aggregate_count(context: *mut ffi::c_void) -> ffi::c_int {
++    context
++        .cast::<SqliteContext>()
++        .as_ref()
++        .map_or(0, |ctx| ctx.aggregate_count)
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_aggregate_context(
+     context: *mut ffi::c_void,
+diff --git a/bindings/c/src/scalar.rs b/bindings/c/src/scalar.rs
+index 171430172..a181055dd 100644
+--- a/bindings/c/src/scalar.rs
++++ b/bindings/c/src/scalar.rs
+@@ -73,6 +73,7 @@ impl ScalarCall for Call {
+             p_app: owner.p_app as *mut ffi::c_void,
+             db: callback.db as *mut super::sqlite3,
+             aggregate: None,
++            aggregate_count: 0,
+             aggregate_started: false,
+         };
+         let FunctionCallbacks::Scalar(function) = callback.callbacks else {
+diff --git a/bindings/c/tests/sqlite3_aggregate_count_tests.c b/bindings/c/tests/sqlite3_aggregate_count_tests.c
+new file mode 100644
+index 000000000..a9026faf5
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_aggregate_count_tests.c
+@@ -0,0 +1,96 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++#ifdef AGGREGATE_COUNT_STANDALONE
++static const char *mode;
++static char trace[512];
++static int used;
++
++static void record(sqlite3_context *ctx, char op) {
++    int n = sqlite3_aggregate_count(ctx);
++    if (op == 's' && strcmp(mode, "no-context") && (strcmp(mode, "late") || n == 3))
++        assert(sqlite3_aggregate_context(ctx, sizeof(int)));
++    int allocated = sqlite3_aggregate_context(ctx, 0) != NULL;
++    int size = snprintf(trace + used, sizeof(trace) - used, "%c%d/%d/%d ",
++                        op, n, sqlite3_aggregate_count(ctx), allocated);
++    assert(size > 0 && (size_t)size < sizeof(trace) - used);
++    used += size;
++}
++
++static void step(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argc;
++    (void)argv;
++    record(ctx, 's');
++    if (!strcmp(mode, "step-error") && sqlite3_aggregate_count(ctx) == 2)
++        sqlite3_result_error(ctx, "step failure", -1);
++}
++
++static void inverse(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argc;
++    (void)argv;
++    record(ctx, 'i');
++    if (!strcmp(mode, "inverse-error"))
++        sqlite3_result_error(ctx, "inverse failure", -1);
++}
++
++static void value(sqlite3_context *ctx) {
++    record(ctx, 'v');
++    sqlite3_result_int(ctx, sqlite3_aggregate_count(ctx));
++}
++
++static void finish(sqlite3_context *ctx) {
++    record(ctx, 'f');
++    sqlite3_result_int(ctx, sqlite3_aggregate_count(ctx));
++}
++
++static const char *query(void) {
++    if (!strcmp(mode, "empty")) return "SELECT ac(x) FROM t WHERE 0";
++    if (!strcmp(mode, "grouped")) return "SELECT ac(x) FROM t GROUP BY g ORDER BY g";
++    if (!strcmp(mode, "distinct")) return "SELECT ac(DISTINCT x) FROM t";
++    if (!strcmp(mode, "filter")) return "SELECT ac(x) FILTER (WHERE x > 1) FROM t";
++    if (!strcmp(mode, "parallel"))
++        return "SELECT ac(x), ac(x) FILTER (WHERE x IS NULL) FROM t";
++    if (!strcmp(mode, "zero")) return "SELECT ac() FROM t";
++    if (!strcmp(mode, "window")) return "SELECT ac(x) OVER () FROM t";
++    if (!strcmp(mode, "partition"))
++        return "SELECT ac(x) OVER (PARTITION BY g ORDER BY id ROWS UNBOUNDED PRECEDING) FROM t";
++    if (!strcmp(mode, "sliding") || !strcmp(mode, "inverse-error") || !strcmp(mode, "reset-early"))
++        return "SELECT ac(x) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM t";
++    return "SELECT ac(x) FROM t";
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    mode = argv[1];
++    sqlite3 *db = NULL;
++    sqlite3_stmt *stmt = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    assert(sqlite3_create_window_function(db, "ac", 1, SQLITE_UTF8, NULL,
++                                          step, finish, value, inverse, NULL) == SQLITE_OK);
++    assert(sqlite3_create_function(db, "ac", 0, SQLITE_UTF8, NULL,
++                                   NULL, step, finish) == SQLITE_OK);
++    assert(sqlite3_exec(db, "CREATE TABLE t(id INTEGER PRIMARY KEY, g, x);"
++                            "INSERT INTO t VALUES(1,1,1),(2,1,NULL),(3,2,2),(4,2,2),(5,2,3)",
++                        NULL, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_prepare_v2(db, query(), -1, &stmt, NULL) == SQLITE_OK);
++    for (int pass = 0; pass < 2; ++pass) {
++        trace[0] = '\0';
++        used = 0;
++        int rc, count = 0;
++        printf("{\"case\":\"%s-%d\",\"values\":[", mode, pass);
++        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
++            for (int col = 0; col < sqlite3_column_count(stmt); ++col) {
++                assert(sqlite3_column_type(stmt, col) == SQLITE_INTEGER);
++                printf("%s%d", count++ ? "," : "", sqlite3_column_int(stmt, col));
++            }
++            if (!pass && !strcmp(mode, "reset-early")) break;
++        }
++        int cleanup = pass ? sqlite3_finalize(stmt) : sqlite3_reset(stmt);
++        printf("],\"step\":%d,\"cleanup\":%d,\"trace\":\"%s\"}\n", rc, cleanup, trace);
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
++#endif
+-- 
+2.43.0
+

@@ -25,8 +25,8 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get('BUILD_DIR', ROOT/'build_docker')).resolve()
 ALLOWED = set('sto-core mako-sharding shard-host-core arc-swap rustversion trybuild glob target-triple termcolor winapi-util windows-sys windows-link serde_json itoa memchr zmij toml toml_datetime toml_parser toml_writer serde_spanned winnow bincode serde serde_bytes serde_core serde_derive proc-macro2 unicode-ident quote syn synstructure convert_case verus_builtin verus_builtin_macros verus_syn verus_prettyplease verus_state_machines_macros vstd indexmap equivalent hashbrown parking_lot lock_api scopeguard parking_lot_core cfg-if libc smallvec'.split())
-ALLOWED.update(('mako-storage-api', 'mako-rocksdb'))
-PACKAGES = ['-p','shard-host-core','-p','mako-storage-api','-p','mako-rocksdb']
+ALLOWED.update(('mako-storage-api', 'mako-kv', 'mako-rocksdb'))
+PACKAGES = ['-p','shard-host-core','-p','mako-storage-api','-p','mako-kv','-p','mako-rocksdb']
 VERSION = '0.2026.08.02.b677dd5'
 SHA = '4c769256e888ee84bde85aae44d95c46bccbb8cf70e1d09f537b0d05fe965dee'
 SUMMARY = re.compile(r'verification results:: (\d+) verified, (\d+) errors')
@@ -59,7 +59,7 @@ def audit_tree(output):
 def source_inputs():
     files=set()
     for directory in ('src/cluster','tla/mako/src','crates/sto-core',
-                      'crates/shard-host-core','crates/mako-storage-api','crates/mako-rocksdb',
+                      'crates/shard-host-core','crates/mako-storage-api','crates/mako-kv','crates/mako-rocksdb',
                       'crates/sto-rocksdb/verification'):
         files.update(p for p in (ROOT/directory).rglob('*') if p.is_file() and p.suffix in ('.rs','.toml','.lock'))
     import upper_protocol_proof as core
@@ -201,7 +201,7 @@ def main():
                     summaries=re.findall(r'test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;',result.stdout)
                     if not summaries or any(int(s[1]) or int(s[2]) for s in summaries): raise RuntimeError('tests skipped or failed')
                     total+=sum(int(s[0]) for s in summaries)
-                if total<({'workspace':16,'sharding':26,'distributed-sto':176}[name]): raise RuntimeError('scenario coverage decreased')
+                if total<({'workspace':59,'sharding':30,'distributed-sto':271}[name]): raise RuntimeError('scenario coverage decreased')
                 report[name+'_tests']=total
         host.check_pins()
         if args.bootstrap:
@@ -216,8 +216,8 @@ def main():
             print(SUMMARY.search(result.stdout)[0],flush=True)
         proof('production-sharding','src/cluster/lib.rs',minimum=1654)
         proof('storage-host-core',host.ENTRY,minimum=40)
-        # Includes journal policy and its arbitrary finite-history theorems.
-        proof('distributed-sto-decisions',core.ENTRY,minimum=129)
+        # Includes journal history, SQL read views and writer/reader exclusion.
+        proof('distributed-sto-decisions',core.ENTRY,minimum=177)
         proof('historical-scalar-coordinator',core.LEGACY_ENTRY,minimum=10)
         proof('raft-log-retention',core.RETENTION_ENTRY,minimum=1)
         proof('historical-version-policy',core.HISTORY_ENTRY,minimum=12)

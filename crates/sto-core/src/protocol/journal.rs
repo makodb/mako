@@ -11,6 +11,9 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod participant_codec;
+pub mod writers;
+
 pub const VERSION: u32 = 2;
 pub const MAX_VOLATILE_PREPARE_BYTES: usize = 128 * 1024 * 1024;
 
@@ -90,10 +93,6 @@ impl Outcome {
     }
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Journal commands own their bounded payloads and are passed by reference"
-)]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Record {
     Begin(Transaction),
@@ -110,14 +109,85 @@ pub enum Record {
         transaction: Transaction,
         outcome: Outcome,
     },
+    /// Appended tag; old Prepare records retain their exact encoding. A writer
+    /// claim and its redo become durable in the same journal transition.
+    PrepareWriter {
+        transaction: Transaction,
+        rows: Vec<Row>,
+        writer: crate::protocol::write_reservations::Claim,
+    },
+    /// Reserved writer ownership plus granted reader exclusion. The adapter
+    /// must freeze both before saving this record. Pending exclusion cannot use it.
+    PrepareExclusive {
+        transaction: Transaction,
+        rows: Vec<Row>,
+        writer: crate::protocol::write_reservations::Claim,
+    },
+    /// Reserved writer with both actual-reader and connection exclusion.
+    /// The participant must freeze all three before acknowledging this record.
+    PrepareConnectionExclusive {
+        transaction: Transaction,
+        rows: Vec<Row>,
+        writer: crate::protocol::write_reservations::Claim,
+    },
+    /// One immutable prepare for every catalog written by this participant.
+    /// Each claim retains its own mode and both exclusion flags.
+    PrepareCatalogs {
+        transaction: Transaction,
+        rows: Vec<Row>,
+        writers: writers::Writers,
+    },
 }
 impl Record {
     pub fn transaction(&self) -> &Transaction {
         match self {
             Self::Begin(transaction)
             | Self::Prepare { transaction, .. }
+            | Self::PrepareWriter { transaction, .. }
+            | Self::PrepareExclusive { transaction, .. }
+            | Self::PrepareConnectionExclusive { transaction, .. }
+            | Self::PrepareCatalogs { transaction, .. }
             | Self::Decide { transaction, .. }
             | Self::Complete { transaction, .. } => transaction,
+        }
+    }
+    pub fn prepared_rows(&self) -> Option<&[Row]> {
+        match self {
+            Self::Prepare { rows, .. }
+            | Self::PrepareWriter { rows, .. }
+            | Self::PrepareExclusive { rows, .. }
+            | Self::PrepareConnectionExclusive { rows, .. }
+            | Self::PrepareCatalogs { rows, .. } => Some(rows),
+            _ => None,
+        }
+    }
+    pub fn writer(&self) -> Option<&crate::protocol::write_reservations::Claim> {
+        match self {
+            Self::PrepareWriter { writer, .. }
+            | Self::PrepareExclusive { writer, .. }
+            | Self::PrepareConnectionExclusive { writer, .. } => Some(writer),
+            _ => None,
+        }
+    }
+    pub fn excludes_readers(&self) -> bool {
+        matches!(
+            self,
+            Self::PrepareExclusive { .. } | Self::PrepareConnectionExclusive { .. }
+        )
+    }
+    pub fn excludes_connections(&self) -> bool {
+        matches!(self, Self::PrepareConnectionExclusive { .. })
+    }
+    pub fn writers(&self) -> Option<&writers::Writers> {
+        match self {
+            Self::PrepareCatalogs { writers, .. } => Some(writers),
+            _ => None,
+        }
+    }
+    fn receipt(&self) -> Option<&crate::protocol::wire::GatewayReceipt> {
+        match self {
+            Self::Prepare { receipt, .. } => receipt.as_ref(),
+            _ => None,
         }
     }
 }
@@ -128,6 +198,34 @@ pub struct Participant {
     pub rows: Option<Vec<Row>>,
     pub outcome: Option<Outcome>,
     pub receipt: Option<crate::protocol::wire::GatewayReceipt>,
+    #[serde(default)]
+    pub writer: Option<crate::protocol::write_reservations::Claim>,
+    #[serde(default)]
+    pub reader_exclusion: bool,
+    #[serde(default)]
+    pub connection_exclusion: bool,
+    /// Mutually exclusive with the single-scope fields above.
+    #[serde(default)]
+    pub writers: Option<writers::Writers>,
+}
+
+impl Participant {
+    /// Normalize supported journal forms without dropping any saved protection.
+    pub fn saved_writers(&self) -> Result<Option<writers::Writers>> {
+        if !participant_codec::valid(self) {
+            return Err(invalid("invalid prepared ownership metadata"));
+        }
+        if let Some(writers) = &self.writers {
+            return Ok(Some(writers.clone()));
+        }
+        self.writer
+            .clone()
+            .map(|claim| {
+                writers::Writer::new(claim, self.reader_exclusion, self.connection_exclusion)
+                    .and_then(|writer| writers::Writers::new(vec![writer]))
+            })
+            .transpose()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -135,6 +233,7 @@ pub struct Entry {
     pub transaction: Transaction,
     pub begun: bool,
     pub decision: Option<Outcome>,
+    #[serde(with = "participant_codec")]
     pub participant: Option<Participant>,
 }
 impl Entry {
@@ -169,14 +268,29 @@ pub struct Transition {
 /// Check a journal result after a compare-and-set race. A conflicting command
 /// may consume a log position while the earlier transaction decision wins.
 pub fn acknowledge(record: &Record, entry: &Entry) -> Result<()> {
+    if entry
+        .participant
+        .as_ref()
+        .is_some_and(|p| !participant_codec::valid(p))
+    {
+        return Err(invalid("invalid prepared ownership metadata"));
+    }
     if entry.transaction != *record.transaction() {
         return Err(conflict("transaction ID belongs to another descriptor"));
     }
     let matches = match record {
         Record::Begin(_) => entry.begun,
-        Record::Prepare { rows, receipt, .. } => entry.participant.as_ref().is_some_and(|p| {
+        Record::Prepare { rows, .. }
+        | Record::PrepareWriter { rows, .. }
+        | Record::PrepareExclusive { rows, .. }
+        | Record::PrepareConnectionExclusive { rows, .. }
+        | Record::PrepareCatalogs { rows, .. } => entry.participant.as_ref().is_some_and(|p| {
             p.rows.as_ref() == Some(rows)
-                && p.receipt == *receipt
+                && p.receipt.as_ref() == record.receipt()
+                && p.writer.as_ref() == record.writer()
+                && p.reader_exclusion == record.excludes_readers()
+                && p.connection_exclusion == record.excludes_connections()
+                && p.writers.as_ref() == record.writers()
                 && p.outcome != Some(Outcome::Abort)
         }),
         Record::Decide { outcome, .. } => entry.decision == Some(*outcome),
@@ -213,6 +327,15 @@ pub fn transition(
     if transaction.durable != durable || transaction.member(owner).is_none() {
         return Err(invalid("transaction durability or participant mismatch"));
     }
+    if record.excludes_readers()
+        && record
+            .writer()
+            .is_none_or(|writer| writer.mode != crate::protocol::write_reservations::Mode::Reserved)
+    {
+        return Err(invalid(
+            "durable reader exclusion requires a Reserved writer",
+        ));
+    }
     let limit = if durable {
         crate::limits::MAX_TRANSACTION_BYTES
     } else {
@@ -231,6 +354,12 @@ pub fn transition(
     if prior.is_some_and(|entry| entry.transaction != *transaction) {
         return Err(conflict("transaction ID reused with different descriptor"));
     }
+    if prior
+        .and_then(|entry| entry.participant.as_ref())
+        .is_some_and(|p| !participant_codec::valid(p))
+    {
+        return Err(invalid("invalid prepared ownership metadata"));
+    }
     let mut entry = prior.cloned().unwrap_or_else(|| Entry {
         transaction: transaction.clone(),
         begun: false,
@@ -239,8 +368,8 @@ pub fn transition(
     });
     // Payload/schema validation stays at the adapter boundary. All temporal
     // transition policy below is the canonical executable Verus implementation.
-    if let Record::Prepare { rows, receipt, .. } = record {
-        if let Some(receipt) = receipt {
+    if let Some(rows) = record.prepared_rows() {
+        if let Some(receipt) = record.receipt() {
             receipt.validate()?;
             if transaction.members.len() != 1
                 || transaction.id.coordinator != owner
@@ -260,26 +389,36 @@ pub fn transition(
             row.validate()?;
             if row.commit_time != transaction.commit_time
                 || keys.insert((row.table, &row.key), ()).is_some()
+                || record.writers().is_some_and(|writers| {
+                    !writers.contains_key(u64::from(row.table), &row.key)
+                })
             {
                 return Err(invalid(
-                    "prepared rows have repeated keys or a different decision timestamp",
+                    "prepared rows have repeated keys, a different timestamp or no catalog claim",
                 ));
             }
         }
     }
     let command = match record {
         Record::Begin(_) => policy::Command::Begin,
-        Record::Prepare { .. } => policy::Command::Prepare,
+        Record::Prepare { .. }
+        | Record::PrepareWriter { .. }
+        | Record::PrepareExclusive { .. }
+        | Record::PrepareConnectionExclusive { .. }
+        | Record::PrepareCatalogs { .. } => policy::Command::Prepare,
         Record::Decide { outcome, .. } => policy::Command::Decide(outcome.decision()),
         Record::Complete { outcome, .. } => policy::Command::Complete(outcome.decision()),
     };
-    let exact_intent = match record {
-        Record::Prepare { rows, receipt, .. } => entry
-            .participant
-            .as_ref()
-            .is_some_and(|p| p.rows.as_ref() == Some(rows) && p.receipt == *receipt),
-        _ => false,
-    };
+    let exact_intent = record.prepared_rows().is_some_and(|rows| {
+        entry.participant.as_ref().is_some_and(|p| {
+            p.rows.as_deref() == Some(rows)
+                && p.receipt.as_ref() == record.receipt()
+                && p.writer.as_ref() == record.writer()
+                && p.reader_exclusion == record.excludes_readers()
+                && p.connection_exclusion == record.excludes_connections()
+                && p.writers.as_ref() == record.writers()
+        })
+    });
     let before = entry.policy_state();
     let change = policy::transition(
         before,
@@ -299,12 +438,21 @@ pub fn transition(
     let mut published = Vec::new();
     match record {
         Record::Begin(_) => entry.begun = change.next.begun,
-        Record::Prepare { rows, receipt, .. } => {
+        Record::Prepare { rows, .. }
+        | Record::PrepareWriter { rows, .. }
+        | Record::PrepareExclusive { rows, .. }
+        | Record::PrepareConnectionExclusive { rows, .. }
+        | Record::PrepareCatalogs { rows, .. } => {
+            let receipt = record.receipt();
             if !before.intent {
                 entry.participant = Some(Participant {
                     rows: Some(rows.clone()),
                     outcome: None,
-                    receipt: receipt.clone(),
+                    receipt: receipt.cloned(),
+                    writer: record.writer().cloned(),
+                    reader_exclusion: record.excludes_readers(),
+                    connection_exclusion: record.excludes_connections(),
+                    writers: record.writers().cloned(),
                 });
             }
         }
@@ -316,6 +464,10 @@ pub fn transition(
                 rows: None,
                 outcome: None,
                 receipt: None,
+                writer: None,
+                reader_exclusion: false,
+                connection_exclusion: false,
+                writers: None,
             });
             if change.publish {
                 published = participant

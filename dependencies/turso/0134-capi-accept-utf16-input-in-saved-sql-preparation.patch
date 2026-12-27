@@ -1,0 +1,440 @@
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index bbec43418aaab13507ef9329eca43ff1d6598c8e..97978e11289bfc45a476315f22e697670a1790dc 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -169,6 +169,8 @@ void *sqlite3_context_db_handle(void *_context);
+ int sqlite3_prepare_v2(sqlite3 *db, const char *sql, int _len, sqlite3_stmt **out_stmt, const char **_tail);
+ 
+ int sqlite3_prepare_v3(sqlite3 *db, const char *sql, int _len, unsigned int _prep_flags, sqlite3_stmt **out_stmt, const char **_tail);
++int sqlite3_prepare16_v2(sqlite3 *db, const void *sql, int nByte, sqlite3_stmt **out_stmt, const void **tail);
++int sqlite3_prepare16_v3(sqlite3 *db, const void *sql, int nByte, unsigned int prepFlags, sqlite3_stmt **out_stmt, const void **tail);
+ 
+ #define SQLITE_PREPARE_PERSISTENT 0x01
+ #define SQLITE_PREPARE_NORMALIZE  0x02
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 2865799c4f67ce9f336cf0dd14ed86d1a5d38df6..ef404ab37e38b2f5397f2a4c69dfc93c7c1ea9ff 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -23,6 +23,8 @@ pub use collation_factory::{
+     sqlite3_create_collation16,
+ };
+ mod scalar;
++mod prepare16;
++pub use prepare16::{sqlite3_prepare16_v2, sqlite3_prepare16_v3};
+ mod text64;
+ pub use text64::{
+     sqlite3_bind_text16, sqlite3_bind_text64, sqlite3_result_text16, sqlite3_result_text16be,
+diff --git a/bindings/c/src/prepare16.rs b/bindings/c/src/prepare16.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0701ecfc92c580aecd4cc34d19a2e20ebcaa12d2
+--- /dev/null
++++ b/bindings/c/src/prepare16.rs
+@@ -0,0 +1,106 @@
++//! UTF-16 SQL input for the saved-SQL preparation APIs.
++use super::*;
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_prepare16_v2(
++    db: *mut sqlite3,
++    sql: *const ffi::c_void,
++    n_byte: ffi::c_int,
++    out_stmt: *mut *mut sqlite3_stmt,
++    tail: *mut *const ffi::c_void,
++) -> ffi::c_int {
++    sqlite3_prepare16_v3(db, sql, n_byte, 0, out_stmt, tail)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_prepare16_v3(
++    db: *mut sqlite3,
++    sql: *const ffi::c_void,
++    n_byte: ffi::c_int,
++    prep_flags: ffi::c_uint,
++    out_stmt: *mut *mut sqlite3_stmt,
++    tail: *mut *const ffi::c_void,
++) -> ffi::c_int {
++    let _api = enter_db(db);
++    if !out_stmt.is_null() {
++        *out_stmt = std::ptr::null_mut();
++    }
++    if db.is_null() || sql.is_null() || out_stmt.is_null() {
++        return SQLITE_MISUSE;
++    }
++    {
++        let inner = (*db).inner.lock().unwrap();
++        if inner.e_open_state != SQLITE_STATE_OPEN || inner.connection().is_none() {
++            return SQLITE_MISUSE;
++        }
++    }
++    let sql = sql.cast::<u8>();
++    let mut length = 0usize;
++    // SQLite rounds an odd positive bound up to the end of its UTF-16 unit.
++    // Read bytes individually: the public API also accepts unaligned input.
++    while (n_byte < 0 || length < n_byte as usize)
++        && (*sql.add(length) != 0 || *sql.add(length + 1) != 0)
++    {
++        length += 2;
++    }
++    let input = std::slice::from_raw_parts(sql, length);
++    let encoding = if cfg!(target_endian = "little") { 2 } else { 3 };
++    let converted = text64::text_bytes(input, encoding).and_then(|mut bytes| {
++        bytes.try_reserve(1)?;
++        bytes.push(0);
++        Ok(bytes)
++    });
++    let bytes = match converted {
++        Ok(bytes) => bytes,
++        Err(error) => return set_db_err(&mut (*db).inner.lock().unwrap(), error),
++    };
++    let mut tail8 = std::ptr::null();
++    // SQLite applies the SQL length limit to the converted statement, not
++    // the original UTF-16 buffer or the text following its first statement.
++    let code = sqlite3_prepare_v3(
++        db,
++        bytes.as_ptr().cast(),
++        -1,
++        prep_flags,
++        out_stmt,
++        &mut tail8,
++    );
++    if !tail.is_null() && !tail8.is_null() {
++        let consumed = tail8.cast::<u8>().offset_from(bytes.as_ptr()) as usize;
++        *tail = sql.add(tail_offset(input, &bytes[..consumed])).cast();
++    }
++    code
++}
++
++fn tail_offset(input: &[u8], parsed: &[u8]) -> usize {
++    let mut characters = 0;
++    let mut cursor = 0;
++    while cursor < parsed.len() && parsed[cursor] != 0 {
++        let first = parsed[cursor];
++        cursor += 1;
++        if first >= 0xc0 {
++            while cursor < parsed.len() && parsed[cursor] & 0xc0 == 0x80 {
++                cursor += 1;
++            }
++        }
++        characters += 1;
++    }
++    // Match SQLite's native-unit tail calculation, including its treatment
++    // of a leading BOM. Conversion and tail accounting are separate rules.
++    let unit = |offset| u16::from_ne_bytes([input[offset], input[offset + 1]]);
++    cursor = 0;
++    for _ in 0..characters {
++        if cursor + 1 >= input.len() {
++            break;
++        }
++        let first = unit(cursor);
++        cursor += 2;
++        if (0xd800..0xdc00).contains(&first)
++            && cursor + 1 < input.len()
++            && (0xdc00..0xe000).contains(&unit(cursor))
++        {
++            cursor += 2;
++        }
++    }
++    cursor
++}
+diff --git a/bindings/c/tests/prepare16_allocation.rs b/bindings/c/tests/prepare16_allocation.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7fa237bd77a1a43ab925f660cb0d09c4804f63b1
+--- /dev/null
++++ b/bindings/c/tests/prepare16_allocation.rs
+@@ -0,0 +1,90 @@
++//! A failed UTF-16 SQL conversion must not publish a statement or change its tail.
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::ffi::c_void;
++use std::ptr;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use turso_sqlite3::*;
++
++struct FailingAllocator;
++static FAIL_SIZE: AtomicUsize = AtomicUsize::new(0);
++static FAILURES: AtomicUsize = AtomicUsize::new(0);
++
++fn fail(size: usize) -> bool {
++    if size != 0
++        && FAIL_SIZE
++            .compare_exchange(size, 0, Ordering::SeqCst, Ordering::SeqCst)
++            .is_ok()
++    {
++        FAILURES.fetch_add(1, Ordering::SeqCst);
++        true
++    } else {
++        false
++    }
++}
++
++unsafe impl GlobalAlloc for FailingAllocator {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        if fail(layout.size()) {
++            ptr::null_mut()
++        } else {
++            unsafe { System.alloc(layout) }
++        }
++    }
++    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
++        if fail(layout.size()) {
++            ptr::null_mut()
++        } else {
++            unsafe { System.alloc_zeroed(layout) }
++        }
++    }
++    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
++        if fail(size) {
++            ptr::null_mut()
++        } else {
++            unsafe { System.realloc(pointer, layout, size) }
++        }
++    }
++    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
++        unsafe { System.dealloc(pointer, layout) }
++    }
++}
++
++#[global_allocator]
++static ALLOCATOR: FailingAllocator = FailingAllocator;
++
++#[test]
++fn failed_conversion_preserves_tail_and_allows_retry() {
++    unsafe {
++        let mut db = ptr::null_mut();
++        assert_eq!(sqlite3_open(c":memory:".as_ptr(), &mut db), SQLITE_OK);
++        let query = format!("SELECT '{}'", "x".repeat(1073));
++        let input: Vec<u16> = query.encode_utf16().chain(Some(0)).collect();
++        for v3 in [false, true] {
++            let mut statement = ptr::dangling_mut();
++            let sentinel = ptr::dangling::<c_void>();
++            let mut tail = sentinel;
++            FAILURES.store(0, Ordering::SeqCst);
++            FAIL_SIZE.store((input.len() - 1) * 4 + 1, Ordering::SeqCst);
++            let code = if v3 {
++                sqlite3_prepare16_v3(db, input.as_ptr().cast(), -1, 1, &mut statement, &mut tail)
++            } else {
++                sqlite3_prepare16_v2(db, input.as_ptr().cast(), -1, &mut statement, &mut tail)
++            };
++            FAIL_SIZE.store(0, Ordering::SeqCst);
++            assert_eq!(FAILURES.load(Ordering::SeqCst), 1);
++            assert_eq!(code, SQLITE_NOMEM);
++            assert_eq!(sqlite3_errcode(db), SQLITE_NOMEM);
++            assert!(statement.is_null());
++            assert_eq!(tail, sentinel);
++            assert!(sqlite3_next_stmt(db, ptr::null_mut()).is_null());
++            assert_eq!(
++                sqlite3_prepare16_v2(db, input.as_ptr().cast(), -1, &mut statement, &mut tail),
++                SQLITE_OK
++            );
++            assert_eq!(sqlite3_step(statement), SQLITE_ROW);
++            assert_eq!(sqlite3_column_bytes(statement, 0), 1073);
++            assert_eq!(sqlite3_finalize(statement), SQLITE_OK);
++        }
++        assert_eq!(sqlite3_close(db), SQLITE_OK);
++    }
++}
+diff --git a/bindings/c/tests/sqlite3_prepare16_bounds_tests.c b/bindings/c/tests/sqlite3_prepare16_bounds_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f0b14479b1e1c97199fb7ec082c66220e6ef501
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_prepare16_bounds_tests.c
+@@ -0,0 +1,41 @@
++#define _GNU_SOURCE
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <unistd.h>
++#include <uchar.h>
++
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int mode = atoi(argv[1]);
++    assert(mode >= 0 && mode < 8);
++    long page = sysconf(_SC_PAGESIZE);
++    assert(page > 100);
++    unsigned char *memory = mmap(NULL, (size_t)page * 2, PROT_READ | PROT_WRITE,
++                                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    assert(memory != MAP_FAILED);
++    assert(mprotect(memory + page, (size_t)page, PROT_NONE) == 0);
++    static const char16_t sql[] = u"SELECT 'é😀'";
++    int bound = mode / 2;
++    size_t size = sizeof(sql) - (bound == 0 ? 0 : 2);
++    void *input = memory + page - size;
++    memcpy(input, sql, size);
++    int count = bound == 0 ? -1 : bound == 1 ? (int)size : bound == 2 ? (int)size - 1 : 0;
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    sqlite3_stmt *stmt = NULL;
++    const void *tail = input;
++    int rc = mode & 1 ? sqlite3_prepare16_v3(db, input, count, 0, &stmt, &tail)
++                      : sqlite3_prepare16_v2(db, input, count, &stmt, &tail);
++    int step = stmt ? sqlite3_step(stmt) : -1;
++    int bytes = step == SQLITE_ROW ? sqlite3_column_bytes(stmt, 0) : -1;
++    int finalized = sqlite3_finalize(stmt);
++    printf("{\"prepare\":%d,\"tail\":%ld,\"step\":%d,\"bytes\":%d,\"finalize\":%d}\n",
++           rc, (long)((const unsigned char *)tail - (const unsigned char *)input), step, bytes, finalized);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    assert(munmap(memory, (size_t)page * 2) == 0);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_prepare16_tests.c b/bindings/c/tests/sqlite3_prepare16_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..94dd802866b6171e35160e112280ab3d4268b51b
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_prepare16_tests.c
+@@ -0,0 +1,125 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <uchar.h>
++
++static int mode;
++static int prepare(sqlite3 *db, const void *sql, int count, sqlite3_stmt **stmt,
++                   const void **tail) {
++    if (mode & 1) return sqlite3_prepare16_v3(db, sql, count, 1, stmt, tail);
++    return sqlite3_prepare16_v2(db, sql, count, stmt, tail);
++}
++static uint64_t hash_bytes(const unsigned char *bytes, int count) {
++    uint64_t hash = 0;
++    for (int i = 0; i < count; i++) hash = (hash * 31 + bytes[i]) % 1000000007;
++    return hash;
++}
++static void observe(sqlite3 *db, unsigned item, const char16_t *text, int count,
++                    int limit, int reprepare) {
++    size_t units = 0;
++    while (text[units]) units++;
++    int shape = mode / 2, bom = shape == 1 || shape == 2;
++    size_t offset = shape == 3 ? 1 : 0;
++    unsigned char *storage = malloc(2 * (units + 2) + offset);
++    assert(storage);
++    unsigned char *sql = storage + offset;
++    for (size_t i = 0; i < units + (size_t)bom + 1; i++) {
++        uint16_t unit = bom && i == 0 ? 0xfeff : text[i - (size_t)bom];
++        if (shape == 2) unit = (uint16_t)((unit << 8) | (unit >> 8));
++        memcpy(sql + 2 * i, &unit, 2);
++    }
++    int length = count == -2 ? (int)(2 * (units + (size_t)bom)) : count;
++    if (count >= 0 && count != 0) length += 2 * bom;
++    sqlite3_limit(db, SQLITE_LIMIT_SQL_LENGTH, limit);
++    sqlite3_stmt *stmt = NULL;
++    const void *tail = sql;
++    int rc = prepare(db, sql, length, &stmt, &tail);
++    int error = sqlite3_extended_errcode(db);
++    ptrdiff_t consumed = (const unsigned char *)tail - sql;
++    uint64_t saved = stmt ? hash_bytes((const unsigned char *)sqlite3_sql(stmt),
++                                      (int)strlen(sqlite3_sql(stmt))) : 0;
++    free(storage);
++    sqlite3_limit(db, SQLITE_LIMIT_SQL_LENGTH, 1000000000);
++    if (reprepare) {
++        assert(sqlite3_exec(db, "ALTER TABLE t ADD COLUMN extra DEFAULT 7", NULL, NULL, NULL) == SQLITE_OK);
++    }
++    int step = rc, rows = 0, reset = 0;
++    uint64_t hash = 0;
++    if (stmt) {
++        while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
++            assert(++rows < 100);
++            for (int column = 0; column < sqlite3_column_count(stmt); column++) {
++                const unsigned char *p = sqlite3_column_text(stmt, column);
++                int n = sqlite3_column_bytes(stmt, column);
++                hash = (hash * 31 + hash_bytes(p, n)) % 1000000007;
++            }
++        }
++        reset = sqlite3_reset(stmt);
++    }
++    int finalized = sqlite3_finalize(stmt);
++    printf("{\"item\":%u,\"prepare\":%d,\"error\":%d,\"tail\":%td,\"saved\":%llu,\"step\":%d,\"rows\":%d,\"hash\":%llu,\"reset\":%d,\"finalize\":%d}\n",
++           item, rc, error, consumed, (unsigned long long)saved, step, rows,
++           (unsigned long long)hash, reset, finalized);
++}
++static int factory_calls;
++static int compare(void *context, int na, const void *a, int nb, const void *b) {
++    (void)context;
++    int result = memcmp(a, b, (size_t)(na < nb ? na : nb));
++    return result ? result : (na > nb) - (na < nb);
++}
++static void needed(void *context, sqlite3 *db, int encoding, const char *name) {
++    assert(context == db && encoding == SQLITE_UTF8 && !strcmp(name, "app_order"));
++    factory_calls++;
++    sqlite3_stmt *stmt = NULL;
++    assert(prepare(db, u"SELECT 47", -1, &stmt, NULL) == SQLITE_OK);
++    assert(sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt, 0) == 47);
++    assert(sqlite3_finalize(stmt) == SQLITE_OK);
++    assert(sqlite3_create_collation(db, name, SQLITE_UTF8, NULL, compare) == SQLITE_OK);
++}
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    mode = atoi(argv[1]);
++    assert(mode >= 0 && mode < 8);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_exec(db, "CREATE TABLE t(v); INSERT INTO t VALUES(9)", NULL, NULL, NULL) == SQLITE_OK);
++    static const struct { const char16_t *sql; int count, limit; } cases[] = {
++        {u"SELECT 1; SELECT 2", -1, 1000},
++        {u"SELECT 'é中😀'; SELECT 2", -1, 1000},
++        {u"/*é😀*/ SELECT 'a''b'; SELECT 2", -1, 1000},
++        {u"SELECT 1 AS \"é😀\"; SELECT 2", -1, 1000},
++        {u"SELECT 1\0; SELECT 2", 40, 1000},
++        {u" ; ; SELECT 3; ; SELECT 2", -1, 1000},
++        {u"", -1, 1000},
++        {u"  /*é😀*/  ", -1, 1000},
++        {u"SELECT FROM t; SELECT 2", -1, 1000},
++        {u"SELECT 1; malformed sql", -1, 1000},
++        {u"SELECT 'é中😀'", -2, 1000},
++        {u"SELECT 1; SELECT 2", 17, 1000},
++        {u"SELECT 1; SELECT 2", 18, 1000},
++        {u"SELECT 1", 0, 1000},
++        {u"SELECT 1", 2, 1000},
++        {u"SELECT 1; /*more than ten bytes*/", -1, 10},
++        {u"SELECT 123456789012345", -1, 10},
++        {u"SELECT ?1, :name; SELECT 2", -1, 1000},
++        {u"--é😀\nSELECT 4", -1, 1000},
++        {u"SELECT * FROM t", -1, 1000}
++    };
++    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
++        observe(db, i, cases[i].sql, cases[i].count, cases[i].limit, i == 19);
++    }
++    sqlite3_stmt *stmt = (sqlite3_stmt *)(uintptr_t)1;
++    const void *tail = (const void *)(uintptr_t)1;
++    int rc = prepare(db, NULL, 0, &stmt, &tail);
++    printf("{\"item\":20,\"prepare\":%d,\"statement_null\":%d,\"tail_unchanged\":%d}\n",
++           rc, stmt == NULL, tail == (const void *)(uintptr_t)1);
++    assert(sqlite3_collation_needed(db, db, needed) == SQLITE_OK);
++    observe(db, 21, u"SELECT 'b' COLLATE app_order > 'a'", -1, 1000, 0);
++    printf("{\"item\":22,\"factory_calls\":%d}\n", factory_calls);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/docs/sql-reference/expressions.mdx b/docs/sql-reference/expressions.mdx
+index 90e6c3656c8a4182fc822a4d346a46cf8452b7c1..74c186d72513cde7ab8815ac69ab26bb1ffaf881 100644
+--- a/docs/sql-reference/expressions.mdx
++++ b/docs/sql-reference/expressions.mdx
+@@ -8,6 +8,23 @@ sidebarTitle: Expressions
+ 
+ Expressions are combinations of values, operators, and functions that Turso evaluates to produce a result. Expressions appear in many SQL clauses including SELECT columns, WHERE conditions, ORDER BY, GROUP BY, HAVING, CHECK constraints, and DEFAULT values.
+ 
++## UTF-16 SQL input
++
++The C API accepts UTF-16 SQL through `sqlite3_prepare16_v2` and
++`sqlite3_prepare16_v3`. Input uses native byte order unless a leading byte-order
++mark selects another order. A negative length reads through the UTF-16 zero
++terminator. Positive lengths count bytes; SQLite rounds an odd bound up to the
++end of that code unit. Input can be unaligned.
++
++The returned tail points into the original input using SQLite's character-count
++rules, including its BOM behavior. The prepared statement owns its converted
++SQL and retains automatic schema reprepare. SQL length limits apply to the
++converted UTF-8 statement. A conversion allocation failure returns `SQLITE_NOMEM`,
++leaves the statement null, and preserves the caller's tail pointer.
++
++Database text encoding remains UTF-8. The legacy `sqlite3_prepare16` entry point
++and UTF-16 database encoding remain compatibility work.
++
+ ## Bound parameters
+ 
+ A prepared statement can read values supplied through numbered or named

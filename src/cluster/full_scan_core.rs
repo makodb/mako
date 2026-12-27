@@ -9,6 +9,7 @@ use crate::routing_codec_proofs::{blob, word32, word64};
 use crate::types::{Grant, Status, TxnId};
 use vstd::prelude::*;
 verus! {
+// Three maximum-length key bounds plus identity and HLC metadata.
 pub const REQUEST_CAPACITY: usize = 3 * 1024 * 1024 + 4096;
 // One 16 MiB native value, its key/version and the checked page envelope.
 // Runtime asserts this independent component's contract against STO limits.

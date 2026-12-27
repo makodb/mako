@@ -1,0 +1,48 @@
+diff --git a/bindings/c/tests/sqlite3_trigger_compile_order_tests.c b/bindings/c/tests/sqlite3_trigger_compile_order_tests.c
+index 7f543c887..c5df2e7c2 100644
+--- a/bindings/c/tests/sqlite3_trigger_compile_order_tests.c
++++ b/bindings/c/tests/sqlite3_trigger_compile_order_tests.c
+@@ -7,8 +7,9 @@ static void setup(sqlite3 *db,const char *sql){int rc=sqlite3_exec(db,sql,0,0,0)
+ static void quote(const char *s){putchar('"');for(;*s;s++){unsigned char c=*s;if(c=='"'||c=='\\')putchar('\\');if(c<32)printf("\\u%04x",c);else putchar(c);}putchar('"');}
+ static sqlite3 *open_db(void){sqlite3 *db=0;assert(sqlite3_open(":memory:",&db)==0);assert(sqlite3_create_function_v2(db,"mark",1,SQLITE_UTF8,0,mark,0,0,0)==0);setup(db,"CREATE TABLE t(v);CREATE TABLE u(v)");return db;}
+ static void observe(sqlite3 *db,const char *group,int kind,int n,int limit){sqlite3_stmt *s=0;sqlite3_limit(db,SQLITE_LIMIT_LENGTH,limit);int rc=sqlite3_prepare_v2(db,"INSERT INTO t VALUES(1)",-1,&s,0);printf("{\"group\":\"%s\",\"kind\":%d,\"n\":%d,\"limit\":%d,\"prepare\":%d,\"message\":",group,kind,n,limit,rc);quote(sqlite3_errmsg(db));printf(",\"finalize\":%d}\n",sqlite3_finalize(s));assert(sqlite3_close(db)==0);}
+-int main(void){const int limits[]={30,32,64,69,70,71,72,73,80,128};
++int main(int argc,char **argv){assert(argc==1||argc==2);const char *selected=argc==2?argv[1]:"all";int matched=0;const int limits[]={30,32,64,69,70,71,72,73,80,128};
+  for(int kind=0;kind<4;kind++)for(int n=56;n<=62;n++)for(unsigned k=0;k<sizeof limits/sizeof *limits;k++){
++  char mode[64];snprintf(mode,sizeof mode,"name-%d-%d",kind,n);if(strcmp(selected,"all")&&strcmp(selected,mode))continue;matched++;
+   sqlite3 *db=open_db();char name[256],sql[512];int at=0;for(int i=0;i<n;i++){char c=i==0&&(kind&1)?'"':'a';name[at++]=c;if(c=='"')name[at++]=c;}name[at]=0;
+   snprintf(sql,sizeof sql,"CREATE TRIGGER \"%s\" AFTER INSERT ON t WHEN %d BEGIN SELECT mark(1);END",name,kind/2);setup(db,sql);observe(db,"names",kind,n,limits[k]);
+  }
+@@ -23,7 +24,8 @@ int main(void){const int limits[]={30,32,64,69,70,71,72,73,80,128};
+  "SELECT CASE WHEN 1 THEN ';BEGIN END' ELSE 'é' END;SELECT           mark(1)"
+  };
+  for(int kind=0;kind<8;kind++)for(int n=0;n<2;n++)for(unsigned k=0;k<sizeof limits/sizeof *limits;k++){
++  char mode[64];snprintf(mode,sizeof mode,"order-%d-%d",kind,n);if(strcmp(selected,"all")&&strcmp(selected,mode))continue;matched++;
+   sqlite3 *db=open_db();char sql[1024];snprintf(sql,sizeof sql,"CREATE TRIGGER tr AFTER INSERT ON t %s BEGIN %s;END",n?"WHEN new.absent":"",body[kind]);setup(db,sql);observe(db,"order",kind,n,limits[k]);
+  }
+- return 0;
++ assert(matched>0);return 0;
+ }
+diff --git a/bindings/c/tests/sqlite3_trigger_trace_limits_tests.c b/bindings/c/tests/sqlite3_trigger_trace_limits_tests.c
+index fbd7d96f4..a8cedbc7a 100644
+--- a/bindings/c/tests/sqlite3_trigger_trace_limits_tests.c
++++ b/bindings/c/tests/sqlite3_trigger_trace_limits_tests.c
+@@ -6,9 +6,10 @@ static int calls;
+ static void mark(sqlite3_context *c,int n,sqlite3_value **v){assert(n==1);(void)v;calls++;sqlite3_result_int(c,1);}
+ static void setup(sqlite3 *db,const char *sql){int rc=sqlite3_exec(db,sql,0,0,0);if(rc)fprintf(stderr,"%d %s: %s\n",rc,sqlite3_errmsg(db),sql);assert(rc==0);}
+ static void quote(const char *s){putchar('"');for(;*s;s++){unsigned char c=*s;if(c=='"'||c=='\\')putchar('\\');if(c<32)printf("\\u%04x",c);else putchar(c);}putchar('"');}
+-int main(void){
++int main(int argc,char **argv){assert(argc==1||argc==2);const char *selected=argc==2?argv[1]:"all";int matched=0;
+  const int limits[]={30,32,64,69,70,71,72,73,80,128};
+  for(int kind=0;kind<5;kind++)for(int length=64;length<=74;length++)for(unsigned k=0;k<sizeof limits/sizeof *limits;k++){
++  char mode[64];snprintf(mode,sizeof mode,"trace-%d-%d",kind,length);if(strcmp(selected,"all")&&strcmp(selected,mode))continue;matched++;
+   sqlite3 *db=0;assert(sqlite3_open(":memory:",&db)==0);assert(sqlite3_create_function_v2(db,"mark",1,SQLITE_UTF8,0,mark,0,0,0)==0);setup(db,"CREATE TABLE t(v)");
+   char cmd[512],sql[1024];const char *end=kind==4?"mark(';é')":"mark(1)";int pad=length-7-(int)strlen(end);assert(pad>=4);strcpy(cmd,"SELECT ");
+   if(kind==2){strcat(cmd,"/*");memset(cmd+9,'x',pad-4);cmd[9+pad-4]=0;strcat(cmd,"*/");}
+@@ -18,5 +19,5 @@ int main(void){
+   calls=0;sqlite3_limit(db,SQLITE_LIMIT_LENGTH,limits[k]);sqlite3_stmt *stmt=0;int rc=sqlite3_prepare_v2(db,"INSERT INTO t VALUES(1)",-1,&stmt,0);char error[256];snprintf(error,sizeof error,"%s",sqlite3_errmsg(db));int step=stmt?sqlite3_step(stmt):-1;
+   printf("{\"kind\":%d,\"length\":%d,\"limit\":%d,\"prepare\":%d,\"message\":",kind,length,limits[k],rc);quote(error);printf(",\"step\":%d,\"calls\":%d,\"finalize\":%d}\n",step,calls,sqlite3_finalize(stmt));assert(sqlite3_close(db)==0);
+  }
+- return 0;
++ assert(matched>0);return 0;
+ }

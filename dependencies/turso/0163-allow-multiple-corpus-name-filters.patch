@@ -1,0 +1,210 @@
+From 9aedfa5728fb2ace6c8fd0254c245fe5ff507caa Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 01:48:23 +0000
+Subject: [PATCH] sqltest: combine repeated name filters in one run
+
+Run each selected occurrence once so focused SQL regressions can share the fixture cache across files and database configurations.
+---
+ docs/sql-reference/compatibility.mdx |  7 ++++
+ testing/sqltest/docs/cli-usage.md    |  9 ++++-
+ testing/sqltest/src/cli.rs           | 10 ++---
+ testing/sqltest/src/runner/mod.rs    | 60 ++++++++++++++++++++--------
+ 4 files changed, 62 insertions(+), 24 deletions(-)
+
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index fa5b3cc53..6d042a4db 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -452,3 +452,10 @@ converting it. `sqlite3_value_numeric_type` applies numeric affinity to a
+ complete numeric string. On success it changes the value's type and discards
+ the old text representation. Decimal and exponent forms remain floating
+ point even when their value is integral.
++
++## Selecting compatibility tests
++
++The `sqltest run` command accepts multiple `--filter` arguments. It runs
++the union of matching names, so a test matching two patterns runs once
++for each database configuration. The separate `--snapshot-filter`
++still applies to snapshots. See the [runner guide](../../testing/sqltest/docs/cli-usage.md#filter-patterns).
+diff --git a/testing/sqltest/docs/cli-usage.md b/testing/sqltest/docs/cli-usage.md
+index c6c2b5fda..3df6da413 100644
+--- a/testing/sqltest/docs/cli-usage.md
++++ b/testing/sqltest/docs/cli-usage.md
+@@ -46,7 +46,7 @@ sqltest run <PATHS>... [OPTIONS]
+ | `--backend <NAME>` | | `rust` for `sqltest`, `tursopg-embedded` for `sqltest-pg` | Where the tests run: `rust` (only `sqltest`), `tursopg-embedded` (only `sqltest-pg`), `cli`, `js`, `tursopg`, or `postgres` (see [Backends](#backends)) |
+ | `--binary <PATH>` | | `tursodb` | Path to the tursodb CLI binary |
+ | `--fail-fast` | | | Stop at the first failed test or error |
+-| `--filter <PATTERN>` | `-f` | | Filter tests by name (glob pattern) |
++| `--filter <PATTERN>` | `-f` | | Match any supplied name pattern (repeatable) |
+ | `--jobs <N>` | `-j` | CPU count | Maximum concurrent test jobs |
+ | `--output <FORMAT>` | `-o` | `pretty` | Output format: `pretty` or `json` |
+ | `--timeout <SECS>` | | `30` | Timeout per query in seconds |
+@@ -184,7 +184,12 @@ Machine-readable output for CI integration:
+ 
+ ## Filter Patterns
+ 
+-The `--filter` option supports simple glob patterns:
++Repeat `--filter` to select several names or glob patterns in one run.
++For example, `sqltest run suite.sqltest -f 'insert-*' -f update-row` runs
++both groups. Overlapping filters select a case once per database configuration.
++An additional `--snapshot-filter` still restricts snapshots.
++
++The following patterns show how matching works.
+ 
+ | Pattern | Matches |
+ |---------|---------|
+diff --git a/testing/sqltest/src/cli.rs b/testing/sqltest/src/cli.rs
+index ff88f1465..837e50212 100644
+--- a/testing/sqltest/src/cli.rs
++++ b/testing/sqltest/src/cli.rs
+@@ -52,9 +52,9 @@ enum Commands {
+         #[arg(long)]
+         js_script: Option<PathBuf>,
+ 
+-        /// Filter tests by name pattern
++        /// Run names matching any supplied pattern. Repeat to combine filters.
+         #[arg(short, long)]
+-        filter: Option<String>,
++        filter: Vec<String>,
+ 
+         /// Number of parallel jobs
+         #[arg(short, long, default_value_t = num_cpus::get())]
+@@ -363,7 +363,7 @@ async fn run_tests(
+     binary: PathBuf,
+     node: PathBuf,
+     js_script: Option<PathBuf>,
+-    filter: Option<String>,
++    filter: Vec<String>,
+     jobs: usize,
+     output_format: String,
+     timeout: u64,
+@@ -464,9 +464,7 @@ async fn run_tests(
+         .with_mvcc(mvcc)
+         .with_snapshot_update_mode(snapshot_mode)
+         .with_fail_fast(fail_fast);
+-    if let Some(f) = filter {
+-        config = config.with_filter(f);
+-    }
++    config.filters = filter;
+     if let Some(f) = snapshot_filter {
+         config = config.with_snapshot_filter(f);
+     }
+diff --git a/testing/sqltest/src/runner/mod.rs b/testing/sqltest/src/runner/mod.rs
+index a38397a0f..0d630bb9e 100644
+--- a/testing/sqltest/src/runner/mod.rs
++++ b/testing/sqltest/src/runner/mod.rs
+@@ -1001,8 +1001,8 @@ impl RunSummary {
+ pub struct RunnerConfig {
+     /// Maximum concurrent jobs
+     pub max_jobs: usize,
+-    /// Test name filter (glob pattern)
+-    pub filter: Option<String>,
++    /// Select names matching any pattern. An empty list selects all names.
++    pub filters: Vec<String>,
+     /// Whether MVCC mode is enabled
+     pub mvcc: bool,
+     /// Snapshot update mode (Auto, New, Always, No)
+@@ -1020,7 +1020,7 @@ impl Default for RunnerConfig {
+     fn default() -> Self {
+         Self {
+             max_jobs: num_cpus::get(),
+-            filter: None,
++            filters: Vec::new(),
+             mvcc: false,
+             snapshot_update_mode: SnapshotUpdateMode::Auto,
+             snapshot_filter: None,
+@@ -1037,10 +1037,18 @@ impl RunnerConfig {
+     }
+ 
+     pub fn with_filter(mut self, filter: impl Into<String>) -> Self {
+-        self.filter = Some(filter.into());
++        self.filters = vec![filter.into()];
+         self
+     }
+ 
++    fn selects(&self, name: &str) -> bool {
++        self.filters.is_empty()
++            || self
++                .filters
++                .iter()
++                .any(|filter| matches_filter(name, filter))
++    }
++
+     pub fn with_mvcc(mut self, mvcc: bool) -> Self {
+         self.mvcc = mvcc;
+         self
+@@ -1110,10 +1118,8 @@ impl<B: SqlBackend + 'static> TestRunner<B> {
+             // For each test
+             for test in &test_file.tests {
+                 // Apply filter if present
+-                if let Some(ref filter) = self.config.filter {
+-                    if !matches_filter(&test.name, filter) {
+-                        continue;
+-                    }
++                if !self.config.selects(&test.name) {
++                    continue;
+                 }
+ 
+                 // Skip tests that don't match the current backend
+@@ -1194,10 +1200,8 @@ impl<B: SqlBackend + 'static> TestRunner<B> {
+                 }
+ 
+                 // Also check the regular filter (it applies to both tests and snapshots)
+-                if let Some(ref filter) = self.config.filter {
+-                    if !matches_filter(&snapshot.name, filter) {
+-                        continue;
+-                    }
++                if !self.config.selects(&snapshot.name) {
++                    continue;
+                 }
+ 
+                 // Skip snapshots that don't match the current backend
+@@ -1259,10 +1263,8 @@ impl<B: SqlBackend + 'static> TestRunner<B> {
+         if let Some(db_config) = test_file.databases.first() {
+             for matrix in &test_file.matrices {
+                 for expansion in matrix.expand() {
+-                    if let Some(ref filter) = self.config.filter {
+-                        if !matches_filter(&expansion.name, filter) {
+-                            continue;
+-                        }
++                    if !self.config.selects(&expansion.name) {
++                        continue;
+                     }
+ 
+                     let backend = Arc::clone(&self.backend);
+@@ -1731,6 +1733,32 @@ mod tests {
+         }
+     }
+ 
++    #[tokio::test]
++    async fn overlapping_filters_schedule_each_selected_case_once() {
++        let counts = Arc::new(ExecutionCounts::default());
++        let runner = TestRunner::new(CountingBackend {
++            counts: Arc::clone(&counts),
++            fail_create: false,
++            yield_queries: false,
++        })
++        .with_config(RunnerConfig {
++            max_jobs: 1,
++            filters: vec!["case-3".into(), "case-1*".into(), "case-10".into()],
++            ..RunnerConfig::default()
++        });
++        let results = runner
++            .run_loaded_tests(counting_tests(12, false), |_| {})
++            .await
++            .unwrap();
++        let names: Vec<_> = results
++            .iter()
++            .flat_map(|file| &file.results)
++            .map(|result| result.name.as_str())
++            .collect();
++        assert_eq!(names, ["case-1", "case-3", "case-10", "case-11"]);
++        assert_eq!(counts.created.load(Ordering::SeqCst), 4);
++    }
++
+     #[test]
+     fn test_matches_filter_exact() {
+         assert!(matches_filter("select-test", "select-test"));
+-- 
+2.43.0
+

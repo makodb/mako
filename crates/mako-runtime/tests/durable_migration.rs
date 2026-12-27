@@ -253,6 +253,7 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
                 initial: Vec::new(),
                 tables: vec![
                     TableSpec {
+                        access: Default::default(),
                         id: 1,
                         name: "raw".into(),
                         kind: Kind::Governed,
@@ -260,6 +261,7 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
                         initial_owner: 0,
                     },
                     TableSpec {
+                        access: Default::default(),
                         id: 2,
                         name: "warehouse".into(),
                         kind: Kind::Governed,
@@ -456,6 +458,7 @@ fn local_configs(
         .collect();
     let tables = vec![
         TableSpec {
+            access: Default::default(),
             id: 1,
             name: "raw".into(),
             kind: Kind::Governed,
@@ -463,6 +466,7 @@ fn local_configs(
             initial_owner: 0,
         },
         TableSpec {
+            access: Default::default(),
             id: 2,
             name: "warehouse".into(),
             kind: Kind::Governed,

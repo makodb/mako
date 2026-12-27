@@ -1,0 +1,3799 @@
+diff --git a/ast/lib.rs b/ast/lib.rs
+index 863b4834d..c5ac90451 100644
+--- a/ast/lib.rs
++++ b/ast/lib.rs
+@@ -730,6 +730,10 @@ pub struct Variable {
+     /// they use a column's collation.
+     #[cfg_attr(feature = "serde", serde(default))]
+     pub col_collation: Option<Box<str>>,
++    /// A trigger's OLD/NEW rowid or rowid-alias parameter. Unlike other
++    /// trigger columns, it retains INTEGER comparison affinity.
++    #[cfg_attr(feature = "serde", serde(default))]
++    pub is_rowid: bool,
+     /// True for an explicit `?N` marker. Numbered markers carry no allocated
+     /// name; their "?N" spelling is derived from the index on demand.
+     #[cfg_attr(feature = "serde", serde(default))]
+@@ -743,6 +747,7 @@ impl Variable {
+             name: None,
+             custom_type: None,
+             col_collation: None,
++            is_rowid: false,
+             numbered: false,
+         }
+     }
+@@ -754,6 +759,7 @@ impl Variable {
+             name: None,
+             custom_type: None,
+             col_collation: None,
++            is_rowid: false,
+             numbered: true,
+         }
+     }
+@@ -770,6 +776,7 @@ impl Variable {
+             name: None,
+             custom_type: custom_type.map(Box::new),
+             col_collation: col_collation.map(Into::into),
++            is_rowid: false,
+             numbered: false,
+         }
+     }
+@@ -780,6 +787,7 @@ impl Variable {
+             name: Some(name.into()),
+             custom_type: None,
+             col_collation: None,
++            is_rowid: false,
+             numbered: false,
+         }
+     }
+@@ -2343,6 +2351,8 @@ pub enum PragmaName {
+     PageSize,
+     /// make connection query only
+     QueryOnly,
++    /// Permit a trigger to invoke itself, directly or through another trigger.
++    RecursiveTriggers,
+     /// Returns schema version of the database file.
+     SchemaVersion,
+     /// Deprecated: control whether unaliased column names omit the table name prefix
+diff --git a/core/connection.rs b/core/connection.rs
+index 3f99e8504..4aea6d1e7 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -452,6 +452,8 @@ pub struct Connection {
+     /// can skip the catalog locks while no such pager can exist.
+     pub(super) has_non_main_pagers: AtomicBool,
+     pub(super) query_only: AtomicBool,
++    pub(super) recursive_triggers: AtomicBool,
++    pub(crate) cursor_pins: Arc<crate::vdbe::cursor_pins::CursorPins>,
+     /// True while a READ ONLY transaction is active. Cleared when the
+     /// transaction ends (COMMIT, ROLLBACK, or any implicit rollback).
+     /// Unlike query_only, this is per-transaction: it resets automatically
+@@ -3635,6 +3637,16 @@ impl Connection {
+         self.pager.load().clone()
+     }
+
++    pub(crate) fn recursive_triggers(&self) -> bool {
++        self.recursive_triggers.load(Ordering::SeqCst)
++    }
++
++    pub(crate) fn set_recursive_triggers(&self, enabled: bool) {
++        // The setter's Expire instruction invalidates compiled statements.
++        // Preparing it alone changes only the flag, as in SQLite.
++        self.recursive_triggers.store(enabled, Ordering::SeqCst);
++    }
++
+     pub fn get_query_only(&self) -> bool {
+         self.is_query_only()
+     }
+diff --git a/core/database.rs b/core/database.rs
+index 4f27e0b0a..c3225d2f7 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3096,6 +3096,8 @@ impl Database {
+             search_path: RwLock::new(None),
+             has_non_main_pagers: AtomicBool::new(false),
+             query_only: AtomicBool::new(false),
++            recursive_triggers: AtomicBool::new(false),
++            cursor_pins: Arc::new(crate::vdbe::cursor_pins::CursorPins::default()),
+             tx_read_only: AtomicBool::new(false),
+             vdbe_trace: AtomicBool::new(false),
+             dml_require_where: AtomicBool::new(false),
+diff --git a/core/error.rs b/core/error.rs
+index 3151ec4a9..da8deda2c 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -13,6 +13,8 @@ pub enum ConstraintKind {
+     Trigger,
+     /// A value whose type does not match a STRICT table's column type.
+     Datatype,
++    /// A trigger tried to move a cursor pinned by UPDATE OR REPLACE.
++    Pinned,
+     Other,
+ }
+
+@@ -26,6 +28,7 @@ impl ConstraintKind {
+             Self::Check => SQLITE_CONSTRAINT_CHECK,
+             Self::Trigger => SQLITE_CONSTRAINT_TRIGGER,
+             Self::Datatype => SQLITE_CONSTRAINT_DATATYPE,
++            Self::Pinned => SQLITE_CONSTRAINT_PINNED,
+             Self::Other => SQLITE_CONSTRAINT,
+         }
+     }
+@@ -528,6 +531,7 @@ pub const SQLITE_CONSTRAINT_PRIMARYKEY: usize = SQLITE_CONSTRAINT | (6 << 8);
+ pub const SQLITE_CONSTRAINT_FOREIGNKEY: usize = SQLITE_CONSTRAINT | (3 << 8);
+ pub const SQLITE_CONSTRAINT_NOTNULL: usize = SQLITE_CONSTRAINT | (5 << 8);
+ pub const SQLITE_CONSTRAINT_TRIGGER: usize = SQLITE_CONSTRAINT | (7 << 8);
++pub const SQLITE_CONSTRAINT_PINNED: usize = SQLITE_CONSTRAINT | (11 << 8);
+ pub const SQLITE_CONSTRAINT_DATATYPE: usize = SQLITE_CONSTRAINT | (12 << 8);
+ pub const SQLITE_FULL: usize = 13; // we want this in autoincrement - incase if user inserts max allowed int
+ pub const SQLITE_CONSTRAINT_UNIQUE: usize = 2067;
+diff --git a/core/pragma.rs b/core/pragma.rs
+index 5b4348699..e9a62aabd 100644
+--- a/core/pragma.rs
++++ b/core/pragma.rs
+@@ -169,6 +169,10 @@ pub fn pragma_for(pragma: &PragmaName) -> Pragma {
+             PragmaFlags::NeedSchema | PragmaFlags::Result0 | PragmaFlags::SchemaReq,
+             &["mode", "table", "version"],
+         ),
++        RecursiveTriggers => Pragma::new(
++            PragmaFlags::Result0 | PragmaFlags::NoColumns1,
++            &["recursive_triggers"],
++        ),
+         QueryOnly => Pragma::new(
+             PragmaFlags::Result0 | PragmaFlags::NoColumns1,
+             &["query_only"],
+diff --git a/core/schema.rs b/core/schema.rs
+index a0ff9de0b..e3a86ec95 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -7962,6 +7962,14 @@ pub fn create_table(
+         }
+     };
+
++    // SQLite first parses an INTEGER PRIMARY KEY as a rowid alias, then
++    // creates its index after the other constraints for WITHOUT ROWID.
++    let convert_integer_primary = !has_rowid
++        && primary_key_columns.len() == 1
++        && cols
++            .iter()
++            .any(|column| column.is_rowid_alias() && column.ty_params.is_empty());
++
+     // flip is_rowid_alias back to false if the table has multiple primary key columns
+     // or if the table has no rowid
+     if !has_rowid || primary_key_columns.len() > 1 {
+@@ -7995,6 +8003,14 @@ pub fn create_table(
+         .into_iter()
+         .chain(unique_sets_constraints)
+         .try_collect::<Vec<_>>()?;
++    if convert_integer_primary {
++        let position = unique_sets
++            .iter()
++            .position(|set| set.is_primary_key)
++            .expect("INTEGER primary key constraint");
++        let primary = unique_sets.remove(position);
++        unique_sets.push(primary);
++    }
+     // Capture PK conflict clause before the rowid-alias UniqueSet is removed.
+     let primary_key_conflict_clause = unique_sets
+         .iter()
+diff --git a/core/statement.rs b/core/statement.rs
+index 5e66d63a5..14b933a3d 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -224,7 +224,7 @@ pub struct ColumnOrigin {
+
+ pub struct Statement {
+     pub(crate) program: vdbe::Program,
+-    state: DynBox<vdbe::ProgramState>,
++    pub(crate) state: DynBox<vdbe::ProgramState>,
+     connection: Arc<Connection>,
+     pager: Arc<Pager>,
+     /// indicates if the statement is a NORMAL/EXPLAIN/EXPLAIN QUERY PLAN
+@@ -680,10 +680,11 @@ impl Statement {
+                 // SQLite's schema cookie, so refresh before deciding whether to reprepare.
+                 self.connection.maybe_update_schema();
+             }
+-            if !self
+-                .program
+-                .prepare_context
+-                .matches_connection(&self.connection)
++            if self.state.expired
++                || !self
++                    .program
++                    .prepare_context
++                    .matches_connection(&self.connection)
+             {
+                 if let Err(err) = self.reprepare() {
+                     self.release_active_root_if_counted(true);
+@@ -925,8 +926,35 @@ impl Statement {
+     /// Fast step for trigger/FK subprograms: skips reprepare checks, timeout
+     /// arming, busy handler, metrics recording, and schema retry.
+     /// The parent statement handles all of those concerns.
+-    #[inline]
+     pub fn step_subprogram(&mut self) -> Result<StepResult> {
++        use vdbe::execute::OpProgramState;
++        let mut frames: Vec<OpProgramState> = Vec::new();
++        loop {
++            let current = match frames.last_mut() {
++                Some(OpProgramState::Step { statement, .. }) => &mut **statement,
++                None => &mut *self,
++                _ => unreachable!("an execution frame contains a child statement"),
++            };
++            let result = current.step_subprogram_once();
++            if std::mem::take(&mut current.state.subprogram_requested) {
++                let frame = current.state.take_subprogram_frame();
++                frames.push(frame);
++                continue;
++            }
++            let Some(frame) = frames.pop() else {
++                return result;
++            };
++            let parent = match frames.last_mut() {
++                Some(OpProgramState::Step { statement, .. }) => &mut **statement,
++                None => &mut *self,
++                _ => unreachable!("an execution frame contains a child statement"),
++            };
++            parent.state.restore_subprogram_frame(frame);
++            parent.state.subprogram_result = Some(result);
++        }
++    }
++
++    fn step_subprogram_once(&mut self) -> Result<StepResult> {
+         self.stepped = true;
+         self.program
+             .step(
+@@ -939,6 +967,14 @@ impl Statement {
+             .map_err(|err| *err)
+     }
+
++    /// Empty nested caches before dropping a frame so Rust's drop stack stays bounded.
++    pub(crate) fn drop_subprograms(mut pending: Vec<DynBox<Statement>>) {
++        while let Some(mut statement) = pending.pop() {
++            pending
++                .extend(std::mem::take(&mut statement.state.subprogram_stmt_cache).into_values());
++        }
++    }
++
+     fn format_error(&self, error: LimboError) -> LimboError {
+         self.connection.dialect().format_error(error)
+     }
+@@ -1235,6 +1271,7 @@ impl Statement {
+         )?;
+         self.state.metrics.reprepares = self.state.metrics.reprepares.saturating_add(1);
+         self.program = new_program;
++        self.state.expired = false;
+         // Load the parameters back into the state
+         self.state.parameters = parameters;
+         Ok(())
+@@ -1791,7 +1828,8 @@ impl Statement {
+                         }
+                         Ok(vdbe::execute::InsnFunctionStepResult::Row)
+                         | Ok(vdbe::execute::InsnFunctionStepResult::Step)
+-                        | Ok(vdbe::execute::InsnFunctionStepResult::Interrupt) => {
++                        | Ok(vdbe::execute::InsnFunctionStepResult::Interrupt)
++                        | Ok(vdbe::execute::InsnFunctionStepResult::Subprogram) => {
+                             capture_reset_error(
+                                 &mut reset_error,
+                                 LimboError::InternalError(
+diff --git a/core/translate/emitter/mod.rs b/core/translate/emitter/mod.rs
+index 02f5d4f46..69904a12d 100644
+--- a/core/translate/emitter/mod.rs
++++ b/core/translate/emitter/mod.rs
+@@ -39,6 +39,7 @@ use crate::statement::StatementOrigin;
+ use crate::translate::expr::expr_type::{column_type, BuiltinType, ExprType};
+ use crate::translate::fkeys::FkActionCompileStack;
+ use crate::translate::plan::{Aggregate, ColumnMask};
++use crate::translate::trigger_exec::TriggerCompileStack;
+ use crate::vdbe::{
+     affinity::Affinity,
+     builder::{
+@@ -187,6 +188,7 @@ pub struct Resolver<'a> {
+     /// shared state, a self-referential `ON DELETE CASCADE` could fail to see
+     /// that its own action program is already being built.
+     pub(super) fk_action_compile_stack: FkActionCompileStack,
++    pub(super) trigger_compile_stack: TriggerCompileStack,
+     /// DROP performs an implicit DELETE with this table's user triggers removed.
+     pub(super) fk_drop_table: Option<(NamespaceRef, String)>,
+     /// Number of queries that the planner plans one inside the other: subqueries,
+@@ -460,6 +462,7 @@ impl<'a> Resolver<'a> {
+             #[cfg(feature = "simulator")]
+             subquery_unnesting_mode: crate::SubqueryUnnestingMode::Auto,
+             fk_action_compile_stack: FkActionCompileStack::default(),
++            trigger_compile_stack: TriggerCompileStack::default(),
+             fk_drop_table: None,
+             query_nesting_depth: Rc::default(),
+             role_is_not_superuser: false,
+@@ -528,6 +531,7 @@ impl<'a> Resolver<'a> {
+             #[cfg(feature = "simulator")]
+             subquery_unnesting_mode: self.subquery_unnesting_mode,
+             fk_action_compile_stack: self.fk_action_compile_stack.clone(),
++            trigger_compile_stack: self.trigger_compile_stack.clone(),
+             fk_drop_table: self.fk_drop_table.clone(),
+             query_nesting_depth: self.query_nesting_depth.clone(),
+             role_is_not_superuser: self.role_is_not_superuser,
+@@ -552,6 +556,7 @@ impl<'a> Resolver<'a> {
+             #[cfg(feature = "simulator")]
+             subquery_unnesting_mode: self.subquery_unnesting_mode,
+             fk_action_compile_stack: self.fk_action_compile_stack.clone(),
++            trigger_compile_stack: self.trigger_compile_stack.clone(),
+             fk_drop_table: self.fk_drop_table.clone(),
+             query_nesting_depth: self.query_nesting_depth.clone(),
+             role_is_not_superuser: self.role_is_not_superuser,
+diff --git a/core/translate/emitter/update.rs b/core/translate/emitter/update.rs
+index 923bd45c3..49dcf6564 100644
+--- a/core/translate/emitter/update.rs
++++ b/core/translate/emitter/update.rs
+@@ -48,7 +48,8 @@ use crate::{
+         planner::ROWID_STRS,
+         subquery::{emit_non_from_clause_subqueries_for_eval_at, emit_non_from_clause_subquery},
+         trigger_exec::{
+-            fire_trigger, get_triggers_including_temp, has_triggers_including_temp, TriggerContext,
++            fire_trigger, get_triggers_including_temp, has_replace_delete_triggers,
++            has_triggers_including_temp, ReplaceDeleteTriggers, TriggerContext,
+         },
+         ProgramBuilder,
+     },
+@@ -686,6 +687,7 @@ fn emit_replace_delete<'a>(
+     target_table_cursor_id: usize,
+     all_index_cursors: &[(Arc<Index>, usize)],
+     conflicting_index_cursor: Option<usize>,
++    pin_cursor: bool,
+     conflicting_rowid_reg: usize,
+     new_row_registers: Option<(usize, usize)>,
+     recheck_after_replace_reg: Option<usize>,
+@@ -695,6 +697,30 @@ fn emit_replace_delete<'a>(
+     let update_database_id = update_namespace.database_id;
+     let table_name = target_table.table.get_name();
+     let internal_id = target_table.internal_id;
++    let skip_delete = program.allocate_label();
++    let table = target_table.table.require_btree()?;
++    let pin_cursor = pin_cursor
++        && has_replace_delete_triggers(&t_ctx.resolver, update_namespace, &table, connection);
++    if pin_cursor {
++        program.emit_insn(Insn::CursorPin {
++            cursor_id: target_table_cursor_id,
++            lock: true,
++        });
++    }
++    let delete_triggers = ReplaceDeleteTriggers::before(
++        program,
++        &mut t_ctx.resolver,
++        connection,
++        &table,
++        update_namespace,
++        target_table_cursor_id,
++        skip_delete,
++    )?;
++    let conflicting_index_cursor = conflicting_index_cursor.filter(|_| {
++        !delete_triggers
++            .as_ref()
++            .is_some_and(|triggers| triggers.has_before)
++    });
+     let prepared_fk_actions = if connection.foreign_keys_enabled() {
+         let prepared = if t_ctx.resolver.with_schema(update_database_id, |s| {
+             s.any_resolved_fks_referencing(update_namespace.id, table_name)
+@@ -832,6 +858,22 @@ fn emit_replace_delete<'a>(
+         connection,
+         update_database_id,
+     )?;
++    if let Some(triggers) = delete_triggers {
++        triggers.after(
++            program,
++            &mut t_ctx.resolver,
++            connection,
++            update_namespace,
++            skip_delete,
++        )?;
++    }
++    program.preassign_label_to_next_insn(skip_delete);
++    if pin_cursor {
++        program.emit_insn(Insn::CursorPin {
++            cursor_id: target_table_cursor_id,
++            lock: false,
++        });
++    }
+     if let Some(recheck_reg) = recheck_after_replace_reg {
+         program.emit_insn(Insn::Integer {
+             value: 1,
+@@ -2043,12 +2085,16 @@ fn emit_update_insns<'a>(
+             indexes_to_update.iter().map(|idx| idx.on_conflict),
+         )
+     });
++    let has_replace_triggers = target_table.table.btree().is_some_and(|table| {
++        has_replace_delete_triggers(&t_ctx.resolver, update_namespace, &table, connection)
++    });
+     let recheck_after_replace_reg = (any_replace
+-        && connection.foreign_keys_enabled()
+-        && t_ctx.resolver.with_schema(update_database_id, |s| {
+-            s.has_child_fks(update_namespace.id, table_name)
+-                || s.any_resolved_fks_referencing(update_namespace.id, table_name)
+-        }))
++        && (has_replace_triggers
++            || (connection.foreign_keys_enabled()
++                && t_ctx.resolver.with_schema(update_database_id, |s| {
++                    s.has_child_fks(update_namespace.id, table_name)
++                        || s.any_resolved_fks_referencing(update_namespace.id, table_name)
++                }))))
+     .then(|| {
+         let reg = program.alloc_register();
+         program.emit_insn(Insn::Integer {
+@@ -2137,6 +2183,7 @@ fn emit_update_insns<'a>(
+                     target_table_cursor_id,
+                     all_index_cursors,
+                     None,
++                    true,
+                     beg,
+                     Some((start, effective_rowid_reg)),
+                     recheck_after_replace_reg,
+@@ -2388,6 +2435,7 @@ fn emit_update_insns<'a>(
+                         target_table_cursor_id,
+                         all_index_cursors,
+                         index.primary_key.as_ref().map(|_| *idx_cursor_id),
++                        true,
+                         idx_rowid_reg,
+                         Some((start, effective_rowid_reg)),
+                         recheck_after_replace_reg,
+@@ -3204,6 +3252,7 @@ fn emit_rowid_replace<'a>(
+         target_table_cursor_id,
+         all_index_cursors,
+         None,
++        false,
+         new_rowid_reg,
+         Some(new_row_registers),
+         recheck_after_replace_reg,
+diff --git a/core/translate/expr/affinity.rs b/core/translate/expr/affinity.rs
+index 1423d503d..ddabcc84d 100644
+--- a/core/translate/expr/affinity.rs
++++ b/core/translate/expr/affinity.rs
+@@ -54,6 +54,7 @@ pub(crate) fn get_expr_affinity(expr: &ast::Expr, metadata: &impl ExprProperties
+             .column_affinity(*table, *column)
+             .unwrap_or(Affinity::None),
+         ast::Expr::RowId { .. } => Affinity::Integer,
++        ast::Expr::Variable(variable) if variable.is_rowid => Affinity::Integer,
+         ast::Expr::Cast { type_name, .. } => {
+             if let Some(type_name) = type_name {
+                 metadata.cast_affinity(type_name).unwrap_or_else(|| {
+diff --git a/core/translate/fkeys.rs b/core/translate/fkeys.rs
+index 9d3f9d743..bca60df1a 100644
+--- a/core/translate/fkeys.rs
++++ b/core/translate/fkeys.rs
+@@ -2026,6 +2026,7 @@ fn emit_fk_action_subprogram(
+     program.emit_insn(Insn::Program {
+         param_registers,
+         program: subprogram,
++        check_recursion: false,
+         ignore_jump_target,
+     });
+     program.preassign_label_to_next_insn(ignore_jump_target);
+@@ -2833,6 +2834,7 @@ pub fn emit_fk_drop_table_check(
+     program.emit_insn(Insn::Program {
+         param_registers: Vec::new(),
+         program: Subprogram::PreparedProgram(prepared.prepared().clone()),
++        check_recursion: false,
+         ignore_jump_target,
+     });
+     program.preassign_label_to_next_insn(ignore_jump_target);
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index 7ae2139d3..7647009a5 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -53,7 +53,8 @@ use crate::{
+             plan_subqueries_from_returning,
+         },
+         trigger_exec::{
+-            fire_trigger, get_triggers_including_temp, has_triggers_including_temp, TriggerContext,
++            fire_trigger, get_triggers_including_temp, has_replace_delete_triggers,
++            has_triggers_including_temp, ReplaceDeleteTriggers, TriggerContext,
+         },
+         upsert::{emit_upsert, resolve_upsert_target, ResolvedUpsertTarget},
+     },
+@@ -862,7 +863,9 @@ pub fn translate_insert(
+             )
+         });
+     let on_replace = matches!(ctx.on_conflict, ResolveType::Replace) || has_ddl_replace;
+-    let recheck_after_replace_reg = (on_replace && has_fks).then(|| {
++    let has_replace_triggers =
++        on_replace && has_replace_delete_triggers(resolver, ctx.namespace, ctx.table, connection);
++    let recheck_after_replace_reg = (on_replace && (has_fks || has_replace_triggers)).then(|| {
+         let reg = program.alloc_register();
+         program.emit_insn(Insn::Integer {
+             value: 0,
+@@ -1109,7 +1112,7 @@ pub fn translate_insert(
+                 && (!insertion.generates_integer_primary_keys || !m.column.is_rowid_alias())
+         });
+         let has_unique = !constraints.constraints_to_check.is_empty();
+-        let has_triggers = has_before_triggers || has_after_triggers;
++        let has_triggers = has_before_triggers || has_after_triggers || has_replace_triggers;
+         let has_upsert_do_update = upsert_actions
+             .iter()
+             .any(|(_, _, upsert)| matches!(upsert.do_clause, UpsertDo::Set { .. }));
+@@ -4436,7 +4439,23 @@ fn emit_replace_delete_conflicting_row(
+         },
+         None => DmlKey::Rowid(ctx.conflict_rowid_reg),
+     };
+-    conflicting_key.seek(program, ctx.cursor_id, ctx.halt_label);
++    let skip_delete = program.allocate_label();
++    conflicting_key.seek(program, ctx.cursor_id, skip_delete);
++    let delete_triggers = ReplaceDeleteTriggers::before(
++        program,
++        resolver,
++        connection,
++        ctx.table,
++        ctx.namespace,
++        ctx.cursor_id,
++        skip_delete,
++    )?;
++    // A BEFORE trigger can move or replace the conflicting index entry.
++    let conflicting_index_cursor = conflicting_index_cursor.filter(|_| {
++        !delete_triggers
++            .as_ref()
++            .is_some_and(|triggers| triggers.has_before)
++    });
+
+     // Phase 1: Before Delete - build parent key registers and handle NoAction/Restrict.
+     // CASCADE/SetNull/SetDefault actions are prepared but deferred until after Delete.
+@@ -4582,6 +4601,10 @@ fn emit_replace_delete_conflicting_row(
+         connection,
+         ctx.namespace.database_id,
+     )?;
++    if let Some(triggers) = delete_triggers {
++        triggers.after(program, resolver, connection, ctx.namespace, skip_delete)?;
++    }
++    program.preassign_label_to_next_insn(skip_delete);
+     if let Some(recheck_reg) = preflight.recheck_after_replace_reg {
+         program.emit_insn(Insn::Integer {
+             value: 1,
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index ff8b2b73f..4a81de365 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -249,6 +249,8 @@ pub fn translate_pragma(
+ ) -> crate::Result<()> {
+     let opts = ProgramBuilderOpts::new(0, 20, 0);
+     program.extend(&opts);
++    // SQLite compiles PRAGMAs again on reuse, including read-only forms.
++    program.emit_insn(Insn::Expire { only_this: true });
+
+     if name.name.as_str().eq_ignore_ascii_case("pragma_list") {
+         list_pragmas(program);
+@@ -689,8 +691,8 @@ fn update_pragma(
+         PragmaName::ForeignKeyCheck => unreachable!("foreign_key_check cannot be set"),
+         PragmaName::ForeignKeyList => unreachable!("foreign_key_list cannot be set"),
+         PragmaName::TableList => unreachable!("table_list cannot be set"),
+-        PragmaName::QueryOnly => query_pragma(
+-            PragmaName::QueryOnly,
++        PragmaName::QueryOnly | PragmaName::RecursiveTriggers => query_pragma(
++            pragma,
+             resolver,
+             Some(value),
+             pager,
+@@ -1714,12 +1716,12 @@ fn query_pragma(
+         }
+         PragmaName::QueryOnly => {
+             if let Some(value_expr) = value {
+-                let is_query_only = query_only_value(&value_expr)?;
++                let is_query_only = boolean_pragma_value(&value_expr, "query_only")?;
+                 connection.set_query_only(is_query_only);
+                 if connection.logical_session.is_some() {
+                     // SQLite changes the flag during prepare, but expires
+                     // compiled statements only when this statement executes.
+-                    program.emit_insn(Insn::Expire);
++                    program.emit_insn(Insn::Expire { only_this: false });
+                 }
+                 return Ok(TransactionMode::None);
+             };
+@@ -1732,6 +1734,20 @@ fn query_pragma(
+
+             Ok(TransactionMode::None)
+         }
++        PragmaName::RecursiveTriggers => {
++            if let Some(value_expr) = value {
++                connection.set_recursive_triggers(boolean_pragma_value(
++                    &value_expr,
++                    "recursive_triggers",
++                )?);
++                program.emit_insn(Insn::Expire { only_this: false });
++            } else {
++                program.emit_int(connection.recursive_triggers() as i64, register);
++                program.emit_result_row(register, 1);
++                program.add_pragma_result_column(pragma.to_string());
++            }
++            Ok(TransactionMode::None)
++        }
+         PragmaName::VdbeTrace => Ok(TransactionMode::None),
+         PragmaName::FreelistCount => {
+             program.emit_insn(Insn::ReadCookie {
+@@ -2157,8 +2173,8 @@ fn schema_pragma_integer(expr: &ast::Expr) -> crate::Result<i32> {
+     Ok(header_integer(&pragma_token(expr, "schema_version")?))
+ }
+
+-fn query_only_value(expr: &ast::Expr) -> crate::Result<bool> {
+-    let value = pragma_token(expr, "query_only")?;
++fn boolean_pragma_value(expr: &ast::Expr, pragma: &str) -> crate::Result<bool> {
++    let value = pragma_token(expr, pragma)?;
+     if value.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+         return Ok(header_integer(&value) as u8 != 0);
+     }
+diff --git a/core/translate/stmt_journal.rs b/core/translate/stmt_journal.rs
+index 7481fda40..3e3de632a 100644
+--- a/core/translate/stmt_journal.rs
++++ b/core/translate/stmt_journal.rs
+@@ -279,6 +279,15 @@ pub(crate) fn set_update_stmt_journal_flags(
+         plan.indexes_to_update.iter().map(|idx| idx.on_conflict),
+     );
+
++    let has_triggers = has_triggers
++        || (any_replace
++            && crate::translate::trigger_exec::has_replace_delete_triggers(
++                resolver,
++                namespace,
++                &btree_table,
++                connection,
++            ));
++
+     // Ephemeral tables (used for key mutation / Halloween protection) always scan all
+     // collected rows, so affects_max_1_row() returns false — multi_write stays true.
+     let has_returning = plan.returning.as_ref().is_some_and(|r| !r.is_empty());
+diff --git a/core/translate/trigger_exec.rs b/core/translate/trigger_exec.rs
+index 7a6f1c391..1767d452a 100644
+--- a/core/translate/trigger_exec.rs
++++ b/core/translate/trigger_exec.rs
+@@ -2,9 +2,8 @@ use crate::alloc::StatementAllocationSite;
+ use crate::ast::{self, Expr, TriggerEvent, TriggerTime};
+ use crate::namespace::{NamespaceId, NamespaceRef};
+ use crate::schema::{BTreeTable, Column, Trigger};
+-use crate::sync::Arc;
++use crate::sync::{Arc, OnceLock, Weak};
+ use crate::translate::collate::column_collation;
+-use crate::translate::emitter::RegisterColumn;
+ use crate::translate::expr::WalkControl;
+ use crate::translate::subquery::{
+     emit_non_from_clause_subquery, plan_subqueries_in_expr_without_from_clause,
+@@ -17,14 +16,14 @@ use crate::translate::{
+     planner::ROWID_STRS,
+     translate_inner, ProgramBuilder, ProgramBuilderOpts,
+ };
+-use crate::turso_assert;
+ use crate::util::normalize_ident;
+ use crate::vdbe::builder::DmlRowForm;
+ use crate::vdbe::insn::{Insn, Subprogram};
+-use crate::vdbe::BranchOffset;
++use crate::vdbe::{BranchOffset, PreparedProgram};
+ use crate::{bail_parse_error, QueryMode, Result};
+ use std::cell::RefCell;
+ use std::num::NonZero;
++use std::rc::Rc;
+
+ /// Context for trigger execution
+ #[derive(Debug)]
+@@ -78,7 +77,7 @@ impl TriggerContext {
+ /// Allocates parameter indices on demand for NEW/OLD column references.
+ /// Only columns actually referenced in the trigger body get assigned a parameter,
+ /// reducing bind_at calls from N (total columns) to K (referenced columns).
+-#[derive(Debug)]
++#[derive(Debug, Clone)]
+ struct ParamAllocator {
+     /// For each column index, the assigned 1-based parameter index, or None if unreferenced.
+     new_entries: Vec<Option<NonZero<usize>>>,
+@@ -178,17 +177,16 @@ fn variable_from_parameter_index(
+         .ok()
+         .and_then(std::num::NonZeroU32::new)
+         .expect("trigger parameter index must fit into NonZeroU32");
+-    match column {
++    let is_rowid = column.is_none_or(|(column, _)| column.is_rowid_alias());
++    let mut variable = match column {
+         Some((column, custom_type)) => {
+             let collation = column_collation(column).map(|collation| collation.name());
+-            Expr::Variable(ast::Variable::for_column(
+-                nz,
+-                custom_type.cloned(),
+-                collation.as_deref(),
+-            ))
++            ast::Variable::for_column(nz, custom_type.cloned(), collation.as_deref())
+         }
+-        None => Expr::Variable(ast::Variable::indexed(nz)),
+-    }
++        None => ast::Variable::indexed(nz),
++    };
++    variable.is_rowid = is_rowid;
++    Expr::Variable(variable)
+ }
+
+ impl TriggerSubprogramContext {
+@@ -530,10 +528,20 @@ fn execute_trigger_commands(
+         }
+     }
+
+-    if connection.trigger_is_compiling(trigger) {
++    if !connection.recursive_triggers() && connection.trigger_is_compiling(trigger) {
+         // Do not recursively compile the same trigger
+         return Ok(false);
+     }
++    let compile_stack = resolver.trigger_compile_stack.clone();
++    if let Some((slot, alloc)) = compile_stack.find(trigger, ctx.override_conflict) {
++        program.emit_insn(Insn::Program {
++            param_registers: trigger_param_registers(&alloc, ctx),
++            program: Subprogram::Pending(slot),
++            check_recursion: !connection.recursive_triggers(),
++            ignore_jump_target,
++        });
++        return Ok(true);
++    }
+     let Some(depth) = program.nested_subprogram_depth() else {
+         return Ok(true);
+     };
+@@ -605,10 +613,68 @@ fn execute_trigger_commands(
+     // below (`translate_inner` needs it), so the scope closure takes
+     // `resolver` as a parameter rather than capturing the outer binding -
+     // see `Resolver::with_database_scope_mut`.
++    // Recursive calls need the complete sparse binding layout, including
++    // columns first referenced after the recursive statement.
++    // Evaluate WHEN inside the program, after runtime recursion suppression.
++    let mut when_expr = trigger.when_clause.clone();
++    if let Some(expr) = &mut when_expr {
++        walk_expr_mut(expr, &mut |expr| {
++            rewrite_trigger_expr_single_for_subprogram(expr, &subprogram_ctx)?;
++            // WHEN has no FROM clause. Qualified names outside its SELECT
++            // subqueries must have resolved to an OLD/NEW parameter.
++            if let Expr::Qualified(table, column) | Expr::DoublyQualified(_, table, column) = expr {
++                bail_parse_error!("no such column: {}.{}", table.as_str(), column.as_str());
++            }
++            Ok(WalkControl::Continue)
++        })?;
++    }
++    let statements = trigger
++        .commands
++        .iter()
++        .map(|command| trigger_cmd_to_stmt_for_subprogram(command, &subprogram_ctx))
++        .collect::<Result<Vec<_>>>()?;
++    let entry = compile_stack.push(
++        trigger.clone(),
++        ctx.override_conflict,
++        subprogram_ctx.param_alloc.borrow().clone(),
++    );
+     subprogram_builder.prologue();
+     resolver.with_trigger_scope(trigger_namespace, trigger.name.clone(), |resolver| {
+-        for command in trigger.commands.iter() {
+-            let stmt = trigger_cmd_to_stmt_for_subprogram(command, &subprogram_ctx)?;
++        let skip_body = subprogram_builder.allocate_label();
++        if let Some(mut when_expr) = when_expr {
++            let mut subqueries = Vec::new();
++            plan_subqueries_in_expr_without_from_clause(
++                &mut subprogram_builder,
++                &mut subqueries,
++                &mut when_expr,
++                resolver,
++                connection,
++            )?;
++            for subquery in &mut subqueries {
++                let plan = subquery.consume_plan(crate::translate::plan::EvalAt::BeforeLoop);
++                emit_non_from_clause_subquery(
++                    &mut subprogram_builder,
++                    resolver,
++                    *plan,
++                    &subquery.query_type,
++                    true,
++                )?;
++            }
++            let when_reg = subprogram_builder.alloc_register();
++            translate_expr(
++                &mut subprogram_builder,
++                None,
++                &when_expr,
++                when_reg,
++                resolver,
++            )?;
++            subprogram_builder.emit_insn(Insn::IfNot {
++                reg: when_reg,
++                jump_if_null: true,
++                target_pc: skip_body,
++            });
++        }
++        for (command, stmt) in trigger.commands.iter().zip(statements) {
+             translate_inner(
+                 stmt,
+                 resolver,
+@@ -625,12 +691,17 @@ fn execute_trigger_commands(
+                 subprogram_builder.emit_insn(Insn::ResetCount);
+             }
+         }
++        subprogram_builder.preassign_label_to_next_insn(skip_body);
+         Ok(())
+     })?;
+     subprogram_builder.epilogue(resolver.schema());
+     let built_subprogram =
+         build_program(subprogram_builder, connection, true, "trigger subprogram")?;
+     let subprogram_prepared = built_subprogram.prepared();
++    entry
++        .slot
++        .set(Arc::downgrade(subprogram_prepared))
++        .expect("trigger program must be set exactly once");
+
+     // Trigger subprograms do not emit Transaction opcodes, so the parent statement
+     // must acquire any attached/temp database transactions the trigger body needs
+@@ -655,9 +726,17 @@ fn execute_trigger_commands(
+         }
+     }
+
+-    // Build the param_registers Vec from the sparse allocator: maps each parameter
+-    // index to the parent register that holds the value.
+-    let alloc = subprogram_ctx.param_alloc.borrow();
++    program.emit_insn(Insn::Program {
++        param_registers: trigger_param_registers(&subprogram_ctx.param_alloc.borrow(), ctx),
++        program: Subprogram::PreparedProgram(subprogram_prepared.clone()),
++        check_recursion: !connection.recursive_triggers(),
++        ignore_jump_target,
++    });
++
++    Ok(true)
++}
++
++fn trigger_param_registers(alloc: &ParamAllocator, ctx: &TriggerContext) -> Vec<usize> {
+     let total_params = alloc.num_params();
+     let mut param_registers = vec![0usize; total_params];
+
+@@ -681,15 +760,68 @@ fn execute_trigger_commands(
+             param_registers[param_idx.get() - 1] = *old_regs.last().unwrap();
+         }
+     }
+-    drop(alloc);
++    param_registers
++}
+
+-    program.emit_insn(Insn::Program {
+-        param_registers,
+-        program: Subprogram::PreparedProgram(built_subprogram.prepared().clone()),
+-        ignore_jump_target,
+-    });
++/// Shared with resolver forks so recursive calls can refer to unfinished programs.
++#[derive(Clone, Default)]
++pub(super) struct TriggerCompileStack(Rc<RefCell<Vec<TriggerCompileEntry>>>);
+
+-    Ok(true)
++struct TriggerCompileEntry {
++    trigger: Arc<Trigger>,
++    conflict: Option<ast::ResolveType>,
++    params: ParamAllocator,
++    slot: Arc<OnceLock<Weak<PreparedProgram>>>,
++}
++
++impl TriggerCompileStack {
++    fn find(
++        &self,
++        trigger: &Arc<Trigger>,
++        conflict: Option<ast::ResolveType>,
++    ) -> Option<(Arc<OnceLock<Weak<PreparedProgram>>>, ParamAllocator)> {
++        self.0
++            .borrow()
++            .iter()
++            .find(|entry| Arc::ptr_eq(&entry.trigger, trigger) && entry.conflict == conflict)
++            .map(|entry| (entry.slot.clone(), entry.params.clone()))
++    }
++
++    fn push(
++        &self,
++        trigger: Arc<Trigger>,
++        conflict: Option<ast::ResolveType>,
++        params: ParamAllocator,
++    ) -> TriggerCompileGuard {
++        let slot = Arc::new(OnceLock::new());
++        self.0.borrow_mut().push(TriggerCompileEntry {
++            trigger,
++            conflict,
++            params,
++            slot: slot.clone(),
++        });
++        TriggerCompileGuard {
++            stack: self.clone(),
++            slot,
++        }
++    }
++}
++
++struct TriggerCompileGuard {
++    stack: TriggerCompileStack,
++    slot: Arc<OnceLock<Weak<PreparedProgram>>>,
++}
++
++impl Drop for TriggerCompileGuard {
++    fn drop(&mut self) {
++        let ended = self
++            .stack
++            .0
++            .borrow_mut()
++            .pop()
++            .expect("trigger compile stack underflow");
++        debug_assert!(Arc::ptr_eq(&ended.slot, &self.slot));
++    }
+ }
+
+ /// Check if there are any triggers for a given event (regardless of time).
+@@ -929,100 +1061,16 @@ pub fn fire_trigger(
+     // So we can use the decoded registers directly, skipping N Copy + 1 Affinity per fire.
+     let ctx = &decode_trigger_registers(program, resolver, ctx)?;
+
+-    let saved_register_columns = std::mem::take(&mut resolver.register_columns);
+-    populate_trigger_register_columns(resolver, ctx);
+-    let result = (|| -> Result<()> {
+-        // A trigger body is inlined and re-executed once per affected row. Any
+-        // run-once block inside it (an uncorrelated subquery, a hash or
+-        // ephemeral-index build) is guarded by Insn::Once, whose "already ran"
+-        // state otherwise persists across firings and would reuse a value
+-        // cached during an earlier firing. Clear that state at the start of
+-        // each firing so every firing re-evaluates from the current table
+-        // state, the same fresh start SQLite gets from a per-invocation trigger
+-        // sub-program.
+-        let firing_end = program.allocate_label();
+-        program.emit_insn(Insn::ResetOnce {
+-            region_end: firing_end,
+-        });
+-
+-        // Evaluate WHEN clause if present
+-        if let Some(mut when_expr) = trigger.when_clause.clone() {
+-            crate::stack::trace_stack!("when_clause");
+-            // Rewrite NEW/OLD references in WHEN clause to use registers
+-            // NEW and OLD registers hold decoded values, so they say which
+-            // custom type they hold.
+-            let column_types = column_custom_type_names(
+-                ctx.table.columns(),
+-                ctx.table.is_strict,
+-                resolver.schema(),
+-            );
+-            rewrite_trigger_expr_for_when_clause(&mut when_expr, ctx, &column_types)?;
+-
+-            // Plan and emit any subqueries in the WHEN clause (e.g. IN (SELECT ...), EXISTS, scalar subqueries).
+-            // This transforms InSelect/Exists/Subquery nodes into SubqueryResult nodes that translate_expr can handle.
+-            let mut subqueries = Vec::new();
+-            plan_subqueries_in_expr_without_from_clause(
+-                program,
+-                &mut subqueries,
+-                &mut when_expr,
+-                resolver,
+-                connection,
+-            )?;
+-            // Emit the planned subqueries so their results are available when we evaluate the WHEN expression.
+-            // Always treat these as correlated (no `Once` caching) because the WHEN clause is evaluated
+-            // per-row, and trigger bodies may modify the tables referenced by the subquery between evaluations.
+-            for subquery in &mut subqueries {
+-                let plan = subquery.consume_plan(crate::translate::plan::EvalAt::BeforeLoop);
+-                emit_non_from_clause_subquery(
+-                    program,
+-                    resolver,
+-                    *plan,
+-                    &subquery.query_type,
+-                    true, // always re-evaluate: trigger WHEN is checked per-row
+-                )?;
+-            }
+-
+-            let when_reg = program.alloc_register();
+-            translate_expr(program, None, &when_expr, when_reg, resolver)?;
+-
+-            let skip_label = program.allocate_label();
+-            program.emit_insn(Insn::IfNot {
+-                reg: when_reg,
+-                jump_if_null: true,
+-                target_pc: skip_label,
+-            });
+-
+-            // Execute trigger commands if WHEN clause is true
+-            execute_trigger_commands(
+-                program,
+-                resolver,
+-                &trigger,
+-                ctx,
+-                connection,
+-                namespace,
+-                ignore_jump_target,
+-            )?;
+-
+-            program.preassign_label_to_next_insn(skip_label);
+-        } else {
+-            // No WHEN clause - always execute
+-            execute_trigger_commands(
+-                program,
+-                resolver,
+-                &trigger,
+-                ctx,
+-                connection,
+-                namespace,
+-                ignore_jump_target,
+-            )?;
+-        }
+-
+-        // Marks the end of this firing's instruction range for ResetOnce above.
+-        program.preassign_label_to_next_insn(firing_end);
+-        Ok(())
+-    })();
+-    resolver.register_columns = saved_register_columns;
+-    result
++    execute_trigger_commands(
++        program,
++        resolver,
++        &trigger,
++        ctx,
++        connection,
++        namespace,
++        ignore_jump_target,
++    )?;
++    Ok(())
+ }
+
+ fn trigger_event_kind(event: &TriggerEvent) -> &'static str {
+@@ -1103,63 +1151,6 @@ fn decode_trigger_registers(
+     })
+ }
+
+-fn populate_trigger_register_columns(resolver: &mut Resolver, ctx: &TriggerContext) {
+-    populate_trigger_row_register_columns(resolver, &ctx.table, ctx.new_registers.as_deref());
+-    populate_trigger_row_register_columns(resolver, &ctx.table, ctx.old_registers.as_deref());
+-}
+-
+-/// NEW/OLD registers hold one register per table column followed by the rowid.
+-fn populate_trigger_row_register_columns(
+-    resolver: &mut Resolver,
+-    table: &BTreeTable,
+-    row_registers: Option<&[usize]>,
+-) {
+-    let Some(registers) = row_registers else {
+-        return;
+-    };
+-    let columns = table.columns();
+-    turso_assert!(
+-        registers.len() == columns.len() + 1,
+-        "a trigger row has one register per column and one for the rowid"
+-    );
+-    for (column, &register) in columns.iter().zip(registers) {
+-        let register_column =
+-            RegisterColumn::trigger_row_column(column, table.is_strict, resolver.schema());
+-        resolver.register_columns.insert(register, register_column);
+-    }
+-    let rowid_register = *registers
+-        .last()
+-        .expect("a trigger row has a rowid register");
+-    resolver
+-        .register_columns
+-        .insert(rowid_register, RegisterColumn::rowid());
+-}
+-
+-/// Rewrite NEW/OLD references in WHEN clause expressions (uses Register expressions, not Variable)
+-#[turso_macros::trace_stack]
+-fn rewrite_trigger_expr_for_when_clause(
+-    expr: &mut ast::Expr,
+-    ctx: &TriggerContext,
+-    column_types: &[Option<Box<ast::Type>>],
+-) -> Result<()> {
+-    walk_expr_mut(expr, &mut |e: &mut ast::Expr| -> Result<WalkControl> {
+-        rewrite_trigger_expr_single_for_when_clause(e, ctx, column_types, false)?;
+-        Ok(WalkControl::Continue)
+-    })?;
+-    Ok(())
+-}
+-
+-/// Rewrite NEW/OLD references in all expressions within a SELECT statement for trigger WHEN clauses.
+-fn rewrite_expressions_in_select_for_when_clause(
+-    select: &mut ast::Select,
+-    ctx: &TriggerContext,
+-    column_types: &[Option<Box<ast::Type>>],
+-) -> Result<()> {
+-    rewrite_select_expressions(select, &mut |e: &mut ast::Expr| {
+-        rewrite_trigger_expr_single_for_when_clause(e, ctx, column_types, true)
+-    })
+-}
+-
+ /// Rewrite all expressions in a SELECT tree, including CTEs, compounds, ORDER BY,
+ /// LIMIT/OFFSET, FROM/JOIN subqueries, and window clauses.
+ pub(crate) fn rewrite_select_expressions<F>(
+@@ -1359,114 +1350,137 @@ where
+     Ok(())
+ }
+
+-fn rewrite_trigger_expr_single_for_when_clause(
+-    expr: &mut ast::Expr,
+-    ctx: &TriggerContext,
+-    column_types: &[Option<Box<ast::Type>>],
+-    allow_non_trigger_qualified: bool,
+-) -> Result<()> {
+-    let table = &ctx.table;
+-    let decoded_column = |register: usize, column: usize| Expr::Register {
+-        register,
+-        custom_type: column_types[column].clone(),
+-    };
+-    match expr {
+-        // Bare column references are not valid in trigger WHEN clauses.
+-        // Per SQLite docs, columns must be qualified with NEW or OLD.
+-        Expr::Id(name) if !allow_non_trigger_qualified => {
+-            let ident = normalize_ident(name.as_str());
+-            if table.get_column(&ident).is_some()
+-                || ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&ident))
+-            {
+-                crate::bail_parse_error!("no such column: {}", ident);
+-            }
+-            return Ok(());
+-        }
+-        Expr::Exists(select) | Expr::Subquery(select) => {
+-            rewrite_expressions_in_select_for_when_clause(select, ctx, column_types)?;
+-            return Ok(());
+-        }
+-        Expr::InSelect { rhs, .. } => {
+-            rewrite_expressions_in_select_for_when_clause(rhs, ctx, column_types)?;
+-            return Ok(());
+-        }
+-        Expr::Qualified(ns, col) | Expr::DoublyQualified(_, ns, col) => {
+-            let ns = normalize_ident(ns.as_str());
+-            let col = normalize_ident(col.as_str());
+-
+-            // Handle NEW.column references
+-            if ns.eq_ignore_ascii_case("new") {
+-                if let Some(new_regs) = &ctx.new_registers {
+-                    if let Some((idx, col_def)) = table.get_column(&col) {
+-                        if col_def.is_rowid_alias() {
+-                            // Rowid alias columns map to the rowid register (last element)
+-                            *expr = Expr::register(
+-                                *new_regs.last().expect("NEW registers must be provided"),
+-                            );
+-                            return Ok(());
+-                        }
+-                        if idx < new_regs.len() {
+-                            *expr = decoded_column(new_regs[idx], idx);
+-                            return Ok(());
+-                        }
+-                    }
+-                    // Handle NEW.rowid
+-                    if ctx.table.has_rowid
+-                        && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col))
+-                    {
+-                        *expr = Expr::register(
+-                            *ctx.new_registers
+-                                .as_ref()
+-                                .expect("NEW registers must be provided")
+-                                .last()
+-                                .expect("NEW registers must be provided"),
+-                        );
+-                        return Ok(());
+-                    }
+-                    bail_parse_error!("no such column: new.{}", col);
+-                } else {
+-                    bail_parse_error!(
+-                        "NEW references are only valid in INSERT and UPDATE triggers"
+-                    );
+-                }
+-            }
++pub(crate) fn has_replace_delete_triggers(
++    resolver: &Resolver,
++    namespace: NamespaceRef,
++    table: &BTreeTable,
++    connection: &crate::Connection,
++) -> bool {
++    connection.recursive_triggers()
++        && has_triggers_including_temp(
++            resolver,
++            namespace,
++            TriggerEvent::Delete,
++            None,
++            table,
++            connection,
++        )
++}
+
+-            // Handle OLD.column references
+-            if ns.eq_ignore_ascii_case("old") {
+-                if let Some(old_regs) = &ctx.old_registers {
+-                    if let Some((idx, _)) = table.get_column(&col) {
+-                        if idx < old_regs.len() {
+-                            *expr = decoded_column(old_regs[idx], idx);
+-                            return Ok(());
+-                        }
+-                    }
+-                    // Handle OLD.rowid
+-                    if ctx.table.has_rowid
+-                        && ROWID_STRS.iter().any(|s| s.eq_ignore_ascii_case(&col))
+-                    {
+-                        *expr = Expr::register(
+-                            *ctx.old_registers
+-                                .as_ref()
+-                                .expect("OLD registers must be provided")
+-                                .last()
+-                                .expect("OLD registers must be provided"),
+-                        );
+-                        return Ok(());
+-                    }
+-                    bail_parse_error!("no such column: old.{}", col);
+-                } else {
+-                    bail_parse_error!(
+-                        "OLD references are only valid in UPDATE and DELETE triggers"
+-                    );
+-                }
+-            }
++/// OLD values remain fixed while BEFORE triggers can change the current row.
++pub(crate) struct ReplaceDeleteTriggers {
++    ctx: TriggerContext,
++    after: Vec<Arc<Trigger>>,
++    pub(crate) has_before: bool,
++}
+
+-            if !allow_non_trigger_qualified {
+-                bail_parse_error!("no such column: {ns}.{col}");
++impl ReplaceDeleteTriggers {
++    #[allow(clippy::too_many_arguments)]
++    pub(crate) fn before(
++        program: &mut ProgramBuilder,
++        resolver: &mut Resolver,
++        connection: &Arc<crate::Connection>,
++        table: &Arc<BTreeTable>,
++        namespace: NamespaceRef,
++        cursor_id: usize,
++        skip_delete: BranchOffset,
++    ) -> Result<Option<Self>> {
++        if !has_replace_delete_triggers(resolver, namespace, table, connection) {
++            return Ok(None);
++        }
++        let before = get_triggers_including_temp(
++            resolver,
++            namespace,
++            TriggerEvent::Delete,
++            TriggerTime::Before,
++            None,
++            table,
++            connection,
++        );
++        let after = get_triggers_including_temp(
++            resolver,
++            namespace,
++            TriggerEvent::Delete,
++            TriggerTime::After,
++            None,
++            table,
++            connection,
++        );
++        let first = program.alloc_registers(table.columns().len() + 1);
++        let rowid_reg = first + table.columns().len();
++        let columns: Vec<_> = (first..rowid_reg).collect();
++        crate::translate::emitter::gencol::emit_row_from_cursor(
++            program, table, cursor_id, &columns, resolver,
++        )?;
++        let key = if table.has_rowid {
++            program.emit_insn(Insn::RowId {
++                cursor_id,
++                dest: rowid_reg,
++            });
++            crate::translate::emitter::DmlKey::Rowid(rowid_reg)
++        } else {
++            program.emit_null(rowid_reg, None);
++            let count = table.primary_key_columns.len();
++            let start_reg = program.alloc_registers(count);
++            // Primary-tree records store the complete key before the payload.
++            for i in 0..count {
++                program.emit_insn(Insn::Column {
++                    cursor_id,
++                    column: i,
++                    dest: start_reg + i,
++                    default: None,
++                });
+             }
++            crate::translate::emitter::DmlKey::PrimaryKey { start_reg, count }
++        };
++        let ctx = TriggerContext::new(
++            table.clone(),
++            None,
++            DmlRowForm::Stored,
++            Some((first..=rowid_reg).collect()),
++        )
++        .with_override_conflict(ast::ResolveType::Replace);
++        let has_before = !before.is_empty();
++        for trigger in before {
++            fire_trigger(
++                program,
++                resolver,
++                trigger,
++                &ctx,
++                connection,
++                namespace,
++                skip_delete,
++            )?;
+         }
+-        _ => {}
++        if has_before {
++            key.seek(program, cursor_id, skip_delete);
++        }
++        Ok(Some(Self {
++            ctx,
++            after,
++            has_before,
++        }))
+     }
+
+-    Ok(())
++    pub(crate) fn after(
++        self,
++        program: &mut ProgramBuilder,
++        resolver: &mut Resolver,
++        connection: &Arc<crate::Connection>,
++        namespace: NamespaceRef,
++        skip_delete: BranchOffset,
++    ) -> Result<()> {
++        for trigger in self.after {
++            fire_trigger(
++                program,
++                resolver,
++                trigger,
++                &self.ctx,
++                connection,
++                namespace,
++                skip_delete,
++            )?;
++        }
++        Ok(())
++    }
+ }
+diff --git a/core/vdbe/cursor_pins.rs b/core/vdbe/cursor_pins.rs
+new file mode 100644
+index 000000000..0290c4ff6
+--- /dev/null
++++ b/core/vdbe/cursor_pins.rs
+@@ -0,0 +1,92 @@
++//! Connection-local cursor pins used by UPDATE's REPLACE delete triggers.
++use crate::ast::ResolveType;
++use crate::error::{ConstraintKind, ConstraintViolation};
++use crate::sync::{
++    atomic::{AtomicUsize, Ordering},
++    Arc, RwLock,
++};
++use crate::{LimboError, Result};
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub(crate) struct CursorOwner {
++    pub state: usize,
++    pub cursor: usize,
++}
++
++struct Pin {
++    owner: CursorOwner,
++    database: usize,
++    root: i64,
++}
++
++#[derive(Default)]
++pub(crate) struct CursorPins {
++    count: AtomicUsize,
++    pins: RwLock<Vec<Pin>>,
++}
++
++impl CursorPins {
++    pub(crate) fn is_empty(&self) -> bool {
++        self.count.load(Ordering::Acquire) == 0
++    }
++
++    pub(crate) fn pin(
++        self: &Arc<Self>,
++        owner: CursorOwner,
++        database: usize,
++        root: i64,
++    ) -> CursorPinGuard {
++        let mut pins = self.pins.write();
++        assert!(
++            !pins.iter().any(|pin| pin.owner == owner),
++            "cursor already pinned"
++        );
++        pins.push(Pin {
++            owner,
++            database,
++            root,
++        });
++        self.count.store(pins.len(), Ordering::Release);
++        CursorPinGuard {
++            registry: self.clone(),
++            owner,
++        }
++    }
++
++    pub(crate) fn check_write(&self, owner: CursorOwner, database: usize, root: i64) -> Result<()> {
++        if self.is_empty() {
++            return Ok(());
++        }
++        if self
++            .pins
++            .read()
++            .iter()
++            .any(|pin| pin.database == database && pin.root == root && pin.owner != owner)
++        {
++            // This failure always aborts the statement, including an inner OR IGNORE.
++            return Err(LimboError::Raise(
++                ResolveType::Abort,
++                Box::new(LimboError::ConstraintViolation(Box::new(
++                    ConstraintViolation::new(
++                        ConstraintKind::Pinned,
++                        "constraint failed".to_string(),
++                    ),
++                ))),
++            ));
++        }
++        Ok(())
++    }
++}
++
++pub(crate) struct CursorPinGuard {
++    registry: Arc<CursorPins>,
++    pub(crate) owner: CursorOwner,
++}
++
++impl Drop for CursorPinGuard {
++    fn drop(&mut self) {
++        let mut pins = self.registry.pins.write();
++        pins.retain(|pin| pin.owner != self.owner);
++        self.registry.count.store(pins.len(), Ordering::Release);
++    }
++}
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 9820396d6..136069891 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -285,6 +285,8 @@ pub enum InsnFunctionStepResult {
+     /// A trigger or foreign key action the instruction runs was interrupted,
+     /// so the statement stops as interrupted too.
+     Interrupt,
++    /// Park this frame while the iterative subprogram driver runs its child.
++    Subprogram,
+ }
+
+ pub fn op_init(
+@@ -6301,7 +6303,10 @@ fn finish_subprogram(
+                 .fetch_add(pending_changes, Ordering::SeqCst);
+             parent_state.inherited_change_counts = Some((statement.n_change(), pending_changes));
+         }
+-    } else if pending_changes != 0 {
++    } else if !subprogram_aborted && pending_changes != 0 {
++        // ResetCount already published completed trigger-body statements.
++        // A failed nested statement does not publish its pending count,
++        // even when RAISE(FAIL) keeps the rows it wrote.
+         connection.add_total_changes(pending_changes);
+     }
+
+@@ -6370,6 +6375,7 @@ pub fn op_program(
+             param_registers,
+             program: subprogram,
+             ignore_jump_target,
++            check_recursion,
+         },
+         insn
+     );
+@@ -6377,6 +6383,15 @@ pub fn op_program(
+     loop {
+         match std::mem::take(state.active_op_state.program()) {
+             OpProgramState::Start => {
++                if *check_recursion
++                    && subprogram
++                        .trigger
++                        .as_ref()
++                        .is_some_and(|trigger| connection.is_trigger_executing(trigger))
++                {
++                    state.pc += 1;
++                    return Ok(InsnFunctionStepResult::Step);
++                }
+                 // The compiler stops at the same depth. But a foreign key action
+                 // that cascades to its own table executes one program for each
+                 // level of the cascade, with no compilation.
+@@ -6448,7 +6463,20 @@ pub fn op_program(
+                         .get_or_insert_with(|| StatementTimes::new(now, connection));
+                     statement.set_statement_times(times);
+                     statement.set_query_deadline(state.query_deadline);
+-                    let res = statement.step_subprogram();
++                    let res = if let Some(result) = state.subprogram_result.take() {
++                        result
++                    } else if state.subprogram_depth != 0 {
++                        *state.active_op_state.program() = OpProgramState::Step {
++                            is_trigger,
++                            statement,
++                            saved_last_insert_rowid,
++                            saved_changes_value: saved_last_changes_value,
++                        };
++                        state.subprogram_requested = true;
++                        return Ok(InsnFunctionStepResult::Subprogram);
++                    } else {
++                        statement.step_subprogram()
++                    };
+                     match res {
+                         Ok(step_result) => match step_result {
+                             StepResult::Done => break,
+@@ -6560,10 +6588,9 @@ pub fn op_program(
+ }
+
+ /// Makes the statement of a nested trigger or foreign key action program in
+-/// memory from the statement allocator of the database. The execution of
+-/// nested programs recurses one time for each level through [op_program], so
+-/// the large statement must not be in its stack frame. Thus this function
+-/// makes the statement in its own frame, and it must not be inlined.
++/// memory from the statement allocator of the database. Keep the large
++/// construction temporaries out of the opcode's stack frame. Execution uses
++/// an explicit frame stack in Statement::step_subprogram.
+ #[inline(never)]
+ fn new_subprogram_statement(
+     subprogram: &Arc<super::PreparedProgram>,
+@@ -6592,32 +6619,53 @@ pub(super) fn abort_active_subprogram(
+     state: &mut ProgramState,
+     err: Option<&LimboError>,
+ ) -> Result<()> {
+-    let Some(subprogram) = state.active_op_state.program_mut() else {
++    let first = state.take_subprogram_frame();
++    if matches!(first, OpProgramState::Start) {
+         return Ok(());
+-    };
+-    let subprogram = std::mem::take(subprogram);
+-    state.active_op_state.clear();
+-    if let OpProgramState::Step {
+-        is_trigger,
+-        mut statement,
+-        saved_last_insert_rowid,
+-        saved_changes_value,
+-    } = subprogram
+-    {
+-        let result = statement.abort_subprogram(err);
++    }
++    let mut frames = vec![first];
++    loop {
++        let Some(OpProgramState::Step { statement, .. }) = frames.last_mut() else {
++            unreachable!("abort frame contains a child statement");
++        };
++        let child = statement.state.take_subprogram_frame();
++        if matches!(child, OpProgramState::Start) {
++            break;
++        }
++        frames.push(child);
++    }
++    let mut first_error = None;
++    while let Some(frame) = frames.pop() {
++        let OpProgramState::Step {
++            is_trigger,
++            mut statement,
++            saved_last_insert_rowid,
++            saved_changes_value,
++        } = frame
++        else {
++            unreachable!("abort frame contains a child statement");
++        };
++        if let Err(error) = statement.abort_subprogram(err) {
++            if first_error.is_none() {
++                first_error = Some(error);
++            }
++        }
++        let parent = match frames.last_mut() {
++            Some(OpProgramState::Step { statement, .. }) => &mut *statement.state,
++            None => &mut *state,
++            _ => unreachable!("abort frame contains a child statement"),
++        };
+         finish_subprogram(
+             connection,
+-            state,
++            parent,
+             &mut statement,
+             is_trigger,
+             true,
+             saved_last_insert_rowid,
+             saved_changes_value,
+         );
+-        result
+-    } else {
+-        Ok(())
+     }
++    first_error.map_or(Ok(()), Err)
+ }
+
+ pub fn op_real(
+@@ -12476,6 +12524,7 @@ pub fn op_insert(
+         insn
+     );
+     check_db_write_allowed(program, state, Some(*cursor_id))?;
++    check_cursor_write_allowed(state, connection, *cursor_id)?;
+
+     loop {
+         match state.active_op_state.insert().sub_state {
+@@ -12951,6 +13000,7 @@ pub fn op_delete(
+         insn
+     );
+     check_db_write_allowed(program, state, Some(*cursor_id))?;
++    check_cursor_write_allowed(state, connection, *cursor_id)?;
+
+     loop {
+         match state.active_op_state.delete().sub_state {
+@@ -13108,6 +13158,7 @@ pub fn op_idx_delete(
+         insn
+     );
+     check_db_write_allowed(program, state, Some(*cursor_id))?;
++    check_cursor_write_allowed(state, connection, *cursor_id)?;
+
+     if let Some(Cursor::IndexMethod(cursor)) = &mut state.cursors[*cursor_id] {
+         return_if_io!(
+@@ -13240,6 +13291,7 @@ pub fn op_idx_insert(
+         *insn
+     );
+     check_db_write_allowed(program, state, Some(cursor_id))?;
++    check_cursor_write_allowed(state, connection, cursor_id)?;
+
+     if let Some(Cursor::IndexMethod(cursor)) = &mut state.cursors[cursor_id] {
+         let Some(start) = unpacked_start else {
+@@ -16619,11 +16671,70 @@ pub fn op_expire(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+-    connection.bump_prepare_context_generation();
++    load_insn!(Expire { only_this }, _insn);
++    if *only_this {
++        state.expired = true;
++    } else {
++        connection.bump_prepare_context_generation();
++    }
+     state.pc += 1;
+     Ok(InsnFunctionStepResult::Step)
+ }
+
++pub fn op_cursor_pin(
++    _program: &Program,
++    state: &mut ProgramState,
++    insn: &Insn,
++    connection: &Arc<Connection>,
++    _pager: &Arc<Pager>,
++) -> InsnResult {
++    load_insn!(CursorPin { cursor_id, lock }, *insn);
++    let owner = super::cursor_pins::CursorOwner {
++        state: state as *const ProgramState as usize,
++        cursor: cursor_id,
++    };
++    if lock {
++        let database = state.cursor_databases[cursor_id].expect("pinned database cursor");
++        let root = state.get_cursor(cursor_id).as_btree_mut().root_page();
++        state
++            .cursor_pins
++            .push(connection.cursor_pins.pin(owner, database, root));
++    } else {
++        let position = state
++            .cursor_pins
++            .iter()
++            .position(|pin| pin.owner == owner)
++            .expect("cursor pin to release");
++        state.cursor_pins.swap_remove(position);
++    }
++    state.pc += 1;
++    Ok(InsnFunctionStepResult::Step)
++}
++
++fn check_cursor_write_allowed(
++    state: &mut ProgramState,
++    connection: &Connection,
++    cursor_id: usize,
++) -> Result<()> {
++    if connection.cursor_pins.is_empty() {
++        return Ok(());
++    }
++    let Some(database) = state.cursor_databases[cursor_id] else {
++        return Ok(());
++    };
++    let owner = super::cursor_pins::CursorOwner {
++        state: state as *const ProgramState as usize,
++        cursor: cursor_id,
++    };
++    let cursor = state.get_cursor(cursor_id);
++    if !matches!(cursor, Cursor::BTree(..) | Cursor::Dyn(..)) {
++        return Ok(());
++    }
++    connection
++        .cursor_pins
++        .check_write(owner, database, cursor.as_btree_mut().root_page())
++}
++
+ pub fn op_noop(
+     _program: &Program,
+     state: &mut ProgramState,
+@@ -20260,6 +20371,9 @@ pub fn op_vacuum_into(
+ ) -> InsnResult {
+     connection.require_native_storage("VACUUM INTO")?;
+     match op_vacuum_into_inner(connection, state, insn) {
++        Ok(InsnFunctionStepResult::Subprogram) => {
++            unreachable!("VACUUM does not invoke a subprogram")
++        }
+         Ok(InsnFunctionStepResult::Step) => {
+             // Instruction complete, reset state
+             state.op_vacuum_state = VacuumOpState::None;
+diff --git a/core/vdbe/explain.rs b/core/vdbe/explain.rs
+index 06fb1edc8..2e35133f5 100644
+--- a/core/vdbe/explain.rs
++++ b/core/vdbe/explain.rs
+@@ -1134,6 +1134,7 @@ pub fn insn_to_row(
+                 param_registers,
+                 ignore_jump_target,
+                 program: subprogram,
++                check_recursion,
+             } => {
+                 let sql = subprogram
+                     .prepared_program()
+@@ -1150,7 +1151,7 @@ pub fn insn_to_row(
+                     // P3: number of registers that contain params
+                     param_registers.len() as i64,
+                     Value::build_text(sql),
+-                    0,
++                    i64::from(*check_recursion),
+                     comment,
+                 )
+             }
+@@ -2333,8 +2334,12 @@ pub fn insn_to_row(
+                 0,
+                 format!("r[{dest}]=(r[{lhs}] || r[{rhs}])"),
+             ),
++            Insn::CursorPin { cursor_id, lock } => (
++                if *lock { "CursorLock" } else { "CursorUnlock" },
++                *cursor_id as i64, 0, 0, Value::build_text(""), 0, String::new(),
++            ),
+             Insn::Noop => ("Noop", 0, 0, 0, Value::build_text(""), 0, String::new()),
+-            Insn::Expire => ("Expire", 0, 0, 0, Value::build_text(""), 0, String::new()),
++            Insn::Expire { only_this } => ("Expire", i64::from(*only_this), i64::from(*only_this), 0, Value::build_text(""), 0, String::new()),
+             Insn::PageCount { db, dest } => (
+                 "Pagecount",
+                 *db as i64,
+diff --git a/core/vdbe/insn.rs b/core/vdbe/insn.rs
+index 8c8b03663..49dea345e 100644
+--- a/core/vdbe/insn.rs
++++ b/core/vdbe/insn.rs
+@@ -29,14 +29,13 @@ use turso_macros::Description;
+ /// The program run by an `Insn::Program` instruction.
+ ///
+ /// Most callers already have a finished trigger or foreign-key action program.
+-/// Recursive foreign-key actions are different: while compiling one action
+-/// program, the generated SQL can need to emit a call back to that same action
+-/// program before it has finished compiling.
++/// Recursive triggers and foreign-key actions can call a program that is
++/// still being compiled. Those calls use a pending slot until it is finished.
+ #[derive(Debug, Clone)]
+ pub enum Subprogram {
+     /// A finished trigger or foreign-key action program.
+     PreparedProgram(Arc<PreparedProgram>),
+-    /// A recursive foreign-key action program that is still being compiled.
++    /// A recursive trigger or foreign-key action that is still being compiled.
+     ///
+     /// Example: `t(id PRIMARY KEY, parent REFERENCES t(id) ON DELETE CASCADE)`.
+     /// The action that deletes child rows from `t` can itself delete more rows
+@@ -51,7 +50,7 @@ impl Subprogram {
+     ///
+     /// `Pending` must have been filled during compilation before execution
+     /// reaches the instruction. If it has not been filled, compilation emitted
+-    /// a recursive foreign-key action call without connecting it to the
++    /// a recursive call without connecting it to the
+     /// finished action program.
+     pub(super) fn prepared_program(&self) -> crate::Result<Arc<PreparedProgram>> {
+         match self {
+@@ -1258,6 +1257,8 @@ pub enum Insn {
+         /// the child statement's parameters via bind_at.
+         param_registers: Vec<usize>,
+         program: Subprogram,
++        /// Skip a user trigger that is already active. Captured at compilation.
++        check_recursion: bool,
+         /// Jump target when RAISE(IGNORE) fires in the subprogram.
+         /// Points to the "skip this row" address in the parent program.
+         ignore_jump_target: BranchOffset,
+@@ -2090,10 +2091,17 @@ pub enum Insn {
+         rhs: usize,
+         dest: usize,
+     },
++    /// Pin or release the primary cursor around UPDATE's REPLACE delete triggers.
++    CursorPin {
++        cursor_id: usize,
++        lock: bool,
++    },
+     /// Do nothing. Continue downward to the next opcode.
+     Noop,
+     /// Recompile prepared statements before their next execution.
+-    Expire,
++    Expire {
++        only_this: bool,
++    },
+     /// Write the current number of pages in database P1 to memory cell P2.
+     PageCount {
+         db: usize,
+@@ -2653,6 +2661,7 @@ impl InsnVariants {
+             InsnVariants::Concat => execute::op_concat,
+             InsnVariants::And => execute::op_and,
+             InsnVariants::Or => execute::op_or,
++            InsnVariants::CursorPin => execute::op_cursor_pin,
+             InsnVariants::Noop => execute::op_noop,
+             InsnVariants::Expire => execute::op_expire,
+             InsnVariants::PageCount => execute::op_page_count,
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 908230d59..94718e57a 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -27,6 +27,7 @@ pub mod array;
+ pub mod array_value;
+ pub mod bloom_filter;
+ pub mod builder;
++pub(crate) mod cursor_pins;
+ pub mod execute;
+ pub mod explain;
+ #[allow(dead_code)]
+@@ -1237,6 +1238,9 @@ pub struct ProgramState {
+     /// Number of trigger and foreign key action programs that execute this
+     /// program, one inside the other. It is 0 for the program of a statement.
+     pub(crate) subprogram_depth: usize,
++    pub(crate) subprogram_requested: bool,
++    pub(crate) subprogram_result: Option<Result<StepResult>>,
++    cursor_pins: Vec<cursor_pins::CursorPinGuard>,
+     /// RowSet objects stored by register index
+     rowsets: HashMap<usize, RowSet>,
+     // Cache of unused allocated Vecs
+@@ -1285,6 +1289,8 @@ pub struct ProgramState {
+     pub n_total_change: AtomicI64,
+     /// A completed implicit DELETE supplied the enclosing statement's counts.
+     pub(crate) inherited_change_counts: Option<(i64, i64)>,
++    /// Persists across reset until this statement is compiled again.
++    pub(crate) expired: bool,
+     /// The connection's MvStore handle, revalidated with one pointer compare
+     /// per use instead of a full ArcSwap load (see `ProgramState::mv_store`).
+     mv_store_cache: Option<arc_swap::Cache<MvStoreHandle, Option<Arc<MvStore>>>>,
+@@ -1402,6 +1408,7 @@ impl ProgramState {
+             n_change: AtomicI64::new(0),
+             n_total_change: AtomicI64::new(0),
+             inherited_change_counts: None,
++            expired: false,
+             explain_state: RwLock::new(ExplainState::default()),
+             pending_fail_error: None,
+             pending_fail_prepare_error: None,
+@@ -1409,6 +1416,9 @@ impl ProgramState {
+             pending_cdc_info: None,
+             subprogram_stmt_cache: HashMap::default(),
+             subprogram_depth: 0,
++            subprogram_requested: false,
++            subprogram_result: None,
++            cursor_pins: Vec::new(),
+             mv_store_cache: None,
+             pending_fresh_tx: None,
+         }
+@@ -1608,7 +1618,14 @@ impl ProgramState {
+         self.pending_fail_prepare_error = None;
+         self.halt_in_progress = false;
+         self.pending_cdc_info = None;
+-        self.subprogram_stmt_cache.clear();
++        self.subprogram_requested = false;
++        self.subprogram_result = None;
++        self.cursor_pins.clear();
++        Statement::drop_subprograms(
++            std::mem::take(&mut self.subprogram_stmt_cache)
++                .into_values()
++                .collect(),
++        );
+         self.pending_fresh_tx = None;
+     }
+
+@@ -1831,6 +1848,22 @@ impl ProgramState {
+         }
+     }
+
++    pub(crate) fn take_subprogram_frame(&mut self) -> OpProgramState {
++        let frame = self
++            .active_op_state
++            .program_mut()
++            .map(std::mem::take)
++            .unwrap_or_default();
++        if matches!(frame, OpProgramState::Step { .. }) {
++            self.active_op_state.clear();
++        }
++        frame
++    }
++
++    pub(crate) fn restore_subprogram_frame(&mut self, frame: OpProgramState) {
++        *self.active_op_state.program() = frame;
++    }
++
+     /// The completion the instruction that just returned `IO` parked.
+     pub(crate) fn take_suspended_io(&mut self) -> IOCompletions {
+         self.io_completions
+@@ -3031,6 +3064,10 @@ impl Program {
+                         state.auto_txn_cleanup = TxnCleanup::None;
+                         Some(ProgramStep::Done)
+                     }
++                    Ok(InsnFunctionStepResult::Subprogram) => {
++                        state.unfinished_dispatches += 1;
++                        Some(ProgramStep::Yield)
++                    }
+                     Ok(InsnFunctionStepResult::IO) => {
+                         // The instruction runs again when its IO is done.
+                         state.unfinished_dispatches += 1;
+@@ -3990,6 +4027,7 @@ impl Program {
+         if let Err(err) = execute::abort_active_subprogram(connection, state, err) {
+             capture_abort_error(&mut abort_error, err, "Failed to abort active subprogram");
+         }
++        state.cursor_pins.clear();
+         state.extension_state = crate::native_ext::ExtensionState::None;
+         crate::native_ext::abort_aggregates(&mut state.registers);
+         state.explicit_checkpoint_guard = None;
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index d8df7f8df..6c3209dc7 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -469,6 +469,24 @@ not change the result of an older prepared `PRAGMA query_only` query. These
+ preparation and execution rules apply to logical storage; native storage retains
+ its existing preparation checks.
+
++### recursive_triggers
++
++```sql
++PRAGMA recursive_triggers;       -- 0 by default
++PRAGMA recursive_triggers=ON;    -- allow recursive user triggers
++PRAGMA recursive_triggers=OFF;
++```
++
++This flag belongs to the connection and does not roll back with a transaction.
++It accepts the same boolean tokens as `query_only`. Foreign-key actions are
++independent of the flag. REPLACE fires DELETE triggers only when it is enabled.
++
++Preparing a setter changes the flag. Executing it expires existing prepared
++statements, so they compile again before their next run. A DML statement keeps
++its compiled recursion policy until that expiry. PRAGMA statements also expire
++themselves when executed, so a reset PRAGMA reads the current setting when run
++again. See [CREATE TRIGGER](statements/create-trigger) for recursion behavior.
++
+ ### full_column_names / short_column_names
+
+ Legacy SQLite naming pragmas, kept for compatibility. Each is a per-connection boolean.
+diff --git a/docs/sql-reference/statements/create-trigger.mdx b/docs/sql-reference/statements/create-trigger.mdx
+index d10dddca3..6f34cf2a9 100644
+--- a/docs/sql-reference/statements/create-trigger.mdx
++++ b/docs/sql-reference/statements/create-trigger.mdx
+@@ -67,10 +67,42 @@ An `AFTER` trigger fires after the triggering statement has modified the row. Us
+
+ In SQLite, an `INSTEAD OF` trigger can only be created on a view and fires in place of the triggering INSERT, UPDATE, or DELETE, allowing you to make views writable. Turso parses this syntax but does not yet execute it.
+
++## Recursive triggers
++
++`PRAGMA recursive_triggers` is off by default. In that mode, a trigger does not
++run again while the same trigger is active, even if another trigger or a
++foreign-key action reaches it. Its `WHEN` condition is skipped too. Different
++triggers can still call each other until one would repeat an active trigger.
++
++Set `PRAGMA recursive_triggers=ON` to permit those recursive calls. Foreign-key
++actions run independently of this flag. A chain of trigger and foreign-key
++programs is limited to 1,000 active levels. Exceeding that limit aborts the
++statement with `too many levels of trigger recursion`.
++
++`total_changes()` includes completed trigger-body statements even if a later
++error rolls their rows back. An unfinished nested statement does not publish
++its count, including when `RAISE(FAIL)` keeps its rows.
++
++With recursion enabled, `REPLACE` and `UPDATE OR REPLACE` fire the conflicting
++row's DELETE triggers. The BEFORE and AFTER triggers receive the same OLD row
++image. Their writes share the enclosing statement's rollback. Constraint checks
++run again after the deletion, and a conflict introduced by a trigger aborts the
++statement. With recursion disabled, REPLACE skips these DELETE triggers.
++
++During an UPDATE that replaces a UNIQUE-index conflict, DELETE triggers may
++read the target table, but a write through another cursor to that table aborts
++the statement with `SQLITE_CONSTRAINT_PINNED`. This also applies to primary-key
++conflicts on WITHOUT ROWID tables. Other tables remain writable. INSERT REPLACE
++and a rowid primary-key conflict do not impose this cursor restriction.
++
+ ## Row References
+
+ Inside a trigger body, `NEW` and `OLD` are special row references that provide access to column values.
+
++Rowid references and INTEGER PRIMARY KEY rowid aliases keep integer comparison
++affinity in the body and WHEN clause. Other OLD/NEW columns have no comparison
++affinity, including INTEGER primary keys on WITHOUT ROWID tables.
++
+ | Reference | INSERT | UPDATE | DELETE |
+ |-----------|--------|--------|--------|
+ | `NEW.column` | Value being inserted | Updated value | Not available |
+diff --git a/postgres/frontend/error.rs b/postgres/frontend/error.rs
+index 70d77723e..bf08ee770 100644
+--- a/postgres/frontend/error.rs
++++ b/postgres/frontend/error.rs
+@@ -236,6 +236,7 @@ fn constraint_name(violation: &ConstraintViolation, table: &str) -> Option<Strin
+         ConstraintKind::NotNull
+         | ConstraintKind::Trigger
+         | ConstraintKind::Datatype
++        | ConstraintKind::Pinned
+         | ConstraintKind::Other => None,
+     }
+ }
+@@ -257,9 +258,10 @@ fn constraint_message(violation: &ConstraintViolation, report: &ErrorReport) ->
+         ConstraintKind::Check => {
+             format!("new row for relation \"{table}\" violates check constraint \"{constraint}\"")
+         }
+-        ConstraintKind::Trigger | ConstraintKind::Datatype | ConstraintKind::Other => {
+-            violation.message.clone()
+-        }
++        ConstraintKind::Trigger
++        | ConstraintKind::Datatype
++        | ConstraintKind::Pinned
++        | ConstraintKind::Other => violation.message.clone(),
+     }
+ }
+
+@@ -320,9 +322,10 @@ pub(crate) fn sqlstate(error: &LimboError) -> &'static str {
+             ConstraintKind::ForeignKey => SQLSTATE_FK_VIOLATION,
+             ConstraintKind::NotNull => SQLSTATE_NOT_NULL_VIOLATION,
+             ConstraintKind::Check => SQLSTATE_CHECK_VIOLATION,
+-            ConstraintKind::Trigger | ConstraintKind::Datatype | ConstraintKind::Other => {
+-                SQLSTATE_INTEGRITY_CONSTRAINT_VIOLATION
+-            }
++            ConstraintKind::Trigger
++            | ConstraintKind::Datatype
++            | ConstraintKind::Pinned
++            | ConstraintKind::Other => SQLSTATE_INTEGRITY_CONSTRAINT_VIOLATION,
+         },
+         LimboError::ForeignKeyConstraint(_) => SQLSTATE_FK_VIOLATION,
+         LimboError::Constraint(msg) if msg.starts_with("invalid input for type boolean") => {
+diff --git a/sqlite/conformance/sqlite-sqltests/recursive-replace-controls.sqltest b/sqlite/conformance/sqlite-sqltests/recursive-replace-controls.sqltest
+new file mode 100644
+index 000000000..893e3f7f0
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/recursive-replace-controls.sqltest
+@@ -0,0 +1,205 @@
++@database :memory:
++
++test recursive-replace-rowid-before-moves-index {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER bd BEFORE DELETE ON t BEGIN INSERT INTO audit SELECT 'before:'||OLD.k||':'||OLD.w||':'||group_concat(k) FROM (SELECT k FROM t INDEXED BY by_w ORDER BY w); UPDATE t SET w=w+1 WHERE k=99; END;
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES('after:'||OLD.k||':'||OLD.w); END;
++    REPLACE INTO t VALUES(1,'b',50);
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    1|b|50
++    3|c|30
++    99|z|2
++    before:1:10:99,1,2,3
++    after:1:10
++    before:2:20:99,2,3
++    after:2:20
++    1|11
++    ok
++}
++
++test recursive-replace-rowid-override-conflict {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TABLE audit(k INTEGER PRIMARY KEY,v TEXT);
++    INSERT INTO audit VALUES(1,'initial');
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT OR ABORT INTO audit VALUES(1,OLD.v); END;
++    REPLACE INTO t VALUES(1,'b',50);
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    1|b|50
++    3|c|30
++    99|z|0
++    1|b
++    1|8
++    ok
++}
++
++test recursive-replace-rowid-after-removes-update-target {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER ad AFTER DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit VALUES(OLD.k); DELETE FROM t WHERE k=1; END;
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-rowid-recheck-primary {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO t VALUES(OLD.k,'recreated',0); END;
++    REPLACE INTO t VALUES(2,'new',50);
++}
++expect error {
++    UNIQUE constraint failed: t.k
++}
++
++test recursive-replace-rowid-recheck-secondary {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO t VALUES(OLD.k,OLD.v,0); END;
++    REPLACE INTO t VALUES(4,'b',50);
++}
++expect error {
++    UNIQUE constraint failed: t.v
++}
++
++test recursive-replace-rowid-before-ignore {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TRIGGER bd BEFORE DELETE ON t BEGIN SELECT RAISE(IGNORE); END;
++    REPLACE INTO t VALUES(2,'new',50);
++}
++expect error {
++    UNIQUE constraint failed: t.k
++}
++
++test recursive-replace-without-rowid-before-moves-index {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER bd BEFORE DELETE ON t BEGIN INSERT INTO audit SELECT 'before:'||OLD.k||':'||OLD.w||':'||group_concat(k) FROM (SELECT k FROM t INDEXED BY by_w ORDER BY w); UPDATE t SET w=w+1 WHERE k=99; END;
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES('after:'||OLD.k||':'||OLD.w); END;
++    REPLACE INTO t VALUES(1,'b',50);
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    1|b|50
++    3|c|30
++    99|z|2
++    before:1:10:99,1,2,3
++    after:1:10
++    before:2:20:99,2,3
++    after:2:20
++    1|11
++    ok
++}
++
++test recursive-replace-without-rowid-override-conflict {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TABLE audit(k INTEGER PRIMARY KEY,v TEXT);
++    INSERT INTO audit VALUES(1,'initial');
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT OR ABORT INTO audit VALUES(1,OLD.v); END;
++    REPLACE INTO t VALUES(1,'b',50);
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    1|b|50
++    3|c|30
++    99|z|0
++    1|b
++    1|8
++    ok
++}
++
++test recursive-replace-without-rowid-after-removes-update-target {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER ad AFTER DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit VALUES(OLD.k); DELETE FROM t WHERE k=1; END;
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-without-rowid-recheck-primary {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO t VALUES(OLD.k,'recreated',0); END;
++    REPLACE INTO t VALUES(2,'new',50);
++}
++expect error {
++    UNIQUE constraint failed: t.k
++}
++
++test recursive-replace-without-rowid-recheck-secondary {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO t VALUES(OLD.k,OLD.v,0); END;
++    REPLACE INTO t VALUES(4,'b',50);
++}
++expect error {
++    UNIQUE constraint failed: t.v
++}
++
++test recursive-replace-without-rowid-before-ignore {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE INDEX by_w ON t(w,k);
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(3,'c',30),(99,'z',0);
++    CREATE TRIGGER bd BEFORE DELETE ON t BEGIN SELECT RAISE(IGNORE); END;
++    REPLACE INTO t VALUES(2,'new',50);
++}
++expect error {
++    UNIQUE constraint failed: t.k
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/recursive-replace-cursor-pins.sqltest b/sqlite/conformance/sqlite-sqltests/recursive-replace-cursor-pins.sqltest
+new file mode 100644
+index 000000000..7358eaaad
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/recursive-replace-cursor-pins.sqltest
+@@ -0,0 +1,529 @@
++@database :memory:
++
++test recursive-replace-pin-rowid-primary-before-insert {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO t VALUES(100,'x',0); END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|new|10
++    99|z|0
++    100|x|0
++    ok
++}
++
++test recursive-replace-pin-rowid-primary-before-update {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN UPDATE t SET w=w+1 WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|new|10
++    99|z|1
++    ok
++}
++
++test recursive-replace-pin-rowid-primary-before-delete {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN DELETE FROM t WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|new|10
++    ok
++}
++
++test recursive-replace-pin-rowid-primary-before-read {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit SELECT k FROM t ORDER BY k; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|new|10
++    99|z|0
++    1
++    2
++    99
++    ok
++}
++
++test recursive-replace-pin-rowid-primary-after-insert {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO t VALUES(100,'x',0); END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|new|10
++    99|z|0
++    100|x|0
++    ok
++}
++
++test recursive-replace-pin-rowid-primary-after-update {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN UPDATE t SET w=w+1 WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|new|10
++    99|z|1
++    ok
++}
++
++test recursive-replace-pin-rowid-primary-after-delete {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN DELETE FROM t WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|new|10
++    ok
++}
++
++test recursive-replace-pin-rowid-primary-after-read {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit SELECT k FROM t ORDER BY k; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|new|10
++    99|z|0
++    1
++    99
++    ok
++}
++
++test recursive-replace-pin-rowid-secondary-before-insert {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO t VALUES(100,'x',0); END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-rowid-secondary-before-update {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN UPDATE t SET w=w+1 WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-rowid-secondary-before-delete {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN DELETE FROM t WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-rowid-secondary-before-read {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit SELECT k FROM t ORDER BY k; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    1|b|10
++    99|z|0
++    1
++    2
++    99
++    ok
++}
++
++test recursive-replace-pin-rowid-secondary-after-insert {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO t VALUES(100,'x',0); END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-rowid-secondary-after-update {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN UPDATE t SET w=w+1 WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-rowid-secondary-after-delete {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN DELETE FROM t WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-rowid-secondary-after-read {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit SELECT k FROM t ORDER BY k; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    1|b|10
++    99|z|0
++    1
++    99
++    ok
++}
++
++test recursive-replace-pin-without-rowid-primary-before-insert {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO t VALUES(100,'x',0); END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-primary-before-update {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN UPDATE t SET w=w+1 WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-primary-before-delete {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN DELETE FROM t WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-primary-before-read {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit SELECT k FROM t ORDER BY k; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|new|10
++    99|z|0
++    1
++    2
++    99
++    ok
++}
++
++test recursive-replace-pin-without-rowid-primary-after-insert {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO t VALUES(100,'x',0); END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-primary-after-update {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN UPDATE t SET w=w+1 WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-primary-after-delete {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN DELETE FROM t WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-primary-after-read {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit SELECT k FROM t ORDER BY k; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET k=2,v='new' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|new|10
++    99|z|0
++    1
++    99
++    ok
++}
++
++test recursive-replace-pin-without-rowid-secondary-before-insert {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO t VALUES(100,'x',0); END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-secondary-before-update {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN UPDATE t SET w=w+1 WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-secondary-before-delete {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN DELETE FROM t WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-secondary-before-read {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td BEFORE DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit SELECT k FROM t ORDER BY k; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    1|b|10
++    99|z|0
++    1
++    2
++    99
++    ok
++}
++
++test recursive-replace-pin-without-rowid-secondary-after-insert {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO t VALUES(100,'x',0); END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-secondary-after-update {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN UPDATE t SET w=w+1 WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-secondary-after-delete {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN DELETE FROM t WHERE k=99; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect error {
++    constraint failed
++}
++
++test recursive-replace-pin-without-rowid-secondary-after-read {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit SELECT k FROM t ORDER BY k; END;
++    INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0);
++    UPDATE OR REPLACE t SET v='b' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    1|b|10
++    99|z|0
++    1
++    99
++    ok
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/recursive-replace-integer-primary.sqltest b/sqlite/conformance/sqlite-sqltests/recursive-replace-integer-primary.sqltest
+new file mode 100644
+index 000000000..3abd266e6
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/recursive-replace-integer-primary.sqltest
+@@ -0,0 +1,169 @@
++@database :memory:
++
++test recursive-replace-integer-inline-constraint-order {
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(OLD.k); END;
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|pk|0
++    1|sqlite_autoindex_t_1|1|u|0
++    sqlite_autoindex_t_1
++    1
++    2
++    ok
++}
++
++test recursive-replace-integer-table-constraint-order {
++    CREATE TABLE t(k INTEGER,v TEXT UNIQUE,PRIMARY KEY(k)) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(OLD.k); END;
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|pk|0
++    1|sqlite_autoindex_t_1|1|u|0
++    sqlite_autoindex_t_1
++    1
++    2
++    ok
++}
++
++test recursive-replace-integer-inline-desc-constraint-order {
++    CREATE TABLE t(k INTEGER PRIMARY KEY DESC,v TEXT UNIQUE) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(OLD.k); END;
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|u|0
++    1|sqlite_autoindex_t_1|1|pk|0
++    sqlite_autoindex_t_2
++    2
++    1
++    ok
++}
++
++test recursive-replace-integer-table-desc-constraint-order {
++    CREATE TABLE t(k INTEGER,v TEXT UNIQUE,PRIMARY KEY(k DESC)) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(OLD.k); END;
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|pk|0
++    1|sqlite_autoindex_t_1|1|u|0
++    sqlite_autoindex_t_1
++    1
++    2
++    ok
++}
++
++test recursive-replace-int-inline-constraint-order {
++    CREATE TABLE t(k INT PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(OLD.k); END;
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|u|0
++    1|sqlite_autoindex_t_1|1|pk|0
++    sqlite_autoindex_t_2
++    2
++    1
++    ok
++}
++
++test recursive-replace-integer-sized-constraint-order {
++    CREATE TABLE t(k INTEGER(8) PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(OLD.k); END;
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|u|0
++    1|sqlite_autoindex_t_1|1|pk|0
++    sqlite_autoindex_t_2
++    2
++    1
++    ok
++}
++
++test recursive-replace-integer-shared-constraint-order {
++    CREATE TABLE t(k INTEGER PRIMARY KEY UNIQUE,v TEXT UNIQUE) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(OLD.k); END;
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|u|0
++    1|sqlite_autoindex_t_1|1|pk|0
++    sqlite_autoindex_t_2
++    2
++    1
++    ok
++}
++
++test recursive-replace-integer-shared-table-constraint-order {
++    CREATE TABLE t(k INTEGER,v TEXT UNIQUE,UNIQUE(k),PRIMARY KEY(k)) WITHOUT ROWID;
++    PRAGMA index_list(t);
++    SELECT name FROM sqlite_schema WHERE type='index' ORDER BY name;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(OLD.k); END;
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    0|sqlite_autoindex_t_2|1|pk|0
++    1|sqlite_autoindex_t_1|1|u|0
++    sqlite_autoindex_t_1
++    1
++    2
++    ok
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/recursive-trigger-foreign-key-cycle.sqltest b/sqlite/conformance/sqlite-sqltests/recursive-trigger-foreign-key-cycle.sqltest
+new file mode 100644
+index 000000000..a39f052e1
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/recursive-trigger-foreign-key-cycle.sqltest
+@@ -0,0 +1,38 @@
++@database :memory:
++
++test recursive-trigger-fk-cycle-off {
++    PRAGMA foreign_keys=ON;
++    PRAGMA recursive_triggers=OFF;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,parent INTEGER REFERENCES t ON DELETE CASCADE);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k IN(3,6) BEGIN INSERT INTO audit VALUES(OLD.k); DELETE FROM t WHERE k=5; END;
++    INSERT INTO t VALUES(1,NULL),(2,1),(3,2),(5,NULL),(6,5);
++    DELETE FROM t WHERE k=1;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT * FROM t ORDER BY k;
++    PRAGMA foreign_key_check;
++    PRAGMA integrity_check;
++}
++expect {
++    3
++    ok
++}
++
++test recursive-trigger-fk-cycle-on {
++    PRAGMA foreign_keys=ON;
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,parent INTEGER REFERENCES t ON DELETE CASCADE);
++    CREATE TABLE audit(k INTEGER);
++    CREATE TRIGGER td AFTER DELETE ON t WHEN OLD.k IN(3,6) BEGIN INSERT INTO audit VALUES(OLD.k); DELETE FROM t WHERE k=5; END;
++    INSERT INTO t VALUES(1,NULL),(2,1),(3,2),(5,NULL),(6,5);
++    DELETE FROM t WHERE k=1;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT * FROM t ORDER BY k;
++    PRAGMA foreign_key_check;
++    PRAGMA integrity_check;
++}
++expect {
++    3
++    6
++    ok
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/recursive-trigger-parameter-affinity.sqltest b/sqlite/conformance/sqlite-sqltests/recursive-trigger-parameter-affinity.sqltest
+new file mode 100644
+index 000000000..34a28c992
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/recursive-trigger-parameter-affinity.sqltest
+@@ -0,0 +1,67 @@
++@database :memory:
++
++test recursive-trigger-rowid-off-parameter-affinity {
++    PRAGMA recursive_triggers=OFF;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v INTEGER);
++    CREATE TABLE audit(event TEXT,a INTEGER,b INTEGER,c INTEGER,d INTEGER);
++    CREATE TRIGGER ai AFTER INSERT ON t WHEN (SELECT NEW.k='1') BEGIN INSERT INTO audit SELECT 'i',NEW.k='1',NEW.v='1',+NEW.k='1',NEW.k IN ('1'); END;
++    CREATE TRIGGER au AFTER UPDATE ON t WHEN OLD.k='1' AND NEW.k='2' BEGIN INSERT INTO audit SELECT 'u',OLD.k='1',NEW.k='2',NEW.v='1',+OLD.k='1'; END;
++    CREATE TRIGGER ad AFTER DELETE ON t WHEN OLD.k='2' BEGIN INSERT INTO audit SELECT 'd',OLD.k='2',OLD.v='1',+OLD.k='2',OLD.k IN ('2'); END;
++    INSERT INTO t VALUES(1,1);
++    UPDATE t SET k=2;
++    DELETE FROM t;
++    SELECT * FROM audit ORDER BY rowid;
++}
++expect {
++    i|1|0|0|1
++    u|1|1|0|0
++    d|1|0|0|1
++}
++
++test recursive-trigger-without-rowid-off-parameter-affinity {
++    PRAGMA recursive_triggers=OFF;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(event TEXT,a INTEGER,b INTEGER,c INTEGER,d INTEGER);
++    CREATE TRIGGER ai AFTER INSERT ON t WHEN (SELECT NEW.k='1') BEGIN INSERT INTO audit SELECT 'i',NEW.k='1',NEW.v='1',+NEW.k='1',NEW.k IN ('1'); END;
++    CREATE TRIGGER au AFTER UPDATE ON t WHEN OLD.k='1' AND NEW.k='2' BEGIN INSERT INTO audit SELECT 'u',OLD.k='1',NEW.k='2',NEW.v='1',+OLD.k='1'; END;
++    CREATE TRIGGER ad AFTER DELETE ON t WHEN OLD.k='2' BEGIN INSERT INTO audit SELECT 'd',OLD.k='2',OLD.v='1',+OLD.k='2',OLD.k IN ('2'); END;
++    INSERT INTO t VALUES(1,1);
++    UPDATE t SET k=2;
++    DELETE FROM t;
++    SELECT * FROM audit ORDER BY rowid;
++}
++expect {
++}
++
++test recursive-trigger-rowid-on-parameter-affinity {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v INTEGER);
++    CREATE TABLE audit(event TEXT,a INTEGER,b INTEGER,c INTEGER,d INTEGER);
++    CREATE TRIGGER ai AFTER INSERT ON t WHEN (SELECT NEW.k='1') BEGIN INSERT INTO audit SELECT 'i',NEW.k='1',NEW.v='1',+NEW.k='1',NEW.k IN ('1'); END;
++    CREATE TRIGGER au AFTER UPDATE ON t WHEN OLD.k='1' AND NEW.k='2' BEGIN INSERT INTO audit SELECT 'u',OLD.k='1',NEW.k='2',NEW.v='1',+OLD.k='1'; END;
++    CREATE TRIGGER ad AFTER DELETE ON t WHEN OLD.k='2' BEGIN INSERT INTO audit SELECT 'd',OLD.k='2',OLD.v='1',+OLD.k='2',OLD.k IN ('2'); END;
++    INSERT INTO t VALUES(1,1);
++    UPDATE t SET k=2;
++    DELETE FROM t;
++    SELECT * FROM audit ORDER BY rowid;
++}
++expect {
++    i|1|0|0|1
++    u|1|1|0|0
++    d|1|0|0|1
++}
++
++test recursive-trigger-without-rowid-on-parameter-affinity {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v INTEGER) WITHOUT ROWID;
++    CREATE TABLE audit(event TEXT,a INTEGER,b INTEGER,c INTEGER,d INTEGER);
++    CREATE TRIGGER ai AFTER INSERT ON t WHEN (SELECT NEW.k='1') BEGIN INSERT INTO audit SELECT 'i',NEW.k='1',NEW.v='1',+NEW.k='1',NEW.k IN ('1'); END;
++    CREATE TRIGGER au AFTER UPDATE ON t WHEN OLD.k='1' AND NEW.k='2' BEGIN INSERT INTO audit SELECT 'u',OLD.k='1',NEW.k='2',NEW.v='1',+OLD.k='1'; END;
++    CREATE TRIGGER ad AFTER DELETE ON t WHEN OLD.k='2' BEGIN INSERT INTO audit SELECT 'd',OLD.k='2',OLD.v='1',+OLD.k='2',OLD.k IN ('2'); END;
++    INSERT INTO t VALUES(1,1);
++    UPDATE t SET k=2;
++    DELETE FROM t;
++    SELECT * FROM audit ORDER BY rowid;
++}
++expect {
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/recursive-trigger-when.sqltest b/sqlite/conformance/sqlite-sqltests/recursive-trigger-when.sqltest
+new file mode 100644
+index 000000000..7eaca9e88
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/recursive-trigger-when.sqltest
+@@ -0,0 +1,29 @@
++@database :memory:
++
++test recursive-trigger-off-skips-when-rowid {
++    PRAGMA recursive_triggers=OFF;
++    CREATE TABLE t(k INTEGER PRIMARY KEY);
++    CREATE TRIGGER ti AFTER INSERT ON t WHEN CASE WHEN NEW.k=1 THEN 1 ELSE json('invalid json') END BEGIN INSERT INTO t VALUES(2); END;
++    INSERT INTO t VALUES(1);
++    SELECT * FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    1
++    2
++    ok
++}
++
++test recursive-trigger-off-skips-when-without-rowid {
++    PRAGMA recursive_triggers=OFF;
++    CREATE TABLE t(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TRIGGER ti AFTER INSERT ON t WHEN CASE WHEN NEW.k=1 THEN 1 ELSE json('invalid json') END BEGIN INSERT INTO t VALUES(2); END;
++    INSERT INTO t VALUES(1);
++    SELECT * FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    1
++    2
++    ok
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/recursive-triggers.sqltest b/sqlite/conformance/sqlite-sqltests/recursive-triggers.sqltest
+new file mode 100644
+index 000000000..2d8340cb3
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/recursive-triggers.sqltest
+@@ -0,0 +1,389 @@
++@database :memory:
++
++test recursive-triggers-pragma-values {
++    PRAGMA recursive_triggers;
++    PRAGMA recursive_triggers=ON;
++    PRAGMA recursive_triggers;
++    PRAGMA recursive_triggers=OFF;
++    PRAGMA recursive_triggers;
++    PRAGMA recursive_triggers='yes';
++    PRAGMA recursive_triggers;
++    PRAGMA recursive_triggers='no';
++    PRAGMA recursive_triggers;
++    PRAGMA recursive_triggers=1;
++    BEGIN;
++    PRAGMA recursive_triggers=0;
++    ROLLBACK;
++    PRAGMA recursive_triggers;
++}
++expect {
++    0
++    1
++    0
++    1
++    0
++    0
++}
++
++test recursive-triggers-mutual {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE a(id INTEGER PRIMARY KEY,n INTEGER);
++    CREATE TABLE b(id INTEGER PRIMARY KEY,n INTEGER);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER ai AFTER INSERT ON a WHEN NEW.n<5 BEGIN INSERT INTO audit VALUES('a'||NEW.n); INSERT INTO b VALUES(NEW.id,NEW.n+1); END;
++    CREATE TRIGGER bi AFTER INSERT ON b WHEN NEW.n<5 BEGIN INSERT INTO audit VALUES('b'||NEW.n); INSERT INTO a VALUES(NEW.id+1,NEW.n+1); END;
++    INSERT INTO a VALUES(1,1);
++    SELECT * FROM a ORDER BY id;
++    SELECT * FROM b ORDER BY id;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes(),last_insert_rowid();
++}
++expect {
++    1|1
++    2|3
++    3|5
++    1|2
++    2|4
++    a1
++    b2
++    a3
++    b4
++    1|9|1
++}
++
++test recursive-triggers-off-mutual {
++    PRAGMA recursive_triggers=OFF;
++    CREATE TABLE a(id INTEGER PRIMARY KEY,n INTEGER);
++    CREATE TABLE b(id INTEGER PRIMARY KEY,n INTEGER);
++    CREATE TRIGGER ai AFTER INSERT ON a WHEN NEW.n<5 BEGIN INSERT INTO b VALUES(NEW.id,NEW.n+1); END;
++    CREATE TRIGGER bi AFTER INSERT ON b WHEN NEW.n<5 BEGIN INSERT INTO a VALUES(NEW.id+1,NEW.n+1); END;
++    INSERT INTO a VALUES(1,1);
++    SELECT * FROM a ORDER BY id;
++    SELECT * FROM b ORDER BY id;
++}
++expect {
++    1|1
++    2|3
++    1|2
++}
++
++test recursive-triggers-savepoint {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER);
++    CREATE TRIGGER ti AFTER INSERT ON t WHEN NEW.n<4 BEGIN INSERT INTO t VALUES(NEW.k+1,NEW.n+1); END;
++    BEGIN;
++    SAVEPOINT s;
++    INSERT INTO t VALUES(1,1);
++    SELECT count(*) FROM t;
++    ROLLBACK TO s;
++    RELEASE s;
++    INSERT INTO t VALUES(10,3);
++    COMMIT;
++    SELECT * FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    4
++    10|3
++    11|4
++    ok
++}
++
++test recursive-triggers-ignore-returns-to-caller {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER ti AFTER INSERT ON t BEGIN INSERT INTO audit VALUES('start'||NEW.n); SELECT CASE WHEN NEW.n=3 THEN RAISE(IGNORE) END; INSERT INTO t SELECT NEW.k+1,NEW.n+1 WHERE NEW.n<4; INSERT INTO audit VALUES('end'||NEW.n); END;
++    INSERT INTO t VALUES(1,1);
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++}
++expect {
++    1|1
++    2|2
++    3|3
++    start1
++    start2
++    start3
++    end2
++    end1
++}
++
++test recursive-triggers-foreign-keys-independent {
++    PRAGMA recursive_triggers=OFF;
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,parent INTEGER REFERENCES t ON DELETE CASCADE);
++    INSERT INTO t VALUES(1,NULL),(2,1),(3,2),(4,3);
++    DELETE FROM t WHERE k=1;
++    SELECT count(*) FROM t;
++    PRAGMA foreign_key_check;
++}
++expect {
++    0
++}
++
++test recursive-triggers-rowid-insert-sparse-parameters {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER,a TEXT,b TEXT,c TEXT);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER ti AFTER INSERT ON t WHEN NEW.n<4 BEGIN INSERT INTO t VALUES(NEW.k+1,NEW.n+1,NEW.a||'a',NEW.b||'b',NEW.c||'c'); INSERT INTO audit VALUES(NEW.c||':'||NEW.b||':'||NEW.a); END;
++    INSERT INTO t VALUES(1,1,'A','B','C');
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    1|1|A|B|C
++    2|2|Aa|Bb|Cc
++    3|3|Aaa|Bbb|Ccc
++    4|4|Aaaa|Bbbb|Cccc
++    Ccc:Bbb:Aaa
++    Cc:Bb:Aa
++    C:B:A
++    1|7
++    ok
++}
++
++test recursive-triggers-rowid-update-old-new {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER,a TEXT);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER tu AFTER UPDATE ON t WHEN NEW.n<4 BEGIN INSERT INTO audit VALUES(OLD.k||':'||OLD.n||':'||OLD.a||'>'||NEW.k||':'||NEW.n||':'||NEW.a); UPDATE t SET k=k+1,n=n+1,a=a||'x' WHERE k=NEW.k; END;
++    INSERT INTO t VALUES(1,0,'a');
++    UPDATE t SET n=1;
++    SELECT * FROM t;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    4|4|axxx
++    1:0:a>1:1:a
++    1:1:a>2:2:ax
++    2:2:ax>3:3:axx
++    1|8
++    ok
++}
++
++test recursive-triggers-rowid-delete {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT);
++    CREATE INDEX by_v ON t(v);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER td AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(OLD.v); DELETE FROM t WHERE k=OLD.k+1; END;
++    INSERT INTO t VALUES(1,'a'),(2,'b'),(3,'c'),(5,'e');
++    DELETE FROM t WHERE k=1;
++    SELECT * FROM t INDEXED BY by_v;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    5|e
++    a
++    b
++    c
++    1|10
++    ok
++}
++
++test recursive-triggers-rowid-replace-on {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER bd BEFORE DELETE ON t BEGIN INSERT INTO audit VALUES('before:'||OLD.k||':'||OLD.v); END;
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES('after:'||OLD.k||':'||OLD.v); END;
++    INSERT INTO t VALUES(1,'a'),(2,'b'),(3,'c');
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    1|b
++    3|c
++    before:1:a
++    after:1:a
++    before:2:b
++    after:2:b
++    1|8
++    ok
++}
++
++test recursive-triggers-rowid-replace-off {
++    PRAGMA recursive_triggers=OFF;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER bd BEFORE DELETE ON t BEGIN INSERT INTO audit VALUES('before:'||OLD.k||':'||OLD.v); END;
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES('after:'||OLD.k||':'||OLD.v); END;
++    INSERT INTO t VALUES(1,'a'),(2,'b'),(3,'c');
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    1|b
++    3|c
++    1|4
++    ok
++}
++
++test recursive-triggers-rowid-update-replace {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER bd BEFORE DELETE ON t BEGIN INSERT INTO audit VALUES('before:'||OLD.k||':'||OLD.v); END;
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES('after:'||OLD.k||':'||OLD.v); END;
++    INSERT INTO t VALUES(1,'a'),(2,'b'),(3,'c');
++    UPDATE OR REPLACE t SET k=2,v='c' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    2|c
++    before:2:b
++    after:2:b
++    before:3:c
++    after:3:c
++    1|8
++    ok
++}
++
++test recursive-triggers-without-rowid-insert-sparse-parameters {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER,a TEXT,b TEXT,c TEXT) WITHOUT ROWID;
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER ti AFTER INSERT ON t WHEN NEW.n<4 BEGIN INSERT INTO t VALUES(NEW.k+1,NEW.n+1,NEW.a||'a',NEW.b||'b',NEW.c||'c'); INSERT INTO audit VALUES(NEW.c||':'||NEW.b||':'||NEW.a); END;
++    INSERT INTO t VALUES(1,1,'A','B','C');
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    1|1|A|B|C
++    2|2|Aa|Bb|Cc
++    3|3|Aaa|Bbb|Ccc
++    4|4|Aaaa|Bbbb|Cccc
++    Ccc:Bbb:Aaa
++    Cc:Bb:Aa
++    C:B:A
++    1|7
++    ok
++}
++
++test recursive-triggers-without-rowid-update-old-new {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER,a TEXT) WITHOUT ROWID;
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER tu AFTER UPDATE ON t WHEN NEW.n<4 BEGIN INSERT INTO audit VALUES(OLD.k||':'||OLD.n||':'||OLD.a||'>'||NEW.k||':'||NEW.n||':'||NEW.a); UPDATE t SET k=k+1,n=n+1,a=a||'x' WHERE k=NEW.k; END;
++    INSERT INTO t VALUES(1,0,'a');
++    UPDATE t SET n=1;
++    SELECT * FROM t;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    4|4|axxx
++    1:0:a>1:1:a
++    1:1:a>2:2:ax
++    2:2:ax>3:3:axx
++    1|8
++    ok
++}
++
++test recursive-triggers-without-rowid-delete {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT) WITHOUT ROWID;
++    CREATE INDEX by_v ON t(v);
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER td AFTER DELETE ON t BEGIN INSERT INTO audit VALUES(OLD.v); DELETE FROM t WHERE k=OLD.k+1; END;
++    INSERT INTO t VALUES(1,'a'),(2,'b'),(3,'c'),(5,'e');
++    DELETE FROM t WHERE k=1;
++    SELECT * FROM t INDEXED BY by_v;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    5|e
++    a
++    b
++    c
++    1|10
++    ok
++}
++
++test recursive-triggers-without-rowid-replace-on {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER bd BEFORE DELETE ON t BEGIN INSERT INTO audit VALUES('before:'||OLD.k||':'||OLD.v); END;
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES('after:'||OLD.k||':'||OLD.v); END;
++    INSERT INTO t VALUES(1,'a'),(2,'b'),(3,'c');
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    1|b
++    3|c
++    before:1:a
++    after:1:a
++    before:2:b
++    after:2:b
++    1|8
++    ok
++}
++
++test recursive-triggers-without-rowid-replace-off {
++    PRAGMA recursive_triggers=OFF;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER bd BEFORE DELETE ON t BEGIN INSERT INTO audit VALUES('before:'||OLD.k||':'||OLD.v); END;
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES('after:'||OLD.k||':'||OLD.v); END;
++    INSERT INTO t VALUES(1,'a'),(2,'b'),(3,'c');
++    REPLACE INTO t VALUES(1,'b');
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    1|b
++    3|c
++    1|4
++    ok
++}
++
++test recursive-triggers-without-rowid-update-replace {
++    PRAGMA recursive_triggers=ON;
++    CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    CREATE TABLE audit(v TEXT);
++    CREATE TRIGGER bd BEFORE DELETE ON t BEGIN INSERT INTO audit VALUES('before:'||OLD.k||':'||OLD.v); END;
++    CREATE TRIGGER ad AFTER DELETE ON t BEGIN INSERT INTO audit VALUES('after:'||OLD.k||':'||OLD.v); END;
++    INSERT INTO t VALUES(1,'a'),(2,'b'),(3,'c');
++    UPDATE OR REPLACE t SET k=2,v='c' WHERE k=1;
++    SELECT * FROM t ORDER BY k;
++    SELECT * FROM audit ORDER BY rowid;
++    SELECT changes(),total_changes();
++    PRAGMA integrity_check;
++}
++expect {
++    2|c
++    before:2:b
++    after:2:b
++    before:3:c
++    after:3:c
++    1|8
++    ok
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index a325e4699..4d7a02fde 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -5215,3 +5215,308 @@ fn logical_drop_foreign_key_change_counts_and_rollback() {
+         }
+     }
+ }
++
++#[test]
++fn logical_recursive_trigger_policy_changes_on_setter_execution() {
++    fn scalar(stmt: &mut turso_core::Statement) -> i64 {
++        assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Row));
++        let value = stmt.row().unwrap().get::<i64>(0).unwrap();
++        assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Done));
++        stmt.reset().unwrap();
++        value
++    }
++    fn insert(stmt: &mut turso_core::Statement, key: i64) {
++        stmt.bind_at(std::num::NonZero::new(1).unwrap(), Value::from_i64(key))
++            .unwrap();
++        assert!(matches!(stmt.step().unwrap(), turso_core::StepResult::Done));
++        stmt.reset().unwrap();
++    }
++    for suffix in ["", " WITHOUT ROWID"] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute(format!("CREATE TABLE t(k INTEGER PRIMARY KEY,n INTEGER){suffix}; CREATE TRIGGER ai AFTER INSERT ON t WHEN NEW.n<3 BEGIN INSERT INTO t VALUES(NEW.k+1,NEW.n+1); END;")).unwrap();
++        let mut getter = conn.prepare("PRAGMA recursive_triggers").unwrap();
++        let mut writer = conn.prepare("INSERT INTO t VALUES(?1,1)").unwrap();
++        let mut count = conn.prepare("SELECT count(*) FROM t").unwrap();
++        let mut enable = conn.prepare("PRAGMA recursive_triggers=ON").unwrap();
++        assert_eq!(scalar(&mut getter), 0);
++        let mut fresh = conn.prepare("PRAGMA recursive_triggers").unwrap();
++        assert_eq!(scalar(&mut fresh), 1);
++        insert(&mut writer, 1);
++        assert_eq!(scalar(&mut count), 2);
++        assert!(matches!(
++            enable.step().unwrap(),
++            turso_core::StepResult::Done
++        ));
++        assert_eq!(scalar(&mut getter), 1);
++        insert(&mut writer, 10);
++        assert_eq!(scalar(&mut count), 5);
++        let mut disable = conn.prepare("PRAGMA recursive_triggers=OFF").unwrap();
++        assert_eq!(scalar(&mut getter), 0);
++        insert(&mut writer, 20);
++        assert_eq!(scalar(&mut count), 8);
++        assert!(matches!(
++            disable.step().unwrap(),
++            turso_core::StepResult::Done
++        ));
++        assert_eq!(scalar(&mut getter), 0);
++        insert(&mut writer, 30);
++        assert_eq!(scalar(&mut count), 10);
++        assert_eq!(
++            scalar(&mut model.open().prepare("PRAGMA recursive_triggers").unwrap()),
++            0
++        );
++    }
++}
++
++#[test]
++fn logical_recursive_trigger_depth_failure_restores_statement_and_stack() {
++    for suffix in ["", " WITHOUT ROWID"] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute(format!("PRAGMA recursive_triggers=ON; CREATE TABLE t(k INTEGER PRIMARY KEY){suffix}; INSERT INTO t VALUES(-1); CREATE TRIGGER ai AFTER INSERT ON t BEGIN INSERT INTO t VALUES(NEW.k+1); END; BEGIN; INSERT INTO t SELECT 99 WHERE 0;")).unwrap();
++        let mut writer = conn.prepare("INSERT INTO t VALUES(1)").unwrap();
++        let error = writer.run_ignore_rows().unwrap_err();
++        assert!(
++            error
++                .to_string()
++                .contains("too many levels of trigger recursion"),
++            "{error}"
++        );
++        writer.reset().unwrap();
++        assert!(!conn.get_auto_commit());
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT * FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(-1)]]
++        );
++        conn.execute("PRAGMA recursive_triggers=OFF").unwrap();
++        writer.run_ignore_rows().unwrap();
++        writer.reset().unwrap();
++        conn.execute("COMMIT").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT k FROM t ORDER BY k"),
++            vec![
++                vec![rusqlite::types::Value::Integer(-1)],
++                vec![rusqlite::types::Value::Integer(1)],
++                vec![rusqlite::types::Value::Integer(2)]
++            ]
++        );
++    }
++}
++
++#[test]
++fn logical_recursive_trigger_deep_frames_resume_reset_and_interrupt() {
++    for suffix in ["", " WITHOUT ROWID"] {
++        for finish in ["resume", "reset", "interrupt"] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(format!("PRAGMA recursive_triggers=ON; CREATE TABLE t(k INTEGER PRIMARY KEY){suffix}; INSERT INTO t VALUES(-1); CREATE TRIGGER ai AFTER INSERT ON t WHEN NEW.k<999 AND NEW.k>=0 BEGIN INSERT INTO t VALUES(NEW.k+1); END;")).unwrap();
++            let baseline = model.store.lock().unwrap().tree_writes.len();
++            let watched_model = model.clone();
++            let completion = Completion::new_wait();
++            let watched_completion = completion.clone();
++            let armed = Arc::new(AtomicBool::new(false));
++            let watched_armed = armed.clone();
++            conn.set_progress_handler(
++                1,
++                Some(Box::new(move || {
++                    if !watched_armed.load(AtomicOrdering::SeqCst)
++                        && watched_model.store.lock().unwrap().tree_writes.len() >= baseline + 200
++                    {
++                        watched_armed.store(true, AtomicOrdering::SeqCst);
++                        *watched_model.pause_insert.lock().unwrap() =
++                            Some(watched_completion.clone());
++                    }
++                    false
++                })),
++            );
++            let mut writer = conn.prepare("INSERT INTO t VALUES(0)").unwrap();
++            assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++            assert!(armed.load(AtomicOrdering::SeqCst));
++            conn.set_progress_handler(0, None);
++            if finish == "interrupt" {
++                conn.interrupt();
++                assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++            }
++            completion.complete(0);
++            match finish {
++                "resume" => writer.run_ignore_rows().unwrap(),
++                "reset" => writer.reset().unwrap(),
++                "interrupt" => assert!(matches!(
++                    writer.step().unwrap(),
++                    turso_core::StepResult::Interrupt
++                )),
++                _ => unreachable!(),
++            }
++            drop(writer);
++            assert!(conn.get_auto_commit());
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++                vec![vec![rusqlite::types::Value::Integer(
++                    if finish == "resume" { 1001 } else { 1 }
++                )]]
++            );
++            conn.execute("PRAGMA recursive_triggers=OFF; INSERT INTO t VALUES(2000)")
++                .unwrap();
++        }
++    }
++}
++
++#[test]
++fn logical_recursive_replace_cursor_pin_error_undo_and_reuse() {
++    for (suffix, update) in [
++        ("", "v='b'"),
++        (" WITHOUT ROWID", "v='b'"),
++        (" WITHOUT ROWID", "k=2,v='new'"),
++    ] {
++        for timing in ["BEFORE", "AFTER"] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(format!("PRAGMA recursive_triggers=ON; CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER){suffix}; CREATE TABLE audit(k INTEGER); CREATE TABLE kept(k INTEGER); INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0); CREATE TRIGGER td {timing} DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit VALUES(OLD.k); UPDATE OR IGNORE t SET w=w+1 WHERE k=99; END; BEGIN; INSERT INTO kept VALUES(7);")).unwrap();
++            let baseline = super::common::limbo_exec_rows(&conn, "SELECT * FROM t ORDER BY k");
++            let mut writer = conn
++                .prepare(format!("UPDATE OR REPLACE t SET {update} WHERE k=1"))
++                .unwrap();
++            for _ in 0..2 {
++                let error = writer.run_ignore_rows().unwrap_err();
++                assert_eq!(error.sqlite_extended_result_code(), 2835, "{error}");
++                assert!(!conn.get_auto_commit());
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT * FROM t ORDER BY k"),
++                    baseline
++                );
++                assert!(super::common::limbo_exec_rows(&conn, "SELECT * FROM audit").is_empty());
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT * FROM kept"),
++                    vec![vec![rusqlite::types::Value::Integer(7)]]
++                );
++                // Release pins on the error, while the failed statement still exists.
++                conn.execute("UPDATE t SET w=1 WHERE k=99; UPDATE t SET w=0 WHERE k=99")
++                    .unwrap();
++                writer.reset().unwrap();
++            }
++            conn.execute("PRAGMA recursive_triggers=OFF").unwrap();
++            writer.run_ignore_rows().unwrap();
++            writer.reset().unwrap();
++            conn.execute("COMMIT").unwrap();
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++                vec![vec![rusqlite::types::Value::Integer(2)]]
++            );
++        }
++    }
++}
++
++#[test]
++fn logical_recursive_replace_cursor_pins_survive_io_and_release_on_cleanup() {
++    for (suffix, update) in [
++        ("", "v='b'"),
++        (" WITHOUT ROWID", "v='b'"),
++        (" WITHOUT ROWID", "k=2,v='new'"),
++    ] {
++        for timing in ["BEFORE", "AFTER"] {
++            for finish in ["resume", "error", "reset", "interrupt", "drop"] {
++                let model = Model::new();
++                let conn = model.open();
++                let extra = if finish == "error" {
++                    "UPDATE t SET w=w+1 WHERE k=99;"
++                } else {
++                    ""
++                };
++                conn.execute(format!("PRAGMA recursive_triggers=ON; CREATE TABLE t(k INTEGER PRIMARY KEY,v TEXT UNIQUE,w INTEGER){suffix}; CREATE TABLE audit(k INTEGER); CREATE TABLE kept(k INTEGER); INSERT INTO t VALUES(1,'a',10),(2,'b',20),(99,'z',0); CREATE TRIGGER td {timing} DELETE ON t WHEN OLD.k=2 BEGIN INSERT INTO audit VALUES(OLD.k); {extra} END; BEGIN; INSERT INTO kept VALUES(7);")).unwrap();
++                let baseline = super::common::limbo_exec_rows(&conn, "SELECT * FROM t ORDER BY k");
++                let completion = Completion::new_wait();
++                *model.pause_insert.lock().unwrap() = Some(completion.clone());
++                let mut writer = conn
++                    .prepare(format!("UPDATE OR REPLACE t SET {update} WHERE k=1"))
++                    .unwrap();
++                assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++                if finish == "interrupt" {
++                    conn.interrupt();
++                    assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++                }
++                completion.complete(0);
++                match finish {
++                    "resume" => writer.run_ignore_rows().unwrap(),
++                    "error" => assert_eq!(
++                        writer
++                            .run_ignore_rows()
++                            .unwrap_err()
++                            .sqlite_extended_result_code(),
++                        2835
++                    ),
++                    "reset" => writer.reset().unwrap(),
++                    "interrupt" => assert!(matches!(
++                        writer.step().unwrap(),
++                        turso_core::StepResult::Interrupt
++                    )),
++                    "drop" => {}
++                    _ => unreachable!(),
++                }
++                if finish == "drop" {
++                    drop(writer);
++                } else {
++                    // Also test cleanup before destroying the statement.
++                    conn.execute("UPDATE t SET w=1 WHERE k=99; UPDATE t SET w=0 WHERE k=99")
++                        .unwrap();
++                    drop(writer);
++                }
++                if finish != "resume" {
++                    assert_eq!(
++                        super::common::limbo_exec_rows(&conn, "SELECT * FROM t ORDER BY k"),
++                        baseline
++                    );
++                }
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM audit"),
++                    vec![vec![rusqlite::types::Value::Integer(i64::from(
++                        finish == "resume"
++                    ))]]
++                );
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM kept"),
++                    vec![vec![rusqlite::types::Value::Integer(i64::from(
++                        finish != "interrupt"
++                    ))]]
++                );
++                conn.execute("INSERT INTO t VALUES(100,'x',0)").unwrap();
++                if !conn.get_auto_commit() {
++                    conn.execute("COMMIT").unwrap();
++                }
++            }
++        }
++    }
++}
++
++#[test]
++fn logical_recursive_trigger_errors_publish_only_completed_body_counts() {
++    use rusqlite::types::Value as Expected;
++    for suffix in ["", " WITHOUT ROWID"] {
++        for (policy, direct, total, rows, audit, kept, autocommit) in [
++            ("ABORT,'stop'", 0, 6, 1, 0, 1, false),
++            ("FAIL,'stop'", 1, 7, 5, 3, 1, false),
++            ("ROLLBACK,'stop'", 0, 6, 1, 0, 0, true),
++            ("IGNORE", 1, 9, 5, 3, 1, false),
++        ] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(format!("PRAGMA recursive_triggers=ON; CREATE TABLE t(k INTEGER PRIMARY KEY){suffix}; CREATE TABLE kept(k INTEGER); CREATE TABLE audit(k INTEGER); INSERT INTO t VALUES(-1); CREATE TRIGGER ai AFTER INSERT ON t WHEN NEW.k>=0 AND NEW.k<4 BEGIN INSERT INTO audit VALUES(NEW.k); INSERT INTO t VALUES(NEW.k+1); SELECT RAISE({policy}) WHERE NEW.k=3; END; BEGIN; INSERT INTO kept VALUES(7);")).unwrap();
++            let result = conn.execute("INSERT INTO t VALUES(1)");
++            assert_eq!(result.is_ok(), policy == "IGNORE");
++            assert_eq!(conn.get_auto_commit(), autocommit);
++            assert_eq!(
++                super::common::limbo_exec_rows(
++                    &conn,
++                    "SELECT changes(),total_changes(),last_insert_rowid()"
++                ),
++                vec![vec![
++                    Expected::Integer(direct),
++                    Expected::Integer(total),
++                    Expected::Integer(1)
++                ]],
++                "{suffix} {policy}"
++            );
++            assert_eq!(super::common::limbo_exec_rows(&conn, "SELECT (SELECT count(*) FROM t),(SELECT count(*) FROM audit),(SELECT count(*) FROM kept)"), vec![vec![Expected::Integer(rows),Expected::Integer(audit),Expected::Integer(kept)]]);
++        }
++    }
++}

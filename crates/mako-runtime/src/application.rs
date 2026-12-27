@@ -192,6 +192,7 @@ impl Index {
                 return Err(invalid("checkpoint transaction identity mismatch"));
             }
             if let Some(participant) = &entry.participant {
+                participant.saved_writers()?;
                 if participant.outcome != Some(journal::Outcome::Abort)
                     && participant.rows.is_none()
                 {

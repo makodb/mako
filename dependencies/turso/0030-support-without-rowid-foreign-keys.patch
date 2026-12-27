@@ -1,0 +1,3250 @@
+diff --git a/core/schema.rs b/core/schema.rs
+index cc739aca4..a0ff9de0b 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -4851,6 +4851,12 @@ impl Schema {
+                 })?;
+                 continue;
+             };
++            let child_pos = resolved
++                .parent_index_order
++                .iter()
++                .map(|&i| resolved.child_pos[i])
++                .try_collect::<Vec<_>>()?
++                .into_boxed_slice();
+             let parent = match resolved.parent_unique_index {
+                 Some(index) => FkCheckParent::Index { parent_tbl, index },
+                 None => FkCheckParent::Rowid { parent_tbl },
+@@ -4858,7 +4864,7 @@ impl Schema {
+             out.try_push(FkCheckItem {
+                 fkid,
+                 parent_table: fk.parent_table.clone(),
+-                child_pos: resolved.child_pos,
++                child_pos,
+                 parent,
+             })?;
+         }
+@@ -4920,9 +4926,6 @@ impl Schema {
+                     (i, CollationSeq::BINARY, column.affinity())
+                 }
+                 Some((i, column)) => (i, column.collation(), column.affinity()),
+-                None if ROWID_STRS.iter().any(|r| pc.eq_ignore_ascii_case(r)) => {
+-                    (0, CollationSeq::BINARY, Affinity::Integer)
+-                }
+                 None => return Err(fk_mismatch_err(&child.name, &parent_tbl.name)),
+             };
+             key_affinities
+@@ -4939,46 +4942,74 @@ impl Schema {
+                 .expect("parent FK collation vector was preallocated to parent_cols.len()");
+         }
+
+-        // A single-column parent key is the rowid when it names rowid/_rowid_/oid
+-        // or points at an INTEGER PRIMARY KEY rowid alias.
+-        let parent_uses_rowid = parent_cols.len() == 1 && {
+-            let pc = parent_cols[0].as_str();
+-            ROWID_STRS.iter().any(|r| pc.eq_ignore_ascii_case(r))
+-                || parent_tbl.columns.iter().any(|col| {
+-                    col.is_rowid_alias()
+-                        && col
+-                            .name
+-                            .as_deref()
+-                            .is_some_and(|n| n.eq_ignore_ascii_case(pc))
+-                })
+-        };
++        // Only a declared INTEGER PRIMARY KEY alias is an eligible rowid
++        // parent. A declared text column named rowid keeps its own identity.
++        let parent_uses_rowid = parent_cols.len() == 1
++            && parent_tbl.has_rowid
++            && parent_tbl
++                .get_column(&parent_cols[0])
++                .is_some_and(|(_, col)| col.is_rowid_alias());
+
++        let mut parent_index_order: Vec<usize> = (0..parent_cols.len()).collect();
+         let parent_unique_index = if parent_uses_rowid {
+             None
+         } else {
++            let primary = parent_tbl.without_rowid_primary_index()?.map(Arc::new);
+             let found = self
+                 .get_indices(fk.parent_namespace, &parent_tbl.name)
+-                .find(|idx| {
+-                    idx.unique
+-                        && idx.where_clause.is_none()
+-                        && idx.columns.len() == parent_cols.len()
+-                        && idx
++                .chain(primary.iter())
++                .find_map(|idx| {
++                    if !idx.unique
++                        || idx.where_clause.is_some()
++                        || idx.columns.len() != parent_cols.len()
++                    {
++                        return None;
++                    }
++                    if fk.parent_columns.is_empty() {
++                        // An omitted parent column list selects the primary
++                        // key itself, including its explicit key collations.
++                        if idx
+                             .columns
+                             .iter()
+                             .zip(parent_cols.iter())
+-                            .zip(parent_collations.iter())
+-                            .all(|((ic, pc), collation)| {
+-                                ic.name.eq_ignore_ascii_case(pc) && ic.collation == *collation
+-                            })
+-                })
+-                .cloned();
++                            .all(|(col, name)| col.name.eq_ignore_ascii_case(name))
++                            && parent_tbl
++                                .unique_sets
++                                .iter()
++                                .position(|set| set.is_primary_key)
++                                .is_some_and(|ordinal| {
++                                    idx.name
++                                        == format!(
++                                            "sqlite_autoindex_{}_{}",
++                                            parent_tbl.name,
++                                            ordinal + 1
++                                        )
++                                })
++                        {
++                            return Some((idx.clone(), (0..parent_cols.len()).collect()));
++                        }
++                        return None;
++                    }
++                    let mut remaining: Vec<usize> = (0..parent_cols.len()).collect();
++                    let mut order = Vec::with_capacity(parent_cols.len());
++                    for col in &idx.columns {
++                        let position = remaining.iter().position(|&i| {
++                            col.name.eq_ignore_ascii_case(&parent_cols[i])
++                                && col.collation == parent_collations[i]
++                        })?;
++                        order.push(remaining.remove(position));
++                    }
++                    Some((idx.clone(), order))
++                });
+             if require_unique && found.is_none() {
+                 return Err(fk_mismatch_err(&child.name, &parent_tbl.name));
+             }
+-            found
++            found.map(|(index, order)| {
++                parent_index_order = order;
++                index
++            })
+         };
+
+-        fk.validate()?;
+         Ok(ResolvedFkRef {
+             child_namespace,
+             child_table: Arc::clone(child),
+@@ -4990,6 +5021,7 @@ impl Schema {
+             key_affinities: key_affinities.into_boxed_slice(),
+             parent_uses_rowid,
+             parent_unique_index,
++            parent_index_order: parent_index_order.into_boxed_slice(),
+         })
+     }
+
+@@ -5899,6 +5931,26 @@ impl BTreeTable {
+         Some(format!("sqlite_autoindex_{}_{}", self.name, ordinal + 1))
+     }
+
++    pub fn without_rowid_primary_index(&self) -> Result<Option<Index>> {
++        let Some(name) = self.without_rowid_primary_index_name() else {
++            return Ok(None);
++        };
++        let constraint = self
++            .unique_sets
++            .iter()
++            .find(|set| set.is_primary_key)
++            .expect("WITHOUT ROWID primary constraint");
++        Index::automatic_from_primary_key(
++            self,
++            (name, self.root_page),
++            self.primary_key_columns.len(),
++            constraint.conflict_clause,
++            &constraint.columns,
++            self.primary_key_constraint_name.clone(),
++        )
++        .map(Some)
++    }
++
+     /// The primary tree takes the position of its automatic index in SQLite's
+     /// constraint list. Explicit indexes come first; automatic indexes run in
+     /// reverse declaration order, with REPLACE constraints at the end.
+@@ -8062,6 +8114,35 @@ pub fn create_table(
+         logical_to_physical_map: vec![],
+         column_dependencies: Default::default(),
+     };
++    if !table.has_rowid {
++        // SQLite removes repeated primary fields with the same column and
++        // collation from a WITHOUT ROWID tree. Keep the first sort direction.
++        if let Some(primary) = table.unique_sets.iter_mut().find(|set| set.is_primary_key) {
++            let mut seen = Vec::new();
++            primary.columns.retain(|key| {
++                let column = table
++                    .columns
++                    .iter()
++                    .find(|column| {
++                        column
++                            .name
++                            .as_deref()
++                            .is_some_and(|name| name.eq_ignore_ascii_case(&key.name))
++                    })
++                    .and_then(Column::text_collation);
++                let identity = (
++                    normalize_ident(&key.name),
++                    key.collation.or(column).unwrap_or(TextCollation::Binary),
++                );
++                if seen.contains(&identity) {
++                    false
++                } else {
++                    seen.push(identity);
++                    true
++                }
++            });
++        }
++    }
+     if let Some(primary) = table.unique_sets.iter().find(|set| set.is_primary_key) {
+         // A later PRIMARY KEY can share an earlier UNIQUE index. SQLite keeps
+         // that index's directions and inherits its explicit conflict policy.
+@@ -8229,20 +8310,6 @@ impl ForeignKey {
+                 .is_some_and(|(pos, _)| updated_cols.get(pos))
+         })
+     }
+-
+-    fn validate(&self) -> Result<()> {
+-        if self
+-            .parent_columns
+-            .iter()
+-            .any(|c| ROWID_STRS.iter().any(|&r| r.eq_ignore_ascii_case(c)))
+-        {
+-            return Err(crate::LimboError::ForeignKeyConstraint(format!(
+-                "foreign key mismatch referencing \"{}\"",
+-                self.parent_table
+-            )));
+-        }
+-        Ok(())
+-    }
+ }
+
+ /// A single resolved foreign key where `parent_table == target`.
+@@ -8278,6 +8345,8 @@ pub struct ResolvedFkRef {
+     /// For non-rowid parents: the UNIQUE index that enforces the parent key.
+     /// (None when `parent_uses_rowid == true`.)
+     pub parent_unique_index: Option<Arc<Index>>,
++    /// Parent-index field ordinal to the corresponding declared FK field ordinal.
++    pub parent_index_order: BoxedSlice<usize>,
+ }
+
+ #[derive(Debug)]
+diff --git a/core/translate/delete.rs b/core/translate/delete.rs
+index deb1bcd7a..6465dad3f 100644
+--- a/core/translate/delete.rs
++++ b/core/translate/delete.rs
+@@ -58,17 +58,10 @@ fn validate_delete(
+         crate::bail_parse_error!("unsafe use of virtual table \"{}\"", tbl_name);
+     }
+     if table.btree().is_some_and(|bt| !bt.has_rowid) {
+-        let (has_fks, has_views) = resolver.with_schema(namespace.database_id, |s| {
+-            (
+-                s.has_child_fks(namespace.id, tbl_name)
+-                    || s.any_resolved_fks_referencing(namespace.id, tbl_name),
+-                !s.get_dependent_materialized_views(namespace.id, tbl_name)
+-                    .is_empty(),
+-            )
++        let has_views = resolver.with_schema(namespace.database_id, |s| {
++            !s.get_dependent_materialized_views(namespace.id, tbl_name)
++                .is_empty()
+         });
+-        if connection.foreign_keys_enabled() && has_fks {
+-            crate::bail_parse_error!("foreign keys on WITHOUT ROWID tables are not supported");
+-        }
+         if has_views {
+             crate::bail_parse_error!(
+                 "materialized views on WITHOUT ROWID tables are not supported"
+diff --git a/core/translate/emitter/delete.rs b/core/translate/emitter/delete.rs
+index 30a2d152b..a63cc1324 100644
+--- a/core/translate/emitter/delete.rs
++++ b/core/translate/emitter/delete.rs
+@@ -403,6 +403,35 @@ pub fn emit_fk_child_decrement_on_delete(
+     resolver: &Resolver,
+ ) -> crate::Result<()> {
+     let database_id = namespace.database_id;
++    if resolver.is_fk_drop_target(namespace, child_table_name) {
++        let child = resolver
++            .with_schema(database_id, |schema| {
++                schema.get_btree_table(namespace.id, child_table_name)
++            })
++            .expect("dropped table");
++        for fk in &child_tbl.foreign_keys {
++            let resolved = match resolver.with_schema(database_id, |schema| {
++                schema.resolve_child_fk(namespace.id, fk, &child)
++            }) {
++                Ok(resolved) => resolved,
++                // DROP ignores malformed foreign keys, just as the implicit
++                // DELETE does in SQLite. They could not have added a counter.
++                Err(crate::LimboError::ForeignKeyConstraint(_)) => continue,
++                Err(error) => return Err(error),
++            };
++            emit_fk_child_decrement_for_key(
++                program,
++                child_tbl,
++                child_cursor_id,
++                child_rowid_reg,
++                fk,
++                resolved.as_ref().map(|(fk, _)| fk),
++                database_id,
++                resolver,
++            )?;
++        }
++        return Ok(());
++    }
+     for fk_ref in resolver.with_schema(database_id, |s| {
+         s.resolved_fks_for_child(namespace.id, child_table_name, None)
+     })? {
+@@ -461,7 +490,7 @@ pub fn emit_fk_child_decrement_for_key(
+     }
+
+     let Some(fk_ref) = fk_ref else {
+-        emit_guarded_fk_decrement(program, null_skip, true);
++        emit_guarded_fk_decrement(program, null_skip, resolver.fk_is_deferred(fk));
+         program.preassign_label_to_next_insn(null_skip);
+         return Ok(());
+     };
+@@ -502,7 +531,7 @@ pub fn emit_fk_child_decrement_for_key(
+         // Parent MISSING, decrement is guarded by FkIfZero to avoid underflow
+         program.preassign_label_to_next_insn(missing);
+         program.emit_insn(Insn::Close { cursor_id: pcur });
+-        emit_guarded_fk_decrement(program, done, true);
++        emit_guarded_fk_decrement(program, done, resolver.fk_is_deferred(fk));
+         program.preassign_label_to_next_insn(done);
+     } else {
+         // Probe parent unique index
+@@ -517,7 +546,8 @@ pub fn emit_fk_child_decrement_for_key(
+         // Build probe from current child row
+         let n = fk_ref.fk.child_columns.len();
+         let probe = program.alloc_registers(n);
+-        for (i, &pos) in child_positions.iter().enumerate() {
++        for (i, &field) in fk_ref.parent_index_order.iter().enumerate() {
++            let pos = child_positions[field];
+             program.emit_insn(Insn::Copy {
+                 src_reg: child_key.to_column_reg(pos),
+                 dst_reg: probe + i,
+@@ -538,7 +568,7 @@ pub fn emit_fk_child_decrement_for_key(
+             num_regs: n,
+         });
+         program.emit_insn(Insn::Close { cursor_id: icur });
+-        emit_guarded_fk_decrement(program, ok, true);
++        emit_guarded_fk_decrement(program, ok, resolver.fk_is_deferred(fk));
+         program.preassign_label_to_next_insn(ok);
+         program.emit_insn(Insn::Close { cursor_id: icur });
+     }
+diff --git a/core/translate/emitter/mod.rs b/core/translate/emitter/mod.rs
+index 01ead0190..02f5d4f46 100644
+--- a/core/translate/emitter/mod.rs
++++ b/core/translate/emitter/mod.rs
+@@ -187,6 +187,8 @@ pub struct Resolver<'a> {
+     /// shared state, a self-referential `ON DELETE CASCADE` could fail to see
+     /// that its own action program is already being built.
+     pub(super) fk_action_compile_stack: FkActionCompileStack,
++    /// DROP performs an implicit DELETE with this table's user triggers removed.
++    pub(super) fk_drop_table: Option<(NamespaceRef, String)>,
+     /// Number of queries that the planner plans one inside the other: subqueries,
+     /// the bodies of CTEs and views, and the subquery of each window. Forks
+     /// share it, because they plan parts of the same statement.
+@@ -458,6 +460,7 @@ impl<'a> Resolver<'a> {
+             #[cfg(feature = "simulator")]
+             subquery_unnesting_mode: crate::SubqueryUnnestingMode::Auto,
+             fk_action_compile_stack: FkActionCompileStack::default(),
++            fk_drop_table: None,
+             query_nesting_depth: Rc::default(),
+             role_is_not_superuser: false,
+             row_security_role,
+@@ -499,6 +502,12 @@ impl<'a> Resolver<'a> {
+         matches!(action, RefAct::NoAction | RefAct::Restrict) || self.fk_is_deferred(fk)
+     }
+
++    pub(super) fn is_fk_drop_target(&self, namespace: NamespaceRef, name: &str) -> bool {
++        self.fk_drop_table
++            .as_ref()
++            .is_some_and(|(target, table)| *target == namespace && table.eq_ignore_ascii_case(name))
++    }
++
+     pub fn has_temp_database(&self) -> bool {
+         self.catalog.has_temp_database()
+     }
+@@ -519,6 +528,7 @@ impl<'a> Resolver<'a> {
+             #[cfg(feature = "simulator")]
+             subquery_unnesting_mode: self.subquery_unnesting_mode,
+             fk_action_compile_stack: self.fk_action_compile_stack.clone(),
++            fk_drop_table: self.fk_drop_table.clone(),
+             query_nesting_depth: self.query_nesting_depth.clone(),
+             role_is_not_superuser: self.role_is_not_superuser,
+             row_security_role: self.row_security_role,
+@@ -542,6 +552,7 @@ impl<'a> Resolver<'a> {
+             #[cfg(feature = "simulator")]
+             subquery_unnesting_mode: self.subquery_unnesting_mode,
+             fk_action_compile_stack: self.fk_action_compile_stack.clone(),
++            fk_drop_table: self.fk_drop_table.clone(),
+             query_nesting_depth: self.query_nesting_depth.clone(),
+             role_is_not_superuser: self.role_is_not_superuser,
+             row_security_role: self.row_security_role,
+diff --git a/core/translate/emitter/update.rs b/core/translate/emitter/update.rs
+index 543138497..923bd45c3 100644
+--- a/core/translate/emitter/update.rs
++++ b/core/translate/emitter/update.rs
+@@ -2097,6 +2097,16 @@ fn emit_update_insns<'a>(
+             },
+         ) = (&primary_table, old_key)
+         {
++            let conflict = if program.flags.has_statement_conflict() {
++                or_conflict
++            } else {
++                table
++                    .unique_sets
++                    .iter()
++                    .find(|set| set.is_primary_key)
++                    .and_then(|set| set.conflict_clause)
++                    .unwrap_or(ResolveType::Abort)
++            };
+             let replace = emit_without_rowid_update_pk_check(
+                 program,
+                 &mut t_ctx.resolver,
+@@ -2105,7 +2115,7 @@ fn emit_update_insns<'a>(
+                 old_start,
+                 start,
+                 count,
+-                or_conflict,
++                conflict,
+                 skip_row_label,
+             )?;
+             old_key.seek(
+@@ -2490,6 +2500,32 @@ fn emit_update_insns<'a>(
+                     .expect("check_rowid_not_exists_label must be set when rowid is updated"),
+             });
+         }
++        if updates_primary_key {
++            let table = primary_table.as_ref().expect("primary-key update table");
++            let DmlKey::PrimaryKey {
++                start_reg: old_start,
++                count,
++            } = old_key
++            else {
++                unreachable!()
++            };
++            emit_without_rowid_update_pk_check(
++                program,
++                &mut t_ctx.resolver,
++                table,
++                target_table_cursor_id,
++                old_start,
++                start,
++                count,
++                ResolveType::Abort,
++                skip_row_label,
++            )?;
++            old_key.seek(
++                program,
++                target_table_cursor_id,
++                check_rowid_not_exists_label.unwrap(),
++            );
++        }
+         for (index, ctx) in indexes_to_update.iter().zip(idx_phase_ctxs.iter()) {
+             if !index.unique {
+                 continue;
+@@ -2508,18 +2544,52 @@ fn emit_update_insns<'a>(
+                 record_reg: ctx.idx_start_reg,
+                 num_regs: ctx.num_cols,
+             });
+-            let idx_rowid_reg = program.alloc_register();
+-            program.emit_insn(Insn::IdxRowId {
+-                cursor_id: ctx.idx_cursor_id,
+-                dest: idx_rowid_reg,
+-            });
+-            program.emit_insn(Insn::Eq {
+-                lhs: beg,
+-                rhs: idx_rowid_reg,
+-                target_pc: index_ok,
+-                flags: CmpInsFlags::default(),
+-                collation: CollationSeq::for_internal_values(),
+-            });
++            if let Some(locator) = &index.primary_key {
++                let table = primary_table.as_ref().expect("composite index table");
++                let DmlKey::PrimaryKey {
++                    start_reg: old_start,
++                    count,
++                } = old_key
++                else {
++                    unreachable!()
++                };
++                let info = crate::types::IndexInfo::new_from_primary_key(table)?;
++                assert_eq!(locator.positions.len(), count);
++                let different = program.allocate_label();
++                for (i, &column) in locator.positions.iter().enumerate() {
++                    let dest = program.alloc_register();
++                    program.emit_insn(Insn::Column {
++                        cursor_id: ctx.idx_cursor_id,
++                        column,
++                        dest,
++                        default: None,
++                    });
++                    program.emit_insn(Insn::Ne {
++                        lhs: old_start + i,
++                        rhs: dest,
++                        target_pc: different,
++                        flags: CmpInsFlags::default(),
++                        collation: info.key_info[i].collation,
++                    });
++                }
++                program.emit_insn(Insn::Goto {
++                    target_pc: index_ok,
++                });
++                program.preassign_label_to_next_insn(different);
++            } else {
++                let idx_rowid_reg = program.alloc_register();
++                program.emit_insn(Insn::IdxRowId {
++                    cursor_id: ctx.idx_cursor_id,
++                    dest: idx_rowid_reg,
++                });
++                program.emit_insn(Insn::Eq {
++                    lhs: beg,
++                    rhs: idx_rowid_reg,
++                    target_pc: index_ok,
++                    flags: CmpInsFlags::default(),
++                    collation: CollationSeq::for_internal_values(),
++                });
++            }
+             emit_unique_conflict_halt(
+                 program,
+                 &t_ctx.resolver,
+@@ -2654,8 +2724,8 @@ fn emit_update_insns<'a>(
+
+     // A WITHOUT ROWID primary tree participates in the same delete/insert
+     // sequence as its indexes. Delete its old record before any new entry.
+-    let emit_index_inserts = |program: &mut ProgramBuilder| {
+-        for ctx in idx_phase_ctxs.iter() {
++    let emit_index_inserts = |program: &mut ProgramBuilder, range: std::ops::Range<usize>| {
++        for ctx in &idx_phase_ctxs[range] {
+             let mut skip_insert_label = None;
+
+             if let Some(new_satisfied) = ctx.new_satisfies_where {
+@@ -2681,7 +2751,7 @@ fn emit_update_insns<'a>(
+         }
+     };
+     if primary_table.is_none() {
+-        emit_index_inserts(program);
++        emit_index_inserts(program, 0..idx_phase_ctxs.len());
+     }
+
+     match &target_table.table {
+@@ -2764,8 +2834,11 @@ fn emit_update_insns<'a>(
+                 });
+             }
+
+-            if primary_table.is_some() {
+-                emit_index_inserts(program);
++            let primary_write_position = table.without_rowid_primary_key_position(
++                indexes_to_update.iter().map(|index| index.as_ref()),
++            );
++            if let Some(position) = primary_write_position {
++                emit_index_inserts(program, 0..position);
+             }
+
+             program.emit_insn(Insn::Insert {
+@@ -2786,6 +2859,9 @@ fn emit_update_insns<'a>(
+                 },
+                 table_name: target_table.identifier.clone(),
+             });
++            if let Some(position) = primary_write_position {
++                emit_index_inserts(program, position..idx_phase_ctxs.len());
++            }
+
+             // CDC must capture the row exactly as written by this UPDATE, before any FK
+             // action or AFTER trigger this UPDATE fires can write further CDC rows of
+@@ -3250,19 +3326,9 @@ fn emit_without_rowid_update_pk_check(
+     old_start: usize,
+     new_start: usize,
+     count: usize,
+-    statement_conflict: ResolveType,
++    conflict: ResolveType,
+     skip_row: BranchOffset,
+ ) -> Result<Option<BranchOffset>> {
+-    let conflict = if program.flags.has_statement_conflict() {
+-        statement_conflict
+-    } else {
+-        table
+-            .unique_sets
+-            .iter()
+-            .find(|set| set.is_primary_key)
+-            .and_then(|set| set.conflict_clause)
+-            .unwrap_or(ResolveType::Abort)
+-    };
+     let replace = (conflict == ResolveType::Replace).then(|| program.allocate_label());
+     let changed = program.allocate_label();
+     let unique = program.allocate_label();
+diff --git a/core/translate/fkeys.rs b/core/translate/fkeys.rs
+index 333a2c7b4..c3fd0696c 100644
+--- a/core/translate/fkeys.rs
++++ b/core/translate/fkeys.rs
+@@ -3,7 +3,7 @@ use crate::ast::{self, Expr, Literal, Name, QualifiedName, RefAct};
+ use super::{translate_inner, ProgramBuilder, ProgramBuilderOpts};
+ use crate::namespace::NamespaceRef;
+ use crate::translate::emitter::{
+-    delete::emit_fk_child_decrement_for_key, emit_columns_and_dependencies,
++    delete::emit_fk_child_decrement_for_key, emit_columns_and_dependencies, DmlKey,
+ };
+ use crate::translate::expr::{emit_constraint_values_decode, emit_stored_column};
+ use crate::translate::plan::ColumnMask;
+@@ -215,7 +215,7 @@ fn emit_parent_key_change_probes(
+     old_key_start: usize,
+     new_key_start: usize,
+     n_cols: usize,
+-    current_rowid_reg: usize,
++    current_key: DmlKey,
+     parent_table: &BTreeTable,
+     updated_positions: &ColumnMask,
+     new_key_probe_mode: ParentKeyNewProbeMode,
+@@ -284,7 +284,7 @@ fn emit_parent_key_change_probes(
+         old_key_start,
+         new_key_start,
+         n_cols,
+-        current_rowid_reg,
++        current_key,
+         parent_table,
+         updated_positions,
+         new_key_probe_mode,
+@@ -307,6 +307,20 @@ pub fn open_read_index(program: &mut ProgramBuilder, idx: &Arc<Index>, db: usize
+     icur
+ }
+
++/// Read a table's rowid, or provide the NULL placeholder for a primary-key table.
++pub(super) fn emit_fk_rowid(
++    program: &mut ProgramBuilder,
++    table: &BTreeTable,
++    cursor_id: usize,
++    dest: usize,
++) {
++    if table.has_rowid {
++        program.emit_insn(Insn::RowId { cursor_id, dest });
++    } else {
++        program.emit_null(dest, None);
++    }
++}
++
+ /// Open a read cursor on a table and return its cursor id.
+ #[inline]
+ pub fn open_read_table(program: &mut ProgramBuilder, tbl: &Arc<BTreeTable>, db: usize) -> usize {
+@@ -416,14 +430,17 @@ where
+
+ /// Iterate the index entries whose leading columns equal `probe_start`.
+ ///
+-/// Used when an FK parent-side probe needs the matching child rowid, for
++/// Used when an FK parent-side probe needs the matching child identity, for
+ /// example to ignore the row currently being updated in a self-referential FK.
++#[allow(clippy::too_many_arguments)]
+ pub(super) fn index_scan_match_any<F>(
+     program: &mut ProgramBuilder,
+     icur: usize,
++    index: &Index,
++    child_table: &BTreeTable,
+     probe_start: usize,
+     num_regs: usize,
+-    self_exclude_rowid: Option<usize>,
++    self_exclude_key: Option<DmlKey>,
+     mut on_match: F,
+ ) -> Result<()>
+ where
+@@ -450,19 +467,34 @@ where
+     });
+
+     let next_row = program.allocate_label();
+-    if let Some(parent_rowid) = self_exclude_rowid {
+-        let child_rowid = program.alloc_register();
+-        program.emit_insn(Insn::IdxRowId {
+-            cursor_id: icur,
+-            dest: child_rowid,
+-        });
+-        program.emit_insn(Insn::Eq {
+-            lhs: child_rowid,
+-            rhs: parent_rowid,
+-            target_pc: next_row,
+-            flags: CmpInsFlags::default(),
+-            collation: CollationSeq::for_internal_values(),
+-        });
++    if let Some(expected) = self_exclude_key {
++        let actual = if let Some(locator) = &index.primary_key {
++            let count = locator.positions.len();
++            let start_reg = program.alloc_registers(count);
++            for (i, &column) in locator.positions.iter().enumerate() {
++                program.emit_insn(Insn::Column {
++                    cursor_id: icur,
++                    column,
++                    dest: start_reg + i,
++                    default: None,
++                });
++            }
++            DmlKey::PrimaryKey { start_reg, count }
++        } else {
++            let dest = program.alloc_register();
++            program.emit_insn(Insn::IdxRowId {
++                cursor_id: icur,
++                dest,
++            });
++            DmlKey::Rowid(dest)
++        };
++        emit_fk_skip_key(
++            program,
++            child_table,
++            actual,
++            SkipChildKey::Equal(expected),
++            next_row,
++        )?;
+     }
+
+     on_match(program)?;
+@@ -494,29 +526,100 @@ pub(super) fn emit_skip_if_any_null(
+     }
+ }
+
+-/// Child rows of a self-referential key that `table_scan_match_any` leaves out.
++/// Child identities excluded while a self-referencing row is changed or dropped.
+ #[derive(Clone, Copy)]
+-pub enum SkipChildRowid {
+-    /// Skip the row whose rowid is in this register. The row may match the
+-    /// OLD parent key only because it has not been rewritten yet, while the
+-    /// same statement changes its child key too.
+-    Equal(usize),
+-    /// Skip each row whose rowid is less than or equal to the rowid in this
+-    /// register. DROP TABLE deletes rows in rowid order, so these rows are
+-    /// gone before the parent row with that rowid is deleted.
+-    AtMost(usize),
++pub(super) enum SkipChildKey {
++    Equal(DmlKey),
++}
++
++/// Retain the complete identity of the row at a primary-tree cursor.
++pub(super) fn emit_fk_current_key(
++    program: &mut ProgramBuilder,
++    table: &BTreeTable,
++    cursor_id: usize,
++) -> DmlKey {
++    if table.has_rowid {
++        let dest = program.alloc_register();
++        program.emit_insn(Insn::RowId { cursor_id, dest });
++        DmlKey::Rowid(dest)
++    } else {
++        let count = table.primary_key_columns.len();
++        let start_reg = program.alloc_registers(count);
++        for column in 0..count {
++            program.emit_insn(Insn::Column {
++                cursor_id,
++                column,
++                dest: start_reg + column,
++                default: None,
++            });
++        }
++        DmlKey::PrimaryKey { start_reg, count }
++    }
++}
++
++/// Skip the child row with this complete primary-tree identity.
++fn emit_fk_skip_key(
++    program: &mut ProgramBuilder,
++    table: &BTreeTable,
++    actual: DmlKey,
++    skip: SkipChildKey,
++    target_pc: BranchOffset,
++) -> Result<()> {
++    let SkipChildKey::Equal(expected) = skip;
++    match (actual, expected) {
++        (DmlKey::Rowid(lhs), DmlKey::Rowid(rhs)) => {
++            let flags = CmpInsFlags::default();
++            let collation = CollationSeq::for_internal_values();
++            program.emit_insn(Insn::Eq {
++                lhs,
++                rhs,
++                target_pc,
++                flags,
++                collation,
++            });
++        }
++        (
++            DmlKey::PrimaryKey {
++                start_reg: lhs,
++                count,
++            },
++            DmlKey::PrimaryKey {
++                start_reg: rhs,
++                count: rhs_count,
++            },
++        ) => {
++            assert_eq!(count, rhs_count);
++            let info = crate::types::IndexInfo::new_from_primary_key(table)?;
++            let different = program.allocate_label();
++            for i in 0..count {
++                let flags = CmpInsFlags::default();
++                let collation = info.key_info[i].collation;
++                program.emit_insn(Insn::Ne {
++                    lhs: lhs + i,
++                    rhs: rhs + i,
++                    target_pc: different,
++                    flags,
++                    collation,
++                });
++            }
++            program.emit_insn(Insn::Goto { target_pc });
++            program.preassign_label_to_next_insn(different);
++        }
++        _ => unreachable!("foreign-key child identities must use the same tree kind"),
++    }
++    Ok(())
+ }
+
+ /// Iterate a table and call `on_match` when all child columns equal the
+ /// non-NULL key at `parent_key_start`.
+ ///
+ /// Rows with any NULL FK column do not reference a parent and are ignored. For
+-/// self-referential keys, `skip_child_rowid` skips rows by their rowid.
+-pub fn table_scan_match_any<F>(
++/// self-referential keys, `skip_child_key` compares complete row identities.
++pub(super) fn table_scan_match_any<F>(
+     program: &mut ProgramBuilder,
+     fk_ref: &ResolvedFkRef,
+     parent_key_start: usize,
+-    skip_child_rowid: Option<SkipChildRowid>,
++    skip_child_key: Option<SkipChildKey>,
+     database_id: usize,
+     resolver: &Resolver,
+     mut on_match: F,
+@@ -554,10 +657,7 @@ where
+     let dml_ctx = some_fk_cols_are_virtual
+         .then(|| {
+             let child_rowid = program.alloc_register();
+-            program.emit_insn(Insn::RowId {
+-                cursor_id: ccur,
+-                dest: child_rowid,
+-            });
++            crate::translate::fkeys::emit_fk_rowid(program, child_tbl, ccur, child_rowid);
+             emit_columns_and_dependencies(
+                 program,
+                 child_tbl,
+@@ -600,36 +700,11 @@ where
+         program.preassign_label_to_next_insn(cont);
+     }
+
+-    if let Some(skip_child_rowid) = skip_child_rowid {
+-        let child_rowid = program.alloc_register();
+-        let skip = program.allocate_label();
+-        program.emit_insn(Insn::RowId {
+-            cursor_id: ccur,
+-            dest: child_rowid,
+-        });
+-        let flags = CmpInsFlags::default();
+-        let collation = CollationSeq::for_internal_values();
+-        match skip_child_rowid {
+-            SkipChildRowid::Equal(rhs) => program.emit_insn(Insn::Eq {
+-                lhs: child_rowid,
+-                rhs,
+-                target_pc: skip,
+-                flags,
+-                collation,
+-            }),
+-            SkipChildRowid::AtMost(rhs) => program.emit_insn(Insn::Le {
+-                lhs: child_rowid,
+-                rhs,
+-                target_pc: skip,
+-                flags,
+-                collation,
+-            }),
+-        }
+-        on_match(program)?;
+-        program.preassign_label_to_next_insn(skip);
+-    } else {
+-        on_match(program)?;
++    if let Some(skip_child_key) = skip_child_key {
++        let actual = emit_fk_current_key(program, child_tbl, ccur);
++        emit_fk_skip_key(program, child_tbl, actual, skip_child_key, next_row)?;
+     }
++    on_match(program)?;
+
+     program.preassign_label_to_next_insn(next_row);
+     program.emit_insn(Insn::Next {
+@@ -703,7 +778,7 @@ pub fn emit_rowid_pk_change_check(
+         old_rowid_reg,
+         new_rowid_reg,
+         1,
+-        old_rowid_reg,
++        DmlKey::Rowid(old_rowid_reg),
+         parent_table,
+         updated_positions,
+         new_key_probe_mode,
+@@ -727,7 +802,7 @@ pub fn emit_parent_index_key_change_checks(
+     new_key_probe_mode: ParentKeyNewProbeMode,
+     database_id: usize,
+     resolver: &Resolver,
+-) -> Result<Option<DeferredNewKeyProbePlan>> {
++) -> Result<Vec<DeferredNewKeyProbePlan>> {
+     // Only process FKs that reference this specific index.
+     let matching_fks: Vec<_> = incoming
+         .iter()
+@@ -741,7 +816,7 @@ pub fn emit_parent_index_key_change_checks(
+         .collect();
+
+     if matching_fks.is_empty() {
+-        return Ok(None);
++        return Ok(Vec::new());
+     }
+
+     let idx_len = index.columns.len();
+@@ -798,19 +873,40 @@ pub fn emit_parent_index_key_change_checks(
+         });
+     }
+
+-    emit_parent_key_change_probes(
+-        program,
+-        &matching_fks,
+-        old_key,
+-        new_key,
+-        idx_len,
+-        old_rowid_reg,
+-        table_btree,
+-        updated_positions,
+-        new_key_probe_mode,
+-        database_id,
+-        resolver,
+-    )
++    let current_key = emit_fk_current_key(program, table_btree, cursor_id);
++    let mut plans = Vec::new();
++    for fk in matching_fks {
++        let old_declared = program.alloc_registers(idx_len);
++        let new_declared = program.alloc_registers(idx_len);
++        for (index_field, &declared_field) in fk.parent_index_order.iter().enumerate() {
++            program.emit_insn(Insn::Copy {
++                src_reg: old_key + index_field,
++                dst_reg: old_declared + declared_field,
++                extra_amount: 0,
++            });
++            program.emit_insn(Insn::Copy {
++                src_reg: new_key + index_field,
++                dst_reg: new_declared + declared_field,
++                extra_amount: 0,
++            });
++        }
++        if let Some(plan) = emit_parent_key_change_probes(
++            program,
++            &[fk],
++            old_declared,
++            new_declared,
++            idx_len,
++            current_key,
++            table_btree,
++            updated_positions,
++            new_key_probe_mode,
++            database_id,
++            resolver,
++        )? {
++            plans.push(plan);
++        }
++    }
++    Ok(plans)
+ }
+
+ /// Emits OLD-key probe (always) and NEW-key probe (only in `BeforeWrite` mode).
+@@ -824,7 +920,7 @@ pub fn emit_fk_parent_pk_change_counters(
+     old_pk_start: usize,
+     new_pk_start: usize,
+     n_cols: usize,
+-    current_rowid_reg: usize,
++    current_key: DmlKey,
+     parent_table: &BTreeTable,
+     updated_positions: &ColumnMask,
+     new_key_probe_mode: ParentKeyNewProbeMode,
+@@ -855,14 +951,14 @@ pub fn emit_fk_parent_pk_change_counters(
+         // can still see the old parent row in the table. The child-key-changed
+         // condition prevents that stale row from masking a parent-key-only
+         // orphan.
+-        let self_exclude_rowid = if fk_ref.child_namespace == fk_ref.fk.parent_namespace
++        let self_exclude_key = if fk_ref.child_namespace == fk_ref.fk.parent_namespace
+             && fk_ref
+                 .child_table
+                 .name
+                 .eq_ignore_ascii_case(&parent_table.name)
+             && fk_ref.child_key_changed(updated_positions, parent_table)
+         {
+-            Some(current_rowid_reg)
++            Some(current_key)
+         } else {
+             None
+         };
+@@ -872,7 +968,7 @@ pub fn emit_fk_parent_pk_change_counters(
+             old_pk_start,
+             n_cols,
+             ParentProbePass::Old,
+-            self_exclude_rowid,
++            self_exclude_key,
+             database_id,
+             resolver,
+         )?;
+@@ -954,7 +1050,7 @@ fn emit_fk_parent_key_probe(
+     parent_key_start: usize,
+     n_cols: usize,
+     pass: ParentProbePass,
+-    self_exclude_rowid: Option<usize>,
++    self_exclude_key: Option<DmlKey>,
+     database_id: usize,
+     resolver: &Resolver,
+ ) -> Result<()> {
+@@ -999,14 +1095,23 @@ fn emit_fk_parent_key_probe(
+     if let Some(ix) = idx.as_ref() {
+         let icur = open_read_index(program, ix, database_id);
+         let probe = copy_with_affinity(program, parent_key_start, n_cols, ix, child_tbl);
+-        index_scan_match_any(program, icur, probe, n_cols, self_exclude_rowid, on_match)?;
++        index_scan_match_any(
++            program,
++            icur,
++            ix,
++            child_tbl,
++            probe,
++            n_cols,
++            self_exclude_key,
++            on_match,
++        )?;
+     } else {
+         // Table scan fallback
+         table_scan_match_any(
+             program,
+             fk_ref,
+             parent_key_start,
+-            self_exclude_rowid.map(SkipChildRowid::Equal),
++            self_exclude_key.map(SkipChildKey::Equal),
+             database_id,
+             resolver,
+             on_match,
+@@ -1135,10 +1240,7 @@ pub fn emit_fk_child_update_counters(
+         let null_skip_label = program.allocate_label();
+
+         let old_rowid_reg = program.alloc_register();
+-        program.emit_insn(Insn::RowId {
+-            cursor_id: child_cursor_id,
+-            dest: old_rowid_reg,
+-        });
++        crate::translate::fkeys::emit_fk_rowid(program, child_tbl, child_cursor_id, old_rowid_reg);
+
+         let fk_col_positions: Vec<usize> = fk_cols
+             .iter()
+@@ -1244,7 +1346,11 @@ pub fn emit_fk_child_update_counters(
+                     let probe = copy_context_columns_with_affinity(
+                         program,
+                         &dml_ctx,
+-                        &fk_col_positions,
++                        &fk_ref
++                            .parent_index_order
++                            .iter()
++                            .map(|&i| fk_col_positions[i])
++                            .collect::<Vec<_>>(),
+                         idx,
+                         &parent_tbl,
+                     );
+@@ -1419,8 +1525,9 @@ pub fn emit_fk_child_update_counters(
+             // Build NEW probe (in FK child column order, aligns with parent index columns)
+             let probe = {
+                 let start = program.alloc_registers(ncols);
+-                for (k, cname) in fk_ref.fk.child_columns.iter().enumerate() {
+-                    let (i, col) = child_tbl.get_column(cname).unwrap();
++                for (k, &field) in fk_ref.parent_index_order.iter().enumerate() {
++                    let i = fk_ref.child_pos[field];
++                    let col = &child_tbl.columns()[i];
+                     program.emit_insn(Insn::Copy {
+                         src_reg: if col.is_rowid_alias() {
+                             new_rowid_reg
+@@ -1566,13 +1673,25 @@ fn emit_fk_delete_parent_existence_check_single(
+     if let Some(ref idx) = child_idx {
+         let icur = open_read_index(program, idx, database_id);
+         let probe = copy_with_affinity(program, parent_key_start, ncols, idx, &fk_ref.child_table);
+-        index_scan_match_any(program, icur, probe, ncols, None, emit_violation)?;
++        index_scan_match_any(
++            program,
++            icur,
++            idx,
++            &fk_ref.child_table,
++            probe,
++            ncols,
++            None,
++            emit_violation,
++        )?;
+     } else {
++        let excluded = is_self_ref.then(|| {
++            SkipChildKey::Equal(emit_fk_current_key(program, parent_bt, parent_cursor_id))
++        });
+         table_scan_match_any(
+             program,
+             fk_ref,
+             parent_key_start,
+-            is_self_ref.then_some(SkipChildRowid::Equal(parent_rowid_reg)),
++            excluded,
+             database_id,
+             resolver,
+             |p| {
+@@ -1643,8 +1762,12 @@ pub fn emit_fk_update_parent_actions(
+         }
+     }
+
+-    for index in indexes_to_update {
+-        if let Some(plan) = emit_parent_index_key_change_checks(
++    let primary = table_btree.without_rowid_primary_index()?;
++    let indexes: Vec<_> = indexes_to_update
++        .map(|index| index.as_ref().clone())
++        .collect();
++    for index in indexes.iter().chain(primary.iter()) {
++        deferred_new_key_plans.extend(emit_parent_index_key_change_checks(
+             program,
+             cursor_id,
+             start,
+@@ -1652,14 +1775,12 @@ pub fn emit_fk_update_parent_actions(
+             rowid_new_reg,
+             &check_fks,
+             table_btree,
+-            index.as_ref(),
++            index,
+             updated_positions,
+             new_key_probe_mode,
+             database_id,
+             resolver,
+-        )? {
+-            deferred_new_key_plans.push(plan);
+-        }
++        )?);
+     }
+
+     Ok(deferred_new_key_plans)
+@@ -1775,17 +1896,13 @@ fn copy_key_from_values(
+     dest_start: usize,
+ ) -> Result<()> {
+     for (i, pcol) in parent_cols.iter().enumerate() {
+-        let src = if ROWID_STRS.iter().any(|s| pcol.eq_ignore_ascii_case(s)) {
++        let (pos, col) = parent_bt
++            .get_column(pcol)
++            .ok_or_else(|| LimboError::InternalError(format!("col {pcol} missing")))?;
++        let src = if col.is_rowid_alias() {
+             rowid_reg
+         } else {
+-            let (pos, col) = parent_bt
+-                .get_column(pcol)
+-                .ok_or_else(|| LimboError::InternalError(format!("col {pcol} missing")))?;
+-            if col.is_rowid_alias() {
+-                rowid_reg
+-            } else {
+-                layout.to_register(values_start, pos)
+-            }
++            layout.to_register(values_start, pos)
+         };
+         program.emit_insn(Insn::Copy {
+             src_reg: src,
+@@ -2642,18 +2759,7 @@ fn child_key_takes_parent_stored_key(
+     Ok(true)
+ }
+
+-/// Emit pre-DROP FK checks and actions for a table.
+-///
+-/// SQLite's algorithm:
+-/// 1. Collect all parent rowids into a RowSet for iteration
+-/// 2. For each parent rowid:
+-///    - Seek to parent row and extract parent key column values
+-///    - Based on the ON DELETE action:
+-///      - RESTRICT/NO ACTION: Scan child table for matching FK values and count violations
+-///      - CASCADE/SET NULL/SET DEFAULT: Take appropriate action for child rows that reference the parent
+-///
+-/// Only fails if a child row actually references an existing parent row being deleted
+-/// and the action is RESTRICT/NO ACTION. Correctly handles orphaned FK values.
++/// Delete a dropped parent's rows before running its foreign-key actions.
+ pub fn emit_fk_drop_table_check(
+     program: &mut ProgramBuilder,
+     resolver: &mut Resolver,
+@@ -2661,229 +2767,48 @@ pub fn emit_fk_drop_table_check(
+     connection: &Arc<Connection>,
+     namespace: NamespaceRef,
+ ) -> Result<()> {
+-    let database_id = namespace.database_id;
+-    let parent_tbl = resolver
+-        .with_schema(database_id, |s| {
+-            s.get_btree_table(namespace.id, parent_table_name)
+-        })
+-        .ok_or_else(|| {
+-            LimboError::InternalError(format!("parent table {parent_table_name} not found"))
+-        })?;
+-
+-    let is_self_ref = |fk_ref: &ResolvedFkRef| {
+-        fk_ref.child_namespace == namespace.id
+-            && fk_ref
+-                .child_table
+-                .name
+-                .eq_ignore_ascii_case(&parent_tbl.name)
+-    };
+-    // Get all FK references to this parent table. SQLite's
+-    // `sqlite3FkDropTable` deletes the rows in rowid order, so the child rows
+-    // of a key of the table on itself go away together with the parent rows,
+-    // and the counts cancel. Only RESTRICT fails at once, when a parent row
+-    // is deleted before a row that references it.
+-    let fk_refs: Vec<_> = resolver
+-        .with_schema(database_id, |s| {
+-            s.resolved_fks_referencing(namespace.id, parent_table_name)
+-        })?
+-        .into_iter()
+-        .filter(|fk_ref| {
+-            !is_self_ref(fk_ref) || resolver.fk_action_is_restrict(fk_ref.fk.on_delete)
+-        })
+-        .collect();
+-
+-    if fk_refs.is_empty() {
++    // Use ordinary row deletion so cascades and child triggers see each parent
++    // and all its index entries disappear before the actions run. Merely
++    // counting violations leaves stale parents visible through cyclic actions.
++    let mut drop_resolver = resolver.fork();
++    drop_resolver.fk_drop_table = Some((namespace, parent_table_name.to_string()));
++    let qualifier = resolver.name_of_namespace(namespace);
++    let name = qualified_table_name(parent_table_name, qualifier.as_deref());
++    let Some(depth) = program.nested_subprogram_depth() else {
+         return Ok(());
+-    }
+-
+-    // Separate FK refs by action type:
+-    // - action_fk_refs: CASCADE, SET NULL, SET DEFAULT - need to fire action subprograms
+-    // - check_fk_refs: RESTRICT, NO ACTION - need violation counting
+-    let action_fk_refs: Vec<_> = fk_refs
+-        .iter()
+-        .filter(|fk| {
+-            matches!(
+-                fk.fk.on_delete,
+-                RefAct::Cascade | RefAct::SetNull | RefAct::SetDefault
+-            )
+-        })
+-        .collect();
+-    let check_fk_refs: Vec<_> = fk_refs
+-        .iter()
+-        .filter(|fk| matches!(fk.fk.on_delete, RefAct::Restrict | RefAct::NoAction))
+-        .collect();
+-
+-    // Collect all parent rowids into a RowSet
+-    // r[rowset_reg] = NULL (initializes RowSet)
+-    let rowset_reg = program.alloc_register();
+-    program.emit_null(rowset_reg, None);
+-
+-    let parent_cur = open_read_table(program, &parent_tbl, database_id);
+-    let collect_done = program.allocate_label();
+-
+-    program.emit_insn(Insn::Rewind {
+-        cursor_id: parent_cur,
+-        pc_if_empty: collect_done,
+-    });
+-
+-    let collect_loop = program.allocate_label();
+-    program.preassign_label_to_next_insn(collect_loop);
+-
+-    // Get parent rowid and add to RowSet
+-    let parent_rowid_reg = program.alloc_register();
+-    program.emit_insn(Insn::RowId {
+-        cursor_id: parent_cur,
+-        dest: parent_rowid_reg,
+-    });
+-    program.emit_insn(Insn::RowSetAdd {
+-        rowset_reg,
+-        value_reg: parent_rowid_reg,
+-    });
+-
+-    program.emit_insn(Insn::Next {
+-        cursor_id: parent_cur,
+-        pc_if_next: collect_loop,
+-        fullscan: false,
+-        is_index: false,
+-    });
+-
+-    program.preassign_label_to_next_insn(collect_done);
+-    program.emit_insn(Insn::Close {
+-        cursor_id: parent_cur,
+-    });
+-
+-    // For each parent rowid, check/execute FK actions
+-    let parent_write_cur = program.alloc_cursor_id(CursorType::BTreeTable(parent_tbl.clone()));
+-    program.emit_insn(Insn::OpenWrite {
+-        cursor_id: parent_write_cur,
+-        root_page: parent_tbl.root_page.into(),
+-        db: database_id,
+-    });
+-
+-    let rowset_done = program.allocate_label();
+-    let rowset_loop = program.allocate_label();
+-    program.preassign_label_to_next_insn(rowset_loop);
+-    // Read next rowid from RowSet
+-    let current_rowid_reg = program.alloc_register();
+-    program.emit_insn(Insn::RowSetRead {
+-        rowset_reg,
+-        pc_if_empty: rowset_done,
+-        dest_reg: current_rowid_reg,
+-    });
+-
+-    // Verify row still exists, jumps if not found
+-    let skip_row = program.allocate_label();
+-    program.emit_insn(Insn::NotExists {
+-        cursor: parent_write_cur,
+-        rowid_reg: current_rowid_reg,
+-        target_pc: skip_row,
+-    });
+-
+-    // Fire FK actions for CASCADE, SET NULL, SET DEFAULT
+-    for fk_ref in &action_fk_refs {
+-        let parent_cols: &[String] = &fk_ref.parent_cols;
+-        let ncols = parent_cols.len();
+-        let key_regs_start = program.alloc_registers(ncols);
+-
+-        build_parent_key(
+-            program,
+-            &parent_tbl,
+-            parent_cols,
+-            parent_write_cur,
+-            current_rowid_reg,
+-            key_regs_start,
+-            resolver,
+-        )?;
+-
+-        // Decode encoded values so they match the subprogram's decoded column reads
+-        decode_fk_key_registers(program, resolver, &parent_tbl, parent_cols, key_regs_start)?;
+-
+-        let old_key_registers: Vec<usize> = (key_regs_start..key_regs_start + ncols).collect();
+-        let ctx = FkActionContext::new_for_delete(old_key_registers);
+-
+-        match fk_ref.fk.on_delete {
+-            RefAct::Cascade => {
+-                fire_fk_cascade_delete(program, resolver, fk_ref, connection, &ctx, database_id)?;
+-            }
+-            RefAct::SetNull => {
+-                fire_fk_set_null(program, resolver, fk_ref, connection, &ctx, database_id)?;
+-            }
+-            RefAct::SetDefault => {
+-                fire_fk_set_default(program, resolver, fk_ref, connection, &ctx, database_id)?;
+-            }
+-            RefAct::NoAction | RefAct::Restrict => {
+-                // These are handled below in the check_fk_refs loop
+-            }
+-        }
+-    }
+-
+-    // For RESTRICT/NO ACTION FKs, scan child table for matching rows and count violations
+-    for fk_ref in &check_fk_refs {
+-        // Determine which parent columns are referenced
+-        let parent_cols: &[String] = &fk_ref.parent_cols;
+-        let ncols = parent_cols.len();
+-
+-        // Build the parent key vector from the current parent row
+-        let parent_key_start = program.alloc_registers(ncols);
+-        build_parent_key(
+-            program,
+-            &parent_tbl,
+-            parent_cols,
+-            parent_write_cur,
+-            current_rowid_reg,
+-            parent_key_start,
+-            resolver,
+-        )?;
+-
+-        table_scan_match_any(
+-            program,
+-            fk_ref,
+-            parent_key_start,
+-            is_self_ref(fk_ref).then_some(SkipChildRowid::AtMost(current_rowid_reg)),
+-            database_id,
++    };
++    let mut deletion = ProgramBuilder::new_for_subprogram(
++        QueryMode::Normal,
++        program.capture_data_changes_info().clone(),
++        FK_SUBPROGRAM_OPTS,
++        program.is_mvcc_enabled(),
++        depth,
++    );
++    deletion.prologue();
++    drop_resolver.as_superuser(|resolver| {
++        super::delete::translate_delete(
++            &name,
+             resolver,
+-            |p| {
+-                // A RESTRICT key fails the DROP even when it is deferred,
+-                // as it does for DELETE.
+-                p.emit_insn(Insn::FkCounter {
+-                    constraint_info: None,
+-                    increment_value: 1,
+-                    deferred: resolver.fk_is_deferred(&fk_ref.fk)
+-                        && !resolver.fk_action_is_restrict(fk_ref.fk.on_delete),
+-                });
+-                Ok(())
+-            },
+-        )?;
+-    }
+-
+-    // Note: SQLite deletes the parent row here, but we skip that since
+-    // the actual deletion happens later in the DROP TABLE logic
+-    program.preassign_label_to_next_insn(skip_row);
+-    program.emit_insn(Insn::Goto {
+-        target_pc: rowset_loop,
+-    });
+-
+-    // After processing all rows, check if there were any violations
+-    program.preassign_label_to_next_insn(rowset_done);
+-    program.emit_insn(Insn::Close {
+-        cursor_id: parent_write_cur,
++            None,
++            Vec::new(),
++            None,
++            None,
++            false,
++            &mut deletion,
++            connection,
++        )
++    })?;
++    deletion.epilogue(drop_resolver.schema());
++    let prepared = deletion.build(connection, true, "DROP TABLE implicit DELETE")?;
++    let ignore_jump_target = program.allocate_label();
++    // The subprogram contributes total_changes(), while changes() retains the
++    // preceding statement's count, as it does for SQLite's implicit DELETE.
++    program.emit_insn(Insn::Program {
++        param_registers: Vec::new(),
++        program: Subprogram::PreparedProgram(prepared.prepared().clone()),
++        ignore_jump_target,
+     });
+-
+-    // Only check for violations if there are RESTRICT/NO ACTION FKs. With
+-    // PRAGMA defer_foreign_keys they were counted for COMMIT to check instead.
+-    if !check_fk_refs.is_empty() && !resolver.defer_foreign_keys {
+-        // FkIfZero: if counter == 0, skip the halt
+-        let no_violations = program.allocate_label();
+-        program.emit_insn(Insn::FkIfZero {
+-            deferred: false,
+-            target_pc: no_violations,
+-        });
+-
+-        // There were violations, halt with FK error
+-        emit_fk_restrict_halt(program, None)?;
+-        program.preassign_label_to_next_insn(no_violations);
+-    }
+-
++    program.preassign_label_to_next_insn(ignore_jump_target);
+     Ok(())
+ }
+
+@@ -2942,10 +2867,7 @@ pub fn emit_fk_drop_child_table_check(
+     let scan_loop = program.allocate_label();
+     program.preassign_label_to_next_insn(scan_loop);
+     let rowid_reg = program.alloc_register();
+-    program.emit_insn(Insn::RowId {
+-        cursor_id: child_cur,
+-        dest: rowid_reg,
+-    });
++    crate::translate::fkeys::emit_fk_rowid(program, &child_tbl, child_cur, rowid_reg);
+     for (fk, fk_ref) in &deferred_fks {
+         emit_fk_child_decrement_for_key(
+             program,
+diff --git a/core/translate/foreign_key_check.rs b/core/translate/foreign_key_check.rs
+index c2ab47d38..15cfae445 100644
+--- a/core/translate/foreign_key_check.rs
++++ b/core/translate/foreign_key_check.rs
+@@ -129,10 +129,7 @@ fn emit_check_of_child(
+     });
+     program.preassign_label_to_next_insn(loop_start);
+
+-    program.emit_insn(Insn::RowId {
+-        cursor_id: child_cursor_id,
+-        dest: rowid_reg,
+-    });
++    crate::translate::fkeys::emit_fk_rowid(program, &child.table, child_cursor_id, rowid_reg);
+     let key_columns = child
+         .items
+         .iter()
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index 859b3238f..7ae2139d3 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -39,7 +39,7 @@ use crate::{
+             build_index_affinity_string, child_index_for_fk, emit_fk_restrict_halt,
+             emit_fk_violation, emit_guarded_fk_decrement, emit_skip_if_any_null,
+             fk_constraint_info, index_probe, index_scan_match_any, open_read_index,
+-            open_read_table, table_scan_match_any, ForeignKeyActions, SkipChildRowid,
++            open_read_table, table_scan_match_any, ForeignKeyActions, SkipChildKey,
+         },
+         plan::{
+             ColumnMask, ColumnUsedMask, EvalAt, JoinedTable, NonFromClauseSubquery, Operation,
+@@ -448,9 +448,6 @@ pub fn translate_insert(
+             s.any_resolved_fks_referencing(namespace.id, table_name.as_str())
+         }));
+     if !btree_table.has_rowid {
+-        if has_fks {
+-            crate::bail_parse_error!("foreign keys on WITHOUT ROWID tables are not supported");
+-        }
+         if cdc_table.is_some() {
+             crate::bail_parse_error!("CDC on WITHOUT ROWID tables is not supported");
+         }
+@@ -945,10 +942,6 @@ pub fn translate_insert(
+         )?;
+     }
+
+-    emit_commit_phase(program, resolver, &insertion, &ctx)?;
+-
+-    resolver.register_columns.clear();
+-
+     let mut insert_flags = InsertFlags::new();
+
+     // For REPLACE (statement-level or constraint-level), we need to force a seek on the
+@@ -957,7 +950,7 @@ pub fn translate_insert(
+     if matches!(ctx.on_conflict, ResolveType::Replace) || has_ddl_replace {
+         insert_flags = insert_flags.require_seek();
+     }
+-    program.emit_insn(Insn::Insert {
++    let primary_insert = Insn::Insert {
+         cursor: ctx.cursor_id,
+         key_reg: insertion.key_register(),
+         record_reg: insertion.record_register(),
+@@ -965,7 +958,9 @@ pub fn translate_insert(
+         // Runtime change attribution must use the resolved table identity,
+         // not the SQL token spelling (`"t"`, `[t]`, aliases, case, ...).
+         table_name: btree_table.name.clone(),
+-    });
++    };
++    emit_commit_phase(program, resolver, &insertion, &ctx, primary_insert)?;
++    resolver.register_columns.clear();
+     emit_remember_written_rowid(program, &ctx, insertion.key_register());
+
+     // CDC must capture the row right after the INSERT updated the table, before any AFTER
+@@ -1522,13 +1517,21 @@ fn emit_commit_phase(
+     resolver: &Resolver,
+     insertion: &Insertion,
+     ctx: &InsertEmitCtx,
++    primary_insert: Insn,
+ ) -> Result<()> {
+     let indices: Vec<_> = resolver.with_schema(ctx.namespace.database_id, |s| {
+         s.get_indices(ctx.namespace.id, ctx.table.name.as_str())
+             .cloned()
+             .collect()
+     });
+-    for index in &indices {
++    let primary_position = ctx
++        .table
++        .without_rowid_primary_key_position(indices.iter().map(|index| index.as_ref()));
++    let mut primary_insert = Some(primary_insert);
++    for (position, index) in indices.iter().enumerate() {
++        if primary_position == Some(position) {
++            program.emit_insn(primary_insert.take().expect("one primary insertion"));
++        }
+         let idx_cursor_id = ctx
+             .idx_cursors
+             .iter()
+@@ -1583,6 +1586,9 @@ fn emit_commit_phase(
+             program.preassign_label_to_next_insn(lbl);
+         }
+     }
++    if let Some(primary_insert) = primary_insert {
++        program.emit_insn(primary_insert);
++    }
+     Ok(())
+ }
+
+@@ -4759,8 +4765,9 @@ pub fn emit_fk_child_insert_checks(
+             // Build NEW child probe from child NEW values, apply parent-index affinities.
+             let probe = {
+                 let start = program.alloc_registers(ncols);
+-                for (k, cname) in fk_ref.fk.child_columns.iter().enumerate() {
+-                    let (i, col) = child_tbl.get_column(cname).unwrap();
++                for (k, &field) in fk_ref.parent_index_order.iter().enumerate() {
++                    let i = fk_ref.child_pos[field];
++                    let col = &child_tbl.columns()[i];
+                     program.emit_insn(Insn::Copy {
+                         src_reg: if col.is_rowid_alias() {
+                             new_rowid_reg
+@@ -4845,7 +4852,7 @@ fn build_parent_key_image_for_insert(
+     let start = program.alloc_registers(ncols);
+     // Copy from the would-be parent insertion
+     for (i, pname) in parent_cols.iter().enumerate() {
+-        let src = if pname.eq_ignore_ascii_case("rowid") {
++        let src = if pref.parent_uses_rowid {
+             insertion.key_register()
+         } else {
+             // For rowid-alias parents, get_col_mapping_by_name will return the key mapping,
+@@ -4937,7 +4944,26 @@ pub fn emit_parent_side_fk_decrement_on_insert(
+         // before inserting it, so a self-referencing row does not count as
+         // its own child here. Whether it references itself was checked when
+         // its child key was checked.
+-        let new_row_rowid = is_self_ref.then(|| insertion.key_register());
++        let new_row_key = if !is_self_ref {
++            None
++        } else if parent_table.has_rowid {
++            Some(DmlKey::Rowid(insertion.key_register()))
++        } else {
++            let count = parent_table.primary_key_columns.len();
++            let start_reg = program.alloc_registers(count);
++            for (i, (name, _)) in parent_table.primary_key_columns.iter().enumerate() {
++                let src_reg = insertion
++                    .get_col_mapping_by_name(name)
++                    .expect("inserted primary key")
++                    .register;
++                program.emit_insn(Insn::Copy {
++                    src_reg,
++                    dst_reg: start_reg + i,
++                    extra_amount: 0,
++                });
++            }
++            Some(DmlKey::PrimaryKey { start_reg, count })
++        };
+         let child_tbl = &pref.child_table;
+         if let Some(ix) = child_index_for_fk(resolver, database_id, &pref) {
+             let icur = open_read_index(program, &ix, database_id);
+@@ -4959,18 +4985,27 @@ pub fn emit_parent_side_fk_decrement_on_insert(
+             }
+
+             // Decrement once per matching child row
+-            index_scan_match_any(program, icur, probe_start, n_cols, new_row_rowid, |p| {
+-                let next = p.allocate_label();
+-                emit_guarded_fk_decrement(p, next, is_deferred);
+-                p.preassign_label_to_next_insn(next);
+-                Ok(())
+-            })?;
++            index_scan_match_any(
++                program,
++                icur,
++                &ix,
++                child_tbl,
++                probe_start,
++                n_cols,
++                new_row_key,
++                |p| {
++                    let next = p.allocate_label();
++                    emit_guarded_fk_decrement(p, next, is_deferred);
++                    p.preassign_label_to_next_insn(next);
++                    Ok(())
++                },
++            )?;
+         } else {
+             table_scan_match_any(
+                 program,
+                 &pref,
+                 new_pk_start,
+-                new_row_rowid.map(SkipChildRowid::Equal),
++                new_row_key.map(SkipChildKey::Equal),
+                 database_id,
+                 resolver,
+                 |p| {
+diff --git a/core/translate/trigger_exec.rs b/core/translate/trigger_exec.rs
+index 854269b2d..7a6f1c391 100644
+--- a/core/translate/trigger_exec.rs
++++ b/core/translate/trigger_exec.rs
+@@ -787,6 +787,9 @@ pub fn get_triggers_including_temp(
+     table: &BTreeTable,
+     connection: &crate::Connection,
+ ) -> Vec<Arc<Trigger>> {
++    if resolver.is_fk_drop_target(namespace, &table.name) {
++        return Vec::new();
++    }
+     let database_id = namespace.database_id;
+     // Non-TEMP triggers are dropped entirely when triggers are off, same as
+     // SQLite's SQLITE_DBCONFIG_ENABLE_TRIGGER=0 (trigger.c, triggersReallyExist).
+@@ -867,6 +870,9 @@ pub fn has_triggers_including_temp(
+     table: &BTreeTable,
+     connection: &crate::Connection,
+ ) -> bool {
++    if resolver.is_fk_drop_target(namespace, &table.name) {
++        return false;
++    }
+     let database_id = namespace.database_id;
+     let found = if database_id != crate::TEMP_DB_ID && !connection.triggers_enabled() {
+         false
+diff --git a/core/translate/update.rs b/core/translate/update.rs
+index 21fd93e84..9ac849644 100644
+--- a/core/translate/update.rs
++++ b/core/translate/update.rs
+@@ -368,17 +368,10 @@ fn prepare_update_plan(
+         bail_parse_error!("UPDATE RETURNING is not available on virtual tables");
+     }
+     if let Some(bt) = table.btree().filter(|bt| !bt.has_rowid) {
+-        let (has_fks, has_views) = resolver.with_schema(database_id, |s| {
+-            (
+-                s.has_child_fks(namespace.id, &bt.name)
+-                    || s.any_resolved_fks_referencing(namespace.id, &bt.name),
+-                !s.get_dependent_materialized_views(namespace.id, &bt.name)
+-                    .is_empty(),
+-            )
++        let has_views = resolver.with_schema(database_id, |s| {
++            !s.get_dependent_materialized_views(namespace.id, &bt.name)
++                .is_empty()
+         });
+-        if connection.foreign_keys_enabled() && has_fks {
+-            bail_parse_error!("foreign keys on WITHOUT ROWID tables are not supported");
+-        }
+         if has_views {
+             bail_parse_error!("materialized views on WITHOUT ROWID tables are not supported");
+         }
+diff --git a/core/translate/upsert.rs b/core/translate/upsert.rs
+index b6a0290d3..adf32d50a 100644
+--- a/core/translate/upsert.rs
++++ b/core/translate/upsert.rs
+@@ -1585,8 +1585,8 @@ pub fn emit_upsert(
+             }
+         }
+     }
+-    let emit_index_inserts = |program: &mut ProgramBuilder| {
+-        for pending in &pending_rebuilds {
++    let emit_index_inserts = |program: &mut ProgramBuilder, range: std::ops::Range<usize>| {
++        for pending in &pending_rebuilds[range] {
+             // Skip insert if NEW predicate false/NULL
+             let maybe_skip_ins = pending.new_pred_reg.map(|r| {
+                 let lbl = program.allocate_label();
+@@ -1612,7 +1612,7 @@ pub fn emit_upsert(
+         }
+     };
+     if ctx.table.has_rowid {
+-        emit_index_inserts(program);
++        emit_index_inserts(program, 0..pending_rebuilds.len());
+     }
+
+     // Build NEW table payload. An INTEGER PRIMARY KEY is stored only as the
+@@ -1644,7 +1644,15 @@ pub fn emit_upsert(
+                 is_part_of_update: true,
+             });
+         }
+-        emit_index_inserts(program);
++        let primary_write_position = ctx
++            .table
++            .without_rowid_primary_key_position(
++                pending_rebuilds
++                    .iter()
++                    .map(|pending| pending.idx_meta.as_ref()),
++            )
++            .expect("primary tree");
++        emit_index_inserts(program, 0..primary_write_position);
+         let mut flags = InsertFlags::new().require_seek().skip_last_rowid();
+         if updates_primary_key {
+             flags = flags.update_rowid_change();
+@@ -1656,6 +1664,7 @@ pub fn emit_upsert(
+             flag: flags,
+             table_name: table.get_name().to_string(),
+         });
++        emit_index_inserts(program, primary_write_position..pending_rebuilds.len());
+         None
+     } else if let Some(rnew) = new_rowid_reg {
+         // important: the cursor was repositioned in the earlier rowid uniqueness
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 993b760f7..e82956b87 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -10576,7 +10576,9 @@ pub fn op_sorter_compare(
+         && compare_immutable(
+             previous_sorter_values,
+             current_sorter_values,
+-            &cursor.index_key_info,
++            // The remaining sorter fields locate the row and do not
++            // participate in the UNIQUE constraint comparison.
++            &cursor.index_key_info[..*num_regs],
+         )
+         .is_eq();
+     if is_equal {
+diff --git a/docs/sql-reference/statements/create-table.mdx b/docs/sql-reference/statements/create-table.mdx
+index 0d3c26c18..04c239207 100644
+--- a/docs/sql-reference/statements/create-table.mdx
++++ b/docs/sql-reference/statements/create-table.mdx
+@@ -524,3 +524,23 @@ CREATE TABLE IF NOT EXISTS sessions (
+ - [CREATE INDEX](/docs/sql-reference/statements/create-index) for indexing table columns
+ - [CREATE TYPE](/docs/sql-reference/statements/create-type) for custom types in STRICT tables
+ - [INSERT](/docs/sql-reference/statements/insert) for adding rows to a table
++
++## Foreign keys on WITHOUT ROWID tables
++
++A `WITHOUT ROWID` table can be the parent, child or both sides of a foreign key.
++References can use its primary key or a non-partial UNIQUE index. Explicit
++parent columns can be listed in a different order from that index. The index
++collations must match the declared parent-column collations when the reference
++lists parent columns. An omitted list selects the primary key with its own
++collations.
++
++`ON UPDATE` and `ON DELETE` support NO ACTION, RESTRICT, CASCADE, SET NULL and
++SET DEFAULT. Immediate and deferred constraints also apply to INSERT, UPSERT,
++REPLACE and DROP TABLE. Declared columns named `rowid`, `_rowid_` or `oid`
++remain ordinary columns; hidden rowid names cannot be foreign-key targets.
++`PRAGMA foreign_key_check` returns NULL in its rowid field for these children.
++
++For a `WITHOUT ROWID` table, inserts place the primary-tree record at its
++constraint position among the secondary indexes. UPDATE, UPSERT and REPLACE
++use the same order for the new entries after removing old entries. Repeated
++primary-key fields with the same column and collation share one stored field.
+diff --git a/docs/sql-reference/statements/delete.mdx b/docs/sql-reference/statements/delete.mdx
+index 8344170a8..7732b8c57 100644
+--- a/docs/sql-reference/statements/delete.mdx
++++ b/docs/sql-reference/statements/delete.mdx
+@@ -31,8 +31,8 @@ Trigger bodies and WHEN clauses reject hidden `OLD.rowid`, `OLD._rowid_`, and
+ `NEW`. Declared columns with those names still work.
+
+ Deleting a row also removes its secondary-index entries using its complete
+-primary key. Foreign keys, CDC and materialized views on `WITHOUT ROWID` tables
+-are not supported yet.
++primary key. Foreign-key actions and checks use the same complete identity.
++CDC and materialized views on `WITHOUT ROWID` tables are not supported yet.
+
+ ### WHERE Clause
+
+diff --git a/docs/sql-reference/statements/reindex.mdx b/docs/sql-reference/statements/reindex.mdx
+index 64d513bfd..48c1f1c80 100644
+--- a/docs/sql-reference/statements/reindex.mdx
++++ b/docs/sql-reference/statements/reindex.mdx
+@@ -60,3 +60,8 @@ REINDEX returns an error in the following cases:
+ - [CREATE INDEX](/docs/sql-reference/statements/create-index) for creating indexes
+ - [DROP INDEX](/docs/sql-reference/statements/drop-index) for removing indexes
+ - [ANALYZE](/docs/sql-reference/statements/analyze) for collecting index statistics
++
++When rebuilding a UNIQUE index, `REINDEX` compares only the declared key
++columns for uniqueness. Composite primary-key fields stored as row locators
++do not participate in that check. NULL key fields retain SQLite's UNIQUE
++constraint behavior.
+diff --git a/docs/sql-reference/statements/replace.mdx b/docs/sql-reference/statements/replace.mdx
+index aa48f71e9..8b01bcaee 100644
+--- a/docs/sql-reference/statements/replace.mdx
++++ b/docs/sql-reference/statements/replace.mdx
+@@ -47,7 +47,8 @@ ROWID` tables. Each conflicting row is located by its complete primary key.
+ Its partial, expression and ordinary index entries are removed with the row.
+ Statement and savepoint rollback restore all of these changes together.
+ An applicable UPSERT target takes precedence over a REPLACE conflict policy.
+-Foreign-key writes on these tables remain unsupported.
++Foreign-key delete actions run for replaced rows. Constraints are checked again
++after those actions, and a failure rolls back their changes with the statement.
+
+ ## Examples
+
+diff --git a/docs/sql-reference/statements/update.mdx b/docs/sql-reference/statements/update.mdx
+index 8f8383b44..b40aef39f 100644
+--- a/docs/sql-reference/statements/update.mdx
++++ b/docs/sql-reference/statements/update.mdx
+@@ -202,3 +202,8 @@ RETURNING name, value;
+ - [DELETE](/docs/sql-reference/statements/delete) for removing rows
+ - [INSERT ... ON CONFLICT](/docs/sql-reference/statements/upsert) for conditional insert-or-update operations
+ - [SELECT](/docs/sql-reference/statements/select) for querying data
++
++Foreign-key checks and actions also support `WITHOUT ROWID` primary keys and
++secondary UNIQUE keys. Cascades can change complete primary keys and their
++secondary-index entries. Immediate failures undo the statement; deferred
++violations leave the transaction open for repair when COMMIT fails.
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-collations.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-collations.sqltest
+new file mode 100644
+index 000000000..26ad98f99
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-collations.sqltest
+@@ -0,0 +1,29 @@
++@database :memory:
++
++test without-rowid-fk-implicit-override {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT,PRIMARY KEY(k COLLATE NOCASE)) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p) WITHOUT ROWID; INSERT INTO p VALUES('Alpha'); INSERT INTO c VALUES('child','alpha'); SELECT * FROM c; PRAGMA foreign_key_check;
++}
++expect {
++    child|alpha
++}
++
++test without-rowid-fk-implicit-override-delete {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT,PRIMARY KEY(k COLLATE NOCASE)) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p) WITHOUT ROWID; INSERT INTO p VALUES('Alpha'); INSERT INTO c VALUES('child','Alpha'); DELETE FROM p;
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-implicit-override-cascade {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT,PRIMARY KEY(k COLLATE NOCASE)) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE CASCADE) WITHOUT ROWID; INSERT INTO p VALUES('Alpha'); INSERT INTO c VALUES('child','Alpha'); UPDATE p SET k='Beta'; SELECT * FROM c; PRAGMA foreign_key_check;
++}
++expect {
++    child|Beta
++}
++
++test without-rowid-fk-duplicate-pk {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(a TEXT,b INTEGER,PRIMARY KEY(a,a,b)) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p) WITHOUT ROWID; INSERT INTO p VALUES('a',1); INSERT INTO c VALUES('c','a',1); SELECT * FROM c;
++}
++expect {
++    c|a|1
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-drop.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-drop.sqltest
+new file mode 100644
+index 000000000..30504ed29
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-drop.sqltest
+@@ -0,0 +1,25 @@
++@database :memory:
++
++test without-rowid-fk-drop-cyclic-triggers {
++    PRAGMA foreign_keys=ON; CREATE TABLE audit(message TEXT); CREATE TABLE a(k TEXT PRIMARY KEY,b TEXT REFERENCES b ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID; CREATE TABLE b(k TEXT PRIMARY KEY,a TEXT REFERENCES a ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID; CREATE TRIGGER da AFTER DELETE ON a BEGIN INSERT INTO audit VALUES('a'); END; CREATE TRIGGER db AFTER DELETE ON b BEGIN INSERT INTO audit VALUES('b'); END; BEGIN; INSERT INTO a VALUES('a','b'); INSERT INTO b VALUES('b','a'); COMMIT; DROP TABLE a; SELECT * FROM audit; SELECT count(*) FROM b;
++}
++expect {
++    b
++    0
++}
++
++test without-rowid-fk-drop-cascade-parent-visibility {
++    PRAGMA foreign_keys=ON; CREATE TABLE audit(n INTEGER); CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE) WITHOUT ROWID; CREATE TRIGGER dc AFTER DELETE ON c BEGIN INSERT INTO audit SELECT count(*) FROM p; END; INSERT INTO p VALUES('a'),('b'); INSERT INTO c VALUES('ca','a'),('cb','b'); DROP TABLE p; SELECT * FROM audit ORDER BY rowid;
++}
++expect {
++    1
++    0
++}
++
++test without-rowid-fk-drop-cyclic-triggers-rowid-control {
++    PRAGMA foreign_keys=ON; CREATE TABLE audit(message TEXT); CREATE TABLE a(k TEXT PRIMARY KEY,b TEXT REFERENCES b ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED); CREATE TABLE b(k TEXT PRIMARY KEY,a TEXT REFERENCES a ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED); CREATE TRIGGER da AFTER DELETE ON a BEGIN INSERT INTO audit VALUES('a'); END; CREATE TRIGGER db AFTER DELETE ON b BEGIN INSERT INTO audit VALUES('b'); END; BEGIN; INSERT INTO a VALUES('a','b'); INSERT INTO b VALUES('b','a'); COMMIT; DROP TABLE a; SELECT * FROM audit; SELECT count(*) FROM b;
++}
++expect {
++    b
++    0
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-edges.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-edges.sqltest
+new file mode 100644
+index 000000000..fa1cf593e
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-edges.sqltest
+@@ -0,0 +1,87 @@
++@database :memory:
++
++test without-rowid-fk-drop-counts-and-secondary-visibility {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE audit(n INTEGER);
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT) WITHOUT ROWID;
++    CREATE INDEX by_v ON p(v);
++    CREATE INDEX expression_idx ON p(length(v)) WHERE k>'0';
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TRIGGER dc AFTER DELETE ON c BEGIN INSERT INTO audit SELECT count(*) FROM p INDEXED BY by_v; END;
++    INSERT INTO p VALUES('a','one'),('b','two');
++    INSERT INTO c VALUES('ca','a'),('cb','b');
++    SELECT changes(),total_changes();
++    DROP TABLE p;
++    SELECT changes(),total_changes();
++    SELECT * FROM audit ORDER BY rowid;
++    PRAGMA integrity_check;
++}
++expect {
++    2|4
++    2|10
++    1
++    0
++    ok
++}
++
++test without-rowid-fk-drop-immediate-self-chain {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(k TEXT PRIMARY KEY,parent TEXT REFERENCES t) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',NULL),('b','a'),('c','b');
++    DROP TABLE t;
++    SELECT count(*) FROM sqlite_schema;
++}
++expect {
++    0
++}
++
++test without-rowid-fk-drop-self-deferred-orphans {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(k TEXT PRIMARY KEY,parent TEXT REFERENCES t DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    BEGIN;
++    INSERT INTO t VALUES('a','missing'),('b','a'),('c','missing');
++    DROP TABLE t;
++    COMMIT;
++    SELECT count(*) FROM sqlite_schema;
++}
++expect {
++    0
++}
++
++test foreign-key-implicit-primary-collation-control {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(a TEXT,b INTEGER,PRIMARY KEY(a COLLATE NOCASE,b));
++    CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p);
++    INSERT INTO p VALUES('One',1);
++    INSERT INTO c VALUES('child','one',1);
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|one|1
++}
++
++test without-rowid-fk-deduplicated-primary-layout {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(v TEXT,a TEXT,b INTEGER,PRIMARY KEY(a COLLATE NOCASE,a COLLATE NOCASE DESC,b)) WITHOUT ROWID;
++    CREATE INDEX by_v ON p(v);
++    CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID;
++    INSERT INTO p VALUES('value','one',1);
++    INSERT INTO c VALUES('child','one',1);
++    UPDATE p SET a='two',b=2;
++    SELECT * FROM p INDEXED BY by_v;
++    SELECT * FROM c;
++    PRAGMA table_info(p);
++    PRAGMA integrity_check;
++    DELETE FROM p;
++    SELECT count(*) FROM c;
++}
++expect {
++    value|two|2
++    child|two|2
++    0|v|TEXT|0||0
++    1|a|TEXT|1||1
++    2|b|INTEGER|1||2
++    ok
++    0
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-extra.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-extra.sqltest
+new file mode 100644
+index 000000000..889d952a4
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-extra.sqltest
+@@ -0,0 +1,130 @@
++@database :memory:
++
++test without-rowid-fk-self-noaction-update-scanned {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(k TEXT PRIMARY KEY,parent TEXT REFERENCES t DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++
++    INSERT INTO t VALUES('a','a');
++    BEGIN;
++    UPDATE t SET k='b',parent='b';
++    COMMIT;
++    SELECT * FROM t;
++    PRAGMA foreign_key_check;
++}
++expect {
++    b|b
++}
++
++test without-rowid-fk-self-noaction-delete-scanned {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(k TEXT PRIMARY KEY,parent TEXT REFERENCES t) WITHOUT ROWID;
++
++    INSERT INTO t VALUES('a','a');
++    DELETE FROM t;
++    SELECT count(*) FROM t;
++    PRAGMA foreign_key_check;
++}
++expect {
++    0
++}
++
++test without-rowid-fk-self-noaction-update-indexed {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(k TEXT PRIMARY KEY,parent TEXT REFERENCES t DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    CREATE INDEX by_parent ON t(parent);
++    INSERT INTO t VALUES('a','a');
++    BEGIN;
++    UPDATE t SET k='b',parent='b';
++    COMMIT;
++    SELECT * FROM t;
++    PRAGMA foreign_key_check;
++}
++expect {
++    b|b
++}
++
++test without-rowid-fk-self-noaction-delete-indexed {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(k TEXT PRIMARY KEY,parent TEXT REFERENCES t) WITHOUT ROWID;
++    CREATE INDEX by_parent ON t(parent);
++    INSERT INTO t VALUES('a','a');
++    DELETE FROM t;
++    SELECT count(*) FROM t;
++    PRAGMA foreign_key_check;
++}
++expect {
++    0
++}
++
++test without-rowid-fk-update-replace-rechecks-complete-self-key {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE ON UPDATE CASCADE) WITHOUT ROWID;
++    INSERT INTO p VALUES('a','one'),('b','two');
++    INSERT INTO c VALUES('child-a','a'),('child-b','b');
++    UPDATE OR REPLACE p SET k='b' WHERE k='a';
++    SELECT * FROM p;
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++    PRAGMA integrity_check;
++}
++expect {
++    b|one
++    child-a|b
++    ok
++}
++
++test without-rowid-fk-drop-self-restrict-descending {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(k TEXT PRIMARY KEY DESC,parent TEXT REFERENCES t ON DELETE RESTRICT) WITHOUT ROWID;
++    INSERT INTO t VALUES('a',NULL),('z','a');
++    DROP TABLE t;
++    SELECT count(*) FROM sqlite_schema WHERE name='t';
++}
++expect {
++    0
++}
++
++test without-rowid-fk-self-composite-noaction-update {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(a TEXT COLLATE NOCASE,b INTEGER,x TEXT,y INTEGER,PRIMARY KEY(b DESC,a),FOREIGN KEY(y,x) REFERENCES t DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    CREATE INDEX by_parent ON t(y,x COLLATE NOCASE);
++    INSERT INTO t VALUES('Alpha',1,'Alpha',1);
++    BEGIN;
++    UPDATE t SET a='Beta',b=2,x='Beta',y=2;
++    COMMIT;
++    SELECT * FROM t;
++    PRAGMA foreign_key_check;
++    DELETE FROM t;
++    SELECT count(*) FROM t;
++}
++expect {
++    Beta|2|Beta|2
++    0
++}
++
++test foreign-key-declared-rowid-parent-control {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(rowid TEXT PRIMARY KEY);
++    CREATE TABLE c(id INTEGER PRIMARY KEY,pid TEXT REFERENCES p(rowid));
++    INSERT INTO p VALUES('parent');
++    INSERT INTO c VALUES(1,'parent');
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    1|parent
++}
++
++test foreign-key-permuted-unique-parent-control {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(a TEXT,b INTEGER,UNIQUE(b,a));
++    CREATE TABLE c(id INTEGER PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p(a,b));
++    INSERT INTO p VALUES('parent',1);
++    INSERT INTO c VALUES(7,'parent',1);
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    7|parent|1
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-matrix.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-matrix.sqltest
+new file mode 100644
+index 000000000..b505116e0
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-matrix.sqltest
+@@ -0,0 +1,384 @@
++@database :memory:
++
++test without-rowid-fk-permuted-actions-scanned {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(a TEXT COLLATE NOCASE,b INTEGER,v TEXT,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p(a,b) ON UPDATE CASCADE ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++
++    INSERT INTO p VALUES('One',1,'parent');
++    INSERT INTO c VALUES('child','one',1);
++    UPDATE p SET a='Two',b=2;
++    SELECT * FROM c;
++    UPDATE c SET x='two',y=2;
++    DELETE FROM p;
++    SELECT count(*) FROM c;
++    PRAGMA foreign_key_check;
++    PRAGMA integrity_check;
++}
++expect {
++    child|Two|2
++    0
++    ok
++}
++
++test without-rowid-fk-permuted-deferred-repair-scanned {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(a TEXT COLLATE NOCASE,b INTEGER,v TEXT,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p(a,b) ON UPDATE CASCADE ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++
++    BEGIN;
++    INSERT INTO c VALUES('child','One',1);
++    INSERT INTO p VALUES('One',1,'parent');
++    COMMIT;
++    BEGIN;
++    INSERT INTO c VALUES('gone','missing',2);
++    DELETE FROM c WHERE k='gone';
++    COMMIT;
++    BEGIN;
++    INSERT INTO c VALUES('fix','missing',2);
++    UPDATE c SET x='One',y=1 WHERE k='fix';
++    COMMIT;
++    SELECT * FROM c ORDER BY k;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|One|1
++    fix|One|1
++}
++
++test without-rowid-fk-permuted-actions-indexed {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(a TEXT COLLATE NOCASE,b INTEGER,v TEXT,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p(a,b) ON UPDATE CASCADE ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    CREATE INDEX by_parent ON c(y,x COLLATE NOCASE);
++    INSERT INTO p VALUES('One',1,'parent');
++    INSERT INTO c VALUES('child','one',1);
++    UPDATE p SET a='Two',b=2;
++    SELECT * FROM c;
++    UPDATE c SET x='two',y=2;
++    DELETE FROM p;
++    SELECT count(*) FROM c;
++    PRAGMA foreign_key_check;
++    PRAGMA integrity_check;
++}
++expect {
++    child|Two|2
++    0
++    ok
++}
++
++test without-rowid-fk-permuted-deferred-repair-indexed {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(a TEXT COLLATE NOCASE,b INTEGER,v TEXT,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p(a,b) ON UPDATE CASCADE ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    CREATE INDEX by_parent ON c(y,x COLLATE NOCASE);
++    BEGIN;
++    INSERT INTO c VALUES('child','One',1);
++    INSERT INTO p VALUES('One',1,'parent');
++    COMMIT;
++    BEGIN;
++    INSERT INTO c VALUES('gone','missing',2);
++    DELETE FROM c WHERE k='gone';
++    COMMIT;
++    BEGIN;
++    INSERT INTO c VALUES('fix','missing',2);
++    UPDATE c SET x='One',y=1 WHERE k='fix';
++    COMMIT;
++    SELECT * FROM c ORDER BY k;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|One|1
++    fix|One|1
++}
++
++test without-rowid-fk-action-update-no-action {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE NO ACTION ON DELETE NO ACTION) WITHOUT ROWID;
++    INSERT INTO p VALUES('a'),('fallback');
++    INSERT INTO c VALUES('child','a');
++    UPDATE p SET k='b' WHERE k='a';
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-action-delete-no-action {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE NO ACTION ON DELETE NO ACTION) WITHOUT ROWID;
++    INSERT INTO p VALUES('a'),('fallback');
++    INSERT INTO c VALUES('child','a');
++    DELETE FROM p WHERE k='a';
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-action-update-restrict {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE RESTRICT ON DELETE RESTRICT) WITHOUT ROWID;
++    INSERT INTO p VALUES('a'),('fallback');
++    INSERT INTO c VALUES('child','a');
++    UPDATE p SET k='b' WHERE k='a';
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-action-delete-restrict {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE RESTRICT ON DELETE RESTRICT) WITHOUT ROWID;
++    INSERT INTO p VALUES('a'),('fallback');
++    INSERT INTO c VALUES('child','a');
++    DELETE FROM p WHERE k='a';
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-action-update-cascade {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID;
++    INSERT INTO p VALUES('a'),('fallback');
++    INSERT INTO c VALUES('child','a');
++    UPDATE p SET k='b' WHERE k='a';
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|b
++}
++
++test without-rowid-fk-action-delete-cascade {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID;
++    INSERT INTO p VALUES('a'),('fallback');
++    INSERT INTO c VALUES('child','a');
++    DELETE FROM p WHERE k='a';
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++}
++
++test without-rowid-fk-action-update-set-null {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE SET NULL ON DELETE SET NULL) WITHOUT ROWID;
++    INSERT INTO p VALUES('a'),('fallback');
++    INSERT INTO c VALUES('child','a');
++    UPDATE p SET k='b' WHERE k='a';
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|
++}
++
++test without-rowid-fk-action-delete-set-null {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE SET NULL ON DELETE SET NULL) WITHOUT ROWID;
++    INSERT INTO p VALUES('a'),('fallback');
++    INSERT INTO c VALUES('child','a');
++    DELETE FROM p WHERE k='a';
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|
++}
++
++test without-rowid-fk-action-update-set-default {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT DEFAULT 'fallback' REFERENCES p ON UPDATE SET DEFAULT ON DELETE SET DEFAULT) WITHOUT ROWID;
++    INSERT INTO p VALUES('a'),('fallback');
++    INSERT INTO c VALUES('child','a');
++    UPDATE p SET k='b' WHERE k='a';
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|fallback
++}
++
++test without-rowid-fk-action-delete-set-default {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT DEFAULT 'fallback' REFERENCES p ON UPDATE SET DEFAULT ON DELETE SET DEFAULT) WITHOUT ROWID;
++    INSERT INTO p VALUES('a'),('fallback');
++    INSERT INTO c VALUES('child','a');
++    DELETE FROM p WHERE k='a';
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|fallback
++}
++
++test without-rowid-fk-self-immediate-key-only-rejected-scanned {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(a TEXT COLLATE NOCASE,b INTEGER,x TEXT,y INTEGER,PRIMARY KEY(b DESC,a),FOREIGN KEY(x,y) REFERENCES t(a,b)) WITHOUT ROWID;
++
++    INSERT INTO t VALUES('One',1,'One',1);
++    UPDATE t SET b=2;
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-self-immediate-key-and-child-scanned {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(a TEXT COLLATE NOCASE,b INTEGER,x TEXT,y INTEGER,PRIMARY KEY(b DESC,a),FOREIGN KEY(x,y) REFERENCES t(a,b)) WITHOUT ROWID;
++
++    INSERT INTO t VALUES('One',1,'One',1);
++    UPDATE t SET a='Two',b=2,x='Two',y=2;
++    SELECT * FROM t;
++    PRAGMA foreign_key_check;
++}
++expect {
++    Two|2|Two|2
++}
++
++test without-rowid-fk-self-full-identity-scanned {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(a TEXT COLLATE NOCASE,b INTEGER,x TEXT,y INTEGER,PRIMARY KEY(b DESC,a),FOREIGN KEY(x,y) REFERENCES t(a,b)) WITHOUT ROWID;
++
++    INSERT INTO t VALUES('One',1,'One',1);
++    INSERT INTO t VALUES('Other',1,'One',1);
++    DELETE FROM t WHERE a='One';
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-self-immediate-key-only-rejected-indexed {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(a TEXT COLLATE NOCASE,b INTEGER,x TEXT,y INTEGER,PRIMARY KEY(b DESC,a),FOREIGN KEY(x,y) REFERENCES t(a,b)) WITHOUT ROWID;
++    CREATE INDEX self_by_parent ON t(y,x COLLATE NOCASE);
++    INSERT INTO t VALUES('One',1,'One',1);
++    UPDATE t SET b=2;
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-self-immediate-key-and-child-indexed {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(a TEXT COLLATE NOCASE,b INTEGER,x TEXT,y INTEGER,PRIMARY KEY(b DESC,a),FOREIGN KEY(x,y) REFERENCES t(a,b)) WITHOUT ROWID;
++    CREATE INDEX self_by_parent ON t(y,x COLLATE NOCASE);
++    INSERT INTO t VALUES('One',1,'One',1);
++    UPDATE t SET a='Two',b=2,x='Two',y=2;
++    SELECT * FROM t;
++    PRAGMA foreign_key_check;
++}
++expect {
++    Two|2|Two|2
++}
++
++test without-rowid-fk-self-full-identity-indexed {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(a TEXT COLLATE NOCASE,b INTEGER,x TEXT,y INTEGER,PRIMARY KEY(b DESC,a),FOREIGN KEY(x,y) REFERENCES t(a,b)) WITHOUT ROWID;
++    CREATE INDEX self_by_parent ON t(y,x COLLATE NOCASE);
++    INSERT INTO t VALUES('One',1,'One',1);
++    INSERT INTO t VALUES('Other',1,'One',1);
++    DELETE FROM t WHERE a='One';
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-missing-primary-parent {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p) WITHOUT ROWID; INSERT INTO c VALUES('child','missing');
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-hidden-rowid-rejected {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p(rowid)) WITHOUT ROWID; INSERT INTO c VALUES('child','missing');
++}
++expect error {
++    foreign key mismatch
++}
++
++test without-rowid-fk-parent-collation-override-rejected {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT,PRIMARY KEY(k COLLATE NOCASE)) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p(k)) WITHOUT ROWID; INSERT INTO c VALUES('child','missing');
++}
++expect error {
++    foreign key mismatch
++}
++
++test without-rowid-fk-deferred-commit-rejected {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID; BEGIN; INSERT INTO c VALUES('child','missing'); COMMIT;
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-drop-restrict-rejected {
++    PRAGMA foreign_keys=ON; CREATE TABLE t(k TEXT PRIMARY KEY DESC,parent TEXT REFERENCES t ON DELETE RESTRICT) WITHOUT ROWID; INSERT INTO t VALUES('z',NULL),('a','z'); DROP TABLE t;
++}
++expect error {
++    FOREIGN KEY constraint failed
++}
++
++test without-rowid-fk-drop-primary-order-collation {
++    PRAGMA foreign_keys=ON; CREATE TABLE t(a TEXT COLLATE NOCASE,b INTEGER,x TEXT,y INTEGER,PRIMARY KEY(b DESC,a),FOREIGN KEY(x,y) REFERENCES t(a,b) ON DELETE RESTRICT) WITHOUT ROWID; INSERT INTO t VALUES('Zulu',1,NULL,NULL),('alpha',1,'Zulu',1); DROP TABLE t; SELECT count(*) FROM sqlite_schema WHERE name='t';
++}
++expect {
++    0
++}
++
++test without-rowid-fk-declared-rowid-actions {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(rowid TEXT PRIMARY KEY) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,_rowid_ TEXT REFERENCES p(rowid) ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID; INSERT INTO p VALUES('a'); INSERT INTO c VALUES('c','a'); UPDATE p SET rowid='b'; SELECT * FROM c; DELETE FROM p; SELECT count(*) FROM c;
++}
++expect {
++    c|b
++    0
++}
++
++test without-rowid-fk-declared-rowid-actions-control {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(rowid TEXT PRIMARY KEY); CREATE TABLE c(k TEXT PRIMARY KEY,_rowid_ TEXT REFERENCES p(rowid) ON UPDATE CASCADE ON DELETE CASCADE); INSERT INTO p VALUES('a'); INSERT INTO c VALUES('c','a'); UPDATE p SET rowid='b'; SELECT * FROM c; DELETE FROM p; SELECT count(*) FROM c;
++}
++expect {
++    c|b
++    0
++}
++
++test without-rowid-fk-cyclic-cascade {
++    PRAGMA foreign_keys=ON; CREATE TABLE a(k TEXT PRIMARY KEY,b TEXT REFERENCES b ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID; CREATE TABLE b(k TEXT PRIMARY KEY,a TEXT REFERENCES a ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID; BEGIN; INSERT INTO a VALUES('a','b'); INSERT INTO b VALUES('b','a'); COMMIT; DELETE FROM a; SELECT count(*) FROM a; SELECT count(*) FROM b; PRAGMA foreign_key_check;
++}
++expect {
++    0
++    0
++}
++
++test without-rowid-fk-drop-cyclic-cascade {
++    PRAGMA foreign_keys=ON; CREATE TABLE a(k TEXT PRIMARY KEY,b TEXT REFERENCES b ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID; CREATE TABLE b(k TEXT PRIMARY KEY,a TEXT REFERENCES a ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID; BEGIN; INSERT INTO a VALUES('a','b'); INSERT INTO b VALUES('b','a'); COMMIT; DROP TABLE a; SELECT count(*) FROM b;
++}
++expect {
++    0
++}
++
++test without-rowid-fk-primary-ddl-replace-cascade {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT PRIMARY KEY ON CONFLICT REPLACE,v TEXT UNIQUE) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE ON UPDATE CASCADE) WITHOUT ROWID; INSERT INTO p VALUES('a','one'),('b','two'); INSERT INTO c VALUES('ca','a'),('cb','b'); UPDATE p SET k='b' WHERE k='a'; SELECT * FROM p; SELECT * FROM c; PRAGMA foreign_key_check;
++}
++expect {
++    b|one
++    ca|b
++}
++
++test without-rowid-fk-upsert-declared-rowid-actions {
++    PRAGMA foreign_keys=ON; CREATE TABLE p(rowid TEXT PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p(rowid) ON UPDATE CASCADE) WITHOUT ROWID; INSERT INTO p VALUES('a','one'); INSERT INTO c VALUES('c','a'); INSERT INTO p VALUES('b','one') ON CONFLICT(v) DO UPDATE SET rowid=excluded.rowid; SELECT * FROM c; PRAGMA foreign_key_check;
++}
++expect {
++    c|b
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-rechecks.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-rechecks.sqltest
+new file mode 100644
+index 000000000..c4440922c
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys-rechecks.sqltest
+@@ -0,0 +1,92 @@
++@database :memory:
++
++test without-rowid-fk-insert-recheck-primary {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT ) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p(k) ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TRIGGER recreate AFTER DELETE ON c BEGIN INSERT INTO p VALUES('b','trigger'); END;
++    INSERT INTO p VALUES('a','one'),('b','two');
++    INSERT INTO c VALUES('child','b');
++    REPLACE INTO p VALUES('b','two');
++}
++expect error {
++    UNIQUE constraint failed: p.k
++}
++
++test without-rowid-fk-insert-recheck-secondary {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p(v) ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TRIGGER recreate AFTER DELETE ON c BEGIN INSERT INTO p VALUES('trigger','two'); END;
++    INSERT INTO p VALUES('a','one'),('b','two');
++    INSERT INTO c VALUES('child','two');
++    REPLACE INTO p VALUES('b','two');
++}
++expect error {
++    UNIQUE constraint failed: p.v
++}
++
++test without-rowid-fk-update-recheck-primary {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT ) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p(k) ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TRIGGER recreate AFTER DELETE ON c BEGIN INSERT INTO p VALUES('b','trigger'); END;
++    INSERT INTO p VALUES('a','one'),('b','two');
++    INSERT INTO c VALUES('child','b');
++    UPDATE OR REPLACE p SET k='b' WHERE k='a';
++}
++expect error {
++    UNIQUE constraint failed: p.k
++}
++
++test without-rowid-fk-update-recheck-secondary {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p(v) ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TRIGGER recreate AFTER DELETE ON c BEGIN INSERT INTO p VALUES('trigger','two'); END;
++    INSERT INTO p VALUES('a','one'),('b','two');
++    INSERT INTO c VALUES('child','two');
++    UPDATE OR REPLACE p SET v='two' WHERE k='a';
++}
++expect error {
++    UNIQUE constraint failed: p.v
++}
++
++test without-rowid-fk-ddl-update-recheck-primary {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY ON CONFLICT REPLACE,v TEXT ) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p(k) ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TRIGGER recreate AFTER DELETE ON c BEGIN INSERT INTO p VALUES('b','trigger'); END;
++    INSERT INTO p VALUES('a','one'),('b','two');
++    INSERT INTO c VALUES('child','b');
++    UPDATE p SET k='b' WHERE k='a';
++}
++expect error {
++    UNIQUE constraint failed: p.k
++}
++
++test without-rowid-fk-ddl-update-recheck-secondary {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT UNIQUE ON CONFLICT REPLACE) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p(v) ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE TRIGGER recreate AFTER DELETE ON c BEGIN INSERT INTO p VALUES('trigger','two'); END;
++    INSERT INTO p VALUES('a','one'),('b','two');
++    INSERT INTO c VALUES('child','two');
++    UPDATE p SET v='two' WHERE k='a';
++}
++expect error {
++    UNIQUE constraint failed: p.v
++}
++
++test without-rowid-fk-replace-cascade-deletes-update-target {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT UNIQUE,parent TEXT REFERENCES p ON DELETE CASCADE) WITHOUT ROWID;
++    INSERT INTO p VALUES('a','one',NULL),('b','two','a'),('c','three',NULL);
++    UPDATE OR REPLACE p SET v='one';
++    SELECT * FROM p;
++    PRAGMA integrity_check;
++}
++expect {
++    c|one|
++    ok
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys.sqltest
+new file mode 100644
+index 000000000..78a8dd10f
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-foreign-keys.sqltest
+@@ -0,0 +1,350 @@
++@database :memory:
++
++test without-rowid-fk-parent-primary {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(v TEXT,a TEXT COLLATE NOCASE,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE TABLE c(id INTEGER PRIMARY KEY,b INTEGER,a TEXT,FOREIGN KEY(b,a) REFERENCES p(b,a));
++    INSERT INTO p VALUES('parent','Alpha',1);
++    INSERT INTO c VALUES(7,1,'alpha');
++    SELECT p.v,c.id FROM p JOIN c ON p.b=c.b;
++    PRAGMA foreign_key_check;
++}
++expect {
++    parent|7
++}
++
++test without-rowid-fk-child-primary {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(id INTEGER PRIMARY KEY);
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid INTEGER REFERENCES p) WITHOUT ROWID;
++    INSERT INTO p VALUES(1),(2);
++    INSERT INTO c VALUES('child',1);
++    UPDATE c SET k='moved',pid=2;
++    SELECT * FROM c;
++    DELETE FROM c;
++    DELETE FROM p;
++    PRAGMA foreign_key_check;
++}
++expect {
++    moved|2
++}
++
++test without-rowid-fk-both-default-primary {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,x INTEGER,y TEXT,FOREIGN KEY(x,y) REFERENCES p) WITHOUT ROWID;
++    INSERT INTO p VALUES('one',1);
++    INSERT INTO c VALUES('child',1,'one');
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|1|one
++}
++
++test without-rowid-fk-parent-unique-index {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,v TEXT REFERENCES p(v)) WITHOUT ROWID;
++    INSERT INTO p VALUES('p','one');
++    INSERT INTO c VALUES('c','one');
++    UPDATE p SET k='other';
++    SELECT * FROM p;
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    other|one
++    c|one
++}
++
++test without-rowid-fk-parent-permuted-primary {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p(a,b)) WITHOUT ROWID;
++    INSERT INTO p VALUES('one',1);
++    INSERT INTO c VALUES('child','one',1);
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|one|1
++}
++
++test without-rowid-fk-null-components {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(a TEXT,b INTEGER,PRIMARY KEY(a,b)) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p) WITHOUT ROWID;
++    INSERT INTO c VALUES('a',NULL,7),('b','missing',NULL),('c',NULL,NULL);
++    SELECT * FROM c ORDER BY k;
++    PRAGMA foreign_key_check;
++}
++expect {
++    a||7
++    b|missing|
++    c||
++}
++
++test without-rowid-fk-parent-affinity {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p) WITHOUT ROWID;
++    INSERT INTO p VALUES(1);
++    INSERT INTO c VALUES('c','001');
++    SELECT k,pid,typeof(pid) FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    c|001|text
++}
++
++test without-rowid-fk-update-cascade-complete-keys {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE TABLE c(x TEXT,y INTEGER,v TEXT,PRIMARY KEY(y,x),FOREIGN KEY(y,x) REFERENCES p ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE INDEX by_v ON c(v);
++    INSERT INTO p VALUES('one',1);
++    INSERT INTO c VALUES('one',1,'child');
++    UPDATE p SET a='two',b=2;
++    SELECT * FROM c INDEXED BY by_v;
++    DELETE FROM p;
++    SELECT count(*) FROM c;
++    PRAGMA foreign_key_check;
++    PRAGMA integrity_check;
++}
++expect {
++    two|2|child
++    0
++    ok
++}
++
++test without-rowid-fk-delete-set-null {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE SET NULL) WITHOUT ROWID;
++    INSERT INTO p VALUES('parent');
++    INSERT INTO c VALUES('child','parent');
++    DELETE FROM p;
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|
++}
++
++test without-rowid-fk-delete-set-default {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT DEFAULT 'default' REFERENCES p ON DELETE SET DEFAULT) WITHOUT ROWID;
++    INSERT INTO p VALUES('parent'),('default');
++    INSERT INTO c VALUES('child','parent');
++    DELETE FROM p WHERE k='parent';
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|default
++}
++
++test without-rowid-fk-deferred-child-before-parent {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    BEGIN;
++    INSERT INTO c VALUES('child','parent');
++    INSERT INTO p VALUES('parent');
++    COMMIT;
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|parent
++}
++
++test without-rowid-fk-deferred-parent-delete-child-delete {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    INSERT INTO p VALUES('parent');
++    INSERT INTO c VALUES('child','parent');
++    BEGIN;
++    DELETE FROM p;
++    DELETE FROM c;
++    COMMIT;
++    SELECT count(*) FROM p;
++    SELECT count(*) FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    0
++    0
++}
++
++test without-rowid-fk-savepoint-restores-cascade {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE) WITHOUT ROWID;
++    INSERT INTO p VALUES('parent');
++    INSERT INTO c VALUES('child','parent');
++    BEGIN;
++    SAVEPOINT s;
++    DELETE FROM p;
++    SELECT count(*) FROM c;
++    ROLLBACK TO s;
++    RELEASE s;
++    COMMIT;
++    SELECT * FROM p;
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    0
++    parent
++    child|parent
++}
++
++test without-rowid-fk-self-reference-insert-update-delete {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(k TEXT PRIMARY KEY,parent TEXT REFERENCES t ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID;
++    INSERT INTO t VALUES('root','root'),('child','root'),('leaf','child');
++    UPDATE t SET k='ROOT' WHERE k='root';
++    SELECT * FROM t ORDER BY k;
++    DELETE FROM t WHERE k='ROOT';
++    SELECT count(*) FROM t;
++    PRAGMA foreign_key_check;
++}
++expect {
++    ROOT|ROOT
++    child|ROOT
++    leaf|child
++    0
++}
++
++test without-rowid-fk-self-reference-indexed {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(k TEXT PRIMARY KEY,parent TEXT REFERENCES t ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID;
++    CREATE INDEX by_parent ON t(parent);
++    INSERT INTO t VALUES('root','root'),('child','root'),('leaf','child');
++    UPDATE t SET k='ROOT' WHERE k='root';
++    SELECT * FROM t ORDER BY k;
++    DELETE FROM t WHERE k='ROOT';
++    SELECT count(*) FROM t;
++    PRAGMA foreign_key_check;
++    PRAGMA integrity_check;
++}
++expect {
++    ROOT|ROOT
++    child|ROOT
++    leaf|child
++    0
++    ok
++}
++
++test without-rowid-fk-replace-cascades {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE) WITHOUT ROWID;
++    INSERT INTO p VALUES('parent','one');
++    INSERT INTO c VALUES('child','parent');
++    REPLACE INTO p VALUES('new','one');
++    SELECT * FROM p;
++    SELECT count(*) FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    new|one
++    0
++}
++
++test without-rowid-fk-upsert-parent-key-cascade {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY,v TEXT UNIQUE) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE CASCADE) WITHOUT ROWID;
++    INSERT INTO p VALUES('parent','one');
++    INSERT INTO c VALUES('child','parent');
++    INSERT INTO p VALUES('new','one') ON CONFLICT(v) DO UPDATE SET k=excluded.k;
++    SELECT * FROM p;
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    new|one
++    child|new
++}
++
++test without-rowid-fk-drop-parent-cascade {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE) WITHOUT ROWID;
++    INSERT INTO p VALUES('parent');
++    INSERT INTO c VALUES('child','parent');
++    DROP TABLE p;
++    SELECT count(*) FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    0
++}
++
++test without-rowid-fk-drop-self-reference {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE t(a TEXT,b INTEGER,parent_a TEXT,parent_b INTEGER,PRIMARY KEY(b DESC,a),FOREIGN KEY(parent_b,parent_a) REFERENCES t DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    INSERT INTO t VALUES('root',1,'root',1),('child',2,'root',1);
++    DROP TABLE t;
++    SELECT count(*) FROM sqlite_schema WHERE name='t';
++}
++expect {
++    0
++}
++
++test without-rowid-fk-drop-orphan-child {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID;
++    BEGIN;
++    INSERT INTO c VALUES('child','missing');
++    DROP TABLE c;
++    COMMIT;
++    PRAGMA foreign_key_check;
++}
++expect {
++}
++
++test without-rowid-fk-check-reports-null-rowid {
++    CREATE TABLE p(k TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p) WITHOUT ROWID;
++    INSERT INTO c VALUES('child','missing');
++    PRAGMA foreign_key_check;
++}
++expect {
++    c||p|0
++}
++
++test without-rowid-fk-generated-child {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(k INTEGER PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(k TEXT PRIMARY KEY,v INTEGER,pid INTEGER AS(v+1) VIRTUAL REFERENCES p) WITHOUT ROWID;
++    INSERT INTO p VALUES(2),(3);
++    INSERT INTO c(k,v) VALUES('child',1);
++    UPDATE c SET v=2;
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++    PRAGMA integrity_check;
++}
++expect {
++    child|2|3
++    ok
++}
++
++test without-rowid-fk-declared-rowid-names {
++    PRAGMA foreign_keys=ON;
++    CREATE TABLE p(rowid TEXT PRIMARY KEY) WITHOUT ROWID;
++    CREATE TABLE c(oid TEXT PRIMARY KEY,_rowid_ TEXT REFERENCES p(rowid)) WITHOUT ROWID;
++    INSERT INTO p VALUES('parent');
++    INSERT INTO c VALUES('child','parent');
++    SELECT * FROM c;
++    PRAGMA foreign_key_check;
++}
++expect {
++    child|parent
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/without-rowid-sorter-prefix.sqltest b/sqlite/conformance/sqlite-sqltests/without-rowid-sorter-prefix.sqltest
+new file mode 100644
+index 000000000..2ec39d72f
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/without-rowid-sorter-prefix.sqltest
+@@ -0,0 +1,36 @@
++@database :memory:
++
++test without-rowid-reindex-unique-prefix-with-composite-locator {
++    CREATE TABLE t(gone TEXT,payload TEXT UNIQUE,a TEXT,b INTEGER,PRIMARY KEY(b DESC,a COLLATE NOCASE)) WITHOUT ROWID; CREATE INDEX by_a ON t(a COLLATE BINARY); INSERT INTO t VALUES('drop','one','Alpha',1),('drop','two','beta',2),('drop','three','gamma',3); ALTER TABLE t DROP COLUMN gone; ALTER TABLE t RENAME COLUMN a TO label; REINDEX; SELECT * FROM t ORDER BY b; PRAGMA integrity_check;
++}
++expect {
++    one|Alpha|1
++    two|beta|2
++    three|gamma|3
++    ok
++}
++
++test without-rowid-create-unique-prefix-with-composite-locator {
++    CREATE TABLE t(v TEXT,k TEXT,n INTEGER,PRIMARY KEY(n DESC,k)) WITHOUT ROWID; INSERT INTO t VALUES('one','a',1),('two','b',2),('three','c',3); CREATE UNIQUE INDEX by_v ON t(v); SELECT * FROM t INDEXED BY by_v ORDER BY v; PRAGMA integrity_check;
++}
++expect {
++    one|a|1
++    three|c|3
++    two|b|2
++    ok
++}
++
++test without-rowid-unique-prefix-rejects-duplicate-with-distinct-locator {
++    CREATE TABLE t(v TEXT,k TEXT,n INTEGER,PRIMARY KEY(n DESC,k)) WITHOUT ROWID; INSERT INTO t VALUES('one','a',1),('ONE','b',2); CREATE UNIQUE INDEX by_v ON t(v COLLATE NOCASE);
++}
++expect error {
++    UNIQUE constraint failed: t.v
++}
++
++test without-rowid-unique-prefix-allows-null-with-distinct-locator {
++    CREATE TABLE t(v TEXT,k TEXT,n INTEGER,PRIMARY KEY(n DESC,k)) WITHOUT ROWID; INSERT INTO t VALUES(NULL,'a',1),(NULL,'b',2),('one','c',3),('two','d',4); CREATE UNIQUE INDEX by_v ON t(v); REINDEX by_v; SELECT count(*),count(v) FROM t INDEXED BY by_v; PRAGMA integrity_check;
++}
++expect {
++    4|2
++    ok
++}
+diff --git a/sqlite/conformance/turso-sqltests/without_rowid.sqltest b/sqlite/conformance/turso-sqltests/without_rowid.sqltest
+index e1cc2aaa5..5ee2853d1 100644
+--- a/sqlite/conformance/turso-sqltests/without_rowid.sqltest
++++ b/sqlite/conformance/turso-sqltests/without_rowid.sqltest
+@@ -122,15 +122,17 @@ expect {
+     k|2
+ }
+
+-test without-rowid-foreign-keys-rejected {
++test without-rowid-foreign-keys-enforced {
+     PRAGMA foreign_keys = ON;
+     CREATE TABLE parent(id INTEGER PRIMARY KEY);
+     INSERT INTO parent VALUES (1);
+     CREATE TABLE child(id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id)) WITHOUT ROWID;
+     INSERT INTO child VALUES (10, 1);
++    SELECT * FROM child;
++    PRAGMA foreign_key_check;
+ }
+-expect error {
+-    foreign keys on WITHOUT ROWID tables are not supported
++expect {
++    10|1
+ }
+
+ test without-rowid-add-column-check-reads-columns-in-declared-order {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index ab642c004..3fa38858a 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -4933,3 +4933,214 @@ fn logical_without_rowid_replace_keeps_conflicting_secondary_delete_last() {
+     assert!(comparisons.iter().all(|(_, actual, expected)| actual == expected),
+         "SQLite deletes the positioned conflicting secondary entry after the primary row: {comparisons:?}");
+ }
++
++#[test]
++fn logical_without_rowid_foreign_keys_preserve_readers_savepoints_and_indexes() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("PRAGMA foreign_keys=ON; CREATE TABLE p(a TEXT COLLATE NOCASE,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p(a,b) ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID; CREATE INDEX by_parent ON c(y,x COLLATE NOCASE); INSERT INTO p VALUES('One',1),('Two',2); INSERT INTO c VALUES('first','One',1),('second','Two',2)").unwrap();
++    let read = |c: &Arc<turso_core::Connection>| {
++        super::common::limbo_exec_rows(c, "SELECT k,x,y FROM c INDEXED BY by_parent ORDER BY k")
++    };
++    let original = read(&conn);
++    let reader = model.open();
++    reader.execute("BEGIN").unwrap();
++    assert_eq!(read(&reader), original);
++    conn.execute("BEGIN; SAVEPOINT s; UPDATE p SET a='Moved',b=3 WHERE b=1")
++        .unwrap();
++    assert_eq!(
++        read(&conn)[0],
++        vec![Text("first".into()), Text("Moved".into()), Integer(3)]
++    );
++    conn.execute("ROLLBACK TO s; RELEASE s").unwrap();
++    assert_eq!(read(&conn), original);
++    conn.execute("UPDATE p SET a='Moved',b=3 WHERE b=1; COMMIT")
++        .unwrap();
++    assert_eq!(read(&reader), original);
++    reader.execute("COMMIT").unwrap();
++    let reopened = model.open();
++    assert_eq!(
++        read(&reopened)[0],
++        vec![Text("first".into()), Text("Moved".into()), Integer(3)]
++    );
++    assert!(super::common::limbo_exec_rows(&reopened, "PRAGMA foreign_key_check").is_empty());
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}
++
++#[test]
++fn logical_without_rowid_foreign_key_cascades_undo_after_later_constraint_failure() {
++    use rusqlite::types::Value::Text;
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT PRIMARY KEY CHECK(k<>'bad')) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON UPDATE CASCADE) WITHOUT ROWID; CREATE INDEX by_parent ON c(pid); INSERT INTO p VALUES('a'),('b'); INSERT INTO c VALUES('ca','a'),('cb','b'); BEGIN; INSERT INTO p VALUES('pending')").unwrap();
++    let original =
++        super::common::limbo_exec_rows(&conn, "SELECT * FROM c INDEXED BY by_parent ORDER BY k");
++    let mut statement = conn
++        .prepare("UPDATE p SET k=CASE k WHEN 'a' THEN 'moved' WHEN 'b' THEN 'bad' ELSE k END")
++        .unwrap();
++    let error = statement.step_with_structured_errors().unwrap_err();
++    assert_eq!(error.sqlite_extended_result_code(), 275, "{error:?}");
++    drop(statement);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT * FROM c INDEXED BY by_parent ORDER BY k"),
++        original
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT k FROM p ORDER BY k"),
++        vec![
++            vec![Text("a".into())],
++            vec![Text("b".into())],
++            vec![Text("pending".into())]
++        ]
++    );
++    conn.execute("COMMIT").unwrap();
++    let reopened = model.open();
++    assert!(super::common::limbo_exec_rows(&reopened, "PRAGMA foreign_key_check").is_empty());
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}
++
++#[test]
++fn logical_without_rowid_deferred_foreign_key_failure_can_be_repaired() {
++    use rusqlite::types::Value::Integer;
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("PRAGMA foreign_keys=ON; CREATE TABLE p(a TEXT,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,x TEXT,y INTEGER,FOREIGN KEY(x,y) REFERENCES p(a,b) DEFERRABLE INITIALLY DEFERRED) WITHOUT ROWID; SAVEPOINT outer_tx; INSERT INTO c VALUES('first','one',1)").unwrap();
++    let error = conn.execute("RELEASE outer_tx").unwrap_err();
++    assert!(error.to_string().contains("FOREIGN KEY"), "{error:?}");
++    assert!(!conn.get_auto_commit());
++    conn.execute("SAVEPOINT inner_tx; INSERT INTO c VALUES('discarded','missing',2); ROLLBACK TO inner_tx; RELEASE inner_tx; INSERT INTO p VALUES('one',1); RELEASE outer_tx").unwrap();
++    assert!(conn.get_auto_commit());
++    conn.execute("BEGIN; DELETE FROM p").unwrap();
++    let error = conn.execute("COMMIT").unwrap_err();
++    assert!(error.to_string().contains("FOREIGN KEY"), "{error:?}");
++    conn.execute("DELETE FROM c; COMMIT").unwrap();
++    let reopened = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT count(*) FROM c"),
++        vec![vec![Integer(0)]]
++    );
++    assert!(super::common::limbo_exec_rows(&reopened, "PRAGMA foreign_key_check").is_empty());
++}
++
++#[test]
++fn logical_without_rowid_foreign_key_replace_recheck_restores_trigger_effects() {
++    use rusqlite::types::Value::Text;
++    for operation in [
++        "REPLACE INTO p VALUES('b','new')",
++        "UPDATE OR REPLACE p SET k='b' WHERE k='a'",
++        "UPDATE p SET k='b' WHERE k='a'",
++    ] {
++        let model = Model::new();
++        model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++        let conn = model.open();
++        conn.execute("PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT PRIMARY KEY ON CONFLICT REPLACE,v TEXT) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE) WITHOUT ROWID; CREATE INDEX by_parent ON c(pid); CREATE TRIGGER recreate AFTER DELETE ON c BEGIN INSERT INTO p VALUES('b','trigger'); END; INSERT INTO p VALUES('a','one'),('b','two'); INSERT INTO c VALUES('child','b'); BEGIN; INSERT INTO p VALUES('pending','kept')").unwrap();
++        let parents = super::common::limbo_exec_rows(&conn, "SELECT * FROM p ORDER BY k");
++        let children =
++            super::common::limbo_exec_rows(&conn, "SELECT * FROM c INDEXED BY by_parent");
++        let mut statement = conn.prepare(operation).unwrap();
++        let error = statement.step_with_structured_errors().unwrap_err();
++        assert_eq!(
++            error.sqlite_extended_result_code(),
++            1555,
++            "{operation}: {error:?}"
++        );
++        drop(statement);
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT * FROM p ORDER BY k"),
++            parents
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT * FROM c INDEXED BY by_parent"),
++            children
++        );
++        conn.execute("COMMIT").unwrap();
++        let reopened = model.open();
++        assert_eq!(
++            super::common::limbo_exec_rows(&reopened, "SELECT * FROM p ORDER BY k"),
++            parents
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&reopened, "PRAGMA integrity_check"),
++            vec![vec![Text("ok".into())]]
++        );
++    }
++}
++
++#[test]
++fn logical_without_rowid_foreign_key_drop_rollback_restores_catalog_and_children() {
++    use rusqlite::types::Value::{Integer, Text};
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("PRAGMA foreign_keys=ON; CREATE TABLE p(k TEXT PRIMARY KEY DESC) WITHOUT ROWID; CREATE TABLE c(k TEXT PRIMARY KEY,pid TEXT REFERENCES p ON DELETE CASCADE) WITHOUT ROWID; CREATE INDEX by_parent ON c(pid); INSERT INTO p VALUES('a'),('z'); INSERT INTO c VALUES('ca','a'),('cz','z')").unwrap();
++    let reader = model.open();
++    reader.execute("BEGIN").unwrap();
++    let original = super::common::limbo_exec_rows(&reader, "SELECT * FROM c ORDER BY k");
++    conn.execute("BEGIN; SAVEPOINT s; DROP TABLE p").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM c"),
++        vec![vec![Integer(0)]]
++    );
++    conn.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT * FROM c INDEXED BY by_parent ORDER BY k"),
++        original
++    );
++    conn.execute("DROP TABLE p").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reader, "SELECT * FROM c ORDER BY k"),
++        original
++    );
++    reader.execute("COMMIT").unwrap();
++    let reopened = model.open();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT count(*) FROM c"),
++        vec![vec![Integer(0)]]
++    );
++    assert!(reopened.execute("SELECT * FROM p").is_err());
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "PRAGMA integrity_check"),
++        vec![vec![Text("ok".into())]]
++    );
++}
++
++#[test]
++fn logical_without_rowid_primary_writes_follow_its_constraint_position() {
++    use rusqlite::types::Value::Integer;
++    let mut comparisons = Vec::new();
++    for operation in ["INSERT INTO p VALUES('one','Alpha',1)", "UPDATE p SET a='Beta',b=2", "INSERT INTO p VALUES('one','Beta',2) ON CONFLICT(v) DO UPDATE SET a=excluded.a,b=excluded.b", "REPLACE INTO p VALUES('one','Beta',2)"] {
++        let model=Model::new();
++        let conn=model.open();
++        conn.execute("CREATE TABLE p(v TEXT UNIQUE,a TEXT COLLATE NOCASE,b INTEGER,PRIMARY KEY(b DESC,a)) WITHOUT ROWID; CREATE INDEX by_a ON p(a COLLATE BINARY)").unwrap();
++        let root=|name:&str| match super::common::limbo_exec_rows(&conn,&format!("SELECT rootpage FROM sqlite_schema WHERE name='{name}'"))[0][0] {
++            Integer(root)=>root,ref value=>panic!("unexpected root: {value:?}")
++        };
++        let primary=root("p");let unique=root("sqlite_autoindex_p_1");let other=root("by_a");
++        let mut expected=Vec::new();
++        if operation!="INSERT INTO p VALUES('one','Alpha',1)" {
++            conn.execute("INSERT INTO p VALUES('one','Alpha',1)").unwrap();
++            expected=if operation.starts_with("REPLACE") {
++                vec![("delete",other),("delete",primary),("delete",unique)]
++            } else {vec![("delete",other),("delete",unique),("delete",primary)]};
++        }
++        expected.extend([("insert",other),("insert",primary),("insert",unique)]);
++        model.store.lock().unwrap().tree_writes.clear();
++        conn.execute(operation).unwrap();
++        comparisons.push((operation,model.store.lock().unwrap().tree_writes.clone(),expected));
++    }
++    assert!(
++        comparisons
++            .iter()
++            .all(|(_, actual, expected)| actual == expected),
++        "SQLite writes the primary entry at its index-list position: {comparisons:?}"
++    );
++}

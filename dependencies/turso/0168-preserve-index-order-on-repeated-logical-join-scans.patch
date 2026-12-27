@@ -1,0 +1,277 @@
+From 8d7ad158f10f73a7088b01ecb204d82b2cf773e1 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 03:11:59 +0000
+Subject: [PATCH] core: retain traversal order when reusing logical index
+ rowids
+
+Store ordinal keys for single-column index scans so temporaries preserve scan order, ties and the original signed rowids. Keep the persistent unmatched scan and the 128-row fallback.
+---
+ core/translate/main_loop/init.rs         |   9 +-
+ core/translate/main_loop/open.rs         | 111 ++++++++++++++++-------
+ docs/sql-reference/statements/select.mdx |   4 +-
+ tests/integration/logical_storage.rs     |  50 ++++++++++
+ 4 files changed, 140 insertions(+), 34 deletions(-)
+
+diff --git a/core/translate/main_loop/init.rs b/core/translate/main_loop/init.rs
+index 146fa66f4..d730a261a 100644
+--- a/core/translate/main_loop/init.rs
++++ b/core/translate/main_loop/init.rs
+@@ -178,7 +178,14 @@ impl InitLoop {
+                         if let Some(right) = &mut t_ctx.meta_right_joins[table_index] {
+                             if t_ctx.resolver.logical_storage
+                                 && table.namespace.database_id == crate::MAIN_DB_ID
+-                                && index.is_none()
++                                && index.as_ref().is_none_or(|idx| {
++                                    idx.has_rowid
++                                        && !idx.ephemeral
++                                        && idx.index_method.is_none()
++                                        && idx.where_clause.is_none()
++                                        && idx.columns.len() == 1
++                                        && idx.columns[0].expr.is_none()
++                                })
+                                 && table.indexed.is_none()
+                                 && btree.has_rowid
+                                 && table.col_used_mask.is_empty()
+diff --git a/core/translate/main_loop/open.rs b/core/translate/main_loop/open.rs
+index 3459a142e..177aebfff 100644
+--- a/core/translate/main_loop/open.rs
++++ b/core/translate/main_loop/open.rs
+@@ -48,7 +48,7 @@ fn emit_materialized_subquery_result_columns(
+ 
+ /// Keep a small, repeatedly scanned right input local when the join needs
+ /// only its rowids. The first scan streams normally, including for LIMIT.
+-/// The second builds a temporary table with the original signed rowids.
++/// The second builds a temporary table or index with the original signed rowids.
+ /// The main loop still evaluates every ON and WHERE term for every pair.
+ /// The independent unmatched pass reopens the persistent table as usual.
+ fn materialize_right_rowids(
+@@ -68,20 +68,26 @@ fn materialize_right_rowids(
+     program.preassign_label_to_next_insn(build);
+ 
+     let btree = table.btree().expect("rowid scan requires a table");
+-    let source = program.alloc_cursor_id(CursorType::BTreeTable(btree.clone()));
++    let index = table.op.index();
++    let (root_page, source_type) = match index {
++        Some(idx) => (idx.root_page, CursorType::BTreeIndex(idx.clone())),
++        None => (btree.root_page, CursorType::BTreeTable(btree.clone())),
++    };
++    let source = program.alloc_cursor_id(source_type);
+     // OpenEphemeral clears an existing cursor. Never let it clear the source.
+     program.emit_insn(Insn::Close { cursor_id });
+     program.emit_insn(Insn::OpenEphemeral {
+         cursor_id,
+-        is_table: true,
++        is_table: index.is_none(),
+     });
+     program.emit_insn(Insn::OpenRead {
+         cursor_id: source,
+-        root_page: btree.root_page,
++        root_page,
+         db: table.namespace.database_id,
+     });
+     let remaining = program.alloc_register();
+-    let rowid = program.alloc_register();
++    let ordinal = program.alloc_registers(2);
++    let rowid = ordinal + 1;
+     let record = program.alloc_register();
+     let copy = program.allocate_label();
+     let overflow = program.allocate_label();
+@@ -92,17 +98,19 @@ fn materialize_right_rowids(
+         value: MAX_ROWIDS + 1,
+         dest: remaining,
+     });
+-    program.emit_insn(Insn::Null {
+-        dest: rowid,
+-        dest_end: None,
+-    });
+-    program.emit_insn(Insn::MakeRecord {
+-        start_reg: to_u32(rowid),
+-        count: 1,
+-        dest_reg: to_u32(record),
+-        index_name: None,
+-        affinity_str: None,
+-    });
++    if index.is_none() {
++        program.emit_insn(Insn::Null {
++            dest: rowid,
++            dest_end: None,
++        });
++        program.emit_insn(Insn::MakeRecord {
++            start_reg: to_u32(rowid),
++            count: 1,
++            dest_reg: to_u32(record),
++            index_name: None,
++            affinity_str: None,
++        });
++    }
+     program.emit_insn(Insn::Rewind {
+         cursor_id: source,
+         pc_if_empty: done,
+@@ -112,19 +120,55 @@ fn materialize_right_rowids(
+         reg: remaining,
+         target_pc: overflow,
+     });
+-    program.emit_insn(Insn::RowId {
+-        cursor_id: source,
+-        dest: rowid,
+-    });
+-    program.emit_insn(Insn::Insert {
+-        cursor: cursor_id,
+-        key_reg: rowid,
+-        record_reg: record,
+-        flag: InsertFlags::new()
+-            .require_seek()
+-            .is_ephemeral_table_insert(),
+-        table_name: btree.name.clone(),
+-    });
++    if let Some(index) = index {
++        // Preserve index order even when rowids are out of order or the
++        // original keys tie. No expression reads this index's payload.
++        // Encode the position as the only key and keep the original rowid
++        // in the trailing field consumed by DeferredSeek.
++        match index.columns[0].order {
++            SortOrder::Asc => program.emit_insn(Insn::Sequence {
++                cursor_id,
++                target_reg: ordinal,
++            }),
++            SortOrder::Desc => program.emit_insn(Insn::Copy {
++                src_reg: remaining,
++                dst_reg: ordinal,
++                extra_amount: 0,
++            }),
++        };
++        program.emit_insn(Insn::IdxRowId {
++            cursor_id: source,
++            dest: rowid,
++        });
++        program.emit_insn(Insn::MakeRecord {
++            start_reg: to_u32(ordinal),
++            count: 2,
++            dest_reg: to_u32(record),
++            index_name: None,
++            affinity_str: None,
++        });
++        program.emit_insn(Insn::IdxInsert {
++            cursor_id,
++            record_reg: record,
++            unpacked_start: Some(ordinal),
++            unpacked_count: Some(2),
++            flags: IdxInsertFlags::new(),
++        });
++    } else {
++        program.emit_insn(Insn::RowId {
++            cursor_id: source,
++            dest: rowid,
++        });
++        program.emit_insn(Insn::Insert {
++            cursor: cursor_id,
++            key_reg: rowid,
++            record_reg: record,
++            flag: InsertFlags::new()
++                .require_seek()
++                .is_ephemeral_table_insert(),
++            table_name: btree.name.clone(),
++        });
++    }
+     program.emit_insn(Insn::Next {
+         cursor_id: source,
+         pc_if_next: copy,
+@@ -136,7 +180,7 @@ fn materialize_right_rowids(
+     program.emit_insn(Insn::Close { cursor_id });
+     program.emit_insn(Insn::OpenRead {
+         cursor_id,
+-        root_page: btree.root_page,
++        root_page,
+         db: table.namespace.database_id,
+     });
+     program.preassign_label_to_next_insn(done);
+@@ -211,7 +255,12 @@ impl OpenLoop {
+                 .as_ref()
+                 .and_then(|right| right.materialize_after)
+             {
+-                materialize_right_rowids(program, table, table_cursor_id.unwrap(), reg);
++                materialize_right_rowids(
++                    program,
++                    table,
++                    index_cursor_id.or(table_cursor_id).unwrap(),
++                    reg,
++                );
+             }
+             match &table.op {
+                 Operation::HashJoin(hash_join_op) => {
+diff --git a/docs/sql-reference/statements/select.mdx b/docs/sql-reference/statements/select.mdx
+index 0f8236df7..567303667 100644
+--- a/docs/sql-reference/statements/select.mdx
++++ b/docs/sql-reference/statements/select.mdx
+@@ -225,8 +225,8 @@ equality probes of the right table. The unmatched-row pass still reads
+ the original table. `PRAGMA automatic_index=OFF` disables this optimization.
+ 
+ For a repeated scan that needs only row IDs from a small right table,
+-logical storage can keep those IDs in a temporary table for the main
+-loop. The join still evaluates predicates for each pair of rows.
++logical storage can keep those IDs in a temporary table or index for the main
++loop. A single-column index scan keeps its original order. The join still evaluates predicates for each pair of rows.
+ 
+ ### NATURAL JOIN
+ 
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 7cd300920..0ee20d379 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -10008,3 +10008,53 @@ fn logical_preserved_scan() {
+         }
+     }
+ }
++
++#[test]
++fn logical_preserved_index_scan() {
++    for order in ["ASC", "DESC"] {
++        let model = incremental_vacuum_model();
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        let setup = format!(
++            "CREATE TABLE l(x); CREATE TABLE r(k INT PRIMARY KEY {order},y TEXT,z REAL);
++        INSERT INTO l VALUES (1),(2),(3);
++        INSERT INTO r(rowid,k) VALUES(-5,30),(7,10),(0,20),(18,NULL),(11,NULL)"
++        );
++        conn.execute(&setup).unwrap();
++        sqlite.execute_batch(&setup).unwrap();
++        let query = "SELECT l.rowid,r.rowid FROM l RIGHT JOIN r";
++        let plan = super::common::limbo_exec_rows(&conn, &format!("EXPLAIN {query}"));
++        let opcodes: Vec<_> = plan
++            .iter()
++            .filter_map(|row| match &row[1] {
++                rusqlite::types::Value::Text(op) => Some(op.as_str()),
++                _ => None,
++            })
++            .collect();
++        assert!(opcodes.contains(&"DeferredSeek"), "{opcodes:?}");
++        assert!(opcodes.contains(&"DecrJumpZero"), "{opcodes:?}");
++        for query in [
++            query,
++            "SELECT count(*) FROM l RIGHT JOIN r",
++            "SELECT x,r.rowid FROM l FULL JOIN r ON x=1",
++            "SELECT x,r.rowid FROM l FULL JOIN r ON x=0 ORDER BY 1,2",
++            "SELECT r.k,r.rowid FROM l RIGHT JOIN r ORDER BY 1,2",
++            "SELECT (SELECT count(*) FROM l AS i RIGHT JOIN r ON i.x=l.x) FROM l",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, query),
++                super::common::sqlite_exec_rows(&sqlite, query),
++                "{query}"
++            );
++        }
++        let more = "WITH RECURSIVE c(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM c WHERE i<124)
++        INSERT INTO r(rowid,k) SELECT i+100,-i FROM c";
++        conn.execute(more).unwrap();
++        sqlite.execute_batch(more).unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, query),
++            super::common::sqlite_exec_rows(&sqlite, query),
++            "{order} fallback"
++        );
++    }
++}
+-- 
+2.43.0
+

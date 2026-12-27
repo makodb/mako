@@ -1,0 +1,45 @@
+From 0f4a9f260db554a04293e81b422ecb6db9f3a26b Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 08:46:54 +0000
+Subject: [PATCH] simulator: print lazy blob lengths in row diagnostics
+
+---
+ testing/simulator/generation/property.rs | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/testing/simulator/generation/property.rs b/testing/simulator/generation/property.rs
+index 70059ec4d..66b78ed27 100644
+--- a/testing/simulator/generation/property.rs
++++ b/testing/simulator/generation/property.rs
+@@ -2865,6 +2865,8 @@ fn print_row(row: &[SimValue]) -> String {
+             types::Value::Numeric(Numeric::Integer(i)) => i.to_string(),
+             types::Value::Numeric(Numeric::Float(f)) => f.to_string(),
+             types::Value::Text(t) => t.to_string(),
++            // Keep a lazy BLOB compact even in a failed assertion.
++            types::Value::ZeroBlob(n) => format!("zeroblob({n})"),
+             types::Value::Blob(b) => format!(
+                 "X'{}'",
+                 b.iter()
+@@ -2897,6 +2899,19 @@ mod tests {
+     use crate::runner::env::{Paths, SimulationType};
+     use crate::runner::execution::execute_interaction;
+ 
++    #[test]
++    fn print_row_preserves_lazy_blob_lengths() {
++        let row = [
++            SimValue(Value::ZeroBlob(0)),
++            SimValue(Value::Blob(vec![0, 255])),
++            SimValue(Value::ZeroBlob(u32::MAX)),
++        ];
++        assert_eq!(
++            print_row(&row),
++            "zeroblob(0), X'00FF', zeroblob(4294967295)"
++        );
++    }
++
+     #[test]
+     fn lateral_and_json_each_queries_return_the_same_rows_on_random_tables() {
+         let output_dir = tempfile::tempdir().unwrap();
+-- 
+2.43.0
+

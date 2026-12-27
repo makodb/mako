@@ -1,0 +1,943 @@
+From a0192e4648a10cec47e0082065c950a8841de8aa Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 07:11:55 +0000
+Subject: [PATCH] sqlite: validate CREATE TABLE names before parsing the
+ definition
+
+Check the target schema at the opening parenthesis or AS. Preserve typed lookup errors, retry stale schema conflicts, and skip semantic work on ignored definitions. Match view and index conflicts and depth-zero implicit index diagnostics.
+---
+ .../c/tests/sqlite3_create_table_tail_tests.c | 223 ++++++++++++++++++
+ core/connection.rs                            |  51 +++-
+ core/dialect/mod.rs                           |  21 ++
+ core/schema.rs                                |  27 +++
+ core/translate/index.rs                       |  24 +-
+ core/translate/schema/mod.rs                  | 110 ++++-----
+ core/translate/view.rs                        |  27 +--
+ sqlite/frontend/lib.rs                        |  34 ++-
+ sqlite/parser/src/parser.rs                   | 132 ++++++++---
+ 9 files changed, 501 insertions(+), 148 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_create_table_tail_tests.c
+
+diff --git a/bindings/c/tests/sqlite3_create_table_tail_tests.c b/bindings/c/tests/sqlite3_create_table_tail_tests.c
+new file mode 100644
+index 000000000..4ad2c9282
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_create_table_tail_tests.c
+@@ -0,0 +1,223 @@
++#include <assert.h>
++#include <stdio.h>
++#include <sqlite3.h>
++#include <string.h>
++
++#ifdef CREATE_TABLE_TAIL_STANDALONE
++static const char *const definition[] = {
++    "CREATE TABLE t(v)",
++    "CREATE TABLE t(a,a)",
++    "CREATE TABLE t(a INT, b TEXT); SELECT 2",
++    "CREATE TABLE t (a)",
++    "CREATE TABLE t /*id*/ (a)",
++    "CREATE TABLE t AS SELECT 1",
++    "CREATE TABLE t as select missing",
++    "CREATE TABLE t",
++    "CREATE TABLE t(",
++    "CREATE TABLE t(a int, )",
++    "CREATE TABLE t nonsense",
++    "CREATE TABLE t; SELECT 2",
++    "CREATE TABLE IF NOT EXISTS t(v)",
++    "CREATE TABLE IF NOT EXISTS t(v); SELECT 2",
++    "CREATE TABLE main.t(v)",
++    "CREATE TABLE main . t /*hi*/ (v)",
++    "CREATE TABLE \"t\"(x)",
++    "CREATE TABLE [t](x)",
++    "CREATE TABLE `t`(x)",
++    "CREATE TABLE T(x)",
++    "CREATE TABLE v(x)",
++    "CREATE VIEW t AS SELECT x FROM u",
++    "CREATE VIEW v AS SELECT x FROM u",
++    "CREATE TABLE temp.t(x)",
++    "CREATE TEMP TABLE t(x)",
++    "CREATE INDEX t ON t(x)",
++    "CREATE TABLE x(a,a)",
++    "CREATE TABLE y(a CHECK(bad))",
++    "EXPLAIN CREATE TABLE t(v)",
++    "; -- leading\n CREATE TABLE t AS SELECT 1",
++    "CREATE TABLE t -- note\n(a)",
++    "CREATE TABLE t SELECT 1",
++    "CREATE TABLE t(?, a)",
++    "CREATE TABLE t(a CHECK(?1))",
++    "CREATE TABLE t(a CHECK(missing))",
++};
++static const char *const depth[] = {
++    "CREATE TABLE z(a PRIMARY KEY) WITHOUT ROWID",
++    "CREATE TABLE z(a PRIMARY KEY, b) WITHOUT ROWID",
++    "CREATE TABLE z(a INTEGER PRIMARY KEY) WITHOUT ROWID",
++    "CREATE TABLE z(a TEXT PRIMARY KEY) WITHOUT ROWID",
++    "CREATE TABLE z(a UNIQUE) STRICT",
++    "CREATE TABLE z(a TEXT UNIQUE) STRICT",
++    "CREATE TABLE z(a,b, UNIQUE(a,b)) WITHOUT ROWID",
++    "CREATE TABLE z(a PRIMARY KEY)",
++    "CREATE TABLE z(a INT PRIMARY KEY) STRICT",
++    "CREATE TABLE z(a INT) STRICT",
++    "CREATE TABLE z(a)",
++    "CREATE TABLE z(a CHECK(a))",
++    "CREATE TABLE z(a,b,PRIMARY KEY(a,b)) WITHOUT ROWID",
++    "CREATE TABLE z(a INTEGER PRIMARY KEY AUTOINCREMENT)",
++    "CREATE TABLE z(a PRIMARY KEY DESC) WITHOUT ROWID",
++    "CREATE TABLE z(a PRIMARY KEY) /*comment*/ WITHOUT ROWID",
++    "CREATE TABLE z(a PRIMARY KEY) WITHOUT ROWID; SELECT 1",
++    "CREATE TABLE z(a PRIMARY KEY) bad",
++    "CREATE TABLE t(a PRIMARY KEY) WITHOUT ROWID",
++    "CREATE TABLE IF NOT EXISTS t(a PRIMARY KEY) WITHOUT ROWID",
++    "CREATE TABLE IF NOT EXISTS t(a UNIQUE)",
++    "CREATE TABLE IF NOT EXISTS t(a CHECK(a))",
++    "CREATE TABLE IF NOT EXISTS t(a CHECK(a+1))",
++    "CREATE TABLE IF NOT EXISTS t AS SELECT missing",
++    "CREATE TABLE IF NOT EXISTS t(x, )",
++    "CREATE TABLE z(a UNIQUE,b TEXT)",
++    "CREATE TABLE z(a,b UNIQUE,c)",
++    "CREATE TABLE z(a COLLATE NOCASE PRIMARY KEY) WITHOUT ROWID",
++    "CREATE TABLE z(a DEFAULT 1)",
++    "CREATE TABLE z(a INTEGER PRIMARY KEY) STRICT",
++    "CREATE TABLE z(a INTEGER,PRIMARY KEY(a)) WITHOUT ROWID",
++    "CREATE TABLE z(a INTEGER UNIQUE NOT NULL) STRICT",
++    "CREATE TABLE z(a TEXT PRIMARY KEY NOT NULL) STRICT",
++    "CREATE TABLE z(a INTEGER PRIMARY KEY DESC) STRICT",
++    "CREATE TABLE z(a INTEGER PRIMARY KEY ASC) STRICT",
++    "CREATE TABLE z(a, UNIQUE(a), CHECK(a))",
++    "CREATE TABLE z(a INTEGER, PRIMARY KEY(a DESC)) STRICT",
++    "CREATE TABLE z(a UNIQUE ON CONFLICT REPLACE NOT NULL)",
++    "CREATE TABLE z(a PRIMARY KEY, )",
++    "CREATE TABLE z(a, UNIQUE(a), )",
++    "CREATE TABLE z(a TEXT UNIQUE, b INT) STRICT",
++    "CREATE TABLE z(a INTEGER PRIMARY KEY, b INT) STRICT",
++    "CREATE TABLE IF NOT EXISTS t(a INTEGER,PRIMARY KEY(a)) WITHOUT ROWID",
++    "CREATE TABLE z(a INTEGER, b TEXT, PRIMARY KEY(b)) WITHOUT ROWID",
++};
++static const char *const conflict[] = {
++    "CREATE TABLE ix(a)",
++    "CREATE TABLE IF NOT EXISTS ix(a)",
++    "CREATE TABLE \"IX\"(a)",
++    "CREATE VIEW ix AS SELECT x FROM t",
++    "CREATE TABLE IF NOT EXISTS t AS SELECT missing",
++    "CREATE TABLE IF NOT EXISTS t AS SELECT * FROM absent",
++    "CREATE TABLE IF NOT EXISTS t (",
++    "CREATE TABLE IF NOT EXISTS t(x, )",
++    "CREATE TABLE IF NOT EXISTS t (a,b,b)",
++    "CREATE TABLE IF NOT EXISTS t (a) WITHOUT ROWID",
++    "CREATE TABLE IF NOT EXISTS t (a) STRICT",
++    "CREATE TABLE IF NOT EXISTS t AS SELECT",
++    "CREATE TABLE IF NOT EXISTS v AS SELECT missing",
++    "CREATE TABLE db.t(x)",
++    "CREATE TABLE unknown.zz(x)",
++    "CREATE TABLE sqlite_test(x)",
++    "CREATE TABLE main.sqlite_test(x)",
++    "CREATE TEMP TABLE main.t(x)",
++    "CREATE INDEX t ON t(x)",
++    "CREATE INDEX T ON u(x)",
++    "CREATE INDEX IF NOT EXISTS t ON t(x)",
++    "CREATE INDEX v ON u(x)",
++    "CREATE INDEX IF NOT EXISTS v ON u(x)",
++    "CREATE INDEX \"t\" ON u(x)",
++    "CREATE INDEX t ON absent(x)",
++    "CREATE INDEX ix ON t(x)",
++    "CREATE INDEX IF NOT EXISTS ix ON t(x)",
++    "CREATE VIEW u AS SELECT 1; SELECT 2",
++    "CREATE VIEW \"T\" AS SELECT 1",
++    "CREATE VIEW main.t AS SELECT 1",
++    "CREATE TABLE IF NOT EXISTS t(A CHECK(missing))",
++    "CREATE TABLE t AS SELECT * FROM nonexistent",
++    "CREATE TABLE IF NOT EXISTS t(A CHECK(?1))",
++    "CREATE TABLE temp.t(a)",
++    "CREATE TABLE temp.v(a)",
++};
++static const char *const qualified[] = {
++    "CREATE TABLE aux.t(x)",
++    "CREATE TABLE aux.u(x)",
++    "CREATE TABLE aux.s(x)",
++    "CREATE TABLE aux.a AS SELECT missing",
++    "CREATE TABLE temp.s(x)",
++    "CREATE TABLE s(x)",
++    "CREATE TEMP TABLE s(x)",
++    "CREATE TABLE temp.t(x)",
++    "CREATE TEMP TABLE temp.s(x)",
++    "CREATE TABLE main.s(x)",
++    "CREATE TABLE main.t(x)",
++    "CREATE TABLE aux.ix(x)",
++    "CREATE TABLE aux.z(x)",
++    "CREATE TABLE IF NOT EXISTS aux.a AS SELECT missing",
++    "CREATE TABLE IF NOT EXISTS temp.s(a) STRICT",
++    "CREATE TABLE [no db].xx(x)",
++    "CREATE TABLE 'bad'.t(a)",
++    "CREATE TABLE [aux].[a](x)",
++    "CREATE TABLE \"aux\".\"a\"(",
++};
++
++static void hex(const char *p) {
++    while (*p) printf("%02x", (unsigned)(unsigned char)*p++);
++}
++
++static void check(sqlite3 *db, int id, const char *sql, int execute) {
++    sqlite3_stmt *s = NULL;
++    const char *tail = NULL;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &s, &tail);
++    printf("{\"id\":%d,\"rc\":%d,\"at\":%d,\"tail\":%d,\"text\":\"",
++           id, rc, sqlite3_error_offset(db), tail ? (int)(tail - sql) : -1);
++    hex(sqlite3_errmsg(db));
++    printf("\",\"result\":\"");
++    if (execute && rc == SQLITE_OK) {
++        int n = sqlite3_column_count(s);
++        for (int j = 0; j < n; ++j) {
++            putchar('/');
++            hex(sqlite3_column_name(s, j));
++        }
++        while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
++            putchar('|');
++            for (int j = 0; j < n; ++j) {
++                int type = sqlite3_column_type(s, j);
++                printf("/%d.", type);
++                if (type != SQLITE_NULL) hex((const char *)sqlite3_column_text(s, j));
++            }
++        }
++    }
++    printf("\",\"end\":%d,\"finalize\":%d}\n", rc, sqlite3_finalize(s));
++}
++
++#define CHECK_GROUP(group, execute) \
++    for (size_t i = 0; i < sizeof(group) / sizeof(group[0]); ++i) \
++        check(db, (int)i, group[i], execute)
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    assert(!sqlite3_exec(db,
++        "CREATE TABLE t(x); CREATE TABLE u(x); CREATE TABLE w(y);"
++        "INSERT INTO t VALUES(1); INSERT INTO u VALUES(2); INSERT INTO w VALUES(3);"
++        "CREATE VIEW v AS SELECT x FROM t; CREATE INDEX ix ON t(x)", NULL, NULL, NULL));
++    if (!strcmp(argv[1], "definition")) {
++        CHECK_GROUP(definition, 0);
++    } else if (!strcmp(argv[1], "depth")) {
++        sqlite3_limit(db, SQLITE_LIMIT_EXPR_DEPTH, 0);
++        CHECK_GROUP(depth, 0);
++    } else if (!strcmp(argv[1], "conflict")) {
++        CHECK_GROUP(conflict, 0);
++    } else if (!strcmp(argv[1], "qualified")) {
++        assert(!sqlite3_exec(db,
++            "ATTACH ':memory:' AS aux; CREATE TABLE aux.t(x); CREATE TABLE aux.a(x);"
++            "CREATE INDEX aux.z ON t(x); CREATE TEMP TABLE s(x)", NULL, NULL, NULL));
++        CHECK_GROUP(qualified, 0);
++    } else {
++        assert(!strcmp(argv[1], "peer"));
++        sqlite3 *peer = NULL;
++        assert(!sqlite3_open(argv[2], &peer));
++        check(db, 0, "CREATE TABLE u(a)", 0);
++        assert(!sqlite3_exec(peer, "DROP TABLE u", NULL, NULL, NULL));
++        check(db, 1, "CREATE TABLE u(a)", 1);
++        check(db, 2, "CREATE TABLE IF NOT EXISTS u AS SELECT * FROM absent", 1);
++        check(db, 3, "SELECT sql FROM sqlite_schema WHERE name='u'", 1);
++        assert(!sqlite3_exec(db, "BEGIN; DROP TABLE u", NULL, NULL, NULL));
++        check(db, 4, "CREATE TABLE u(b)", 1);
++        check(db, 5, "CREATE TABLE u(", 0);
++        assert(!sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL));
++        check(db, 6, "CREATE TABLE u AS SELECT missing", 0);
++        check(db, 7, "SELECT sql FROM sqlite_schema WHERE name='u'", 1);
++        assert(!sqlite3_close(peer));
++    }
++    assert(!sqlite3_close(db));
++    return 0;
++}
++#endif
+diff --git a/core/connection.rs b/core/connection.rs
+index 6cb005f5b..fa588e67f 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -1245,6 +1245,54 @@ impl Connection {
+         self.executing_triggers.write().pop();
+     }
+ 
++    fn check_create_table_name(
++        self: &Arc<Self>,
++        name: &crate::ast::QualifiedName,
++        temporary: bool,
++        if_not_exists: bool,
++    ) -> Result<bool> {
++        self.check_logical_connection()?;
++        self.initialize_sqlite_schema()?;
++        let database_id = if temporary {
++            TEMP_DB_ID
++        } else if let Some(db) = &name.namespace {
++            self.get_database_id_by_name(db.as_str()).map_err(|_| {
++                LimboError::ParseError(format!(
++                    "unknown database {}",
++                    crate::util::identifier_token_for_error(db)
++                ))
++                .at_sql_name(db)
++            })?
++        } else {
++            MAIN_DB_ID
++        };
++        let key = crate::util::normalize_ident(name.name.as_str());
++        if !self.is_mvcc_bootstrap_connection()
++            && !self.is_nested_stmt()
++            && crate::namespace::is_reserved_object_name(false, &key)
++        {
++            return Err(LimboError::ParseError(format!(
++                "object name reserved for internal use: {}",
++                name.name.as_str()
++            )));
++        }
++        let lookup = || {
++            let existing =
++                self.with_schema(database_id, |s| s.get_object_type(NamespaceId::ROOT, &key));
++            if let Some(object) = existing {
++                object.check_create(&name.name, if_not_exists)?;
++                return Ok(true);
++            }
++            Ok(false)
++        };
++        // A peer may have dropped the object since our last schema read.
++        // Release the schema lock before refreshing, just as compile_cmd does.
++        match lookup() {
++            Err(err) if self.should_retry_cross_process_schema_lookup(&err)? => lookup(),
++            result => result,
++        }
++    }
++
+     fn should_retry_cross_process_schema_lookup(
+         self: &Arc<Connection>,
+         err: &LimboError,
+@@ -2048,7 +2096,7 @@ impl Connection {
+                 0,
+             );
+         }
+-        let (parsed, offset) = self.db.dialect().parse_limited(
++        let (parsed, offset) = self.db.dialect().parse_for_prepare(
+             sql,
+             self.limit(crate::limits::Limit::SqlLength),
+             self.limit(crate::limits::Limit::ExprDepth),
+@@ -2058,6 +2106,7 @@ impl Connection {
+                     .read()
+                     .sqlite_constant_function(self.db.dialect().as_ref(), name, argc)
+             },
++            &|name, temp, if_ne| self.check_create_table_name(name, temp, if_ne),
+         );
+         // A parameter error at the end of a SELECT still allows the
+         // initial SQLite schema read. That read clears the token position,
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 2156d9625..414854f21 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -168,6 +168,27 @@ pub trait Dialect: Send + Sync + 'static {
+     /// engine-generated and AST-only statements use that representation.
+     fn parse(&self, sql: &str) -> Result<(Option<Cmd>, usize)>;
+ 
++    /// A dialect may consult the catalog at the CREATE TABLE grammar boundary.
++    /// The callback receives the name, TEMP and IF NOT EXISTS flags. A true
++    /// result means the existing object makes this definition a no-op.
++    fn parse_for_prepare(
++        &self,
++        sql: &str,
++        max_bytes: usize,
++        max_expr_depth: usize,
++        max_variables: usize,
++        constant_functions: &(dyn Fn(&str, usize) -> bool + Sync),
++        _check_table: &dyn Fn(&ast::QualifiedName, bool, bool) -> Result<bool>,
++    ) -> (Result<Option<ast::Cmd>>, usize) {
++        self.parse_limited(
++            sql,
++            max_bytes,
++            max_expr_depth,
++            max_variables,
++            constant_functions,
++        )
++    }
++
+     /// Parse with connection resource limits and retain the tail on error.
+     /// SQLite bounds its lexer; other frontends may override this policy.
+     fn parse_limited(
+diff --git a/core/schema.rs b/core/schema.rs
+index 2dcfb86a2..cb6b14df5 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -1295,6 +1295,33 @@ pub enum SchemaObjectType {
+     Index,
+ }
+ 
++impl SchemaObjectType {
++    /// SQLite echoes the proposed table/view token, including its quoting.
++    /// An index conflict always fails and uses the unquoted name.
++    pub(crate) fn check_create(
++        self,
++        name: &crate::ast::Name,
++        if_not_exists: bool,
++    ) -> crate::Result<()> {
++        let kind = match self {
++            Self::Index => {
++                return Err(crate::LimboError::ParseError(format!(
++                    "there is already an index named {}",
++                    name.as_str()
++                )))
++            }
++            _ if if_not_exists => return Ok(()),
++            Self::Table => "table",
++            Self::View => "view",
++        };
++        let token = crate::util::identifier_token_for_error(name);
++        Err(
++            crate::LimboError::ParseError(format!("{kind} {token} already exists"))
++                .at_sql_name(name),
++        )
++    }
++}
++
+ /// The objects of one database: the root namespace, which every database
+ /// has, and the namespaces stored in it, each with its own objects.
+ #[derive(Debug)]
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index 8903144c6..d2d8e980a 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -157,18 +157,6 @@ pub fn translate_create_index(
+     if schema::relation_name_is_taken(resolver, namespace, &idx_name, if_not_exists)? {
+         return Ok(());
+     }
+-    // Check if the index is being created on a valid btree table and
+-    // the name is globally unique in the schema.
+-    let schema_unique = resolver.with_schema(database_id, |s| {
+-        s.is_unique_idx_name(namespace.id, &idx_name)
+-    });
+-    if !schema_unique {
+-        // If IF NOT EXISTS is specified, silently return without error
+-        if if_not_exists {
+-            return Ok(());
+-        }
+-        crate::bail_parse_error!("index {} already exists", original_idx_name.name.as_str());
+-    }
+     // Materialized views store their rows in a real table btree (so plain
+     // reads can use get_table() below like any other table), but writes to
+     // that btree go through the DBSP maintenance path (sink.rs), which emits
+@@ -195,6 +183,18 @@ pub fn translate_create_index(
+     let Some(tbl) = table.btree() else {
+         crate::bail_parse_error!("virtual tables may not be indexed");
+     };
++    // SQLite resolves the target before checking the proposed index name.
++    match resolver.with_schema(database_id, |s| s.get_object_type(namespace.id, &idx_name)) {
++        Some(crate::schema::SchemaObjectType::Index) if if_not_exists => return Ok(()),
++        Some(crate::schema::SchemaObjectType::Index) => {
++            crate::bail_parse_error!("index {} already exists", original_idx_name.name.as_str())
++        }
++        Some(_) => crate::bail_parse_error!(
++            "there is already a table named {}",
++            original_idx_name.name.as_str()
++        ),
++        None => {}
++    }
+     if !tbl.has_rowid && using.is_some() {
+         bail_parse_error!("custom index methods on WITHOUT ROWID tables are not supported");
+     }
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index 4b3dff570..bd1ff598e 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -23,8 +23,8 @@ use crate::namespace::{NamespaceId, NamespaceRef};
+ 
+ use crate::schema::{
+     create_table, translate_ident_to_string_literal, type_registry_key, BTreeCharacteristics,
+-    BTreeTable, ColDef, Column, Schema, SchemaObjectType, StructDef, Table, Type, TypeDef,
+-    TypeDefKind, UnionDef, SQLITE_SEQUENCE_TABLE_NAME, TURSO_TYPES_TABLE_NAME,
++    BTreeTable, ColDef, Column, Schema, StructDef, Table, Type, TypeDef, TypeDefKind, UnionDef,
++    SQLITE_SEQUENCE_TABLE_NAME, TURSO_TYPES_TABLE_NAME,
+ };
+ use crate::stats::STATS_TABLE;
+ use crate::storage::pager::CreateBTreeFlags;
+@@ -1227,6 +1227,44 @@ pub fn translate_create_table(
+     input: &str,
+     bound_sequence_names: bool,
+ ) -> Result<()> {
++    let namespace = if temporary {
++        NamespaceRef::root_of(crate::TEMP_DB_ID)
++    } else {
++        resolver.resolve_namespace_for_create(&tbl_name)?
++    };
++    let database_id = namespace.database_id;
++    let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
++    program.begin_write_on_database(database_id, schema_cookie)?;
++    let normalized_tbl_name = normalize_ident(tbl_name.name.as_str());
++    let mangled_tbl_name = resolver.mangle_name(namespace, &normalized_tbl_name);
++
++    let opts = ProgramBuilderOpts::new(1, 30, 1);
++    program.extend(&opts);
++
++    if !connection.is_mvcc_bootstrap_connection()
++        && is_reserved_object_name(
++            connection.dialect().supports_namespaces(),
++            &normalized_tbl_name,
++        )
++        && !connection.is_nested_stmt()
++    {
++        bail_parse_error!(
++            "Object name reserved for internal use: {}",
++            tbl_name.name.as_str()
++        );
++    }
++
++    if relation_name_is_taken(resolver, namespace, &normalized_tbl_name, if_not_exists)? {
++        return Ok(());
++    }
++    // Check for name conflicts with existing schema objects
++    if let Some(object_type) = resolver.with_schema(database_id, |s| {
++        s.get_object_type(namespace.id, &normalized_tbl_name)
++    }) {
++        object_type.check_create(&tbl_name.name, if_not_exists)?;
++        return Ok(());
++    }
++
+     // For CTAS, extract the SELECT, determine column info, and convert to a
+     // regular ColumnsAndConstraints body + separate SELECT for data insertion.
+     let (body, ctas_info) = match body {
+@@ -1253,17 +1291,6 @@ pub fn translate_create_table(
+         other => (other, None),
+     };
+ 
+-    let namespace = if temporary {
+-        NamespaceRef::root_of(crate::TEMP_DB_ID)
+-    } else {
+-        resolver.resolve_namespace_for_create(&tbl_name)?
+-    };
+-    let database_id = namespace.database_id;
+-    let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+-    program.begin_write_on_database(database_id, schema_cookie)?;
+-    let normalized_tbl_name = normalize_ident(tbl_name.name.as_str());
+-    let mangled_tbl_name = resolver.mangle_name(namespace, &normalized_tbl_name);
+-
+     // Gate array column types behind the experimental custom types flag.
+     if !connection.experimental_custom_types_enabled() {
+         if let ast::CreateTableBody::ColumnsAndConstraints { columns, .. } = &body {
+@@ -1287,63 +1314,6 @@ pub fn translate_create_table(
+         }
+     }
+ 
+-    let opts = ProgramBuilderOpts::new(1, 30, 1);
+-    program.extend(&opts);
+-
+-    if !connection.is_mvcc_bootstrap_connection()
+-        && is_reserved_object_name(
+-            connection.dialect().supports_namespaces(),
+-            &normalized_tbl_name,
+-        )
+-        && !connection.is_nested_stmt()
+-    {
+-        bail_parse_error!(
+-            "Object name reserved for internal use: {}",
+-            tbl_name.name.as_str()
+-        );
+-    }
+-
+-    if relation_name_is_taken(resolver, namespace, &normalized_tbl_name, if_not_exists)? {
+-        return Ok(());
+-    }
+-    // Check for name conflicts with existing schema objects
+-    if let Some(object_type) = resolver.with_schema(database_id, |s| {
+-        s.get_object_type(namespace.id, &normalized_tbl_name)
+-    }) {
+-        match object_type {
+-            // IF NOT EXISTS suppresses errors for table/view conflicts
+-            SchemaObjectType::Table | SchemaObjectType::View if if_not_exists => {
+-                return Ok(());
+-            }
+-            _ => {
+-                // SQLite echoes the new table's name token as written
+-                // (`table "t" already exists`), except when the name clashes
+-                // with an index, which gets its own message shape.
+-                let token = crate::util::identifier_token_for_error(&tbl_name.name);
+-                match object_type {
+-                    SchemaObjectType::Table => {
+-                        return Err(crate::error::parse_error(format_args!(
+-                            "table {} already exists",
+-                            token
+-                        ))
+-                        .at_sql_name(&tbl_name.name))
+-                    }
+-                    SchemaObjectType::View => {
+-                        return Err(crate::error::parse_error(format_args!(
+-                            "view {} already exists",
+-                            token
+-                        ))
+-                        .at_sql_name(&tbl_name.name))
+-                    }
+-                    SchemaObjectType::Index => bail_parse_error!(
+-                        "there is already an index named {}",
+-                        tbl_name.name.as_str()
+-                    ),
+-                }
+-            }
+-        }
+-    }
+-
+     // The column types are checked after the name is known to be free, so IF NOT
+     // EXISTS on an existing table succeeds whatever the SELECT returns.
+     if let Some(info) = &ctas_info {
+diff --git a/core/translate/view.rs b/core/translate/view.rs
+index fe8c5b19c..abf1d2448 100644
+--- a/core/translate/view.rs
++++ b/core/translate/view.rs
+@@ -328,10 +328,7 @@ fn validate_create_view(
+             || s.materialized_view_exists(namespace.id, normalized_view_name)
+             || s.is_broken_view(namespace.id, normalized_view_name)
+     }) {
+-        return Err(crate::LimboError::ParseError(format!(
+-            "view {} already exists",
+-            crate::util::identifier_token_for_error(view_name)
+-        )));
++        return SchemaObjectType::View.check_create(view_name, false);
+     }
+     if is_reserved_object_name(
+         resolver.catalog.dialect.supports_namespaces(),
+@@ -392,27 +389,7 @@ pub fn translate_create_view(
+     if let Some(object_type) = resolver.with_schema(database_id, |s| {
+         s.get_object_type(namespace.id, &normalized_view_name)
+     }) {
+-        // IF NOT EXISTS suppresses errors for table/view conflicts, matching
+-        // CREATE TABLE IF NOT EXISTS behavior
+-        if if_not_exists
+-            && matches!(
+-                object_type,
+-                SchemaObjectType::Table | SchemaObjectType::View
+-            )
+-        {
+-            return Ok(());
+-        }
+-        // SQLite echoes the new view's name token as written, except when the
+-        // name clashes with an index, which gets its own message shape.
+-        let token = crate::util::identifier_token_for_error(&view_name.name);
+-        return Err(crate::LimboError::ParseError(match object_type {
+-            SchemaObjectType::Table => format!("table {token} already exists"),
+-            SchemaObjectType::View => format!("view {token} already exists"),
+-            SchemaObjectType::Index => format!(
+-                "there is already an index named {}",
+-                view_name.name.as_str()
+-            ),
+-        }));
++        return object_type.check_create(&view_name.name, if_not_exists);
+     }
+ 
+     crate::util::validate_select_for_views(select_stmt, resolver, database_id)?;
+diff --git a/sqlite/frontend/lib.rs b/sqlite/frontend/lib.rs
+index e205059b5..c73b5f2da 100644
+--- a/sqlite/frontend/lib.rs
++++ b/sqlite/frontend/lib.rs
+@@ -54,13 +54,45 @@ impl Dialect for SqliteDialect {
+         max_variables: usize,
+         constant_functions: &(dyn Fn(&str, usize) -> bool + Sync),
+     ) -> (Result<Option<ast::Cmd>>, usize) {
++        self.parse_for_prepare(
++            sql,
++            max_bytes,
++            max_expr_depth,
++            max_variables,
++            constant_functions,
++            &|_, _, _| Ok(false),
++        )
++    }
++
++    fn parse_for_prepare(
++        &self,
++        sql: &str,
++        max_bytes: usize,
++        max_expr_depth: usize,
++        max_variables: usize,
++        constant_functions: &(dyn Fn(&str, usize) -> bool + Sync),
++        check_table: &dyn Fn(&ast::QualifiedName, bool, bool) -> Result<bool>,
++    ) -> (Result<Option<ast::Cmd>>, usize) {
++        // Keep storage errors typed across the parser's independent error API.
++        let failure = std::cell::Cell::new(None);
++        let check = |name: &ast::QualifiedName, temp, if_ne| {
++            check_table(name, temp, if_ne).map_err(|err| {
++                let message = err.to_string();
++                failure.set(Some(err));
++                ast::error::Error::Custom(message)
++            })
++        };
+         let mut parser = Parser::new_limited(sql.as_bytes(), max_bytes)
++            .with_table_check(&check)
+             .with_expression_depth(max_expr_depth)
+             .with_variable_number(max_variables)
+             .with_constant_functions(constant_functions);
+         match parser.next_cmd() {
+             Ok(cmd) => (Ok(cmd), parser.offset()),
+-            Err(error) => (Err(error.into()), parser.error_offset()),
++            Err(error) => (
++                Err(failure.take().unwrap_or_else(|| error.into())),
++                parser.error_offset(),
++            ),
+         }
+     }
+ 
+diff --git a/sqlite/parser/src/parser.rs b/sqlite/parser/src/parser.rs
+index 717224c55..116cb17f7 100644
+--- a/sqlite/parser/src/parser.rs
++++ b/sqlite/parser/src/parser.rs
+@@ -204,7 +204,10 @@ fn into_bare_subquery(e: Expr) -> Box<Select> {
+ 
+ type ConstantFunctionCheck<'a> = &'a (dyn Fn(&str, usize) -> bool + Sync);
+ 
++type TableCheck<'a> = &'a dyn Fn(&QualifiedName, bool, bool) -> Result<bool>;
++
+ pub struct Parser<'a> {
++    check_table: Option<TableCheck<'a>>,
+     lexer: Lexer<'a>,
+     sql_length_limit: usize,
+     expression_depth_limit: usize,
+@@ -275,6 +278,7 @@ impl<'a> Parser<'a> {
+             expression_depth_limit: usize::MAX,
+             variable_number_limit: 250_000,
+             constant_functions: None,
++            check_table: None,
+             schema_parse: false,
+             statement_has_with: false,
+             insert_values_depth: None,
+@@ -323,6 +327,11 @@ impl<'a> Parser<'a> {
+     }
+ 
+     /// Retain function-dependent SQLite parse choices in the resulting AST.
++    pub fn with_table_check(mut self, check: TableCheck<'a>) -> Self {
++        self.check_table = Some(check);
++        self
++    }
++
+     pub fn with_constant_functions(
+         mut self,
+         functions: &'a (dyn Fn(&str, usize) -> bool + Sync),
+@@ -4066,7 +4075,11 @@ impl<'a> Parser<'a> {
+         })
+     }
+ 
+-    fn parse_named_table_constraints(&mut self) -> Result<Vec<NamedTableConstraint>> {
++    fn parse_named_table_constraints(
++        &mut self,
++        definitions: &[ColumnDefinition],
++        skip: bool,
++    ) -> Result<Vec<NamedTableConstraint>> {
+         let mut result = vec![];
+ 
+         while let Some(tok) = self.peek()? {
+@@ -4088,33 +4101,31 @@ impl<'a> Parser<'a> {
+ 
+             let tok = peek_expect!(self, TK_PRIMARY, TK_UNIQUE, TK_CHECK, TK_FOREIGN);
+ 
+-            match tok.token_type {
+-                TK_PRIMARY => {
+-                    result.push(NamedTableConstraint {
+-                        name,
+-                        constraint: self.parse_primary_table_constraint()?,
+-                    });
+-                }
+-                TK_UNIQUE => {
+-                    result.push(NamedTableConstraint {
+-                        name,
+-                        constraint: self.parse_unique_table_constraint()?,
+-                    });
+-                }
+-                TK_CHECK => {
+-                    result.push(NamedTableConstraint {
+-                        name,
+-                        constraint: self.parse_check_table_constraint()?,
+-                    });
+-                }
+-                TK_FOREIGN => {
+-                    result.push(NamedTableConstraint {
+-                        name,
+-                        constraint: self.parse_foreign_key_table_constraint()?,
+-                    });
+-                }
++            let constraint = match tok.token_type {
++                TK_PRIMARY => self.parse_primary_table_constraint()?,
++                TK_UNIQUE => self.parse_unique_table_constraint()?,
++                TK_CHECK => self.parse_check_table_constraint()?,
++                TK_FOREIGN => self.parse_foreign_key_table_constraint()?,
+                 _ => unreachable!(),
++            };
++            if !skip && self.expression_depth_limit == 0 {
++                match &constraint {
++                    TableConstraint::Unique { .. } => self.implicit_index_depth_error()?,
++                    TableConstraint::PrimaryKey { columns, .. } => {
++                        // Table-level PRIMARY KEY(x DESC) still aliases the rowid
++                        // for an INTEGER x, unlike the inline DESC spelling.
++                        let rowid = columns.len() == 1
++                            && matches!(columns[0].expr.as_ref(), Expr::Id(id) | Expr::Name(id)
++                            if definitions.iter().any(|c| c.col_name.as_str().eq_ignore_ascii_case(id.as_str())
++                            && c.col_type.as_ref().is_some_and(|ty| ty.name.eq_ignore_ascii_case("INTEGER"))));
++                        if !rowid {
++                            self.implicit_index_depth_error()?;
++                        }
++                    }
++                    _ => {}
++                }
+             }
++            result.push(NamedTableConstraint { name, constraint });
+         }
+ 
+         Ok(result)
+@@ -4180,13 +4191,24 @@ impl<'a> Parser<'a> {
+         Ok(result)
+     }
+ 
+-    fn parse_create_table_args(&mut self, tbl_name: &QualifiedName) -> Result<CreateTableBody> {
++    // UNIQUE and non-rowid primary keys resolve implicit index expressions
++    // as each constraint reduces, with one token of lookahead.
++    fn implicit_index_depth_error(&mut self) -> Result<()> {
++        self.peek()?;
++        Err(self.expression_limit_error())
++    }
++
++    fn parse_create_table_args(
++        &mut self,
++        tbl_name: &QualifiedName,
++        skip: bool,
++    ) -> Result<CreateTableBody> {
+         let tok = eat_expect!(self, TK_LP, TK_AS);
+ 
+         match tok.token_type {
+             TK_AS => Ok(CreateTableBody::AsSelect(self.parse_select()?)),
+             TK_LP => {
+-                let mut columns = vec![self.parse_column_definition(false)?];
++                let mut columns = vec![self.parse_column(false, skip)?];
+                 let mut generated_count = 0;
+                 let mut has_primary_key = false;
+                 for cs in &columns[0].constraints {
+@@ -4204,7 +4226,8 @@ impl<'a> Parser<'a> {
+                             eat_assert!(self, TK_COMMA);
+                             match self.peek_no_eof()?.token_type {
+                                 TK_CONSTRAINT | TK_PRIMARY | TK_UNIQUE | TK_CHECK | TK_FOREIGN => {
+-                                    constraints = self.parse_named_table_constraints()?;
++                                    constraints =
++                                        self.parse_named_table_constraints(&columns, skip)?;
+                                     for cons in &constraints {
+                                         if let TableConstraint::PrimaryKey { .. } = cons.constraint
+                                         {
+@@ -4216,7 +4239,7 @@ impl<'a> Parser<'a> {
+                                     break;
+                                 }
+                                 _ => {
+-                                    columns.push(self.parse_column_definition(false)?);
++                                    columns.push(self.parse_column(false, skip)?);
+                                     for cs in &columns.last().unwrap().constraints {
+                                         match cs.constraint {
+                                             ColumnConstraint::Generated { .. } => {
+@@ -4236,7 +4259,7 @@ impl<'a> Parser<'a> {
+                 }
+ 
+                 // larger than or equal columns len means we have only generated columns
+-                if generated_count >= columns.len() {
++                if !skip && generated_count >= columns.len() {
+                     return Err(Error::ParseError(
+                         "must have at least one non-generated column".to_owned(),
+                     ));
+@@ -4247,7 +4270,7 @@ impl<'a> Parser<'a> {
+ 
+                 // strict check: every column must have a datatype specified.
+                 // Type names are validated later in the translator to allow custom types.
+-                if options.contains_strict() {
++                if !skip && options.contains_strict() {
+                     for c in &columns {
+                         if c.col_type.is_none() {
+                             return Err(Error::Custom(format!(
+@@ -4259,7 +4282,7 @@ impl<'a> Parser<'a> {
+                 }
+ 
+                 // primary key check
+-                if options.contains_without_rowid() && !has_primary_key {
++                if !skip && options.contains_without_rowid() && !has_primary_key {
+                     return Err(Error::Custom(format!(
+                         "PRIMARY KEY missing on table {tbl_name}"
+                     )));
+@@ -4279,6 +4302,9 @@ impl<'a> Parser<'a> {
+         eat_assert!(self, TK_TABLE);
+         let if_not_exists = self.parse_if_not_exists()?;
+         let tbl_name = self.parse_fullname(false)?;
++        // SQLite reduces the table name with '(' or AS as lookahead. A name
++        // conflict precedes any diagnostic from the body, even if incomplete.
++        peek_expect!(self, TK_LP, TK_AS);
+         if temporary {
+             if let Some(ref db_name) = tbl_name.namespace {
+                 if !db_name.as_str().eq_ignore_ascii_case("TEMP") {
+@@ -4289,7 +4315,11 @@ impl<'a> Parser<'a> {
+             }
+         }
+ 
+-        let body = self.parse_create_table_args(&tbl_name)?;
++        let skip = match self.check_table {
++            Some(check) => check(&tbl_name, temporary, if_not_exists)?,
++            None => false,
++        };
++        let body = self.parse_create_table_args(&tbl_name, skip)?;
+         Ok(Stmt::CreateTable {
+             temporary,
+             if_not_exists,
+@@ -4757,6 +4787,8 @@ impl<'a> Parser<'a> {
+         &mut self,
+         in_alter: bool,
+         col_name: &Name,
++        integer: bool,
++        reject_index: bool,
+     ) -> Result<Vec<NamedColumnConstraint>> {
+         let mut result = vec![];
+         let mut has_primary_key = false;
+@@ -4850,10 +4882,20 @@ impl<'a> Parser<'a> {
+                         }
+                         has_primary_key = true;
+ 
+-                        result.push(NamedColumnConstraint {
+-                            name,
+-                            constraint: self.parse_primary_column_constraint()?,
+-                        });
++                        let constraint = self.parse_primary_column_constraint()?;
++                        if reject_index
++                            && (!integer
++                                || matches!(
++                                    constraint,
++                                    ColumnConstraint::PrimaryKey {
++                                        order: Some(SortOrder::Desc),
++                                        ..
++                                    }
++                                ))
++                        {
++                            self.implicit_index_depth_error()?;
++                        }
++                        result.push(NamedColumnConstraint { name, constraint });
+                     }
+                     TK_UNIQUE => {
+                         if in_alter {
+@@ -4866,6 +4908,9 @@ impl<'a> Parser<'a> {
+                             name,
+                             constraint: self.parse_unique_column_constraint()?,
+                         });
++                        if reject_index {
++                            self.implicit_index_depth_error()?;
++                        }
+                     }
+                     TK_CHECK => {
+                         result.push(NamedColumnConstraint {
+@@ -4910,9 +4955,18 @@ impl<'a> Parser<'a> {
+     }
+ 
+     pub fn parse_column_definition(&mut self, in_alter: bool) -> Result<ColumnDefinition> {
++        self.parse_column(in_alter, false)
++    }
++
++    fn parse_column(&mut self, in_alter: bool, skip: bool) -> Result<ColumnDefinition> {
+         let col_name = self.parse_nm()?;
+         let col_type = self.parse_type()?;
+-        let constraints = self.parse_named_column_constraints(in_alter, &col_name)?;
++        let reject_index = !skip && !in_alter && self.expression_depth_limit == 0;
++        let integer = col_type
++            .as_ref()
++            .is_some_and(|ty| ty.name.eq_ignore_ascii_case("INTEGER"));
++        let constraints =
++            self.parse_named_column_constraints(in_alter, &col_name, integer, reject_index)?;
+         Ok(ColumnDefinition {
+             col_name,
+             col_type,
+-- 
+2.43.0
+

@@ -209,6 +209,18 @@ comparisons. The default hosted runner gives diagnostic samples; its shared
 hardware does not support a release performance threshold. No performance
 command is part of compilation or `ci upper`.
 
+## SQL processor development
+
+The experimental Turso integration has a separate dependency checkout and
+test budget. Prepare its pinned source with
+`python3 scripts/sql/prepare_turso.py`. Inside the build container, use
+`bash ci/sql.sh core` for core regressions, `bash ci/sql.sh conformance` for
+the upstream SQL corpus, and `bash ci/sql.sh oracle` to build the pinned
+SQLite reference binary. These commands preserve logs under `build_sql/runs`.
+`SQL_BUILD_DIR`, `TURSO_SOURCE_DIR`, and `CARGO_TARGET_DIR` can select isolated
+worktree output directories. The normal five-minute upper gate does not build
+Turso. See the [SQL implementation plan](../plans/turso-sql.md) for current status.
+
 ## Launchers and diagnostics
 
 `examples/run_native.py` owns every process it starts. It assigns ephemeral

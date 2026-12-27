@@ -47,6 +47,18 @@ impl Default for Session {
     }
 }
 impl Session {
+    /// Called only after admission accepted the request's receiver-minted
+    /// lease. Durable identity uses the original OPEN nonce, not that lease.
+    pub(crate) fn transaction_id(&self, request: &Request) -> crate::protocol::journal::TransactionId {
+        let (incarnation, lease) = self.binding.expect("admitted stream binding");
+        assert_eq!(lease, request.identity.incarnation);
+        crate::protocol::journal::TransactionId {
+            coordinator: request.stream.node,
+            worker: request.stream.worker,
+            incarnation,
+            attempt: request.identity.attempt,
+        }
+    }
     pub fn owns_transaction(&self, request: &crate::protocol::wire::TransactionRequest) -> bool {
         self.binding == Some((request.id.incarnation, request.lease))
             && self.last.as_ref().is_some_and(|last| {

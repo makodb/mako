@@ -1,0 +1,141 @@
+# Derived from Turso sqlite/conformance/sqlite-sqltests/after-insert-trigger-cache-spill.sqltest.
+# Physical page/cache settings are omitted; these cases qualify logical trigger effects.
+# The unchanged upstream file remains part of the pending compatibility work.
+@database :memory:
+
+
+test after-insert-trigger-logical-storage-with-index {
+
+    CREATE TABLE t(
+        a INTEGER PRIMARY KEY,
+        g INT  NOT NULL DEFAULT 0,
+        v TEXT NOT NULL DEFAULT 'x'
+    );
+    CREATE INDEX t_g_v ON t(g, v);
+
+    CREATE TRIGGER t_ai AFTER INSERT ON t
+    WHEN (NEW.a % 7) = 0
+    BEGIN
+      DELETE FROM t WHERE a BETWEEN NEW.a - 5 AND NEW.a - 1;
+    END;
+
+    INSERT INTO t(g, v)
+    SELECT value % 9, printf('%07d:', 0 + value) || hex(randomblob(70))
+    FROM generate_series(1, 1016);
+
+    SELECT max(a), count(*) FROM t;
+    PRAGMA integrity_check;
+}
+expect {
+    1016|291
+    ok
+}
+
+test after-insert-trigger-logical-storage-with-index-small {
+
+    CREATE TABLE t(
+        a INTEGER PRIMARY KEY,
+        g INT  NOT NULL DEFAULT 0,
+        v TEXT NOT NULL DEFAULT 'x'
+    );
+    CREATE INDEX t_g_v ON t(g, v);
+
+    CREATE TRIGGER t_ai AFTER INSERT ON t
+    WHEN (NEW.a % 7) = 0
+    BEGIN
+      DELETE FROM t WHERE a BETWEEN NEW.a - 5 AND NEW.a - 1;
+    END;
+
+    INSERT INTO t(g, v)
+    SELECT value % 9, printf('%07d:', 0 + value) || hex(randomblob(70))
+    FROM generate_series(1, 100);
+
+    SELECT max(a), count(*) FROM t;
+    PRAGMA integrity_check;
+}
+expect {
+    100|30
+    ok
+}
+
+test before-insert-trigger-logical-storage-with-index {
+
+    CREATE TABLE t(
+        a INTEGER PRIMARY KEY,
+        g INT  NOT NULL DEFAULT 0,
+        v TEXT NOT NULL DEFAULT 'x'
+    );
+    CREATE INDEX t_g_v ON t(g, v);
+
+    CREATE TRIGGER t_bi BEFORE INSERT ON t
+    WHEN (NEW.a % 7) = 0
+    BEGIN
+      DELETE FROM t WHERE a BETWEEN NEW.a - 5 AND NEW.a - 1;
+    END;
+
+    INSERT INTO t(a, g, v)
+    SELECT value, value % 9, printf('%07d:', 0 + value) || hex(randomblob(70))
+    FROM generate_series(1, 200);
+
+    SELECT max(a), count(*) FROM t;
+    PRAGMA integrity_check;
+}
+expect {
+    200|60
+    ok
+}
+
+test after-insert-trigger-logical-storage-no-index {
+
+    CREATE TABLE t(
+        a INTEGER PRIMARY KEY,
+        g INT  NOT NULL DEFAULT 0,
+        v TEXT NOT NULL DEFAULT 'x'
+    );
+
+    CREATE TRIGGER t_ai AFTER INSERT ON t
+    WHEN (NEW.a % 7) = 0
+    BEGIN
+      DELETE FROM t WHERE a BETWEEN NEW.a - 5 AND NEW.a - 1;
+    END;
+
+    INSERT INTO t(g, v)
+    SELECT value % 9, printf('%07d:', 0 + value) || hex(randomblob(70))
+    FROM generate_series(1, 200);
+
+    SELECT max(a), count(*) FROM t;
+    PRAGMA integrity_check;
+}
+expect {
+    200|60
+    ok
+}
+
+test after-insert-trigger-logical-storage-multi-index {
+
+    CREATE TABLE t(
+        a INTEGER PRIMARY KEY,
+        g INT NOT NULL DEFAULT 0,
+        h INT NOT NULL DEFAULT 0,
+        v TEXT NOT NULL DEFAULT 'x'
+    );
+    CREATE INDEX t_g_v ON t(g, v);
+    CREATE INDEX t_h ON t(h);
+
+    CREATE TRIGGER t_ai AFTER INSERT ON t
+    WHEN (NEW.a % 5) = 0
+    BEGIN
+      DELETE FROM t WHERE a BETWEEN NEW.a - 3 AND NEW.a - 1;
+    END;
+
+    INSERT INTO t(g, h, v)
+    SELECT value % 7, value % 11, printf('%05d:', 0 + value) || hex(randomblob(50))
+    FROM generate_series(1, 300);
+
+    SELECT max(a), count(*) FROM t;
+    PRAGMA integrity_check;
+}
+expect {
+    300|120
+    ok
+}

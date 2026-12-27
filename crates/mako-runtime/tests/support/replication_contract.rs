@@ -24,6 +24,7 @@ impl Replica {
     fn start(root: &Path, config: Config) -> Self {
         let schema = Schema::new(
             vec![TableSpec {
+                access: Default::default(),
                 id: 1,
                 name: "rows".into(),
                 kind: Kind::Governed,
@@ -384,7 +385,21 @@ fn lost_quorum_before_prepare_never_installs_and_rejects_new_admission() {
 #[test]
 fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     use mako_runtime::{gateway, gateway_client::GatewayClient, receiver::RunningShard};
-    let root = tempfile::tempdir().unwrap();
+    struct History(Option<tempfile::TempDir>);
+    impl History {
+        fn path(&self) -> &Path {
+            self.0.as_ref().unwrap().path()
+        }
+    }
+    impl Drop for History {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                let path = self.0.take().unwrap().keep();
+                eprintln!("preserving failed checkpoint history at {}", path.display());
+            }
+        }
+    }
+    let root = History(Some(tempfile::tempdir().unwrap()));
     let peers = peers(3);
     let mut replicas: Vec<_> = (1..=3)
         .map(|id| {
@@ -397,6 +412,7 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     let network = Arc::new(Network::default());
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -484,6 +500,7 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     };
     let proxy_schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -542,6 +559,28 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
             Ok(())
         })
     });
+    // Checkpoint a replicated remote owner and the local coordinator through
+    // the shared client, with no static endpoint for the replicated owner.
+    let checkpoints_before = coordinator.checkpoint(local.clone()).unwrap();
+    assert_eq!(
+        checkpoints_before
+            .iter()
+            .map(|cut| cut.owner)
+            .collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    assert!(checkpoints_before
+        .iter()
+        .all(|cut| cut.index > 0 && cut.term > 0));
+    let follower = replicas[(first + 1) % 3].as_ref().unwrap();
+    assert_eq!(
+        follower
+            .client()
+            .checkpoint(follower.store.clone())
+            .unwrap_err()
+            .code,
+        ErrorCode::RouteChanged
+    );
     let committed = replicas[first]
         .as_ref()
         .unwrap()
@@ -596,6 +635,13 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
             Ok(())
         })
     });
+    let checkpoints_after = coordinator.checkpoint(local.clone()).unwrap();
+    assert_eq!(checkpoints_after.len(), checkpoints_before.len());
+    for (before, after) in checkpoints_before.iter().zip(&checkpoints_after) {
+        assert_eq!(after.owner, before.owner);
+        assert!(after.index > before.index);
+        assert!(after.term >= before.term);
+    }
     let mut wrong = group.clone();
     wrong.group = 38;
     assert!(network
@@ -610,8 +656,25 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
 fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
     use mako_runtime::receiver::RunningShard;
     use sto_core::protocol::journal::{self, Member, Outcome, Record, Transaction, TransactionId};
+    struct History(Option<tempfile::TempDir>);
+    impl History {
+        fn path(&self) -> &Path {
+            self.0.as_ref().unwrap().path()
+        }
+    }
+    impl Drop for History {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                let path = self.0.take().unwrap().keep();
+                eprintln!(
+                    "preserving failed prepared checkpoint history at {}",
+                    path.display()
+                );
+            }
+        }
+    }
     for saved in [Some(Outcome::Commit), None] {
-        let root = tempfile::tempdir().unwrap();
+        let root = History(Some(tempfile::tempdir().unwrap()));
         let peers = peers(3);
         let mut replicas: Vec<_> = (1..=3)
             .map(|id| {
@@ -753,7 +816,20 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
                 })
                 .unwrap();
         }
-        let checkpoint = original.log.host().unwrap().checkpoint().unwrap();
+        let before_checkpoint = original.store.journal.lookup(id).unwrap().unwrap();
+        assert!(before_checkpoint.unresolved());
+        assert_eq!(before_checkpoint.decision, saved);
+        let cuts = original
+            .client()
+            .checkpoint(original.store.clone())
+            .unwrap();
+        assert_eq!(cuts.len(), 1);
+        assert_eq!(cuts[0].owner, 0);
+        assert_eq!(
+            original.store.journal.lookup(id).unwrap(),
+            Some(before_checkpoint)
+        );
+        let checkpoint = cuts[0];
         wait(|| {
             replicas.iter().all(|replica| {
                 replica

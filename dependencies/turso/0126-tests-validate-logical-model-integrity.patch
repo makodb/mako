@@ -1,0 +1,524 @@
+diff --git a/sqlite/conformance/sqlite-sqltests/logical-model-integrity.sqltest b/sqlite/conformance/sqlite-sqltests/logical-model-integrity.sqltest
+new file mode 100644
+index 0000000000000000000000000000000000000000..986130388efe3160b5c4ecf4d405e4ed9189c22a
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/logical-model-integrity.sqltest
+@@ -0,0 +1,50 @@
++@database :memory:
++
++test strict_add_column_validates_existing_rows {
++    CREATE TABLE t(k INTEGER PRIMARY KEY, v TEXT) STRICT;
++    INSERT INTO t VALUES(1,'a'),(2,'b');
++    ALTER TABLE t ADD COLUMN n INTEGER DEFAULT '7';
++    SELECT k,n,typeof(n) FROM t ORDER BY k;
++    PRAGMA integrity_check;
++}
++expect {
++    1|7|integer
++    2|7|integer
++    ok
++}
++
++test integrity_uses_the_private_schema_and_savepoint_image {
++    BEGIN;
++    CREATE TABLE t(k INTEGER PRIMARY KEY, v TEXT UNIQUE);
++    INSERT INTO t VALUES(1,'keep');
++    SAVEPOINT s;
++    INSERT INTO t VALUES(2,'discard');
++    ALTER TABLE t ADD COLUMN n DEFAULT 9;
++    ROLLBACK TO s;
++    RELEASE s;
++    PRAGMA integrity_check;
++    PRAGMA quick_check(t);
++    COMMIT;
++    SELECT * FROM t;
++}
++expect {
++    ok
++    ok
++    1|keep
++}
++
++test without_rowid_integrity_handles_key_prefixes_and_short_records {
++    CREATE TABLE t(v TEXT, a TEXT COLLATE NOCASE, b INTEGER,
++                   PRIMARY KEY(a,b DESC)) WITHOUT ROWID;
++    CREATE INDEX ix ON t(v DESC);
++    INSERT INTO t VALUES('first','A',2),('second','a',1),('last','z',3);
++    ALTER TABLE t ADD COLUMN n INTEGER DEFAULT 9;
++    PRAGMA integrity_check(t);
++    SELECT v,n FROM t ORDER BY a,b DESC;
++}
++expect {
++    ok
++    first|9
++    second|9
++    last|9
++}
+diff --git a/testing/logical-model/README.md b/testing/logical-model/README.md
+index 6bb92892b9ddaf5ac50bbfa8f78e0d79d8e24ae7..05fabc0851ce422a95877843bb89d42ff55b10eb 100644
+--- a/testing/logical-model/README.md
++++ b/testing/logical-model/README.md
+@@ -46,3 +46,11 @@ store-wide version can reject writes that Mako could commit concurrently.
+ Index ordering uses the frontend's record comparator, so SQLite differential
+ tests and independent storage tests remain necessary. Corpus cases that depend
+ on files or physical pager behavior still need their corresponding backend.
++
++The corpus backend enables structural integrity checks. The model records tree
++kinds with its transaction image, verifies catalog ownership and record encoding,
++and rejects duplicate table or index keys under their declared comparison rules.
++Checks use the current private image and leave its insertion order unchanged.
++Selected-tree checks exclude unrelated trees. The frontend then checks SQL
++constraints and index membership. This validates the model's representation;
++it does not validate Mako's physical tree layout or durable storage.
+diff --git a/testing/logical-model/integrity.rs b/testing/logical-model/integrity.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a25b3f7332271b4789792f6f397029206c289143
+--- /dev/null
++++ b/testing/logical-model/integrity.rs
+@@ -0,0 +1,127 @@
++use super::{Entry, Image};
++use std::cmp::Ordering;
++use turso_core::storage::logical::Tree;
++use turso_core::types::{ValueIterator, compare_record};
++use turso_core::{LimboError, Result};
++
++pub(super) fn check(image: &Image, roots: &[(i64, Tree)], complete: bool) -> Result<()> {
++    let mut ids = Vec::new();
++    ids.try_reserve_exact(roots.len())
++        .map_err(|_| LimboError::OutOfMemory)?;
++    for (id, tree) in roots {
++        if *id < 1 || *id >= image.next_tree {
++            return corrupt("model catalog root identity");
++        }
++        ids.push(*id);
++        let rows = image
++            .trees
++            .get(id)
++            .ok_or_else(|| LimboError::Corrupt("model catalog root missing".into()))?;
++        let is_index = !matches!(tree, Tree::Table { .. });
++        if image.kinds.get(id) != Some(&is_index) || (*id == 1 && is_index) {
++            return corrupt("model catalog root kind");
++        }
++        check_tree(rows, tree)?;
++    }
++    ids.sort_unstable();
++    if ids.windows(2).any(|pair| pair[0] == pair[1]) {
++        return corrupt("duplicate model catalog root");
++    }
++    if complete
++        && (ids.first() != Some(&1)
++            || !ids.iter().eq(image.trees.keys())
++            || !ids.iter().eq(image.kinds.keys()))
++    {
++        return corrupt("model catalog ownership");
++    }
++    Ok(())
++}
++
++fn check_tree(rows: &[Entry], tree: &Tree) -> Result<()> {
++    let info = match tree {
++        Tree::Table { columns } if *columns > 0 => None,
++        Tree::Index { info } if info.num_cols > 0 && info.key_info.len() == info.num_cols => {
++            Some(info)
++        }
++        Tree::WithoutRowid { info, columns }
++            if !info.has_rowid
++                && info.num_cols > 0
++                && info.key_info.len() == info.num_cols
++                && info.num_cols <= *columns =>
++        {
++            Some(info)
++        }
++        _ => return corrupt("model tree descriptor"),
++    };
++    // Entries are stored in insertion order. Check the ordered view without
++    // sorting the image or repairing duplicates that a cursor would hide.
++    let mut ordered: Vec<&Entry> = Vec::new();
++    ordered
++        .try_reserve_exact(rows.len())
++        .map_err(|_| LimboError::OutOfMemory)?;
++    for row in rows {
++        validate_record(row, tree)?;
++        let mut values = Vec::new();
++        if let Some(info) = info {
++            values
++                .try_reserve_exact(info.num_cols)
++                .map_err(|_| LimboError::OutOfMemory)?;
++            for value in ValueIterator::new(&row.payload)?.take(info.num_cols) {
++                values.push(value?);
++            }
++        }
++        let (mut low, mut high) = (0, ordered.len());
++        while low < high {
++            let middle = low + (high - low) / 2;
++            let comparison = match info {
++                None => ordered[middle].rowid.cmp(&row.rowid),
++                Some(info) => compare_record(
++                    &ordered[middle].payload,
++                    values.iter().cloned(),
++                    info,
++                    Ordering::Equal,
++                )?,
++            };
++            match comparison {
++                Ordering::Less => low = middle + 1,
++                Ordering::Greater => high = middle,
++                Ordering::Equal => return corrupt("duplicate model tree key"),
++            }
++        }
++        ordered.insert(low, row);
++    }
++    Ok(())
++}
++
++fn validate_record(row: &Entry, tree: &Tree) -> Result<()> {
++    if row.rowid.is_some() != matches!(tree, Tree::Table { .. }) {
++        return corrupt("model record key kind");
++    }
++    let mut values = ValueIterator::new(&row.payload)?;
++    let mut columns = 0;
++    let mut integer_rowid = false;
++    for value in values.by_ref() {
++        integer_rowid = value?.as_int().is_some();
++        columns += 1;
++    }
++    if !values.data_section_ref().is_empty() {
++        return corrupt("trailing model record data");
++    }
++    let valid = match tree {
++        // Existing rows may omit columns appended by ALTER TABLE.
++        Tree::Table { columns: expected } => columns > 0 && columns <= *expected,
++        Tree::Index { info } => columns == info.num_cols && (!info.has_rowid || integer_rowid),
++        Tree::WithoutRowid {
++            info,
++            columns: expected,
++        } => columns >= info.num_cols && columns <= *expected,
++    };
++    if !valid {
++        return corrupt("model record columns do not match tree");
++    }
++    Ok(())
++}
++
++fn corrupt<T>(message: &str) -> Result<T> {
++    Err(LimboError::Corrupt(message.into()))
++}
+diff --git a/testing/logical-model/integrity_tests.rs b/testing/logical-model/integrity_tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..549fe966e072e0cb845cd90ddc4a7642e1930b0f
+--- /dev/null
++++ b/testing/logical-model/integrity_tests.rs
+@@ -0,0 +1,194 @@
++use super::*;
++use turso_core::CollationSeq;
++use turso_core::ast::SortOrder;
++use turso_core::types::KeyInfo;
++
++#[test]
++fn duplicate_table_keys_are_corruption() {
++    let row = entry(Some(7), &[Value::from_i64(10)]);
++    let (session, roots) = session(Tree::Table { columns: 1 }, vec![row.clone(), row]);
++    assert!(check(&session, &roots, true).is_some());
++}
++
++#[test]
++fn catalog_ownership_rejects_duplicates_missing_roots_and_orphans() {
++    let (session, roots) = session(Tree::Table { columns: 1 }, vec![]);
++    assert!(check(&session, &[roots[0].clone(), roots[0].clone()], true).is_some());
++    assert!(check(&session, &roots[..1], true).is_some());
++    assert!(check(&session, &[(3, Tree::Table { columns: 1 })], false).is_some());
++    assert!(check(&session, &[], true).is_some());
++    assert!(check(&session, &[], false).is_none());
++}
++
++#[test]
++fn malformed_records_return_corruption_without_panicking() {
++    let valid = entry(Some(1), &[Value::from_i64(8)]);
++    let mut trailing = valid.clone();
++    trailing.payload.push(0);
++    let mut truncated = valid.clone();
++    truncated.payload.pop();
++    for row in [
++        trailing,
++        truncated,
++        Entry {
++            rowid: Some(1),
++            payload: vec![0xff],
++        },
++        entry(Some(1), &[]),
++        entry(Some(1), &[Value::Null, Value::Null]),
++        entry(None, &[Value::Null]),
++    ] {
++        let (session, roots) = session(Tree::Table { columns: 1 }, vec![row]);
++        assert!(check(&session, &roots, true).is_some());
++    }
++}
++
++#[test]
++fn index_records_require_the_declared_columns_and_integer_rowid() {
++    let tree = index(true, 2, CollationSeq::BINARY);
++    for row in [
++        entry(None, &[Value::Null]),
++        entry(None, &[Value::Null, Value::Null]),
++        entry(Some(1), &[Value::Null, Value::from_i64(1)]),
++    ] {
++        let (session, roots) = session(tree.clone(), vec![row]);
++        assert!(check(&session, &roots, true).is_some());
++    }
++}
++
++#[test]
++fn duplicate_keys_use_collation_and_without_rowid_prefix() {
++    let Tree::Index { info } = index(false, 1, CollationSeq::NOCASE) else {
++        unreachable!()
++    };
++    let tree = Tree::WithoutRowid { info, columns: 2 };
++    let rows = vec![
++        entry(None, &[Value::build_text("a"), Value::from_i64(1)]),
++        entry(None, &[Value::build_text("A"), Value::from_i64(2)]),
++    ];
++    let (session, roots) = session(tree, rows);
++    assert!(check(&session, &roots, true).is_some());
++}
++
++#[test]
++fn valid_records_can_be_short_and_in_insertion_order() {
++    let rows = vec![
++        entry(Some(2), &[Value::Null]),
++        entry(Some(1), &[Value::Null]),
++    ];
++    let (session, roots) = session(Tree::Table { columns: 3 }, rows);
++    assert!(check(&session, &roots, true).is_none());
++    assert_eq!(
++        session.image(|image| Ok(image.trees[&2][0].rowid)).unwrap(),
++        Some(2)
++    );
++    let tree = index(true, 2, CollationSeq::NOCASE);
++    let rows = vec![
++        entry(None, &[Value::build_text("z"), Value::from_i64(1)]),
++        entry(None, &[Value::build_text("A"), Value::from_i64(2)]),
++        entry(None, &[Value::build_text("a"), Value::from_i64(3)]),
++    ];
++    let (session, roots) = self::session(tree, rows);
++    assert!(check(&session, &roots, true).is_none());
++}
++
++#[test]
++fn selected_checks_ignore_unrelated_corruption_and_keep_the_view() {
++    let (session, roots) = session(
++        Tree::Table { columns: 1 },
++        vec![entry(Some(1), &[Value::Null])],
++    );
++    session
++        .image(|image| {
++            image.trees.get_mut(&1).unwrap().push(Entry {
++                rowid: Some(1),
++                payload: vec![0xff],
++            });
++            Ok(())
++        })
++        .unwrap();
++    assert!(check(&session, &roots[1..], false).is_none());
++    assert!(check(&session, &roots, true).is_some());
++    assert!(session.local.lock().unwrap().active);
++    assert!(session.local.lock().unwrap().write);
++}
++
++#[test]
++fn authority_errors_are_errors_not_corruption_messages() {
++    let (session, roots) = session(Tree::Table { columns: 1 }, vec![]);
++    session.local.lock().unwrap().failed_cleanup = true;
++    assert!(session.integrity_check(&roots).is_err());
++}
++
++#[test]
++fn empty_trees_still_require_their_stored_kind() {
++    let (session, mut roots) = session(Tree::Table { columns: 1 }, vec![]);
++    roots[1].1 = index(false, 1, CollationSeq::BINARY);
++    assert!(check(&session, &roots, true).is_some());
++    roots[1].1 = Tree::Table { columns: 1 };
++    session
++        .image(|image| {
++            image.kinds.remove(&2);
++            Ok(())
++        })
++        .unwrap();
++    assert!(check(&session, &roots, true).is_some());
++}
++
++fn session(tree: Tree, rows: Vec<Entry>) -> (ModelSession, Vec<(i64, Tree)>) {
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let session = ModelSession {
++        model,
++        local: Arc::new(Mutex::new(Local::default())),
++    };
++    assert!(matches!(session.begin(true).unwrap(), IOResult::Done(())));
++    assert!(matches!(
++        session
++            .create_tree(!matches!(tree, Tree::Table { .. }))
++            .unwrap(),
++        IOResult::Done(2)
++    ));
++    session
++        .image(|image| {
++            image.trees.insert(2, rows);
++            Ok(())
++        })
++        .unwrap();
++    (session, vec![(1, Tree::Table { columns: 5 }), (2, tree)])
++}
++
++fn check(session: &ModelSession, roots: &[(i64, Tree)], complete: bool) -> Option<String> {
++    match session.integrity_check_roots(roots, complete).unwrap() {
++        IOResult::Done(result) => result,
++        IOResult::IO(_) => panic!("unexpected I/O"),
++    }
++}
++
++fn entry(rowid: Option<i64>, values: &[Value]) -> Entry {
++    Entry {
++        rowid,
++        payload: ImmutableRecord::from_values(values.iter(), values.len())
++            .unwrap()
++            .get_payload()
++            .to_vec(),
++    }
++}
++
++fn index(has_rowid: bool, columns: usize, collation: CollationSeq) -> Tree {
++    Tree::Index {
++        info: Arc::new(
++            IndexInfo::new(
++                (0..columns).map(|_| KeyInfo {
++                    sort_order: SortOrder::Desc,
++                    collation,
++                    nulls_order: None,
++                }),
++                has_rowid,
++                columns,
++                false,
++            )
++            .unwrap(),
++        ),
++    }
++}
+diff --git a/testing/logical-model/mod.rs b/testing/logical-model/mod.rs
+index bd61b8101a89961e0ef461185242977abf7ca19a..bf814b4a5280c54a3c9ae860ab2b9367bb6f2cca 100644
+--- a/testing/logical-model/mod.rs
++++ b/testing/logical-model/mod.rs
+@@ -4,16 +4,20 @@
+ use std::cmp::Ordering;
+ use std::collections::BTreeMap;
+ use std::sync::{
+-    atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
+     Arc, Mutex,
++    atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering},
+ };
+ use turso_core::storage::logical::*;
+-use turso_core::types::{compare_record, IOCompletions};
++use turso_core::types::{IOCompletions, compare_record};
+ use turso_core::{
+     Completion, ConnectOpts, Connection, Database, LimboError, Register, Result, Value,
+ };
+ use turso_sqlite::SqliteDialect;
+ 
++mod integrity;
++#[cfg(test)]
++mod integrity_tests;
++
+ #[derive(Clone)]
+ pub(crate) struct Entry {
+     pub(crate) rowid: Option<i64>,
+@@ -22,6 +26,7 @@ pub(crate) struct Entry {
+ #[derive(Clone, Default)]
+ pub(crate) struct Image {
+     pub(crate) trees: BTreeMap<i64, Vec<Entry>>,
++    pub(crate) kinds: BTreeMap<i64, bool>,
+     pub(crate) cookies: BTreeMap<u8, i64>,
+     pub(crate) next_tree: i64,
+ }
+@@ -75,6 +80,7 @@ impl Model {
+             ..Image::default()
+         };
+         image.trees.insert(1, Vec::new());
++        image.kinds.insert(1, false);
+         image.cookies.insert(Cookie::DatabaseFormat as u8, 4);
+         image.cookies.insert(Cookie::DatabaseTextEncoding as u8, 1);
+         Self {
+@@ -233,20 +239,13 @@ impl ModelSession {
+             return Ok(IOResult::IO(IOCompletions(completion)));
+         }
+         self.event("integrity_check")?;
+-        self.image(|image| {
+-            if complete {
+-                assert_eq!(image.trees.len(), roots.len());
+-            }
+-            for (id, kind) in roots {
+-                for entry in image.trees.get(id).expect("catalog root descriptor") {
+-                    assert_eq!(entry.rowid.is_some(), matches!(kind, Tree::Table { .. }));
+-                }
+-            }
+-            Ok(())
+-        })?;
+-        Ok(IOResult::Done(
+-            self.model.integrity_error.lock().unwrap().clone(),
+-        ))
++        match self.image(|image| integrity::check(image, roots, complete)) {
++            Ok(()) => Ok(IOResult::Done(
++                self.model.integrity_error.lock().unwrap().clone(),
++            )),
++            Err(LimboError::Corrupt(message)) => Ok(IOResult::Done(Some(message))),
++            Err(error) => Err(error.into()),
++        }
+     }
+ }
+ impl Catalog for ModelSession {
+@@ -279,7 +278,7 @@ impl Catalog for ModelSession {
+             _ => {
+                 return Err(LimboError::InvalidArgument(
+                     "logical storage has no WAL frames".into(),
+-                ))
++                ));
+             }
+         };
+         calls.push(name.to_owned());
+@@ -480,7 +479,7 @@ impl Catalog for ModelSession {
+             pending_insert: false,
+         })))
+     }
+-    fn create_tree(&self, _index: bool) -> IOResultOr<i64> {
++    fn create_tree(&self, index: bool) -> IOResultOr<i64> {
+         if let Some(tree) = self.local.lock().unwrap().pending_create.take() {
+             return Ok(IOResult::Done(tree));
+         }
+@@ -489,6 +488,7 @@ impl Catalog for ModelSession {
+             let tree = image.next_tree;
+             image.next_tree += 1;
+             image.trees.insert(tree, Vec::new());
++            image.kinds.insert(tree, index);
+             Ok(tree)
+         })?;
+         if self.model.yield_create.swap(false, AtomicOrdering::SeqCst) {
+@@ -501,6 +501,7 @@ impl Catalog for ModelSession {
+         self.event("destroy_tree")?;
+         self.image(|image| {
+             image.trees.remove(&tree);
++            image.kinds.remove(&tree);
+             Ok(())
+         })?;
+         Ok(IOResult::Done(()))
+diff --git a/testing/sqltest-sqlite/src/model_backend.rs b/testing/sqltest-sqlite/src/model_backend.rs
+index 1556246304bec344d920bf05c5c8b04b9a20be44..c0417e4cff4a2f13362901b699a9dbc9b83d843b 100644
+--- a/testing/sqltest-sqlite/src/model_backend.rs
++++ b/testing/sqltest-sqlite/src/model_backend.rs
+@@ -55,6 +55,9 @@ impl SqlBackend for ModelBackend {
+         }
+         let mut model = model::Model::new();
+         model.readonly = config.readonly;
++        model
++            .integrity_enabled
++            .store(true, std::sync::atomic::Ordering::SeqCst);
+         let database = Database::open_logical(Arc::new(model), Arc::new(SqliteDialect))
+             .map_err(|error| BackendError::CreateDatabase(error.to_string()))?;
+         let connection = database

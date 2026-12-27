@@ -1,0 +1,377 @@
+From 39e5e2db2d856b1cb9b1dc6ca77b416d9beaff51 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 01:24:44 +0000
+Subject: [PATCH] c: implement sqlite3_txn_state with per-catalog storage
+ inspection
+
+Query actual catalog reservations, read views and private pager locks so observers can distinguish a deferred BEGIN from storage access. Check the state of each database and the connection across overlapping readers, writes and transaction completion.
+---
+ bindings/c/include/sqlite3.h                  |   4 +
+ bindings/c/src/lib.rs                         |  32 +++++
+ bindings/c/tests/logical_model.rs             |  20 +++
+ .../c/tests/sqlite3_transaction_state_tests.c | 130 ++++++++++++++++++
+ core/connection/logical.rs                    |  51 ++++++-
+ core/storage/logical.rs                       |  13 ++
+ docs/sql-reference/compatibility.mdx          |   5 +
+ testing/logical-model/mod.rs                  |  11 ++
+ 8 files changed, 265 insertions(+), 1 deletion(-)
+ create mode 100644 bindings/c/tests/sqlite3_transaction_state_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index c3fa2ae41..c9e0b3121 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -230,6 +230,10 @@ unsigned char *sqlite3_serialize(sqlite3 *db, const char *schema, int64_t *size,
+ #define SQLITE_DESERIALIZE_READONLY 4
+ int sqlite3_deserialize(sqlite3 *db, const char *schema, unsigned char *data, sqlite3_int64 size, sqlite3_int64 capacity, unsigned int flags);
+ 
++#define SQLITE_TXN_NONE  0
++#define SQLITE_TXN_READ  1
++#define SQLITE_TXN_WRITE 2
++int sqlite3_txn_state(sqlite3 *db, const char *schema);
+ int sqlite3_get_autocommit(sqlite3 *_db);
+ 
+ int sqlite3_total_changes(sqlite3 *_db);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 6f7197b50..d516b6ef4 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -1980,6 +1980,38 @@ pub unsafe extern "C" fn sqlite3_deserialize(
+     deserialize::open(db, schema, data, size, capacity, flags)
+ }
+ 
++pub const SQLITE_TXN_NONE: ffi::c_int = 0;
++pub const SQLITE_TXN_READ: ffi::c_int = 1;
++pub const SQLITE_TXN_WRITE: ffi::c_int = 2;
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_txn_state(
++    db: *mut sqlite3,
++    schema: *const ffi::c_char,
++) -> ffi::c_int {
++    use turso_core::storage::logical::CatalogTransaction;
++
++    let _api = unsafe { enter_db(db) };
++    if db.is_null() {
++        return -1;
++    }
++    let schema = if schema.is_null() {
++        None
++    } else {
++        let Ok(name) = CStr::from_ptr(schema).to_str() else {
++            return -1;
++        };
++        Some(name)
++    };
++    let connection = (*db).inner.lock().unwrap().connection();
++    match connection.and_then(|conn| conn.database_transaction(schema)) {
++        Some(CatalogTransaction::None) => SQLITE_TXN_NONE,
++        Some(CatalogTransaction::Read) => SQLITE_TXN_READ,
++        Some(CatalogTransaction::Write) => SQLITE_TXN_WRITE,
++        None => -1,
++    }
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_get_autocommit(db: *mut sqlite3) -> ffi::c_int {
+     let _api = unsafe { enter_db(db) };
+diff --git a/bindings/c/tests/logical_model.rs b/bindings/c/tests/logical_model.rs
+index 00976add2..139a7bd89 100644
+--- a/bindings/c/tests/logical_model.rs
++++ b/bindings/c/tests/logical_model.rs
+@@ -124,3 +124,23 @@ fn c_api_metadata_failure_does_not_replace_the_catalog() {
+     drop(handle);
+     assert_eq!(Handle::open(&model).integers("SELECT n FROM t"), vec![42]);
+ }
++
++#[test]
++fn c_api_transaction_state_does_not_capture_a_deferred_view() {
++    let model = Model::new();
++    let handle = Handle::open(&model);
++    let peer = Handle::open(&model);
++    let state = || unsafe { sqlite::sqlite3_txn_state(handle.0, ptr::null()) };
++    assert_eq!(
++        handle.execute("CREATE TABLE t(n); BEGIN"),
++        sqlite::SQLITE_OK
++    );
++    assert_eq!(state(), sqlite::SQLITE_TXN_NONE);
++    assert_eq!(peer.execute("INSERT INTO t VALUES(42)"), sqlite::SQLITE_OK);
++    assert_eq!(handle.integers("SELECT n FROM t"), vec![42]);
++    assert_eq!(state(), sqlite::SQLITE_TXN_READ);
++    assert_eq!(handle.execute("DELETE FROM t"), sqlite::SQLITE_OK);
++    assert_eq!(state(), sqlite::SQLITE_TXN_WRITE);
++    assert_eq!(handle.execute("ROLLBACK"), sqlite::SQLITE_OK);
++    assert_eq!(state(), sqlite::SQLITE_TXN_NONE);
++}
+diff --git a/bindings/c/tests/sqlite3_transaction_state_tests.c b/bindings/c/tests/sqlite3_transaction_state_tests.c
+new file mode 100644
+index 000000000..d3d1c46a4
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_transaction_state_tests.c
+@@ -0,0 +1,130 @@
++/* Observe transactions without acquiring snapshots or changing the error state. */
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++static void execute(sqlite3 *db, const char *sql) {
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (rc != SQLITE_OK) fprintf(stderr, "%s: %s\n", sql, sqlite3_errmsg(db));
++    assert(rc == SQLITE_OK);
++}
++
++static void state(sqlite3 *db, const char *label) {
++    int err = sqlite3_errcode(db);
++    int all = sqlite3_txn_state(db, NULL);
++    int m = sqlite3_txn_state(db, "mAiN");
++    int a = sqlite3_txn_state(db, "Aux");
++    int t = sqlite3_txn_state(db, "TEMP");
++    int p = sqlite3_txn_state(db, "priv");
++    assert(sqlite3_txn_state(db, "unknown") == -1);
++    assert(sqlite3_txn_state(db, "") == -1);
++    assert(sqlite3_errcode(db) == err);
++    printf("{\"stage\":\"%s\",\"auto\":%d,\"all\":%d,\"main\":%d,\"aux\":%d,\"temp\":%d,\"priv\":%d}\n",
++           label, sqlite3_get_autocommit(db), all, m, a, t, p);
++}
++
++static sqlite3_stmt *prepare(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK);
++    return s;
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 4);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    state(db, "new");
++    execute(db, "CREATE TABLE t(x); INSERT INTO t VALUES(1),(2)");
++    char *attach = sqlite3_mprintf("ATTACH %Q AS AuX", argv[3]);
++    assert(attach);
++    execute(db, attach);
++    sqlite3_free(attach);
++    execute(db, "CREATE TABLE aux.t(y); INSERT INTO aux.t VALUES(7),(8);"
++                "ATTACH ':memory:' AS Priv; CREATE TABLE priv.t(z); INSERT INTO priv.t VALUES(9);"
++                "CREATE TEMP TABLE tmp(w); INSERT INTO tmp VALUES(3)");
++    state(db, "setup");
++    const char *mode = argv[1];
++    if (!strcmp(mode, "transactions")) {
++        execute(db, "BEGIN");
++        state(db, "deferred");
++        execute(db, "SELECT 1");
++        state(db, "constant");
++        execute(db, "SELECT * FROM aux.t");
++        state(db, "read-aux");
++        execute(db, "INSERT INTO main.t VALUES(10)");
++        state(db, "write-main");
++        execute(db, "SELECT * FROM temp.tmp");
++        state(db, "read-temp");
++        execute(db, "UPDATE priv.t SET z=4");
++        state(db, "write-private");
++        execute(db, "COMMIT");
++        state(db, "commit");
++        execute(db, "DETACH aux");
++        state(db, "detach");
++    } else if (!strcmp(mode, "savepoint")) {
++        execute(db, "SAVEPOINT s");
++        state(db, "savepoint");
++        execute(db, "INSERT INTO aux.t VALUES(5)");
++        state(db, "write-aux");
++        execute(db, "ROLLBACK TO s");
++        state(db, "restore");
++        execute(db, "INSERT INTO tmp VALUES(42)");
++        state(db, "write-temp");
++        execute(db, "RELEASE s");
++        state(db, "release");
++    } else if (!strcmp(mode, "reserved")) {
++        execute(db, "BEGIN IMMEDIATE");
++        state(db, "immediate");
++        execute(db, "ROLLBACK");
++        state(db, "rollback");
++        execute(db, "BEGIN EXCLUSIVE");
++        state(db, "exclusive");
++        execute(db, "COMMIT");
++        state(db, "commit");
++    } else if (!strcmp(mode, "readers")) {
++        sqlite3_stmt *a = prepare(db, "SELECT * FROM aux.t");
++        sqlite3_stmt *m = prepare(db, "SELECT * FROM main.t");
++        state(db, "prepared");
++        assert(sqlite3_step(a) == SQLITE_ROW);
++        state(db, "aux-row");
++        assert(sqlite3_step(m) == SQLITE_ROW);
++        state(db, "main-row");
++        assert(sqlite3_finalize(a) == SQLITE_OK);
++        state(db, "one-reader");
++        assert(sqlite3_reset(m) == SQLITE_OK);
++        state(db, "reset");
++        assert(sqlite3_finalize(m) == SQLITE_OK);
++    } else if (!strcmp(mode, "retained")) {
++        sqlite3_stmt *a = prepare(db, "SELECT * FROM aux.t");
++        assert(sqlite3_step(a) == SQLITE_ROW);
++        execute(db, "BEGIN; INSERT INTO main.t VALUES(3)");
++        state(db, "writer");
++        execute(db, "COMMIT");
++        state(db, "committed-reader");
++        assert(sqlite3_finalize(a) == SQLITE_OK);
++        state(db, "released");
++    } else if (!strcmp(mode, "failure")) {
++        execute(db, "CREATE UNIQUE INDEX idx ON t(x); BEGIN");
++        assert(sqlite3_exec(db, "INSERT INTO t VALUES(1)", NULL, NULL, NULL) == SQLITE_CONSTRAINT);
++        state(db, "constraint");
++        execute(db, "ROLLBACK");
++        state(db, "rollback");
++    } else if (!strcmp(mode, "private")) {
++        execute(db, "BEGIN; SELECT * FROM priv.t");
++        state(db, "read-private");
++        execute(db, "INSERT INTO tmp VALUES(0)");
++        state(db, "write-temp");
++        execute(db, "ROLLBACK");
++        state(db, "rollback");
++    } else {
++        assert(!strcmp(mode, "returning"));
++        sqlite3_stmt *w = prepare(db, "UPDATE aux.t SET y=y+1 RETURNING y");
++        assert(sqlite3_step(w) == SQLITE_ROW);
++        state(db, "returning");
++        assert(sqlite3_finalize(w) == SQLITE_OK);
++        state(db, "finalized");
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index a736f0586..0b2d9f69e 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -1,5 +1,7 @@
+ use super::{Connection, LogicalSchemaSnapshot, TransactionState};
+-use crate::storage::logical::{Cookie, IOResult, IOResultOr, JournalTransaction, ReservationMode};
++use crate::storage::logical::{
++    CatalogTransaction, Cookie, IOResult, IOResultOr, JournalTransaction, ReservationMode,
++};
+ use crate::sync::atomic::{AtomicBool, Ordering};
+ use crate::sync::Arc;
+ use crate::util::IOExt;
+@@ -48,6 +50,53 @@ impl Drop for SchemaProbe<'_> {
+ }
+ 
+ impl Connection {
++    /// Inspect a named database, or the strongest state across all databases.
++    /// Do not prepare a statement, initialize TEMP or capture a logical view.
++    pub fn database_transaction(&self, schema: Option<&str>) -> Option<CatalogTransaction> {
++        if let Some(name) = schema {
++            let id = self
++                .qualifiers
++                .database_id(&crate::util::normalize_ident(name))?;
++            return Some(self.catalog_transaction(id));
++        }
++        let mut state = self.catalog_transaction(crate::MAIN_DB_ID);
++        state = state.max(self.catalog_transaction(crate::TEMP_DB_ID));
++        for namespace in self.qualifiers.attached_databases() {
++            state = state.max(self.catalog_transaction(namespace.database_id()));
++        }
++        Some(state)
++    }
++
++    fn catalog_transaction(&self, id: usize) -> CatalogTransaction {
++        if let Some(catalog) = self.logical_catalog(id) {
++            return catalog.transaction_state();
++        }
++        if let Some((_, mode)) = self.get_mv_tx_for_db(id) {
++            return match mode {
++                crate::TransactionMode::Write | crate::TransactionMode::Concurrent => {
++                    CatalogTransaction::Write
++                }
++                crate::TransactionMode::Read => CatalogTransaction::Read,
++                crate::TransactionMode::None => CatalogTransaction::None,
++            };
++        }
++        let pager = match id {
++            crate::MAIN_DB_ID => Some(self.get_pager()),
++            crate::TEMP_DB_ID => self
++                .temp
++                .database
++                .read()
++                .as_ref()
++                .map(|db| db.pager.clone()),
++            _ => self.attached_databases.read().get_pager_by_index(&id),
++        };
++        match pager {
++            Some(pager) if pager.holds_write_lock() => CatalogTransaction::Write,
++            Some(pager) if pager.holds_read_lock() => CatalogTransaction::Read,
++            _ => CatalogTransaction::None,
++        }
++    }
++
+     /// Select a data catalog without creating a second transaction owner.
+     /// TEMP and native attachments retain their private pager implementation.
+     pub(crate) fn logical_catalog(
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index aae9449b6..7a092eb29 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -183,10 +183,23 @@ pub trait Backend: Send + Sync {
+     fn connect(&self) -> Result<Arc<dyn Session>>;
+ }
+ 
++/// Observable transaction held on one catalog. Ordered so a connection
++/// can report the strongest state across its databases.
++#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
++pub enum CatalogTransaction {
++    None,
++    Read,
++    Write,
++}
++
+ /// Access to one catalog of a connection. Handles share the session's original
+ /// transaction; they cannot commit independently. Every yielding operation
+ /// resumes the same attempt when called again.
+ pub trait Catalog: Send + Sync {
++    /// Inspect the current view and writer reservation without acquiring
++    /// either. A deferred BEGIN by itself has no catalog transaction.
++    fn transaction_state(&self) -> CatalogTransaction;
++
+     /// Reserve this catalog alone for an explicit writer. The provider applies
+     /// its WAL/rollback reader policy and retains ownership until completion.
+     /// Busy preserves the transaction; success must not reserve other catalogs.
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 4398c1c47..fa5b3cc53 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -408,6 +408,11 @@ the first TEMP object. Attached names retain their spelling and follow
+ ATTACH order. DETACH closes the gap in both this API and
+ `PRAGMA database_list`. SQL still resolves aliases case insensitively.
+ 
++`sqlite3_txn_state` reports the state of a named database. A null schema
++selects the highest state across the connection. The logical storage
++provider reports a catalog's existing view or writer reservation. Checking
++the state does not start a transaction or open TEMP.
++
+ URI mode=memory selects a private pager. Shared named memory across ATTACH
+ and open is still incomplete.
+ 
+diff --git a/testing/logical-model/mod.rs b/testing/logical-model/mod.rs
+index aa304157f..977677e0f 100644
+--- a/testing/logical-model/mod.rs
++++ b/testing/logical-model/mod.rs
+@@ -266,6 +266,17 @@ impl ModelSession {
+     }
+ }
+ impl Catalog for ModelSession {
++    fn transaction_state(&self) -> CatalogTransaction {
++        let local = self.local.lock().unwrap();
++        if local.write {
++            CatalogTransaction::Write
++        } else if local.image.is_some() {
++            CatalogTransaction::Read
++        } else {
++            CatalogTransaction::None
++        }
++    }
++
+     fn checkpoint(&self, mode: turso_core::CheckpointMode) -> Result<()> {
+         let local = self.local.lock().unwrap();
+         if local.failed_cleanup || local.pending_commit.is_some() {
+-- 
+2.43.0
+

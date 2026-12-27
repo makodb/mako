@@ -401,6 +401,7 @@ fn persistent_store(directory: &std::path::Path) -> Arc<Store> {
     };
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -634,6 +635,7 @@ fn shard_removal_preserves_a_prepared_vote_and_completes_its_saved_commit() {
     use std::collections::BTreeMap;
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "reference".into(),
             kind: Kind::Replicated,

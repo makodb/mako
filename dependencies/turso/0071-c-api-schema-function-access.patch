@@ -1,0 +1,2235 @@
+diff --git a/ast/lib.rs b/ast/lib.rs
+index c0402258b..5883bd77c 100644
+--- a/ast/lib.rs
++++ b/ast/lib.rs
+@@ -2410,6 +2410,8 @@ pub enum PragmaName {
+     QueryOnly,
+     /// Permit a trigger to invoke itself, directly or through another trigger.
+     RecursiveTriggers,
++    /// Permit application functions without INNOCUOUS in persistent schemas.
++    TrustedSchema,
+     /// Returns schema version of the database file.
+     SchemaVersion,
+     /// Deprecated: control whether unaliased column names omit the table name prefix
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index d7d2046d4..c19a54b1e 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -3252,6 +3252,19 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+         destroy_scalar_callback(core_context);
+         return SQLITE_ERROR;
+     }
++    if conn
++        .set_external_function_access(
++            func_name,
++            n_args,
++            turso_core::function::FunctionAccess {
++                direct_only: enc & 0x0008_0000 != 0,
++                innocuous: enc & 0x0020_0000 != 0,
++            },
++        )
++        .is_err()
++    {
++        return SQLITE_ERROR;
++    }
+     let old = (*db)
+         .inner
+         .lock()
+diff --git a/core/connection.rs b/core/connection.rs
+index 0f11e70db..a80c779d1 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -631,6 +631,7 @@ pub struct Connection {
+     /// Schemas this connection has checked against its application functions.
+     /// Registering a new function does not reload an already checked schema.
+     pub(crate) schema_function_checks: Mutex<HashSet<usize>>,
++    pub(crate) trusted_schema: AtomicBool,
+     /// A failed logical schema load must be retried before the next preparation
+     /// that uses that catalog. Constant statements do not read its schema.
+     pub(crate) logical_schema_load_failed: Mutex<HashSet<usize>>,
+@@ -1439,7 +1440,13 @@ impl Connection {
+         {
+             if !checked.contains(&id) {
+                 self.with_schema(id, |schema| {
+-                    schema.validate_function_registrations(dialect.as_ref(), syms)
++                    schema.validate_function_registrations(dialect.as_ref(), syms)?;
++                    schema.validate_function_access(
++                        dialect.as_ref(),
++                        syms,
++                        id,
++                        self.get_trusted_schema(),
++                    )
+                 })?;
+                 checked.insert(id);
+             }
+@@ -4691,6 +4698,38 @@ impl Connection {
+         names
+     }
+ 
++    pub fn get_trusted_schema(&self) -> bool {
++        self.trusted_schema.load(Ordering::Acquire)
++    }
++
++    pub fn set_trusted_schema(&self, enabled: bool) {
++        self.trusted_schema.store(enabled, Ordering::Release);
++        // SQLite expires prepared programs, but keeps already loaded schemas.
++        self.bump_prepare_context_generation();
++    }
++
++    /// Attach SQLite access flags to one newly installed callback. Copying a
++    /// retained definition preserves its context owner until reprepare.
++    pub fn set_external_function_access(
++        &self,
++        name: &str,
++        argc: i32,
++        access: crate::function::FunctionAccess,
++    ) -> Result<()> {
++        let mut syms = self.syms.write();
++        let Some(Some(function)) = syms
++            .functions
++            .get_mut(&(crate::util::normalize_ident(name), argc))
++        else {
++            return Err(LimboError::InternalError(
++                "missing function registration".into(),
++            ));
++        };
++        Arc::make_mut(function).access = access;
++        self.bump_prepare_context_generation();
++        Ok(())
++    }
++
+     /// Remove one external function arity while retaining its reservation.
+     /// SQLite's deletion shadows a variadic registration of the same name.
+     pub fn unregister_external_function(&self, name: &str, argc: i32) {
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index a8317a9f7..1b21bee74 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -62,6 +62,13 @@ impl Connection {
+         let (crate::ast::Cmd::Stmt(stmt)
+         | crate::ast::Cmd::Explain(stmt)
+         | crate::ast::Cmd::ExplainQueryPlan { stmt, .. }) = cmd;
++        // This connection setting must be established before loading the
++        // first schema, including when recovering from a refused schema load.
++        if matches!(stmt, crate::ast::Stmt::Pragma { name, .. }
++            if name.name.as_str().eq_ignore_ascii_case("trusted_schema"))
++        {
++            return Ok(true);
++        }
+         if matches!(stmt, crate::ast::Stmt::Pragma { name, .. }
+             if name.name.as_str().eq_ignore_ascii_case("page_size"))
+         {
+diff --git a/core/connection/logical_attach.rs b/core/connection/logical_attach.rs
+index 4e881d956..1de143b17 100644
+--- a/core/connection/logical_attach.rs
++++ b/core/connection/logical_attach.rs
+@@ -90,6 +90,7 @@ impl Connection {
+             automatic_indices,
+             false,
+         )?;
++        schema.validate_function_access(dialect.as_ref(), &syms, id, self.get_trusted_schema())?;
+         schema.schema_version = cookie as u32;
+         Ok(Arc::new(schema))
+     }
+diff --git a/core/database.rs b/core/database.rs
+index 0fad9fdc5..f8dcfb2b8 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3170,6 +3170,7 @@ impl Database {
+             named_savepoints: RwLock::new(Vec::new()),
+             schema_reparse_in_progress: AtomicBool::new(false),
+             schema_function_checks: Mutex::new(HashSet::default()),
++            trusted_schema: AtomicBool::new(true),
+             logical_schema_load_failed: Mutex::new(HashSet::default()),
+             prepare_context_generation: AtomicU64::new(0),
+             session_role: role,
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index cf1ac3ffc..aaca28249 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -349,6 +349,13 @@ pub trait Dialect: Send + Sync + 'static {
+         false
+     }
+ 
++    /// Whether unused scalar outputs of ordinary subqueries may be skipped.
++    /// SQLite permits this even for application functions with side effects.
++    /// Other dialects retain evaluation unless they explicitly opt in.
++    fn elides_unused_subquery_results(&self) -> bool {
++        false
++    }
++
+     /// Whether preparing against a loaded schema first adopts another
+     /// connection's changes. SQLite keeps its cache until execution or an
+     /// unresolved schema lookup requires a refresh.
+diff --git a/core/ext/function.rs b/core/ext/function.rs
+index 3925cb711..1f1f9d815 100644
+--- a/core/ext/function.rs
++++ b/core/ext/function.rs
+@@ -26,6 +26,7 @@ impl ExternalFunc {
+         arity.validate()?;
+         Ok(Self {
+             name,
++            access: crate::function::FunctionAccess::default(),
+             func: ExtFunc::NativeScalar {
+                 arity,
+                 deterministic,
+@@ -114,6 +115,7 @@ impl ExternalFunc {
+         Self::validate_arg_count(argc)?;
+         Ok(Self {
+             name,
++            access: crate::function::FunctionAccess::default(),
+             func: ExtFunc::NativeAggregate {
+                 argc,
+                 function: Arc::new(function),
+diff --git a/core/function.rs b/core/function.rs
+index cbe891e63..89c7d0c15 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -22,9 +22,18 @@ pub trait Deterministic: std::fmt::Display {
+     fn is_deterministic(&self) -> bool;
+ }
+ 
++/// Restrictions apply to the selected registration, including its arity.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct FunctionAccess {
++    pub direct_only: bool,
++    pub innocuous: bool,
++}
++
++#[derive(Clone)]
+ pub struct ExternalFunc {
+     pub name: String,
+     pub func: ExtFunc,
++    pub access: FunctionAccess,
+ }
+ 
+ /// A collation that an application registered on a connection: a callback
+@@ -303,6 +312,7 @@ impl ExternalFunc {
+         Self::validate_arg_count(argc)?;
+         Ok(Self {
+             name,
++            access: FunctionAccess::default(),
+             func: ExtFunc::Scalar {
+                 context,
+                 argc,
+@@ -328,6 +338,7 @@ impl ExternalFunc {
+         Self::validate_arg_count(argc)?;
+         Ok(Self {
+             name,
++            access: FunctionAccess::default(),
+             func: ExtFunc::Aggregate {
+                 context,
+                 argc,
+diff --git a/core/incremental/vdbe_maintenance.rs b/core/incremental/vdbe_maintenance.rs
+index ccbbb8f3e..8a88616d4 100644
+--- a/core/incremental/vdbe_maintenance.rs
++++ b/core/incremental/vdbe_maintenance.rs
+@@ -266,6 +266,7 @@ fn build_plan_for_connection(
+         None,
+         RoleId::SUPERUSER,
+         crate::statement::StatementOrigin::InternalHelper,
++        connection.get_trusted_schema(),
+     );
+     // Re-planning for maintenance must resolve the view's unqualified table
+     // names the same way CREATE did: within the view's own database, never
+diff --git a/core/incremental/vdbe_maintenance/aggregate.rs b/core/incremental/vdbe_maintenance/aggregate.rs
+index cff7f0660..bd68f1525 100644
+--- a/core/incremental/vdbe_maintenance/aggregate.rs
++++ b/core/incremental/vdbe_maintenance/aggregate.rs
+@@ -184,6 +184,7 @@ fn emit_group_aggregate_rows(
+         None,
+         RoleId::SUPERUSER,
+         crate::statement::StatementOrigin::InternalHelper,
++        connection.get_trusted_schema(),
+     );
+ 
+     turso_assert!(
+diff --git a/core/incremental/vdbe_maintenance/join.rs b/core/incremental/vdbe_maintenance/join.rs
+index 57ae57b91..9ab13f42e 100644
+--- a/core/incremental/vdbe_maintenance/join.rs
++++ b/core/incremental/vdbe_maintenance/join.rs
+@@ -544,6 +544,7 @@ pub(super) fn emit_inner_join(
+         None,
+         RoleId::SUPERUSER,
+         crate::statement::StatementOrigin::InternalHelper,
++        connection.get_trusted_schema(),
+     );
+ 
+     let emit_eph_insert = |program: &mut ProgramBuilder| {
+@@ -797,6 +798,7 @@ pub(super) fn emit_semi_or_anti_join(
+         None,
+         RoleId::SUPERUSER,
+         crate::statement::StatementOrigin::InternalHelper,
++        connection.get_trusted_schema(),
+     );
+ 
+     let state_cursor = program.alloc_cursor_id(CursorType::BTreeTable(state_table.clone()));
+diff --git a/core/incremental/vdbe_maintenance/linear.rs b/core/incremental/vdbe_maintenance/linear.rs
+index 28be6858e..8be19d082 100644
+--- a/core/incremental/vdbe_maintenance/linear.rs
++++ b/core/incremental/vdbe_maintenance/linear.rs
+@@ -50,6 +50,7 @@ pub(super) fn emit_filter(
+         None,
+         RoleId::SUPERUSER,
+         crate::statement::StatementOrigin::InternalHelper,
++        connection.get_trusted_schema(),
+     );
+     let (table_references, binding_remap) = stream_table_references(program, &input.schema);
+ 
+@@ -399,6 +400,7 @@ fn emit_project_rows(
+         None,
+         RoleId::SUPERUSER,
+         crate::statement::StatementOrigin::InternalHelper,
++        connection.get_trusted_schema(),
+     );
+     let (table_references, binding_remap) = stream_table_references(program, &input.schema);
+ 
+diff --git a/core/pragma.rs b/core/pragma.rs
+index be016f2a3..df97be46c 100644
+--- a/core/pragma.rs
++++ b/core/pragma.rs
+@@ -173,6 +173,10 @@ pub fn pragma_for(pragma: &PragmaName) -> Pragma {
+             PragmaFlags::Result0 | PragmaFlags::NoColumns1,
+             &["recursive_triggers"],
+         ),
++        TrustedSchema => Pragma::new(
++            PragmaFlags::Result0 | PragmaFlags::NoColumns1,
++            &["trusted_schema"],
++        ),
+         QueryOnly => Pragma::new(
+             PragmaFlags::Result0 | PragmaFlags::NoColumns1,
+             &["query_only"],
+diff --git a/core/schema.rs b/core/schema.rs
+index c47ac29bc..1e51b241b 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -1870,6 +1870,51 @@ impl Schema {
+         Ok(())
+     }
+ 
++    /// Access checks run once for each newly loaded connection-local schema.
++    /// Missing callbacks are retained; disallowed registrations corrupt the
++    /// loaded definition. DEFAULT expressions are checked only when evaluated.
++    pub(crate) fn validate_function_access(
++        &self,
++        dialect: &dyn crate::dialect::Dialect,
++        syms: &SymbolTable,
++        database_id: usize,
++        trusted_schema: bool,
++    ) -> Result<()> {
++        let validate = |expr: &Expr, object: &str| {
++            validate_loaded_function_access(
++                expr,
++                object,
++                dialect,
++                syms,
++                database_id,
++                trusted_schema,
++            )
++        };
++        for table in self.all_tables() {
++            if let Table::BTree(table) = table.as_ref() {
++                for column in table.columns() {
++                    if let Some(expr) = column.generated_expr() {
++                        validate(expr, &table.name)?;
++                    }
++                }
++                for check in &table.check_constraints {
++                    validate(&check.expr, &table.name)?;
++                }
++            }
++        }
++        for index in self.all_indexes() {
++            for column in &index.columns {
++                if let Some(expr) = column.expression() {
++                    validate(expr, &index.name)?;
++                }
++            }
++            if let Some(expr) = &index.where_clause {
++                validate(expr, &index.name)?;
++            }
++        }
++        Ok(())
++    }
++
+     /// The indexes of every namespace of the schema, to change.
+     pub fn all_indexes_mut(&mut self) -> impl Iterator<Item = &mut Arc<Index>> {
+         self.namespaces
+@@ -7422,8 +7467,7 @@ pub(crate) fn validate_schema_function_calls(
+     walk_expr(expr, &mut |expr| -> Result<WalkControl> {
+         let empty: &[Box<Expr>] = &[];
+         let (name, argc, args) = match expr {
+-            Expr::FunctionCall { filter_over, .. }
+-            | Expr::FunctionCallStar { filter_over, .. }
++            Expr::FunctionCall { filter_over, .. } | Expr::FunctionCallStar { filter_over, .. }
+                 if filter_over.over_clause.is_some() =>
+             {
+                 bail_parse_error!("window functions prohibited in {context}");
+@@ -7480,6 +7524,55 @@ fn validate_loaded_schema_functions(
+     .map_err(|error| LimboError::Corrupt(format!("malformed database schema ({object}) - {error}")))
+ }
+ 
++fn validate_loaded_function_access(
++    expr: &Expr,
++    object: &str,
++    dialect: &dyn crate::dialect::Dialect,
++    syms: &SymbolTable,
++    database_id: usize,
++    trusted_schema: bool,
++) -> Result<()> {
++    if database_id == crate::TEMP_DB_ID {
++        return Ok(());
++    }
++    walk_expr(expr, &mut |expr| -> Result<WalkControl> {
++        let (name, argc) = match expr {
++            Expr::FunctionCall { name, args, .. } => (name.as_str(), args.len()),
++            Expr::FunctionCallStar { name, .. } => (name.as_str(), 0),
++            Expr::Like { op, escape, .. } => (
++                match op {
++                    ast::LikeOperator::Like => "like",
++                    ast::LikeOperator::Glob => "glob",
++                    ast::LikeOperator::Match => "match",
++                    ast::LikeOperator::Regexp => "regexp",
++                },
++                if escape.is_some() { 3 } else { 2 },
++            ),
++            Expr::Literal(ast::Literal::CurrentDate) => ("current_date", 0),
++            Expr::Literal(ast::Literal::CurrentTime) => ("current_time", 0),
++            Expr::Literal(ast::Literal::CurrentTimestamp) => ("current_timestamp", 0),
++            _ => return Ok(WalkControl::Continue),
++        };
++        let function = if dialect.application_functions_override_builtins() {
++            syms.resolve_sql_function_with(name, argc, || dialect.resolve_function(name, argc))?
++        } else {
++            dialect
++                .resolve_function(name, argc)?
++                .or_else(|| syms.resolve_function(name, argc).map(Func::External))
++        };
++        crate::translate::catalog::CatalogContext::check_function_access(
++            function.as_ref(),
++            database_id,
++            trusted_schema,
++        )?;
++        Ok(WalkControl::Continue)
++    })
++    .map_err(|error| {
++        LimboError::Corrupt(format!("malformed database schema ({object}) - {error}"))
++    })?;
++    Ok(())
++}
++
+ fn validate_loaded_table_functions(
+     table: &BTreeTable,
+     dialect: &dyn crate::dialect::Dialect,
+@@ -9756,7 +9849,7 @@ impl Index {
+     /// then column_table_pos_to_index_pos(1) returns Some(0)
+     pub fn column_table_pos_to_index_pos(&self, table_pos: usize) -> Option<usize> {
+         self.record_columns()
+-            .position(|c| c.pos_in_table == table_pos && c.expr.is_none())
++            .position(|c| c.pos_in_table == table_pos && c.expression().is_none())
+     }
+ 
+     /// Given an expression, return the position in the index if it matches an expression index column.
+@@ -9764,8 +9857,7 @@ impl Index {
+     /// expression to resemble the stored index expression (e.g. unqualified column names).
+     pub fn expression_to_index_pos(&self, expr: &Expr) -> Option<usize> {
+         self.columns.iter().position(|c| {
+-            c.expr
+-                .as_ref()
++            c.expression()
+                 .is_some_and(|e| exprs_are_equivalent(e, expr))
+         })
+     }
+diff --git a/core/schema/load.rs b/core/schema/load.rs
+index f7612ec82..8d967db05 100644
+--- a/core/schema/load.rs
++++ b/core/schema/load.rs
+@@ -188,6 +188,12 @@ impl SchemaLoader {
+     pub(crate) fn run(&mut self, conn: &Arc<Connection>) -> IOResultOr<()> {
+         loop {
+             if self.statement.is_none() && !self.prepare_next_statement(conn)? {
++                self.load.schema.validate_function_access(
++                    conn.dialect().as_ref(),
++                    &conn.syms.read(),
++                    crate::MAIN_DB_ID,
++                    conn.get_trusted_schema(),
++                )?;
+                 return Ok(IOResult::Done(()));
+             }
+             let step = self
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index 3113d2cb5..fbbf7f1a4 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -472,6 +472,7 @@ fn emit_column_constraints_validation(
+         &dml_ctx,
+         resolver,
+         &resolved_table_arc,
++        namespace.database_id,
+     )?;
+     let result_reg = dml_ctx.to_column_reg(new_column_idx);
+ 
+@@ -554,6 +555,7 @@ fn emit_column_constraints_validation(
+             check_halt_on_error,
+             skip_row_label,
+             Some(&table_references),
++            namespace.database_id,
+         )?;
+     }
+ 
+@@ -1073,6 +1075,9 @@ pub fn translate_alter_table(
+                     match &c.constraint {
+                         ast::ColumnConstraint::Generated { expr, .. } => {
+                             crate::schema::validate_generated_expr(expr)?;
++                            resolver
++                                .catalog
++                                .check_schema_expression(expr, database_id)?;
+                             validate_generated_function_calls(expr, &resolver.catalog)?;
+                             // FIXME(pg-catalog): HACK. See refuse_timestamp_timestamptz_comparison_in_schema_expr.
+                             crate::translate::collate::refuse_timestamp_timestamptz_comparison_in_schema_expr(
+@@ -1165,6 +1170,9 @@ pub fn translate_alter_table(
+                             .iter()
+                             .filter_map(|c| c.name.as_deref())
+                             .collect();
++                        resolver
++                            .catalog
++                            .check_schema_expression(expr, database_id)?;
+                         validate_check_expr(expr, &btree.name, &column_names, &resolver.catalog)?;
+                         btree.check_constraints.push(CheckConstraint::new(
+                             constraint.name.as_ref(),
+@@ -1666,6 +1674,9 @@ pub fn translate_alter_table(
+                 for constraint in &definition.constraints {
+                     if let ast::ColumnConstraint::Generated { expr, .. } = &constraint.constraint {
+                         crate::schema::validate_generated_expr(expr)?;
++                        resolver
++                            .catalog
++                            .check_schema_expression(expr, database_id)?;
+                         validate_generated_function_calls(expr, &resolver.catalog)?;
+                     }
+                 }
+@@ -1719,6 +1730,9 @@ pub fn translate_alter_table(
+                     .collect();
+                 for constraint in &definition.constraints {
+                     if let ast::ColumnConstraint::Check { expr, .. } = &constraint.constraint {
++                        resolver
++                            .catalog
++                            .check_schema_expression(expr, database_id)?;
+                         validate_check_expr(expr, &table.name, &column_names, &resolver.catalog)?;
+                     }
+                 }
+diff --git a/core/translate/catalog.rs b/core/translate/catalog.rs
+index fa4c766e4..b6231a22c 100644
+--- a/core/translate/catalog.rs
++++ b/core/translate/catalog.rs
+@@ -23,6 +23,10 @@ pub(crate) struct CatalogContext<'a> {
+     non_main_schema_cache: RefCell<HashMap<usize, Arc<Schema>>>,
+     pub symbol_table: &'a SymbolTable,
+     pub enable_custom_types: bool,
++    pub trusted_schema: bool,
++    /// Present during statement compilation, absent while loading schema rows.
++    /// A cold schema error takes precedence over a use-time access error.
++    pub(crate) function_schema_checks: Option<&'a crate::sync::Mutex<rustc_hash::FxHashSet<usize>>>,
+     /// Schema dialect of the database being compiled against; used when a
+     /// fresh placeholder schema must be constructed during resolution.
+     pub dialect: Arc<dyn crate::dialect::Dialect>,
+@@ -79,6 +83,7 @@ impl<'a> CatalogContext<'a> {
+         enable_custom_types: bool,
+         dialect: Arc<dyn crate::dialect::Dialect>,
+         search_path: Option<&[String]>,
++        trusted_schema: bool,
+     ) -> Self {
+         let has_temp_schema = temp_database.read().is_some();
+         Self {
+@@ -90,6 +95,8 @@ impl<'a> CatalogContext<'a> {
+             non_main_schema_cache: RefCell::new(HashMap::default()),
+             symbol_table,
+             enable_custom_types,
++            trusted_schema,
++            function_schema_checks: None,
+             dialect,
+             database_scope: RefCell::new(None),
+             has_temp_schema,
+@@ -111,6 +118,8 @@ impl<'a> CatalogContext<'a> {
+             non_main_schema_cache: RefCell::new(HashMap::default()),
+             symbol_table: self.symbol_table,
+             enable_custom_types: self.enable_custom_types,
++            trusted_schema: self.trusted_schema,
++            function_schema_checks: self.function_schema_checks,
+             dialect: self.dialect.clone(),
+             database_scope: RefCell::new(self.database_scope.borrow().clone()),
+             has_temp_schema: self.has_temp_schema,
+@@ -175,21 +184,142 @@ impl<'a> CatalogContext<'a> {
+         func_name: &str,
+         arg_count: usize,
+     ) -> Result<Option<Func>, LimboError> {
+-        if self.dialect.application_functions_override_builtins() {
+-            return self
+-                .symbol_table
++        let function = if self.dialect.application_functions_override_builtins() {
++            self.symbol_table
+                 .resolve_sql_function_with(func_name, arg_count, || {
+                     self.dialect.resolve_function(func_name, arg_count)
+-                });
++                })?
++        } else {
++            // Other dialects keep their builtin precedence.
++            match self.dialect.resolve_function(func_name, arg_count)? {
++                Some(func) => Some(func),
++                None => self
++                    .symbol_table
++                    .resolve_function(func_name, arg_count)
++                    .map(Func::External),
++            }
++        };
++        if let Some(scope) = self.database_scope.borrow().as_ref() {
++            let database_id = scope.namespace.database_id;
++            if let Err(error) =
++                Self::check_function_access(function.as_ref(), database_id, self.trusted_schema)
++            {
++                if self
++                    .function_schema_checks
++                    .is_some_and(|checked| !checked.lock().contains(&database_id))
++                {
++                    self.with_schema(database_id, |schema| {
++                        schema.validate_function_registrations(
++                            self.dialect.as_ref(),
++                            self.symbol_table,
++                        )?;
++                        schema.validate_function_access(
++                            self.dialect.as_ref(),
++                            self.symbol_table,
++                            database_id,
++                            self.trusted_schema,
++                        )
++                    })?;
++                }
++                return Err(error);
++            }
+         }
+-        // Other dialects keep their builtin precedence.
+-        match self.dialect.resolve_function(func_name, arg_count)? {
+-            Some(func) => Ok(Some(func)),
+-            None => Ok(self
+-                .symbol_table
+-                .resolve_function(func_name, arg_count)
+-                .map(Func::External)),
++        Ok(function)
++    }
++
++    /// Check before planning can discard a view projection or trigger body.
++    pub(crate) fn check_expr_function_access(&self, expr: &ast::Expr) -> Result<()> {
++        if self.database_scope.borrow().is_none() {
++            return Ok(());
+         }
++        let (name, argc) = match expr {
++            ast::Expr::FunctionCall { name, args, .. } => (name.as_str(), args.len()),
++            ast::Expr::FunctionCallStar { name, .. } => (name.as_str(), 0),
++            ast::Expr::Like { op, escape, .. } => (
++                match op {
++                    ast::LikeOperator::Like => "like",
++                    ast::LikeOperator::Glob => "glob",
++                    ast::LikeOperator::Match => "match",
++                    ast::LikeOperator::Regexp => "regexp",
++                },
++                if escape.is_some() { 3 } else { 2 },
++            ),
++            ast::Expr::Literal(ast::Literal::CurrentDate) => ("current_date", 0),
++            ast::Expr::Literal(ast::Literal::CurrentTime) => ("current_time", 0),
++            ast::Expr::Literal(ast::Literal::CurrentTimestamp) => ("current_timestamp", 0),
++            _ => return Ok(()),
++        };
++        self.resolve_function(name, argc)?;
++        Ok(())
++    }
++
++    pub(crate) fn check_schema_expression(
++        &self,
++        expr: &ast::Expr,
++        database_id: usize,
++    ) -> Result<()> {
++        self.with_database_scope(
++            NamespaceRef::root_of(database_id),
++            "expression",
++            String::new(),
++            || {
++                crate::translate::expr::walk_expr(expr, &mut |expr| {
++                    self.check_expr_function_access(expr)?;
++                    Ok(crate::translate::expr::WalkControl::Continue)
++                })?;
++                Ok(())
++            },
++        )
++    }
++
++    pub(crate) fn check_virtual_column_access(
++        &self,
++        table: &crate::schema::BTreeTable,
++        column: usize,
++        database_id: usize,
++    ) -> Result<()> {
++        if !table.columns()[column].is_virtual_generated() {
++            return Ok(());
++        }
++        let mut pending = vec![column];
++        let mut checked = vec![false; table.columns().len()];
++        while let Some(column) = pending.pop() {
++            if checked[column] {
++                continue;
++            }
++            checked[column] = true;
++            let crate::schema::GeneratedType::Virtual { expr, .. } =
++                table.columns()[column].generated_type()
++            else {
++                continue;
++            };
++            self.check_schema_expression(expr, database_id)?;
++            crate::translate::expr::walk_expr(expr, &mut |expr| {
++                if let ast::Expr::Column { table, column, .. } = expr {
++                    if table.is_self_table() {
++                        pending.push(*column);
++                    }
++                }
++                Ok(crate::translate::expr::WalkControl::Continue)
++            })?;
++        }
++        Ok(())
++    }
++
++    pub(crate) fn check_function_access(
++        function: Option<&Func>,
++        database_id: usize,
++        trusted_schema: bool,
++    ) -> Result<()> {
++        if database_id == crate::TEMP_DB_ID {
++            return Ok(());
++        }
++        if let Some(Func::External(function)) = function {
++            if function.access.direct_only || (!trusted_schema && !function.access.innocuous) {
++                crate::bail_parse_error!("unsafe use of {}()", function.name);
++            }
++        }
++        Ok(())
+     }
+ 
+     pub fn resolve_collation(&self, name: &str) -> Result<TextCollation> {
+diff --git a/core/translate/emitter/delete.rs b/core/translate/emitter/delete.rs
+index fd851c5b4..a9ea21901 100644
+--- a/core/translate/emitter/delete.rs
++++ b/core/translate/emitter/delete.rs
+@@ -9,8 +9,8 @@ use crate::{
+         emitter::{
+             emit_cdc_autocommit_commit, emit_cdc_full_record, emit_cdc_insns,
+             emit_index_column_value_old_image, emit_partial_index_where_old_image,
+-            emit_program_for_select, gencol::emit_row_from_cursor, get_triggers_including_temp,
+-            has_triggers_including_temp, OperationMode, TriggerTime,
++            emit_program_for_select, get_triggers_including_temp, has_triggers_including_temp,
++            OperationMode, TriggerTime,
+         },
+         eqp::eqp_detail_for_table_op,
+         expr::{
+@@ -478,6 +478,7 @@ pub fn emit_fk_child_decrement_for_key(
+         child_rowid_reg,
+         child_positions.iter().copied(),
+         resolver,
++        database_id,
+     )?;
+ 
+     // Fast path: if any FK column is NULL can't be a violation
+@@ -700,6 +701,7 @@ fn emit_delete_insns<'a>(
+                 internal_id,
+                 column_index,
+                 start_reg + reg_offset,
++                unsafe { (*table_reference).namespace.database_id },
+             )?;
+         }
+         if index.has_rowid {
+@@ -859,6 +861,7 @@ fn emit_delete_row_common(
+                 main_table_cursor_id,
+                 internal_id,
+                 &index,
++                delete_namespace.database_id,
+             )?
+             .map(|where_reg| {
+                 let skip_label = program.allocate_label();
+@@ -880,6 +883,7 @@ fn emit_delete_row_common(
+                     internal_id,
+                     column_index,
+                     start_reg + reg_offset,
++                    delete_namespace.database_id,
+                 )?;
+             }
+             if index.has_rowid {
+@@ -1183,24 +1187,19 @@ fn emit_deleted_row(
+ ) -> Result<()> {
+     let column_regs: Vec<usize> =
+         (columns_start_reg..columns_start_reg + table.columns().len()).collect();
+-    match table.btree() {
+-        Some(btree_table) => {
+-            emit_row_from_cursor(program, &btree_table, cursor_id, &column_regs, resolver)
+-        }
+-        None => {
+-            for (i, column) in table.columns().iter().enumerate() {
+-                emit_table_column(
+-                    program,
+-                    cursor_id,
+-                    table.internal_id,
+-                    table_references,
+-                    column,
+-                    i,
+-                    column_regs[i],
+-                    resolver,
+-                )?;
+-            }
+-            Ok(())
+-        }
++    // Read each OLD column as a column expression. A dependent virtual
++    // column evaluates its virtual inputs again, as a normal column read does.
++    for (i, column) in table.columns().iter().enumerate() {
++        emit_table_column(
++            program,
++            cursor_id,
++            table.internal_id,
++            table_references,
++            column,
++            i,
++            column_regs[i],
++            resolver,
++        )?;
+     }
++    Ok(())
+ }
+diff --git a/core/translate/emitter/gencol.rs b/core/translate/emitter/gencol.rs
+index 15898f914..8f78f2915 100644
+--- a/core/translate/emitter/gencol.rs
++++ b/core/translate/emitter/gencol.rs
+@@ -17,6 +17,7 @@ pub(crate) fn emit_row_from_cursor(
+     cursor_id: usize,
+     column_regs: &[usize],
+     resolver: &Resolver,
++    database_id: usize,
+ ) -> Result<()> {
+     let columns = table.columns();
+     for (idx, column) in columns.iter().enumerate() {
+@@ -38,6 +39,7 @@ pub(crate) fn emit_row_from_cursor(
+         &dml_ctx,
+         resolver,
+         table,
++        database_id,
+     )
+ }
+ 
+@@ -63,6 +65,7 @@ pub fn compute_generated_columns(
+     dml_ctx: &DmlColumnContext,
+     resolver: &Resolver,
+     table: &Arc<BTreeTable>,
++    database_id: usize,
+ ) -> Result<()> {
+     emit_generated_columns(
+         program,
+@@ -71,6 +74,7 @@ pub fn compute_generated_columns(
+         resolver,
+         table,
+         GeneratedColumns::All,
++        database_id,
+     )
+ }
+ 
+@@ -82,6 +86,7 @@ pub fn compute_virtual_columns(
+     dml_ctx: &DmlColumnContext,
+     resolver: &Resolver,
+     table: &Arc<BTreeTable>,
++    database_id: usize,
+ ) -> Result<()> {
+     emit_generated_columns(
+         program,
+@@ -90,6 +95,7 @@ pub fn compute_virtual_columns(
+         resolver,
+         table,
+         GeneratedColumns::VirtualOnly,
++        database_id,
+     )
+ }
+ 
+@@ -106,6 +112,7 @@ fn emit_generated_columns(
+     resolver: &Resolver,
+     table: &Arc<BTreeTable>,
+     which: GeneratedColumns,
++    database_id: usize,
+ ) -> Result<()> {
+     let ctx = SelfTableContext::ForDML {
+         dml_ctx: dml_ctx.clone(),
+@@ -118,6 +125,9 @@ fn emit_generated_columns(
+                 GeneratedType::Stored { expr, .. } if which == GeneratedColumns::All => expr,
+                 GeneratedType::Stored { .. } | GeneratedType::NotGenerated => continue,
+             };
++            resolver
++                .catalog
++                .check_schema_expression(expr, database_id)?;
+             let target_reg = dml_ctx.to_column_reg(idx);
+             let stores_value = dml_ctx.holds_stored_value(idx);
+             // FIXME(registered-types): The generation expression is translated without the binding pass, so a string literal next to a bytea in it is not read as bytea. The dialect refuses a bare string literal compared with such a value (`check_string_literal_comparison`). A typed expression tree that every context analyzes once replaces this.
+diff --git a/core/translate/emitter/mod.rs b/core/translate/emitter/mod.rs
+index 80ff600c2..5833a2c9c 100644
+--- a/core/translate/emitter/mod.rs
++++ b/core/translate/emitter/mod.rs
+@@ -406,6 +406,7 @@ impl Resolver<'static> {
+             None,
+             RoleId::SUPERUSER,
+             StatementOrigin::InternalHelper,
++            true,
+         )
+     }
+ }
+@@ -436,6 +437,7 @@ impl<'a> Resolver<'a> {
+         search_path: Option<&[String]>,
+         row_security_role: RoleId,
+         origin: StatementOrigin,
++        trusted_schema: bool,
+     ) -> Self {
+         Self {
+             catalog: CatalogContext::new(
+@@ -448,6 +450,7 @@ impl<'a> Resolver<'a> {
+                 enable_custom_types,
+                 dialect,
+                 search_path,
++                trusted_schema,
+             ),
+             expr_to_reg_cache_enabled: false,
+             expr_to_reg_cache: Vec::new(),
+@@ -2038,8 +2041,7 @@ pub fn emit_cdc_explicit_commit_insns(
+     });
+ 
+     // A COMMIT record has no associated table, so pass `None` (no self-exclusion check).
+-    if let Some((cdc_cursor_id, _)) =
+-        prepare_cdc_cursor(program, schema, crate::MAIN_DB_ID, None)?
++    if let Some((cdc_cursor_id, _)) = prepare_cdc_cursor(program, schema, crate::MAIN_DB_ID, None)?
+     {
+         // The conditional Transaction above owns this statement's write and
+         // rollback journal. A prologue Transaction would open the journal a
+@@ -2188,6 +2190,7 @@ pub(crate) fn emit_columns_and_dependencies(
+     rowid_reg: usize,
+     target_columns: impl IntoIterator<Item = usize>,
+     resolver: &Resolver,
++    database_id: usize,
+ ) -> Result<DmlColumnContext> {
+     // A foreign key may name the same column twice, e.g. FOREIGN KEY(a,a).
+     let mut targets: Vec<usize> = Vec::new();
+@@ -2271,6 +2274,7 @@ pub(crate) fn emit_columns_and_dependencies(
+         &dml_ctx,
+         resolver,
+         &table_arc,
++        database_id,
+     )?;
+ 
+     Ok(dml_ctx)
+@@ -2286,8 +2290,12 @@ pub(crate) fn emit_index_column_value_old_image(
+     table_internal_id: TableInternalId,
+     idx_col: &IndexColumn,
+     dest_reg: usize,
++    database_id: usize,
+ ) -> Result<()> {
+     if let Some(expr) = idx_col.expression() {
++        resolver
++            .catalog
++            .check_schema_expression(expr, database_id)?;
+         let mut expr = expr.clone();
+         bind_and_rewrite_expr(
+             &mut expr,
+@@ -2346,7 +2354,13 @@ pub(crate) fn emit_partial_index_where_old_image(
+     table_cursor_id: usize,
+     table_internal_id: TableInternalId,
+     index: &Index,
++    database_id: usize,
+ ) -> Result<Option<usize>> {
++    if let Some(expr) = &index.where_clause {
++        resolver
++            .catalog
++            .check_schema_expression(expr, database_id)?;
++    }
+     let Some(where_clause) = index.bind_where_expr(Some(table_references), resolver)? else {
+         return Ok(None);
+     };
+@@ -2398,6 +2412,7 @@ fn emit_index_column_value_new_image(
+     dest_reg: usize,
+     layout: &ColumnLayout,
+     table: &Arc<BTreeTable>,
++    database_id: usize,
+ ) -> Result<()> {
+     if let Some(expr) = idx_col.expression() {
+         let expr = expr.clone();
+@@ -2420,6 +2435,7 @@ fn emit_index_column_value_new_image(
+             &column_regs,
+             table,
+             dest_reg,
++            database_id,
+         )?;
+     } else {
+         let col_in_table = columns
+@@ -2579,10 +2595,16 @@ pub(crate) fn emit_check_constraints<'a>(
+     halt_on_error: Option<ResolveType>,
+     skip_row_label: BranchOffset,
+     referenced_tables: Option<&TableReferences>,
++    database_id: usize,
+ ) -> Result<()> {
+     if connection.check_constraints_ignored() || check_constraints.is_empty() {
+         return Ok(());
+     }
++    for check in check_constraints {
++        resolver
++            .catalog
++            .check_schema_expression(&check.expr, database_id)?;
++    }
+     with_columns_in_registers(
+         program,
+         resolver,
+diff --git a/core/translate/emitter/update.rs b/core/translate/emitter/update.rs
+index fe3bced1e..f7a8dc247 100644
+--- a/core/translate/emitter/update.rs
++++ b/core/translate/emitter/update.rs
+@@ -581,6 +581,7 @@ fn emit_notnull_constraint_check(
+     or_conflict: ResolveType,
+     skip_row_label: BranchOffset,
+     resolver: &Resolver,
++    database_id: usize,
+ ) -> crate::Result<()> {
+     let description = || {
+         format!(
+@@ -601,6 +602,9 @@ fn emit_notnull_constraint_check(
+         }
+         ResolveType::Replace => {
+             if let Some(default_expr) = table_column.default.as_ref() {
++                resolver
++                    .catalog
++                    .check_schema_expression(default_expr, database_id)?;
+                 let continue_label = program.allocate_label();
+                 program.emit_insn(Insn::NotNull {
+                     reg: target_reg,
+@@ -770,6 +774,7 @@ fn emit_replace_delete<'a>(
+             target_table_cursor_id,
+             internal_id,
+             other_index,
++            update_database_id,
+         )?
+         .map(|where_reg| {
+             let label = program.allocate_label();
+@@ -792,6 +797,7 @@ fn emit_replace_delete<'a>(
+                 internal_id,
+                 column_index,
+                 other_start_reg + reg_offset,
++                update_database_id,
+             )?;
+         }
+ 
+@@ -971,6 +977,7 @@ fn emit_update_column_values<'a>(
+                             notnull_conflict_resolution(program, table_column),
+                             skip_row_label,
+                             &t_ctx.resolver,
++                            column_ctx.target_table.namespace.database_id,
+                         )?;
+                     }
+                     program.emit_insn(Insn::MustBeInt {
+@@ -1039,6 +1046,7 @@ fn emit_update_column_values<'a>(
+                             notnull_conflict_resolution(program, table_column),
+                             skip_row_label,
+                             &t_ctx.resolver,
++                            column_ctx.target_table.namespace.database_id,
+                         )?;
+                     }
+                 }
+@@ -1176,6 +1184,7 @@ fn emit_deferred_notnull_checks<'a>(
+             notnull_conflict_resolution(program, table_column),
+             skip_row_label,
+             &t_ctx.resolver,
++            column_ctx.target_table.namespace.database_id,
+         )?;
+     }
+     Ok(())
+@@ -1594,6 +1603,7 @@ fn emit_update_insns<'a>(
+                     target_table_cursor_id,
+                     &regs,
+                     &t_ctx.resolver,
++                    target_table.namespace.database_id,
+                 )?;
+                 regs.push(beg);
+                 Some(regs)
+@@ -1635,6 +1645,7 @@ fn emit_update_insns<'a>(
+                         &new_ctx,
+                         &t_ctx.resolver,
+                         btree,
++                        target_table.namespace.database_id,
+                     )?;
+                 }
+ 
+@@ -1835,6 +1846,7 @@ fn emit_update_insns<'a>(
+                 &dml_ctx,
+                 &t_ctx.resolver,
+                 btree,
++                target_table.namespace.database_id,
+             )?;
+         }
+     }
+@@ -1948,6 +1960,7 @@ fn emit_update_insns<'a>(
+                     &dml_ctx,
+                     &t_ctx.resolver,
+                     &btree_table,
++                    target_table.namespace.database_id,
+                 )?;
+             }
+ 
+@@ -2042,6 +2055,7 @@ fn emit_update_insns<'a>(
+                 check_halt_on_error,
+                 skip_row_label,
+                 Some(&check_constraint_tables),
++                target_table.namespace.database_id,
+             )?;
+         }
+     }
+@@ -2215,6 +2229,7 @@ fn emit_update_insns<'a>(
+                 target_table_cursor_id,
+                 internal_id,
+                 index,
++                update_database_id,
+             )?
+             .expect("index.where_clause was checked to be Some above");
+ 
+@@ -2250,6 +2265,7 @@ fn emit_update_insns<'a>(
+                 &column_regs,
+                 &bt,
+                 new_satisfied_reg,
++                update_database_id,
+             )?;
+ 
+             // now we have two registers that tell us whether or not the old and new values satisfy
+@@ -2281,6 +2297,7 @@ fn emit_update_insns<'a>(
+                     .table
+                     .btree()
+                     .expect("expected btree table: no indexes on virtual tables"),
++                update_database_id,
+             )?;
+         }
+         // last register is the rowid
+@@ -2751,6 +2768,7 @@ fn emit_update_insns<'a>(
+                 internal_id,
+                 column_index,
+                 delete_start_reg + reg_offset,
++                update_database_id,
+             )?;
+         }
+         if index.has_rowid {
+diff --git a/core/translate/expr/columns.rs b/core/translate/expr/columns.rs
+index 5cb850b10..84cdcd437 100644
+--- a/core/translate/expr/columns.rs
++++ b/core/translate/expr/columns.rs
+@@ -45,6 +45,24 @@ pub(super) fn do_emit_table_column(
+ ) -> Result<()> {
+     match column.generated_type() {
+         GeneratedType::Virtual { expr, .. } => {
++            if let SelfTableContext::ForSelect {
++                table_ref_id,
++                referenced_tables,
++            } = self_table_context
++            {
++                let namespace = referenced_tables
++                    .find_joined_table_by_internal_id(*table_ref_id)
++                    .map(|table| table.namespace)
++                    .or_else(|| {
++                        referenced_tables
++                            .find_outer_query_ref_by_internal_id(*table_ref_id)
++                            .map(|table| table.namespace)
++                    })
++                    .expect("a generated column belongs to a table in this query");
++                resolver
++                    .catalog
++                    .check_schema_expression(expr, namespace.database_id)?;
++            }
+             let end_column_emission = match self_table_context {
+                 SelfTableContext::ForSelect { .. } => {
+                     let end = program.allocate_label();
+diff --git a/core/translate/expr/custom_types.rs b/core/translate/expr/custom_types.rs
+index ceb946d04..2267d80d7 100644
+--- a/core/translate/expr/custom_types.rs
++++ b/core/translate/expr/custom_types.rs
+@@ -559,7 +559,11 @@ pub(crate) fn emit_dml_expr_index_value(
+     column_regs: &[usize],
+     table: &Arc<BTreeTable>,
+     dest_reg: usize,
++    database_id: usize,
+ ) -> Result<()> {
++    resolver
++        .catalog
++        .check_schema_expression(&expr, database_id)?;
+     crate::schema::resolve_gencol_expr_columns(&mut expr, columns)?;
+ 
+     let pairs = columns.iter().zip(column_regs.iter().copied());
+diff --git a/core/translate/expr/expr_type.rs b/core/translate/expr/expr_type.rs
+index 6cf8238d9..ad7b0bda5 100644
+--- a/core/translate/expr/expr_type.rs
++++ b/core/translate/expr/expr_type.rs
+@@ -1954,6 +1954,7 @@ mod tests {
+             None,
+             crate::security::roles::RoleId::SUPERUSER,
+             crate::statement::StatementOrigin::InternalHelper,
++            true,
+         );
+         let env = TypeEnv::new(None, &resolver);
+         let mismatches: Vec<String> = cases
+diff --git a/core/translate/expr/translator.rs b/core/translate/expr/translator.rs
+index 2f81d79da..782a2ebf6 100644
+--- a/core/translate/expr/translator.rs
++++ b/core/translate/expr/translator.rs
+@@ -2819,26 +2819,14 @@ fn translate_column_expr(
+                 let is_btree_index = index_cursor_id.is_some_and(|cid| {
+                     program.get_cursor_type(cid).is_some_and(|ct| ct.is_index())
+                 });
+-                // For non-outer-scope reads: an index can supply a
+-                // column's value only when the index actually
+-                // stores it. Presence in the index's column list
+-                // (`column_table_pos_to_index_pos`) is necessary
+-                // but not sufficient for VIRTUAL generated
+-                // columns — the index has a slot but the value
+-                // is only materialized when the index is
+-                // covering. For stored columns the slot implies
+-                // the value, so any in-index hit is fine.
++                // A generated column stored in an index has its computed value
++                // there even when another result column needs the table cursor.
+                 let read_from_index = if is_from_outer_query_scope {
+                     is_btree_index
+                 } else if is_btree_index {
+-                    let column_is_in_index = index
++                    index
+                         .as_ref()
+-                        .is_some_and(|idx| idx.column_table_pos_to_index_pos(*column).is_some());
+-                    let column_is_virtual = matches!(
+-                        table.get_column_at(*column).map(|c| c.generated_type()),
+-                        Some(GeneratedType::Virtual { .. })
+-                    );
+-                    column_is_in_index && (!column_is_virtual || use_covering_index)
++                        .is_some_and(|idx| idx.column_table_pos_to_index_pos(*column).is_some())
+                 } else {
+                     false
+                 };
+diff --git a/core/translate/fkeys.rs b/core/translate/fkeys.rs
+index bca60df1a..603a4e0c6 100644
+--- a/core/translate/fkeys.rs
++++ b/core/translate/fkeys.rs
+@@ -663,6 +663,7 @@ where
+                 child_rowid,
+                 child_positions.iter().copied(),
+                 resolver,
++                database_id,
+             )
+         })
+         .transpose()?;
+@@ -835,6 +836,7 @@ pub fn emit_parent_index_key_change_checks(
+                 old_rowid_reg,
+                 idx_target_cols,
+                 resolver,
++                database_id,
+             )
+         })
+         .transpose()?;
+@@ -1159,6 +1161,7 @@ fn build_parent_key(
+     parent_rowid_reg: usize,
+     dest_start: usize,
+     resolver: &Resolver,
++    database_id: usize,
+ ) -> Result<()> {
+     let some_fk_cols_are_virtual = parent_cols.iter().any(|pcol| {
+         parent_bt
+@@ -1178,6 +1181,7 @@ fn build_parent_key(
+                 parent_rowid_reg,
+                 fk_target_cols,
+                 resolver,
++                database_id,
+             )
+         })
+         .transpose()?;
+@@ -1252,6 +1256,7 @@ pub fn emit_fk_child_update_counters(
+             old_rowid_reg,
+             fk_col_positions.clone(),
+             resolver,
++            namespace.database_id,
+         )?;
+ 
+         for &pos in &fk_col_positions {
+@@ -1647,6 +1652,7 @@ fn emit_fk_delete_parent_existence_check_single(
+         parent_rowid_reg,
+         parent_key_start,
+         resolver,
++        database_id,
+     )?;
+ 
+     let skip_check = program.allocate_label();
+@@ -2312,6 +2318,15 @@ fn fire_fk_set_default(
+ ) -> Result<()> {
+     let db_name = child_namespace_name(resolver, fk_ref, database_id);
+     let child_cols = &fk_ref.fk.child_columns;
++    for name in child_cols {
++        if let Some((_, column)) = fk_ref.child_table.get_column(name) {
++            if let Some(expr) = &column.default {
++                resolver
++                    .catalog
++                    .check_schema_expression(expr, database_id)?;
++            }
++        }
++    }
+     let subprog_ctx = FkSubprogramContext::new(child_cols.len(), false);
+     let stmt = generate_set_default_stmt(
+         &fk_ref.child_table,
+@@ -2423,6 +2438,7 @@ impl ForeignKeyActions<PreparedFkDeleteAction> {
+                 parent_rowid_reg,
+                 key_regs_start,
+                 resolver,
++                database_id,
+             )?;
+ 
+             match fk_ref.fk.on_delete {
+diff --git a/core/translate/foreign_key_check.rs b/core/translate/foreign_key_check.rs
+index 15cfae445..42bf7c721 100644
+--- a/core/translate/foreign_key_check.rs
++++ b/core/translate/foreign_key_check.rs
+@@ -141,6 +141,7 @@ fn emit_check_of_child(
+         rowid_reg,
+         key_columns,
+         resolver,
++        database_id,
+     )?;
+ 
+     for (item, parent) in child.items.iter().zip(&parents) {
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index 3427dd6de..215fac6c4 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -204,6 +204,16 @@ pub fn translate_create_index(
+         .allows_qualified_columns_in_index_terms()
+         && !connection.is_nested_stmt())
+     .then_some(db_name.as_str());
++    for column in &columns {
++        resolver
++            .catalog
++            .check_schema_expression(&column.expr, database_id)?;
++    }
++    if let Some(expr) = &where_clause {
++        resolver
++            .catalog
++            .check_schema_expression(expr, database_id)?;
++    }
+     let columns = resolver.with_schema(database_id, |schema| {
+         resolve_sorted_columns_with_catalog(
+             &tbl,
+@@ -474,6 +484,24 @@ pub(crate) fn emit_refill_index(
+         }],
+         vec![],
+     );
++    for column in idx.record_columns() {
++        if let Some(expr) = column.expression() {
++            resolver
++                .catalog
++                .check_schema_expression(expr, namespace.database_id)?;
++        } else {
++            resolver.catalog.check_virtual_column_access(
++                tbl,
++                column.pos_in_table,
++                namespace.database_id,
++            )?;
++        }
++    }
++    if let Some(expr) = &idx.where_clause {
++        resolver
++            .catalog
++            .check_schema_expression(expr, namespace.database_id)?;
++    }
+     let where_clause = idx.bind_where_expr(Some(&mut table_references), resolver)?;
+ 
+     if idx
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index 3f8e1b0ea..eb152f7b4 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -569,6 +569,7 @@ pub fn translate_insert(
+         &columns,
+         ctx.num_values,
+         resolver.catalog.dialect.generates_integer_primary_keys(),
++        namespace.database_id,
+     )?;
+ 
+     translate_rows_and_open_tables(
+@@ -875,6 +876,7 @@ pub fn translate_insert(
+             &dml_ctx.with_form(DmlRowForm::Stored),
+             resolver,
+             &btree_table,
++            namespace.database_id,
+         )?;
+ 
+         if let Some(type_check_table) = maybe_type_check_table {
+@@ -940,6 +942,7 @@ pub fn translate_insert(
+         check_halt_on_error,
+         ctx.loop_labels.row_done,
+         Some(&table_references),
++        namespace.database_id,
+     )?;
+ 
+     // Build a list of upsert constraints/indexes we need to run preflight
+@@ -1331,6 +1334,7 @@ fn emit_new_row_for_before_triggers(
+             &dml_ctx,
+             resolver,
+             table,
++            insertion.database_id,
+         )?;
+     }
+ 
+@@ -1609,6 +1613,7 @@ fn emit_partial_index_check(
+         &column_regs,
+         table,
+         reg,
++        insertion.database_id,
+     )?;
+     let skip_label = program.allocate_label();
+     program.emit_insn(Insn::IfNot {
+@@ -2061,6 +2066,9 @@ fn emit_notnulls(
+         // or if the column has no default value, then the ABORT algorithm is used
+         if on_replace {
+             if let Some(default_expr) = column_mapping.column.default.as_ref() {
++                resolver
++                    .catalog
++                    .check_schema_expression(default_expr, ctx.namespace.database_id)?;
+                 let skip_label = program.allocate_label();
+ 
+                 program.emit_insn(Insn::NotNull {
+@@ -2345,17 +2353,25 @@ fn resolve_defaults_in_row(
+     table: &Table,
+     columns: &[ast::Name],
+     resolver: &Resolver,
+-) {
++    database_id: usize,
++) -> Result<()> {
+     let is_strict = table.is_strict();
+     for (i, expr) in row.iter_mut().enumerate() {
+         if !matches!(expr.as_ref(), Expr::Default) {
+             continue;
+         }
+         *expr = match insert_target_column(table, columns, i) {
+-            Some(col) => column_default_expr(col, is_strict, resolver),
++            Some(col) => {
++                let expr = column_default_expr(col, is_strict, resolver);
++                resolver
++                    .catalog
++                    .check_schema_expression(&expr, database_id)?;
++                expr
++            }
+             None => Box::new(ast::Expr::Literal(ast::Literal::Null)),
+         };
+     }
++    Ok(())
+ }
+ 
+ /// The column that the value at `position` of an INSERT row is written to.
+@@ -2429,18 +2445,29 @@ fn bind_insert(
+                     })
+                 })
+                 .collect();
++            for expr in &values {
++                resolver
++                    .catalog
++                    .check_schema_expression(expr, namespace.database_id)?;
++            }
+         }
+         InsertBody::Select(select, upsert_opt) => {
+             // Resolve Expr::Default in all VALUES rows before any compilation.
+             if let OneSelect::Values(values_expr) = &mut select.body.select {
+                 for row in values_expr.iter_mut() {
+-                    resolve_defaults_in_row(row, table, columns, resolver);
++                    resolve_defaults_in_row(row, table, columns, resolver, namespace.database_id)?;
+                 }
+             }
+             for compound in select.body.compounds.iter_mut() {
+                 if let OneSelect::Values(values_expr) = &mut compound.select {
+                     for row in values_expr.iter_mut() {
+-                        resolve_defaults_in_row(row, table, columns, resolver);
++                        resolve_defaults_in_row(
++                            row,
++                            table,
++                            columns,
++                            resolver,
++                            namespace.database_id,
++                        )?;
+                     }
+                 }
+             }
+@@ -2751,6 +2778,7 @@ pub static ROWID_COLUMN: std::sync::LazyLock<Column> = std::sync::LazyLock::new(
+ /// Represents how a table should be populated during an INSERT.
+ #[derive(Debug)]
+ pub struct Insertion<'a> {
++    database_id: usize,
+     /// The integer key ("rowid") provided to the VDBE.
+     key: InsertionKey<'a>,
+     /// Whether a NULL or missing `INTEGER PRIMARY KEY` gets a generated rowid.
+@@ -2876,6 +2904,7 @@ fn build_insertion<'a>(
+     columns: &'a [ast::Name],
+     num_values: usize,
+     generates_integer_primary_keys: bool,
++    database_id: usize,
+ ) -> Result<Insertion<'a>> {
+     let table_columns = table.columns();
+     let num_cols = table_columns.len();
+@@ -2998,6 +3027,7 @@ fn build_insertion<'a>(
+     }
+ 
+     Ok(Insertion {
++        database_id,
+         key: insertion_key,
+         generates_integer_primary_keys,
+         col_mappings: column_mappings,
+@@ -3105,6 +3135,7 @@ fn translate_rows_base<'short, 'long: 'short>(
+             &mut translate_value_fn,
+             resolver,
+             is_strict,
++            insertion.database_id,
+         )?;
+     }
+ 
+@@ -3128,6 +3159,7 @@ fn translate_key(
+             &mut translate_value_fn,
+             resolver,
+             is_strict,
++            insertion.database_id,
+         ),
+         InsertionKey::LiteralRowid {
+             value_index,
+@@ -3140,6 +3172,7 @@ fn translate_key(
+             &mut translate_value_fn,
+             resolver,
+             is_strict,
++            insertion.database_id,
+         ),
+         InsertionKey::Autogenerated { .. } => Ok(()), // will be populated later
+     }
+@@ -3153,6 +3186,7 @@ fn translate_column(
+     translate_value_fn: &mut impl FnMut(&mut ProgramBuilder, usize, usize) -> Result<()>,
+     resolver: &Resolver,
+     is_strict: bool,
++    database_id: usize,
+ ) -> Result<()> {
+     if let Some(value_index) = value_index {
+         // Save/restore target_union_type so union_value() resolves tags
+@@ -3174,7 +3208,14 @@ fn translate_column(
+             dest_end: None,
+         });
+     } else {
+-        translate_column_default(program, column, column_register, resolver, is_strict)?;
++        translate_column_default(
++            program,
++            column,
++            column_register,
++            resolver,
++            is_strict,
++            database_id,
++        )?;
+     }
+     Ok(())
+ }
+@@ -3185,6 +3226,7 @@ fn translate_column_default(
+     column_register: usize,
+     resolver: &Resolver,
+     is_strict: bool,
++    database_id: usize,
+ ) -> Result<()> {
+     let resolved = resolver
+         .schema()
+@@ -3202,6 +3244,9 @@ fn translate_column_default(
+         });
+         return Ok(());
+     };
++    resolver
++        .catalog
++        .check_schema_expression(default_expr, database_id)?;
+     // FIXME(registered-types): A DEFAULT is translated without the binding pass, so a string literal next to a bytea in it is not read as bytea. The dialect refuses a bare string literal compared with such a value (`check_string_literal_comparison`). A typed expression tree that every context analyzes once replaces this.
+     let has_custom_encode = resolved.as_ref().is_some_and(|r| r.has_encode_or_coerce());
+     if has_custom_encode {
+@@ -3810,7 +3855,14 @@ fn translate_virtual_table_insert(
+      * argv[1] = (rowid for insert - NULL in most cases)
+      * argv[2..] = column values
+      * */
+-    let insertion = build_insertion(program, &table, &columns, num_values, true)?;
++    let insertion = build_insertion(
++        program,
++        &table,
++        &columns,
++        num_values,
++        true,
++        namespace.database_id,
++    )?;
+     match &row_source {
+         Some((select_result_start_reg, temp_table_ctx)) => translate_rows_multiple(
+             program,
+@@ -4248,6 +4300,7 @@ fn emit_index_column_value_for_insert(
+             &column_regs,
+             table,
+             dest_reg,
++            insertion.database_id,
+         )?;
+     } else {
+         let Some(cm) = insertion.get_col_mapping_by_name(&idx_col.name) else {
+@@ -4628,6 +4681,7 @@ fn emit_replace_delete_conflicting_row(
+             main_cursor_id,
+             table_internal_id,
+             &index,
++            ctx.namespace.database_id,
+         )?
+         .map(|where_reg| {
+             let skip_label = program.allocate_label();
+@@ -4651,6 +4705,7 @@ fn emit_replace_delete_conflicting_row(
+                 table_internal_id,
+                 column_index,
+                 start_reg + reg_offset,
++                ctx.namespace.database_id,
+             )?;
+         }
+         if index.has_rowid {
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index df5111d19..66dd0d31d 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -158,7 +158,11 @@ pub fn translate(
+         search_path.as_deref(),
+         row_security_role,
+         origin,
++        connection.get_trusted_schema(),
+     );
++    if !connection.schema_reparse_in_progress() {
++        resolver.catalog.function_schema_checks = Some(&connection.schema_function_checks);
++    }
+     resolver.automatic_index = connection.automatic_index();
+     resolver.defer_foreign_keys = connection.defer_foreign_keys();
+     #[cfg(feature = "simulator")]
+@@ -249,6 +253,12 @@ pub fn translate_inner(
+     connection: &Arc<Connection>,
+     input: &str,
+ ) -> Result<()> {
++    if resolver.catalog.database_scope.borrow().is_some() {
++        walk_stmt_expressions(&stmt, &mut |expr| {
++            resolver.catalog.check_expr_function_access(expr)?;
++            Ok(WalkControl::Continue)
++        })?;
++    }
+     // Subqueries are numbered per program, and a trigger body or foreign-key
+     // action is compiled into a program of its own with the resolver of the
+     // statement that fires it. So the same number can name a subquery of
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index ae6063b2d..591a02e72 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -5235,6 +5235,7 @@ mod tests {
+             None,
+             crate::security::roles::RoleId::SUPERUSER,
+             crate::statement::StatementOrigin::InternalHelper,
++            true,
+         )
+     }
+ 
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 0348b205e..c7b602414 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -465,8 +465,13 @@ fn update_pragma(
+                 // SQLite visits attached catalogs in descending database order,
+                 // then TEMP and main. Capture the list at preparation just as
+                 // for TEMP; an unknown request queries main alone.
+-                let mut ids: Vec<_> = connection.attached_databases.read()
+-                    .index_to_data.keys().copied().collect();
++                let mut ids: Vec<_> = connection
++                    .attached_databases
++                    .read()
++                    .index_to_data
++                    .keys()
++                    .copied()
++                    .collect();
+                 ids.sort_unstable_by(|a, b| b.cmp(a));
+                 for db in ids {
+                     program.emit_insn(Insn::JournalMode {
+@@ -735,16 +740,18 @@ fn update_pragma(
+         PragmaName::ForeignKeyCheck => unreachable!("foreign_key_check cannot be set"),
+         PragmaName::ForeignKeyList => unreachable!("foreign_key_list cannot be set"),
+         PragmaName::TableList => unreachable!("table_list cannot be set"),
+-        PragmaName::QueryOnly | PragmaName::RecursiveTriggers => query_pragma(
+-            pragma,
+-            resolver,
+-            Some(value),
+-            pager,
+-            connection,
+-            namespace,
+-            schema_was_explicit,
+-            program,
+-        ),
++        PragmaName::QueryOnly | PragmaName::RecursiveTriggers | PragmaName::TrustedSchema => {
++            query_pragma(
++                pragma,
++                resolver,
++                Some(value),
++                pager,
++                connection,
++                namespace,
++                schema_was_explicit,
++                program,
++            )
++        }
+         PragmaName::FreelistCount => query_pragma(
+             PragmaName::FreelistCount,
+             resolver,
+@@ -1180,6 +1187,19 @@ fn query_pragma(
+                 if deterministic {
+                     flags |= SQLITE_DETERMINISTIC;
+                 }
++                if let Some(Some(function)) = resolver
++                    .catalog
++                    .symbol_table
++                    .functions
++                    .get(&(name.clone(), argc))
++                {
++                    if function.access.direct_only {
++                        flags |= 0x0008_0000;
++                    }
++                    if function.access.innocuous {
++                        flags |= SQLITE_INNOCUOUS;
++                    }
++                }
+                 program.emit_string8(name, base_reg);
+                 program.emit_int(0, base_reg + 1); // builtin = 0
+                 program.emit_string8(func_type.to_string(), base_reg + 2);
+@@ -1803,6 +1823,17 @@ fn query_pragma(
+ 
+             Ok(TransactionMode::None)
+         }
++        PragmaName::TrustedSchema => {
++            if let Some(value_expr) = value {
++                connection.set_trusted_schema(boolean_pragma_value(&value_expr, "trusted_schema")?);
++                program.emit_insn(Insn::Expire { only_this: false });
++            } else {
++                program.emit_int(connection.get_trusted_schema() as i64, register);
++                program.emit_result_row(register, 1);
++                program.add_pragma_result_column(pragma.to_string());
++            }
++            Ok(TransactionMode::None)
++        }
+         PragmaName::RecursiveTriggers => {
+             if let Some(value_expr) = value {
+                 connection.set_recursive_triggers(boolean_pragma_value(
+@@ -2255,10 +2286,16 @@ fn pragma_int_value(expr: &ast::Expr, data: &Value) -> Option<i32> {
+ // arguments query the old limit. Fractions and exponent notation are invalid.
+ fn maximum_page_argument(expr: &ast::Expr) -> crate::Result<u32> {
+     let token = pragma_token(expr, "max_page_count")?;
+-    let parsed = if let Some(hex) = token.strip_prefix("0x").or_else(|| token.strip_prefix("0X")) {
++    let parsed = if let Some(hex) = token
++        .strip_prefix("0x")
++        .or_else(|| token.strip_prefix("0X"))
++    {
+         u64::from_str_radix(hex, 16).ok().map(|value| value as i64)
+     } else {
+-        token.trim_matches(|c: char| c.is_ascii_whitespace()).parse::<i64>().ok()
++        token
++            .trim_matches(|c: char| c.is_ascii_whitespace())
++            .parse::<i64>()
++            .ok()
+     };
+     Ok(parsed.unwrap_or(0).clamp(0, i64::from(u32::MAX - 1)) as u32)
+ }
+diff --git a/core/translate/row_security.rs b/core/translate/row_security.rs
+index 2f5f76419..246a66637 100644
+--- a/core/translate/row_security.rs
++++ b/core/translate/row_security.rs
+@@ -1164,6 +1164,7 @@ mod tests {
+             None,
+             role,
+             crate::statement::StatementOrigin::InternalHelper,
++            true,
+         );
+         f(&mut resolver)
+     }
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index 7aa2107c4..07fc798a3 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -69,6 +69,7 @@ pub(crate) fn validate_check_expr(
+ ) -> Result<()> {
+     let normalized_table = normalize_ident(table_name);
+     walk_expr(expr, &mut |e: &ast::Expr| -> Result<WalkControl> {
++        resolver.check_expr_function_access(e)?;
+         match e {
+             ast::Expr::Id(name) | ast::Expr::Name(name) => {
+                 let n = normalize_ident(name.as_str());
+@@ -1312,11 +1313,18 @@ pub fn translate_create_table(
+ 
+     // Like SQLite, the body is only checked when the table is really created,
+     // so IF NOT EXISTS on an existing table succeeds whatever the body says.
+-    validate(
+-        &body,
+-        &normalized_tbl_name,
+-        &resolver.catalog,
+-        connection.is_nested_stmt(),
++    resolver.catalog.with_database_scope(
++        namespace,
++        "table",
++        normalized_tbl_name.clone(),
++        || {
++            validate(
++                &body,
++                &normalized_tbl_name,
++                &resolver.catalog,
++                connection.is_nested_stmt(),
++            )
++        },
+     )?;
+     let mut has_autoincrement = false;
+     if let ast::CreateTableBody::ColumnsAndConstraints {
+diff --git a/core/translate/select.rs b/core/translate/select.rs
+index 14e899d50..3961c399b 100644
+--- a/core/translate/select.rs
++++ b/core/translate/select.rs
+@@ -279,6 +279,12 @@ pub fn prepare_select_plan(
+     query_destination: QueryDestination,
+     connection: &Arc<crate::Connection>,
+ ) -> Result<Plan> {
++    if resolver.catalog.database_scope.borrow().is_some() {
++        crate::util::walk_select_expressions(&select, &mut |expr| {
++            resolver.catalog.check_expr_function_access(expr)?;
++            Ok(crate::translate::expr::WalkControl::Continue)
++        })?;
++    }
+     prepare_select_plan_from_arms(
+         select.body.select,
+         select.body.compounds,
+diff --git a/core/translate/subquery.rs b/core/translate/subquery.rs
+index e18817f31..162e03afc 100644
+--- a/core/translate/subquery.rs
++++ b/core/translate/subquery.rs
+@@ -1783,6 +1783,13 @@ fn emit_from_clause_table(
+         let from_clause_subquery = Arc::make_mut(from_clause_subquery);
+         if from_clause_subquery.parenthesized_join_columns.is_some() {
+             keep_used_join_group_columns(from_clause_subquery, col_used_mask, execution_mode);
++        } else if t_ctx
++            .resolver
++            .catalog
++            .dialect
++            .elides_unused_subquery_results()
++        {
++            keep_used_subquery_columns(from_clause_subquery, col_used_mask);
+         }
+         if !reuse_materialized_cte(program, from_clause_subquery, identifier, *internal_id) {
+             emit_from_clause_subquery_rows(
+@@ -1839,6 +1846,34 @@ fn explain_from_clause_table(
+     });
+ }
+ 
++/// Skip unused scalar projections of ordinary derived tables and views.
++/// Access checks run during name resolution, before this removes evaluation.
++fn keep_used_subquery_columns(subquery: &mut FromClauseSubquery, used: &ColumnUsedMask) {
++    if subquery.cte_id().is_some() || plan_is_correlated(&subquery.plan) {
++        return;
++    }
++    let Plan::Select(plan) = subquery.plan.as_mut() else {
++        return;
++    };
++    // These expressions can affect which rows exist, or have separate planned
++    // work whose liveness must be proved before removing their result value.
++    if plan.distinctness.is_distinct()
++        || plan.group_by.is_some()
++        || !plan.aggregates.is_empty()
++        || plan.window.is_some()
++        || !plan.order_by.is_empty()
++        || !plan.non_from_clause_subqueries.is_empty()
++        || !plan.values.is_empty()
++    {
++        return;
++    }
++    for (column, result) in plan.result_columns.iter_mut().enumerate() {
++        if !used.get(column) {
++            result.expr = ast::Expr::Literal(ast::Literal::Null);
++        }
++    }
++}
++
+ /// Prepares the result columns of a parenthesized join group for the columns
+ /// that the parent query reads.
+ #[inline(never)]
+diff --git a/core/translate/trigger_exec.rs b/core/translate/trigger_exec.rs
+index 65867c5f5..d070185be 100644
+--- a/core/translate/trigger_exec.rs
++++ b/core/translate/trigger_exec.rs
+@@ -1493,7 +1493,12 @@ impl ReplaceDeleteTriggers {
+         let rowid_reg = first + table.columns().len();
+         let columns: Vec<_> = (first..rowid_reg).collect();
+         crate::translate::emitter::gencol::emit_row_from_cursor(
+-            program, table, cursor_id, &columns, resolver,
++            program,
++            table,
++            cursor_id,
++            &columns,
++            resolver,
++            namespace.database_id,
+         )?;
+         let key = if table.has_rowid {
+             program.emit_insn(Insn::RowId {
+diff --git a/core/translate/update.rs b/core/translate/update.rs
+index 8f01ac5f3..11841de43 100644
+--- a/core/translate/update.rs
++++ b/core/translate/update.rs
+@@ -517,7 +517,22 @@ fn prepare_update_plan(
+         connection,
+     )?;
+ 
+-    let set_clauses = collect_update_set_clauses(&mut body.sets, &table, table_name, resolver)?;
++    let set_clauses = collect_update_set_clauses(
++        &mut body.sets,
++        &table,
++        table_name,
++        resolver,
++        namespace.database_id,
++    )?;
++    // Even a generated column whose value need not be recomputed is resolved
++    // for an UPDATE. Check its schema-owned calls before codegen prunes it.
++    for column in table.columns() {
++        if let Some(expr) = column.generated_expr() {
++            resolver
++                .catalog
++                .check_schema_expression(expr, namespace.database_id)?;
++        }
++    }
+ 
+     let result_columns = if !body.returning.is_empty() {
+         // Plan subqueries in RETURNING expressions before processing
+@@ -631,6 +646,7 @@ pub(super) fn collect_update_set_clauses(
+     table: &Table,
+     table_name: &str,
+     resolver: &Resolver,
++    database_id: usize,
+ ) -> crate::Result<Vec<UpdateSetClause>> {
+     let column_lookup: HashMap<String, usize> = table
+         .columns()
+@@ -655,6 +671,9 @@ pub(super) fn collect_update_set_clauses(
+                     col.ensure_update_value_allowed(&expr, col_name.as_str())?;
+                     if matches!(expr.as_ref(), Expr::Default) {
+                         expr = column_default_expr(col, table.is_strict(), resolver);
++                        resolver
++                            .catalog
++                            .check_schema_expression(&expr, database_id)?;
+                     }
+                     *idx
+                 }
+diff --git a/core/translate/upsert.rs b/core/translate/upsert.rs
+index f3c814621..32c03caa0 100644
+--- a/core/translate/upsert.rs
++++ b/core/translate/upsert.rs
+@@ -579,7 +579,14 @@ pub fn emit_upsert(
+     let current_regs: Vec<usize> = (0..num_cols)
+         .map(|i| layout.to_register(current_start, i))
+         .collect();
+-    emit_row_from_cursor(program, ctx.table, ctx.cursor_id, &current_regs, resolver)?;
++    emit_row_from_cursor(
++        program,
++        ctx.table,
++        ctx.cursor_id,
++        &current_regs,
++        resolver,
++        ctx.namespace.database_id,
++    )?;
+ 
+     // BEFORE for index maintenance / CDC
+     let before_start =
+@@ -794,7 +801,8 @@ pub fn emit_upsert(
+         ctx.conflict_rowid_reg,
+         &layout,
+     )?;
+-    let set_pairs = &collect_set_clauses_for_upsert(table, sets, resolver)?;
++    let set_pairs =
++        &collect_set_clauses_for_upsert(table, sets, resolver, ctx.namespace.database_id)?;
+     let converts_values_before_not_null =
+         resolver.catalog.dialect.converts_values_before_not_null();
+     let key_may_be_generated = resolver.catalog.dialect.generates_integer_primary_keys();
+@@ -966,6 +974,7 @@ pub fn emit_upsert(
+                     &dml_ctx,
+                     resolver,
+                     &bt,
++                    ctx.namespace.database_id,
+                 )?;
+             }
+ 
+@@ -1023,6 +1032,7 @@ pub fn emit_upsert(
+             constraint_on_error,
+             ctx.loop_labels.row_done,
+             Some(table_references),
++            ctx.namespace.database_id,
+         )?;
+     }
+ 
+@@ -1108,7 +1118,14 @@ pub fn emit_upsert(
+                 let before_regs: Vec<usize> = (0..num_cols)
+                     .map(|i| layout.to_register(before, i))
+                     .collect();
+-                emit_row_from_cursor(program, ctx.table, ctx.cursor_id, &before_regs, resolver)?;
++                emit_row_from_cursor(
++                    program,
++                    ctx.table,
++                    ctx.cursor_id,
++                    &before_regs,
++                    resolver,
++                    ctx.namespace.database_id,
++                )?;
+             }
+ 
+             // Same for the NEW image: like SQLite, columns not in the SET list
+@@ -1369,9 +1386,17 @@ pub fn emit_upsert(
+                 ctx.conflict_rowid_reg,
+                 resolver,
+                 &layout,
++                ctx.namespace.database_id,
+             )?;
+             let new_pred_reg = eval_partial_pred_for_row_image(
+-                program, table, &idx_meta, new_start, new_rowid, resolver, &layout,
++                program,
++                table,
++                &idx_meta,
++                new_start,
++                new_rowid,
++                resolver,
++                &layout,
++                ctx.namespace.database_id,
+             )?;
+ 
+             // Skip key computation and probe if NEW predicate false/NULL:
+@@ -1400,6 +1425,7 @@ pub fn emit_upsert(
+                         new_rowid,
+                         ins + i,
+                         &layout,
++                        ctx.namespace.database_id,
+                     )?;
+                 } else {
+                     let (ci, _) = table.get_column_by_name(&ic.name).unwrap();
+@@ -1558,6 +1584,7 @@ pub fn emit_upsert(
+                         ctx.conflict_rowid_reg,
+                         del + i,
+                         &layout,
++                        ctx.namespace.database_id,
+                     )?;
+                 } else {
+                     let (ci, _) = table.get_column_by_name(&ic.name).unwrap();
+@@ -2137,6 +2164,7 @@ fn compute_new_row_generated_columns(
+         &dml_ctx,
+         resolver,
+         ctx.table,
++        ctx.namespace.database_id,
+     )
+ }
+ 
+@@ -2176,6 +2204,7 @@ fn collect_set_clauses_for_upsert(
+     table: &Table,
+     set_items: &[ast::Set],
+     resolver: &Resolver,
++    database_id: usize,
+ ) -> crate::Result<Vec<(usize, Box<ast::Expr>)>> {
+     let lookup: HashMap<String, usize> = table
+         .columns()
+@@ -2198,6 +2227,7 @@ fn collect_set_clauses_for_upsert(
+                     col.ensure_update_value_allowed(&e, cn.as_str())?;
+                     if matches!(e.as_ref(), ast::Expr::Default) {
+                         e = column_default_expr(col, table.is_strict(), resolver);
++                        resolver.catalog.check_schema_expression(&e, database_id)?;
+                     }
+                     *idx
+                 }
+@@ -2224,6 +2254,7 @@ fn eval_partial_pred_for_row_image(
+     rowid_reg: usize, // rowid for that image
+     resolver: &Resolver,
+     layout: &ColumnLayout,
++    database_id: usize,
+ ) -> crate::Result<Option<usize>> {
+     let Some(where_expr) = &idx.where_clause else {
+         return Ok(None);
+@@ -2253,6 +2284,7 @@ fn eval_partial_pred_for_row_image(
+         &column_regs,
+         &bt,
+         r,
++        database_id,
+     )?;
+     Ok(Some(r))
+ }
+@@ -2267,6 +2299,7 @@ fn emit_upsert_expr_index_value(
+     rowid_reg: usize,
+     dest_reg: usize,
+     layout: &ColumnLayout,
++    database_id: usize,
+ ) -> crate::Result<()> {
+     let expr = idx_col.expression().expect("caller checked is_some");
+     let expr = expr.clone();
+@@ -2292,6 +2325,7 @@ fn emit_upsert_expr_index_value(
+         &column_regs,
+         &bt,
+         dest_reg,
++        database_id,
+     )?;
+     Ok(())
+ }
+diff --git a/core/translate/view_dml.rs b/core/translate/view_dml.rs
+index 397ed19a6..13eb48e3e 100644
+--- a/core/translate/view_dml.rs
++++ b/core/translate/view_dml.rs
+@@ -334,7 +334,13 @@ pub(super) fn translate_update(
+             &resolver,
+             connection,
+         )?;
+-        sets = collect_update_set_clauses(&mut body.sets, &table, &view.name, &resolver)?;
++        sets = collect_update_set_clauses(
++            &mut body.sets,
++            &table,
++            &view.name,
++            &resolver,
++            namespace.database_id,
++        )?;
+         None
+     };
+     let buffer = if results.is_empty() {
+@@ -752,6 +758,7 @@ fn materialize_update_from(
+         &Table::BTree(layout.clone()),
+         &layout.name,
+         resolver,
++        resolver.resolve_queried_table(&body.tbl_name)?.database_id,
+     )?;
+     let set_columns = sets.iter().map(|set| set.column_index).collect();
+     let mut scratch_columns: crate::alloc::Vec<_> =
+diff --git a/core/translate/window.rs b/core/translate/window.rs
+index a29b0329a..0c2e0eb88 100644
+--- a/core/translate/window.rs
++++ b/core/translate/window.rs
+@@ -321,7 +321,7 @@ fn add_window_subquery(
+     processed_window_count: usize,
+     resolver: &Resolver,
+ ) -> crate::Result<()> {
+-    let subquery = JoinedTable::new_subquery(
++    let mut subquery = JoinedTable::new_subquery(
+         format!("window_subquery_{processed_window_count}"),
+         *inner_plan,
+         None,
+@@ -329,6 +329,12 @@ fn add_window_subquery(
+         resolver,
+     )?;
+ 
++    // The window VM reads these selected inputs by position. Normal outer
++    // name binding does not visit them, so record their uses before pruning.
++    for column in 0..subquery.columns().len() {
++        subquery.mark_column_used(column);
++    }
++
+     // Verify that the subquery has the expected database ID.
+     // This is required to ensure that assumptions in `rewrite_terminal_expr` are valid.
+     turso_assert_eq!(
+diff --git a/sqlite/frontend/lib.rs b/sqlite/frontend/lib.rs
+index 8e57ce1ae..e9c568b52 100644
+--- a/sqlite/frontend/lib.rs
++++ b/sqlite/frontend/lib.rs
+@@ -20,6 +20,10 @@ impl Dialect for SqliteDialect {
+         true
+     }
+ 
++    fn elides_unused_subquery_results(&self) -> bool {
++        true
++    }
++
+     fn eager_schema_refresh_on_prepare(&self) -> bool {
+         false
+     }
+diff --git a/tests/integration/dialect.rs b/tests/integration/dialect.rs
+index 99288869d..8cd192ee6 100644
+--- a/tests/integration/dialect.rs
++++ b/tests/integration/dialect.rs
+@@ -949,6 +949,14 @@ fn dialect_scalar_function_resolves_and_executes() {
+         .unwrap();
+     assert_eq!(rows, vec![vec![Value::Numeric(Numeric::Integer(7))]]);
+ 
++    // A custom dialect keeps evaluation of unused scalar subquery outputs.
++    let err = conn
++        .prepare("SELECT 1 FROM (SELECT test_add_one('invalid'))")
++        .unwrap()
++        .run_collect_rows()
++        .unwrap_err();
++    assert!(err.to_string().contains("test_add_one expects an integer"));
++
+     // Unknown names still error.
+     let err = conn.prepare("SELECT no_such_function(1)").unwrap_err();
+     assert!(err.to_string().contains("no such function"));
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 1547f7cf8..01be2650d 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -13,6 +13,73 @@ use turso_core::{
+ };
+ use turso_sqlite::SqliteDialect;
+ 
++#[test]
++fn logical_failed_schema_load_rechecks_queries_without_row_reads() {
++    unsafe extern "C" fn scalar(
++        _: usize,
++        _: i32,
++        argv: *const turso_ext::Value,
++        _: Option<turso_ext::ContextDestructor>,
++        _: Option<turso_ext::ValueDestructor>,
++    ) -> turso_ext::Value {
++        turso_ext::Value::from_integer(unsafe { &*argv }.to_integer().unwrap() + 10)
++    }
++    fn register(conn: &Arc<Connection>, deterministic: bool) {
++        unsafe {
++            let api = conn._build_turso_ext();
++            let result = (api.register_scalar_function)(
++                api.ctx, c"f".as_ptr(), 1, deterministic, 0, scalar, None, None,
++            );
++            conn._free_extension_ctx(api);
++            assert_eq!(result, turso_ext::ResultCode::OK);
++        }
++    }
++    // Pinned SQLite 3.50.4 permits a constant expression after a failed load,
++    // but every statement that consults the schema fails during preparation.
++    for foreign_drop in [false, true] {
++        for sql in [
++            "SELECT 1",
++            "SELECT * FROM v",
++            "SELECT 1 FROM v WHERE 0",
++            "EXPLAIN SELECT * FROM t",
++            "EXPLAIN QUERY PLAN SELECT * FROM t",
++            "PRAGMA table_info(t)",
++            "SELECT * FROM t WHERE 0",
++            "SELECT (SELECT x FROM t LIMIT 0)",
++        ] {
++            let model = Model::new();
++            let conn = model.open();
++            register(&conn, false);
++            conn.execute("CREATE TABLE t(x); INSERT INTO t VALUES(1); CREATE VIEW v AS SELECT 42 AS answer; SELECT * FROM t").unwrap();
++            let peer = model.open();
++            register(&peer, true);
++            peer.execute("CREATE TABLE u(x,y AS (f(x)) STORED)").unwrap();
++            let mut first = conn.prepare("SELECT * FROM t").unwrap();
++            assert_eq!(first.step_with_structured_errors().unwrap_err().sqlite_result_code(), 11);
++            drop(first);
++            if sql == "SELECT 1" {
++                logical_temp_execute_structured(&conn, sql).unwrap();
++            } else {
++                match conn.prepare(sql) {
++                    Err(error) => assert_eq!(error.sqlite_result_code(), 11, "{sql}"),
++                    Ok(_) => panic!("failed schema load must reject preparation: {sql}"),
++                }
++            }
++            if foreign_drop {
++                peer.execute("DROP TABLE u").unwrap();
++            } else {
++                register(&conn, true);
++            }
++            logical_temp_execute_structured(&conn, sql).unwrap();
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "SELECT * FROM t"),
++                vec![vec![rusqlite::types::Value::Integer(1)]],
++                "{sql}: repair by foreign drop={foreign_drop}"
++            );
++        }
++    }
++}
++
+ #[test]
+ fn logical_private_page_controls_use_the_attached_pager_without_main_writes() {
+     for path in [":memory:", ""] {

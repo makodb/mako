@@ -1,0 +1,316 @@
+From 8d6817bc2be5fff720c2a960976582d50b655445 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 16:02:52 +0000
+Subject: [PATCH] core: preserve logical vacuum callback and failure semantics
+
+Consult progress handlers during logical storage work and retain their cadence across I/O suspension. Expose the internal transaction during callbacks and restore outer autocommit before cleanup. Consume WAL page-size requests after source admission, including later rebuild and query-only failures, while preserving them after transaction and active-statement rejection.
+---
+ core/storage/logical.rs                  | 13 ++--
+ core/vdbe/execute.rs                     | 86 +++++++++++++++++++++---
+ core/vdbe/mod.rs                         |  5 ++
+ docs/sql-reference/statements/vacuum.mdx | 13 +++-
+ testing/logical-model/mod.rs             | 10 +--
+ tests/integration/logical_storage.rs     | 50 ++++++++++++++
+ 6 files changed, 158 insertions(+), 19 deletions(-)
+
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 284e203d7..5c90cd660 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -81,8 +81,8 @@ pub struct VacuumOptions {
+     pub auto_vacuum: Option<AutoVacuumMode>,
+ }
+ 
+-pub struct VacuumResult {
+-    /// In-place WAL vacuum consumes the pending page-size request without changing geometry.
++pub struct VacuumStart {
++    /// WAL consumes this request after admission, including when rebuilding later fails.
+     pub clear_page_size_request: bool,
+ }
+ 
+@@ -206,15 +206,20 @@ pub trait Catalog: Send + Sync {
+     /// Rebuild the complete catalog in the admitted writer, preserving row keys
+     /// and values. Apply permitted format requests in that same transaction;
+     /// never commit independently. Refresh cached format only after known commit.
+-    /// Poll `check_interrupt` during long work, including validation and copying.
++    /// Call `before_rebuild` after writer admission and before validation or copying.
++    /// Its error aborts this attempt while preserving its connection policy effects.
++    /// Poll `check_interrupt` during long work, including validation and copying;
++    /// it also consults the connection progress handler. Callbacks may inspect the
++    /// connection but must not prepare or step SQL, or change connection settings.
+     /// Cleanup must remain possible after interruption. Re-entry after IO resumes
+     /// the same rebuild. SQL handles schema cookies and statement completion.
+     fn vacuum(
+         &self,
+         _roots: &[(i64, Tree)],
+         _options: VacuumOptions,
++        _before_rebuild: &dyn Fn(VacuumStart) -> Result<()>,
+         _check_interrupt: &dyn Fn() -> Result<()>,
+-    ) -> IOResultOr<VacuumResult> {
++    ) -> IOResultOr<()> {
+         Err(crate::LimboError::InvalidArgument(
+             "vacuum is not implemented for logical storage".into(),
+         )
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 82f735dcd..91f156cc9 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -5097,6 +5097,7 @@ pub fn op_transaction_inner(
+                 if requested_write
+                     && connection.logical_session.is_some()
+                     && connection.get_query_only()
++                    && !program.vacuum
+                 {
+                     return Err(LimboError::ReadOnly.into());
+                 }
+@@ -21396,7 +21397,7 @@ pub(crate) fn cleanup_vacuum_state(
+     state: &mut ProgramState,
+ ) -> Result<()> {
+     match std::mem::take(&mut state.op_vacuum_state) {
+-        VacuumOpState::None => Ok(()),
++        VacuumOpState::None | VacuumOpState::Logical { .. } => Ok(()),
+         VacuumOpState::IntoFile(vacuum_state) => {
+             cleanup_op_vacuum_into(connection, state, vacuum_state)
+         }
+@@ -21697,10 +21698,41 @@ pub fn op_vacuum(
+         let roots = logical_roots.as_deref().ok_or_else(|| {
+             LimboError::InternalError("logical VACUUM is missing prepared tree descriptors".into())
+         })?;
+-        let size = connection.next_page_size.load(Ordering::SeqCst);
+-        let options = crate::storage::logical::VacuumOptions {
+-            page_size: (size.is_power_of_two() && (512..=65536).contains(&size)).then_some(size),
+-            auto_vacuum: *connection.next_logical_auto_vacuum.lock(),
++        if matches!(state.op_vacuum_state, VacuumOpState::None) {
++            let size = connection.next_page_size.load(Ordering::SeqCst);
++            state.op_vacuum_state = VacuumOpState::Logical {
++                options: crate::storage::logical::VacuumOptions {
++                    page_size: (size.is_power_of_two() && (512..=65536).contains(&size))
++                        .then_some(size),
++                    auto_vacuum: *connection.next_logical_auto_vacuum.lock(),
++                },
++                started: false,
++                progress_steps: 0,
++            };
++        }
++        let VacuumOpState::Logical {
++            options,
++            started,
++            progress_steps,
++        } = &state.op_vacuum_state
++        else {
++            unreachable!("logical VACUUM keeps its own operation state");
++        };
++        let options = *options;
++        let started = std::cell::Cell::new(*started);
++        let progress_steps = std::cell::Cell::new(*progress_steps);
++        let before_rebuild = |start: crate::storage::logical::VacuumStart| {
++            if !started.replace(true) {
++                if start.clear_page_size_request {
++                    connection.next_page_size.store(0, Ordering::SeqCst);
++                }
++                // SQLite reaches query-only rejection after opening the source
++                // transaction and consuming the WAL page-size request.
++                if connection.get_query_only() {
++                    return Err(LimboError::ReadOnly);
++                }
++            }
++            Ok(())
+         };
+         let deadline = state.query_deadline;
+         let check_interrupt = || {
+@@ -21708,15 +21740,29 @@ pub fn op_vacuum(
+                 || deadline
+                     .is_some_and(|deadline| connection.db.io.current_time_monotonic() >= deadline)
+             {
++                return Err(LimboError::Interrupt);
++            }
++            // Storage work happens inside one opcode. Keep an approximate work
++            // counter across I/O yields without changing VM instruction metrics.
++            let previous = progress_steps.get();
++            let next = previous.wrapping_add(1);
++            progress_steps.set(next);
++            if connection.should_interrupt_for_progress(previous, next) {
+                 Err(LimboError::Interrupt)
+             } else {
+                 Ok(())
+             }
+         };
+-        let result = return_if_io!(state, catalog.vacuum(roots, options, &check_interrupt));
+-        if result.clear_page_size_request {
+-            connection.next_page_size.store(0, Ordering::SeqCst);
+-        }
++        let autocommit = LogicalVacuumAutocommit::new(connection);
++        let result = catalog.vacuum(roots, options, &before_rebuild, &check_interrupt);
++        drop(autocommit);
++        state.op_vacuum_state = VacuumOpState::Logical {
++            options,
++            started: started.get(),
++            progress_steps: progress_steps.get(),
++        };
++        return_if_io!(state, result);
++        state.op_vacuum_state = VacuumOpState::None;
+         state.pc += 1;
+         return Ok(InsnFunctionStepResult::Step);
+     }
+@@ -21753,6 +21799,28 @@ pub fn op_vacuum(
+     }
+ }
+ 
++/// SQLite exposes its internal VACUUM transaction to callbacks. Restore the
++/// outer statement's autocommit policy before I/O suspension or error cleanup.
++struct LogicalVacuumAutocommit<'a> {
++    connection: &'a Connection,
++    saved: bool,
++}
++impl<'a> LogicalVacuumAutocommit<'a> {
++    fn new(connection: &'a Connection) -> Self {
++        Self {
++            saved: connection.auto_commit.swap(false, Ordering::SeqCst),
++            connection,
++        }
++    }
++}
++impl Drop for LogicalVacuumAutocommit<'_> {
++    fn drop(&mut self) {
++        self.connection
++            .auto_commit
++            .store(self.saved, Ordering::SeqCst);
++    }
++}
++
+ /// Clean up in-place VACUUM state on error or abort. Rolls back the source
+ /// transaction if it was acquired, restores connection state, and drops
+ /// temp resources.
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 548be0d80..328a8c3cf 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1083,6 +1083,11 @@ pub(crate) struct DeferredSeekState {
+ 
+ pub(crate) enum VacuumOpState {
+     None,
++    Logical {
++        options: crate::storage::logical::VacuumOptions,
++        started: bool,
++        progress_steps: u64,
++    },
+     IntoFile(Box<VacuumIntoOpContext>),
+     InPlace(Box<VacuumInPlaceOpContext>),
+ }
+diff --git a/docs/sql-reference/statements/vacuum.mdx b/docs/sql-reference/statements/vacuum.mdx
+index c6289a4f5..c6cc30252 100644
+--- a/docs/sql-reference/statements/vacuum.mdx
++++ b/docs/sql-reference/statements/vacuum.mdx
+@@ -36,8 +36,17 @@ Pending `auto_vacuum` and `page_size` requests are connection-wide and may affec
+ a subsequently vacuumed attachment. WAL keeps existing page geometry; permitted
+ rollback-policy geometry changes belong to the same rebuild transaction.
+ 
+-Providers poll interruption during storage work and preserve uncertain commit
+-ownership. Backend transaction and integrity-validation limits still apply.
++Providers poll interruption and progress callbacks during storage work and
++preserve uncertain commit ownership. A nonzero progress result cancels the
++rebuild and rolls back its private effects. Callbacks may inspect connection
++state, but must not prepare or step SQL or modify the invoking connection.
++Their interval includes approximate storage work and survives I/O suspension;
++VM instruction metrics still count only dispatched bytecode instructions.
++
++WAL consumes a pending page-size request after source transaction admission,
++even if rebuilding fails or query-only mode rejects the operation. Explicit
++transactions and active statements reject VACUUM before consuming that request.
++Backend transaction and integrity-validation limits still apply.
+ Logical `VACUUM INTO` is not implemented. The remaining sections describe the
+ native page-storage implementation.
+ 
+diff --git a/testing/logical-model/mod.rs b/testing/logical-model/mod.rs
+index 9ae75993e..0235e9392 100644
+--- a/testing/logical-model/mod.rs
++++ b/testing/logical-model/mod.rs
+@@ -394,11 +394,15 @@ impl Catalog for ModelSession {
+         &self,
+         roots: &[(i64, Tree)],
+         options: VacuumOptions,
++        before_rebuild: &dyn Fn(VacuumStart) -> Result<()>,
+         check_interrupt: &dyn Fn() -> Result<()>,
+-    ) -> IOResultOr<VacuumResult> {
++    ) -> IOResultOr<()> {
+         if !self.model.capacity_enabled.load(AtomicOrdering::SeqCst) {
+             return Err(LimboError::InvalidArgument("model capacity disabled".into()).into());
+         }
++        before_rebuild(VacuumStart {
++            clear_page_size_request: true,
++        })?;
+         check_interrupt()?;
+         if self.model.fail_capacity.swap(false, AtomicOrdering::SeqCst) {
+             return Err(LimboError::Corrupt("injected allocation metadata failure".into()).into());
+@@ -429,9 +433,7 @@ impl Catalog for ModelSession {
+             }
+             Ok(())
+         })?;
+-        Ok(IOResult::Done(VacuumResult {
+-            clear_page_size_request: true,
+-        }))
++        Ok(IOResult::Done(()))
+     }
+     fn begin_schema_probe(&self) -> IOResultOr<()> {
+         assert!(matches!(self.begin(false)?, IOResult::Done(())));
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 05c6e6ee4..87be5b42e 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -9601,3 +9601,53 @@ fn logical_vacuum_callback_error_preserves_schema_and_data() {
+     conn.execute("SELECT * FROM t; VACUUM; SELECT * FROM t")
+         .unwrap();
+ }
++
++#[test]
++fn logical_vacuum_progress_survives_io_and_restores_callback_connection_state() {
++    let model = incremental_vacuum_model();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); INSERT INTO t VALUES(7)")
++        .unwrap();
++    let mut statement = conn.prepare("VACUUM").unwrap();
++    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
++    let callback_calls = calls.clone();
++    let callback_connection = Arc::downgrade(&conn);
++    conn.set_progress_handler(
++        2,
++        Some(Box::new(move || {
++            if !callback_connection.upgrade().unwrap().get_auto_commit() {
++                callback_calls.fetch_add(1, AtomicOrdering::SeqCst);
++                true
++            } else {
++                false
++            }
++        })),
++    );
++    let completion = Completion::new_wait();
++    *model.pause_capacity.lock().unwrap() = Some(completion.clone());
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::IO
++    ));
++    assert!(conn.get_auto_commit());
++    assert_eq!(calls.load(AtomicOrdering::SeqCst), 0);
++    completion.complete(0);
++    assert!(matches!(
++        statement.step(),
++        Err(turso_core::LimboError::Interrupt)
++    ));
++    assert_eq!(calls.load(AtomicOrdering::SeqCst), 1);
++    conn.set_progress_handler(0, None);
++    drop(statement);
++    assert!(conn.get_auto_commit());
++    assert_eq!(
++        model.store.lock().unwrap().image.cookies[&(Cookie::FreePageCount as u8)],
++        4
++    );
++    conn.execute("VACUUM").unwrap();
++    assert_eq!(
++        model.store.lock().unwrap().image.cookies[&(Cookie::FreePageCount as u8)],
++        0
++    );
++}
+-- 
+2.43.0
+

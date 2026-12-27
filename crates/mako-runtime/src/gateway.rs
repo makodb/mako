@@ -211,6 +211,7 @@ impl State {
                 ))
             }
         };
+        self.schema.require_raw(table)?;
         self.schema.target(
             TableKey {
                 table,
@@ -235,7 +236,8 @@ impl State {
             Err(_) => return response(&request, rejected()),
         };
         if request.target.as_ref().is_some_and(|target| {
-            self.schema.log_id(target.access.table).ok() != Some(target.log_id)
+            self.schema.require_raw(target.access.table.table).is_err()
+                || self.schema.log_id(target.access.table).ok() != Some(target.log_id)
         }) {
             return response(&request, rejected());
         }

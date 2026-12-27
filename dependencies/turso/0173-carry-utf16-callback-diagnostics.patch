@@ -1,0 +1,397 @@
+From fd93bc8989bf0fb46662baf2f515444c33cc2862 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 04:32:51 +0000
+Subject: [PATCH] bindings/c: carry UTF-16 callback diagnostics through
+ statement errors
+
+Share bounded input decoding with text setters and convert the connection diagnostic on request. Preserve SQLite byte limits before and after conversion.
+---
+ bindings/c/include/sqlite3.h             |   4 +
+ bindings/c/src/lib.rs                    |  80 +++++++++++++-----
+ bindings/c/src/text64.rs                 |  66 +++++++++++----
+ bindings/c/tests/sqlite3_error16_tests.c | 101 +++++++++++++++++++++++
+ 4 files changed, 215 insertions(+), 36 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_error16_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index b44df128c..55b8db79d 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -531,6 +531,8 @@ void sqlite3_result_error_toobig(sqlite3_context *_context);
+ 
+ void sqlite3_result_error(sqlite3_context *_context, const char *_err, int _len);
+ 
++void sqlite3_result_error16(sqlite3_context *_context, const void *_err, int _len);
++
+ void *sqlite3_aggregate_context(sqlite3_context *_context, int _n);
+ 
+ int sqlite3_blob_open(sqlite3 *_db,
+@@ -618,6 +620,8 @@ int sqlite3_create_window_function(sqlite3 *_db,
+ 
+ const char *sqlite3_errmsg(sqlite3 *_db);
+ 
++const void *sqlite3_errmsg16(sqlite3 *_db);
++
+ int sqlite3_extended_errcode(sqlite3 *_db);
+ 
+ int sqlite3_complete(const char *_sql);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 28de43c9d..6d37ce227 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -43,8 +43,8 @@ pub use string_utilities::*;
+ pub use prepare16::{sqlite3_prepare16_v2, sqlite3_prepare16_v3};
+ mod text64;
+ pub use text64::{
+-    sqlite3_bind_text16, sqlite3_bind_text64, sqlite3_result_text16, sqlite3_result_text16be,
+-    sqlite3_result_text16le, sqlite3_result_text64,
++    sqlite3_bind_text16, sqlite3_bind_text64, sqlite3_result_error16, sqlite3_result_text16,
++    sqlite3_result_text16be, sqlite3_result_text16le, sqlite3_result_text64,
+ };
+ mod trace_callback;
+ mod wide_values;
+@@ -278,6 +278,7 @@ struct sqlite3Inner {
+     pub(crate) malloc_failed: bool,
+     pub(crate) e_open_state: u8,
+     pub(crate) p_err: Option<CString>,
++    errmsg16: Vec<u16>,
+     pub(crate) filename: CString,
+     pub(crate) stmt_list: *mut sqlite3_stmt,
+     /// Open BLOB handles keep the connection alive through close_v2.
+@@ -361,6 +362,7 @@ impl sqlite3 {
+             malloc_failed: false,
+             e_open_state: SQLITE_STATE_OPEN,
+             p_err: None,
++            errmsg16: Vec::new(),
+             filename,
+             stmt_list: std::ptr::null_mut(),
+             open_blobs: 0,
+@@ -400,6 +402,7 @@ impl sqlite3 {
+                 err_mask: 0xff,
+                 malloc_failed: code == SQLITE_NOMEM,
+                 e_open_state: SQLITE_STATE_SICK,
++                errmsg16: Vec::new(),
+                 p_err: Some(CString::new(message.replace('\0', "\\0")).unwrap()),
+                 filename: CString::default(),
+                 stmt_list: std::ptr::null_mut(),
+@@ -748,9 +751,16 @@ impl SqliteContext {
+             .iter()
+             .position(|byte| *byte == 0)
+             .unwrap_or(text.len());
++        // The UTF-16 input may fit even though its converted UTF-8
++        // diagnostic exceeds the limit when copied into the connection.
++        let message = if end > self.length_limit() {
++            unsafe { CStr::from_ptr(sqlite3_errstr_impl(code)) }.to_bytes()
++        } else {
++            &text[..end]
++        };
+         Err(LimboError::CallbackError {
+             code,
+-            message: turso_core::types::Text::from_bytes(text[..end].to_vec()),
++            message: turso_core::types::Text::from_bytes(message.to_vec()),
+         })
+     }
+ 
+@@ -2370,7 +2380,7 @@ pub unsafe extern "C" fn sqlite3_free(ptr: *mut ffi::c_void) {
+ pub unsafe extern "C" fn sqlite3_errcode(db: *mut sqlite3) -> ffi::c_int {
+     let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+-        return SQLITE_MISUSE;
++        return SQLITE_NOMEM;
+     }
+     let db: &sqlite3 = &*db;
+     let db = db.inner.lock().unwrap();
+@@ -4427,25 +4437,53 @@ pub unsafe extern "C" fn sqlite3_errmsg(db: *mut sqlite3) -> *const ffi::c_char
+     if db.is_null() {
+         return sqlite3_errstr(SQLITE_NOMEM);
+     }
+-    let db: &sqlite3 = &*db;
+-    let db = db.inner.lock().unwrap();
+-    if !sqlite3_safety_check_sick_or_ok(&db) {
+-        return sqlite3_errstr(SQLITE_MISUSE);
+-    }
+-    if db.malloc_failed {
+-        return sqlite3_errstr(SQLITE_NOMEM);
+-    }
+-    let err_msg = if db.err_code != SQLITE_OK {
+-        db.p_err
+-            .as_ref()
+-            .map_or(std::ptr::null(), |msg| msg.as_ptr())
++    let inner = (*db).inner.lock().unwrap();
++    error_message(&inner).as_ptr()
++}
++
++fn error_message(db: &sqlite3Inner) -> &CStr {
++    let code = if !sqlite3_safety_check_sick_or_ok(db) {
++        SQLITE_MISUSE
++    } else if db.malloc_failed {
++        SQLITE_NOMEM
+     } else {
+-        std::ptr::null()
++        if db.err_code != SQLITE_OK {
++            if let Some(message) = &db.p_err {
++                return message;
++            }
++        }
++        db.err_code
++    };
++    // All entries in the error table are static NUL-terminated byte strings.
++    unsafe { CStr::from_ptr(sqlite3_errstr_impl(code)) }
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_errmsg16(db: *mut sqlite3) -> *const ffi::c_void {
++    // A failed open need not have a connection to own the message. Reporting
++    // allocation failure must itself work without a heap allocation.
++    static NO_MEMORY: [u16; 14] = {
++        let mut out = [0; 14];
++        let mut i = 0;
++        while i < out.len() {
++            out[i] = b"out of memory\0"[i] as u16;
++            i += 1;
++        }
++        out
+     };
+-    if err_msg.is_null() {
+-        return sqlite3_errstr(db.err_code);
++    let _api = enter_db(db);
++    if db.is_null() {
++        return NO_MEMORY.as_ptr().cast();
++    }
++    let mut inner = (*db).inner.lock().unwrap();
++    if inner.malloc_failed {
++        return NO_MEMORY.as_ptr().cast();
+     }
+-    err_msg
++    let Ok(message) = collation_encoding::terminated(error_message(&inner).to_bytes()) else {
++        return std::ptr::null();
++    };
++    inner.errmsg16 = message;
++    inner.errmsg16.as_ptr().cast()
+ }
+ 
+ /// Returns the extended error code for the most recent failed API call to connection.
+@@ -4453,7 +4491,7 @@ pub unsafe extern "C" fn sqlite3_errmsg(db: *mut sqlite3) -> *const ffi::c_char
+ pub unsafe extern "C" fn sqlite3_extended_errcode(db: *mut sqlite3) -> ffi::c_int {
+     let _api = unsafe { enter_db(db) };
+     if db.is_null() {
+-        return SQLITE_MISUSE;
++        return SQLITE_NOMEM;
+     }
+     let db: &sqlite3 = &*db;
+     let db = db.inner.lock().unwrap();
+diff --git a/bindings/c/src/text64.rs b/bindings/c/src/text64.rs
+index 0b5e07fe0..5a4db89fd 100644
+--- a/bindings/c/src/text64.rs
++++ b/bindings/c/src/text64.rs
+@@ -5,6 +5,11 @@ const UTF8: u8 = 1;
+ const UTF16LE: u8 = 2;
+ const UTF16BE: u8 = 3;
+ const UTF16: u8 = 4;
++const NATIVE_UTF16: u8 = if cfg!(target_endian = "little") {
++    UTF16LE
++} else {
++    UTF16BE
++};
+ 
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_bind_text16(
+@@ -54,6 +59,49 @@ pub unsafe extern "C" fn sqlite3_result_text16le(
+     result_text16(context, text, length, destructor, UTF16LE);
+ }
+ 
++/// Count bytes at even offsets without requiring aligned input. SQLite stops
++/// scanning after the first unit that exceeds the connection's length limit.
++unsafe fn terminated_length(bytes: *const u8, limit: usize) -> usize {
++    let mut count = 0;
++    while count <= limit && (*bytes.add(count) != 0 || *bytes.add(count + 1) != 0) {
++        count += 2;
++    }
++    count
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_result_error16(
++    context: *mut ffi::c_void,
++    text: *const ffi::c_void,
++    length: ffi::c_int,
++) {
++    if context.is_null() {
++        return;
++    }
++    let ctx = &mut *context.cast::<SqliteContext>();
++    if text.is_null() {
++        ctx.set_error(SQLITE_ERROR, ExtValue::null());
++        return;
++    }
++    let limit = ctx.length_limit();
++    let count = if length < 0 {
++        terminated_length(text.cast(), limit)
++    } else {
++        length as usize
++    };
++    // Unlike an ordinary result setter, an oversized error string leaves
++    // the output NULL and preserves SQLITE_ERROR.
++    if count > limit {
++        ctx.set_error(SQLITE_ERROR, ExtValue::null());
++        return;
++    }
++    let input = std::slice::from_raw_parts(text.cast::<u8>(), count);
++    match text_bytes(input, NATIVE_UTF16) {
++        Ok(bytes) => ctx.set_error(SQLITE_ERROR, ExtValue::from_text_bytes(bytes)),
++        Err(_) => sqlite3_result_error_nomem(context),
++    }
++}
++
+ unsafe fn result_text16(
+     context: *mut ffi::c_void,
+     text: *const ffi::c_void,
+@@ -63,14 +111,7 @@ unsafe fn result_text16(
+ ) {
+     let count = if length < 0 && !text.is_null() && !context.is_null() {
+         let limit = (*(context as *mut SqliteContext)).length_limit();
+-        let bytes = text.cast::<u8>();
+-        let mut count = 0;
+-        // A UTF-16 terminator starts at an even byte offset. SQLite stops
+-        // scanning once the connection's byte limit has been exceeded.
+-        while count <= limit && (*bytes.add(count) != 0 || *bytes.add(count + 1) != 0) {
+-            count += 2;
+-        }
+-        count as u64
++        terminated_length(text.cast(), limit) as u64
+     } else {
+         length.max(0) as u64
+     };
+@@ -315,11 +356,7 @@ fn has_bom(input: &[u8]) -> bool {
+ fn normalize_encoding(encoding: u8) -> Option<u8> {
+     match encoding {
+         UTF8 | UTF16LE | UTF16BE => Some(encoding),
+-        UTF16 => Some(if cfg!(target_endian = "little") {
+-            UTF16LE
+-        } else {
+-            UTF16BE
+-        }),
++        UTF16 => Some(NATIVE_UTF16),
+         _ => None,
+     }
+ }
+@@ -334,8 +371,7 @@ pub(super) unsafe fn native_utf16_c_string(
+     while *bytes.add(length) != 0 || *bytes.add(length + 1) != 0 {
+         length += 2;
+     }
+-    let native = if cfg!(target_endian = "little") { 2 } else { 3 };
+-    text_bytes(std::slice::from_raw_parts(bytes, length), native).and_then(|mut bytes| {
++    text_bytes(std::slice::from_raw_parts(bytes, length), NATIVE_UTF16).and_then(|mut bytes| {
+         bytes.try_reserve(1)?;
+         bytes.push(0);
+         Ok(bytes)
+diff --git a/bindings/c/tests/sqlite3_error16_tests.c b/bindings/c/tests/sqlite3_error16_tests.c
+new file mode 100644
+index 000000000..199d2cb3a
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_error16_tests.c
+@@ -0,0 +1,101 @@
++/* UTF-16 diagnostics are native endian. Callback input lengths count bytes. */
++#include "sqlite3.h"
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++static const char *scenario;
++
++static void diagnostic(sqlite3 *db, const char *stage, int rc) {
++    int primary = sqlite3_errcode(db);
++    int extended = sqlite3_extended_errcode(db);
++    printf("{\"stage\":\"%s\",\"rc\":%d,\"code\":%d,\"extended\":%d,\"utf8\":\"",
++           stage, rc, primary, extended);
++    const unsigned char *text = (const unsigned char *)sqlite3_errmsg(db);
++    assert(text);
++    for (; *text; ++text) printf("%02x", (unsigned)*text);
++    printf("\",\"utf16\":\"");
++    const uint16_t *wide = sqlite3_errmsg16(db);
++    assert(wide && (uintptr_t)wide % _Alignof(uint16_t) == 0);
++    for (; *wide; ++wide) printf("%04x", (unsigned)*wide);
++    puts("\"}");
++    assert(sqlite3_errcode(db) == primary && sqlite3_extended_errcode(db) == extended);
++}
++
++static void fail(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argc;
++    (void)argv;
++    uint16_t message[] = { 'E', 0x03bb, 0x4e2d, 0xd83d, 0xde00, 0, 'z', 0 };
++    if (!strcmp(scenario, "big")) {
++        const unsigned char be[] = { 0xfe, 0xff, 0, 'E', 0x03, 0xbb, 0, 0 };
++        sqlite3_result_error16(ctx, be, -1);
++    } else if (!strcmp(scenario, "little")) {
++        const unsigned char le[] = { 0xff, 0xfe, 'E', 0, 0xbb, 0x03, 0, 0 };
++        sqlite3_result_error16(ctx, le, 6);
++    } else if (!strcmp(scenario, "unaligned")) {
++        unsigned char data[sizeof(message)+1];
++        memcpy(data+1, message, sizeof(message));
++        sqlite3_result_error16(ctx, data+1, -2);
++    } else if (!strcmp(scenario, "odd")) {
++        sqlite3_result_error16(ctx, message, 5);
++    } else if (!strcmp(scenario, "nul")) {
++        sqlite3_result_error16(ctx, message, 14);
++    } else if (!strcmp(scenario, "null")) {
++        sqlite3_result_error16(ctx, NULL, -1);
++    } else if (!strcmp(scenario, "empty")) {
++        sqlite3_result_error16(ctx, message, 0);
++    } else if (!strcmp(scenario, "malformed")) {
++        const uint16_t bad[] = { 0xdc00, 'x', 0xd801 };
++        sqlite3_result_error16(ctx, bad, (int)sizeof(bad));
++    } else if (!strcmp(scenario, "limit") || !strcmp(scenario, "limit-scan")) {
++        uint16_t large[19];
++        for (int i = 0; i < 18; i++) large[i] = 'x';
++        large[18] = 0;
++        sqlite3_result_error16(ctx, large, !strcmp(scenario, "limit") ? 36 : -1);
++    } else if (!strcmp(scenario, "expand")) {
++        uint16_t large[16];
++        for (int i = 0; i < 16; i++) large[i] = 0x4e2d;
++        sqlite3_result_error16(ctx, large, 32);
++    } else {
++        sqlite3_result_error16(ctx, message, -1);
++        if (!strcmp(scenario, "extended"))
++            sqlite3_result_error_code(ctx, SQLITE_CONSTRAINT_FUNCTION);
++        if (!strcmp(scenario, "overwrite"))
++            sqlite3_result_text(ctx, "other", -1, SQLITE_STATIC);
++        if (!strcmp(scenario, "number"))
++            sqlite3_result_int(ctx, 12);
++    }
++    memset(message, 0, sizeof(message));
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    scenario = argv[1];
++    sqlite3 *db = NULL;
++    sqlite3_stmt *stmt = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    if (!strcmp(scenario, "builtin")) {
++        diagnostic(NULL, "null", 0);
++        diagnostic(db, "ok", 0);
++        assert(sqlite3_exec(db, "CREATE TABLE t(i INTEGER UNIQUE); INSERT INTO t VALUES(1)", NULL, NULL, NULL) == SQLITE_OK);
++        int rc = sqlite3_exec(db, "INSERT INTO t VALUES(1)", NULL, NULL, NULL);
++        diagnostic(db, "constraint", rc);
++        assert(sqlite3_exec(db, "SELECT 1", NULL, NULL, NULL) == SQLITE_OK);
++        diagnostic(db, "cleared", 0);
++    } else {
++        assert(sqlite3_create_function(db, "fail16", 0, SQLITE_UTF8, NULL, fail, NULL, NULL) == SQLITE_OK);
++        assert(sqlite3_prepare_v2(db, "SELECT fail16()", -1, &stmt, NULL) == SQLITE_OK);
++        sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 32);
++        int rc = sqlite3_step(stmt);
++        diagnostic(db, "step", rc);
++        rc = sqlite3_reset(stmt);
++        diagnostic(db, "reset", rc);
++        rc = sqlite3_step(stmt);
++        diagnostic(db, "repeat", rc);
++        rc = sqlite3_finalize(stmt);
++        diagnostic(db, "finalize", rc);
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+-- 
+2.43.0
+

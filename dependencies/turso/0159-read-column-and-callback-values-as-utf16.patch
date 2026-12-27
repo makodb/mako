@@ -1,0 +1,749 @@
+From bb8a63cf5a6935a728af0af2d2abcf3b4f1097ea Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 00:58:24 +0000
+Subject: [PATCH] c: read column and callback values as UTF-16
+
+Share SQLite decoding rules with collation callbacks and carry the active byte order through subsequent value reads. Release application data on conversion and propagate allocation failures through the owning statement.
+---
+ bindings/c/include/sqlite3.h                 |   6 +
+ bindings/c/src/collation_encoding.rs         |  19 +-
+ bindings/c/src/lib.rs                        |  58 ++++-
+ bindings/c/src/wide_values.rs                | 230 +++++++++++++++++++
+ bindings/c/tests/prepare16_allocation.rs     |  48 ++++
+ bindings/c/tests/sqlite3_wide_values_tests.c | 144 ++++++++++++
+ core/native_ext/result.rs                    |  21 +-
+ docs/sql-reference/compatibility.mdx         |   8 +
+ 8 files changed, 517 insertions(+), 17 deletions(-)
+ create mode 100644 bindings/c/src/wide_values.rs
+ create mode 100644 bindings/c/tests/sqlite3_wide_values_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 4f28e0683..e12974043 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -374,6 +374,8 @@ double sqlite3_column_double(sqlite3_stmt *_stmt, int _idx);
+ const void *sqlite3_column_blob(sqlite3_stmt *_stmt, int _idx);
+ 
+ int sqlite3_column_bytes(sqlite3_stmt *_stmt, int _idx);
++int sqlite3_column_bytes16(sqlite3_stmt *stmt, int idx);
++const void *sqlite3_column_text16(sqlite3_stmt *stmt, int idx);
+ 
+ void *sqlite3_column_value(sqlite3_stmt *_stmt, int _idx);
+ 
+@@ -390,6 +392,10 @@ const unsigned char *sqlite3_value_text(void *value);
+ const void *sqlite3_value_blob(void *value);
+ 
+ int sqlite3_value_bytes(void *value);
++int sqlite3_value_bytes16(sqlite3_value *value);
++const void *sqlite3_value_text16(sqlite3_value *value);
++const void *sqlite3_value_text16le(sqlite3_value *value);
++const void *sqlite3_value_text16be(sqlite3_value *value);
+ 
+ void *sqlite3_value_dup(void *value);
+ 
+diff --git a/bindings/c/src/collation_encoding.rs b/bindings/c/src/collation_encoding.rs
+index 246911445..c0773944d 100644
+--- a/bindings/c/src/collation_encoding.rs
++++ b/bindings/c/src/collation_encoding.rs
+@@ -1,11 +1,23 @@
+-//! SQLite's UTF-8 to UTF-16 conversion for collation callback arguments.
++//! SQLite's UTF-8 to UTF-16 conversion for callbacks and result values.
+ use std::collections::TryReserveError;
+ 
+ /// The u16 allocation also satisfies SQLITE_UTF16_ALIGNED. Each input byte
+ /// needs at most one output unit, including SQLite's malformed UTF-8 rules.
+ pub(super) fn utf16(input: &[u8], little_endian: bool) -> Result<Vec<u16>, TryReserveError> {
++    encode(input, little_endian, false)
++}
++
++pub(super) fn terminated(input: &[u8]) -> Result<Vec<u16>, TryReserveError> {
++    encode(input, cfg!(target_endian = "little"), true)
++}
++
++fn encode(
++    input: &[u8],
++    little_endian: bool,
++    terminated: bool,
++) -> Result<Vec<u16>, TryReserveError> {
+     let mut output = Vec::new();
+-    output.try_reserve_exact(input.len())?;
++    output.try_reserve_exact(input.len() + usize::from(terminated))?;
+     let mut offset = 0;
+     while offset < input.len() {
+         let first = input[offset];
+@@ -47,6 +59,9 @@ pub(super) fn utf16(input: &[u8], little_endian: bool) -> Result<Vec<u16>, TryRe
+             output.push(encode(0xdc00 | (code & 0x3ff) as u16));
+         }
+     }
++    if terminated {
++        output.push(0);
++    }
+     Ok(output)
+ }
+ 
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 3611dfce0..3ca62c1e5 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -43,9 +43,11 @@ pub use text64::{
+     sqlite3_result_text16le, sqlite3_result_text64,
+ };
+ mod trace_callback;
++mod wide_values;
+ use api_lock::{ApiGuard, ApiLock};
+ use turso_sqlite::SqliteDialect;
+ use turso_sqlite::{SQLITE_VERSION, SQLITE_VERSION_NUMBER};
++pub use wide_values::*;
+ 
+ #[cfg(feature = "external-storage")]
+ pub mod external_storage;
+@@ -2933,13 +2935,10 @@ unsafe fn column_value(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> Option<&'sta
+         return None;
+     }
+     let stmt = &mut *(*stmt).state.get();
+-    if stmt
+-        .value_cache
+-        .get(idx as usize)
+-        .and_then(Option::as_ref)
+-        .is_some_and(|value| value.allocation_failed)
+-    {
+-        return Some(&Value::Null);
++    if let Some(value) = stmt.value_cache.get(idx as usize).and_then(Option::as_ref) {
++        // A UTF-16 conversion can turn a BLOB into text and normalize
++        // malformed UTF-8. Subsequent reads must see the converted value.
++        return Some(&value.value);
+     }
+     let row = stmt.stmt.row()?;
+     row.get::<&Value>(idx as usize).ok()
+@@ -3000,12 +2999,18 @@ fn value_to_double(value: &Value) -> f64 {
+ /// holding the column's text conversion. None for NULL.
+ unsafe fn column_text_cache(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> Option<&'static Vec<u8>> {
+     prepare_column_buffer(stmt, idx, false);
+-    let value = column_value(stmt, idx)?;
++    if stmt.is_null() || idx < 0 || (*stmt).running.get() {
++        return None;
++    }
+     let state = (*stmt).state.get();
+     let i = idx as usize;
+     if i >= (*state).text_cache.len() {
+         return None;
+     }
++    if let Some(cached) = &mut (&mut (*state).value_cache)[i] {
++        cached.wide = None;
++    }
++    let value = column_value(stmt, idx)?;
+     if (&(*state).text_cache)[i].is_empty() {
+         match text_with_nul(value) {
+             Ok(Some(text)) => (&mut (*state).text_cache)[i] = text,
+@@ -3073,6 +3078,9 @@ pub unsafe extern "C" fn sqlite3_column_blob(
+     if matches!(column_value(stmt, idx), Some(Value::Null) | None) {
+         return std::ptr::null();
+     }
++    if let Some(ptr) = wide_values::current(stmt, idx, |wide| Some(wide.blob())) {
++        return ptr;
++    }
+     match column_text_cache(stmt, idx) {
+         // A zero-length result (only the cache's NUL) reports NULL, as
+         // sqlite3_column_blob does for zero-length blobs.
+@@ -3090,6 +3098,9 @@ pub unsafe extern "C" fn sqlite3_column_bytes(
+     if let Some(Value::ZeroBlob(length)) = column_value(stmt, idx) {
+         return *length as ffi::c_int;
+     }
++    if let Some(len) = wide_values::current(stmt, idx, |wide| wide.as_blob.then(|| wide.len())) {
++        return len;
++    }
+     match column_text_cache(stmt, idx) {
+         Some(cache) => (cache.len() - 1) as ffi::c_int,
+         None => 0,
+@@ -3104,6 +3115,7 @@ pub struct sqlite3_value {
+     allocation_failed: bool,
+     /// NUL-terminated text form of the value.
+     text: Option<Vec<u8>>,
++    wide: Option<wide_values::Wide>,
+     resource: Option<turso_core::native_ext::ResultResourceRef>,
+ }
+ 
+@@ -3114,6 +3126,7 @@ impl Clone for sqlite3_value {
+             value: self.value.clone(),
+             allocation_failed: false,
+             text: self.text.clone(),
++            wide: self.wide.clone(),
+             resource: None,
+         }
+     }
+@@ -3128,6 +3141,7 @@ impl sqlite3_value {
+             value,
+             allocation_failed: false,
+             text: None,
++            wide: None,
+             resource,
+         }
+     }
+@@ -3146,6 +3160,7 @@ impl sqlite3_value {
+     }
+ 
+     fn cached_text(&mut self) -> Option<&[u8]> {
++        self.wide = None;
+         if self.text.is_none() {
+             match text_with_nul(&self.value) {
+                 Ok(text) => self.text = text,
+@@ -3237,6 +3252,9 @@ pub unsafe extern "C" fn sqlite3_value_blob(value: *mut ffi::c_void) -> *const f
+         return std::ptr::null();
+     }
+     let v = &mut *(value as *mut sqlite3_value);
++    if let Some(wide) = &mut v.wide {
++        return wide.blob();
++    }
+     match v.bytes() {
+         Some(b) if !b.is_empty() => b.as_ptr() as *const ffi::c_void,
+         _ => std::ptr::null(),
+@@ -3252,6 +3270,9 @@ pub unsafe extern "C" fn sqlite3_value_bytes(value: *mut ffi::c_void) -> ffi::c_
+     if let Value::ZeroBlob(length) = v.value {
+         return length as ffi::c_int;
+     }
++    if let Some(wide) = v.wide.as_ref().filter(|wide| wide.as_blob) {
++        return wide.len();
++    }
+     v.bytes().map_or(0, |b| b.len()) as ffi::c_int
+ }
+ 
+@@ -3263,7 +3284,9 @@ pub unsafe extern "C" fn sqlite3_value_dup(value: *mut ffi::c_void) -> *mut ffi:
+         return std::ptr::null_mut();
+     }
+     let v = &*(value as *const sqlite3_value);
+-    let mut copy = v.clone();
++    let Some(mut copy) = v.duplicate() else {
++        return std::ptr::null_mut();
++    };
+     // sqlite3_value_dup expands a zero-BLOB, unlike bind_value/result_value.
+     // Its detached copy has no connection on which to publish an OOM error.
+     if copy.value.materialize_zero_blob().is_err() {
+@@ -3307,6 +3330,7 @@ pub unsafe extern "C" fn sqlite3_column_value(
+     if stmt.is_null() || idx < 0 || (*stmt).running.get() {
+         return std::ptr::null_mut();
+     }
++    let owner = &(*stmt).db;
+     let stmt = &mut *(*stmt).state.get();
+     let i = idx as usize;
+     if i >= stmt.value_cache.len() {
+@@ -3321,8 +3345,20 @@ pub unsafe extern "C" fn sqlite3_column_value(
+         Some(row) => row,
+         None => return std::ptr::null_mut(),
+     };
+-    let value = row.get::<&Value>(i).map_or(Value::Null, Value::clone);
+-    stmt.value_cache[i] = Some(sqlite3_value::with_resource(value, row.result_resource(i)));
++    use turso_core::alloc::TryClone;
++    let value = row
++        .get::<&Value>(i)
++        .map_or(Ok(Value::Null), Value::try_clone);
++    stmt.value_cache[i] = Some(match value {
++        Ok(value) => sqlite3_value::with_resource(value, row.result_resource(i)),
++        Err(_) => {
++            stmt.last_result = Some((SQLITE_NOMEM, None));
++            set_db_err_code(&mut owner.inner.lock().unwrap(), SQLITE_NOMEM);
++            let mut failed = sqlite3_value::with_resource(Value::Null, None);
++            failed.allocation_failed = true;
++            failed
++        }
++    });
+     stmt.value_cache[i].as_mut().unwrap() as *mut sqlite3_value as *mut ffi::c_void
+ }
+ 
+diff --git a/bindings/c/src/wide_values.rs b/bindings/c/src/wide_values.rs
+new file mode 100644
+index 000000000..2fd3df2e7
+--- /dev/null
++++ b/bindings/c/src/wide_values.rs
+@@ -0,0 +1,230 @@
++//! UTF-16 views of result columns, callback arguments and detached values.
++use super::*;
++
++const NATIVE_LE: bool = cfg!(target_endian = "little");
++
++#[derive(Clone)]
++pub(super) struct Wide {
++    // Aligned storage, including one trailing zero unit.
++    units: Vec<u16>,
++    little: bool,
++    pub(super) as_blob: bool,
++}
++
++impl Wide {
++    pub(super) fn duplicate(&self) -> Result<Self, std::collections::TryReserveError> {
++        Ok(Self {
++            units: copy_buffer(&self.units)?,
++            little: self.little,
++            as_blob: self.as_blob,
++        })
++    }
++
++    pub(super) fn len(&self) -> ffi::c_int {
++        ((self.units.len() - 1) * 2) as ffi::c_int
++    }
++
++    pub(super) fn blob(&mut self) -> *const ffi::c_void {
++        self.as_blob = true;
++        if self.len() == 0 {
++            std::ptr::null()
++        } else {
++            self.units.as_ptr().cast()
++        }
++    }
++
++    fn order(&mut self, little: bool) {
++        if self.little != little {
++            for unit in &mut self.units {
++                *unit = unit.swap_bytes();
++            }
++            self.little = little;
++        }
++    }
++}
++
++fn copy_buffer<T: Copy>(input: &[T]) -> Result<Vec<T>, std::collections::TryReserveError> {
++    let mut copy = Vec::new();
++    copy.try_reserve_exact(input.len())?;
++    copy.extend_from_slice(input);
++    Ok(copy)
++}
++
++impl sqlite3_value {
++    // A detached copy owns its representation but never the source destructor.
++    pub(super) fn duplicate(&self) -> Option<Self> {
++        use turso_core::alloc::TryClone;
++        Some(Self {
++            value: self.value.try_clone().ok()?,
++            allocation_failed: false,
++            text: self.text.as_deref().map(copy_buffer).transpose().ok()?,
++            wide: self.wide.as_ref().map(Wide::duplicate).transpose().ok()?,
++            resource: None,
++        })
++    }
++
++    fn make_wide(&mut self) -> Result<Wide, LimboError> {
++        self.value.materialize_zero_blob()?;
++        let bytes = self.value.cast_text_bytes()?.expect("non-null result");
++        let units = collation_encoding::terminated(&bytes)?;
++        // SQLite converts from the current representation on subsequent
++        // reads. Preserve its round trip for malformed UTF-8, including
++        // isolated continuation bytes, and for the two BMP noncharacters.
++        if std::str::from_utf8(&bytes).is_err()
++            || bytes
++                .windows(3)
++                .any(|window| matches!(window, [0xef, 0xbf, 0xbe | 0xbf]))
++        {
++            let mut normalized = String::new();
++            normalized.try_reserve_exact(units.len() * 3)?;
++            normalized.extend(
++                char::decode_utf16(units[..units.len() - 1].iter().copied())
++                    .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
++            );
++            self.value = Value::Text(turso_core::types::Text::from_bytes(normalized.into_bytes()));
++        } else if matches!(self.value, Value::Blob(_)) {
++            let mut owned = Vec::new();
++            owned.try_reserve_exact(bytes.len())?;
++            owned.extend_from_slice(&bytes);
++            self.value = Value::Text(turso_core::types::Text::from_bytes(owned));
++        }
++        self.text = None;
++        Ok(Wide {
++            units,
++            little: NATIVE_LE,
++            as_blob: false,
++        })
++    }
++}
++
++// Do not borrow the value across the application destructor. It may run
++// SQL and inspect the converted result again.
++unsafe fn convert(
++    value: *mut sqlite3_value,
++    order: Option<bool>,
++) -> Option<(*const ffi::c_void, ffi::c_int)> {
++    let v = value.as_mut()?;
++    if matches!(v.value, Value::Null) {
++        return None;
++    }
++    if v.wide.is_none() {
++        match v.make_wide() {
++            Ok(wide) => v.wide = Some(wide),
++            Err(_) => {
++                v.allocation_failed = true;
++                v.value = Value::Null;
++                v.text = None;
++                return None;
++            }
++        }
++    }
++    let wide = v.wide.as_mut()?;
++    if let Some(little) = order {
++        wide.order(little);
++    }
++    let result = (wide.units.as_ptr().cast(), wide.len());
++    if let Some(resource) = v.resource.take() {
++        resource.release_for_encoding_change();
++    }
++    Some(result)
++}
++
++unsafe fn text(value: *mut sqlite3_value, little: bool) -> *const ffi::c_void {
++    convert(value, Some(little)).map_or(std::ptr::null(), |(ptr, _)| ptr)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_value_text16(value: *mut sqlite3_value) -> *const ffi::c_void {
++    text(value, NATIVE_LE)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_value_text16le(value: *mut sqlite3_value) -> *const ffi::c_void {
++    text(value, true)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_value_text16be(value: *mut sqlite3_value) -> *const ffi::c_void {
++    text(value, false)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_value_bytes16(value: *mut sqlite3_value) -> ffi::c_int {
++    let Some(v) = value.as_ref() else { return 0 };
++    // Counting an unconverted BLOB never materializes or stringifies it.
++    match &v.value {
++        Value::Blob(bytes) => bytes.len() as ffi::c_int,
++        Value::ZeroBlob(len) => *len as ffi::c_int,
++        _ => convert(value, None).map_or(0, |(_, len)| len),
++    }
++}
++
++pub(super) unsafe fn current<T>(
++    stmt: *mut sqlite3_stmt,
++    idx: ffi::c_int,
++    read: impl FnOnce(&mut Wide) -> Option<T>,
++) -> Option<T> {
++    let stmt = stmt.as_ref()?;
++    if stmt.running.get() {
++        return None;
++    }
++    let state = &mut *stmt.state.get();
++    let value = state
++        .value_cache
++        .get_mut(usize::try_from(idx).ok()?)?
++        .as_mut()?;
++    read(value.wide.as_mut()?)
++}
++
++unsafe fn column(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> *mut sqlite3_value {
++    let value = sqlite3_column_value(stmt, idx).cast::<sqlite3_value>();
++    if !value.is_null() {
++        // The new representation can change both BLOB type and text bytes.
++        (&mut (*(*stmt).state.get()).text_cache)[idx as usize].clear();
++    }
++    value
++}
++
++unsafe fn check_column(stmt: *mut sqlite3_stmt, value: *mut sqlite3_value) {
++    if !value.is_null() && (*value).allocation_failed {
++        (*(*stmt).state.get()).last_result = Some((SQLITE_NOMEM, None));
++        let db = &(*stmt).db;
++        set_db_err_code(&mut db.inner.lock().unwrap(), SQLITE_NOMEM);
++    }
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_column_text16(
++    stmt: *mut sqlite3_stmt,
++    idx: ffi::c_int,
++) -> *const ffi::c_void {
++    let _api = enter_stmt(stmt);
++    let value = column(stmt, idx);
++    let ptr = sqlite3_value_text16(value);
++    if ptr.is_null() {
++        check_column(stmt, value);
++    }
++    ptr
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_column_bytes16(
++    stmt: *mut sqlite3_stmt,
++    idx: ffi::c_int,
++) -> ffi::c_int {
++    let _api = enter_stmt(stmt);
++    match column_value(stmt, idx) {
++        Some(Value::Blob(bytes)) => return bytes.len() as ffi::c_int,
++        Some(Value::ZeroBlob(len)) => return *len as ffi::c_int,
++        Some(Value::Null) | None => return 0,
++        _ => {}
++    }
++    let value = column(stmt, idx);
++    match convert(value, None) {
++        Some((_, len)) => len,
++        None => {
++            check_column(stmt, value);
++            0
++        }
++    }
++}
+diff --git a/bindings/c/tests/prepare16_allocation.rs b/bindings/c/tests/prepare16_allocation.rs
+index b6743e6b2..1790dbec0 100644
+--- a/bindings/c/tests/prepare16_allocation.rs
++++ b/bindings/c/tests/prepare16_allocation.rs
+@@ -122,6 +122,54 @@ fn failed_conversion_preserves_tail_and_allows_retry() {
+         );
+         assert_eq!(sqlite3_finalize(stmt), SQLITE_OK);
+ 
++        // A result conversion error belongs to the current execution. Reset
++        // must surface it once and clear the failed value before retry.
++        let query = std::ffi::CString::new(format!("SELECT '{alias}'")).unwrap();
++        assert_eq!(
++            sqlite3_prepare_v2(db, query.as_ptr(), -1, &mut stmt, ptr::null_mut()),
++            SQLITE_OK
++        );
++        for count in [false, true] {
++            assert_eq!(sqlite3_step(stmt), SQLITE_ROW);
++            FAILURES.store(0, Ordering::SeqCst);
++            FAIL_SIZE.store((alias.len() + 1) * 2, Ordering::SeqCst);
++            let failed = if count {
++                sqlite3_column_bytes16(stmt, 0) == 0
++            } else {
++                sqlite3_column_text16(stmt, 0).is_null()
++            };
++            FAIL_SIZE.store(0, Ordering::SeqCst);
++            assert_eq!(FAILURES.load(Ordering::SeqCst), 1);
++            assert!(failed);
++            assert_eq!(sqlite3_errcode(db), SQLITE_NOMEM);
++            assert_eq!(sqlite3_column_type(stmt, 0), SQLITE_NULL);
++            assert_eq!(sqlite3_reset(stmt), SQLITE_NOMEM);
++        }
++        assert_eq!(sqlite3_step(stmt), SQLITE_ROW);
++        let size = (alias.len() * 2) as i32;
++        assert_eq!(sqlite3_column_bytes16(stmt, 0), size);
++        let source = sqlite3_column_value(stmt, 0);
++        FAILURES.store(0, Ordering::SeqCst);
++        FAIL_SIZE.store((alias.len() + 1) * 2, Ordering::SeqCst);
++        let failed = sqlite3_value_dup(source);
++        FAIL_SIZE.store(0, Ordering::SeqCst);
++        assert_eq!(FAILURES.load(Ordering::SeqCst), 1);
++        assert!(failed.is_null());
++        assert_eq!(sqlite3_column_bytes16(stmt, 0), size);
++        let copy = sqlite3_value_dup(source);
++        assert!(!copy.is_null());
++        assert_eq!(sqlite3_finalize(stmt), SQLITE_OK);
++        assert_eq!(sqlite3_value_bytes16(copy.cast()), size);
++        assert!(!sqlite3_value_text(copy).is_null());
++        FAILURES.store(0, Ordering::SeqCst);
++        FAIL_SIZE.store((alias.len() + 1) * 2, Ordering::SeqCst);
++        let wide = sqlite3_value_text16be(copy.cast());
++        FAIL_SIZE.store(0, Ordering::SeqCst);
++        assert_eq!(FAILURES.load(Ordering::SeqCst), 1);
++        assert!(wide.is_null());
++        assert_eq!(sqlite3_value_type(copy), SQLITE_NULL);
++        sqlite3_value_free(copy);
++
+         // Name conversion uses the same UTF-16 allocation rule. Failure
+         // must leave the existing builtin intact and allow a fresh attempt.
+         let name: Vec<u16> = "length".encode_utf16().chain(Some(0)).collect();
+diff --git a/bindings/c/tests/sqlite3_wide_values_tests.c b/bindings/c/tests/sqlite3_wide_values_tests.c
+new file mode 100644
+index 000000000..cef20978e
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_wide_values_tests.c
+@@ -0,0 +1,144 @@
++/* Compare byte counts before and after conversion. Read output bytes before
++ * requesting a different representation, which may invalidate its pointer. */
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++static void report(int before, const void *ptr, int size, int width) {
++    printf("{\"before\":%d,\"bytes\":%d,\"data\":", before, size);
++    if (ptr) {
++        const unsigned char *data = ptr;
++        assert(width != 2 || (size % 2 == 0 && (uintptr_t)ptr % _Alignof(uint16_t) == 0));
++        putchar('"');
++        for (int i=0; i<size; ++i) printf("%02x", data[i]);
++        putchar('"');
++        for (int i=0; i<width; ++i) assert(!data[size+i]);
++    } else {
++        assert(size == 0);
++        fputs("null",stdout);
++    }
++    puts("}");
++}
++
++static void inspect(sqlite3_value *v) {
++    int before = sqlite3_value_bytes16(v);
++    const void *p = sqlite3_value_text16(v);
++    report(before, p, sqlite3_value_bytes16(v), 2);
++    p = sqlite3_value_text16be(v);
++    report(0, p, sqlite3_value_bytes16(v), 2);
++    p = sqlite3_value_text16le(v);
++    report(0, p, sqlite3_value_bytes16(v), 2);
++    p = sqlite3_value_text(v);
++    report(0, p, sqlite3_value_bytes(v), 1);
++}
++
++static void reflect(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    (void)sqlite3_value_text16be(argv[0]);
++    sqlite3_result_value(ctx, argv[0]);
++}
++
++static void callback(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    inspect(argv[0]);
++    sqlite3_result_int(ctx, 1);
++}
++
++static int released;
++static char owned[] = "hi";
++static void destroy(void *p) {
++    assert(p == owned);
++    ++released;
++}
++static void supply(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc==1);
++    if (sqlite3_value_int(argv[0]))
++        sqlite3_result_text(ctx,owned,-1,destroy);
++    else
++        sqlite3_result_blob(ctx,owned,2,destroy);
++}
++static void lifecycle(sqlite3 *db) {
++    assert(sqlite3_create_function(db,"supply",1,SQLITE_UTF8,NULL,supply,NULL,NULL)==SQLITE_OK);
++    for (int text=0; text<2; ++text) {
++        sqlite3_stmt *s = NULL;
++        assert(sqlite3_prepare_v2(db,"SELECT supply(?)",-1,&s,NULL)==SQLITE_OK);
++        assert(sqlite3_bind_int(s,1,text)==SQLITE_OK);
++        assert(sqlite3_step(s)==SQLITE_ROW);
++        int before = sqlite3_column_bytes16(s,0);
++        printf("{\"length\":%d,\"released\":%d}\n",before,released);
++        const void *p = sqlite3_column_text16(s,0);
++        report(released,p,sqlite3_column_bytes16(s,0),2);
++        assert(p==sqlite3_column_text16(s,0));
++        assert(sqlite3_finalize(s)==SQLITE_OK);
++        printf("{\"released\":%d}\n",released);
++    }
++}
++static void mixed(sqlite3_value *v) {
++    int size = sqlite3_value_bytes16(v);
++    const void *p = sqlite3_value_text16be(v);
++    report(size,p,sqlite3_value_bytes16(v),2);
++    int type = sqlite3_value_type(v);
++    p = sqlite3_value_blob(v);
++    report(type,p,sqlite3_value_bytes(v),0);
++    p = sqlite3_value_text(v);
++    report(sqlite3_value_type(v),p,sqlite3_value_bytes(v),1);
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int mode = atoi(argv[1]);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    if (mode==3) {
++        lifecycle(db);
++        assert(sqlite3_close(db)==SQLITE_OK);
++        return 0;
++    }
++    assert(sqlite3_create_function(db,"inspect",1,SQLITE_UTF8,NULL,callback,NULL,NULL)==SQLITE_OK);
++    assert(sqlite3_create_function(db,"reflect",1,SQLITE_UTF8,NULL,reflect,NULL,NULL)==SQLITE_OK);
++    assert(sqlite3_exec(db, "CREATE TABLE t(x);INSERT INTO t VALUES"
++        "(NULL),(''),(x''),('abc'),('é表𐐀'),(123),(-2.5),"
++        "(CAST(x'410042' AS TEXT)),(x'610062'),(x'c3a9'),(zeroblob(3)),(x'80ff');",
++        NULL, NULL, NULL) == SQLITE_OK);
++    sqlite3_stmt *s = NULL;
++    const char *query = mode == 2 ? "SELECT inspect(x) FROM t ORDER BY rowid"
++                      : mode == 6 ? "SELECT reflect(x) FROM t ORDER BY rowid"
++                                  : "SELECT x FROM t ORDER BY rowid";
++    assert(sqlite3_prepare_v2(db,query,-1,&s,NULL)==SQLITE_OK);
++    int rc;
++    while ((rc=sqlite3_step(s)) == SQLITE_ROW) {
++        if (mode == 0) {
++            int before = sqlite3_column_bytes16(s,0);
++            const void *p = sqlite3_column_text16(s,0);
++            report(before,p,sqlite3_column_bytes16(s,0),2);
++            p = sqlite3_column_text(s,0);
++            report(0,p,sqlite3_column_bytes(s,0),1);
++            p = sqlite3_column_text16(s,0);
++            report(0,p,sqlite3_column_bytes16(s,0),2);
++        } else if (mode == 5) {
++            const void *p = sqlite3_column_text16(s,0);
++            report(sqlite3_column_type(s,0),p,sqlite3_column_bytes16(s,0),2);
++            p = sqlite3_column_blob(s,0);
++            report(0,p,sqlite3_column_bytes(s,0),0);
++            p = sqlite3_column_text(s,0);
++            report(0,p,sqlite3_column_bytes(s,0),1);
++        } else if (mode == 6) {
++            int type = sqlite3_column_type(s,0);
++            const void *p = sqlite3_column_text(s,0);
++            report(type,p,sqlite3_column_bytes(s,0),1);
++        } else if (mode == 1 || mode == 4) {
++            sqlite3_value *v = sqlite3_value_dup(sqlite3_column_value(s,0));
++            assert(v);
++            if (mode == 4) mixed(v);
++            else inspect(v);
++            sqlite3_value_free(v);
++        }
++    }
++    assert(rc==SQLITE_DONE);
++    assert(sqlite3_finalize(s)==SQLITE_OK);
++    assert(sqlite3_close(db)==SQLITE_OK);
++    return 0;
++}
+diff --git a/core/native_ext/result.rs b/core/native_ext/result.rs
+index 9d48c1893..0140dc3c5 100644
+--- a/core/native_ext/result.rs
++++ b/core/native_ext/result.rs
+@@ -43,12 +43,25 @@ impl ResultResourceRef {
+         if matches!(value, Value::Numeric(_))
+             || (!buffer.nul_terminated && matches!(value, Value::Text(_) | Value::Blob(_)))
+         {
+-            let allocation = buffer.allocation.lock().unwrap().take();
+-            // An application destructor may reenter SQL. Never hold the lock
+-            // while calling it, even when conversion happens inside a callback.
+-            drop(allocation);
++            buffer.release();
+         }
+     }
++
++    /// A change of encoding replaces even a NUL-terminated application buffer.
++    pub fn release_for_encoding_change(&self) {
++        if let Some(buffer) = self.0.upgrade() {
++            buffer.release();
++        }
++    }
++}
++
++impl ResultBuffer {
++    fn release(&self) {
++        let allocation = self.allocation.lock().unwrap().take();
++        // An application destructor may reenter SQL. Never hold the lock
++        // while calling it, even when conversion happens inside a callback.
++        drop(allocation);
++    }
+ }
+ 
+ pub struct FunctionOutput {
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 4e2e342cb..b24212bfd 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -426,3 +426,11 @@ table and column names in UTF-8 and native UTF-16. Expressions without a
+ source column return NULL for origin fields. Schema recompilation refreshes
+ the statement metadata available to callbacks. Copy strings needed beyond
+ recompilation or finalization.
++
++## UTF-16 result values
++
++Column and protected value accessors return NUL-terminated native UTF-16.
++Protected values also support explicit little-endian and big-endian output.
++Byte counts exclude the terminator. Counting an unconverted BLOB returns
++its original byte size. Read text and its length in the same encoding before
++requesting another representation, which can invalidate the pointer.
+-- 
+2.43.0
+

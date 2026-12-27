@@ -19,7 +19,7 @@ START = '<!-- component-inventory:start -->'
 END = '<!-- component-inventory:end -->'
 EXTENSIONS = {'.rs', '.cc', '.cpp', '.cppm', '.c', '.hh', '.hpp', '.h', '.S',
               '.s', '.py', '.sh', '.tla', '.cmake', '.rb', '.mk', '.ac', '.jetpack', '.gnuplot',
-              '.js', '.mjs', '.cjs', '.java'}
+              '.sqltest', '.js', '.mjs', '.cjs', '.java'}
 CATEGORIES = ('source', 'tests', 'proofs', 'auxiliary', 'generated')
 PUBLIC = re.compile(r'^\s*pub\s+(?:(?:unsafe|async|const|open|closed|spec|proof|exec)\s+)*'
                     r'(?:extern\s+"[^"]+"\s+)?(fn|struct|enum|trait|type|const|static|mod|use)\b', re.M)
@@ -68,7 +68,8 @@ CONTRACTS = {
     'src/cluster/manager.rs': ['Host'],
     'src/cluster/host.rs': ['ManagerClient'],
     'src/cluster/range_lock.rs': ['RangeLocks', 'RangeGuard'],
-    'crates/mako-rocksdb/src/backend.rs': ['Backend', 'Session'],
+    'crates/mako-kv/src/lib.rs': ['Backend', 'Session'],
+    'crates/mako-rocksdb/src/backend.rs': ['Backend'],
     'crates/sto-core/src/protocol/commit.rs': ['Effects'],
     'crates/sto-core/src/protocol/verified/driver.rs': ['Effects'],
     'crates/sto-core/src/protocol/contracts.rs': ['Transport', 'ParticipantEngine', 'CommitLog', 'CommitPermit'],
@@ -101,7 +102,7 @@ def exclusion(path):
 def category(path, text, owner):
     if '@generated' in text.split('\n', 1)[0]:
         return 'generated'
-    if (set(path.parts) & {'tests', 'test'} or path.stem.startswith('test_')
+    if (path.suffix == '.sqltest' or set(path.parts) & {'tests', 'test'} or path.stem.startswith('test_')
             or path.stem.endswith('_tests') or path.name in TEST_FILES
             or path.as_posix() in TEST_PATHS
             or owner == 'native-masstree' and path.stem in {'jsontest', 'kvtest', 'msgpacktest', 'mttest', 'scantest', 'testrunner'}):

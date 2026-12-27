@@ -49,7 +49,15 @@ pub trait ParticipantEngine {
         true
     }
     fn minimum_term(&self) -> u32;
-    fn execute(&mut self, request: &Request, begin: bool) -> Result<Value>;
+    /// The lane supplies the durable identity from its admitted stream binding.
+    /// Before beginning, persistent engines must reject saved terminal attempts,
+    /// including cancellation that arrived before the first ordinary request.
+    fn execute(
+        &mut self,
+        request: &Request,
+        id: crate::protocol::journal::TransactionId,
+        begin: bool,
+    ) -> Result<Value>;
     fn release_terminal(&mut self);
     fn retain_uncertain(&mut self);
 }

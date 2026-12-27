@@ -1,0 +1,519 @@
+diff --git a/COMPAT.md b/COMPAT.md
+index 3cb72465a..c4952f390 100644
+--- a/COMPAT.md
++++ b/COMPAT.md
+@@ -730,7 +730,7 @@ Modifiers:
+ | sqlite3_result_text16        | ❌ No      |         |
+ | sqlite3_result_text64        | ❌ No      |         |
+ | sqlite3_result_blob          | ❌ No      | Stub    |
+-| sqlite3_result_blob64        | ❌ No      |         |
++| sqlite3_result_blob64 | Partial | Values, length rejection and destructor ordering implemented; uses the existing copied BLOB representation. |
+ | sqlite3_result_value         | ❌ No      |         |
+ | sqlite3_result_pointer       | ❌ No      |         |
+ | sqlite3_result_zeroblob | Partial | Values and length errors implemented; BLOB bytes are materialized. |
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 7dfe6fbff..825fd6821 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -367,6 +367,8 @@ void sqlite3_result_double(void *_context, double _val);
+ void sqlite3_result_text(void *_context, const char *_text, int _len, void *_destroy);
+ 
+ void sqlite3_result_blob(void *_context, const void *_blob, int _len, void *_destroy);
++void sqlite3_result_blob64(sqlite3_context *, const void *, sqlite3_uint64,
++                           void (*)(void *));
+ 
+ void sqlite3_result_zeroblob(sqlite3_context *_context, int _len);
+ int sqlite3_result_zeroblob64(sqlite3_context *_context, sqlite3_uint64 _len);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 48bf22347..1003d0d1c 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -3203,14 +3203,16 @@ pub unsafe extern "C" fn sqlite3_result_text(
+     let mut buffer = ResultBuffer::new(text.cast(), destructor);
+     if !context.is_null() {
+         let ctx = &mut *(context as *mut SqliteContext);
+-        let bytes = if len < 0 {
+-            CStr::from_ptr(text).to_bytes()
++        let count = if len < 0 {
++            CStr::from_ptr(text).to_bytes().len()
+         } else {
+-            std::slice::from_raw_parts(text.cast::<u8>(), len as usize)
++            len as usize
+         };
+-        if bytes.len() > ctx.length_limit() {
++        if count > ctx.length_limit() {
++            drop(buffer.take());
+             ctx.set_length_error();
+         } else {
++            let bytes = std::slice::from_raw_parts(text.cast::<u8>(), count);
+             ctx.set_owned_result(
+                 ExtValue::from_text_bytes(bytes.to_vec()),
+                 buffer
+@@ -3222,6 +3224,26 @@ pub unsafe extern "C" fn sqlite3_result_text(
+     drop(buffer);
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_result_blob64(
++    context: *mut ffi::c_void,
++    blob: *const ffi::c_void,
++    len: u64,
++    destructor: Option<extern "C" fn(*mut ffi::c_void)>,
++) {
++    if len > ffi::c_int::MAX as u64 {
++        // SQLite retires the rejected input before replacing the old result.
++        // This path also invokes a real destructor for a null data pointer.
++        drop(ResultBuffer::new(blob, destructor));
++        if !context.is_null() {
++            let ctx = &mut *(context as *mut SqliteContext);
++            ctx.set_length_error();
++        }
++        return;
++    }
++    sqlite3_result_blob(context, blob, len as ffi::c_int, destructor);
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_result_blob(
+     context: *mut ffi::c_void,
+@@ -3237,6 +3259,7 @@ pub unsafe extern "C" fn sqlite3_result_blob(
+     if !context.is_null() && len >= 0 {
+         let ctx = &mut *(context as *mut SqliteContext);
+         if len as usize > ctx.length_limit() {
++            drop(buffer.take());
+             ctx.set_length_error();
+         } else {
+             let bytes = std::slice::from_raw_parts(blob.cast::<u8>(), len as usize).to_vec();
+diff --git a/bindings/c/tests/sqlite3_result_blob64_tests.c b/bindings/c/tests/sqlite3_result_blob64_tests.c
+new file mode 100644
+index 000000000..ede62c546
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_blob64_tests.c
+@@ -0,0 +1,130 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static void (*blob64)(sqlite3_context *, const void *, sqlite3_uint64,
++                      void (*)(void *));
++static int owner, prior, null_input;
++static sqlite3_uint64 length;
++static void *old_pointer;
++static char events[16], callback_events[16];
++static size_t event_count;
++static unsigned char static_bytes[65];
++
++static void release(void *pointer) {
++    assert(event_count + 1 < sizeof(events));
++    events[event_count++] = pointer == old_pointer && pointer != NULL ? 'P' : 'N';
++    events[event_count] = 0;
++    free(pointer);
++}
++
++static void result(sqlite3_context *context, int argc, sqlite3_value **argv) {
++    (void)argc;
++    (void)argv;
++    old_pointer = NULL;
++    if (prior == 1) sqlite3_result_int(context, 29);
++    if (prior == 2) {
++        old_pointer = malloc(4);
++        assert(old_pointer);
++        memcpy(old_pointer, "old", 4);
++        sqlite3_result_text(context, old_pointer, -1, release);
++    }
++    if (prior == 3) sqlite3_result_error(context, "seed", -1);
++
++    unsigned char temporary[65];
++    unsigned char *bytes = owner == 0 ? static_bytes : temporary;
++    if (owner == 2) {
++        bytes = malloc(65);
++        assert(bytes);
++    }
++    for (int i = 0; i < 65; i++) bytes[i] = (unsigned char)(i * 17);
++    if (null_input) {
++        if (owner == 2) free(bytes);
++        bytes = NULL;
++    }
++    blob64(context, bytes, length,
++           owner == 0 ? SQLITE_STATIC : owner == 1 ? SQLITE_TRANSIENT : release);
++    if (owner == 1) memset(temporary, 0xee, sizeof(temporary));
++    strcpy(callback_events, events);
++}
++
++static void hex(const unsigned char *bytes, int count, char *out) {
++    static const char digits[] = "0123456789abcdef";
++    assert(count >= 0 && count <= 64);
++    for (int i = 0; i < count; i++) {
++        out[i * 2] = digits[bytes[i] >> 4];
++        out[i * 2 + 1] = digits[bytes[i] & 15];
++    }
++    out[count * 2] = 0;
++}
++
++int main(int argc, char **argv) {
++    int selected = -1;
++    if (argc > 1 && strcmp(argv[1], "all") != 0) {
++        char *end = NULL;
++        long value = strtol(argv[1], &end, 10);
++        assert(end && !*end && value >= 0 && value < 24);
++        selected = (int)value;
++    }
++    setvbuf(stdout, NULL, _IONBF, 0);
++    *(void **)(&blob64) = dlsym(RTLD_DEFAULT, "sqlite3_result_blob64");
++    printf("{\"blob64\":%d}\n", blob64 != NULL);
++    if (!blob64) return 1;
++    const sqlite3_uint64 sizes[] = {
++        0, 1, 31, 32, 33, 63, 64, 65, INT_MAX,
++        (sqlite3_uint64)INT_MAX + 1, UINT64_C(4294967297), UINT64_MAX
++    };
++    const int limits[] = {32, 64};
++    for (owner = 0; owner < 3; owner++)
++    for (prior = 0; prior < 4; prior++)
++    for (null_input = 0; null_input < 2; null_input++) {
++        int group = owner * 8 + prior * 2 + null_input;
++        if (selected >= 0 && selected != group) continue;
++        sqlite3 *db = NULL;
++        assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++        assert(sqlite3_create_function_v2(db, "f", 0, SQLITE_UTF8, NULL,
++                                         result, NULL, NULL, NULL) == SQLITE_OK);
++        int original_limit = sqlite3_limit(db, SQLITE_LIMIT_LENGTH, -1);
++        for (int limit = 0; limit < 2; limit++)
++        for (size_t n = 0; n < sizeof(sizes) / sizeof(sizes[0]); n++) {
++            sqlite3_limit(db, SQLITE_LIMIT_LENGTH, original_limit);
++            sqlite3_stmt *statement = NULL;
++            assert(sqlite3_prepare_v2(db, "SELECT f()", -1, &statement, NULL) == SQLITE_OK);
++            sqlite3_limit(db, SQLITE_LIMIT_LENGTH, limits[limit]);
++            length = sizes[n];
++            event_count = 0;
++            events[0] = callback_events[0] = 0;
++            int step = sqlite3_step(statement);
++            int detail = sqlite3_extended_errcode(db);
++            int type = -1, count = -1;
++            char data[129] = "", error[129] = "";
++            if (step == SQLITE_ROW) {
++                type = sqlite3_column_type(statement, 0);
++                count = sqlite3_column_bytes(statement, 0);
++                hex(sqlite3_column_blob(statement, 0), count, data);
++            } else {
++                const char *message = sqlite3_errmsg(db);
++                hex((const unsigned char *)message, (int)strlen(message), error);
++            }
++            char step_events[16], reset_events[16];
++            strcpy(step_events, events);
++            int reset = sqlite3_reset(statement);
++            strcpy(reset_events, events);
++            int finalize = sqlite3_finalize(statement);
++            printf("{\"group\":%d,\"limit\":%d,\"n\":%zu,\"step\":%d,"
++                   "\"detail\":%d,\"type\":%d,\"bytes\":%d,\"data\":\"%s\","
++                   "\"error\":\"%s\",\"callback_events\":\"%s\","
++                   "\"step_events\":\"%s\",\"reset\":%d,\"reset_events\":\"%s\","
++                   "\"finalize\":%d,\"final_events\":\"%s\"}\n",
++                   group, limits[limit], n, step, detail, type, count, data, error,
++                   callback_events, step_events, reset, reset_events, finalize, events);
++        }
++        assert(sqlite3_close(db) == SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_result_blob_input_order_tests.c b/bindings/c/tests/sqlite3_result_blob_input_order_tests.c
+new file mode 100644
+index 000000000..5a8fc509d
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_blob_input_order_tests.c
+@@ -0,0 +1,129 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static void (*blob32)(sqlite3_context *, const void *, int,
++                      void (*)(void *));
++static int owner, prior, null_input;
++static int length;
++static void *old_pointer;
++static char events[16], callback_events[16];
++static size_t event_count;
++static unsigned char static_bytes[65];
++
++static void release(void *pointer) {
++    assert(event_count + 1 < sizeof(events));
++    events[event_count++] = pointer == old_pointer && pointer != NULL ? 'P' : 'N';
++    events[event_count] = 0;
++    free(pointer);
++}
++
++static void result(sqlite3_context *context, int argc, sqlite3_value **argv) {
++    (void)argc;
++    (void)argv;
++    old_pointer = NULL;
++    if (prior == 1) sqlite3_result_int(context, 29);
++    if (prior == 2) {
++        old_pointer = malloc(4);
++        assert(old_pointer);
++        memcpy(old_pointer, "old", 4);
++        sqlite3_result_text(context, old_pointer, -1, release);
++    }
++    if (prior == 3) sqlite3_result_error(context, "seed", -1);
++
++    unsigned char temporary[65];
++    unsigned char *bytes = owner == 0 ? static_bytes : temporary;
++    if (owner == 2) {
++        bytes = malloc(65);
++        assert(bytes);
++    }
++    for (int i = 0; i < 65; i++) bytes[i] = (unsigned char)(i * 17);
++    if (null_input) {
++        if (owner == 2) free(bytes);
++        bytes = NULL;
++    }
++    blob32(context, bytes, length,
++           owner == 0 ? SQLITE_STATIC : owner == 1 ? SQLITE_TRANSIENT : release);
++    if (owner == 1) memset(temporary, 0xee, sizeof(temporary));
++    strcpy(callback_events, events);
++}
++
++static void hex(const unsigned char *bytes, int count, char *out) {
++    static const char digits[] = "0123456789abcdef";
++    assert(count >= 0 && count <= 64);
++    for (int i = 0; i < count; i++) {
++        out[i * 2] = digits[bytes[i] >> 4];
++        out[i * 2 + 1] = digits[bytes[i] & 15];
++    }
++    out[count * 2] = 0;
++}
++
++int main(int argc, char **argv) {
++    int selected = -1;
++    if (argc > 1 && strcmp(argv[1], "all") != 0) {
++        char *end = NULL;
++        long value = strtol(argv[1], &end, 10);
++        assert(end && !*end && value >= 0 && value < 24);
++        selected = (int)value;
++    }
++    setvbuf(stdout, NULL, _IONBF, 0);
++    *(void **)(&blob32) = dlsym(RTLD_DEFAULT, "sqlite3_result_blob");
++    printf("{\"blob32\":%d}\n", blob32 != NULL);
++    if (!blob32) return 1;
++    const int sizes[] = {
++        0, 1, 31, 32, 33, 63, 64, 65, INT_MAX
++    };
++    const int limits[] = {32, 64};
++    for (owner = 0; owner < 3; owner++)
++    for (prior = 0; prior < 4; prior++)
++    for (null_input = 0; null_input < 2; null_input++) {
++        int group = owner * 8 + prior * 2 + null_input;
++        if (selected >= 0 && selected != group) continue;
++        sqlite3 *db = NULL;
++        assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++        assert(sqlite3_create_function_v2(db, "f", 0, SQLITE_UTF8, NULL,
++                                         result, NULL, NULL, NULL) == SQLITE_OK);
++        int original_limit = sqlite3_limit(db, SQLITE_LIMIT_LENGTH, -1);
++        for (int limit = 0; limit < 2; limit++)
++        for (size_t n = 0; n < sizeof(sizes) / sizeof(sizes[0]); n++) {
++            sqlite3_limit(db, SQLITE_LIMIT_LENGTH, original_limit);
++            sqlite3_stmt *statement = NULL;
++            assert(sqlite3_prepare_v2(db, "SELECT f()", -1, &statement, NULL) == SQLITE_OK);
++            sqlite3_limit(db, SQLITE_LIMIT_LENGTH, limits[limit]);
++            length = sizes[n];
++            event_count = 0;
++            events[0] = callback_events[0] = 0;
++            int step = sqlite3_step(statement);
++            int detail = sqlite3_extended_errcode(db);
++            int type = -1, count = -1;
++            char data[129] = "", error[129] = "";
++            if (step == SQLITE_ROW) {
++                type = sqlite3_column_type(statement, 0);
++                count = sqlite3_column_bytes(statement, 0);
++                hex(sqlite3_column_blob(statement, 0), count, data);
++            } else {
++                const char *message = sqlite3_errmsg(db);
++                hex((const unsigned char *)message, (int)strlen(message), error);
++            }
++            char step_events[16], reset_events[16];
++            strcpy(step_events, events);
++            int reset = sqlite3_reset(statement);
++            strcpy(reset_events, events);
++            int finalize = sqlite3_finalize(statement);
++            printf("{\"group\":%d,\"limit\":%d,\"n\":%zu,\"step\":%d,"
++                   "\"detail\":%d,\"type\":%d,\"bytes\":%d,\"data\":\"%s\","
++                   "\"error\":\"%s\",\"callback_events\":\"%s\","
++                   "\"step_events\":\"%s\",\"reset\":%d,\"reset_events\":\"%s\","
++                   "\"finalize\":%d,\"final_events\":\"%s\"}\n",
++                   group, limits[limit], n, step, detail, type, count, data, error,
++                   callback_events, step_events, reset, reset_events, finalize, events);
++        }
++        assert(sqlite3_close(db) == SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_result_text_input_order_tests.c b/bindings/c/tests/sqlite3_result_text_input_order_tests.c
+new file mode 100644
+index 000000000..b8b7159b4
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_text_input_order_tests.c
+@@ -0,0 +1,129 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static void (*text32)(sqlite3_context *, const char *, int,
++                      void (*)(void *));
++static int owner, prior, null_input;
++static int length;
++static void *old_pointer;
++static char events[16], callback_events[16];
++static size_t event_count;
++static unsigned char static_bytes[65];
++
++static void release(void *pointer) {
++    assert(event_count + 1 < sizeof(events));
++    events[event_count++] = pointer == old_pointer && pointer != NULL ? 'P' : 'N';
++    events[event_count] = 0;
++    free(pointer);
++}
++
++static void result(sqlite3_context *context, int argc, sqlite3_value **argv) {
++    (void)argc;
++    (void)argv;
++    old_pointer = NULL;
++    if (prior == 1) sqlite3_result_int(context, 29);
++    if (prior == 2) {
++        old_pointer = malloc(4);
++        assert(old_pointer);
++        memcpy(old_pointer, "old", 4);
++        sqlite3_result_text(context, old_pointer, -1, release);
++    }
++    if (prior == 3) sqlite3_result_error(context, "seed", -1);
++
++    unsigned char temporary[65];
++    unsigned char *bytes = owner == 0 ? static_bytes : temporary;
++    if (owner == 2) {
++        bytes = malloc(65);
++        assert(bytes);
++    }
++    for (int i = 0; i < 65; i++) bytes[i] = (unsigned char)(i * 17);
++    if (null_input) {
++        if (owner == 2) free(bytes);
++        bytes = NULL;
++    }
++    text32(context, (const char *)bytes, length,
++           owner == 0 ? SQLITE_STATIC : owner == 1 ? SQLITE_TRANSIENT : release);
++    if (owner == 1) memset(temporary, 0xee, sizeof(temporary));
++    strcpy(callback_events, events);
++}
++
++static void hex(const unsigned char *bytes, int count, char *out) {
++    static const char digits[] = "0123456789abcdef";
++    assert(count >= 0 && count <= 64);
++    for (int i = 0; i < count; i++) {
++        out[i * 2] = digits[bytes[i] >> 4];
++        out[i * 2 + 1] = digits[bytes[i] & 15];
++    }
++    out[count * 2] = 0;
++}
++
++int main(int argc, char **argv) {
++    int selected = -1;
++    if (argc > 1 && strcmp(argv[1], "all") != 0) {
++        char *end = NULL;
++        long value = strtol(argv[1], &end, 10);
++        assert(end && !*end && value >= 0 && value < 24);
++        selected = (int)value;
++    }
++    setvbuf(stdout, NULL, _IONBF, 0);
++    *(void **)(&text32) = dlsym(RTLD_DEFAULT, "sqlite3_result_text");
++    printf("{\"text32\":%d}\n", text32 != NULL);
++    if (!text32) return 1;
++    const int sizes[] = {
++        0, 1, 31, 32, 33, 63, 64, 65
++    };
++    const int limits[] = {32, 64};
++    for (owner = 0; owner < 3; owner++)
++    for (prior = 0; prior < 4; prior++)
++    for (null_input = 0; null_input < 2; null_input++) {
++        int group = owner * 8 + prior * 2 + null_input;
++        if (selected >= 0 && selected != group) continue;
++        sqlite3 *db = NULL;
++        assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++        assert(sqlite3_create_function_v2(db, "f", 0, SQLITE_UTF8, NULL,
++                                         result, NULL, NULL, NULL) == SQLITE_OK);
++        int original_limit = sqlite3_limit(db, SQLITE_LIMIT_LENGTH, -1);
++        for (int limit = 0; limit < 2; limit++)
++        for (size_t n = 0; n < sizeof(sizes) / sizeof(sizes[0]); n++) {
++            sqlite3_limit(db, SQLITE_LIMIT_LENGTH, original_limit);
++            sqlite3_stmt *statement = NULL;
++            assert(sqlite3_prepare_v2(db, "SELECT f()", -1, &statement, NULL) == SQLITE_OK);
++            sqlite3_limit(db, SQLITE_LIMIT_LENGTH, limits[limit]);
++            length = sizes[n];
++            event_count = 0;
++            events[0] = callback_events[0] = 0;
++            int step = sqlite3_step(statement);
++            int detail = sqlite3_extended_errcode(db);
++            int type = -1, count = -1;
++            char data[129] = "", error[129] = "";
++            if (step == SQLITE_ROW) {
++                type = sqlite3_column_type(statement, 0);
++                count = sqlite3_column_bytes(statement, 0);
++                hex(sqlite3_column_blob(statement, 0), count, data);
++            } else {
++                const char *message = sqlite3_errmsg(db);
++                hex((const unsigned char *)message, (int)strlen(message), error);
++            }
++            char step_events[16], reset_events[16];
++            strcpy(step_events, events);
++            int reset = sqlite3_reset(statement);
++            strcpy(reset_events, events);
++            int finalize = sqlite3_finalize(statement);
++            printf("{\"group\":%d,\"limit\":%d,\"n\":%zu,\"step\":%d,"
++                   "\"detail\":%d,\"type\":%d,\"bytes\":%d,\"data\":\"%s\","
++                   "\"error\":\"%s\",\"callback_events\":\"%s\","
++                   "\"step_events\":\"%s\",\"reset\":%d,\"reset_events\":\"%s\","
++                   "\"finalize\":%d,\"final_events\":\"%s\"}\n",
++                   group, limits[limit], n, step, detail, type, count, data, error,
++                   callback_events, step_events, reset, reset_events, finalize, events);
++        }
++        assert(sqlite3_close(db) == SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 8c0e660a5..37c839977 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -159,6 +159,22 @@ active statement can still retain those writes. Closing an invalidated handle
+ releases it. Subsequent read/write/reopen calls fail with `SQLITE_ABORT`, except
+ that invalid byte ranges continue to return `SQLITE_ERROR` first.
+ 
++## BLOB callback results
++
++`sqlite3_result_blob64` accepts an unsigned 64-bit byte count. Lengths above
++the signed 32-bit maximum produce `SQLITE_TOOBIG` before the frontend reads
++the buffer. In that case a supplied destructor runs before the old callback
++result is released, including when the input pointer is null. Smaller lengths
++use the same value, connection limit and ownership behavior as
++`sqlite3_result_blob`. The frontend copies accepted BLOB bytes into its value
++representation and retains an application destructor until that result is
++released.
++
++When `sqlite3_result_text` or `sqlite3_result_blob` rejects an input above the
++connection's length limit, it calls that input's destructor before releasing
++the previous callback result. Explicit lengths are checked before the frontend
++reads the buffer.
++
+ ## Zero-filled callback results
+ 
+ The C API provides `sqlite3_result_zeroblob` and `sqlite3_result_zeroblob64`.

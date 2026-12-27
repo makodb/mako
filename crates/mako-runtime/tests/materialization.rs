@@ -48,6 +48,7 @@ fn start(
 ) -> (Arc<Log<Mode>>, Arc<Store>) {
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -397,6 +398,7 @@ fn failed_materialization(fault: sto_rocksdb::ApplyFault) {
     .unwrap();
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -493,6 +495,7 @@ fn bootstrap_rows_materialize_across_multiple_bounded_pages() {
     .unwrap();
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,

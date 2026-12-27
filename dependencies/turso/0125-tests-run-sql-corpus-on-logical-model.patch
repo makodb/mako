@@ -1,0 +1,529 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 49498705a3e631f2f552469d569fac08139be614..a248215eeb47340a533ba619b4d710d9d2128834 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -6202,7 +6202,9 @@ dependencies = [
+  "tokio",
+  "turso",
+  "turso_ast",
++ "turso_core",
+  "turso_parser",
++ "turso_sqlite",
+ ]
+ 
+ [[package]]
+diff --git a/sqlite/conformance/sqlite-sqltests/logical-model-runner.sqltest b/sqlite/conformance/sqlite-sqltests/logical-model-runner.sqltest
+new file mode 100644
+index 0000000000000000000000000000000000000000..ba51e3d360c5efc0ed324ade2ef1b39c3cb48f1e
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/logical-model-runner.sqltest
+@@ -0,0 +1,75 @@
++@database :memory:
++
++test logical-backend-table-index-and-alter {
++    CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT);
++    CREATE UNIQUE INDEX names ON t(name);
++    INSERT INTO t VALUES(1,'one'),(2,'two');
++    ALTER TABLE t ADD COLUMN n INTEGER DEFAULT 7;
++    UPDATE t SET n=9 WHERE name='two';
++    SELECT id,name,n FROM t INDEXED BY names ORDER BY name;
++}
++expect {
++    1|one|7
++    2|two|9
++}
++
++test logical-backend-savepoint-restores-schema-and-data {
++    CREATE TABLE t(id INTEGER PRIMARY KEY, n);
++    INSERT INTO t VALUES(1,10);
++    BEGIN;
++    SAVEPOINT s;
++    INSERT INTO t VALUES(2,20);
++    ALTER TABLE t ADD COLUMN extra;
++    ROLLBACK TO s;
++    RELEASE s;
++    COMMIT;
++    SELECT id,n FROM t;
++    SELECT count(*) FROM pragma_table_info('t');
++}
++expect {
++    1|10
++    2
++}
++
++test logical-backend-composite-key-and-secondary-index {
++    CREATE TABLE t(a TEXT,b INTEGER,v,PRIMARY KEY(b DESC,a)) WITHOUT ROWID;
++    CREATE INDEX by_value ON t(v);
++    INSERT INTO t VALUES('x',1,10),('y',2,20),('z',3,30);
++    UPDATE t SET b=b+10,v=v+1 WHERE b<=2;
++    DELETE FROM t WHERE a='z';
++    SELECT a,b,v FROM t INDEXED BY by_value ORDER BY v;
++}
++expect {
++    x|11|11
++    y|12|21
++}
++
++test logical-backend-trigger-statement-boundaries {
++    CREATE TABLE t(n);
++    CREATE TRIGGER tr AFTER INSERT ON t WHEN new.n=1 BEGIN
++        INSERT INTO t VALUES(2);
++        INSERT INTO t VALUES(3);
++    END;
++    INSERT INTO t VALUES(1);
++    SELECT n FROM t ORDER BY n;
++    SELECT 'é;end',hex(x'4142'),hex(zeroblob(2));
++}
++expect {
++    1
++    2
++    3
++    é;end|4142|0000
++}
++
++test logical-backend-join-group-and-window {
++    CREATE TABLE t(k,n);
++    CREATE TABLE names(k,label);
++    INSERT INTO t VALUES(1,10),(1,20),(2,7);
++    INSERT INTO names VALUES(1,'a'),(2,'b');
++    SELECT names.label,sum(n),row_number() OVER (ORDER BY names.label)
++    FROM t JOIN names USING(k) GROUP BY names.label ORDER BY names.label;
++}
++expect {
++    a|30|1
++    b|7|2
++}
+diff --git a/testing/logical-model/README.md b/testing/logical-model/README.md
+index 52c15fe9e34bb537f382770ceb8054c5a767d725..6bb92892b9ddaf5ac50bbfa8f78e0d79d8e24ae7 100644
+--- a/testing/logical-model/README.md
++++ b/testing/logical-model/README.md
+@@ -2,7 +2,7 @@
+ 
+ `mod.rs` implements the frontend's `Backend`, `Catalog`, `Session` and cursor
+ contracts without Mako, a persistent pager, RPC or a commit log. It is shared
+-by the logical SQL tests and the C API model tests. Include this module from a
++by the logical SQL tests, the C API model tests and the SQL corpus runner. Include this module from a
+ test target, then create `Model::new()` and open SQL connections with
+ `model.open()`. Opening another connection on the same model retains its data.
+ 
+@@ -16,6 +16,7 @@ Run the focused targets from the frontend workspace:
+ ```sh
+ cargo test --locked -p core_tester --features io_memory_yield --test logical_model_tests
+ cargo test --locked -p turso_sqlite3 --test logical_model_tests
++cargo test --locked -p sqltest-sqlite --lib model_backend::tests
+ ```
+ 
+ Add a Rust test-name filter before `--` for a single regression. The ordinary
+@@ -27,9 +28,21 @@ SQLite entry points. It covers schema/index rollback, failed statements and
+ catalog errors. It does not test filename registration or replace the existing
+ native C fixture runner.
+ 
++Run ordinary `.sqltest` files against the same model from the frontend root:
++
++```sh
++cargo run --locked -p sqltest-sqlite --bin sqltest -- run sqlite/conformance/sqlite-sqltests/logical-model-runner.sqltest --backend model --jobs 1 --snapshot-mode no --snapshot-filter __never__
++```
++
++Each database gets an isolated model. `:memory:` and `:temp:` locations are
++supported, but neither produces a SQLite file. Existing file fixtures and
++native MVCC are rejected. The runner skips physical fixture generation for
++this backend and honors its query timeout. SQL errors remain query results;
++runner timeouts remain test errors. Rust frontend annotations still apply.
++
+ This model tests SQL behavior and storage-contract use. It does not model
+ Mako's sharding, durable recovery or fine-grained conflict detection. Its
+ store-wide version can reject writes that Mako could commit concurrently.
+ Index ordering uses the frontend's record comparator, so SQLite differential
+-tests and independent storage tests remain necessary. SQL corpus integration
+-is a separate follow-up; there is no `--backend model` corpus option yet.
++tests and independent storage tests remain necessary. Corpus cases that depend
++on files or physical pager behavior still need their corresponding backend.
+diff --git a/testing/sqltest-sqlite/Cargo.toml b/testing/sqltest-sqlite/Cargo.toml
+index 6b1f342907a608b8e15d16b1be85657be9ed971e..c6400b5c133ac18ee9a2e5faaf9eb04bf70d1fc2 100644
+--- a/testing/sqltest-sqlite/Cargo.toml
++++ b/testing/sqltest-sqlite/Cargo.toml
+@@ -29,6 +29,8 @@ tokio = { workspace = true, features = ["full"] }
+ turso = { workspace = true, features = ["test_helper"] }
+ turso_ast = { workspace = true }
+ turso_parser = { workspace = true }
++turso_core = { workspace = true }
++turso_sqlite = { workspace = true }
+ 
+ [dev-dependencies]
+ pretty_assertions = "1"
+diff --git a/testing/sqltest-sqlite/src/lib.rs b/testing/sqltest-sqlite/src/lib.rs
+index 915bbc0e7a1a398e6edf5a251ccf477c0e687381..7abbfdb1f326eea00745caaf03062e3e72466b97 100644
+--- a/testing/sqltest-sqlite/src/lib.rs
++++ b/testing/sqltest-sqlite/src/lib.rs
+@@ -1,2 +1,3 @@
+ pub mod generator;
++pub mod model_backend;
+ pub mod rust_backend;
+diff --git a/testing/sqltest-sqlite/src/main.rs b/testing/sqltest-sqlite/src/main.rs
+index 8720dfca127c299d2ee33ac6e5ab03a69aff4eff..34fc3a13326a50e960deaf97edf0a7d9da8ce709 100644
+--- a/testing/sqltest-sqlite/src/main.rs
++++ b/testing/sqltest-sqlite/src/main.rs
+@@ -6,6 +6,7 @@ use sqltest_sqlite::generator::{
+     DefaultDatabases, GeneratorConfig, INTEGRITY_FIXTURE_RELATIVE_PATHS, generate_database,
+     generate_integrity_fixture,
+ };
++use sqltest_sqlite::model_backend::ModelBackend;
+ use sqltest_sqlite::rust_backend::RustBackend;
+ use std::path::{Path, PathBuf};
+ use std::process::ExitCode;
+@@ -28,7 +29,7 @@ impl Flavor for SqliteFlavor {
+     }
+ 
+     fn extra_backends(&self) -> &'static [&'static str] {
+-        &["rust"]
++        &["rust", "model"]
+     }
+ 
+     fn default_backend(&self) -> &'static str {
+@@ -39,6 +40,10 @@ impl Flavor for SqliteFlavor {
+         true
+     }
+ 
++    fn needs_database_fixtures(&self, backend: &str) -> bool {
++        backend != "model"
++    }
++
+     async fn prepare_databases(
+         &self,
+         loaded: &LoadedTests,
+@@ -79,6 +84,16 @@ impl Flavor for SqliteFlavor {
+         name: &str,
+         run: BackendRun<'_>,
+     ) -> Option<Result<Vec<FileResult>, BackendError>> {
++        if name == "model" {
++            if run.mvcc {
++                return Some(Err(BackendError::NotAvailable(
++                    "the logical model uses its own transactions; native MVCC is not available"
++                        .into(),
++                )));
++            }
++            let backend = ModelBackend::new(run.timeout);
++            return Some(run.run(backend).await);
++        }
+         if name != "rust" {
+             return None;
+         }
+diff --git a/testing/sqltest-sqlite/src/model_backend.rs b/testing/sqltest-sqlite/src/model_backend.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1556246304bec344d920bf05c5c8b04b9a20be44
+--- /dev/null
++++ b/testing/sqltest-sqlite/src/model_backend.rs
+@@ -0,0 +1,280 @@
++//! Run SQL corpus cases through the logical storage contract without Mako.
++#[allow(dead_code)]
++#[path = "../../logical-model/mod.rs"]
++mod model;
++
++use async_trait::async_trait;
++use sqltest::backends::{
++    BackendError, DatabaseFileHandle, DatabaseInstance, QueryResult, SqlBackend,
++};
++use sqltest::format_real::format_real;
++use sqltest::parser::ast::{Backend, Capability, DatabaseConfig, DatabaseLocation};
++use std::collections::HashSet;
++use std::sync::Arc;
++use std::time::{Duration, Instant};
++use turso_core::{ConnectOpts, Connection, Database, LimboError, Numeric, SessionRole, Value};
++use turso_sqlite::SqliteDialect;
++
++pub struct ModelBackend {
++    timeout: Duration,
++}
++
++impl ModelBackend {
++    pub fn new(timeout: Duration) -> Self {
++        Self { timeout }
++    }
++}
++
++#[async_trait]
++impl SqlBackend for ModelBackend {
++    fn name(&self) -> &str {
++        "model"
++    }
++
++    fn backend_type(&self) -> Backend {
++        // Rust annotations describe the SQL frontend, which is unchanged.
++        Backend::Rust
++    }
++
++    fn capabilities(&self) -> HashSet<Capability> {
++        HashSet::from([Capability::Trigger, Capability::Strict])
++    }
++
++    async fn create_database(
++        &self,
++        config: &DatabaseConfig,
++    ) -> Result<Box<dyn DatabaseInstance>, BackendError> {
++        if !matches!(
++            config.location,
++            DatabaseLocation::Memory | DatabaseLocation::TempFile
++        ) {
++            return Err(BackendError::NotAvailable(format!(
++                "the logical model cannot import SQLite file fixtures: {}",
++                config.location,
++            )));
++        }
++        let mut model = model::Model::new();
++        model.readonly = config.readonly;
++        let database = Database::open_logical(Arc::new(model), Arc::new(SqliteDialect))
++            .map_err(|error| BackendError::CreateDatabase(error.to_string()))?;
++        let connection = database
++            .connect(ConnectOpts::new(SessionRole::Superuser))
++            .map_err(|error| BackendError::CreateDatabase(error.to_string()))?;
++        Ok(Box::new(ModelDatabase {
++            connection,
++            timeout: self.timeout,
++        }))
++    }
++}
++
++struct ModelDatabase {
++    connection: Arc<Connection>,
++    timeout: Duration,
++}
++
++impl ModelDatabase {
++    fn query(&self, sql: &str, started: Instant) -> Result<Vec<Vec<String>>, LimboError> {
++        let mut remaining = sql;
++        let mut rows = Vec::new();
++        let deadline = || {
++            if started.elapsed() >= self.timeout {
++                Err(LimboError::Interrupt)
++            } else {
++                Ok(())
++            }
++        };
++        loop {
++            deadline()?;
++            let Some((mut statement, consumed)) = self.connection.consume_stmt(remaining)? else {
++                break;
++            };
++            assert!(consumed > 0 && consumed <= remaining.len());
++            while let Some(row) = statement.run_one_step_blocking(deadline, deadline)? {
++                deadline()?;
++                rows.push(row.get_values().map(value).collect::<Result<_, _>>()?);
++            }
++            remaining = &remaining[consumed..];
++        }
++        Ok(rows)
++    }
++}
++
++fn value(value: &Value) -> Result<String, LimboError> {
++    Ok(match value {
++        Value::Null => String::new(),
++        Value::Numeric(Numeric::Integer(n)) => n.to_string(),
++        Value::Numeric(Numeric::Float(n)) => format_real(f64::from(*n)),
++        Value::Text(text) => text.as_str()?.to_owned(),
++        Value::Blob(bytes) => String::from_utf8_lossy(bytes).into_owned(),
++        Value::ZeroBlob(length) => {
++            let mut bytes = Vec::new();
++            bytes
++                .try_reserve_exact(*length as usize)
++                .map_err(|_| LimboError::OutOfMemory)?;
++            bytes.resize(*length as usize, 0);
++            String::from_utf8(bytes).expect("zero bytes are valid UTF-8")
++        }
++    })
++}
++
++#[async_trait]
++impl DatabaseInstance for ModelDatabase {
++    async fn execute(&mut self, sql: &str) -> Result<QueryResult, BackendError> {
++        let started = Instant::now();
++        let timeout = self.timeout;
++        self.connection
++            .set_progress_handler(1000, Some(Box::new(move || started.elapsed() >= timeout)));
++        let result = self.query(sql, started);
++        self.connection.set_progress_handler(0, None);
++        if started.elapsed() >= timeout {
++            return Err(BackendError::Timeout(timeout));
++        }
++        Ok(match result {
++            Ok(rows) => QueryResult::success(rows),
++            Err(error) => QueryResult::error(error.to_string()),
++        })
++    }
++
++    async fn close(self: Box<Self>) -> Result<DatabaseFileHandle, BackendError> {
++        self.connection
++            .close()
++            .map_err(|error| BackendError::Close(error.to_string()))?;
++        // The model owns no SQLite file, including for an isolated :temp: case.
++        Ok(DatabaseFileHandle::none())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn config(location: DatabaseLocation) -> DatabaseConfig {
++        DatabaseConfig {
++            location,
++            readonly: false,
++        }
++    }
++
++    #[tokio::test]
++    async fn sql_and_schema_rollback_use_the_logical_backend() {
++        let mut db = ModelBackend::new(Duration::from_secs(5))
++            .create_database(&config(DatabaseLocation::Memory))
++            .await
++            .unwrap();
++        db.execute_setup("CREATE TABLE t(k INTEGER PRIMARY KEY, v TEXT); CREATE UNIQUE INDEX ix ON t(v); INSERT INTO t VALUES(1,'a')").await.unwrap();
++        let result = db.execute("BEGIN; SAVEPOINT s; INSERT INTO t VALUES(2,'b'); ALTER TABLE t ADD COLUMN n; ROLLBACK TO s; RELEASE s; COMMIT; SELECT k,v FROM t INDEXED BY ix").await.unwrap();
++        assert!(result.error.is_none(), "{result:?}");
++        assert_eq!(result.rows, vec![vec!["1", "a"]]);
++        assert!(db.execute("SELECT n FROM t").await.unwrap().is_error());
++        assert!(db.close().await.unwrap().path.is_none());
++    }
++
++    #[tokio::test]
++    async fn failed_statement_preserves_prior_writes_and_later_queries() {
++        let mut db = ModelBackend::new(Duration::from_secs(5))
++            .create_database(&config(DatabaseLocation::Memory))
++            .await
++            .unwrap();
++        db.execute_setup("CREATE TABLE t(v UNIQUE); BEGIN; INSERT INTO t VALUES(1)")
++            .await
++            .unwrap();
++        assert!(
++            db.execute("INSERT INTO t VALUES(2),(1)")
++                .await
++                .unwrap()
++                .is_error()
++        );
++        assert_eq!(
++            db.execute("COMMIT; SELECT v FROM t").await.unwrap().rows,
++            vec![vec!["1"]]
++        );
++    }
++
++    #[tokio::test]
++    async fn instances_are_isolated_and_have_no_file_handle() {
++        let backend = ModelBackend::new(Duration::from_secs(5));
++        let mut first = backend
++            .create_database(&config(DatabaseLocation::TempFile))
++            .await
++            .unwrap();
++        let mut second = backend
++            .create_database(&config(DatabaseLocation::TempFile))
++            .await
++            .unwrap();
++        first
++            .execute_setup("BEGIN; CREATE TABLE t(v); INSERT INTO t VALUES(1)")
++            .await
++            .unwrap();
++        assert!(second.execute("SELECT v FROM t").await.unwrap().is_error());
++        assert!(first.close().await.unwrap().path.is_none());
++    }
++
++    #[tokio::test]
++    async fn statement_boundaries_and_values_match_corpus_format() {
++        let mut db = ModelBackend::new(Duration::from_secs(5))
++            .create_database(&config(DatabaseLocation::Memory))
++            .await
++            .unwrap();
++        let result = db.execute("/* ; */ CREATE TABLE t(v); CREATE TRIGGER tr AFTER INSERT ON t WHEN new.v=1 BEGIN INSERT INTO t VALUES(2); INSERT INTO t VALUES(3); END; INSERT INTO t VALUES(1); SELECT v FROM t ORDER BY v; SELECT 'é;end',x'4142',zeroblob(2),1.25,NULL; -- tail").await.unwrap();
++        assert!(result.error.is_none(), "{result:?}");
++        assert_eq!(
++            result.rows,
++            vec![
++                vec!["1"],
++                vec!["2"],
++                vec!["3"],
++                vec!["é;end", "AB", "\0\0", "1.25", ""]
++            ]
++        );
++        assert!(
++            db.execute(" -- only a comment")
++                .await
++                .unwrap()
++                .rows
++                .is_empty()
++        );
++    }
++
++    #[tokio::test]
++    async fn file_fixtures_are_rejected_instead_of_opening_an_empty_store() {
++        let backend = ModelBackend::new(Duration::from_secs(5));
++        for location in [
++            DatabaseLocation::Default,
++            DatabaseLocation::DefaultNoRowidAlias,
++            DatabaseLocation::Path("fixture.db".into()),
++        ] {
++            assert!(matches!(
++                backend.create_database(&config(location)).await,
++                Err(BackendError::NotAvailable(_))
++            ));
++        }
++    }
++
++    #[tokio::test]
++    async fn readonly_model_rejects_writes() {
++        let mut cfg = config(DatabaseLocation::Memory);
++        cfg.readonly = true;
++        let mut db = ModelBackend::new(Duration::from_secs(5))
++            .create_database(&cfg)
++            .await
++            .unwrap();
++        assert!(db.execute("CREATE TABLE t(v)").await.unwrap().is_error());
++        assert_eq!(
++            db.execute("SELECT 42").await.unwrap().rows,
++            vec![vec!["42"]]
++        );
++    }
++
++    #[tokio::test]
++    async fn query_deadline_interrupts_execution_and_clears_its_handler() {
++        let mut db = ModelBackend::new(Duration::from_millis(100))
++            .create_database(&config(DatabaseLocation::Memory))
++            .await
++            .unwrap();
++        assert!(matches!(db.execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT sum(x) FROM n").await, Err(BackendError::Timeout(_))));
++        assert_eq!(
++            db.execute("SELECT 42").await.unwrap().rows,
++            vec![vec!["42"]]
++        );
++    }
++}
+diff --git a/testing/sqltest/src/cli.rs b/testing/sqltest/src/cli.rs
+index 3f9232e6c9adb053110ddb4d187ebac87adafa1b..ff88f14656386e9612ed2ce0373494d0c6524ae8 100644
+--- a/testing/sqltest/src/cli.rs
++++ b/testing/sqltest/src/cli.rs
+@@ -200,6 +200,11 @@ pub trait Flavor {
+         false
+     }
+ 
++    /// Whether this backend consumes generated SQLite fixture files.
++    fn needs_database_fixtures(&self, _backend: &str) -> bool {
++        true
++    }
++
+     /// Make the databases that the loaded tests name by `:default:` and by
+     /// fixture path, and return the resolver for them.
+     async fn prepare_databases(
+@@ -444,9 +449,13 @@ async fn run_tests(
+         GapReport::default()
+     };
+ 
+-    let resolver = match flavor.prepare_databases(&loaded, mvcc).await {
+-        Ok(resolver) => resolver,
+-        Err(code) => return code,
++    let resolver = if flavor.needs_database_fixtures(&backend_type) {
++        match flavor.prepare_databases(&loaded, mvcc).await {
++            Ok(resolver) => resolver,
++            Err(code) => return code,
++        }
++    } else {
++        None
+     };
+ 
+     // Create runner config

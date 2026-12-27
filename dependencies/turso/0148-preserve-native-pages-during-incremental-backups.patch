@@ -1,0 +1,596 @@
+From 98e4a624071cf13af8a6f8ac754a3382928a114a Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 22:37:08 +0000
+Subject: [PATCH] core: preserve native pages during incremental backups
+
+Copy native images directly when both endpoints have compatible page codecs. Retain free pages and record layout, journal old destination pages, and publish page one last. Share transactional page replacement with the logical record importer.
+---
+ core/backup.rs                       |  90 +++++++++--
+ core/backup_destination.rs           |  89 ++---------
+ core/backup_pages.rs                 | 213 +++++++++++++++++++++++++++
+ docs/sql-reference/compatibility.mdx |  16 +-
+ 4 files changed, 315 insertions(+), 93 deletions(-)
+ create mode 100644 core/backup_pages.rs
+
+diff --git a/core/backup.rs b/core/backup.rs
+index 45d3b2a6f..183a3e88d 100644
+--- a/core/backup.rs
++++ b/core/backup.rs
+@@ -13,6 +13,9 @@ use source::Source;
+ #[path = "backup_destination.rs"]
+ mod destination;
+ use destination::Destination;
++#[path = "backup_pages.rs"]
++mod pages;
++use pages::PageCopy;
+ 
+ pub enum BackupStep {
+     More,
+@@ -29,6 +32,7 @@ pub struct Backup {
+     destination_admitted: bool,
+     destination_cookie: Option<i64>,
+     transfer: Option<Transfer>,
++    page_transfer: Option<PageCopy>,
+     changes: Option<Box<dyn CatalogChanges>>,
+     copied: bool,
+     done: bool,
+@@ -93,6 +97,7 @@ impl Backup {
+             destination_admitted: false,
+             destination_cookie: None,
+             transfer: None,
++            page_transfer: None,
+             changes,
+             copied: false,
+             done: false,
+@@ -196,6 +201,16 @@ impl Backup {
+             return Err(LimboError::ReadOnly);
+         }
+         let snapshot = source.snapshot_identity()?;
++        if let (Source::Native(source_pager), Destination::Native(destination_pager)) =
++            (source, destination)
++        {
++            if PageCopy::compatible(source_pager, destination_pager) && source.page_count()? != 0 {
++                return self.copy_pages(pages, source_pager, destination, snapshot);
++            }
++            if self.page_transfer.is_some() {
++                self.restart_copy()?;
++            }
++        }
+         let previous = self
+             .transfer
+             .as_ref()
+@@ -229,23 +244,12 @@ impl Backup {
+         }
+         if self.transfer.is_none() {
+             let mut metadata = source.export_metadata()?;
+-            if !self.destination_admitted {
+-                destination.set_page_size(metadata.page_size)?;
+-                self.destination_attempt = true;
+-                destination.reserve(&self.destination)?;
+-                self.destination_admitted = true;
+-            }
+-            if self.destination_cookie.is_none() {
+-                self.destination_cookie = Some(destination.schema_cookie(&self.destination)?);
+-            }
+-            destination.check_page_size(metadata.page_size)?;
++            let cookie = self.admit_destination(destination, metadata.page_size)?;
+             self.page_count = source.page_count()?;
+             self.remaining = self.page_count;
+-            let cookie = (self.destination_cookie.expect("destination schema cookie") as i32)
+-                .wrapping_add(1) as i64;
+             for (field, value) in &mut metadata.cookies {
+                 if matches!(field, Cookie::SchemaVersion) {
+-                    *value = cookie;
++                    *value = i64::from(cookie as i32);
+                 }
+             }
+             let import = destination.begin_import(&self.destination, &metadata)?;
+@@ -300,6 +304,55 @@ impl Backup {
+         Ok(())
+     }
+ 
++    fn admit_destination(&mut self, destination: &Destination, page_size: u32) -> Result<u32> {
++        if !self.destination_admitted {
++            destination.set_page_size(page_size)?;
++            self.destination_attempt = true;
++            destination.reserve(&self.destination)?;
++            self.destination_admitted = true;
++        }
++        if self.destination_cookie.is_none() {
++            self.destination_cookie = Some(destination.schema_cookie(&self.destination)?);
++        }
++        destination.check_page_size(page_size)?;
++        Ok((self.destination_cookie.expect("destination schema cookie") as u32).wrapping_add(1))
++    }
++
++    fn copy_pages(
++        &mut self,
++        pages: i32,
++        source: &Arc<crate::storage::pager::Pager>,
++        destination: &Destination,
++        snapshot: Arc<dyn SnapshotIdentity>,
++    ) -> Result<()> {
++        if self
++            .page_transfer
++            .as_ref()
++            .is_some_and(|transfer| !transfer.snapshot.same(snapshot.as_ref()))
++        {
++            self.restart_copy()?;
++        }
++        if self.page_transfer.is_none() {
++            let header = source.io.block(|| source.with_header(|h| *h))?;
++            let cookie = self.admit_destination(destination, header.page_size.get())?;
++            let Destination::Native(pager) = destination else {
++                unreachable!("native page copy")
++            };
++            self.page_transfer = Some(PageCopy::new(
++                pager.clone(),
++                snapshot,
++                header.database_size.get(),
++                cookie,
++            )?);
++            self.page_count = header.database_size.get();
++        }
++        let transfer = self.page_transfer.as_mut().expect("native page copy");
++        transfer.copy(source, pages)?;
++        self.remaining = transfer.remaining();
++        self.copied = transfer.finished;
++        Ok(())
++    }
++
+     fn restart_copy(&mut self) -> Result<()> {
+         // A source restart must retain the original destination writer. Cancel
+         // partial import effects inside that attempt before replacing the copy.
+@@ -308,7 +361,11 @@ impl Backup {
+         if let Some(transfer) = self.transfer.as_mut() {
+             transfer.import.cancel()?;
+         }
++        if let Some(transfer) = self.page_transfer.as_mut() {
++            transfer.cancel()?;
++        }
+         self.transfer = None;
++        self.page_transfer = None;
+         self.copied = false;
+         Ok(())
+     }
+@@ -319,12 +376,17 @@ impl Backup {
+                 .transfer
+                 .as_mut()
+                 .map_or(Ok(()), |transfer| transfer.import.cancel());
++            let page_cancellation = self
++                .page_transfer
++                .as_mut()
++                .map_or(Ok(()), |transfer| transfer.cancel());
+             self.destination_backend.rollback(&self.destination)?;
+-            cancellation
++            cancellation.and(page_cancellation)
+         } else {
+             Ok(())
+         };
+         self.transfer = None;
++        self.page_transfer = None;
+         self.destination_attempt = false;
+         self.destination_admitted = false;
+         self.destination_cookie = None;
+diff --git a/core/backup_destination.rs b/core/backup_destination.rs
+index 023513073..4f5495cfb 100644
+--- a/core/backup_destination.rs
++++ b/core/backup_destination.rs
+@@ -1,17 +1,15 @@
+ //! Backup writes through a catalog transaction or a native pager transaction.
+ use std::collections::BTreeMap;
+ 
++use super::pages::PageReplacement;
+ use crate::storage::btree::{BTreeCursor, BTreeKey};
+ use crate::storage::logical::{
+     AutoVacuumMode, Catalog, CatalogImport, Cookie, ImportMetadata, ImportTree, JournalContext,
+     RawRecord, ReservationMode,
+ };
+-use crate::storage::pager::{allocate_new_page, CreateBTreeFlags, Pager};
++use crate::storage::pager::{CreateBTreeFlags, Pager};
+ use crate::storage::sqlite3_ondisk::{PageSize, TextEncoding};
+-use crate::sync::{
+-    atomic::{AtomicU64, Ordering},
+-    Arc,
+-};
++use crate::sync::Arc;
+ use crate::types::{IOCompletions, IOResult, IOResultOr, ImmutableRecord};
+ use crate::util::IOExt;
+ use crate::{Connection, Database, LimboError, Numeric, Result, Value, IO};
+@@ -152,8 +150,6 @@ impl Destination {
+     }
+ }
+ 
+-static NEXT_IMPORT: AtomicU64 = AtomicU64::new(1);
+-
+ struct NativeImport {
+     connection: Arc<Connection>,
+     destination: Arc<Pager>,
+@@ -164,8 +160,7 @@ struct NativeImport {
+     records: u64,
+     cursor: Option<BTreeCursor>,
+     auto_vacuum: AutoVacuumMode,
+-    original_auto_vacuum: AutoVacuumMode,
+-    mark: Option<String>,
++    replacement: Option<PageReplacement>,
+     finished: bool,
+     cancelled: bool,
+ }
+@@ -245,7 +240,6 @@ impl NativeImport {
+         }
+         Ok(Self {
+             connection: connection.clone(),
+-            original_auto_vacuum: destination.get_auto_vacuum_mode(),
+             destination,
+             target,
+             roots,
+@@ -254,7 +248,7 @@ impl NativeImport {
+             records: 0,
+             cursor: None,
+             auto_vacuum: metadata.auto_vacuum,
+-            mark: None,
++            replacement: None,
+             finished: false,
+             cancelled: false,
+         })
+@@ -324,66 +318,25 @@ impl NativeImport {
+                 .io
+                 .block(|| maps.step(&self.connection, &self.target))?;
+         }
+-        let original = self
+-            .destination
+-            .io
+-            .block(|| self.destination.with_header(|h| *h))?;
+         source.io.block(|| {
+             source.with_header_mut(|h| {
+-                h.read_version = original.read_version;
+-                h.write_version = original.write_version;
+                 h.incremental_vacuum_enabled =
+                     u32::from(self.auto_vacuum == AutoVacuumMode::Incremental).into();
+             })
+         })?;
+-        let pages = source
++        let count = source
+             .io
+             .block(|| source.with_header(|h| h.database_size.get()))?;
+-        self.destination.open_subjournal()?;
+-        let serial = NEXT_IMPORT.fetch_add(1, Ordering::Relaxed);
+-        assert_ne!(serial, u64::MAX, "backup import identity exhausted");
+-        let mark = format!("turso-backup-{serial}");
+-        self.destination.open_named_savepoint(
+-            mark.clone(),
+-            original.database_size.get(),
+-            false,
+-            0,
+-        )?;
+-        self.mark = Some(mark);
+-        self.destination.invalidate_all_cursors();
+-        // Keep the old header until all existing page preimages have been read.
+-        // Reusing a page number after first shrinking the header would lose its
+-        // original bytes from the savepoint journal.
+-        for id in (2..=pages).chain(std::iter::once(1)) {
+-            let (input, completion) = source.io.block(|| source.read_page(i64::from(id)))?;
++        self.replacement = Some(PageReplacement::new(self.destination.clone())?);
++        let replacement = self.replacement.as_mut().expect("native replacement");
++        for id in (2..=count).chain(std::iter::once(1)) {
++            let (page, completion) = source.io.block(|| source.read_page(i64::from(id)))?;
+             if let Some(completion) = completion {
+                 IOCompletions(completion).wait(source.io.as_ref())?;
+             }
+-            let output = if id <= original.database_size.get() {
+-                let (page, completion) = self
+-                    .destination
+-                    .io
+-                    .block(|| self.destination.read_page(i64::from(id)))?;
+-                if let Some(completion) = completion {
+-                    IOCompletions(completion).wait(self.destination.io.as_ref())?;
+-                }
+-                page
+-            } else {
+-                allocate_new_page(i64::from(id), &self.destination.buffer_pool)
+-            };
+-            self.destination.add_dirty(&output)?;
+-            output
+-                .get_contents()
+-                .as_ptr()
+-                .copy_from_slice(input.get_contents().as_ptr());
+-            self.destination
+-                .upsert_page_in_cache(id as usize, output, true)?;
++            replacement.write(id, page.get_contents().as_ptr())?;
+         }
+-        self.destination.truncate_backup_cache(pages)?;
+-        self.destination.set_auto_vacuum_mode(self.auto_vacuum);
+-        self.destination.set_schema_cookie(None);
+-        #[cfg(feature = "autovacuum")]
+-        self.destination.mark_pointer_maps_current();
++        replacement.finish(None)?;
+         self.finished = true;
+         Ok(())
+     }
+@@ -418,23 +371,9 @@ impl CatalogImport for NativeImport {
+         self.settle(result)
+     }
+     fn cancel(&mut self) -> Result<()> {
+-        if let Some(mark) = self
+-            .mark
+-            .as_ref()
+-            .filter(|_| self.destination.holds_write_lock())
+-        {
+-            if self
+-                .destination
+-                .rollback_to_named_savepoint(mark)?
+-                .is_some()
+-            {
+-                self.destination.release_named_savepoint(mark)?;
+-                self.destination
+-                    .set_auto_vacuum_mode(self.original_auto_vacuum);
+-                self.destination.set_schema_cookie(None);
+-            }
++        if let Some(replacement) = self.replacement.as_mut() {
++            replacement.cancel()?;
+         }
+-        self.mark = None;
+         self.cancelled = true;
+         Ok(())
+     }
+diff --git a/core/backup_pages.rs b/core/backup_pages.rs
+new file mode 100644
+index 000000000..1f60bee7f
+--- /dev/null
++++ b/core/backup_pages.rs
+@@ -0,0 +1,213 @@
++//! Transactional native page replacement and incremental native page copying.
++use crate::storage::encryption::CipherMode;
++use crate::storage::logical::{AutoVacuumMode, SnapshotIdentity};
++use crate::storage::pager::{allocate_new_page, PageRef, Pager};
++use crate::storage::sqlite3_ondisk::DatabaseHeader;
++use crate::sync::{
++    atomic::{AtomicU64, Ordering},
++    Arc,
++};
++use crate::types::IOCompletions;
++use crate::util::IOExt;
++use crate::{LimboError, Result};
++
++static NEXT_REPLACEMENT: AtomicU64 = AtomicU64::new(1);
++
++pub(super) struct PageReplacement {
++    pager: Arc<Pager>,
++    original: DatabaseHeader,
++    original_auto_vacuum: AutoVacuumMode,
++    mark: Option<String>,
++    cancelled: bool,
++    finished: bool,
++}
++
++impl PageReplacement {
++    pub fn new(pager: Arc<Pager>) -> Result<Self> {
++        let original = pager.io.block(|| pager.with_header(|h| *h))?;
++        pager.open_subjournal()?;
++        let serial = NEXT_REPLACEMENT.fetch_add(1, Ordering::Relaxed);
++        assert_ne!(serial, u64::MAX, "backup replacement identity exhausted");
++        let mark = format!("turso-backup-{serial}");
++        pager.open_named_savepoint(mark.clone(), original.database_size.get(), false, 0)?;
++        pager.invalidate_all_cursors();
++        Ok(Self {
++            original_auto_vacuum: pager.get_auto_vacuum_mode(),
++            pager,
++            original,
++            mark: Some(mark),
++            cancelled: false,
++            finished: false,
++        })
++    }
++
++    /// Page 1 must be written last. Existing page numbers still refer to the
++    /// original image while their savepoint preimages are being read.
++    pub fn write(&mut self, id: u32, bytes: &[u8]) -> Result<()> {
++        if self.cancelled || self.finished {
++            return Err(LimboError::InvalidArgument(
++                "backup replacement is closed".into(),
++            ));
++        }
++        if id == 0 || bytes.len() != self.original.page_size.get() as usize {
++            return Err(LimboError::Corrupt("invalid backup page".into()));
++        }
++        let page = if id <= self.original.database_size.get() {
++            read_page(&self.pager, id)?
++        } else {
++            allocate_new_page(i64::from(id), &self.pager.buffer_pool)
++        };
++        self.pager.add_dirty(&page)?;
++        page.get_contents().as_ptr().copy_from_slice(bytes);
++        self.pager.upsert_page_in_cache(id as usize, page, true)
++    }
++
++    pub fn finish(&mut self, schema_cookie: Option<u32>) -> Result<()> {
++        if self.finished {
++            return Ok(());
++        }
++        if self.cancelled {
++            return Err(LimboError::InvalidArgument(
++                "backup replacement is closed".into(),
++            ));
++        }
++        let header = self.pager.io.block(|| {
++            self.pager.with_header_mut(|h| {
++                h.read_version = self.original.read_version;
++                h.write_version = self.original.write_version;
++                if let Some(cookie) = schema_cookie {
++                    h.schema_cookie = cookie.into();
++                }
++                *h
++            })
++        })?;
++        self.pager
++            .truncate_backup_cache(header.database_size.get())?;
++        self.pager.set_reserved_space(header.reserved_space);
++        self.pager
++            .set_auto_vacuum_mode(if header.vacuum_mode_largest_root_page.get() == 0 {
++                AutoVacuumMode::None
++            } else if header.incremental_vacuum_enabled.get() != 0 {
++                AutoVacuumMode::Incremental
++            } else {
++                AutoVacuumMode::Full
++            });
++        self.pager.set_schema_cookie(None);
++        #[cfg(feature = "autovacuum")]
++        self.pager.mark_pointer_maps_current();
++        self.finished = true;
++        Ok(())
++    }
++
++    pub fn cancel(&mut self) -> Result<()> {
++        if let Some(mark) = self.mark.as_ref().filter(|_| self.pager.holds_write_lock()) {
++            if self.pager.rollback_to_named_savepoint(mark)?.is_some() {
++                self.pager.release_named_savepoint(mark)?;
++                self.pager.set_reserved_space(self.original.reserved_space);
++                self.pager.set_auto_vacuum_mode(self.original_auto_vacuum);
++                self.pager.set_schema_cookie(None);
++            }
++        }
++        self.mark = None;
++        self.cancelled = true;
++        Ok(())
++    }
++}
++
++pub(super) struct PageCopy {
++    pub snapshot: Arc<dyn SnapshotIdentity>,
++    replacement: PageReplacement,
++    pages: u32,
++    next: u32,
++    header: Vec<u8>,
++    schema_cookie: u32,
++    pub finished: bool,
++}
++
++impl PageCopy {
++    pub fn compatible(source: &Pager, destination: &Pager) -> bool {
++        // Codec conversion uses the record importer, which builds pages with
++        // the destination's reserve requirements before encoding them.
++        source.encryption_cipher() == CipherMode::None
++            && destination.encryption_cipher() == CipherMode::None
++            && source.page_codec_external().is_none()
++            && destination.page_codec_external().is_none()
++    }
++
++    pub fn new(
++        destination: Arc<Pager>,
++        snapshot: Arc<dyn SnapshotIdentity>,
++        pages: u32,
++        schema_cookie: u32,
++    ) -> Result<Self> {
++        if pages == 0 || pages == u32::MAX {
++            return Err(LimboError::Corrupt("invalid backup page count".into()));
++        }
++        Ok(Self {
++            snapshot,
++            replacement: PageReplacement::new(destination)?,
++            pages,
++            next: 1,
++            header: Vec::new(),
++            schema_cookie,
++            finished: false,
++        })
++    }
++
++    pub fn remaining(&self) -> u32 {
++        self.pages - (self.next - 1)
++    }
++
++    pub fn copy(&mut self, source: &Arc<Pager>, budget: i32) -> Result<()> {
++        let result = self.copy_pages(source, budget);
++        if result.is_err() {
++            self.cancel()?;
++        }
++        result
++    }
++
++    fn copy_pages(&mut self, source: &Arc<Pager>, budget: i32) -> Result<()> {
++        if self.finished {
++            return Ok(());
++        }
++        let count = if budget < 0 {
++            self.remaining()
++        } else {
++            (budget as u32).min(self.remaining())
++        };
++        for _ in 0..count {
++            let id = self.next;
++            if Some(id) != source.pending_byte_page_id() {
++                let page = read_page(source, id)?;
++                let contents = page.get_contents();
++                if id == 1 {
++                    self.header
++                        .try_reserve_exact(contents.as_ptr().len())
++                        .map_err(|_| LimboError::OutOfMemory)?;
++                    self.header.extend_from_slice(contents.as_ptr());
++                } else {
++                    self.replacement.write(id, contents.as_ptr())?;
++                }
++            }
++            self.next += 1;
++        }
++        if self.remaining() == 0 {
++            self.replacement.write(1, &self.header)?;
++            self.replacement.finish(Some(self.schema_cookie))?;
++            self.finished = true;
++        }
++        Ok(())
++    }
++
++    pub fn cancel(&mut self) -> Result<()> {
++        self.replacement.cancel()
++    }
++}
++
++fn read_page(pager: &Arc<Pager>, id: u32) -> Result<PageRef> {
++    let (page, completion) = pager.io.block(|| pager.read_page(i64::from(id)))?;
++    if let Some(completion) = completion {
++        IOCompletions(completion).wait(pager.io.as_ref())?;
++    }
++    Ok(page)
++}
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 51de36ee6..1177af5e2 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -274,7 +274,8 @@ already held by the caller. An unfinished backup rolls back its destination.
+ Known commit conflicts can be retried; uncertain completion remains fenced.
+ 
+ Positive step budgets advance through records using the provider's allocation
+-units. Zero-budget steps process source changes without advancing the copy, and
++units, or through physical pages for native-to-native copies without codecs.
++Zero-budget steps process source changes without advancing the copy, and
+ a negative budget copies the remainder. Logical destinations preserve free
+ allocation units. Stored schema records are copied without calling application
+ collations or SQL functions. External source changes restart
+@@ -298,14 +299,21 @@ SQLite's TEMP and private-memory behavior; local file-source continuation still
+ needs work. Native page counts describe source pages; logical destinations
+ recompute allocation for their own record layout.
+ 
+-Native destinations build a private image from raw records and install its pages
+-inside the admitted pager transaction. Cancellation retains the old contents;
++Native-to-native copies without encryption or external page codecs preserve
++physical pages, including free pages and auto-vacuum pointer maps. Only the
++destination journal policy, schema cookie and commit bookkeeping may differ in
++the resulting header. Copying reads each source page once per attempt and writes
++page 1 last, after journaling the destination's original page contents.
++
++Logical-to-native and codec-converting copies build a private image from raw
++records and install its pages inside the admitted pager transaction.
++Cancellation retains the old contents;
+ schema descriptions reload after commit. Native auto-vacuum writers rebuild
+ pointer maps before publishing changes, including overflow and free pages.
+ This rebuild traverses the final database image at commit.
+ 
+ Compatibility is partial. Native MVCC sources and destinations remain unsupported.
+-Native destinations rebuild physical allocation rather than preserving the
++Codec-converting copies rebuild physical allocation rather than preserving the
+ source file's exact page layout and free-page count. Native record streams resume by ordinal without application
+ comparisons; resuming can reread earlier records. Large records are
+ read and staged as complete records, so a step's copied-byte budget does not yet
+-- 
+2.43.0
+

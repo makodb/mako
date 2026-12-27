@@ -1,0 +1,1178 @@
+From 3186d05706f49ec55bf5e13d5982d70e8f8bc29b Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 06:57:23 +0000
+Subject: [PATCH] sqlite: preserve wildcard diagnostics and resolve duplicate
+ qualifiers per column
+
+Retain the star token position independently of ALTER source spans. Distinguish databases, views and derived tables. Keep merged values for qualified wildcards across outer joins and report result binding errors before ON diagnostics.
+---
+ ast/fmt.rs                                    |   2 +-
+ ast/lib.rs                                    |  48 ++++-
+ ast/sqlite_expression_depth.rs                |   6 +-
+ .../tests/sqlite3_wildcard_diagnostic_tests.c | 179 +++++++++++++++++
+ core/connection.rs                            |   2 +-
+ core/schema.rs                                |   8 +-
+ core/schema/alter_table.rs                    |   4 +-
+ core/schema/view.rs                           |   2 +-
+ core/translate/expr/emission.rs               |   2 +-
+ core/translate/plan.rs                        | 187 +++++++++---------
+ core/translate/planner.rs                     |  58 +++++-
+ core/translate/planner/source_expansion.rs    |   2 +-
+ core/translate/select.rs                      |  19 +-
+ core/translate/subquery.rs                    |   2 +-
+ core/translate/update.rs                      |   1 +
+ core/translate/view_dml.rs                    |   3 +-
+ postgres/parser/translator.rs                 |  18 +-
+ sql_generation/model/query/select.rs          |   4 +-
+ sqlite/parser/src/parser.rs                   |  14 +-
+ 19 files changed, 423 insertions(+), 138 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_wildcard_diagnostic_tests.c
+
+diff --git a/ast/fmt.rs b/ast/fmt.rs
+index 630e711fc..96b17850c 100644
+--- a/ast/fmt.rs
++++ b/ast/fmt.rs
+@@ -1440,7 +1440,7 @@ impl WriteSql for ResultColumn {
+                 }
+                 Ok(())
+             }
+-            Self::Star => s.punct("*"),
++            Self::Star(_) => s.punct("*"),
+             Self::TableStar(tbl_name) => {
+                 tbl_name.write_sql(s, context)?;
+                 s.punct(".")?;
+diff --git a/ast/lib.rs b/ast/lib.rs
+index d74e18768..73ded3d2d 100644
+--- a/ast/lib.rs
++++ b/ast/lib.rs
+@@ -1272,17 +1272,29 @@ impl SelectDistinctness {
+ 
+ /// `SELECT` or `RETURNING` result column
+ // https://sqlite.org/syntax/result-column.html
+-#[derive(Clone, Debug, PartialEq, Eq)]
++#[derive(Clone, Debug, Eq)]
+ #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+ pub enum ResultColumn {
+     /// expression
+     Expr(Box<Expr>, Option<As>),
+-    /// `*`
+-    Star,
++    /// Byte position of the wildcard token, absent on generated columns.
++    Star(#[cfg_attr(feature = "serde", serde(skip))] Option<usize>),
+     /// table name.`*`
+     TableStar(Name),
+ }
+ 
++// As with Name, source locations are not part of expression identity.
++impl PartialEq for ResultColumn {
++    fn eq(&self, other: &Self) -> bool {
++        match (self, other) {
++            (Self::Star(_), Self::Star(_)) => true,
++            (Self::TableStar(a), Self::TableStar(b)) => a == b,
++            (Self::Expr(a, alias), Self::Expr(b, other_alias)) => a == b && alias == other_alias,
++            _ => false,
++        }
++    }
++}
++
+ /// Alias
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+@@ -1414,6 +1426,10 @@ pub struct Name {
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ enum NameSource {
+     Parsed(std::ops::Range<usize>),
++    QualifiedStar {
++        qualifier: std::ops::Range<usize>,
++        star: usize,
++    },
+     Renamed(std::ops::Range<usize>),
+ }
+ 
+@@ -1533,11 +1549,35 @@ impl Name {
+         self
+     }
+ 
++    /// Keep the star separate from the qualifier's range used by ALTER.
++    pub fn with_star_offset(mut self, star: usize) -> Self {
++        if let Some(qualifier) = self.source_span().cloned() {
++            self.source = Some(std::sync::Arc::new(NameSource::QualifiedStar {
++                qualifier,
++                star,
++            }));
++        }
++        self
++    }
++
++    pub fn star_offset(&self) -> Option<usize> {
++        match self.source.as_deref() {
++            Some(NameSource::QualifiedStar { star, .. }) => Some(*star),
++            _ => None,
++        }
++    }
++
+     /// The original identifier token, before a semantic rewrite.
+     pub fn source_span(&self) -> Option<&std::ops::Range<usize>> {
+         match self.source.as_deref() {
+             None => None,
+-            Some(NameSource::Parsed(span) | NameSource::Renamed(span)) => Some(span),
++            Some(
++                NameSource::Parsed(span)
++                | NameSource::Renamed(span)
++                | NameSource::QualifiedStar {
++                    qualifier: span, ..
++                },
++            ) => Some(span),
+         }
+     }
+ 
+diff --git a/ast/sqlite_expression_depth.rs b/ast/sqlite_expression_depth.rs
+index 9fc723fc7..8bf5a3887 100644
+--- a/ast/sqlite_expression_depth.rs
++++ b/ast/sqlite_expression_depth.rs
+@@ -649,16 +649,16 @@ fn evaluate(first: Task<'_>, origin: Origin, function: &dyn Fn(&str, usize) -> b
+                             for column in columns {
+                                 match column {
+                                     ResultColumn::Expr(expr, _) => tasks.push(Task::Expr(expr)),
+-                                    ResultColumn::Star | ResultColumn::TableStar(_) => {
++                                    ResultColumn::Star(_) | ResultColumn::TableStar(_) => {
+                                         values.push(Depth {
+-                                            height: if matches!(column, ResultColumn::Star) {
++                                            height: if matches!(column, ResultColumn::Star(_)) {
+                                                 1
+                                             } else {
+                                                 2
+                                             },
+                                             resolution_height: if matches!(
+                                                 column,
+-                                                ResultColumn::Star
++                                                ResultColumn::Star(_)
+                                             ) {
+                                                 1
+                                             } else {
+diff --git a/bindings/c/tests/sqlite3_wildcard_diagnostic_tests.c b/bindings/c/tests/sqlite3_wildcard_diagnostic_tests.c
+new file mode 100644
+index 000000000..bc4ef3af4
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_wildcard_diagnostic_tests.c
+@@ -0,0 +1,179 @@
++#include <assert.h>
++#include <stdio.h>
++#include <sqlite3.h>
++#include <string.h>
++
++#ifdef WILDCARD_DIAGNOSTIC_STANDALONE
++static const char *const projection[] = {
++    "SELECT * FROM t,t",
++    "SELECT 0, * FROM t,t",
++    "SELECT '😃', /* marker */ * FROM t,t",
++    "SELECT * FROM t JOIN t ON 1",
++    "SELECT * FROM t NATURAL JOIN t",
++    "SELECT * FROM t JOIN t USING(x)",
++    "SELECT t.* FROM t,t",
++    "SELECT lower('s'), t.* FROM t,t",
++    "SELECT u.*, * FROM t,u,t",
++    "SELECT * FROM t a,t a",
++    "SELECT a.* FROM t a,t a",
++    "SELECT * FROM t a,t b",
++    "SELECT * FROM (SELECT 1 AS x) a, (SELECT 2 AS x) a",
++    "SELECT * FROM (t,t)",
++    "SELECT * FROM main.t,t",
++    "SELECT * FROM t,t WHERE x=5",
++    "SELECT x, * FROM t,t",
++    "SELECT 1 AS bad, * FROM t,t",
++    "SELECT * FROM (SELECT * FROM t,t)",
++    "WITH a AS (SELECT * FROM t,t) SELECT * FROM a",
++    "SELECT *",
++    "SELECT q.* FROM t",
++    "SELECT * FROM t,t ORDER BY 1",
++    "SELECT 1 * 4, /* * */ * FROM t,t",
++};
++static const char *const sources[] = {
++    "SELECT * FROM t a,u a",
++    "SELECT a.* FROM t a,u a",
++    "SELECT a.* FROM t a,w a",
++    "SELECT * FROM t a,w a",
++    "SELECT t.* FROM t JOIN t USING(x)",
++    "SELECT t.* FROM t NATURAL JOIN t",
++    "SELECT t.* FROM t,t WHERE x",
++    "SELECT * FROM t,T",
++    "SELECT T.* FROM T,t",
++    "SELECT t . /* foo */ * FROM t,t",
++    "SELECT `t`.* FROM t,t",
++    "SELECT [t].* FROM t,t",
++    "SELECT * FROM v,v",
++    "SELECT v.* FROM v,v",
++    "SELECT * FROM (t,t) AS s",
++    "SELECT * FROM (t,u),t",
++    "SELECT t.* FROM (t,u),t",
++    "WITH c AS (SELECT x FROM t) SELECT * FROM c,c",
++    "SELECT * FROM (SELECT 1 x),(SELECT 1 x)",
++    "SELECT t.* FROM t JOIN t USING(x) JOIN t USING(x)",
++    "SELECT * FROM t JOIN t USING(x),t",
++    "SELECT * FROM t AS foo JOIN t AS Foo",
++    "SELECT a.* FROM t a JOIN t A",
++    "SELECT * FROM (SELECT * FROM t) t, t",
++    "SELECT * FROM t,(SELECT * FROM t) t",
++    "SELECT * FROM t, w, t",
++    "SELECT * FROM w t,t t",
++    "SELECT * FROM t, t AS t WHERE x = 2",
++    "SELECT * FROM v AS a,v AS a",
++    "SELECT 1, * FROM (SELECT 1 a) x,(SELECT 1 b) x",
++    "SELECT * FROM t JOIN t ON t.x=3",
++    "SELECT * FROM t,t ORDER BY missing",
++    "SELECT t.* FROM t, t WHERE 1",
++    "SELECT t.* FROM t, (SELECT 2 y) t",
++};
++static const char *const priority[] = {
++    "SELECT * FROM t AS Foo,t AS Foo",
++    "SELECT * FROM t AS Foo,t AS foo",
++    "SELECT Foo.* FROM t AS Foo,t AS Foo",
++    "SELECT \"Foo\".* FROM t AS \"Foo\",t AS \"Foo\"",
++    "SELECT * FROM t AS \"a b\",t AS \"a b\"",
++    "SELECT T.* FROM T,T",
++    "SELECT * FROM T,T",
++    "SELECT * FROM t JOIN t ON missing",
++    "SELECT 1, t.* FROM t JOIN t ON missing",
++    "SELECT t.* FROM t JOIN t ON t.x=t.x",
++    "SELECT missing,* FROM t,t",
++    "SELECT missing,* FROM t JOIN t ON missing2",
++    "SELECT * FROM t LEFT JOIN t ON missing",
++    "SELECT missing FROM t JOIN t ON missing2",
++    "SELECT * FROM t JOIN t USING(z)",
++    "SELECT * FROM t JOIN t ON 1 JOIN t USING(x)",
++    "SELECT * FROM (t t JOIN t u ON t.x=u.x), t t",
++    "SELECT * FROM v AS FOO,t AS foo",
++    "SELECT * FROM (SELECT x FROM t) a, v a",
++    "SELECT * FROM t JOIN t USING(x) JOIN t ON 1",
++    "SELECT * FROM (SELECT 1 AS x) a JOIN (SELECT 2 AS x) a USING(x)",
++    "SELECT 1, t.* FROM t, t WHERE missing",
++    "SELECT ?1, * FROM t,t",
++    "SELECT * FROM t LEFT JOIN t USING(x)",
++};
++static const char *const rows[] = {
++    "SELECT t.* FROM t JOIN t USING(x)",
++    "SELECT t.* FROM t NATURAL JOIN t",
++    "SELECT t.* FROM t LEFT JOIN t USING(x)",
++    "SELECT t.* FROM t RIGHT JOIN t USING(x)",
++    "SELECT t.* FROM t FULL JOIN t USING(x)",
++    "SELECT a.* FROM t a,w a",
++    "SELECT a.* FROM t a JOIN u a USING(x)",
++    "SELECT a.* FROM t a LEFT JOIN u a USING(x)",
++    "SELECT a.* FROM t a RIGHT JOIN u a USING(x)",
++    "SELECT a.* FROM t a FULL JOIN u a USING(x)",
++    "SELECT a.* FROM t a FULL JOIN u a USING(x) WHERE x=2",
++    "SELECT * FROM t a JOIN u a USING(x)",
++    "SELECT a.* FROM t a LEFT JOIN u a USING(x) WHERE x=1",
++    "SELECT * FROM (SELECT 3 AS x) t, t",
++    "SELECT t.* FROM (SELECT 3 AS x) t,t",
++    "SELECT * FROM t a,w a",
++    "SELECT a.* FROM (SELECT 2 AS x) a, (SELECT 3 AS y) a",
++    "SELECT a.* FROM t a JOIN w a ON 1",
++    "SELECT a.* FROM t a JOIN t a USING(x) JOIN t a USING(x)",
++    "SELECT a.* FROM t a NATURAL JOIN w a",
++};
++
++static void hex(const char *p) {
++    while (*p) printf("%02x", (unsigned)(unsigned char)*p++);
++}
++
++static void check(sqlite3 *db, int id, const char *sql, int execute) {
++    sqlite3_stmt *s = NULL;
++    const char *tail = NULL;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &s, &tail);
++    printf("{\"id\":%d,\"rc\":%d,\"at\":%d,\"tail\":%d,\"text\":\"",
++           id, rc, sqlite3_error_offset(db), tail ? (int)(tail - sql) : -1);
++    hex(sqlite3_errmsg(db));
++    printf("\",\"result\":\"");
++    if (execute && rc == SQLITE_OK) {
++        int n = sqlite3_column_count(s);
++        for (int j = 0; j < n; ++j) {
++            putchar('/');
++            hex(sqlite3_column_name(s, j));
++        }
++        while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
++            putchar('|');
++            for (int j = 0; j < n; ++j) {
++                int type = sqlite3_column_type(s, j);
++                printf("/%d.", type);
++                if (type != SQLITE_NULL) hex((const char *)sqlite3_column_text(s, j));
++            }
++        }
++    }
++    printf("\",\"end\":%d,\"finalize\":%d}\n", rc, sqlite3_finalize(s));
++}
++
++#define CHECK_GROUP(group, execute) \
++    for (size_t i = 0; i < sizeof(group) / sizeof(group[0]); ++i) \
++        check(db, (int)i, group[i], execute)
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    assert(!sqlite3_exec(db,
++        "CREATE TABLE t(x); CREATE TABLE u(x); CREATE TABLE w(y);"
++        "INSERT INTO t VALUES(1); INSERT INTO u VALUES(2); INSERT INTO w VALUES(3);"
++        "CREATE VIEW v AS SELECT x FROM t", NULL, NULL, NULL));
++    if (!strcmp(argv[1], "projection")) {
++        CHECK_GROUP(projection, 0);
++    } else if (!strcmp(argv[1], "sources")) {
++        CHECK_GROUP(sources, 0);
++    } else if (!strcmp(argv[1], "priority")) {
++        CHECK_GROUP(priority, 0);
++    } else if (!strcmp(argv[1], "rows")) {
++        CHECK_GROUP(rows, 1);
++    } else {
++        assert(!strcmp(argv[1], "rename"));
++        assert(!sqlite3_exec(db, "CREATE VIEW named AS SELECT t . /* keep */ * FROM t", NULL, NULL, NULL));
++        check(db, 0, "SELECT * FROM named", 1);
++        assert(!sqlite3_exec(db, "ALTER TABLE t RENAME TO changed", NULL, NULL, NULL));
++        check(db, 1, "SELECT sql FROM sqlite_schema WHERE name='named'", 1);
++        check(db, 2, "SELECT * FROM named", 1);
++    }
++    assert(!sqlite3_close(db));
++    return 0;
++}
++#endif
+diff --git a/core/connection.rs b/core/connection.rs
+index 4350dc08b..6cb005f5b 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -6501,7 +6501,7 @@ fn select_all_from(table: &str) -> ast::Stmt {
+         body: ast::SelectBody {
+             select: ast::OneSelect::Select {
+                 distinctness: None,
+-                columns: vec![ast::ResultColumn::Star],
++                columns: vec![ast::ResultColumn::Star(None)],
+                 from: Some(ast::FromClause {
+                     select: Box::new(ast::SelectTable::Table(
+                         ast::QualifiedName::single(ast::Name::exact(table.to_string())),
+diff --git a/core/schema.rs b/core/schema.rs
+index 923ecdaba..2dcfb86a2 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -5446,6 +5446,7 @@ impl TryClone for FromClauseSubquery {
+             name: self.name.clone(),
+             plan: self.plan.clone(),
+             is_window_source: self.is_window_source,
++            view_database_id: self.view_database_id,
+             columns: self.columns.try_clone()?,
+             column_types: self.column_types.clone(),
+             parenthesized_join_columns: self.parenthesized_join_columns.clone(),
+@@ -7272,6 +7273,9 @@ pub struct FromClauseSubquery {
+     pub name: String,
+     /// Internal window inputs are transparent to result-column naming.
+     pub(crate) is_window_source: bool,
++    /// Views expand like subqueries, but keep their database qualifier
++    /// when SQLite generates column references for a wildcard.
++    pub(crate) view_database_id: Option<usize>,
+     /// The query plan for the derived table. Can be either a simple SelectPlan
+     /// or a compound select (UNION/INTERSECT/EXCEPT).
+     pub plan: Box<Plan>,
+@@ -8605,7 +8609,7 @@ pub fn _build_pseudo_table(columns: &[ResultColumn]) -> PseudoCursorType {
+             ResultColumn::Expr(expr, _as_name) => {
+                 todo!("unsupported expression {:?}", expr);
+             }
+-            ResultColumn::Star => {
++            ResultColumn::Star(_) => {
+                 todo!();
+             }
+             ResultColumn::TableStar(_) => {
+@@ -10332,7 +10336,7 @@ mod tests {
+                 body: ast::SelectBody {
+                     select: ast::OneSelect::Select {
+                         distinctness: None,
+-                        columns: std::vec![ResultColumn::Star],
++                        columns: std::vec![ResultColumn::Star(None)],
+                         from: Some(ast::FromClause {
+                             select: Box::new(ast::SelectTable::Table(name(table), None, None)),
+                             joins: std::vec![],
+diff --git a/core/schema/alter_table.rs b/core/schema/alter_table.rs
+index ac31f5957..11c75191f 100644
+--- a/core/schema/alter_table.rs
++++ b/core/schema/alter_table.rs
+@@ -1079,7 +1079,7 @@ mod rename_column_view {
+             body: ast::SelectBody {
+                 select: ast::OneSelect::Select {
+                     distinctness: None,
+-                    columns: vec![ast::ResultColumn::Star],
++                    columns: vec![ast::ResultColumn::Star(None)],
+                     from: Some(from_clause.clone()),
+                     where_clause: None,
+                     group_by: None,
+@@ -1621,7 +1621,7 @@ fn rewrite_one_select_table_refs(one: &mut ast::OneSelect, scope: TableRenameSco
+                             *name = inner_scope.new_name(name);
+                         }
+                     }
+-                    ast::ResultColumn::Star => {}
++                    ast::ResultColumn::Star(_) => {}
+                 }
+             }
+             for expr in distinctness
+diff --git a/core/schema/view.rs b/core/schema/view.rs
+index b0d811368..b04ee79f2 100644
+--- a/core/schema/view.rs
++++ b/core/schema/view.rs
+@@ -550,7 +550,7 @@ fn extract_view_columns_inner(
+                 deduplicate_view_column_name(&mut column, &mut column_name_counts);
+                 columns.push(column);
+             }
+-            ast::ResultColumn::Star => {
++            ast::ResultColumn::Star(_) => {
+                 let mut expanded = expand_view_star(&sources);
+                 if expanded.is_empty() {
+                     expanded.push(ViewColumn {
+diff --git a/core/translate/expr/emission.rs b/core/translate/expr/emission.rs
+index 69c5812d6..08772b4c6 100644
+--- a/core/translate/expr/emission.rs
++++ b/core/translate/expr/emission.rs
+@@ -176,7 +176,7 @@ pub fn process_returning_clause(
+                     values_condition_type: None,
+                 });
+             }
+-            ast::ResultColumn::Star => {
++            ast::ResultColumn::Star(_) => {
+                 let table = table_references
+                     .joined_tables()
+                     .first()
+diff --git a/core/translate/plan.rs b/core/translate/plan.rs
+index 82dd4e426..6df4b2518 100644
+--- a/core/translate/plan.rs
++++ b/core/translate/plan.rs
+@@ -1410,12 +1410,67 @@ pub enum IterationDirection {
+     Backwards,
+ }
+ 
++fn star_database_id(table: &JoinedTable) -> Option<usize> {
++    match &table.table {
++        Table::BTree(_) | Table::Virtual(_) => Some(table.namespace.database_id),
++        Table::FromClauseSubquery(subquery) => subquery.view_database_id,
++        Table::RecursiveCteInput(_) => None,
++    }
++}
++
++/// SQLite expands wildcards into database.table.column references. Only
++/// sources in the same database with the same column can conflict. Each
++/// later occurrence must merge that column through USING or NATURAL.
++fn check_star_source(
++    tables: &[JoinedTable],
++    table_index: usize,
++    column_name: &str,
++    resolver: &Resolver<'_>,
++    aliases: &[(usize, String)],
++    offset: Option<usize>,
++) -> Result<()> {
++    let table = &tables[table_index];
++    if tables.len() < 2 || table.table.parenthesized_join_columns().is_some() {
++        return Ok(());
++    }
++    let database_id = star_database_id(table);
++    let duplicate = tables[table_index + 1..].iter().any(|other| {
++        other.identifier == table.identifier
++            && other.table.parenthesized_join_columns().is_none()
++            && star_database_id(other) == database_id
++            && other.table.get_column_by_name(column_name).is_some()
++            && !other
++                .join_info
++                .as_ref()
++                .is_some_and(|join| join.merges_column(column_name))
++    });
++    if duplicate
++        || parenthesized_star_source_match(tables, table_index, column_name)
++            == StarSourceMatch::Ambiguous
++    {
++        let database = database_id.and_then(|id| resolver.namespace_name(id));
++        return Err(crate::error::parse_error(format_args!(
++            "ambiguous column name: {}.{}.{}",
++            database.as_deref().unwrap_or("*"),
++            aliases
++                .iter()
++                .find(|(i, _)| *i == table_index)
++                .map_or(table.identifier.as_str(), |(_, name)| name.as_str()),
++            column_name
++        ))
++        .at_sql_offset(offset));
++    }
++    Ok(())
++}
++
+ /// Add the columns selected by `*` and record each column read.
+ pub(super) fn expand_star(
+     table_references: &mut TableReferences,
+     out_columns: &mut Vec<ResultSetColumn>,
+     long_names: bool,
+     resolver: &Resolver<'_>,
++    aliases: &[(usize, String)],
++    offset: Option<usize>,
+ ) -> crate::Result<()> {
+     let tables = table_references.joined_tables();
+     let mut used_columns = Vec::new();
+@@ -1429,43 +1484,6 @@ pub(super) fn expand_star(
+         {
+             continue;
+         }
+-        // If this table's identifier appears more than once in the FROM clause,
+-        // expanding * would produce ambiguous column references (matches SQLite).
+-        // However, columns deduplicated by USING/NATURAL are not ambiguous.
+-        let has_duplicate_identifier = tables
+-            .iter()
+-            .filter(|t| t.identifier == table.identifier)
+-            .count()
+-            > 1;
+-        if has_duplicate_identifier {
+-            // Collect all USING columns from duplicate tables (both this table's
+-            // own join_info and the join_info of other tables with the same identifier).
+-            let using_cols: Vec<&str> = tables
+-                .iter()
+-                .filter(|t| t.identifier == table.identifier)
+-                .filter_map(|t| t.join_info.as_ref())
+-                .flat_map(|ji| ji.using.iter().map(|u| u.as_str()))
+-                .collect();
+-            for (_, col) in table.columns_for_star() {
+-                if let Some(col_name) = &col.name {
+-                    let in_using = using_cols.iter().any(|u| u.eq_ignore_ascii_case(col_name));
+-                    let matching_columns = tables
+-                        .iter()
+-                        .filter(|other| {
+-                            other.identifier == table.identifier
+-                                && other.table.get_column_by_name(col_name).is_some()
+-                        })
+-                        .count();
+-                    if !in_using && matching_columns > 1 {
+-                        crate::bail_parse_error!(
+-                            "ambiguous column name: {}.{}",
+-                            table.identifier,
+-                            col_name
+-                        );
+-                    }
+-                }
+-            }
+-        }
+         let join_columns = table.table.parenthesized_join_columns();
+         for join_column in join_columns.unwrap_or_default() {
+             if let ParenthesizedJoinColumnSource::Using { column_name } = &join_column.source {
+@@ -1488,26 +1506,8 @@ pub(super) fn expand_star(
+                 if tables.len() == 1 {
+                     column_index = rebind_parenthesized_star_column(table, column_name)?;
+                 }
+-            } else if parenthesized_star_source_match(tables, table_index, column_name)
+-                == StarSourceMatch::Ambiguous
+-            {
+-                if matches!(&table.table, Table::BTree(_) | Table::Virtual(_)) {
+-                    let database_name = resolver
+-                        .namespace_name(table.namespace.database_id)
+-                        .expect("the table database must exist while compiling a query");
+-                    crate::bail_parse_error!(
+-                        "ambiguous column name: {}.{}.{}",
+-                        database_name,
+-                        table.identifier,
+-                        column_name
+-                    );
+-                }
+-                crate::bail_parse_error!(
+-                    "ambiguous column name: {}.{}",
+-                    table.identifier,
+-                    column_name
+-                );
+             }
++            check_star_source(tables, table_index, column_name, resolver, aliases, offset)?;
+             let resolved_column =
+                 resolve_star_column(tables, table_index, column_index, column_name)?;
+             used_columns.extend(resolved_column.source_columns);
+@@ -1529,41 +1529,15 @@ pub(super) fn expand_star(
+ pub(super) fn expand_table_star(
+     table_references: &mut TableReferences,
+     out_columns: &mut Vec<ResultSetColumn>,
+-    table_name: &str,
++    name: &ast::Name,
+     long_names: bool,
++    resolver: &Resolver<'_>,
++    aliases: &[(usize, String)],
+ ) -> crate::Result<()> {
++    let table_name = name.as_str();
+     let normalized_name = crate::util::normalize_ident(table_name);
+     let tables = table_references.joined_tables();
+ 
+-    let mut direct_matches = tables.iter().enumerate().filter(|(_, table)| {
+-        table.table.parenthesized_join_columns().is_none()
+-            && alias_or_stored_name(table) == normalized_name
+-    });
+-    let first_direct_match = direct_matches.next();
+-    if let (Some((_, first_table)), Some(_)) = (first_direct_match, direct_matches.next()) {
+-        let column_name = first_table
+-            .columns()
+-            .iter()
+-            .find(|column| !column.hidden())
+-            .and_then(|column| column.name.as_deref())
+-            .unwrap_or("?");
+-        crate::bail_parse_error!("ambiguous column name: {}.{}", table_name, column_name);
+-    }
+-
+-    // SQLite binds each column after it expands `<table>.*`. A table outside
+-    // the group conflicts with one inside only if both contain that column.
+-    if let Some(column_name) = first_direct_match.and_then(|(table_index, table)| {
+-        table
+-            .columns_for_star()
+-            .filter_map(|(_, column)| column.name.as_deref())
+-            .find(|column_name| {
+-                parenthesized_star_source_match(tables, table_index, column_name)
+-                    == StarSourceMatch::Ambiguous
+-            })
+-    }) {
+-        crate::bail_parse_error!("ambiguous column name: {}.{}", table_name, column_name);
+-    }
+-
+     let mut matching_columns = Vec::new();
+     for (table_index, table) in tables.iter().enumerate() {
+         if let Some(join_columns) = table.table.parenthesized_join_columns() {
+@@ -1605,15 +1579,35 @@ pub(super) fn expand_table_star(
+         }
+         let mut resolved_column =
+             resolve_star_column(tables, table_index, column_index, column_name)?;
+-        if let Some((direct_index, _)) = first_direct_match {
+-            if let StarSourceMatch::Merged { first_table_index } =
+-                parenthesized_star_source_match(tables, direct_index, column_name)
++        if table.table.parenthesized_join_columns().is_none() {
++            check_star_source(
++                tables,
++                table_index,
++                column_name,
++                resolver,
++                aliases,
++                name.star_offset(),
++            )?;
++            // table.* retains both copies of a merged name. If both came
++            // from the same qualifier, each copy reads the merged value,
++            // including on an unmatched LEFT, RIGHT or FULL row.
++            let merged_with_direct = table
++                .join_info
++                .as_ref()
++                .is_some_and(|join| join.merges_column(column_name))
++                && tables[..table_index].iter().any(|prior| {
++                    prior.identifier == table.identifier
++                        && star_database_id(prior) == star_database_id(table)
++                        && prior.table.get_column_by_name(column_name).is_some()
++                });
++            if merged_with_direct
++                || matches!(
++                    parenthesized_star_source_match(tables, table_index, column_name),
++                    StarSourceMatch::Merged { first_table_index } if first_table_index != table_index
++                )
+             {
+-                // SQLite resolves a later direct copy through USING.
+-                if table_index == direct_index && table_index != first_table_index {
+-                    resolved_column = resolve_unqualified_column(tables, column_name)?
+-                        .expect("the merged source must have the USING column");
+-                }
++                resolved_column = resolve_unqualified_column(tables, column_name)?
++                    .expect("the merged source must have the USING column");
+             }
+         }
+         used_columns.extend(resolved_column.source_columns);
+@@ -1664,8 +1658,7 @@ fn parenthesized_star_source_match(
+     column_name: &str,
+ ) -> StarSourceMatch {
+     let direct_table = &tables[direct_table_index];
+-    let database_id = matches!(&direct_table.table, Table::BTree(_) | Table::Virtual(_))
+-        .then_some(direct_table.namespace.database_id);
++    let database_id = star_database_id(direct_table);
+     let mut first_table_index = None;
+     for (group_index, table) in tables.iter().enumerate() {
+         let Some(columns) = table.table.parenthesized_join_columns() else {
+@@ -3716,6 +3709,7 @@ impl JoinedTable {
+         let table = Table::FromClauseSubquery(Arc::new(FromClauseSubquery {
+             name: identifier.clone(),
+             is_window_source: false,
++            view_database_id: None,
+             plan: Box::new(plan),
+             columns,
+             column_types,
+@@ -3771,6 +3765,7 @@ impl JoinedTable {
+         let table = Table::FromClauseSubquery(Arc::new(FromClauseSubquery {
+             name: identifier.clone(),
+             is_window_source: false,
++            view_database_id: None,
+             plan: Box::new(plan),
+             columns,
+             column_types,
+diff --git a/core/translate/planner.rs b/core/translate/planner.rs
+index 17f5ec201..5f4c8714f 100644
+--- a/core/translate/planner.rs
++++ b/core/translate/planner.rs
+@@ -2078,7 +2078,7 @@ fn parse_join_group_table(
+         body: ast::SelectBody {
+             select: ast::OneSelect::Select {
+                 distinctness: None,
+-                columns: vec![ast::ResultColumn::Star],
++                columns: vec![ast::ResultColumn::Star(None)],
+                 from: Some(from_clause),
+                 where_clause: None,
+                 group_by: None,
+@@ -2699,6 +2699,7 @@ fn parse_view_table(
+         resolver,
+         program,
+         view,
++        namespace.database_id,
+         view_plan,
+         table_name,
+         maybe_alias,
+@@ -2709,11 +2710,13 @@ fn parse_view_table(
+ /// is not inlined, so that its large [JoinedTable] is not in the frame of
+ /// [parse_view_table] while the view is planned.
+ #[inline(never)]
++#[allow(clippy::too_many_arguments)]
+ fn add_view_table(
+     table_references: &mut TableReferences,
+     resolver: &Resolver,
+     program: &mut ProgramBuilder,
+     view: &View,
++    database_id: usize,
+     view_plan: Plan,
+     table_name: &ast::Name,
+     maybe_alias: Option<&As>,
+@@ -2733,6 +2736,9 @@ fn add_view_table(
+         resolver,
+     )?;
+     joined_table.has_alias = has_alias;
++    if let Table::FromClauseSubquery(subquery) = &mut joined_table.table {
++        Arc::make_mut(subquery).view_database_id = Some(database_id);
++    }
+     table_references.add_joined_table(joined_table);
+     Ok(())
+ }
+@@ -2972,6 +2978,32 @@ fn base_outer_refs_for_cte_planning(
+         .collect()
+ }
+ 
++/// SELECT resolves result names before ON expressions. Keep the first
++/// binding error while planning the join so a result error can take priority.
++/// USING and table lookup errors still fail during source expansion.
++#[derive(Default)]
++pub(crate) struct SelectDiagnostics {
++    pub on_error: Option<crate::LimboError>,
++    pub aliases: Vec<(usize, String)>,
++}
++
++impl SelectDiagnostics {
++    fn remember_alias(&mut self, index: usize, source: &ast::SelectTable) {
++        let alias = match source {
++            ast::SelectTable::Table(_, alias, _)
++            | ast::SelectTable::TableCall(_, _, alias)
++            | ast::SelectTable::Select { alias, .. }
++            | ast::SelectTable::Sub(_, alias) => alias,
++        };
++        if let Some(alias) = alias {
++            let spelling = alias.name().as_str();
++            if spelling.bytes().any(|byte| byte.is_ascii_uppercase()) {
++                self.aliases.push((index, spelling.to_owned()));
++            }
++        }
++    }
++}
++
+ #[allow(clippy::too_many_arguments)]
+ #[turso_macros::trace_stack]
+ pub fn parse_from(
+@@ -2984,6 +3016,7 @@ pub fn parse_from(
+     vtab_predicates: &mut Vec<Expr>,
+     table_references: &mut TableReferences,
+     connection: &Arc<crate::Connection>,
++    mut diagnostics: Option<&mut SelectDiagnostics>,
+ ) -> Result<()> {
+     let mut cte_definitions = Arc::new(CteScope {
+         definitions: Vec::new(),
+@@ -3019,6 +3052,9 @@ pub fn parse_from(
+         let has_right_or_full_join = joins_owned
+             .iter()
+             .any(|join| PlanJoinType::from_join_operator(&join.operator).keeps_right_rows());
++        if let Some(state) = diagnostics.as_deref_mut() {
++            state.remember_alias(table_references.joined_tables().len(), &select_owned);
++        }
+         parse_from_clause_table(
+             select_owned,
+             resolver,
+@@ -3030,6 +3066,9 @@ pub fn parse_from(
+         )?;
+ 
+         for join in joins_owned.into_iter() {
++            if let Some(state) = diagnostics.as_deref_mut() {
++                state.remember_alias(table_references.joined_tables().len(), &join.table);
++            }
+             parse_join(
+                 join,
+                 resolver,
+@@ -3040,6 +3079,7 @@ pub fn parse_from(
+                 table_references,
+                 connection,
+                 has_right_or_full_join,
++                diagnostics.as_deref_mut(),
+             )?;
+         }
+     }
+@@ -3560,6 +3600,7 @@ fn parse_join(
+     table_references: &mut TableReferences,
+     connection: &Arc<crate::Connection>,
+     has_right_or_full_join: bool,
++    diagnostics: Option<&mut SelectDiagnostics>,
+ ) -> Result<()> {
+     let ast::JoinedSelectTable {
+         operator: join_operator,
+@@ -3583,6 +3624,7 @@ fn parse_join(
+         out_where_clause,
+         table_references,
+         has_right_or_full_join,
++        diagnostics,
+     )
+ }
+ 
+@@ -3596,6 +3638,7 @@ fn plan_join_constraint(
+     out_where_clause: &mut Vec<WhereTerm>,
+     table_references: &mut TableReferences,
+     has_right_or_full_join: bool,
++    diagnostics: Option<&mut SelectDiagnostics>,
+ ) -> Result<()> {
+     let lateral_reference = left_table_read_by_rightmost_table(table_references).map(str::to_owned);
+ 
+@@ -3683,13 +3726,22 @@ fn plan_join_constraint(
+                 break_predicate_at_and_boundaries(*expr, out_where_clause);
+                 for predicate in out_where_clause[start_idx..].iter_mut() {
+                     predicate.origin = WhereTermOrigin::Join(join_origin);
+-                    bind_and_rewrite_expr(
++                    if let Err(error) = bind_and_rewrite_expr(
+                         &mut predicate.expr,
+                         Some(table_references),
+                         None,
+                         resolver,
+                         BindingBehavior::TryResultColumnsFirst,
+-                    )?;
++                    ) {
++                        let Some(state) =
++                            diagnostics.filter(|_| error.parse_error_message().is_some())
++                        else {
++                            return Err(error);
++                        };
++                        state.on_error.get_or_insert(error);
++                        out_where_clause.truncate(start_idx);
++                        break;
++                    }
+                 }
+             }
+             ast::JoinConstraint::Using(distinct_names) => {
+diff --git a/core/translate/planner/source_expansion.rs b/core/translate/planner/source_expansion.rs
+index 3359f41e5..9ffa9171a 100644
+--- a/core/translate/planner/source_expansion.rs
++++ b/core/translate/planner/source_expansion.rs
+@@ -202,7 +202,7 @@ impl Expander<'_, '_> {
+         let mut star_error = None;
+         for column in columns {
+             match column {
+-                ast::ResultColumn::Star => {
++                ast::ResultColumn::Star(_) => {
+                     if sources.is_empty() {
+                         star_error =
+                             Some(crate::LimboError::ParseError("no tables specified".into()));
+diff --git a/core/translate/select.rs b/core/translate/select.rs
+index e0eed7931..e482e4bce 100644
+--- a/core/translate/select.rs
++++ b/core/translate/select.rs
+@@ -571,7 +571,7 @@ fn prepare_one_select_plan(
+ 
+             if from.is_none() {
+                 for column in &columns {
+-                    if matches!(column, ResultColumn::Star) {
++                    if matches!(column, ResultColumn::Star(_)) {
+                         crate::bail_parse_error!("no tables specified");
+                     }
+                 }
+@@ -590,6 +590,7 @@ fn prepare_one_select_plan(
+             } else {
+                 Vec::new()
+             };
++            let mut diagnostics = super::planner::SelectDiagnostics::default();
+             parse_from(
+                 from,
+                 resolver,
+@@ -600,10 +601,12 @@ fn prepare_one_select_plan(
+                 &mut vtab_predicates,
+                 &mut table_references,
+                 connection,
++                Some(&mut diagnostics),
+             )?;
+ 
+             finish_select_plan(
+                 columns,
++                diagnostics,
+                 where_clause,
+                 group_by,
+                 distinctness,
+@@ -646,6 +649,7 @@ fn prepare_one_select_plan(
+ #[inline(never)]
+ fn finish_select_plan(
+     columns: Vec<ResultColumn>,
++    diagnostics: super::planner::SelectDiagnostics,
+     where_clause: Option<Box<ast::Expr>>,
+     group_by: Option<ast::GroupBy>,
+     distinctness: Option<ast::SelectDistinctness>,
+@@ -674,7 +678,7 @@ fn finish_select_plan(
+             .iter()
+             .map(|c| match c {
+                 // Allocate space for all columns in all tables
+-                ResultColumn::Star => table_references
++                ResultColumn::Star(_) => table_references
+                     .joined_tables()
+                     .iter()
+                     .map(|table| table.columns_for_star().count())
+@@ -833,20 +837,24 @@ fn finish_select_plan(
+         trace_stack!("bind_result_columns");
+         for column in columns.into_iter() {
+             match column {
+-                ResultColumn::Star => {
++                ResultColumn::Star(offset) => {
+                     expand_star(
+                         &mut plan.table_references,
+                         &mut plan.result_columns,
+                         long_names,
+                         resolver,
++                        &diagnostics.aliases,
++                        offset,
+                     )?;
+                 }
+                 ResultColumn::TableStar(name) => {
+                     expand_table_star(
+                         &mut plan.table_references,
+                         &mut plan.result_columns,
+-                        name.as_str(),
++                        &name,
+                         long_names,
++                        resolver,
++                        &diagnostics.aliases,
+                     )?;
+                 }
+                 ResultColumn::Expr(mut expr, maybe_alias) => {
+@@ -898,6 +906,9 @@ fn finish_select_plan(
+         }
+     }
+ 
++    if let Some(error) = diagnostics.on_error {
++        return Err(error);
++    }
+     if plan.result_columns.len() > connection.limit(crate::limits::Limit::Column) {
+         crate::bail_parse_error!("too many columns in result set");
+     }
+diff --git a/core/translate/subquery.rs b/core/translate/subquery.rs
+index f14eeafeb..b6ab832f7 100644
+--- a/core/translate/subquery.rs
++++ b/core/translate/subquery.rs
+@@ -596,7 +596,7 @@ pub fn plan_subqueries_from_returning(
+             );
+             Some(expr.as_mut())
+         }
+-        ast::ResultColumn::Star | ast::ResultColumn::TableStar(_) => None,
++        ast::ResultColumn::Star(_) | ast::ResultColumn::TableStar(_) => None,
+     });
+ 
+     plan_subqueries_with_outer_query_access(
+diff --git a/core/translate/update.rs b/core/translate/update.rs
+index 59460b69a..8018e5bca 100644
+--- a/core/translate/update.rs
++++ b/core/translate/update.rs
+@@ -449,6 +449,7 @@ fn prepare_update_plan(
+         &mut vtab_predicates,
+         &mut from_tables,
+         connection,
++        None,
+     )?;
+     row_security::filter_rows(
+         &[Command::Select],
+diff --git a/core/translate/view_dml.rs b/core/translate/view_dml.rs
+index 5bf475801..b574f607d 100644
+--- a/core/translate/view_dml.rs
++++ b/core/translate/view_dml.rs
+@@ -628,7 +628,7 @@ fn view_select(
+         body: ast::SelectBody {
+             select: ast::OneSelect::Select {
+                 distinctness: None,
+-                columns: vec![ResultColumn::Star],
++                columns: vec![ResultColumn::Star(None)],
+                 from: Some(ast::FromClause {
+                     select: Box::new(ast::SelectTable::Table(from_name, alias, indexed)),
+                     joins: vec![],
+@@ -700,6 +700,7 @@ fn materialize_update_from(
+         &mut vtab_predicates,
+         &mut from_tables,
+         connection,
++        None,
+     )?;
+     super::row_security::filter_rows(
+         &[crate::security::policy::Command::Select],
+diff --git a/postgres/parser/translator.rs b/postgres/parser/translator.rs
+index 4e0feebb9..928e90441 100644
+--- a/postgres/parser/translator.rs
++++ b/postgres/parser/translator.rs
+@@ -2696,7 +2696,7 @@ impl PostgreSQLTranslator {
+         }
+         Ok(ast::OneSelect::Select {
+             distinctness: None,
+-            columns: vec![ast::ResultColumn::Star],
++            columns: vec![ast::ResultColumn::Star(None)],
+             from: Some(ast::FromClause {
+                 select: Box::new(ast::SelectTable::Select {
+                     select: self.translate_select(stmt)?,
+@@ -3549,7 +3549,7 @@ impl PostgreSQLTranslator {
+                     if let Some(val) = &res_target.val {
+                         // Check if this is a SELECT *
+                         if let Some(pg_query::protobuf::node::Node::AStar(_)) = &val.node {
+-                            result_columns.push(ast::ResultColumn::Star);
++                            result_columns.push(ast::ResultColumn::Star(None));
+                         } else if let Some(pg_query::protobuf::node::Node::ColumnRef(col_ref)) =
+                             &val.node
+                         {
+@@ -3558,7 +3558,7 @@ impl PostgreSQLTranslator {
+                                 if let Some(pg_query::protobuf::node::Node::AStar(_)) = &last.node {
+                                     if col_ref.fields.len() == 1 {
+                                         // SELECT *
+-                                        result_columns.push(ast::ResultColumn::Star);
++                                        result_columns.push(ast::ResultColumn::Star(None));
+                                     } else {
+                                         let [table, _] = col_ref.fields.as_slice() else {
+                                             return Err(ParseError::not_supported(
+@@ -5667,7 +5667,7 @@ impl PostgreSQLTranslator {
+                 ));
+             }
+             if is_star_qualified_by(node, target_qualifiers) {
+-                columns.push(ast::ResultColumn::Star);
++                columns.push(ast::ResultColumn::Star(None));
+                 continue;
+             }
+             if only_target_in_scope {
+@@ -6566,7 +6566,7 @@ fn rename_result_columns(
+         body: ast::SelectBody {
+             select: ast::OneSelect::Select {
+                 distinctness: None,
+-                columns: vec![ast::ResultColumn::Star],
++                columns: vec![ast::ResultColumn::Star(None)],
+                 from: Some(ast::FromClause {
+                     select: Box::new(ast::SelectTable::Table(
+                         ast::QualifiedName::single(exact_name(&cte_name)),
+@@ -11529,7 +11529,7 @@ mod tests {
+             {
+                 // Should have one result column (*)
+                 assert_eq!(columns.len(), 1);
+-                matches!(columns[0], ast::ResultColumn::Star);
++                matches!(columns[0], ast::ResultColumn::Star(_));
+ 
+                 // Should have FROM clause
+                 assert!(from.is_some());
+@@ -11583,7 +11583,7 @@ mod tests {
+                 // Should have one result column: *
+                 assert_eq!(columns.len(), 1);
+                 assert!(
+-                    matches!(columns[0], ast::ResultColumn::Star),
++                    matches!(columns[0], ast::ResultColumn::Star(_)),
+                     "Expected ResultColumn::Star but got {:?}",
+                     columns[0]
+                 );
+@@ -11730,7 +11730,7 @@ mod tests {
+             {
+                 // Should have SELECT *
+                 assert_eq!(columns.len(), 1);
+-                assert!(matches!(columns[0], ast::ResultColumn::Star));
++                assert!(matches!(columns[0], ast::ResultColumn::Star(_)));
+ 
+                 // Should have FROM clause
+                 assert!(from.is_some());
+@@ -12358,7 +12358,7 @@ mod tests {
+ 
+         if let ast::Stmt::Update(update) = translated {
+             assert_eq!(update.returning.len(), 1);
+-            assert!(matches!(update.returning[0], ast::ResultColumn::Star));
++            assert!(matches!(update.returning[0], ast::ResultColumn::Star(_)));
+         } else {
+             panic!("Expected Update");
+         }
+diff --git a/sql_generation/model/query/select.rs b/sql_generation/model/query/select.rs
+index 46cddb932..7db1e2f17 100644
+--- a/sql_generation/model/query/select.rs
++++ b/sql_generation/model/query/select.rs
+@@ -338,7 +338,7 @@ impl Select {
+                             ResultColumn::Expr(expr) => {
+                                 ast::ResultColumn::Expr(expr.0.clone().into_boxed(), None)
+                             }
+-                            ResultColumn::Star => ast::ResultColumn::Star,
++                            ResultColumn::Star => ast::ResultColumn::Star(None),
+                             ResultColumn::Column(name) => ast::ResultColumn::Expr(
+                                 column_qualified_expr(name).into_boxed(),
+                                 None,
+@@ -372,7 +372,7 @@ impl Select {
+                                     ResultColumn::Expr(expr) => {
+                                         ast::ResultColumn::Expr(expr.0.clone().into_boxed(), None)
+                                     }
+-                                    ResultColumn::Star => ast::ResultColumn::Star,
++                                    ResultColumn::Star => ast::ResultColumn::Star(None),
+                                     ResultColumn::Column(name) => ast::ResultColumn::Expr(
+                                         column_qualified_expr(name).into_boxed(),
+                                         None,
+diff --git a/sqlite/parser/src/parser.rs b/sqlite/parser/src/parser.rs
+index eadd46b4f..717224c55 100644
+--- a/sqlite/parser/src/parser.rs
++++ b/sqlite/parser/src/parser.rs
+@@ -3521,7 +3521,7 @@ impl<'a> Parser<'a> {
+                 if !self.expression_resolution_deferred {
+                     self.statement_expression_depth = self.statement_expression_depth.max(1);
+                 }
+-                Ok(ResultColumn::Star)
++                Ok(ResultColumn::Star(Some(self.offset() - 1)))
+             }
+             tt => {
+                 // dot STAR case
+@@ -3535,7 +3535,9 @@ impl<'a> Parser<'a> {
+                         let name = p.parse_nm()?;
+                         eat_expect!(p, TK_DOT);
+                         eat_expect!(p, TK_STAR);
+-                        Ok(ResultColumn::TableStar(name))
++                        Ok(ResultColumn::TableStar(
++                            name.with_star_offset(p.offset() - 1),
++                        ))
+                     }) {
+                         self.statement_expression_depth = self.statement_expression_depth.max(2);
+                         if self.expression_depth_limit < 2 {
+@@ -9921,7 +9923,7 @@ mod tests {
+                     body: SelectBody {
+                         select: OneSelect::Select {
+                             distinctness: None,
+-                            columns: vec![ResultColumn::Star],
++                            columns: vec![ResultColumn::Star(None)],
+                             from: None,
+                             where_clause: None,
+                             group_by: None,
+@@ -11701,7 +11703,7 @@ mod tests {
+                     body: SelectBody {
+                         select: OneSelect::Select {
+                             distinctness: None,
+-                            columns: vec![ResultColumn::Star],
++                            columns: vec![ResultColumn::Star(None)],
+                             from: Some(FromClause {
+                                 select: Box::new(SelectTable::Table(
+                                     QualifiedName { namespace: None, name: Name::exact("t0".to_owned()), alias: None },
+@@ -11738,7 +11740,7 @@ mod tests {
+                     body: SelectBody {
+                         select: OneSelect::Select {
+                             distinctness: None,
+-                            columns: vec![ResultColumn::Star],
++                            columns: vec![ResultColumn::Star(None)],
+                             from: Some(FromClause {
+                                 select: Box::new(SelectTable::Table(
+                                     QualifiedName { namespace: None, name: Name::exact("t0".to_owned()), alias: None },
+@@ -11777,7 +11779,7 @@ mod tests {
+                     body: SelectBody {
+                         select: OneSelect::Select {
+                             distinctness: None,
+-                            columns: vec![ResultColumn::Star],
++                            columns: vec![ResultColumn::Star(None)],
+                             from: Some(FromClause {
+                                 select: Box::new(SelectTable::Table(
+                                     QualifiedName { namespace: None, name: Name::exact("t0".to_owned()), alias: None },
+-- 
+2.43.0
+

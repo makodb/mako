@@ -1,0 +1,162 @@
+diff --git a/docs/sql-reference/statements/select.mdx b/docs/sql-reference/statements/select.mdx
+index c671c1ba9..279f12dcd 100644
+--- a/docs/sql-reference/statements/select.mdx
++++ b/docs/sql-reference/statements/select.mdx
+@@ -261,6 +261,17 @@ FROM quarterly_sales s,
+      LATERAL (VALUES ('Q1', s.q1), ('Q2', s.q2), ('Q3', s.q3), ('Q4', s.q4)) AS q;
+ ```
+ 
++## VALUES ordering and limits
++
++A `VALUES` clause cannot be followed directly by `ORDER BY` or `LIMIT`.
++This also applies when `VALUES` is the last term of a compound query. These
++clauses cause a syntax error at their keyword. Wrap the values in a `SELECT`
++to sort or limit them:
++
++```sql
++SELECT * FROM (VALUES (2), (1)) ORDER BY 1 LIMIT 1;
++```
++
+ ## GROUP BY and HAVING
+ 
+ ### GROUP BY
+diff --git a/sqlite/conformance/sqlite-sqltests/values-syntax-diagnostics.sqltest b/sqlite/conformance/sqlite-sqltests/values-syntax-diagnostics.sqltest
+new file mode 100644
+index 000000000..bd7ab3f0b
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/values-syntax-diagnostics.sqltest
+@@ -0,0 +1,64 @@
++@database :memory:
++
++test values-order-by-syntax {
++    VALUES (1), (2) ORDER BY 1;
++}
++expect error {
++    near "ORDER": syntax error
++}
++
++test values-limit-syntax {
++    VALUES (1) LIMIT 1;
++}
++expect error {
++    near "LIMIT": syntax error
++}
++
++test nested-values-limit-syntax {
++    SELECT * FROM (VALUES (1), (2) LIMIT 1);
++}
++expect error {
++    near "LIMIT": syntax error
++}
++
++test compound-ending-values-order-syntax {
++    SELECT 1 UNION ALL VALUES (2) ORDER BY 1;
++}
++expect error {
++    near "ORDER": syntax error
++}
++
++test compound-ending-values-limit-syntax {
++    SELECT 1 UNION ALL VALUES (2) LIMIT 1;
++}
++expect error {
++    near "LIMIT": syntax error
++}
++
++test values-stray-closing-bracket {
++    VALUES (1), (2)];
++}
++expect error {
++    unrecognized token: "\]"
++}
++
++test compound-ending-select-allows-order-limit {
++    VALUES (2) UNION ALL SELECT 1 ORDER BY 1 LIMIT 1;
++}
++expect {
++    1
++}
++
++test enclosing-select-allows-order-limit {
++    SELECT * FROM (VALUES (2), (1)) ORDER BY 1 LIMIT 1;
++}
++expect {
++    1
++}
++
++test quoted-bracket-name-remains-valid {
++    SELECT [x] FROM (SELECT 7 AS x);
++}
++expect {
++    7
++}
+diff --git a/sqlite/parser/src/parser.rs b/sqlite/parser/src/parser.rs
+index d3ea9630c..858802f8b 100644
+--- a/sqlite/parser/src/parser.rs
++++ b/sqlite/parser/src/parser.rs
+@@ -91,6 +91,13 @@ fn unexpected_token_error(
+     offset: usize,
+     expected: &'static [TokenType],
+ ) -> Error {
++    if token.token_type == TK_RBRACKET {
++        return Error::UnrecognizedToken {
++            span: (offset, token.value.len()).into(),
++            token_text: token.to_utf8(),
++            offset,
++        };
++    }
+     Error::ParseUnexpectedToken {
+         parsed_offset: (offset, token.value.len()).into(),
+         token_text: token.to_utf8(),
+@@ -422,6 +429,15 @@ impl<'a> Parser<'a> {
+ 
+     // entrypoint of parsing
+     pub fn next_cmd(&mut self) -> Result<Option<Cmd>> {
++        self.error_offset = None;
++        let result = self.parse_command();
++        if let Err(Error::UnrecognizedToken { offset, .. }) = &result {
++            self.error_offset = Some(*offset);
++        }
++        result
++    }
++
++    fn parse_command(&mut self) -> Result<Option<Cmd>> {
+         self.trigger_command_spans.clear();
+         self.last_variable_id = 0;
+         self.named_variables.clear();
+@@ -467,14 +483,9 @@ impl<'a> Parser<'a> {
+                 eat_assert!(self, TK_SEMI);
+             }
+             Some(token) => {
+-                let token_text = token.to_utf8();
++                let token = token.clone();
+                 let offset = self.offset();
+-                return Err(Error::ParseUnexpectedToken {
+-                    parsed_offset: (offset, 1).into(),
+-                    token_text,
+-                    offset,
+-                    expected_display: TokenType::format_expected_tokens(&[TK_SEMI]),
+-                });
++                return Err(unexpected_token_error(&token, offset, &[TK_SEMI]));
+             }
+         }
+ 
+@@ -3883,6 +3894,18 @@ impl<'a> Parser<'a> {
+     #[inline(never)]
+     fn finish_select(&mut self, with: Option<With>, body: Result<SelectBody>) -> Result<Select> {
+         let body = body?;
++        let last = body
++            .compounds
++            .last()
++            .map_or(&body.select, |term| &term.select);
++        if matches!(last, OneSelect::Values { .. }) {
++            if let Some(token) = self.peek()? {
++                if matches!(token.token_type, TK_ORDER | TK_LIMIT) {
++                    let token = token.clone();
++                    return Err(unexpected_token_error(&token, self.offset(), &[]));
++                }
++            }
++        }
+         let order_by = self.parse_order_by()?;
+         let limit = self.parse_limit()?;
+         if !order_by.is_empty() || limit.is_some() {

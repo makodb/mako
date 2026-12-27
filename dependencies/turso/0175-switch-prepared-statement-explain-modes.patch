@@ -1,0 +1,333 @@
+From bd008cae70a9cc184c086eef3eccf626e7860831 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 05:04:42 +0000
+Subject: [PATCH] bindings/c: switch the explain mode of a prepared statement
+
+Keep the original SQL and bound values through mode changes and schema retries. Hold the explain cursor at EOF until reset.
+---
+ bindings/c/include/sqlite3.h                  |  1 +
+ bindings/c/src/lib.rs                         | 65 ++++++++++++--
+ bindings/c/src/trace_callback.rs              |  2 +-
+ bindings/c/tests/sqlite3_stmt_explain_tests.c | 86 +++++++++++++++++++
+ core/statement.rs                             | 49 +++++++++--
+ 5 files changed, 190 insertions(+), 13 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_stmt_explain_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 72c68d6a1..cb4cc0f7c 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -284,6 +284,7 @@ sqlite3_int64 sqlite3_changes64(sqlite3 *_db);
+ 
+ int sqlite3_stmt_readonly(sqlite3_stmt *_stmt);
+ int sqlite3_stmt_isexplain(sqlite3_stmt *stmt);
++int sqlite3_stmt_explain(sqlite3_stmt *stmt, int mode);
+ 
+ int sqlite3_stmt_busy(sqlite3_stmt *_stmt);
+ 
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index d54d6d0c6..062c3e59f 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -455,7 +455,7 @@ pub struct sqlite3_stmt {
+     engine_owned: bool,
+     trace: trace_callback::StatementTrace,
+     // Tracing and statement inspection can reenter while the VM is borrowed.
+-    query_mode: turso_core::QueryMode,
++    query_mode: Cell<turso_core::QueryMode>,
+     state: UnsafeCell<StatementState>,
+     pub(crate) db: Arc<sqlite3>,
+     /// NUL-terminated SQL, valid until finalize, including during callbacks.
+@@ -572,7 +572,7 @@ impl sqlite3_stmt {
+             .collect();
+         Self {
+             engine_owned: false,
+-            query_mode: stmt.get_query_mode(),
++            query_mode: Cell::new(stmt.get_query_mode()),
+             state: UnsafeCell::new(StatementState {
+                 profile_callback: false,
+                 profile_row_count: 0,
+@@ -1639,6 +1639,12 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     }
+     let state = (*stmt).state.get();
+     if (*state).stmt.execution_state().is_terminal() {
++        // SQLite's EXPLAIN cursor stays at EOF until an explicit reset.
++        if (*stmt).busy.get() && (*stmt).query_mode.get() != turso_core::QueryMode::Normal {
++            let owner = &(*stmt).db;
++            owner.inner.lock().unwrap().err_code = SQLITE_DONE;
++            return SQLITE_DONE;
++        }
+         let rc = reset_statement(stmt, true);
+         if rc != SQLITE_OK {
+             let owner = &(*stmt).db;
+@@ -1668,7 +1674,9 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     });
+     (*state).stmt.synchronize_access();
+     (*stmt).running.set(false);
+-    (*stmt).busy.set((*state).stmt.is_busy());
++    let explain_done =
++        matches!(res, Ok(false)) && (*stmt).query_mode.get() != turso_core::QueryMode::Normal;
++    (*stmt).busy.set((*state).stmt.is_busy() || explain_done);
+     (*state).clear_text_cache();
+     if matches!(res, Ok(true)) {
+         trace_callback::emit_row(stmt);
+@@ -1868,15 +1876,60 @@ pub unsafe extern "C" fn sqlite3_stmt_isexplain(stmt: *mut sqlite3_stmt) -> ffi:
+     let Some(stmt) = stmt.as_ref() else {
+         return 0;
+     };
+-    match stmt.query_mode {
++    explain_mode(stmt)
++}
++
++fn explain_mode(stmt: &sqlite3_stmt) -> ffi::c_int {
++    match stmt.query_mode.get() {
+         turso_core::QueryMode::Normal => 0,
+         turso_core::QueryMode::Explain => 1,
+         turso_core::QueryMode::ExplainQueryPlan { .. } => 2,
+     }
+ }
+ 
+-/// True if the statement has been stepped but has neither returned
+-/// SQLITE_DONE nor been reset.
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_stmt_explain(
++    stmt: *mut sqlite3_stmt,
++    mode: ffi::c_int,
++) -> ffi::c_int {
++    use turso_core::{EqpFormat, QueryMode};
++    let _api = enter_stmt(stmt);
++    let Some(handle) = stmt.as_ref() else {
++        return SQLITE_MISUSE;
++    };
++    if explain_mode(handle) == mode {
++        return SQLITE_OK;
++    }
++    if handle.engine_owned || !handle.sql_visible {
++        return SQLITE_ERROR;
++    }
++    let target = match mode {
++        0 => QueryMode::Normal,
++        1 => QueryMode::Explain,
++        2 => QueryMode::ExplainQueryPlan {
++            format: EqpFormat::Text,
++        },
++        _ => return SQLITE_ERROR,
++    };
++    if !handle.can_bind.get() || handle.running.get() {
++        return SQLITE_BUSY;
++    }
++    let state = handle.state.get();
++    handle.running.set(true);
++    let result = (*state).stmt.set_query_mode(target);
++    handle.running.set(false);
++    match result {
++        Ok(()) => {
++            handle.query_mode.set(target);
++            (*state).clear_text_cache();
++            handle.db.synchronize_reprepare_diagnostics();
++            SQLITE_OK
++        }
++        Err(error) => set_db_err(&mut handle.db.inner.lock().unwrap(), error),
++    }
++}
++
++/// EXPLAIN remains busy at EOF. Other statements stop being busy on completion.
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_stmt_busy(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     let _api = unsafe { enter_stmt(stmt) };
+diff --git a/bindings/c/src/trace_callback.rs b/bindings/c/src/trace_callback.rs
+index 56d47f271..77f588846 100644
+--- a/bindings/c/src/trace_callback.rs
++++ b/bindings/c/src/trace_callback.rs
+@@ -327,7 +327,7 @@ pub(super) unsafe fn finish(stmt: *mut sqlite3_stmt) {
+ }
+ 
+ pub(super) unsafe fn emit_row(stmt: *mut sqlite3_stmt) {
+-    if (*stmt).query_mode == turso_core::QueryMode::Normal {
++    if (*stmt).query_mode.get() == turso_core::QueryMode::Normal {
+         let db = &(*stmt).db;
+         db.trace.emit(ROW, stmt.cast(), std::ptr::null_mut());
+     }
+diff --git a/bindings/c/tests/sqlite3_stmt_explain_tests.c b/bindings/c/tests/sqlite3_stmt_explain_tests.c
+new file mode 100644
+index 000000000..42a3cf085
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_stmt_explain_tests.c
+@@ -0,0 +1,86 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++#ifdef STMT_EXPLAIN_STANDALONE
++static const char *sql;
++static sqlite3_stmt *stmt;
++static int released;
++static void destroy(void *p) {
++    assert(!strcmp(p, "target"));
++    ++released;
++}
++
++static void observe(const char *op, int rc) {
++    int cols = sqlite3_column_count(stmt);
++    const char *name = cols ? sqlite3_column_name(stmt, 0) : "";
++    assert(!strcmp(sqlite3_sql(stmt), sql));
++    assert(sqlite3_bind_parameter_count(stmt) == 1);
++    assert(!strcmp(sqlite3_bind_parameter_name(stmt, 1), ":key"));
++    printf("{\"case\":\"%s\",\"rc\":%d,\"explain\":%d,\"busy\":%d,"
++           "\"readonly\":%d,\"columns\":%d,\"first\":\"%s\",\"released\":%d}\n",
++           op, rc, sqlite3_stmt_isexplain(stmt), sqlite3_stmt_busy(stmt),
++           sqlite3_stmt_readonly(stmt), cols, name, released);
++}
++
++static int stored(sqlite3 *db) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, "SELECT v FROM t WHERE k='target'", -1, &s, NULL) == SQLITE_OK);
++    assert(sqlite3_step(s) == SQLITE_ROW);
++    int v = sqlite3_column_int(s, 0);
++    assert(sqlite3_finalize(s) == SQLITE_OK);
++    return v;
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    const char *mode = argv[1];
++    int schema = !strcmp(mode, "schema");
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    assert(sqlite3_exec(db, "CREATE TABLE t(v INTEGER,k TEXT);"
++                            "INSERT INTO t VALUES(4,'other'),(29,'target')",
++                        NULL, NULL, NULL) == SQLITE_OK);
++    if (!strcmp(mode, "explain")) sql = "EXPLAIN SELECT v FROM t WHERE k=:key";
++    else if (!strcmp(mode, "plan")) sql = "EXPLAIN QUERY PLAN SELECT v FROM t WHERE k=:key";
++    else if (!strcmp(mode, "update")) sql = "UPDATE t SET v=v+1 WHERE k=:key";
++    else if (!strcmp(mode, "explained-update")) sql = "EXPLAIN UPDATE t SET v=v+1 WHERE k=:key";
++    else if (!strcmp(mode, "planned-update")) sql = "EXPLAIN QUERY PLAN UPDATE t SET v=v+1 WHERE k=:key";
++    else if (!strcmp(mode, "returning")) sql = "UPDATE t SET v=v+1 WHERE k=:key RETURNING v";
++    else if (schema) sql = "SELECT * FROM t WHERE k=:key";
++    else sql = "SELECT v FROM t WHERE k=:key";
++    assert(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK);
++    char key[] = "target";
++    assert(sqlite3_bind_text(stmt, 1, key, -1, destroy) == SQLITE_OK);
++    observe("initial", SQLITE_OK);
++    observe("invalid", sqlite3_stmt_explain(stmt, -1));
++    observe("bytecode", sqlite3_stmt_explain(stmt, 1));
++    observe("first", sqlite3_step(stmt));
++    observe("same", sqlite3_stmt_explain(stmt, 1));
++    observe("different", sqlite3_stmt_explain(stmt, 2));
++    observe("invalid-busy", sqlite3_stmt_explain(stmt, 3));
++    observe("reset", sqlite3_reset(stmt));
++    observe("plan", sqlite3_stmt_explain(stmt, 2));
++    if (schema)
++        assert(sqlite3_exec(db, "ALTER TABLE t ADD COLUMN extra TEXT", NULL, NULL, NULL) == SQLITE_OK);
++    observe("plan-first", sqlite3_step(stmt));
++    int rc;
++    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {}
++    observe("plan-end", rc);
++    observe("repeat-end", sqlite3_step(stmt));
++    observe("after-done", sqlite3_stmt_explain(stmt, 0));
++    observe("reset-plan", sqlite3_reset(stmt));
++    assert(stored(db) == 29);
++    observe("normal", sqlite3_stmt_explain(stmt, 0));
++    rc = sqlite3_step(stmt);
++    observe("normal-step", rc);
++    int value = rc == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1;
++    if (rc == SQLITE_ROW) assert(sqlite3_step(stmt) == SQLITE_DONE);
++    assert(sqlite3_finalize(stmt) == SQLITE_OK);
++    printf("{\"case\":\"end\",\"result\":%d,\"stored\":%d,\"released\":%d}\n",
++           value, stored(db), released);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
++#endif
+diff --git a/core/statement.rs b/core/statement.rs
+index f0d67cc16..5b782c1ea 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -1423,7 +1423,45 @@ impl Statement {
+         self.reprepare_blob = Some(Box::new(request));
+     }
+ 
++    /// Change the execution mode of a reset application statement. Recompile
++    /// from the saved SQL so the planner can emit the requested EXPLAIN
++    /// instructions without rewriting SQL text or replacing bound values.
++    pub fn set_query_mode(&mut self, mode: QueryMode) -> Result<()> {
++        if self.query_mode == mode {
++            return Ok(());
++        }
++        if self.origin != StatementOrigin::Root || self.reprepare_blob.is_some() {
++            return Err(LimboError::InternalError(
++                "only application statements can change query mode".into(),
++            ));
++        }
++        if self.state.execution_state != ProgramExecutionState::Init {
++            return Err(LimboError::Busy);
++        }
++        self.connection.check_logical_connection()?;
++        if mode == QueryMode::Normal {
++            // EXPLAIN keeps the underlying result shape. Publish it now and
++            // refresh the schema at first step, just like a reset SELECT *.
++            // Never execute the inspection program as ordinary bytecode.
++            self.query_mode = mode;
++            self.state.expired = true;
++            if let Some(access) = &self.access {
++                access.refresh(self.access_metadata());
++            }
++            return Ok(());
++        }
++        self.reprepare_in_mode(mode, None)
++    }
++
+     fn reprepare(&mut self, retry_error: Option<&LimboError>) -> Result<()> {
++        self.reprepare_in_mode(self.query_mode, retry_error)
++    }
++
++    fn reprepare_in_mode(
++        &mut self,
++        mode: QueryMode,
++        retry_error: Option<&LimboError>,
++    ) -> Result<()> {
+         tracing::trace!("repreparing statement");
+         let conn = self.connection.clone();
+         let replacement_pager = conn.get_pager();
+@@ -1457,9 +1495,8 @@ impl Statement {
+             }
+             {
+                 let syms = conn.syms.read();
+-                let mode = self.query_mode;
+-                #[cfg(debug_assertions)]
+-                crate::turso_assert_eq!(QueryMode::new(&cmd), mode);
++                // sqlite3_stmt_explain can override the prefix in the saved
++                // SQL. Later schema retries must keep the selected mode.
+                 let (Cmd::Stmt(stmt) | Cmd::Explain(stmt) | Cmd::ExplainQueryPlan { stmt, .. }) =
+                     cmd;
+                 let schema = conn.schema.read().clone();
+@@ -1487,15 +1524,14 @@ impl Statement {
+             .as_ref()
+             .map(|activity| {
+                 activity.prepare_replacement(
+-                    matches!(self.query_mode, QueryMode::Normal)
+-                        .then(|| new_program.prepared.clone()),
++                    matches!(mode, QueryMode::Normal).then(|| new_program.prepared.clone()),
+                 )
+             })
+             .transpose()?;
+ 
+         // Save parameters before they are reset
+         let parameters = std::mem::take(&mut self.state.parameters);
+-        let (max_registers, cursor_count) = match self.query_mode {
++        let (max_registers, cursor_count) = match mode {
+             QueryMode::Normal => (new_program.max_registers, new_program.cursor_ref.len()),
+             QueryMode::Explain => (EXPLAIN_COLUMNS.len(), 0),
+             QueryMode::ExplainQueryPlan {
+@@ -1522,6 +1558,7 @@ impl Statement {
+         self.database_activity = replacement_activity;
+         self.pager = replacement_pager;
+         self.program = new_program;
++        self.query_mode = mode;
+         if let Some(access) = &self.access {
+             access.refresh(self.access_metadata());
+         }
+-- 
+2.43.0
+

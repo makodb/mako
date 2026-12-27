@@ -246,6 +246,7 @@ impl Config {
         }
         let schema = Schema::new(self.tables.clone(), self.nodes, self.warehouses_per_shard)?;
         for row in &self.initial {
+            schema.require_raw(row.table)?;
             if row.key.len() > MAX_KEY || row.value.len() > MAX_VALUE {
                 return Err(Error::new(
                     ErrorCode::Capacity,
@@ -284,6 +285,16 @@ pub struct Handle {
 impl Handle {
     pub fn health(&self) -> Result<()> {
         self.store.health()
+    }
+    /// Keep the application alive while partitioning its Raft traffic.
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn test_set_replica_isolated(&self, isolated: bool) -> Result<()> {
+        let host = self.store.raft.get().ok_or_else(|| {
+            Error::new(ErrorCode::Invalid, "Raft isolation requires a replicated node")
+        })?;
+        host.set_isolated(isolated);
+        Ok(())
     }
     /// Local Raft observation for embedded applications; never a quorum lease.
     pub fn raft_status(&self) -> Option<raft_host::Status> {

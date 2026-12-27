@@ -1,0 +1,368 @@
+From d0ce46f425453c1ef6d36bcca6c05091c9b5d6fe Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Fri, 18 Dec 2026 23:21:44 +0000
+Subject: [PATCH] capi: resolve logical attachments on private connections
+
+Retain one provider session for attached catalogs so a private main pager can share completion and preserve outcome diagnostics after unregister.
+---
+ bindings/c/src/external_storage.rs   | 29 ++++++++++++++++++++++------
+ bindings/c/src/lib.rs                |  6 +++---
+ bindings/c/src/open_options.rs       | 14 +++++++++++++-
+ core/attach.rs                       | 12 +++---------
+ core/connection.rs                   |  4 ++--
+ core/connection/images.rs            | 26 +++++++++++++++++++++----
+ core/connection/logical_attach.rs    | 27 +++++++++++++++++++++-----
+ core/storage/logical.rs              |  9 +++++++++
+ core/vdbe/execute.rs                 |  6 +++---
+ docs/sql-reference/compatibility.mdx | 15 +++++++++-----
+ 10 files changed, 110 insertions(+), 38 deletions(-)
+
+diff --git a/bindings/c/src/external_storage.rs b/bindings/c/src/external_storage.rs
+index 29a015b16..5e4071658 100644
+--- a/bindings/c/src/external_storage.rs
++++ b/bindings/c/src/external_storage.rs
+@@ -45,7 +45,9 @@ impl OpenError {
+         let handle = sqlite3::failed(self.code, &self.message);
+         let code = {
+             let mut inner = handle.inner.lock().unwrap();
+-            inner.external_context = self.context;
++            if let Some(context) = self.context {
++                inner.external_context = Arc::new(OnceLock::from(context));
++            }
+             inner.err_code & inner.err_mask
+         };
+         *db_out = handle.into_raw();
+@@ -53,19 +55,33 @@ impl OpenError {
+     }
+ }
+ 
+-static FACTORY: OnceLock<OpenFactory> = OnceLock::new();
++pub use turso_core::storage::logical::PrivateAttachment;
++pub type AttachmentContext = OnceLock<Arc<dyn Any + Send + Sync>>;
++pub type AttachmentFactory =
++    fn(&str, bool, &AttachmentContext) -> turso_core::Result<PrivateAttachment>;
++
++static FACTORY: OnceLock<(OpenFactory, Option<AttachmentFactory>)> = OnceLock::new();
++
++/// Install both entry points atomically. Private connections look up the
++/// attachment factory on demand, even if they predate installation.
++pub fn install_with_attachments(
++    open: OpenFactory,
++    attach: AttachmentFactory,
++) -> Result<(), OpenFactory> {
++    FACTORY.set((open, Some(attach))).map_err(|pair| pair.0)
++}
+ 
+ /// Install one process-wide provider before opening a persistent database.
+ /// Before installation, only private opens are available. After installation,
+ /// the provider controls all opens and may delegate private names to OpenOptions.
+ /// Unknown persistent names never fall back to local database files.
+ pub fn install(factory: OpenFactory) -> Result<(), OpenFactory> {
+-    FACTORY.set(factory)
++    FACTORY.set((factory, None)).map_err(|pair| pair.0)
+ }
+ 
+ impl sqlite3 {
+     pub fn with_external_context(self, context: Arc<dyn Any + Send + Sync>) -> Self {
+-        self.inner.lock().unwrap().external_context = Some(context);
++        self.inner.lock().unwrap().external_context = Arc::new(OnceLock::from(context));
+         self
+     }
+ 
+@@ -74,7 +90,8 @@ impl sqlite3 {
+             .lock()
+             .unwrap()
+             .external_context
+-            .clone()?
++            .get()?
++            .clone()
+             .downcast()
+             .ok()
+     }
+@@ -105,7 +122,7 @@ unsafe fn open(
+     } else {
+         Some(CStr::from_ptr(vfs))
+     };
+-    let result = if let Some(factory) = FACTORY.get() {
++    let result = if let Some((factory, _)) = FACTORY.get() {
+         factory(name, flags, vfs)
+     } else {
+         OpenOptions::parse(name, flags, vfs).and_then(|options| {
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 57369e62e..b17d796ea 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -278,7 +278,7 @@ struct sqlite3Inner {
+     shared_memory: Option<Arc<external_storage::SharedMemory>>,
+     /// Storage-owner diagnostics must survive close_v2 until the final statement.
+     #[cfg(feature = "external-storage")]
+-    external_context: Option<Arc<dyn std::any::Any + Send + Sync>>,
++    external_context: Arc<external_storage::AttachmentContext>,
+ }
+ 
+ enum ReprepareDiagnostic {
+@@ -348,7 +348,7 @@ impl sqlite3 {
+             #[cfg(feature = "external-storage")]
+             shared_memory: None,
+             #[cfg(feature = "external-storage")]
+-            external_context: None,
++            external_context: Arc::new(OnceLock::new()),
+         };
+         Self {
+             inner: Mutex::new(inner),
+@@ -386,7 +386,7 @@ impl sqlite3 {
+                 #[cfg(feature = "external-storage")]
+                 shared_memory: None,
+                 #[cfg(feature = "external-storage")]
+-                external_context: None,
++                external_context: Arc::new(OnceLock::new()),
+             }),
+             api_lock: Arc::new(ApiLock::default()),
+             reprepare_pending: Arc::new(Mutex::new(None)),
+diff --git a/bindings/c/src/open_options.rs b/bindings/c/src/open_options.rs
+index d903f4c8e..16a4a7a3e 100644
+--- a/bindings/c/src/open_options.rs
++++ b/bindings/c/src/open_options.rs
+@@ -225,7 +225,19 @@ impl OpenOptions {
+                     .with_temporary_main(temporary && !memory)
+                     .with_private_attachments_only(true),
+             )?;
+-            let handle = sqlite3::new(db.io.clone(), db, connection, CString::default());
++            let handle = sqlite3::new(db.io.clone(), db, connection.clone(), CString::default());
++            let context = handle.inner.lock().unwrap().external_context.clone();
++            connection.set_private_attachment_provider(Box::new(move |name| {
++                let attach = super::FACTORY
++                    .get()
++                    .and_then(|pair| pair.1)
++                    .ok_or_else(|| {
++                        LimboError::InvalidArgument(
++                            "no external attachment provider installed".into(),
++                        )
++                    })?;
++                attach(name, readonly, &context)
++            }))?;
+             handle.inner.lock().unwrap().shared_memory = owner;
+             Ok(handle)
+         })();
+diff --git a/core/attach.rs b/core/attach.rs
+index cf06620f6..86f969103 100644
+--- a/core/attach.rs
++++ b/core/attach.rs
+@@ -459,15 +459,9 @@ impl Connection {
+             }
+         }
+         let restricted = self.private_attachments_only.load(Ordering::Relaxed);
+-        if restricted && !matches!(path, ":memory:" | "") {
+-            return Err(LimboError::InvalidArgument(
+-                "persistent attachments require an external catalog connection".into(),
+-            )
+-            .into());
+-        }
+-        let private =
+-            (restricted || self.logical_session.is_some()) && matches!(path, ":memory:" | "");
+-        if self.logical_session.is_some() && !private {
++        let external = restricted || self.logical_session.is_some();
++        let private = external && matches!(path, ":memory:" | "");
++        if external && !private {
+             if !matches!(state, AttachDatabaseState::Start) {
+                 return Err(LimboError::InternalError("logical attachment already completed".into()).into());
+             }
+diff --git a/core/connection.rs b/core/connection.rs
+index 36bfcfefd..553d97d61 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -3864,7 +3864,7 @@ impl Connection {
+     }
+ 
+     /// Visit pagers with independent lock state. These include TEMP, native
+-    /// attachments and a private main image under a logical transaction owner.
++    /// attachments and a private main pager under a logical transaction owner.
+     /// The internal locks are released before `f` runs, which also
+     /// makes it safe for `f` to call back into the connection (e.g. `mv_store_for_db`,
+     /// which re-reads the attached-database catalog).
+@@ -3885,7 +3885,7 @@ impl Connection {
+             F: FnOnce(&[(usize, Arc<Pager>)]) -> R,
+         {
+             let mut pagers: SmallVec<[(usize, Arc<Pager>); 8]> = SmallVec::new();
+-            if conn.coordinated_image() {
++            if conn.coordinated_private_main() {
+                 pagers.push((MAIN_DB_ID, conn.get_pager()));
+             }
+             if let Some(temp_db) = conn.temp.database.read().as_ref() {
+diff --git a/core/connection/images.rs b/core/connection/images.rs
+index b9f90f199..5835c3a41 100644
+--- a/core/connection/images.rs
++++ b/core/connection/images.rs
+@@ -1,5 +1,5 @@
+ use super::Connection;
+-use crate::storage::logical::Session;
++use crate::storage::logical::{AttachmentProvider, Session};
+ use crate::sync::{atomic::Ordering, Arc};
+ use crate::{Database, DatabaseImage, LimboError, Result, MAIN_DB_ID, TEMP_DB_ID};
+ use arc_swap::ArcSwap;
+@@ -9,6 +9,8 @@ use std::sync::OnceLock;
+ /// only this connection's main binding, never the shared Database object.
+ pub(crate) struct MainStorage {
+     logical: Option<Arc<dyn Session>>,
++    pub(super) provider: OnceLock<Box<AttachmentProvider>>,
++    pub(super) attached_owner: OnceLock<Arc<dyn Session>>,
+     private: OnceLock<ArcSwap<Database>>,
+ }
+ 
+@@ -16,6 +18,8 @@ impl MainStorage {
+     pub(crate) fn new(logical: Option<Arc<dyn Session>>) -> Self {
+         Self {
+             logical,
++            provider: OnceLock::new(),
++            attached_owner: OnceLock::new(),
+             private: OnceLock::new(),
+         }
+     }
+@@ -27,7 +31,7 @@ impl MainStorage {
+     /// Coordinator for all registered catalogs, including those that remain
+     /// attached when main becomes a private SQLite image.
+     pub(crate) fn as_ref(&self) -> Option<&Arc<dyn Session>> {
+-        self.logical.as_ref()
++        self.logical.as_ref().or_else(|| self.attached_owner.get())
+     }
+ 
+     pub(crate) fn main(&self) -> Option<&Arc<dyn Session>> {
+@@ -48,11 +52,25 @@ impl MainStorage {
+ }
+ 
+ impl Connection {
++    /// Supply the resolver for private opens. Persistent paths never reach
++    /// the native ATTACH implementation on these connections.
++    pub fn set_private_attachment_provider(&self, provider: Box<AttachmentProvider>) -> Result<()> {
++        if !self.private_attachments_only.load(Ordering::Acquire) || self.logical_session.is_some()
++        {
++            return Err(LimboError::InvalidArgument(
++                "expected a private connection".into(),
++            ));
++        }
++        self.logical_session.provider.set(provider).map_err(|_| {
++            LimboError::InvalidArgument("attachment provider already installed".into())
++        })
++    }
++
+     /// With a provider, the connection state tracks the whole transaction.
+     /// The private main pager must acquire and finish its own locks just like
+     /// the TEMP pager, even when a logical attachment was accessed first.
+-    pub(crate) fn coordinated_image(&self) -> bool {
+-        self.logical_session.is_some() && self.logical_session.replaced()
++    pub(crate) fn coordinated_private_main(&self) -> bool {
++        self.logical_session.is_some() && self.logical_session.main().is_none()
+     }
+ 
+     pub(crate) fn main_database(&self) -> Arc<Database> {
+diff --git a/core/connection/logical_attach.rs b/core/connection/logical_attach.rs
+index 04ad50e11..8971dc52f 100644
+--- a/core/connection/logical_attach.rs
++++ b/core/connection/logical_attach.rs
+@@ -126,11 +126,28 @@ impl Connection {
+                 "database {alias} is already in use"
+             )));
+         }
+-        let pending = self
+-            .logical_session
+-            .as_ref()
+-            .expect("logical attachment owner")
+-            .prepare_attachment(name)?;
++        let pending = if let Some(provider) = self.logical_session.provider.get() {
++            let prepared = provider(name)?;
++            let owner = self.logical_session.attached_owner.get_or_init(|| {
++                // Main remains a pager. The new coordinator takes ownership
++                // of completion, including locks acquired before ATTACH.
++                self.has_secondary_pagers.store(true, Ordering::Release);
++                prepared.owner.clone()
++            });
++            if !Arc::ptr_eq(owner, &prepared.owner) {
++                return Err(LimboError::InvalidArgument(
++                    "attached catalogs must share a transaction owner".into(),
++                ));
++            }
++            prepared.pending?
++        } else {
++            self.logical_session
++                .as_ref()
++                .ok_or_else(|| LimboError::InvalidArgument(
++                    "persistent attachments require an external catalog connection".into(),
++                ))?
++                .prepare_attachment(name)?
++        };
+         let AttachmentSchema {
+             cookie,
+             records,
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 75e9fe08a..9b4b38c12 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -444,6 +444,15 @@ pub trait Attachment: Send + Sync {
+     fn publish(self: Box<Self>) -> Result<Arc<dyn Catalog>>;
+ }
+ 
++/// A private database resolves a persistent name at ATTACH time. All
++/// successful resolutions on one connection must use the same session.
++pub struct PrivateAttachment {
++    pub owner: Arc<dyn Session>,
++    pub pending: Result<Box<dyn Attachment>>,
++}
++
++pub type AttachmentProvider = dyn Fn(&str) -> Result<PrivateAttachment> + Send + Sync;
++
+ /// One connection-wide owner for the main catalog and every attached catalog.
+ /// Savepoints, writer reservation and completion cover the entire transaction.
+ /// The inherited Catalog methods select the main catalog.
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 0ddbef950..2e93a9b6b 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -5076,8 +5076,8 @@ pub fn op_transaction_inner(
+     // Get the MvStore for the specific database (main or attached).
+     let mv_store = mv_store_for_db(connection, state, *db);
+     let is_main_db = *db == crate::MAIN_DB_ID;
+-    let coordinated_image = is_main_db && connection.coordinated_image();
+-    let is_secondary_db = (!is_main_db && !is_logical) || coordinated_image;
++    let coordinated_private_main = is_main_db && connection.coordinated_private_main();
++    let is_secondary_db = (!is_main_db && !is_logical) || coordinated_private_main;
+     loop {
+         match *state.active_op_state.transaction() {
+             OpTransactionState::CheckAccess => {
+@@ -5628,7 +5628,7 @@ pub fn op_transaction_inner(
+             // Can only read header if page 1 has been allocated already
+             // begin_write_tx that happens, but not begin_read_tx
+             OpTransactionState::CheckSchemaCookie => {
+-                if coordinated_image && !connection.is_nested_stmt() {
++                if coordinated_private_main && !connection.is_nested_stmt() {
+                     // The pager lock is local. Promote the transaction owner
+                     // only after acquiring it, without opening the former main.
+                     connection.save_logical_schema();
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index cef1e5253..93ade800e 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -364,11 +364,16 @@ and access escalation return SQLite error codes and closable diagnostic handles.
+ URI memory databases with `cache=shared` share their contents by decoded name
+ and disappear after their final owner closes. Other private opens are independent.
+ Read-only access applies to main on the selected connection and still permits
+-TEMP writes. Private connections can attach private memory databases. Persistent
+-attachments from those connections require an external catalog integration and
+-currently fail rather than opening a local persistent file.
++TEMP writes. Private connections can attach private memory databases.
++An embedding can install a persistent catalog resolver with
++`external_storage::install_with_attachments`. The binding looks up the resolver
++when ATTACH executes, including on handles opened before installation.
++The resolver receives the original access mode and a connection-local context
++for retaining diagnostics. It must return the same transaction owner on
++subsequent resolutions. Without a resolver, persistent attachments fail
++without opening files.
+ 
+ Compatibility remains partial. Native shared-cache table locking, journal-mode
+ parity, URI options interpreted by a VFS, custom VFS selection and allocation
+-failures require further work. These private endpoints do not use a distributed
+-storage provider or establish its durability and recovery guarantees.
++failures require further work. Private main and TEMP contents remain local
++when an external catalog participates in the same transaction.
+-- 
+2.43.0
+

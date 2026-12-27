@@ -6,6 +6,29 @@ use sto_core::protocol::{
 };
 use support::*;
 
+#[test]
+fn engine_receives_original_nonce_only_after_receiver_lease_admission() {
+    let mut lane = Lane::new(Engine::new());
+    lane.claim(9, 101).unwrap();
+    let first = request(1, 1, put(b"private"));
+    lane.process(first.clone()).result.unwrap();
+    lane.process(request(1, 2, Action::Abort)).result.unwrap();
+    lane.claim(10, 202).unwrap();
+    assert!(lane.process(first).result.is_err());
+    let mut next = request(1, 1, put(b"new incarnation"));
+    next.identity.incarnation = 202;
+    lane.process(next).result.unwrap();
+    let attempts = &lane.engine().data.lock().unwrap().attempts;
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(
+        attempts.iter().map(|id| id.incarnation).collect::<Vec<_>>(),
+        vec![9, 10]
+    );
+    assert!(attempts
+        .iter()
+        .all(|id| id.coordinator == 0 && id.worker == 0 && id.attempt == 1));
+}
+
 fn remotes(network: Arc<Network>) -> Remotes {
     Remotes::new(
         network,

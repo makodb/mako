@@ -36,14 +36,25 @@ pub enum Kind {
     Replicated,
     Static,
 }
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+mod table_spec;
+
+/// The API that owns a physical table. Raw remains the default for existing
+/// configuration and durable schemas. SQL objects require explicit admission.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TableAccess {
+    #[default]
+    Raw,
+    Sql,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TableSpec {
     pub id: u64,
     pub name: String,
     pub kind: Kind,
     pub warehouse: bool,
     pub initial_owner: u32,
+    pub access: TableAccess,
 }
 // Reserved from every application schema and ordinary wire access.
 pub(crate) const CONTROL_TABLE: TableKey = TableKey {
@@ -76,6 +87,7 @@ impl Schema {
                 || !names.insert(table.name.clone())
                 || table.initial_owner >= nodes
                 || (table.warehouse && total == 0)
+                || (table.access == TableAccess::Sql && (table.warehouse || table.kind == Kind::Replicated))
                 || indexed.contains_key(&table.id)
             {
                 return Err(Error::new(
@@ -131,6 +143,13 @@ impl Schema {
             .get(&table)
             .map(|(table, _)| table)
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "table is absent from schema"))
+    }
+    /// Ordinary application APIs cannot access SQL's internal objects.
+    pub fn require_raw(&self, table: u64) -> Result<()> {
+        if self.spec(table)?.access != TableAccess::Raw {
+            return Err(Error::new(ErrorCode::Invalid, "table belongs to the SQL API"));
+        }
+        Ok(())
     }
     pub fn named(&self, name: &str) -> Result<u64> {
         self.tables
@@ -780,15 +799,23 @@ pub(crate) fn rpc_timeout(operation: u32) -> Duration {
     }
 }
 
-pub(crate) fn dispatch(owner: u32, operation: u32, payload: Vec<u8>, respond: Respond) {
+pub(crate) fn dispatch(store: &Store, operation: u32, payload: Vec<u8>, respond: Respond) {
     let pointer = Box::into_raw(Box::new(respond));
     // SAFETY: a successful enqueue transfers this Box exactly once to complete;
     // a failed enqueue never invokes complete, so this function reclaims it.
     let completion = unsafe { Completion::new(complete, pointer.cast()) };
-    if let Err(error) = runtime().dispatch(owner, operation, payload, completion) {
+    if let Err(error) = runtime().dispatch(store.owner, operation, payload, completion) {
         let respond = unsafe { Box::from_raw(pointer) };
+        // On startup the RPC listener precedes registration of the local
+        // migration worker. The receiver already checked the owner. Only
+        // this failure to enqueue is transient. Keep worker replies intact.
+        let status = if store.migration && error == Status::NotFound {
+            Status::Retry
+        } else {
+            error
+        };
         respond(Reply::Migration {
-            status: error as u32,
+            status: status as u32,
             payload: Vec::new(),
         });
     }

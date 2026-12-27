@@ -1,0 +1,333 @@
+From 53f29e8d5baf9bab0fbb2a0cd59088dd77720b3b Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 00:36:16 +0000
+Subject: [PATCH] c: expose interrupt state and UTF-16 statement completion
+
+Track the visible interrupt flag separately from active VM cancellation so idle requests are observable and later SQL can run. Use the same completion scanner for both input encodings.
+---
+ bindings/c/include/sqlite3.h                  |  2 +
+ bindings/c/src/collation_factory.rs           |  2 +-
+ bindings/c/src/lib.rs                         | 37 ++++++++++++++-
+ bindings/c/src/text64.rs                      | 10 +++--
+ bindings/c/tests/prepare16_allocation.rs      |  9 ++++
+ bindings/c/tests/sqlite3_complete16_tests.c   | 41 +++++++++++++++++
+ .../c/tests/sqlite3_interrupt_state_tests.c   | 45 +++++++++++++++++++
+ .../c/tests/sqlite3_serialized_calls_tests.c  |  2 +
+ docs/sql-reference/compatibility.mdx          |  8 ++++
+ 9 files changed, 150 insertions(+), 6 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_complete16_tests.c
+ create mode 100644 bindings/c/tests/sqlite3_interrupt_state_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 2bd284675..3baa4894c 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -238,6 +238,7 @@ int64_t sqlite3_total_changes64(sqlite3 *_db);
+ int64_t sqlite3_last_insert_rowid(sqlite3 *_db);
+ 
+ void sqlite3_interrupt(sqlite3 *_db);
++int sqlite3_is_interrupted(sqlite3 *_db);
+ 
+ int sqlite3_db_config(sqlite3 *db, int op, ...);
+ 
+@@ -510,6 +511,7 @@ const char *sqlite3_errmsg(sqlite3 *_db);
+ int sqlite3_extended_errcode(sqlite3 *_db);
+ 
+ int sqlite3_complete(const char *_sql);
++int sqlite3_complete16(const void *_sql);
+ 
+ int sqlite3_threadsafe(void);
+ 
+diff --git a/bindings/c/src/collation_factory.rs b/bindings/c/src/collation_factory.rs
+index a9822eda8..87837d749 100644
+--- a/bindings/c/src/collation_factory.rs
++++ b/bindings/c/src/collation_factory.rs
+@@ -46,7 +46,7 @@ pub unsafe extern "C" fn sqlite3_create_collation16(
+     if db.is_null() || name.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    let name = match text64::native_utf16_name(name) {
++    let name = match text64::native_utf16_c_string(name) {
+         Ok(name) => name,
+         Err(error) => return set_db_err(&mut (*db).inner.lock().unwrap(), error),
+     };
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 47c9de3ad..6e5d479fa 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -239,6 +239,9 @@ pub const SQLITE_DBCONFIG_LEGACY_FILE_FORMAT: ffi::c_int = 1016;
+ pub const SQLITE_DBCONFIG_TRUSTED_SCHEMA: ffi::c_int = 1017;
+ 
+ pub struct sqlite3 {
++    // The public flag survives idle interrupts and completion of the last
++    // statement. The VM separately tracks cancellation of active work.
++    interrupt_flag: AtomicBool,
+     collation_factory: collation_factory::ConnectionFactory,
+     trace: trace_callback::ConnectionTrace,
+     pub(crate) inner: Mutex<sqlite3Inner>,
+@@ -317,6 +320,12 @@ impl Drop for sqlite3Inner {
+ }
+ 
+ impl sqlite3 {
++    fn begin_sql(&self, conn: &turso_core::Connection) {
++        if self.interrupt_flag.load(Ordering::Acquire) && !conn.has_active_root_statement() {
++            self.interrupt_flag.store(false, Ordering::Release);
++        }
++    }
++
+     pub fn new(
+         io: Arc<dyn turso_core::IO>,
+         db: Arc<turso_core::Database>,
+@@ -356,6 +365,7 @@ impl sqlite3 {
+             inner: Mutex::new(inner),
+             api_lock: Arc::new(ApiLock::default()),
+             reprepare_pending: Arc::new(Mutex::new(None)),
++            interrupt_flag: AtomicBool::new(false),
+             trace: trace_callback::ConnectionTrace::default(),
+             collation_factory: collation_factory::ConnectionFactory::default(),
+         }
+@@ -392,6 +402,7 @@ impl sqlite3 {
+             }),
+             api_lock: Arc::new(ApiLock::default()),
+             reprepare_pending: Arc::new(Mutex::new(None)),
++            interrupt_flag: AtomicBool::new(false),
+             trace: trace_callback::ConnectionTrace::default(),
+             collation_factory: collation_factory::ConnectionFactory::default(),
+         }
+@@ -1449,6 +1460,7 @@ pub unsafe extern "C" fn sqlite3_prepare_v2(
+     let Some(conn) = db.connection() else {
+         return SQLITE_MISUSE;
+     };
++    db_handle.begin_sql(&conn);
+     // SQLite C-API contract (https://www.sqlite.org/c3ref/prepare.html):
+     //   If nByte is negative, zSql is read up to the first zero terminator.
+     //   If nByte is positive, it is the number of bytes read from zSql.
+@@ -1619,6 +1631,10 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+             return rc;
+         }
+     }
++    if !(*stmt).busy.get() {
++        let owner = &(*stmt).db;
++        owner.begin_sql((*state).stmt.get_connection());
++    }
+     (*stmt).can_bind.set(false);
+     (*stmt).busy.set(true);
+     (*stmt).running.set(true);
+@@ -2018,10 +2034,18 @@ pub unsafe extern "C" fn sqlite3_interrupt(db: *mut sqlite3) {
+         Err(_) => return,
+     };
+     if let Some(conn) = inner.connection() {
++        db_ref.interrupt_flag.store(true, Ordering::Release);
+         conn.interrupt();
+     }
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_is_interrupted(db: *mut sqlite3) -> ffi::c_int {
++    // Like sqlite3_interrupt, this may run on a different thread while
++    // sqlite3_step owns API admission or is inside an application callback.
++    (!db.is_null() && (*db).interrupt_flag.load(Ordering::Acquire)) as ffi::c_int
++}
++
+ extern "C" {
+     /// Variadic implementations in varargs.c; each decodes its va_list and
+     /// calls the turso_* backends below. Declared argument-less because they
+@@ -4158,7 +4182,7 @@ pub unsafe extern "C" fn sqlite3_create_function16(
+     if db.is_null() || name.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    let name = match text64::native_utf16_name(name) {
++    let name = match text64::native_utf16_c_string(name) {
+         Ok(name) => name,
+         Err(error) => return set_db_err(&mut (*db).inner.lock().unwrap(), error),
+     };
+@@ -4352,6 +4376,17 @@ pub unsafe extern "C" fn sqlite3_complete(sql: *const ffi::c_char) -> ffi::c_int
+     turso_parser::complete::is_complete_statement(CStr::from_ptr(sql).to_bytes()) as ffi::c_int
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_complete16(sql: *const ffi::c_void) -> ffi::c_int {
++    if sql.is_null() {
++        return 0;
++    }
++    match text64::native_utf16_c_string(sql) {
++        Ok(bytes) => sqlite3_complete(bytes.as_ptr().cast()),
++        Err(_) => SQLITE_NOMEM,
++    }
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_threadsafe() -> ffi::c_int {
+     1
+diff --git a/bindings/c/src/text64.rs b/bindings/c/src/text64.rs
+index d377e9b17..0b5e07fe0 100644
+--- a/bindings/c/src/text64.rs
++++ b/bindings/c/src/text64.rs
+@@ -324,10 +324,12 @@ fn normalize_encoding(encoding: u8) -> Option<u8> {
+     }
+ }
+ 
+-/// Convert a terminated, possibly unaligned UTF-16 name to a terminated
+-/// UTF-8 string. The API's encoding argument applies to callback data only.
+-pub(super) unsafe fn native_utf16_name(name: *const ffi::c_void) -> Result<Vec<u8>, LimboError> {
+-    let bytes = name.cast::<u8>();
++/// Convert a NUL-terminated, possibly unaligned UTF-16 string to a
++/// terminated UTF-8 string. A byte order mark overrides native byte order.
++pub(super) unsafe fn native_utf16_c_string(
++    input: *const ffi::c_void,
++) -> Result<Vec<u8>, LimboError> {
++    let bytes = input.cast::<u8>();
+     let mut length = 0;
+     while *bytes.add(length) != 0 || *bytes.add(length + 1) != 0 {
+         length += 2;
+diff --git a/bindings/c/tests/prepare16_allocation.rs b/bindings/c/tests/prepare16_allocation.rs
+index 96eb09e40..a5e768bc6 100644
+--- a/bindings/c/tests/prepare16_allocation.rs
++++ b/bindings/c/tests/prepare16_allocation.rs
+@@ -85,6 +85,15 @@ fn failed_conversion_preserves_tail_and_allows_retry() {
+             assert_eq!(sqlite3_column_bytes(statement, 0), 1073);
+             assert_eq!(sqlite3_finalize(statement), SQLITE_OK);
+         }
++        let complete: Vec<u16> = "SELECT 42;".encode_utf16().chain(Some(0)).collect();
++        FAILURES.store(0, Ordering::SeqCst);
++        FAIL_SIZE.store((complete.len() - 1) * 4 + 1, Ordering::SeqCst);
++        let code = sqlite3_complete16(complete.as_ptr().cast());
++        FAIL_SIZE.store(0, Ordering::SeqCst);
++        assert_eq!(FAILURES.load(Ordering::SeqCst), 1);
++        assert_eq!(code, SQLITE_NOMEM);
++        assert_eq!(sqlite3_complete16(complete.as_ptr().cast()), 1);
++
+         // Name conversion uses the same UTF-16 allocation rule. Failure
+         // must leave the existing builtin intact and allow a fresh attempt.
+         let name: Vec<u16> = "length".encode_utf16().chain(Some(0)).collect();
+diff --git a/bindings/c/tests/sqlite3_complete16_tests.c b/bindings/c/tests/sqlite3_complete16_tests.c
+new file mode 100644
+index 000000000..d49b03fcf
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_complete16_tests.c
+@@ -0,0 +1,41 @@
++/* Completion is lexical. Neither entry point executes the input. */
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <uchar.h>
++
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int mode = atoi(argv[1]);
++    static const char16_t cases[][96] = {
++        u"", u";", u" -- ;\n", u"SELECT 1", u"SELECT 1;", u"SELECT '𐐀;';",
++        u"SELECT 'é;'", u"SELECT 'é;", u"SELECT [;];", u"SELECT 1; -- ;",
++        u"SELECT 1; /* ;", u"SELECT 1; /* ; */", u"SELECT 1; SELECT 2",
++        u"CREATE TRIGGER t AFTER UPDATE ON x BEGIN SELECT 1;",
++        u"CREATE TEMP TRIGGER t AFTER UPDATE ON x BEGIN SELECT 1; END;",
++        u"EXPLAIN CREATE TRIGGER t AFTER UPDATE ON x BEGIN SELECT 1; END",
++        u"SELECT 1;\0SELECT 2", u"SELECT 1\0;", u"SELECT \";\";", u"SELECT \x60;\x60;"
++    };
++    for (size_t i = 0; i < sizeof(cases)/sizeof(*cases); ++i) {
++        unsigned char buf[512];
++        size_t offset = mode == 3;
++        size_t n = offset;
++        if (mode == 1 || mode == 2) {
++            uint16_t mark = mode == 1 ? 0xfeff : 0xfffe;
++            memcpy(buf+n, &mark, 2);
++            n += 2;
++        }
++        for (size_t j = 0; j < sizeof(cases[i])/sizeof(*cases[i]); ++j) {
++            uint16_t value = cases[i][j];
++            if (mode == 2) value = (uint16_t)((value >> 8) | (value << 8));
++            assert(n + 2 <= sizeof(buf));
++            memcpy(buf+n, &value, 2);
++            n += 2;
++        }
++        printf("{\"case\":%zu,\"complete\":%d}\n", i, sqlite3_complete16(buf+offset));
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_interrupt_state_tests.c b/bindings/c/tests/sqlite3_interrupt_state_tests.c
+new file mode 100644
+index 000000000..24f6d2bdb
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_interrupt_state_tests.c
+@@ -0,0 +1,45 @@
++/* Observe the public interrupt flag separately from statement cancellation. */
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++static void observe(sqlite3 *db, const char *event, int rc) {
++    printf("{\"event\":\"%s\",\"rc\":%d,\"flag\":%d}\n",
++           event, rc, sqlite3_is_interrupted(db));
++}
++static sqlite3_stmt *prepare(sqlite3 *db) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, "SELECT n FROM items ORDER BY n", -1, &s, NULL) == SQLITE_OK);
++    return s;
++}
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int mode = atoi(argv[1]);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_exec(db, "CREATE TABLE items(n INTEGER PRIMARY KEY);"
++                       "INSERT INTO items VALUES(1),(2),(3)", NULL, NULL, NULL) == SQLITE_OK);
++    observe(db, "initial", 0);
++    sqlite3_interrupt(db);
++    observe(db, "idle", 0);
++    sqlite3_stmt *a = prepare(db);
++    observe(db, "prepare", 0);
++    sqlite3_stmt *b = prepare(db);
++    sqlite3_interrupt(db);
++    observe(db, "before step", 0);
++    observe(db, "row", sqlite3_step(a));
++    if (mode == 1) assert(sqlite3_step(b) == SQLITE_ROW);
++    sqlite3_interrupt(db);
++    sqlite3_interrupt(db);
++    observe(db, "requested", 0);
++    if (mode == 2) observe(db, "reset", sqlite3_reset(a));
++    else observe(db, "step", sqlite3_step(a));
++    observe(db, "finalize", sqlite3_finalize(a));
++    observe(db, "sibling", sqlite3_step(b));
++    observe(db, "reset sibling", sqlite3_reset(b));
++    observe(db, "restart", sqlite3_step(b));
++    observe(db, "finish", sqlite3_finalize(b));
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_serialized_calls_tests.c b/bindings/c/tests/sqlite3_serialized_calls_tests.c
+index fbdca5c84..b6454b40f 100644
+--- a/bindings/c/tests/sqlite3_serialized_calls_tests.c
++++ b/bindings/c/tests/sqlite3_serialized_calls_tests.c
+@@ -68,7 +68,9 @@ static void *other(void *ptr) {
+         t->other_result = sqlite3_prepare_v2(t->db, "SELECT 9", -1, &s, NULL);
+         assert(sqlite3_finalize(s) == SQLITE_OK);
+     } else if (is(t, "interrupt")) {
++        assert(!sqlite3_is_interrupted(t->db));
+         sqlite3_interrupt(t->db);
++        assert(sqlite3_is_interrupted(t->db));
+         t->other_result = SQLITE_OK;
+     } else if (is(t, "blob_read")) {
+         unsigned char byte = 255;
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 71ef00fe5..1599f45f8 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -410,3 +410,11 @@ Compatibility remains partial. Native shared-cache table locking, journal-mode
+ parity, URI options interpreted by a VFS, custom VFS selection and allocation
+ failures require further work. Private main and TEMP contents remain local
+ when an external catalog participates in the same transaction.
++
++## Statement completion and interrupt state
++
++`sqlite3_complete16` checks NUL-terminated UTF-16 input using the same lexical
++rules as `sqlite3_complete`. A byte order mark overrides native order.
++`sqlite3_is_interrupted` exposes an interrupt request even when idle. The next
++prepare or execution with no active statements clears the flag. Reading the
++flag does not clear it or wait for a running statement to finish.
+-- 
+2.43.0
+

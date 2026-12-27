@@ -3,6 +3,10 @@
 pub mod admission;
 pub mod two_phase;
 pub mod recovery;
+pub mod read_view;
+pub mod read_lease;
+pub mod write_reservation;
+pub mod reader_exclusion;
 pub mod journal;
 pub mod commit_history;
 pub mod epochs;

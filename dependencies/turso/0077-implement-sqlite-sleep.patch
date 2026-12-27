@@ -1,0 +1,118 @@
+diff --git a/bindings/c/README.md b/bindings/c/README.md
+index 5983ff3b1..a98441e62 100644
+--- a/bindings/c/README.md
++++ b/bindings/c/README.md
+@@ -85,6 +85,11 @@ cargo test
+
+ ## Implementation Notes
+
++`sqlite3_sleep(milliseconds)` works without an open database. It waits for at
++least the requested nonnegative duration and returns that duration as an `int`.
++Negative requests return zero without waiting. Operating-system scheduling can
++make the actual wait longer than the returned value.
++
+ - All public functions are marked with `#[no_mangle]` and follow SQLite's C API naming convention
+ - Uses `unsafe` blocks for C API compatibility
+ - Implements error handling similar to SQLite
+@@ -102,4 +107,4 @@ When adding new features or fixing bugs:
+
+ ## Status
+
+-This is an ongoing implementation. Some functions are marked with `stub!()` macro, indicating they're not yet implemented. Check individual function documentation for implementation status. 
+\ No newline at end of file
++This is an ongoing implementation. Some functions are marked with `stub!()` macro, indicating they're not yet implemented. Check individual function documentation for implementation status.
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 652176e31..92252df9a 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -232,7 +232,7 @@ int sqlite3_extended_result_codes(sqlite3 *db, int onoff);
+
+ sqlite3 *sqlite3_db_handle(sqlite3_stmt *_stmt);
+
+-void sqlite3_sleep(int _ms);
++int sqlite3_sleep(int ms);
+
+ int sqlite3_limit(sqlite3 *_db, int _id, int _new_value);
+
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 9fc4bb2b6..e28a4f75c 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -1786,8 +1786,12 @@ pub unsafe extern "C" fn sqlite3_db_handle(stmt: *mut sqlite3_stmt) -> *mut sqli
+ }
+
+ #[no_mangle]
+-pub unsafe extern "C" fn sqlite3_sleep(_ms: ffi::c_int) {
+-    stub!();
++pub unsafe extern "C" fn sqlite3_sleep(ms: ffi::c_int) -> ffi::c_int {
++    let milliseconds = ms.max(0);
++    if milliseconds > 0 {
++        std::thread::sleep(std::time::Duration::from_millis(milliseconds as u64));
++    }
++    milliseconds
+ }
+
+ #[no_mangle]
+@@ -3955,6 +3959,17 @@ fn set_db_err_code(db: &mut sqlite3Inner, code: i32) -> i32 {
+     code
+ }
+
++#[cfg(test)]
++mod utility_tests {
++    #[test]
++    fn sleep_waits_without_opening_a_database() {
++        let start = std::time::Instant::now();
++        let reported = unsafe { super::sqlite3_sleep(5) };
++        assert_eq!(reported, 5);
++        assert!(start.elapsed() >= std::time::Duration::from_millis(5));
++    }
++}
++
+ #[cfg(all(test, not(feature = "external-storage")))]
+ mod tests {
+     use turso_core::SessionRole;
+diff --git a/bindings/c/tests/sqlite3_tests.c b/bindings/c/tests/sqlite3_tests.c
+index 2884e7041..6513a8266 100644
+--- a/bindings/c/tests/sqlite3_tests.c
++++ b/bindings/c/tests/sqlite3_tests.c
+@@ -1,4 +1,5 @@
+ #include <assert.h>
++#include <limits.h>
+ #include <math.h>
+ #include <sqlite3.h>
+ #include <stdio.h>
+@@ -7,6 +8,7 @@
+ #include <string.h>
+
+ void test_sqlite3_changes();
++void test_sqlite3_sleep(void);
+ void test_sqlite3_bind_int64();
+ void test_sqlite3_bind_double();
+ void test_sqlite3_bind_parameter_name();
+@@ -37,6 +39,7 @@ int allocated = 0;
+
+ int main(void)
+ {
++    test_sqlite3_sleep();
+     test_sqlite3_changes();
+     test_sqlite3_bind_int64();
+     test_sqlite3_bind_double();
+@@ -66,6 +69,18 @@ int main(void)
+     return 0;
+ }
+
++void test_sqlite3_sleep(void)
++{
++    /* Check the public function type and calls made before any database opens. */
++    int (*sleep_ms)(int) = sqlite3_sleep;
++    const int values[] = {INT_MIN, -50, -1, 0, 1, 2, 10};
++    for (unsigned i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
++        int expected = values[i] < 0 ? 0 : values[i];
++        assert(sleep_ms(values[i]) == expected);
++    }
++    printf("test_sqlite3_sleep test passed\n");
++}
++
+ /* Closing a connection that still has a prepared statement must not free
+  * it out from under the statement: sqlite3_close() refuses with
+  * SQLITE_BUSY, and sqlite3_close_v2() leaves a zombie that keeps serving

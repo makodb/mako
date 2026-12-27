@@ -1,0 +1,842 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index ca10718bb..1c074458b 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2669,6 +2669,7 @@ fn value_to_double(value: &Value) -> f64 {
+ /// Fills (when not yet done for this row) and returns the per-column cache
+ /// holding the column's text conversion. None for NULL.
+ unsafe fn column_text_cache(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> Option<&'static Vec<u8>> {
++    prepare_column_buffer(stmt, idx, false);
+     let value = column_value(stmt, idx)?;
+     let cache = &mut (*(*stmt).state.get()).text_cache;
+     let i = idx as usize;
+@@ -2681,6 +2682,23 @@ unsafe fn column_text_cache(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> Option<
+     Some(&cache[i])
+ }
+ 
++/// Text reads need a terminator; bytes/blob reads only replace a retained
++/// application buffer when they stringify a numeric value.
++unsafe fn prepare_column_buffer(stmt: *mut sqlite3_stmt, idx: ffi::c_int, text: bool) {
++    let Some(value) = column_value(stmt, idx) else {
++        return;
++    };
++    if text || matches!(value, Value::Numeric(_)) {
++        let resource = (*(*stmt).state.get())
++            .stmt
++            .row()
++            .and_then(|row| row.result_resource(idx as usize));
++        if let Some(resource) = resource {
++            resource.prepare_text(value);
++        }
++    }
++}
++
+ /// The value as NUL-terminated text: text bytes as-is, raw blob bytes, or
+ /// the decimal rendering of a number. None for NULL.
+ fn text_with_nul(value: &Value) -> Option<Vec<u8>> {
+@@ -2726,21 +2744,54 @@ pub unsafe extern "C" fn sqlite3_column_bytes(
+ /// The struct behind an `sqlite3_value*`. Like SQLite's `Mem`, it keeps the
+ /// text form that `sqlite3_value_text` makes next to the original value, so
+ /// the pointer stays valid while the value lives and a number keeps its type.
+-#[derive(Clone)]
+ pub struct sqlite3_value {
+     value: Value,
+     /// NUL-terminated text form of the value.
+     text: Option<Vec<u8>>,
++    resource: Option<turso_core::native_ext::ResultResourceRef>,
++}
++
++impl Clone for sqlite3_value {
++    fn clone(&self) -> Self {
++        // sqlite3_value_dup owns its copy and cannot retire the source buffer.
++        Self {
++            value: self.value.clone(),
++            text: self.text.clone(),
++            resource: None,
++        }
++    }
+ }
+ 
+ impl sqlite3_value {
+     fn new(value: Value) -> Self {
+-        Self { value, text: None }
++        Self::with_resource(value, None)
++    }
++
++    fn with_resource(
++        value: Value,
++        resource: Option<turso_core::native_ext::ResultResourceRef>,
++    ) -> Self {
++        Self {
++            value,
++            text: None,
++            resource,
++        }
++    }
++
++    fn prepare_text(&self) {
++        if let Some(resource) = &self.resource {
++            resource.prepare_text(&self.value);
++        }
+     }
+ 
+     /// The value as text, without the NUL that follows it in memory, or None
+     /// for NULL.
+     fn text(&mut self) -> Option<&[u8]> {
++        self.prepare_text();
++        self.cached_text()
++    }
++
++    fn cached_text(&mut self) -> Option<&[u8]> {
+         if self.text.is_none() {
+             self.text = text_with_nul(&self.value);
+         }
+@@ -2751,7 +2802,11 @@ impl sqlite3_value {
+     fn bytes(&mut self) -> Option<&[u8]> {
+         match self.value {
+             Value::Blob(ref b) => Some(b),
+-            _ => self.text(),
++            Value::Numeric(_) => {
++                self.prepare_text();
++                self.cached_text()
++            }
++            _ => self.cached_text(),
+         }
+     }
+ }
+@@ -2857,6 +2912,7 @@ pub unsafe extern "C" fn sqlite3_column_text(
+     idx: ffi::c_int,
+ ) -> *const ffi::c_uchar {
+     let _api = unsafe { enter_stmt(stmt) };
++    prepare_column_buffer(stmt, idx, true);
+     match column_text_cache(stmt, idx) {
+         Some(cache) => cache.as_ptr() as *const ffi::c_uchar,
+         None => std::ptr::null(),
+@@ -2891,7 +2947,7 @@ pub unsafe extern "C" fn sqlite3_column_value(
+         None => return std::ptr::null_mut(),
+     };
+     let value = row.get::<&Value>(i).map_or(Value::Null, Value::clone);
+-    stmt.value_cache[i] = Some(sqlite3_value::new(value));
++    stmt.value_cache[i] = Some(sqlite3_value::with_resource(value, row.result_resource(i)));
+     stmt.value_cache[i].as_mut().unwrap() as *mut sqlite3_value as *mut ffi::c_void
+ }
+ 
+@@ -3139,7 +3195,7 @@ pub unsafe extern "C" fn sqlite3_result_text(
+                 ExtValue::from_text_bytes(bytes.to_vec()),
+                 buffer
+                     .take()
+-                    .map(|buffer| Box::new(buffer) as turso_core::native_ext::ResultResource),
++                    .map(|buffer| turso_core::native_ext::ResultResource::new(buffer, len < 0)),
+             );
+         }
+     }
+@@ -3168,7 +3224,7 @@ pub unsafe extern "C" fn sqlite3_result_blob(
+                 ExtValue::from_blob(bytes),
+                 buffer
+                     .take()
+-                    .map(|buffer| Box::new(buffer) as turso_core::native_ext::ResultResource),
++                    .map(|buffer| turso_core::native_ext::ResultResource::new(buffer, false)),
+             );
+         }
+     }
+diff --git a/bindings/c/src/scalar.rs b/bindings/c/src/scalar.rs
+index c05e91ab2..8d05a2de0 100644
+--- a/bindings/c/src/scalar.rs
++++ b/bindings/c/src/scalar.rs
+@@ -54,7 +54,11 @@ impl ScalarCall for Call {
+         })?;
+         let mut values = args
+             .iter()
+-            .map(|arg| arg.get_value().try_clone().map(sqlite3_value::new))
++            .map(|arg| {
++                arg.get_value()
++                    .try_clone()
++                    .map(|value| sqlite3_value::with_resource(value, arg.result_resource()))
++            })
+             .collect::<Result<Vec<_>, _>>()?;
+         let mut pointers = values
+             .iter_mut()
+diff --git a/bindings/c/tests/sqlite3_result_conversion_owner_tests.c b/bindings/c/tests/sqlite3_result_conversion_owner_tests.c
+new file mode 100644
+index 000000000..7c9d1bfd5
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_conversion_owner_tests.c
+@@ -0,0 +1,173 @@
++#include <assert.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "sqlite3.h"
++
++static sqlite3 *db;
++static int events[256], event_count, serial, kind, reenter;
++struct allocation { int id; char bytes[24]; };
++static void event(int code) { assert(event_count < 256); events[event_count++] = code; }
++static void release(void *pointer) {
++    struct allocation *value = (struct allocation *)((char *)pointer - offsetof(struct allocation, bytes));
++    event(1000 + value->id);
++    free(value);
++    if (reenter) {
++        sqlite3_stmt *inner = NULL;
++        assert(sqlite3_prepare_v2(db, "SELECT 7 AS q", -1, &inner, NULL) == SQLITE_OK);
++        assert(sqlite3_step(inner) == SQLITE_ROW);
++        assert(sqlite3_column_int(inner, 0) == 7);
++        assert(sqlite3_finalize(inner) == SQLITE_OK);
++        event(90);
++    }
++}
++static void produce(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    const char *text = (const char *)sqlite3_value_text(argv[0]);
++    assert(text);
++    size_t len = strlen(text);
++    assert(len < 24);
++    struct allocation *value = malloc(sizeof(*value));
++    assert(value);
++    value->id = ++serial;
++    memcpy(value->bytes, text, len + 1);
++    event(100 + value->id);
++    if (kind == 0) sqlite3_result_text(ctx, value->bytes, (int)len, release);
++    else if (kind == 1) sqlite3_result_blob(ctx, value->bytes, (int)len, release);
++    else sqlite3_result_text(ctx, value->bytes, -1, release);
++    event(200 + serial);
++}
++static void consume_value(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    int which = (int)(intptr_t)sqlite3_user_data(ctx);
++    event(350);
++    int result = 0;
++    switch (which) {
++        case 0: result = sqlite3_value_type(argv[0]); break;
++        case 1: result = sqlite3_value_bytes(argv[0]); break;
++        case 2: result = sqlite3_value_text(argv[0]) != NULL; break;
++        case 3: result = sqlite3_value_blob(argv[0]) != NULL; break;
++        case 4: result = sqlite3_value_int(argv[0]); break;
++        case 5: result = (int)sqlite3_value_double(argv[0]); break;
++        case 6: {
++            sqlite3_value *copy = sqlite3_value_dup(argv[0]);
++            assert(copy);
++            result = sqlite3_value_text(copy) != NULL;
++            sqlite3_value_free(copy);
++            break;
++        }
++        default: assert(0);
++    }
++    event(351);
++    sqlite3_result_int(ctx, result);
++}
++static int step(sqlite3_stmt *stmt, int read) {
++    int rc = sqlite3_step(stmt);
++    event(2000 + rc);
++    if (rc == SQLITE_ROW) {
++        event(3000 + sqlite3_column_type(stmt, 0));
++        event(400);
++        if (read == 1) event(4000 + sqlite3_column_bytes(stmt, 0));
++        else if (read == 2) event(4100 + (sqlite3_column_text(stmt, 0) != NULL));
++        else if (read == 3) event(4200 + (sqlite3_column_blob(stmt, 0) != NULL));
++        else if (read == 5) {
++            sqlite3_value *copy = sqlite3_value_dup(sqlite3_column_value(stmt, 0));
++            assert(copy);
++            event(4400 + (sqlite3_value_text(copy) != NULL));
++            sqlite3_value_free(copy);
++        }
++        else if (read == 4) {
++            event(4000 + sqlite3_column_bytes(stmt, 0));
++            event(4100 + (sqlite3_column_text(stmt, 0) != NULL));
++        }
++        event(401);
++    }
++    return rc;
++}
++int main(void) {
++    setvbuf(stdout, NULL, _IONBF, 0);
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "f", 1, SQLITE_UTF8, NULL, produce, NULL, NULL, NULL) == SQLITE_OK);
++    const char *names[] = {"gtype", "gbytes", "gtext", "gblob", "gint", "gdouble", "gdup"};
++    for (int i = 0; i < 7; i++) assert(sqlite3_create_function_v2(db, names[i], 1, SQLITE_UTF8, (void *)(intptr_t)i, consume_value, NULL, NULL, NULL) == SQLITE_OK);
++    const char *queries[] = {
++        "SELECT f('abc') AS q", "SELECT length(f('abc')) AS q",
++        "SELECT upper(f('abc')) AS q", "SELECT lower(f('abc')) AS q",
++        "SELECT unicode(f('abc')) AS q", "SELECT hex(f('abc')) AS q",
++        "SELECT quote(f('abc')) AS q", "SELECT substr(f('abc'),2,1) AS q",
++        "SELECT replace(f('abc'),'a','x') AS q", "SELECT trim(f('abc')) AS q",
++        "SELECT f('abc') LIKE 'a%' AS q", "SELECT f('abc') GLOB 'a*' AS q",
++        "SELECT printf('%s',f('abc')) AS q", "SELECT printf('%q',f('abc')) AS q",
++        "SELECT instr(f('abc'),'b') AS q", "SELECT concat(f('abc'),'x') AS q",
++        "SELECT concat_ws('-',f('abc'),'x') AS q", "SELECT typeof(f('abc')) AS q",
++        "SELECT octet_length(f('abc')) AS q", "SELECT abs(f('123')) AS q",
++        "SELECT CAST(f('123') AS INTEGER) AS q", "SELECT CAST(f('abc') AS TEXT) AS q",
++        "SELECT CAST(f('abc') AS BLOB) AS q", "SELECT CAST(f('123') AS REAL) AS q",
++        "SELECT gtype(f('abc')) AS q", "SELECT gbytes(f('abc')) AS q",
++        "SELECT gtext(f('abc')) AS q", "SELECT gblob(f('abc')) AS q",
++        "SELECT gint(f('123')) AS q", "SELECT gdouble(f('123')) AS q",
++        "SELECT length(CAST(f('123') AS INTEGER)) AS q",
++        "SELECT octet_length(CAST(f('123') AS INTEGER)) AS q",
++        "SELECT hex(CAST(f('123') AS INTEGER)) AS q",
++        "SELECT quote(CAST(f('123') AS INTEGER)) AS q",
++        "SELECT CAST(CAST(f('123') AS INTEGER) AS TEXT) AS q",
++        "SELECT CAST(CAST(f('123') AS INTEGER) AS BLOB) AS q",
++        "SELECT CAST(CAST(f('123') AS BLOB) AS TEXT) AS q",
++        "SELECT CAST(CAST(f('123') AS TEXT) AS BLOB) AS q",
++        "SELECT gbytes(CAST(f('123') AS INTEGER)) AS q",
++        "SELECT gblob(CAST(f('123') AS INTEGER)) AS q",
++        "SELECT gtext(CAST(f('123') AS INTEGER)) AS q",
++        "SELECT instr(f('abc'),f('b')) AS q",
++        "SELECT instr(f('abc'),'') AS q",
++        "SELECT instr(f('abc'),NULL) AS q",
++        "SELECT instr(NULL,f('abc')) AS q",
++        "SELECT replace(NULL,f('a'),f('x')) AS q",
++        "SELECT replace(f('abc'),NULL,f('x')) AS q",
++        "SELECT replace(f('abc'),'',f('x')) AS q",
++        "SELECT replace(f('abc'),f('a'),f('x')) AS q",
++        "SELECT trim(NULL,f('a')) AS q",
++        "SELECT trim(f('abc'),f('a')) AS q",
++        "SELECT f('abc') LIKE f('a%') AS q",
++        "SELECT f('abc') GLOB f('a*') AS q",
++        "SELECT f('abc') LIKE NULL AS q",
++        "SELECT f('abc') GLOB NULL AS q",
++        "SELECT NULL LIKE f('a%') AS q",
++        "SELECT printf('%d',f('123')) AS q",
++        "SELECT printf('%.*s',f('2'),f('abc')) AS q",
++        "SELECT printf(f('%s'),f('abc')) AS q",
++        "SELECT printf('',f('abc')) AS q",
++        "SELECT concat(f('abc'),f('xyz')) AS q",
++        "SELECT concat_ws(NULL,f('abc'),f('xyz')) AS q",
++        "SELECT concat_ws(f('-'),f('abc'),f('xyz')) AS q",
++        "SELECT substr(f('abc'),NULL,1) AS q",
++        "SELECT substr(f('abc'),2,NULL) AS q",
++        "SELECT ltrim(f('abc'),f('a')) AS q",
++        "SELECT rtrim(f('abc'),f('c')) AS q",
++        "SELECT gdup(f('abc')) AS q",
++        "SELECT gdup(CAST(f('123') AS INTEGER)) AS q"
++    };
++    for (kind = 0; kind < 3; kind++) for (int query = 0; query < (int)(sizeof(queries) / sizeof(queries[0])); query++)
++    for (int read = 0; read < 6; read++) for (int finish = 0; finish < 3; finish++)
++    for (reenter = 0; reenter < 2; reenter++) {
++        event_count = serial = 0;
++        sqlite3_stmt *stmt = NULL;
++        int prepare = sqlite3_prepare_v2(db, queries[query], -1, &stmt, NULL);
++        assert(prepare == SQLITE_OK);
++        int rc = step(stmt, read);
++        assert(rc == SQLITE_ROW);
++        if (finish == 1) assert(step(stmt, read) == SQLITE_DONE);
++        if (finish == 2) {
++            event(5000 + sqlite3_reset(stmt));
++            assert(step(stmt, read) == SQLITE_ROW);
++            assert(step(stmt, read) == SQLITE_DONE);
++        }
++        event(6000 + sqlite3_finalize(stmt));
++        printf("{\"kind\":%d,\"query\":%d,\"read\":%d,\"finish\":%d,\"reenter\":%d,\"events\":[", kind, query, read, finish, reenter);
++        for (int i = 0; i < event_count; i++) printf("%s%d", i ? "," : "", events[i]);
++        puts("]}");
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/functions/builtin.rs b/core/functions/builtin.rs
+index 53dc18c33..505907456 100644
+--- a/core/functions/builtin.rs
++++ b/core/functions/builtin.rs
+@@ -500,47 +500,63 @@ pub fn call_builtin_scalar(
+         ScalarFunc::Changes => Ok(Value::from_i64(connection.changes.load(Ordering::SeqCst))),
+         ScalarFunc::Char => Ok(Value::exec_char(args.iter().map(|reg| reg.get_value()))),
+         ScalarFunc::Concat => Ok(Value::exec_concat_strings(
+-            args.iter().map(|reg| reg.get_value()),
+-        )),
+-        ScalarFunc::ConcatWs => Ok(Value::exec_concat_ws(
+-            args.iter().map(|reg| reg.get_value()),
++            args.iter().map(Register::text_value),
+         )),
++        ScalarFunc::ConcatWs => Ok(Value::exec_concat_ws(args.iter().map(Register::text_value))),
+         ScalarFunc::Glob => {
+-            let Some(pattern) = args[0].get_value().cast_text_bytes() else {
+-                return Ok(Value::Null);
+-            };
+-            if pattern.len() > connection.limit(crate::limits::Limit::LikePatternLength) {
++            let pattern_length = args[0]
++                .bytes_value()
++                .cast_text_bytes()
++                .map_or(0, |bytes| bytes.len());
++            if pattern_length > connection.limit(crate::limits::Limit::LikePatternLength) {
+                 return Err(LimboError::SqlError(
+                     "LIKE or GLOB pattern too complex".into(),
+                 ));
+             }
+-            let Some(text) = args[1].get_value().cast_text_bytes() else {
++
++            // Both operands are read even when the pattern is NULL.
++            let pattern = args[0].text_value().cast_text_bytes();
++            let text = args[1].text_value().cast_text_bytes();
++            let (Some(pattern), Some(text)) = (pattern, text) else {
+                 return Ok(Value::Null);
+             };
+             Ok(Value::from_i64(
+                 Value::exec_glob_bytes(&pattern, &text)? as i64
+             ))
+         }
+-        ScalarFunc::Instr => Ok(match args[0].get_value().exec_instr(args[1].get_value()) {
+-            Value::Numeric(Numeric::Integer(i)) => Value::from_i64(i),
+-            _ => Value::Null,
+-        }),
++        ScalarFunc::Instr => {
++            if args.iter().any(Register::is_null) {
++                return Ok(Value::Null);
++            }
++            let haystack = args[0].bytes_value();
++            let needle = args[1].bytes_value();
++            if !matches!(haystack, Value::Blob(_))
++                && !matches!(needle, Value::Blob(_))
++                && needle
++                    .cast_text_bytes()
++                    .is_some_and(|bytes| !bytes.is_empty())
++            {
++                args[0].text_value();
++                args[1].text_value();
++            }
++            // A mixed BLOB/text search converts independent copies in SQLite.
++            Ok(haystack.exec_instr(needle))
++        }
+         ScalarFunc::LastInsertRowid => Ok(Value::from_i64(connection.last_insert_rowid())),
+         ScalarFunc::Like => {
+-            let Some(pattern) = args[0].get_value().cast_text_bytes() else {
+-                return Ok(Value::Null);
+-            };
+-            if pattern.len() > connection.limit(crate::limits::Limit::LikePatternLength) {
++            let pattern_length = args[0]
++                .bytes_value()
++                .cast_text_bytes()
++                .map_or(0, |bytes| bytes.len());
++            if pattern_length > connection.limit(crate::limits::Limit::LikePatternLength) {
+                 return Err(LimboError::SqlError(
+                     "LIKE or GLOB pattern too complex".into(),
+                 ));
+             }
+-            let Some(text) = args[1].get_value().cast_text_bytes() else {
+-                return Ok(Value::Null);
+-            };
++
+             let mut escape = None;
+             if args.len() == 3 {
+-                let Some(bytes) = args[2].get_value().cast_text_bytes() else {
++                let Some(bytes) = args[2].text_value().cast_text_bytes() else {
+                     return Ok(Value::Null);
+                 };
+                 let mut units = crate::types::sqlite_text::CharIndices::new(&bytes);
+@@ -551,6 +567,12 @@ pub fn call_builtin_scalar(
+                     ));
+                 }
+             }
++            // ESCAPE validation precedes NULL propagation and text conversion.
++            let pattern = args[0].text_value().cast_text_bytes();
++            let text = args[1].text_value().cast_text_bytes();
++            let (Some(pattern), Some(text)) = (pattern, text) else {
++                return Ok(Value::Null);
++            };
+             Ok(Value::from_i64(
+                 Value::exec_like_bytes(&pattern, &text, escape)? as i64,
+             ))
+@@ -631,7 +653,23 @@ pub fn call_builtin_scalar(
+         | ScalarFunc::Sign
+         | ScalarFunc::Soundex
+         | ScalarFunc::ZeroBlob => {
+-            let reg_value = args[0].get_value();
++            let reg_value = match func {
++                ScalarFunc::Lower
++                | ScalarFunc::Upper
++                | ScalarFunc::Unicode
++                | ScalarFunc::Unistr
++                | ScalarFunc::Soundex => args[0].text_value(),
++                ScalarFunc::Length if matches!(args[0].get_value(), Value::Text(_)) => {
++                    args[0].text_value()
++                }
++                ScalarFunc::Quote | ScalarFunc::UnistrQuote
++                    if matches!(args[0].get_value(), Value::Text(_)) =>
++                {
++                    args[0].text_value()
++                }
++                ScalarFunc::Length | ScalarFunc::OctetLength => args[0].bytes_value(),
++                _ => args[0].get_value(),
++            };
+             let result = match func {
+                 ScalarFunc::Sign => reg_value.exec_sign(),
+                 ScalarFunc::Abs => Some(reg_value.exec_abs()?),
+@@ -665,7 +703,7 @@ pub fn call_builtin_scalar(
+             })
+         }
+         ScalarFunc::Hex => args[0]
+-            .get_value()
++            .bytes_value()
+             .exec_hex_with_limit(connection.limit(crate::limits::Limit::Length)),
+         ScalarFunc::Unhex => {
+             let ignored_chars = if args.len() == 2 { args.get(1) } else { None };
+@@ -685,22 +723,28 @@ pub fn call_builtin_scalar(
+                 .fetch_add(1, Ordering::Relaxed),
+         )),
+         ScalarFunc::Trim => {
+-            let pattern_value = if args.len() == 2 { args.get(1) } else { None };
+-            Ok(args[0]
+-                .get_value()
+-                .exec_trim(pattern_value.map(|x| x.get_value())))
++            if args[0].is_null() {
++                return Ok(Value::Null);
++            }
++            let source = args[0].text_value();
++            let pattern = args.get(1).map(Register::text_value);
++            Ok(source.exec_trim(pattern))
+         }
+         ScalarFunc::LTrim => {
+-            let pattern_value = if args.len() == 2 { args.get(1) } else { None };
+-            Ok(args[0]
+-                .get_value()
+-                .exec_ltrim(pattern_value.map(|x| x.get_value())))
++            if args[0].is_null() {
++                return Ok(Value::Null);
++            }
++            let source = args[0].text_value();
++            let pattern = args.get(1).map(Register::text_value);
++            Ok(source.exec_ltrim(pattern))
+         }
+         ScalarFunc::RTrim => {
+-            let pattern_value = if args.len() == 2 { args.get(1) } else { None };
+-            Ok(args[0]
+-                .get_value()
+-                .exec_rtrim(pattern_value.map(|x| x.get_value())))
++            if args[0].is_null() {
++                return Ok(Value::Null);
++            }
++            let source = args[0].text_value();
++            let pattern = args.get(1).map(Register::text_value);
++            Ok(source.exec_rtrim(pattern))
+         }
+         ScalarFunc::Round => {
+             assert!(args.len() == 1 || args.len() == 2);
+@@ -735,8 +779,13 @@ pub fn call_builtin_scalar(
+             } else {
+                 None
+             };
++            let source = if matches!(args[0].get_value(), Value::Blob(_)) {
++                args[0].get_value()
++            } else {
++                args[0].text_value()
++            };
+             Ok(Value::exec_substring(
+-                args[0].get_value(),
++                source,
+                 args[1].get_value(),
+                 length_value.map(|x| x.get_value()),
+             )?)
+@@ -769,11 +818,20 @@ pub fn call_builtin_scalar(
+         ))),
+         ScalarFunc::Replace => {
+             assert_eq!(args.len(), 3);
+-            Ok(Value::exec_replace(
+-                args[0].get_value(),
+-                args[1].get_value(),
+-                args[2].get_value(),
+-            )?)
++            let source = args[0].text_value();
++            if matches!(source, Value::Null) {
++                return Ok(Value::Null);
++            }
++            let pattern = args[1].text_value();
++            let replacement = if pattern
++                .cast_text_bytes()
++                .is_some_and(|bytes| !bytes.is_empty() && bytes[0] != 0)
++            {
++                args[2].text_value()
++            } else {
++                args[2].get_value()
++            };
++            Ok(Value::exec_replace(source, pattern, replacement)?)
+         }
+         ScalarFunc::StrfTime => Ok(exec_strftime(context.clock, registers_to_ref_values(args))),
+         ScalarFunc::Printf => {
+diff --git a/core/functions/printf.rs b/core/functions/printf.rs
+index 89af91086..fb362e64d 100644
+--- a/core/functions/printf.rs
++++ b/core/functions/printf.rs
+@@ -1429,10 +1429,13 @@ pub(crate) fn exec_printf_with_limit(values: &[Register], limit: usize) -> crate
+     }
+     let args: Vec<&Value> = values[1..].iter().map(|r| r.get_value()).collect();
+     format_printf(
+-        values[0].get_value(),
++        values[0].text_value(),
+         &args,
+         limit,
+         PrintfAllocation::SqlDefault,
++        |index| {
++            values[index + 1].text_value();
++        },
+     )
+ }
+ 
+@@ -1538,6 +1541,7 @@ pub fn exec_printf_values(format: &Value, args: &[&Value]) -> crate::Result<Valu
+         args,
+         Value::MAX_BLOB_LENGTH as usize,
+         PrintfAllocation::Heap,
++        |_| {},
+     )
+ }
+ 
+@@ -1546,6 +1550,7 @@ fn format_printf(
+     args: &[&Value],
+     limit: usize,
+     allocation: PrintfAllocation,
++    prepare_text_arg: impl Fn(usize),
+ ) -> crate::Result<Value> {
+     let Some(format) = format.cast_text_bytes() else {
+         return Ok(Value::Null);
+@@ -1598,6 +1603,9 @@ fn format_printf(
+         let arg = if needs_arg {
+             if args_index < args.len() {
+                 let v = args[args_index];
++                if matches!(spec.spec_type, 's' | 'z' | 'c' | 'q' | 'Q' | 'w') {
++                    prepare_text_arg(args_index);
++                }
+                 args_index += 1;
+                 v
+             } else {
+diff --git a/core/native_ext/mod.rs b/core/native_ext/mod.rs
+index 30904ead9..f405a9eda 100644
+--- a/core/native_ext/mod.rs
++++ b/core/native_ext/mod.rs
+@@ -3,7 +3,7 @@ mod result;
+ pub(crate) use function::{
+     finalize_aggregate_with_resource, step_scalar_with_resource, value_aggregate_with_resource,
+ };
+-pub use result::{FunctionOutput, ResultResource};
++pub use result::{FunctionOutput, ResultResource, ResultResourceRef};
+ mod vtab;
+ 
+ pub use crate::function::ReturnType;
+diff --git a/core/native_ext/result.rs b/core/native_ext/result.rs
+index 6c3c011c1..9d48c1893 100644
+--- a/core/native_ext/result.rs
++++ b/core/native_ext/result.rs
+@@ -1,9 +1,55 @@
+ use crate::Value;
+-use std::{any::Any, fmt};
++use std::{
++    any::Any,
++    fmt,
++    sync::{Arc, Mutex, Weak},
++};
+ 
+ /// An application allocation retained by a function output. Its destructor
+-/// runs when the VM replaces or retires that output.
+-pub type ResultResource = Box<dyn Any + Send + Sync>;
++/// runs when the VM replaces, converts or retires that output.
++pub struct ResultResource(Arc<ResultBuffer>);
++
++struct ResultBuffer {
++    allocation: Mutex<Option<Box<dyn Any + Send + Sync>>>,
++    nul_terminated: bool,
++}
++
++impl ResultResource {
++    /// Retain an application buffer and whether it includes a text terminator.
++    pub fn new(allocation: impl Any + Send + Sync, nul_terminated: bool) -> Self {
++        Self(Arc::new(ResultBuffer {
++            allocation: Mutex::new(Some(Box::new(allocation))),
++            nul_terminated,
++        }))
++    }
++
++    /// A temporary value view can request conversion without extending the
++    /// application's allocation lifetime past the owning VM register.
++    pub fn borrow(&self) -> ResultResourceRef {
++        ResultResourceRef(Arc::downgrade(&self.0))
++    }
++}
++
++#[derive(Clone)]
++pub struct ResultResourceRef(Weak<ResultBuffer>);
++
++impl ResultResourceRef {
++    /// Text access replaces an unterminated buffer, or an old buffer retained
++    /// after conversion to a number. The Value already owns the copied bytes.
++    pub fn prepare_text(&self, value: &Value) {
++        let Some(buffer) = self.0.upgrade() else {
++            return;
++        };
++        if matches!(value, Value::Numeric(_))
++            || (!buffer.nul_terminated && matches!(value, Value::Text(_) | Value::Blob(_)))
++        {
++            let allocation = buffer.allocation.lock().unwrap().take();
++            // An application destructor may reenter SQL. Never hold the lock
++            // while calling it, even when conversion happens inside a callback.
++            drop(allocation);
++        }
++    }
++}
+ 
+ pub struct FunctionOutput {
+     pub(crate) value: Value,
+diff --git a/core/translate/expr/functions.rs b/core/translate/expr/functions.rs
+index b70d93476..e6181ce69 100644
+--- a/core/translate/expr/functions.rs
++++ b/core/translate/expr/functions.rs
+@@ -42,17 +42,17 @@ pub(super) fn translate_like_base(
+             let arg_count = if escape.is_some() { 3 } else { 2 };
+             let start_reg = program.alloc_registers(arg_count);
+             let mut constant_mask = 0;
+-            translate_expr(program, referenced_tables, lhs, start_reg + 1, resolver)?;
+-            let _ = translate_expr(program, referenced_tables, rhs, start_reg, resolver)?;
+-            if arg_count == 3 {
+-                if let Some(escape) = escape {
+-                    translate_expr(program, referenced_tables, escape, start_reg + 2, resolver)?;
+-                }
+-            }
++            // SQLite evaluates these operators as functions in argument order:
++            // pattern, input, then escape. Callback effects follow that order.
++            translate_expr(program, referenced_tables, rhs, start_reg, resolver)?;
+             if matches!(rhs.as_ref(), ast::Expr::Literal(_)) {
+                 program.mark_last_insn_constant();
+                 constant_mask = 1;
+             }
++            translate_expr(program, referenced_tables, lhs, start_reg + 1, resolver)?;
++            if let Some(escape) = escape {
++                translate_expr(program, referenced_tables, escape, start_reg + 2, resolver)?;
++            }
+             let name = match op {
+                 ast::LikeOperator::Like => "like",
+                 ast::LikeOperator::Glob => "glob",
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 617af2572..67120976f 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -18012,7 +18012,14 @@ pub fn op_cast(
+         Affinity::Integer => value.exec_cast("INTEGER"),
+         Affinity::Real => value.exec_cast("REAL"),
+     }?;
+-    state.registers[*reg].set_value(result);
++    if matches!(value, Value::Numeric(_)) && matches!(result, Value::Text(_) | Value::Blob(_)) {
++        state.registers[*reg].text_value();
++    }
++    // CAST changes the representation in place. A numeric conversion can
++    // retain the old application buffer until later stringification or reset.
++    *state.registers[*reg]
++        .value_mut()
++        .expect("CAST operates on a value") = result;
+     state.pc += 1;
+     Ok(InsnFunctionStepResult::Step)
+ }
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 2973ccf41..a3b762760 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -542,6 +542,32 @@ impl TryClone for Register {
+ }
+ 
+ impl Register {
++    /// Borrow the allocation owner for a temporary C value view.
++    pub fn result_resource(&self) -> Option<crate::native_ext::ResultResourceRef> {
++        match self {
++            Self::FunctionOutput(output) => output.resource.as_ref().map(|owner| owner.borrow()),
++            _ => None,
++        }
++    }
++
++    /// Read a value through a text conversion, including its buffer lifetime.
++    pub(crate) fn text_value(&self) -> &Value {
++        let value = self.get_value();
++        if let Some(resource) = self.result_resource() {
++            resource.prepare_text(value);
++        }
++        value
++    }
++
++    /// Byte access stringifies numbers without terminating existing text.
++    pub(crate) fn bytes_value(&self) -> &Value {
++        if matches!(self.get_value(), Value::Numeric(_)) {
++            self.text_value()
++        } else {
++            self.get_value()
++        }
++    }
++
+     /// Mutable scalar storage without changing its allocation owner.
+     pub(crate) fn value_mut(&mut self) -> Option<&mut Value> {
+         match self {
+@@ -5077,7 +5103,12 @@ impl Row {
+         self.count == 0
+     }
+ 
+-    fn value_at(&self, idx: usize) -> Option<&Value> {
++    /// The allocation owner for a borrowed result-column view.
++    pub fn result_resource(&self, idx: usize) -> Option<crate::native_ext::ResultResourceRef> {
++        self.register_at(idx)?.result_resource()
++    }
++
++    fn register_at(&self, idx: usize) -> Option<&Register> {
+         if idx >= self.count {
+             return None;
+         }
+@@ -5089,7 +5120,11 @@ impl Row {
+                 .as_ref()
+                 .expect("row value pointer should be valid")
+         };
+-        match register {
++        Some(register)
++    }
++
++    fn value_at(&self, idx: usize) -> Option<&Value> {
++        match self.register_at(idx)? {
+             Register::Value(value) => Some(value),
+             Register::FunctionOutput(output) => Some(&output.value),
+             Register::Aggregate(_) | Register::Record(_) => {
+diff --git a/docs/sql-reference/runtime-limits.mdx b/docs/sql-reference/runtime-limits.mdx
+index bcc5fad9c..ec6938ebb 100644
+--- a/docs/sql-reference/runtime-limits.mdx
++++ b/docs/sql-reference/runtime-limits.mdx
+@@ -174,3 +174,13 @@ output ownership to the VM. Copies of values use independent storage. Runtime
+ cleanup releases outputs and unfinished aggregates before committing the statement.
+ Exact destructor timing remains incomplete for text conversion and ordered
+ compound queries. The runtime-limit draft is not fully compatible with SQLite.
++
++Callback result buffers now remain attached to VM values through CAST. A text
++read releases an application buffer when it must add a terminator or stringify
++a numeric value. Byte and BLOB reads retain existing text buffers. Temporary
++C value views refer to the original owner; `sqlite3_value_dup` owns its copy.
++Further aggregate-input and ordered-compound ownership checks remain open.
++
++SQLite LIKE and GLOB evaluate their pattern before the input expression. LIKE
++validates ESCAPE before propagating NULL operands. These rules also determine
++which callback runs first and which conversion error is reported.
+diff --git a/sqlite/conformance/sqlite-sqltests/like-conversion-order.sqltest b/sqlite/conformance/sqlite-sqltests/like-conversion-order.sqltest
+new file mode 100644
+index 000000000..1bd9339ee
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/like-conversion-order.sqltest
+@@ -0,0 +1,29 @@
++@database :memory:
++
++test like-evaluates-pattern-first {
++    SELECT abs(-9223372036854775808) LIKE json('bad');
++}
++expect error {
++    malformed JSON
++}
++
++test glob-evaluates-pattern-first {
++    SELECT abs(-9223372036854775808) GLOB json('bad');
++}
++expect error {
++    malformed JSON
++}
++
++test like-checks-escape-with-null-pattern {
++    SELECT 'x' LIKE NULL ESCAPE 'ab';
++}
++expect error {
++    ESCAPE expression must be a single character
++}
++
++test like-checks-escape-with-null-input {
++    SELECT NULL LIKE 'x' ESCAPE 'ab';
++}
++expect error {
++    ESCAPE expression must be a single character
++}

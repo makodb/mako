@@ -1,0 +1,389 @@
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index bfd84063c..5109cf6f6 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -848,40 +848,48 @@ fn update_pragma(
+         PragmaName::ListTypes => bail_parse_error!("list_types cannot be set"),
+         PragmaName::TempStore => {
+             use crate::TempStore;
+-            // Try to parse as a string first (default, file, memory)
+-            let temp_store = if let Expr::Literal(Literal::Numeric(n)) = &value {
+-                // Numeric value: 0, 1, or 2
+-                match n.as_str() {
+-                    "0" => TempStore::Default,
+-                    "1" => TempStore::File,
+-                    "2" => TempStore::Memory,
+-                    _ => bail_parse_error!("temp_store must be 0, 1, 2, DEFAULT, FILE, or MEMORY"),
++            // SQLite's getTempStore reads the token spelling. Numeric values
++            // use the first character, and unrecognized names select DEFAULT.
++            let token = match &value {
++                Expr::Literal(Literal::Numeric(n) | Literal::String(n) | Literal::Keyword(n)) => {
++                    n.as_str()
+                 }
+-            } else {
+-                // Try as keyword/identifier: DEFAULT, FILE, MEMORY
+-                let name_bytes = match &value {
+-                    Expr::Literal(Literal::Keyword(name)) => name.as_bytes(),
+-                    Expr::Name(name) | Expr::Id(name) => name.as_str().as_bytes(),
+-                    Expr::Literal(Literal::String(s)) => s.as_bytes(),
+-                    _ => bail_parse_error!("temp_store must be 0, 1, 2, DEFAULT, FILE, or MEMORY"),
+-                };
+-                match_ignore_ascii_case!(match name_bytes {
+-                    b"DEFAULT" | b"0" => TempStore::Default,
+-                    b"FILE" | b"1" => TempStore::File,
+-                    b"MEMORY" | b"2" => TempStore::Memory,
+-                    _ => bail_parse_error!("temp_store must be 0, 1, 2, DEFAULT, FILE, or MEMORY"),
+-                })
++                Expr::Name(name) | Expr::Id(name) => name.as_str(),
++                Expr::Unary(ast::UnaryOperator::Positive, inner) => match inner.as_ref() {
++                    Expr::Literal(Literal::Numeric(n)) => n.as_str(),
++                    _ => bail_parse_error!("temp_store expects a name or signed numeric token"),
++                },
++                Expr::Unary(ast::UnaryOperator::Negative, inner)
++                    if matches!(inner.as_ref(), Expr::Literal(Literal::Numeric(_))) =>
++                {
++                    "-"
++                }
++                _ => bail_parse_error!("temp_store expects a name or signed numeric token"),
++            };
++            let temp_store = match token.as_bytes().first() {
++                Some(b'1') => TempStore::File,
++                Some(b'2') => TempStore::Memory,
++                Some(b'0') => TempStore::Default,
++                _ if token.eq_ignore_ascii_case("file") => TempStore::File,
++                _ if token.eq_ignore_ascii_case("memory") => TempStore::Memory,
++                _ => TempStore::Default,
+             };
+-            // SQLite allows changing temp_store even after temp objects
+-            // exist: it closes the temp btree and drops everything
+-            // (`sqlite3BtreeClose` + `sqlite3ResetAllSchemasOfConnection`
+-            // in `pragma.c`). We mirror that: `set_temp_store` tears
+-            // down and re-initializes the temp pager.
+-            //
+-            // Changing inside an explicit transaction (BEGIN … COMMIT)
+-            // with active temp state is blocked because savepoint /
+-            // rollback bookkeeping would be inconsistent.
+-            if !connection.get_auto_commit() && connection.temp.database.read().is_some() {
++            if temp_store == connection.get_temp_store() {
++                return Ok(TransactionMode::None);
++            }
++            // Replacing TEMP must not detach a live cursor from its schema.
++            // A sibling logical commit can finish the internal pager while a
++            // TEMP statement still owns its SQL read, so check both owners.
++            let temp_in_use = connection.temp.database.read().as_ref().is_some_and(|db| {
++                !connection.get_auto_commit()
++                    || db.pager.holds_read_lock()
++                    || db.pager.holds_write_lock()
++                    || connection
++                        .n_active_temp_read_statements
++                        .load(crate::sync::atomic::Ordering::SeqCst)
++                        > 0
++            });
++            if temp_in_use {
+                 bail_parse_error!("temporary storage cannot be changed from within a transaction");
+             }
+             connection.set_temp_store(temp_store);
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index cef16cb96..42c21eb48 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -32,6 +32,14 @@ It returns `SQLITE_LOCKED` when a statement or explicit transaction has read
+ or written TEMP. The private execution store's internal WAL is not exposed
+ by this pragma. These TEMP operations do not checkpoint durable main data.
+
++`temp_store` accepts DEFAULT, FILE and MEMORY, including quoted names. It
++matches SQLite's token conversion: an initial `0`, `1` or `2` selects that
++mode, and other names select DEFAULT. Assigning the current value is a no-op,
++including inside a transaction. A real change drops existing TEMP objects;
++it fails while an explicit transaction or suspended TEMP cursor owns them.
++Active main-only readers can continue across a TEMP replacement. Prepared
++statements re-resolve table names after the change.
++
+ TEMP journal-mode compatibility remains separate work for logical storage.
+
+ ## Database Metadata
+diff --git a/sqlite/conformance/sqlite-sqltests/temp-store-values.sqltest b/sqlite/conformance/sqlite-sqltests/temp-store-values.sqltest
+new file mode 100644
+index 000000000..c63d125a7
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/temp-store-values.sqltest
+@@ -0,0 +1,193 @@
++@database :memory:
++
++test temp-store-value-zero {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=0;
++    PRAGMA temp_store;
++}
++expect {
++    0
++}
++
++test temp-store-value-file {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=1;
++    PRAGMA temp_store;
++}
++expect {
++    1
++}
++
++test temp-store-value-memory {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=2;
++    PRAGMA temp_store;
++}
++expect {
++    2
++}
++
++test temp-store-value-unknown-integer {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=3;
++    PRAGMA temp_store;
++}
++expect {
++    0
++}
++
++test temp-store-value-negative {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=-1;
++    PRAGMA temp_store;
++}
++expect {
++    0
++}
++
++test temp-store-value-positive {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=+1;
++    PRAGMA temp_store;
++}
++expect {
++    1
++}
++
++test temp-store-value-leading-file {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=12;
++    PRAGMA temp_store;
++}
++expect {
++    1
++}
++
++test temp-store-value-leading-memory {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=20;
++    PRAGMA temp_store;
++}
++expect {
++    2
++}
++
++test temp-store-value-fraction {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=2.5;
++    PRAGMA temp_store;
++}
++expect {
++    2
++}
++
++test temp-store-value-exponent {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=2e0;
++    PRAGMA temp_store;
++}
++expect {
++    2
++}
++
++test temp-store-value-default {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=DEFAULT;
++    PRAGMA temp_store;
++}
++expect {
++    0
++}
++
++test temp-store-value-name {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store;
++}
++expect {
++    2
++}
++
++test temp-store-value-quoted-string {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store='memory';
++    PRAGMA temp_store;
++}
++expect {
++    2
++}
++
++test temp-store-value-quoted-name {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store="file";
++    PRAGMA temp_store;
++}
++expect {
++    1
++}
++
++test temp-store-value-string-prefix {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store='1xyz';
++    PRAGMA temp_store;
++}
++expect {
++    1
++}
++
++test temp-store-value-leading-space {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=' 1';
++    PRAGMA temp_store;
++}
++expect {
++    0
++}
++
++test temp-store-value-unknown-name {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp_store=nonsense;
++    PRAGMA temp_store;
++}
++expect {
++    0
++}
++
++test temp-store-same-value-default-inside-transaction {
++    PRAGMA temp_store=DEFAULT;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    PRAGMA temp_store=DEFAULT;
++    SELECT * FROM s;
++    COMMIT;
++}
++expect {
++    1
++}
++
++test temp-store-same-value-file-inside-transaction {
++    PRAGMA temp_store=FILE;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    PRAGMA temp_store=FILE;
++    SELECT * FROM s;
++    COMMIT;
++}
++expect {
++    1
++}
++
++test temp-store-same-value-memory-inside-transaction {
++    PRAGMA temp_store=MEMORY;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    PRAGMA temp_store=MEMORY;
++    SELECT * FROM s;
++    COMMIT;
++}
++expect {
++    1
++}
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 8fdd8af80..74f2a63b2 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -6828,3 +6828,81 @@ fn logical_temp_checkpoint_tracks_suspended_readers_across_sibling_statements()
+         }
+     }
+ }
++
++#[test]
++fn logical_temp_store_preserves_active_cursors_and_allows_same_value() {
++    for (mode, next) in [("MEMORY", "FILE"), ("FILE", "MEMORY")] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute(format!("PRAGMA temp_store={mode}; CREATE TABLE t(k); INSERT INTO t VALUES(3),(4); CREATE TEMP TABLE s(k); INSERT INTO s VALUES(1),(2)")).unwrap();
++        let same = format!("PRAGMA temp_store={mode}");
++        let different = format!("PRAGMA temp_store={next}");
++        let mut reader = conn.prepare("SELECT * FROM s").unwrap();
++        assert!(matches!(
++            reader.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        conn.execute("SELECT 1").unwrap();
++        conn.execute(&same).unwrap();
++        assert_eq!(
++            conn.execute(&different).unwrap_err().sqlite_result_code(),
++            1
++        );
++        assert!(matches!(
++            reader.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        reader.reset().unwrap();
++        drop(reader);
++        conn.execute("BEGIN").unwrap();
++        conn.execute(&same).unwrap();
++        assert_eq!(
++            conn.execute(&different).unwrap_err().sqlite_result_code(),
++            1
++        );
++        conn.execute("ROLLBACK").unwrap();
++        let mut main_reader = conn.prepare("SELECT * FROM t").unwrap();
++        assert!(matches!(
++            main_reader.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        conn.execute(&different).unwrap();
++        assert!(matches!(
++            main_reader.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        main_reader.reset().unwrap();
++        assert!(conn.prepare("SELECT * FROM s").is_err());
++    }
++}
++
++#[test]
++fn logical_temp_store_replacement_reprepares_cached_names() {
++    use rusqlite::types::Value::Integer;
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("PRAGMA temp_store=MEMORY; CREATE TABLE t(k); INSERT INTO t VALUES(10); CREATE TEMP TABLE t(k); INSERT INTO t VALUES(20)").unwrap();
++    let mut cached = conn.prepare("SELECT k FROM t").unwrap();
++    let read = |s: &mut turso_core::Statement| {
++        let mut values = Vec::new();
++        s.run_with_row_callback(|row| {
++            values.push(row.get::<i64>(0).unwrap());
++            Ok(())
++        })
++        .unwrap();
++        s.reset().unwrap();
++        values
++    };
++    assert_eq!(read(&mut cached), vec![20]);
++    conn.execute("PRAGMA temp_store=FILE").unwrap();
++    assert_eq!(read(&mut cached), vec![10]);
++    conn.execute("CREATE TEMP TABLE t(k); INSERT INTO t VALUES(30)")
++        .unwrap();
++    assert_eq!(read(&mut cached), vec![30]);
++    conn.execute("PRAGMA temp_store=MEMORY").unwrap();
++    assert_eq!(read(&mut cached), vec![10]);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT * FROM main.t"),
++        vec![vec![Integer(10)]]
++    );
++}

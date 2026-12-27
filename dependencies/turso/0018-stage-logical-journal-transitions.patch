@@ -1,0 +1,347 @@
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index 7eb2e304b..d4b5167fc 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -1,5 +1,5 @@
+ use super::{Connection, TransactionState};
+-use crate::storage::logical::{Cookie, IOResult, IOResultOr, ReservationMode};
++use crate::storage::logical::{Cookie, IOResult, IOResultOr, JournalTransaction, ReservationMode};
+ use crate::sync::atomic::{AtomicBool, Ordering};
+ use crate::sync::Arc;
+ use crate::util::IOExt;
+@@ -38,6 +38,22 @@ impl Connection {
+         Ok(())
+     }
+ 
++    pub(crate) fn adopt_logical_journal(&self, transaction: JournalTransaction) {
++        match transaction {
++            JournalTransaction::Unchanged => (),
++            JournalTransaction::Read | JournalTransaction::Write => {
++                self.save_logical_schema();
++                self.set_tx_state(if transaction == JournalTransaction::Read {
++                    TransactionState::Read
++                } else {
++                    TransactionState::Write {
++                        schema_did_change: false,
++                    }
++                });
++            }
++        }
++    }
++
+     fn save_logical_schema(&self) {
+         let mut saved = self.logical_saved_schema.lock();
+         if saved.is_none() {
+@@ -161,7 +177,9 @@ impl Connection {
+                 Ok(())
+             };
+         }
+-        self.db.io.block(|| self.begin_logical(false))?;
++        let session = self.logical_session.as_ref().expect("logical session");
++        self.db.io.block(|| session.begin_schema_probe())?;
++        self.save_logical_schema();
+         self.set_tx_state(TransactionState::Read);
+         self.logical_schema_probe.store(true, Ordering::SeqCst);
+         let _probe = SchemaProbe(&self.logical_schema_probe);
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index ff3460371..87a8dec7b 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -29,6 +29,26 @@ pub enum ReservationMode {
+     Exclusive,
+ }
+ 
++/// Whether the current VM may request a WAL/rollback class transition.
++/// Providers apply this after dirty-write precedence and same-class handling.
++#[derive(Clone, Copy, Debug)]
++pub struct JournalContext {
++    pub can_change_class: bool,
++}
++
++/// Transaction opened by a successful journal request. A mode-changing Row
++/// can retain a write transaction until normal Halt, reset or interruption.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum JournalTransaction {
++    Unchanged,
++    Read,
++    Write,
++}
++pub struct JournalMode {
++    pub mode: &'static str,
++    pub transaction: JournalTransaction,
++}
++
+ pub trait Backend: Send + Sync {
+     /// Open a connection session without starting a transaction or another server.
+     fn connect(&self) -> Result<Arc<dyn Session>>;
+@@ -43,6 +63,11 @@ pub trait Session: Send + Sync {
+     /// Re-entry after an I/O yield resumes the same operation. Reads must be
+     /// coherent before returning, and rollback to a mark retains that view.
+     fn begin(&self, write: bool) -> IOResultOr<()>;
++    /// Certified catalog inspection during preparation. Providers may keep
++    /// its connection policy effects separate from a SQL storage access.
++    fn begin_schema_probe(&self) -> IOResultOr<()> {
++        self.begin(false)
++    }
+     /// Acquire explicit writer ownership in the current transaction. This call
+     /// completes without an I/O yield, so dropping a suspended BEGIN cannot
+     /// strand an unacknowledged promotion of an existing writer. Contention
+@@ -54,8 +79,15 @@ pub trait Session: Send + Sync {
+     }
+     /// Query or select the provider's SQL-visible journal policy. The provider
+     /// owns persistence; this callback must not use the local execution pager.
+-    /// Return the effective mode only after any requested change completes.
+-    fn journal_mode(&self, _requested: Option<&str>) -> Result<&'static str> {
++    /// Stage a requested change and report its transaction ownership. Never
++    /// commit inside this callback: the returned Row and later statements can
++    /// share the transaction. Errors must preserve prior state and clean any
++    /// new candidate, retaining uncertain outcome ownership in the provider.
++    fn journal_mode(
++        &self,
++        _requested: Option<&str>,
++        _context: JournalContext,
++    ) -> Result<JournalMode> {
+         Err(crate::LimboError::InvalidArgument(
+             "journal policy is not implemented for logical storage".into(),
+         ))
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index bfeb4ac8c..f7751413e 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -19670,14 +19670,28 @@ pub fn op_journal_mode(
+             )
+             .into());
+         }
+-        let mode = session.journal_mode(new_mode.as_deref())?;
++        use crate::storage::logical::{JournalContext, JournalTransaction};
++        let context = JournalContext {
++            can_change_class: connection.get_auto_commit()
++                && connection.n_active_read_statements.load(Ordering::SeqCst)
++                    == i32::from(state.is_active_read)
++                && connection.n_active_logical_journals.load(Ordering::SeqCst)
++                    == i32::from(state.is_active_logical_journal),
++        };
++        let mode = session.journal_mode(new_mode.as_deref(), context)?;
++        // Register ownership before allocating the result value. An allocation
++        // error must clean the same transaction as interruption or reset.
++        connection.adopt_logical_journal(mode.transaction);
++        if mode.transaction != JournalTransaction::Unchanged {
++            state.auto_txn_cleanup = TxnCleanup::RollbackTxn;
++        }
+         if !connection.is_nested_stmt() && !state.is_active_logical_journal {
+             connection
+                 .n_active_logical_journals
+                 .fetch_add(1, Ordering::SeqCst);
+             state.is_active_logical_journal = true;
+         }
+-        state.registers[*dest].set_text(Text::new(mode))?;
++        state.registers[*dest].set_text(Text::new(mode.mode))?;
+         state.pc += 1;
+         return Ok(InsnFunctionStepResult::Step);
+     }
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 698c03344..cc8038c82 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -44,6 +44,7 @@ struct Model {
+     pause_commit: Arc<Mutex<Option<Completion>>>,
+     reservation_calls: Arc<Mutex<Option<Vec<ReservationMode>>>>,
+     journal_calls: Arc<Mutex<Option<Vec<Option<String>>>>>,
++    journal_transaction: Arc<AtomicUsize>,
+ }
+ impl Model {
+     fn new() -> Self {
+@@ -70,6 +71,7 @@ impl Model {
+             pause_commit: Arc::new(Mutex::new(None)),
+             reservation_calls: Arc::new(Mutex::new(None)),
+             journal_calls: Arc::new(Mutex::new(None)),
++            journal_transaction: Arc::new(AtomicUsize::new(0)),
+         }
+     }
+     fn open(&self) -> Arc<Connection> {
+@@ -149,7 +151,11 @@ impl ModelSession {
+     }
+ }
+ impl Session for ModelSession {
+-    fn journal_mode(&self, requested: Option<&str>) -> Result<&'static str> {
++    fn journal_mode(
++        &self,
++        requested: Option<&str>,
++        _context: JournalContext,
++    ) -> Result<JournalMode> {
+         let mut calls = self.model.journal_calls.lock().unwrap();
+         let Some(calls) = calls.as_mut() else {
+             return Err(LimboError::InvalidArgument(
+@@ -157,7 +163,34 @@ impl Session for ModelSession {
+             ));
+         };
+         calls.push(requested.map(str::to_owned));
+-        Ok("provider")
++        let transaction = if requested.is_some_and(|r| r.eq_ignore_ascii_case("wal")) {
++            self.model.journal_transaction.load(AtomicOrdering::SeqCst)
++        } else {
++            0
++        };
++        if transaction != 0 {
++            assert!(matches!(self.begin(transaction == 2)?, IOResult::Done(())));
++            if transaction == 2 {
++                assert!(matches!(
++                    self.write_cookie(Cookie::UserVersion, 91)?,
++                    IOResult::Done(())
++                ));
++            } else {
++                assert!(matches!(
++                    self.read_cookie(Cookie::UserVersion)?,
++                    IOResult::Done(_)
++                ));
++            }
++        }
++        Ok(JournalMode {
++            mode: "provider",
++            transaction: match transaction {
++                0 => JournalTransaction::Unchanged,
++                1 => JournalTransaction::Read,
++                2 => JournalTransaction::Write,
++                _ => unreachable!("model journal transaction"),
++            },
++        })
+     }
+     fn reserve(&self, mode: ReservationMode) -> Result<()> {
+         {
+@@ -3152,3 +3185,136 @@ fn journal_query_fixture() -> (Model, Arc<Connection>) {
+         .unwrap();
+     (model, conn)
+ }
++
++#[test]
++fn logical_journal_provider_transaction_lasts_through_row_and_normal_completion() {
++    use turso_core::connection::TransactionState;
++    use turso_core::StepResult;
++    for write in [false, true] {
++        for finish in ["done", "reset", "drop"] {
++            let (model, conn) = journal_query_fixture();
++            model
++                .journal_transaction
++                .store(if write { 2 } else { 1 }, AtomicOrdering::SeqCst);
++            let mut journal = conn.prepare("PRAGMA journal_mode=WAL").unwrap();
++            assert!(matches!(journal.step().unwrap(), StepResult::Row));
++            assert!(conn.get_auto_commit());
++            assert_eq!(
++                conn.get_tx_state(),
++                if write {
++                    TransactionState::Write {
++                        schema_did_change: false,
++                    }
++                } else {
++                    TransactionState::Read
++                }
++            );
++            if write {
++                conn.execute("INSERT INTO t VALUES(2,20)").unwrap();
++            }
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++                vec![vec![rusqlite::types::Value::Integer(1)]]
++            );
++            match finish {
++                "done" => assert!(matches!(journal.step().unwrap(), StepResult::Done)),
++                "reset" => {
++                    journal.reset().unwrap();
++                }
++                _ => (),
++            }
++            drop(journal);
++            assert_eq!(conn.get_tx_state(), TransactionState::None);
++            let peer = model.open();
++            assert_eq!(
++                super::common::limbo_exec_rows(&peer, "SELECT count(*) FROM t"),
++                vec![vec![rusqlite::types::Value::Integer(if write {
++                    2
++                } else {
++                    1
++                })]]
++            );
++            assert_eq!(
++                super::common::limbo_exec_rows(&peer, "PRAGMA user_version"),
++                vec![vec![rusqlite::types::Value::Integer(if write {
++                    91
++                } else {
++                    0
++                })]]
++            );
++        }
++    }
++}
++
++#[test]
++fn logical_journal_provider_write_shares_interrupt_rollback_and_yielding_commit() {
++    use turso_core::connection::TransactionState;
++    use turso_core::StepResult;
++    for finish in ["yield", "rollback", "interrupt"] {
++        let (model, conn) = journal_query_fixture();
++        model.journal_transaction.store(2, AtomicOrdering::SeqCst);
++        let mut journal = conn.prepare("PRAGMA journal_mode=WAL").unwrap();
++        assert!(matches!(journal.step().unwrap(), StepResult::Row));
++        conn.execute("INSERT INTO t VALUES(2,20)").unwrap();
++        match finish {
++            "yield" => {
++                let completion = Completion::new_wait();
++                *model.pause_commit.lock().unwrap() = Some(completion.clone());
++                assert!(matches!(journal.step().unwrap(), StepResult::IO));
++                assert!(conn.is_in_write_tx());
++                assert!(matches!(journal.step().unwrap(), StepResult::IO));
++                completion.complete(0);
++                assert!(matches!(journal.step().unwrap(), StepResult::Done));
++            }
++            "rollback" => {
++                conn.execute("BEGIN; ROLLBACK").unwrap();
++            }
++            "interrupt" => {
++                conn.interrupt();
++                assert!(matches!(journal.step().unwrap(), StepResult::Interrupt));
++            }
++            _ => unreachable!(),
++        }
++        drop(journal);
++        assert!(conn.get_auto_commit());
++        assert_eq!(conn.get_tx_state(), TransactionState::None);
++        let peer = model.open();
++        assert_eq!(
++            super::common::limbo_exec_rows(&peer, "SELECT count(*) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(
++                if finish == "yield" { 2 } else { 1 }
++            )]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&peer, "PRAGMA user_version"),
++            vec![vec![rusqlite::types::Value::Integer(
++                if finish == "yield" { 91 } else { 0 }
++            )]]
++        );
++    }
++}
++
++#[test]
++fn logical_journal_provider_write_keeps_joined_readers_after_commit() {
++    use turso_core::connection::TransactionState;
++    use turso_core::StepResult;
++    let (model, conn) = journal_query_fixture();
++    conn.execute("INSERT INTO t VALUES(2,20)").unwrap();
++    model.journal_transaction.store(2, AtomicOrdering::SeqCst);
++    let mut journal = conn.prepare("PRAGMA journal_mode=WAL").unwrap();
++    assert!(matches!(journal.step().unwrap(), StepResult::Row));
++    let mut reader = conn.prepare("SELECT v FROM t ORDER BY id").unwrap();
++    assert!(matches!(reader.step().unwrap(), StepResult::Row));
++    drop(journal);
++    assert_eq!(conn.get_tx_state(), TransactionState::Read);
++    model.open().execute("INSERT INTO t VALUES(3,30)").unwrap();
++    assert!(matches!(reader.step().unwrap(), StepResult::Row));
++    assert_eq!(reader.row().unwrap().get::<i64>(0).unwrap(), 20);
++    assert!(matches!(reader.step().unwrap(), StepResult::Done));
++    drop(reader);
++    assert_eq!(conn.get_tx_state(), TransactionState::None);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(3)]]
++    );
++}

@@ -1,0 +1,1046 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index cc521012d22c29c72acc35c3344c419752364ca7..2865799c4f67ce9f336cf0dd14ed86d1a5d38df6 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -315,6 +315,7 @@ impl sqlite3 {
+         conn: Arc<turso_core::Connection>,
+         filename: CString,
+     ) -> Self {
++        conn.set_implicit_locale_collations(false);
+         #[cfg(feature = "csv")]
+         register_csv_module(&conn);
+         let inner = sqlite3Inner {
+diff --git a/bindings/c/tests/sqlite3_distinct_collation_tests.c b/bindings/c/tests/sqlite3_distinct_collation_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..5244380ba745a5475399fbe6e495e1468c7e3c2f
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_distinct_collation_tests.c
+@@ -0,0 +1,75 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++static unsigned unit(const unsigned char *p, int n, int encoding) {
++    if (encoding == SQLITE_UTF8) return p[n];
++    return encoding == SQLITE_UTF16LE ? p[n] | (unsigned)p[n+1] << 8
++                                     : (unsigned)p[n] << 8 | p[n+1];
++}
++static int compare(void *context, int na, const void *a, int nb, const void *b) {
++    int encoding = *(int *)context, stride = encoding == SQLITE_UTF8 ? 1 : 2;
++    int n = na < nb ? na : nb;
++    for (int i = 0; i < n; i += stride) {
++        unsigned x = unit(a, i, encoding), y = unit(b, i, encoding);
++        if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
++        if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
++        if (x != y) return x > y ? 1 : -1;
++    }
++    return (na > nb) - (na < nb);
++}
++static void query(sqlite3 *db, unsigned item, const char *sql) {
++    sqlite3_stmt *stmt = NULL;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
++    if (rc) fprintf(stderr, "%s: %d %s\n", sql, rc, sqlite3_errmsg(db));
++    int step = rc, rows = 0;
++    uint64_t hash = 0;
++    if (rc == SQLITE_OK) {
++        while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
++            assert(++rows < 100);
++            for (int col = 0; col < sqlite3_column_count(stmt); ++col) {
++                const unsigned char *p = sqlite3_column_text(stmt, col);
++                int n = sqlite3_column_bytes(stmt, col);
++                for (int i = 0; i < n; ++i) hash = (hash * 31 + p[i]) % 1000000007;
++                hash = (hash * 31 + 255) % 1000000007;
++            }
++        }
++    }
++    int finalized = sqlite3_finalize(stmt);
++    printf("{\"item\":%u,\"prepare\":%d,\"step\":%d,\"finalize\":%d,\"rows\":%d,\"hash\":%llu}\n",
++        item, rc, step, finalized, rows, (unsigned long long)hash);
++}
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int mode = atoi(argv[1]);
++    assert(mode >= 0 && mode < 6);
++    int encoding = mode % 3 + 1;
++    const char *scan = mode < 3 ? "NOT INDEXED" : "INDEXED BY ix";
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_collation(db, "app_order", encoding, &encoding, compare) == SQLITE_OK);
++    assert(sqlite3_exec(db, "CREATE TABLE t(x,y);"
++        "INSERT INTO t VALUES(NULL,0),(NULL,0),(1,0),(1.0,0),(2,1),"
++        "('a',0),('A',0),('aa',0),('AA',1),('b',1),('B',1),(X'61',1),(X'61',1);"
++        "CREATE INDEX ix ON t(x COLLATE app_order)", NULL, NULL, NULL) == SQLITE_OK);
++    const char *queries[] = {
++        "SELECT quote(x),typeof(x) FROM (SELECT DISTINCT x COLLATE app_order AS x FROM t %s) ORDER BY 2,1",
++        "SELECT count(DISTINCT x COLLATE app_order) FROM t %s",
++        "SELECT quote(x) FROM (SELECT DISTINCT x COLLATE app_order AS x FROM t %s ORDER BY x COLLATE BINARY)",
++        "SELECT quote(x),y FROM (SELECT DISTINCT x COLLATE app_order AS x,y FROM t %s) ORDER BY 2,1",
++        "SELECT y,count(DISTINCT x COLLATE app_order) FROM t %s GROUP BY y ORDER BY y",
++        "SELECT n,(SELECT count(DISTINCT x COLLATE app_order) FROM t %s WHERE y=n) FROM (SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 0)",
++        "SELECT quote(x) FROM (SELECT DISTINCT x COLLATE app_order AS x FROM t %s) ORDER BY x COLLATE BINARY LIMIT 3 OFFSET 2"
++    };
++    char sql[1024];
++    for (unsigned i = 0; i < sizeof(queries) / sizeof(queries[0]); ++i) {
++        snprintf(sql, sizeof(sql), queries[i], scan);
++        query(db, i, sql);
++    }
++    assert(sqlite3_exec(db, "CREATE TABLE saved(x); INSERT INTO saved SELECT DISTINCT x COLLATE app_order FROM t", NULL, NULL, NULL) == SQLITE_OK);
++    query(db, 7, "SELECT quote(x),typeof(x) FROM saved ORDER BY 2,1");
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_locale_registration_tests.c b/bindings/c/tests/sqlite3_locale_registration_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..15542975ff2f0bf35dda21cdbd76cef01433233f
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_locale_registration_tests.c
+@@ -0,0 +1,81 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static int compare(void *arg, int na, const void *a, int nb, const void *b) {
++    (void)arg;
++    int n = na < nb ? na : nb;
++    int cmp = n ? memcmp(a, b, (size_t)n) : 0;
++    return cmp ? cmp : (na > nb) - (na < nb);
++}
++static void exec_ok(sqlite3 *db, const char *sql) {
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (rc) fprintf(stderr, "%s: %d %s\n", sql, rc, sqlite3_errmsg(db));
++    assert(rc == SQLITE_OK);
++}
++static void query(sqlite3 *db, int phase, int item, const char *sql) {
++    sqlite3_stmt *stmt = NULL;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
++    if (rc) fprintf(stderr, "%s: %d %s\n", sql, rc, sqlite3_errmsg(db));
++    int step = rc, rows = 0, hash = 0;
++    if (rc == SQLITE_OK) {
++        while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
++            assert(++rows < 100);
++            const unsigned char *text = sqlite3_column_text(stmt, 0);
++            hash = (hash * 31 + (text ? text[0] : 0)) % 100000;
++        }
++    }
++    sqlite3_finalize(stmt);
++    printf("{\"phase\":%d,\"item\":%d,\"prepare\":%d,\"step\":%d,\"rows\":%d,\"hash\":%d}\n",
++        phase, item, rc, step, rows, hash);
++}
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    const char *names[] = {"en", "fr-FR", "en-US-u-kf-upper"};
++    int mode = atoi(argv[1]);
++    assert(mode >= 0 && mode < 3);
++    const char *name = names[mode];
++    const char *queries[] = {
++        "SELECT 'a'='A' COLLATE \"%s\"",
++        "SELECT x FROM q ORDER BY x COLLATE \"%s\"",
++        "SELECT DISTINCT x COLLATE \"%s\" FROM q",
++        "SELECT x FROM q GROUP BY x COLLATE \"%s\"",
++        "SELECT 'a' AS x UNION ALL SELECT 'A' ORDER BY x COLLATE \"%s\"",
++        "SELECT 'a' AS x UNION SELECT 'A' ORDER BY x COLLATE \"%s\"",
++        "CREATE TABLE t(x TEXT COLLATE \"%s\")",
++        "CREATE TABLE w(x TEXT COLLATE \"%s\" PRIMARY KEY) WITHOUT ROWID",
++        "CREATE INDEX ix ON q(x COLLATE \"%s\")",
++        "ALTER TABLE q ADD COLUMN added TEXT COLLATE \"%s\"",
++        "REINDEX \"%s\""
++    };
++    sqlite3 *a = NULL, *b = NULL;
++    assert(sqlite3_open(argv[2], &a) == SQLITE_OK);
++    char sql[512];
++    for (int phase = 0; phase < 3; ++phase) {
++        if (phase) assert(sqlite3_create_collation(a, name, SQLITE_UTF8, NULL,
++            phase == 1 ? compare : NULL) == SQLITE_OK);
++        exec_ok(a, "CREATE TABLE q(x TEXT); INSERT INTO q VALUES('a'),('A'),('b')");
++        for (unsigned i = 0; i < sizeof(queries) / sizeof(queries[0]); ++i) {
++            snprintf(sql, sizeof(sql), queries[i], name);
++            query(a, phase, (int)i, sql);
++        }
++        exec_ok(a, "DROP TABLE IF EXISTS t; DROP TABLE IF EXISTS w; DROP TABLE q");
++    }
++    assert(sqlite3_create_collation(a, name, SQLITE_UTF8, NULL, compare) == SQLITE_OK);
++    snprintf(sql, sizeof(sql), "CREATE TABLE t(x TEXT COLLATE \"%s\");"
++        "CREATE INDEX ix ON t(x); INSERT INTO t VALUES('a'),('A'),('b')", name);
++    exec_ok(a, sql);
++    assert(sqlite3_open(argv[2], &b) == SQLITE_OK);
++    query(b, 3, 0, "SELECT x FROM t NOT INDEXED");
++    query(b, 3, 1, "SELECT x FROM t ORDER BY x");
++    query(b, 3, 2, "SELECT x FROM t INDEXED BY ix ORDER BY x");
++    query(b, 3, 3, "INSERT INTO t VALUES('c')");
++    assert(sqlite3_create_collation(b, name, SQLITE_UTF8, NULL, compare) == SQLITE_OK);
++    query(b, 4, 0, "SELECT x FROM t ORDER BY x");
++    query(b, 4, 1, "INSERT INTO t VALUES('d')");
++    assert(sqlite3_close(b) == SQLITE_OK);
++    assert(sqlite3_close(a) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/connection.rs b/core/connection.rs
+index 48e3ea694cb11b759f2cbe2eb52583ce104ab5dd..9691e8c93f301c71c597af7c331bd648f52e318b 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -704,6 +704,7 @@ pub struct Connection {
+     /// Registering a new function does not reload an already checked schema.
+     pub(crate) schema_function_checks: Mutex<HashSet<usize>>,
+     pub(crate) collation_needed_handler: RwLock<Option<Arc<CollationNeededHandler>>>,
++    pub(crate) implicit_locale_collations: AtomicBool,
+     pub(crate) index_query_state: Mutex<index_collations::IndexQueryState>,
+     pub(crate) trusted_schema: AtomicBool,
+     /// A failed schema load must be retried before the next preparation
+@@ -2201,6 +2202,18 @@ impl Connection {
+         self.fk_pragma.load(Ordering::Acquire)
+     }
+ 
++    /// Enable Turso's implicit ICU locale names. SQLite-compatible embeddings
++    /// disable this extension and require application collation registrations.
++    pub fn set_implicit_locale_collations(&self, enabled: bool) {
++        if self
++            .implicit_locale_collations
++            .swap(enabled, Ordering::AcqRel)
++            != enabled
++        {
++            self.bump_prepare_context_generation();
++        }
++    }
++
+     /// Names the namespace whose objects the statements prepared from now on
+     /// drop one at a time, or None. An object of that namespace that depends
+     /// on a dropped object does not stop the drop, because it is dropped too.
+@@ -6319,11 +6332,11 @@ impl SymbolTable {
+     pub(crate) fn schema_collation(
+         &self,
+         collation: TextCollation,
+-        prefer_factory: bool,
++        require_registration: bool,
+     ) -> Result<TextCollation> {
+         let name = collation.name();
+         let Some(external) = self.collations.get(&crate::util::normalize_ident(&name)) else {
+-            return if prefer_factory && matches!(collation, TextCollation::Locale(_)) {
++            return if require_registration && matches!(collation, TextCollation::Locale(_)) {
+                 TextCollation::unresolved_name(&name)
+             } else {
+                 Ok(collation)
+diff --git a/core/database.rs b/core/database.rs
+index 58e442e43aa1dd0413fc2424faba82521a895759..8f99880d0633ada521b6ef30a6244e4fec8d9cb8 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3182,6 +3182,7 @@ impl Database {
+             schema_reparse_in_progress: AtomicBool::new(false),
+             schema_function_checks: Mutex::new(HashSet::default()),
+             collation_needed_handler: RwLock::new(None),
++            implicit_locale_collations: AtomicBool::new(true),
+             index_query_state: Mutex::new(Default::default()),
+             trusted_schema: AtomicBool::new(true),
+             schema_load_failed: Mutex::new(HashSet::default()),
+diff --git a/core/schema.rs b/core/schema.rs
+index 39facb15604647ba2d37ddca8c5e74239d0ca6bc..923ecdaba17813a4fbaaf35e0f583e9867eb0bc7 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -5514,21 +5514,21 @@ impl Schema {
+     pub(crate) fn bind_collations(
+         &self,
+         symbols: &SymbolTable,
+-        prefer_factory: bool,
++        require_registration: bool,
+     ) -> Result<Self> {
+         let mut schema = self.try_clone()?;
+         for namespace in schema.namespaces.values_mut() {
+             for entry in namespace.tables.values_mut() {
+                 if let Table::BTree(table) = entry.as_ref() {
+                     let mut table = table.as_ref().try_clone()?;
+-                    table.bind_collations(symbols, prefer_factory)?;
++                    table.bind_collations(symbols, require_registration)?;
+                     *entry = Arc::new(Table::BTree(Arc::new(table)));
+                 }
+             }
+             for indexes in namespace.indexes.values_mut() {
+                 for entry in indexes {
+                     let mut index = entry.as_ref().try_clone()?;
+-                    index.bind_collations(symbols, prefer_factory)?;
++                    index.bind_collations(symbols, require_registration)?;
+                     *entry = Arc::new(index);
+                 }
+             }
+@@ -5541,11 +5541,11 @@ impl BTreeTable {
+     pub(crate) fn bind_collations(
+         &mut self,
+         symbols: &SymbolTable,
+-        prefer_factory: bool,
++        require_registration: bool,
+     ) -> Result<()> {
+         for column in &mut self.columns {
+             let collation = column.collation.unwrap_or(TextCollation::Binary);
+-            let bound = symbols.schema_collation(collation, prefer_factory)?;
++            let bound = symbols.schema_collation(collation, require_registration)?;
+             if bound != collation {
+                 column.collation = Some(bound);
+             }
+@@ -5553,7 +5553,8 @@ impl BTreeTable {
+         for set in &mut self.unique_sets {
+             for column in &mut set.columns {
+                 if let Some(collation) = column.collation {
+-                    column.collation = Some(symbols.schema_collation(collation, prefer_factory)?);
++                    column.collation =
++                        Some(symbols.schema_collation(collation, require_registration)?);
+                 }
+             }
+         }
+@@ -5565,7 +5566,7 @@ impl Index {
+     pub(crate) fn bind_collations(
+         &mut self,
+         symbols: &SymbolTable,
+-        prefer_factory: bool,
++        require_registration: bool,
+     ) -> Result<()> {
+         for column in self.columns.iter_mut().chain(
+             self.primary_key
+@@ -5574,11 +5575,11 @@ impl Index {
+         ) {
+             if let CollationSeq::Text(collation) = column.collation {
+                 column.collation =
+-                    CollationSeq::Text(symbols.schema_collation(collation, prefer_factory)?);
++                    CollationSeq::Text(symbols.schema_collation(collation, require_registration)?);
+             }
+             if let Some(collation) = column.explicit_collation {
+                 column.explicit_collation =
+-                    Some(symbols.schema_collation(collation, prefer_factory)?);
++                    Some(symbols.schema_collation(collation, require_registration)?);
+             }
+         }
+         Ok(())
+diff --git a/core/translate/catalog.rs b/core/translate/catalog.rs
+index 67f1b006caaf1b8d88453e4b7ddf6e70a0078a39..ac68bf54f148efdf9cc75e04e3053c127d1d5711 100644
+--- a/core/translate/catalog.rs
++++ b/core/translate/catalog.rs
+@@ -171,15 +171,15 @@ impl<'a> CatalogContext<'a> {
+     }
+ 
+     pub(crate) fn bind_schema_collations(&mut self) -> Result<()> {
+-        let prefer_factory = self.has_collation_factory();
+-        // SQLite asks its factory for locale-like names too. Keep those names
+-        // unresolved until a comparison actually needs an implementation.
+-        if self.symbol_table.collations.is_empty() && !prefer_factory {
++        let require_registration = self.requires_collation_registration();
++        // SQLite requires registrations for locale-like names too. Keep those
++        // names unresolved until a comparison needs an implementation.
++        if self.symbol_table.collations.is_empty() && !require_registration {
+             return Ok(());
+         }
+         self.bound_schema = Some(Arc::new(
+             self.schema
+-                .bind_collations(self.symbol_table, prefer_factory)?,
++                .bind_collations(self.symbol_table, require_registration)?,
+         ));
+         let mut ids: Vec<_> = self
+             .attached_databases
+@@ -193,7 +193,7 @@ impl<'a> CatalogContext<'a> {
+         }
+         for id in ids {
+             let schema = self.cached_non_main_schema(id);
+-            let bound = schema.bind_collations(self.symbol_table, prefer_factory)?;
++            let bound = schema.bind_collations(self.symbol_table, require_registration)?;
+             self.non_main_schema_cache
+                 .borrow_mut()
+                 .insert(id, Arc::new(bound));
+@@ -420,16 +420,20 @@ impl<'a> CatalogContext<'a> {
+         if let Some(collation) = self.symbol_table.resolve_collation(name)? {
+             return Ok(collation);
+         }
+-        let collation = TextCollation::new(name)?;
+-        if matches!(collation, TextCollation::Locale(_)) && self.has_collation_factory() {
+-            return Err(crate::LimboError::MissingCollation(name.to_string()));
++        if self.requires_collation_registration() {
++            return TextCollation::builtin(name)
++                .ok_or_else(|| crate::LimboError::MissingCollation(name.to_string()));
+         }
+-        Ok(collation)
++        TextCollation::new(name)
+     }
+ 
+-    pub(crate) fn has_collation_factory(&self) -> bool {
+-        self.connection
+-            .is_some_and(|connection| connection.collation_needed_handler.read().is_some())
++    pub(crate) fn requires_collation_registration(&self) -> bool {
++        self.connection.is_some_and(|connection| {
++            !connection
++                .implicit_locale_collations
++                .load(crate::sync::atomic::Ordering::Acquire)
++                || connection.collation_needed_handler.read().is_some()
++        })
+     }
+ 
+     /// Access schema for a database using a closure pattern to avoid cloning
+diff --git a/core/translate/collate.rs b/core/translate/collate.rs
+index 8385a8c155d55cae2d65226917fdf4b1276e3bc5..1dd34fbcc5f7cd375614e04480606ee8f13fe17a 100644
+--- a/core/translate/collate.rs
++++ b/core/translate/collate.rs
+@@ -321,11 +321,8 @@ impl TextCollation {
+ 
+     /// The collation named in a COLLATE clause.
+     pub fn new(collation: &str) -> crate::Result<Self> {
+-        match crate::util::normalize_ident(collation).as_str() {
+-            "binary" => return Ok(Self::Binary),
+-            "nocase" => return Ok(Self::NoCase),
+-            "rtrim" => return Ok(Self::Rtrim),
+-            _ => {}
++        if let Some(builtin) = Self::builtin(collation) {
++            return Ok(builtin);
+         }
+ 
+         LocaleCollationRegistry::global()
+@@ -333,6 +330,15 @@ impl TextCollation {
+             .map(Self::Locale)
+     }
+ 
++    pub(crate) fn builtin(name: &str) -> Option<Self> {
++        match crate::util::normalize_ident(name).as_str() {
++            "binary" => Some(Self::Binary),
++            "nocase" => Some(Self::NoCase),
++            "rtrim" => Some(Self::Rtrim),
++            _ => None,
++        }
++    }
++
+     pub fn name(self) -> String {
+         match self {
+             Self::Binary => "Binary".to_string(),
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index 4f62afd026ff243466a2a000dba3bb5a3657bb48..52e148361334120404290199b0268bd18fdce2eb 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -849,10 +849,22 @@ fn resolve_reindex_targets(
+ 
+     let normalized_name = normalize_ident(name.name.as_str());
+     if name.namespace.is_none() {
+-        let collation = resolver
+-            .resolve_collation(&normalized_name)
+-            .ok()
+-            .map(CollationSeq::Text);
++        // REINDEX recognizes registered names even after their comparator is
++        // removed. It only needs an implementation when an index is rebuilt.
++        let collation = if resolver
++            .symbol_table
++            .collations
++            .contains_key(&normalized_name)
++        {
++            Some(CollationSeq::Text(TextCollation::unresolved_name(
++                &normalized_name,
++            )?))
++        } else {
++            resolver
++                .resolve_collation(&normalized_name)
++                .ok()
++                .map(CollationSeq::Text)
++        };
+         if let Some(collation) = collation {
+             let targets = collect_reindex_targets_by_collation(resolver, connection, collation);
+             if !targets.is_empty()
+@@ -1059,7 +1071,12 @@ fn index_matches_collation(index: &Index, collation: CollationSeq) -> bool {
+     index
+         .columns
+         .iter()
+-        .any(|column| column.collation == collation)
++        .any(|column| match (column.collation, collation) {
++            (CollationSeq::Text(left), CollationSeq::Text(right)) => {
++                left.name().eq_ignore_ascii_case(&right.name())
++            }
++            (left, right) => left == right,
++        })
+ }
+ 
+ pub fn resolve_sorted_columns(
+diff --git a/core/translate/plan.rs b/core/translate/plan.rs
+index 880722ae8386973eb6a800c7eea8dee6465dcb99..82dd4e426d619ea1f2cacd620b1e74896e472809 100644
+--- a/core/translate/plan.rs
++++ b/core/translate/plan.rs
+@@ -6,9 +6,10 @@ use crate::{
+     alloc::{self, TursoIteratorExt, TursoTryWithCapacityExt, TursoVecExt},
+     function::{AccumulatorFunc, AggFunc},
+     schema::{
+-        BTreeTable, ColDef, Column, FromClauseSubquery, Index, ParenthesizedJoinColumnSource,
+-        ParenthesizedJoinColumnVisibility, PseudoCursorType, RecursiveCteInput, Table,
+-        ROWID_SENTINEL, SCHEMA_TABLE_NAME_ALT, TEMP_SCHEMA_TABLE_NAME_ALT,
++        BTreeTable, ColDef, Column, FromClauseSubquery, Index, IndexColumn,
++        ParenthesizedJoinColumnSource, ParenthesizedJoinColumnVisibility, PseudoCursorType,
++        RecursiveCteInput, Table, ROWID_SENTINEL, SCHEMA_TABLE_NAME_ALT,
++        TEMP_SCHEMA_TABLE_NAME_ALT,
+     },
+     translate::{
+         collate::{expr_text_collation, CollationSeq},
+@@ -28,7 +29,7 @@ use crate::{
+     vdbe::{
+         affinity::{self, Affinity},
+         builder::{CursorKey, CursorType, ProgramBuilder, Subroutine},
+-        insn::{CmpInsFlags, HashDistinctData, Insn},
++        insn::{CmpInsFlags, HashDistinctData, IdxInsertFlags, Insn},
+         BranchOffset, CursorID,
+     },
+     Result, VirtualTable, MAIN_DB_ID, TEMP_DB_ID,
+@@ -938,6 +939,9 @@ pub enum DistinctMethod {
+     Hash {
+         hash_table_id: usize,
+     },
++    BTree {
++        cursor_id: CursorID,
++    },
+     Ordered {
+         previous_key_reg: usize,
+         has_previous_reg: usize,
+@@ -961,14 +965,37 @@ impl DistinctCtx {
+         collations: Vec<CollationSeq>,
+         ordered: bool,
+     ) -> Result<Self> {
+-        if let Some(collation) = collations.iter().find(|collation| !collation.can_hash()) {
+-            crate::bail_parse_error!("DISTINCT does not support the custom collation {collation}");
+-        }
+         let method = if ordered {
+             DistinctMethod::Ordered {
+                 previous_key_reg: program.alloc_registers(collations.len()),
+                 has_previous_reg: program.alloc_register(),
+             }
++        } else if collations.iter().any(|collation| !collation.can_hash()) {
++            // Application collations provide comparison but no compatible hash.
++            // A temporary index preserves their equality and error semantics.
++            let columns = collations
++                .iter()
++                .enumerate()
++                .map(|(i, collation)| IndexColumn::new(String::new(), i, *collation))
++                .try_collect::<Vec<_>>()?;
++            let index = Arc::new(Index {
++                declared_name: None,
++                primary_key: None,
++                name: String::new(),
++                table_name: String::new(),
++                root_page: 0,
++                columns,
++                unique: false,
++                ephemeral: true,
++                has_rowid: false,
++                where_clause: None,
++                index_method: None,
++                on_conflict: None,
++                constraint_name: None,
++            });
++            DistinctMethod::BTree {
++                cursor_id: program.alloc_cursor_id(CursorType::BTreeIndex(index)),
++            }
+         } else {
+             DistinctMethod::Hash {
+                 hash_table_id: program.alloc_hash_table_id(),
+@@ -988,6 +1015,12 @@ impl DistinctCtx {
+     // a subquery can run many times, so we reset every time
+     pub fn emit_reset(&self, program: &mut ProgramBuilder) {
+         match &self.method {
++            DistinctMethod::BTree { cursor_id } => {
++                program.emit_insn(Insn::OpenEphemeral {
++                    cursor_id: *cursor_id,
++                    is_table: false,
++                });
++            }
+             DistinctMethod::Hash { hash_table_id } => {
+                 program.emit_insn(Insn::HashClear {
+                     hash_table_id: *hash_table_id,
+@@ -1011,6 +1044,29 @@ impl DistinctCtx {
+         start_reg: usize,
+     ) {
+         match &self.method {
++            DistinctMethod::BTree { cursor_id } => {
++                program.emit_insn(Insn::Found {
++                    cursor_id: *cursor_id,
++                    target_pc: self.label_on_conflict,
++                    record_reg: start_reg,
++                    num_regs,
++                });
++                let record_reg = program.alloc_register();
++                program.emit_insn(Insn::MakeRecord {
++                    start_reg: start_reg as u32,
++                    count: num_regs as u32,
++                    dest_reg: record_reg as u32,
++                    index_name: None,
++                    affinity_str: None,
++                });
++                program.emit_insn(Insn::IdxInsert {
++                    cursor_id: *cursor_id,
++                    record_reg,
++                    unpacked_start: Some(start_reg),
++                    unpacked_count: Some(num_regs as u32),
++                    flags: IdxInsertFlags::new().no_op_duplicate().use_seek(true),
++                });
++            }
+             DistinctMethod::Hash { hash_table_id } => {
+                 program.emit_insn(Insn::HashDistinct {
+                     data: Box::new(HashDistinctData {
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index b9af1c4bc22a71427f26ce954460847e02275c99..7371aba6b5df40484537353123f224a70ee8d857 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -1485,7 +1485,7 @@ pub fn translate_create_table(
+     )?;
+     table.bind_collations(
+         resolver.catalog.symbol_table,
+-        resolver.catalog.has_collation_factory(),
++        resolver.catalog.requires_collation_registration(),
+     )?;
+     // FIXME(pg-catalog): HACK. See refuse_timestamp_timestamptz_comparison_in_schema_expr.
+     for column in table.columns() {
+diff --git a/core/translate/select.rs b/core/translate/select.rs
+index 7089d2d7f66246feab70191c024a668aa8f4e0e8..e0eed7931d0d64fe11410a2749a596ec832c41f4 100644
+--- a/core/translate/select.rs
++++ b/core/translate/select.rs
+@@ -13,7 +13,7 @@ use crate::schema::{Column, Table};
+ use crate::security::policy::Command;
+ use crate::stack::trace_stack;
+ use crate::sync::Arc;
+-use crate::translate::collate::{compound_order_by_collation, CollationSeq, TextCollation};
++use crate::translate::collate::{compound_order_by_collation, CollationSeq};
+ use crate::translate::emitter::{OperationMode, Resolver};
+ use crate::translate::expr::expr_type::select_column_type;
+ use crate::translate::expr::{
+@@ -1974,7 +1974,7 @@ fn resolve_compound_order_by_expr(
+             let collation = compound_order_by_collation(
+                 all_plans,
+                 col_idx,
+-                TextCollation::new(collation_name.as_str())?,
++                resolver.resolve_collation(collation_name.as_str())?,
+                 resolver,
+             )?;
+             return Ok((col_idx, Some(collation)));
+diff --git a/docs/sql-reference/expressions.mdx b/docs/sql-reference/expressions.mdx
+index 8a6005dfc43430798f5d1141e56c3c1c0528c901..90e6c3656c8a4182fc822a4d346a46cf8452b7c1 100644
+--- a/docs/sql-reference/expressions.mdx
++++ b/docs/sql-reference/expressions.mdx
+@@ -264,6 +264,20 @@ Callback argument spelling follows the SQL lookup or stored schema name.
+ Compilation releases its symbol-table lock before invoking the factory and retries
+ with the resulting registrations. Schema metadata reads alone do not invoke it.
+ 
++The SQLite C API requires registration for locale names such as `en` and `fr-FR`,
++even when no factory is installed. Missing registrations report a missing
++collation when a comparison requires one. Compound SELECT ordering uses the same
++registered comparator as ordinary ordering. Core embeddings can retain Turso's
++implicit ICU locale extension; SQLite-compatible embeddings disable it through
++`Connection::set_implicit_locale_collations(false)`.
++
++`DISTINCT` and distinct aggregate arguments accept application collations.
++Unordered input uses a temporary ordered index when a collation has no hash
++function. Ordered input compares adjacent keys. Both paths preserve NULL and
++numeric equality and propagate errors from a fallible comparator. `REINDEX`
++recognizes a registered name after its comparator is removed, and requires the
++comparator only when it rebuilds an index using that name.
++
+ A rowid-table scan that does not compare text can read a column without its
+ custom collation. A comparison requires the registration. If preparation finds
+ an index whose collation is missing, that connection disables the index for
+diff --git a/testing/logical-model/cursor_tests.rs b/testing/logical-model/cursor_tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e5f1c930587f8290a68bf95860cd68768edc0ea8
+--- /dev/null
++++ b/testing/logical-model/cursor_tests.rs
+@@ -0,0 +1,75 @@
++use super::*;
++use turso_core::types::KeyInfo;
++
++#[test]
++fn comparison_failure_preserves_rows_and_cursor_position() {
++    let record = ImmutableRecord::from_values([Value::build_text("a")].iter(), 1).unwrap();
++    let entry = Entry {
++        rowid: None,
++        payload: record.get_payload().to_vec(),
++    };
++    let rows = vec![
++        entry.clone(),
++        Entry {
++            rowid: None,
++            payload: vec![0xff],
++        },
++    ];
++    let original: Vec<_> = rows.iter().map(|row| row.payload.clone()).collect();
++    let model = Model::new();
++    let session = ModelSession {
++        model,
++        local: Arc::new(Mutex::new(Local::default())),
++    };
++    assert!(matches!(session.begin(true).unwrap(), IOResult::Done(())));
++    session
++        .image(|image| {
++            image.trees.insert(2, rows);
++            Ok(())
++        })
++        .unwrap();
++    let mut cursor = ModelCursor {
++        session,
++        tree: 2,
++        info: Some(Arc::new(
++            IndexInfo::new(
++                [KeyInfo {
++                    sort_order: turso_core::ast::SortOrder::Asc,
++                    collation: turso_core::CollationSeq::BINARY,
++                    nulls_order: None,
++                }],
++                false,
++                1,
++                false,
++            )
++            .unwrap(),
++        )),
++        key: None,
++        record: None,
++        valid: false,
++        null: false,
++        pending_insert: false,
++    };
++    cursor.position(Some(entry.clone()));
++    // The first row matches. A later malformed row must fail before removal.
++    assert!(cursor.delete().is_err());
++    assert!(
++        cursor
++            .insert(&BTreeKey::new_index_key(record.as_record_ref()))
++            .is_err()
++    );
++    assert!(cursor.next().is_err());
++    assert!(cursor.prev().is_err());
++    assert!(cursor.valid);
++    assert_eq!(cursor.key.as_ref().unwrap().payload, entry.payload);
++    assert_eq!(
++        cursor
++            .session
++            .image(|image| Ok(image.trees[&2]
++                .iter()
++                .map(|row| row.payload.clone())
++                .collect::<Vec<_>>()))
++            .unwrap(),
++        original
++    );
++}
+diff --git a/testing/logical-model/mod.rs b/testing/logical-model/mod.rs
+index bf814b4a5280c54a3c9ae860ab2b9367bb6f2cca..bbcca8b1f8292d8d45f2c815f5de2b0a8aa1a48f 100644
+--- a/testing/logical-model/mod.rs
++++ b/testing/logical-model/mod.rs
+@@ -14,6 +14,12 @@ use turso_core::{
+ };
+ use turso_sqlite::SqliteDialect;
+ 
++// Share the fallible sorter without adding a production API for this test model.
++#[cfg(test)]
++mod cursor_tests;
++#[allow(dead_code)]
++#[path = "../../core/fallible_compare.rs"]
++mod fallible_compare;
+ mod integrity;
+ #[cfg(test)]
+ mod integrity_tests;
+@@ -716,24 +722,35 @@ impl ModelCursor {
+         let mut rows = self
+             .session
+             .image(|image| Ok(image.trees[&self.tree].clone()))?;
+-        rows.sort_by(|left, right| self.compare(left, right));
++        fallible_compare::try_stable_sort_by(&mut rows, |left, right| self.compare(left, right))?;
+         Ok(rows)
+     }
+-    pub(crate) fn compare(&self, left: &Entry, right: &Entry) -> Ordering {
++    pub(crate) fn compare(&self, left: &Entry, right: &Entry) -> Result<Ordering> {
+         match &self.info {
+-            None => left.rowid.cmp(&right.rowid),
++            None => Ok(left.rowid.cmp(&right.rowid)),
+             Some(info) => {
+                 let record = ImmutableRecord::from_bin_record(right.payload.clone());
+                 compare_record(
+                     &left.payload,
+-                    record.get_values().unwrap().into_iter(),
++                    record.get_values()?.into_iter(),
+                     info,
+                     Ordering::Equal,
+                 )
+-                .unwrap()
+             }
+         }
+     }
++    fn remove_equal(&self, rows: &mut Vec<Entry>, key: &Entry) -> Result<()> {
++        // Decide every removal before changing the image. A comparator can
++        // fail after matching an earlier row, including during replacement.
++        let mut keep = Vec::new();
++        keep.try_reserve_exact(rows.len())?;
++        for row in rows.iter() {
++            keep.push(!self.compare(row, key)?.is_eq());
++        }
++        let mut keep = keep.into_iter();
++        rows.retain(|_| keep.next().unwrap());
++        Ok(())
++    }
+     pub(crate) fn position(&mut self, entry: Option<Entry>) {
+         self.valid = entry.is_some();
+         self.record = entry
+@@ -787,26 +804,29 @@ impl CursorTrait for ModelCursor {
+         Ok(IOResult::Done(()))
+     }
+     fn next(&mut self) -> IOResultOr<()> {
+-        let row = match &self.key {
+-            Some(key) => self
+-                .rows()?
+-                .into_iter()
+-                .find(|row| self.compare(row, key).is_gt()),
+-            None => None,
+-        };
+-        self.position(row);
++        let mut found = None;
++        if let Some(key) = &self.key {
++            for row in self.rows()? {
++                if self.compare(&row, key)?.is_gt() {
++                    found = Some(row);
++                    break;
++                }
++            }
++        }
++        self.position(found);
+         Ok(IOResult::Done(()))
+     }
+     fn prev(&mut self) -> IOResultOr<()> {
+-        let row = match &self.key {
+-            Some(key) => self
+-                .rows()?
+-                .into_iter()
+-                .rev()
+-                .find(|row| self.compare(row, key).is_lt()),
+-            None => None,
+-        };
+-        self.position(row);
++        let mut found = None;
++        if let Some(key) = &self.key {
++            for row in self.rows()?.into_iter().rev() {
++                if self.compare(&row, key)?.is_lt() {
++                    found = Some(row);
++                    break;
++                }
++            }
++        }
++        self.position(found);
+         Ok(IOResult::Done(()))
+     }
+     fn rowid(&mut self) -> IOResultOr<Option<i64>> {
+@@ -892,7 +912,8 @@ impl CursorTrait for ModelCursor {
+         };
+         self.session.image(|image| {
+             let rows = image.trees.get_mut(&self.tree).unwrap();
+-            rows.retain(|row| !self.compare(row, &entry).is_eq());
++            rows.try_reserve(1)?;
++            self.remove_equal(rows, &entry)?;
+             rows.push(entry.clone());
+             Ok(())
+         })?;
+@@ -920,14 +941,8 @@ impl CursorTrait for ModelCursor {
+             return Err(LimboError::ReadOnly.into());
+         }
+         let key = self.key.as_ref().unwrap();
+-        self.session.image(|image| {
+-            image
+-                .trees
+-                .get_mut(&self.tree)
+-                .unwrap()
+-                .retain(|row| !self.compare(row, key).is_eq());
+-            Ok(())
+-        })?;
++        self.session
++            .image(|image| self.remove_equal(image.trees.get_mut(&self.tree).unwrap(), key))?;
+         self.valid = false;
+         self.record = None;
+         self.session.event("delete")?;
+diff --git a/tests/integration/custom_types.rs b/tests/integration/custom_types.rs
+index 364b115151b5e4f257244b0939377d8c2cb94086..b8391112a2df7f32e30b3715958a6407e75a0384 100644
+--- a/tests/integration/custom_types.rs
++++ b/tests/integration/custom_types.rs
+@@ -3028,6 +3028,19 @@ mod tests {
+             "comparisons of typed values that use a text collation:\n{}",
+             failures.join("\n")
+         );
++        conn.execute("INSERT INTO t(n) VALUES(10),(9.5); INSERT INTO u(m) VALUES(12)")
++            .unwrap();
++        assert_eq!(
++            crate::common::limbo_exec_rows(
++                &conn,
++                "SELECT n < 10 FROM (SELECT n FROM t UNION ALL SELECT m FROM u ORDER BY 1)",
++            ),
++            vec![
++                vec![rusqlite::types::Value::Integer(1)],
++                vec![rusqlite::types::Value::Integer(0)],
++                vec![rusqlite::types::Value::Integer(0)],
++            ]
++        );
+     }
+ 
+     /// Each query, with the number of its instructions that compare values the
+@@ -3066,8 +3079,8 @@ mod tests {
+         ("SELECT n FROM t UNION SELECT m FROM u", 0),
+         ("SELECT n FROM t INTERSECT SELECT m FROM u", 0),
+         ("SELECT n FROM t EXCEPT SELECT m FROM u", 0),
+-        // The sorter's last key is the sequence number of the row.
+-        ("SELECT n FROM t UNION ALL SELECT m FROM u ORDER BY 1", 1),
++        // Ordered compound inputs merge with the numeric comparator.
++        ("SELECT n FROM t UNION ALL SELECT m FROM u ORDER BY 1", 0),
+         ("SELECT a FROM t UNION SELECT a FROM t", 0),
+         // window
+         ("SELECT min(n) OVER (PARTITION BY a ORDER BY b) FROM t", 0),
+diff --git a/tests/integration/external_apis.rs b/tests/integration/external_apis.rs
+index 17393eec111fc1b50194bc21895ae8a6cdbd60be..1873abd7838f4b64559069363151f7cee1547401 100644
+--- a/tests/integration/external_apis.rs
++++ b/tests/integration/external_apis.rs
+@@ -1126,18 +1126,13 @@ fn custom_collations_cover_dotnet_create_collation_cases(
+     );
+     assert_eq!(min_max, vec![("ALPHA".to_string(), "Gamma".to_string())]);
+ 
+-    let err = conn
+-        .execute("CREATE TABLE bad(value TEXT COLLATE dotnet_nocase)")
+-        .unwrap_err();
+-    assert!(err
+-        .to_string()
+-        .contains("custom collations are not supported"));
+-    let err = conn
+-        .execute("CREATE INDEX bad_idx ON names(value COLLATE dotnet_nocase)")
+-        .unwrap_err();
+-    assert!(err
+-        .to_string()
+-        .contains("custom collations are not supported"));
++    conn.execute("CREATE TABLE stored(value TEXT COLLATE dotnet_nocase)")?;
++    conn.execute("INSERT INTO stored SELECT value FROM names")?;
++    conn.execute("CREATE INDEX stored_idx ON stored(value)")?;
++    let stored: Vec<(String,)> = conn.exec_rows(
++        "SELECT value FROM stored INDEXED BY stored_idx ORDER BY value, value COLLATE BINARY",
++    );
++    assert_eq!(stored, ordered);
+ 
+     conn.execute("CREATE TABLE left_values(value TEXT)")?;
+     conn.execute("CREATE TABLE right_values(value TEXT)")?;
+@@ -1332,19 +1327,20 @@ fn grouping_in_union_and_joins_compare_with_a_custom_collation(
+         assert_eq!(limbo_exec_rows(&conn, sql), expected, "{sql}");
+     }
+ 
+-    // DISTINCT finds duplicates with a hash table, which cannot hash values
+-    // so that the callback's equal values get equal hashes.
+-    for sql in [
+-        "SELECT DISTINCT value COLLATE dotnet_nocase FROM names",
+-        "SELECT count(DISTINCT value COLLATE dotnet_nocase) FROM names",
+-    ] {
+-        let err = conn.execute(sql).unwrap_err();
+-        assert!(
+-            err.to_string()
+-                .contains("DISTINCT does not support the custom collation dotnet_nocase"),
+-            "{sql}: {err}"
+-        );
+-    }
++    assert_eq!(
++        limbo_exec_rows(
++            &conn,
++            "SELECT DISTINCT value COLLATE dotnet_nocase FROM names ORDER BY 1 COLLATE BINARY"
++        ),
++        text_rows(&["ALPHA", "Gamma", "beta"])
++    );
++    assert_eq!(
++        limbo_exec_rows(
++            &conn,
++            "SELECT count(DISTINCT value COLLATE dotnet_nocase) FROM names"
++        ),
++        int_rows(&[3])
++    );
+     conn.unregister_external_collation("dotnet_nocase");
+     Ok(())
+ }
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index bc7bb968ce9d7fce41a4fb481573aba05be12368..eb66af2e0f9437105fe7f9c2870db793bf9c9ea6 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -9262,7 +9262,6 @@ fn logical_checkpoint_reports_busy_and_propagates_storage_failure() {
+     conn.execute("PRAGMA wal_checkpoint").unwrap();
+ }
+ 
+-
+ #[test]
+ fn logical_rolled_back_writer_done_reset_keeps_successor_reader() {
+     logical_rolled_back_writer_finish_keeps_successor_reader(0);
+@@ -9289,9 +9288,7 @@ fn logical_rolled_back_writer_finish_keeps_successor_reader(finish: u8) {
+             let mut writers = Vec::new();
+             for _ in 0..generations {
+                 conn.execute("BEGIN; INSERT INTO t VALUES(99,990)").unwrap();
+-                let mut old = conn
+-                    .prepare("UPDATE t SET v=v+100 RETURNING id,v")
+-                    .unwrap();
++                let mut old = conn.prepare("UPDATE t SET v=v+100 RETURNING id,v").unwrap();
+                 assert!(matches!(old.step().unwrap(), StepResult::Row));
+                 conn.execute("ROLLBACK").unwrap();
+                 writers.push(old);
+@@ -9300,7 +9297,9 @@ fn logical_rolled_back_writer_finish_keeps_successor_reader(finish: u8) {
+             let mut reader = conn.prepare("SELECT id FROM t ORDER BY id").unwrap();
+             assert!(matches!(reader.step().unwrap(), StepResult::Row));
+             assert_eq!(reader.row().unwrap().get::<i64>(0).unwrap(), 1);
+-            model.yield_commit.store(yield_commit, AtomicOrdering::SeqCst);
++            model
++                .yield_commit
++                .store(yield_commit, AtomicOrdering::SeqCst);
+             while let Some(mut writer) = writers.pop() {
+                 match finish {
+                     0 => {
+@@ -9328,7 +9327,10 @@ fn logical_rolled_back_writer_finish_keeps_successor_reader(finish: u8) {
+             drop(reader);
+             assert_eq!(
+                 super::common::limbo_exec_rows(&model.open(), "SELECT count(*),sum(v) FROM t"),
+-                vec![vec![rusqlite::types::Value::Integer(4), rusqlite::types::Value::Integer(150)]]
++                vec![vec![
++                    rusqlite::types::Value::Integer(4),
++                    rusqlite::types::Value::Integer(150)
++                ]]
+             );
+         }
+     }
+@@ -9339,3 +9341,52 @@ fn logical_fallible_collation_aborts_partial_writes() {
+     let model = Model::new();
+     super::common::collation_failures::assert_fallible_collation_writes(&model.open());
+ }
++
++#[test]
++fn logical_custom_distinct_propagates_comparison_errors() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v TEXT); INSERT INTO t VALUES('a'),('b'),('a')")
++        .unwrap();
++    let fault = super::common::collation_failures::register_collation_fault(&conn);
++    for sql in [
++        "SELECT DISTINCT v COLLATE failure FROM t",
++        "SELECT count(DISTINCT v COLLATE failure) FROM t",
++        "SELECT DISTINCT v COLLATE failure FROM t ORDER BY v COLLATE failure",
++    ] {
++        fault.arm(1);
++        let result = conn.execute(sql);
++        assert!(
++            matches!(result, Err(turso_core::LimboError::OutOfMemory)),
++            "{sql}: {result:?}"
++        );
++        fault.arm(0);
++        conn.execute(sql).unwrap();
++    }
++    conn.execute("CREATE INDEX ix ON t(v COLLATE failure)")
++        .unwrap();
++    let sql = "SELECT DISTINCT v COLLATE failure FROM t INDEXED BY ix";
++    fault.arm(1);
++    assert!(matches!(
++        conn.execute(sql),
++        Err(turso_core::LimboError::OutOfMemory)
++    ));
++    fault.arm(0);
++    conn.execute(sql).unwrap();
++}
++
++#[test]
++fn logical_implicit_locale_policy_invalidates_prepared_statements() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v TEXT COLLATE en); INSERT INTO t VALUES('a'),('b')")
++        .unwrap();
++    let mut stmt = conn.prepare("SELECT v FROM t ORDER BY v").unwrap();
++    conn.set_implicit_locale_collations(false);
++    assert!(stmt.run_with_row_callback(|_| Ok(())).is_err());
++    drop(stmt);
++    conn.execute("SELECT v FROM t").unwrap();
++    assert!(conn.execute("SELECT v FROM t ORDER BY v").is_err());
++    conn.set_implicit_locale_collations(true);
++    conn.execute("SELECT v FROM t ORDER BY v").unwrap();
++}

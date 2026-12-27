@@ -63,6 +63,7 @@ impl Journal for Log {
 fn schema(owner: u32, nodes: u32) -> Arc<Schema> {
     Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "data".into(),
             kind: Kind::Governed,

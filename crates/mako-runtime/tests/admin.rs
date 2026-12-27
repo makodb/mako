@@ -33,6 +33,7 @@ fn configs(root: &std::path::Path) -> Vec<Config> {
             nodes: 2,
             listen: peers[&owner].clone(),
             tables: vec![TableSpec {
+                access: Default::default(),
                 id: 1,
                 name: "default".into(),
                 kind: Kind::Governed,

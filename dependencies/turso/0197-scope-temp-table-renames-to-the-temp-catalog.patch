@@ -1,0 +1,268 @@
+From 52cc12671d8d512bc31bccf67fd52ef06700f456 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 11:08:27 +0000
+Subject: [PATCH] sqlite: scope TEMP table renames to the TEMP catalog
+
+---
+ core/function.rs                              |   4 +-
+ .../schema/sqlite_schema_alter_rows.rs        |   4 +-
+ core/vdbe/execute.rs                          | 102 +++++++++++++-----
+ tests/integration/logical_storage.rs          |  33 ++++++
+ 4 files changed, 112 insertions(+), 31 deletions(-)
+
+diff --git a/core/function.rs b/core/function.rs
+index 80d15c481..a097a49a3 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -2058,7 +2058,7 @@ impl Display for MathFunc {
+ #[derive(Debug, Clone)]
+ pub enum AlterTableFunc {
+     FormatColumnSql,
+-    RenameTable,
++    RenameTable { temporary: bool },
+     AlterColumn,
+     RenameColumn,
+ }
+@@ -2067,7 +2067,7 @@ impl Display for AlterTableFunc {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         match self {
+             AlterTableFunc::FormatColumnSql => write!(f, "limbo_format_column_sql"),
+-            AlterTableFunc::RenameTable => write!(f, "limbo_rename_table"),
++            AlterTableFunc::RenameTable { .. } => write!(f, "limbo_rename_table"),
+             AlterTableFunc::RenameColumn => write!(f, "limbo_rename_column"),
+             AlterTableFunc::AlterColumn => write!(f, "limbo_alter_column"),
+         }
+diff --git a/core/translate/schema/sqlite_schema_alter_rows.rs b/core/translate/schema/sqlite_schema_alter_rows.rs
+index 45bf40a53..47db83c26 100644
+--- a/core/translate/schema/sqlite_schema_alter_rows.rs
++++ b/core/translate/schema/sqlite_schema_alter_rows.rs
+@@ -40,7 +40,9 @@ pub(super) fn emit_rename_table_rows(
+     emit_rewrite_of_every_row(
+         program,
+         ctx,
+-        AlterTableFunc::RenameTable,
++        AlterTableFunc::RenameTable {
++            temporary: ctx.database_id == TEMP_DB_ID,
++        },
+         &[
+             old_name_argument.to_string(),
+             stored_new_name.to_string(),
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index a9edf878e..5a2257461 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -11921,7 +11921,9 @@ pub fn op_function(
+ 
+             let (new_name, new_tbl_name, new_sql) = match alter_func {
+                 AlterTableFunc::FormatColumnSql => unreachable!("handled above"),
+-                AlterTableFunc::RenameTable => {
++                AlterTableFunc::RenameTable {
++                    temporary: temp_schema,
++                } => {
+                     let legacy = connection.legacy_alter_table();
+                     let rename_from = {
+                         match &state.registers[*start_reg + 5].get_value() {
+@@ -12208,6 +12210,23 @@ pub fn op_function(
+                                     break 'sql None;
+                                 }
+ 
++                                // A TEMP trigger on another database's same-named table
++                                // would acquire a tbl_name that disagrees with its ON clause.
++                                // SQLite rejects that schema during execution in either mode.
++                                if *temp_schema
++                                    && trigger_tbl == rename_from
++                                    && trigger_tbl_name
++                                        .namespace
++                                        .as_ref()
++                                        .is_some_and(|db| !db.as_str().eq_ignore_ascii_case("temp"))
++                                {
++                                    return Err(LimboError::ParseError(format!(
++                                        "error in trigger {} after rename: ",
++                                        trigger_name.name.as_str()
++                                    ))
++                                    .into());
++                                }
++
+                                 // Rewrite ON table name if it matches the renamed table
+                                 let new_trigger_tbl_name = if trigger_tbl == rename_from {
+                                     ast::QualifiedName {
+@@ -12222,23 +12241,13 @@ pub fn op_function(
+                                 };
+ 
+                                 if !legacy {
+-                                    // Rewrite WHEN clause qualified refs
+-                                    if let Some(ref mut when) = when_clause {
+-                                        rewrite_check_expr_table_refs(
+-                                            when,
+-                                            &rename_from,
+-                                            original_rename_to.as_str()?,
+-                                        );
+-                                    }
+-
+-                                    // Rewrite table references in trigger body commands
+-                                    for cmd in &mut commands {
+-                                        rewrite_trigger_cmd_table_refs(
+-                                            cmd,
+-                                            &rename_from,
+-                                            original_rename_to.as_str()?,
+-                                        );
+-                                    }
++                                    rewrite_trigger_body(
++                                        when_clause.as_deref_mut(),
++                                        &mut commands,
++                                        &rename_from,
++                                        original_rename_to.as_str()?,
++                                        *temp_schema,
++                                    );
+                                 }
+ 
+                                 Some(connection.dialect().format_renamed_schema_sql(
+@@ -12268,10 +12277,13 @@ pub fn op_function(
+                                     supports_namespaces,
+                                     original_rename_to.as_str()?,
+                                 );
+-                                let qualifiers = connection
+-                                    .with_schema(crate::MAIN_DB_ID, |schema| {
++                                let qualifiers = if *temp_schema {
++                                    Some(vec!["temp".to_owned()])
++                                } else {
++                                    connection.with_schema(crate::MAIN_DB_ID, |schema| {
+                                         table_qualifiers(schema, table_namespace)
+-                                    });
++                                    })
++                                };
+                                 rewrite_view_for_table_rename(
+                                     connection.dialect().as_ref(),
+                                     sql.as_str()?,
+@@ -18548,12 +18560,39 @@ fn rename_constraint_expr(
+     Ok(())
+ }
+ 
++fn rewrite_trigger_body(
++    when: Option<&mut ast::Expr>,
++    commands: &mut [ast::TriggerCmd],
++    from: &str,
++    to: &str,
++    temp_schema: bool,
++) {
++    if temp_schema {
++        crate::schema::alter_table::rewrite_temp_trigger_refs(
++            when,
++            commands,
++            from,
++            to,
++            true,
++            &["temp".to_owned()],
++        );
++    } else {
++        for cmd in commands {
++            rewrite_trigger_cmd_table_refs(cmd, from, to);
++        }
++        if let Some(expr) = when {
++            rewrite_check_expr_table_refs(expr, from, to);
++        }
++    }
++}
++
+ fn rewrite_trigger_for_table_rename(
+     dialect: &dyn crate::dialect::Dialect,
+     trigger: &mut crate::schema::Trigger,
+     normalized_from: &str,
+     to: &str,
+     legacy: bool,
++    temp_schema: bool,
+ ) -> Result<()> {
+     let Some(ast::Cmd::Stmt(mut stmt @ ast::Stmt::CreateTrigger { .. })) =
+         crate::dialect::parse_statement(dialect, &trigger.sql)?
+@@ -18577,12 +18616,13 @@ fn rewrite_trigger_for_table_rename(
+         tbl_name.name = tbl_name.name.renamed(to);
+     }
+     if !legacy {
+-        for cmd in commands.iter_mut() {
+-            rewrite_trigger_cmd_table_refs(cmd, normalized_from, to);
+-        }
+-        if let Some(when) = when_clause {
+-            rewrite_check_expr_table_refs(when, normalized_from, to);
+-        }
++        rewrite_trigger_body(
++            when_clause.as_deref_mut(),
++            commands,
++            normalized_from,
++            to,
++            temp_schema,
++        );
+     }
+ 
+     trigger.commands = commands.clone();
+@@ -18740,6 +18780,7 @@ pub fn op_rename_table(
+                     &normalized_from,
+                     to,
+                     legacy,
++                    *db == crate::TEMP_DB_ID,
+                 )?;
+             }
+             schema.insert_triggers(*namespace, normalized_to.to_owned(), triggers);
+@@ -18807,10 +18848,15 @@ pub fn op_rename_table(
+                 &normalized_from,
+                 to,
+                 legacy,
++                *db == crate::TEMP_DB_ID,
+             )?;
+         }
+ 
+-        let qualifiers = table_qualifiers(schema, *namespace);
++        let qualifiers = if *db == crate::TEMP_DB_ID {
++            Some(vec!["temp".to_owned()])
++        } else {
++            table_qualifiers(schema, *namespace)
++        };
+         let mut view_rewrites = Vec::new();
+         let view_namespaces: Vec<NamespaceId> = schema.namespace_ids().collect();
+         for view_namespace in view_namespaces {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 1c4ee9749..3b136bbd8 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -7670,6 +7670,39 @@ fn logical_rename_source_rows_indexes_and_triggers_survive_undo_and_reopen() {
+     }
+ }
+ 
++#[test]
++fn logical_rename_temp_preserves_qualified_main_and_rejects_conflicting_trigger() {
++    let model = Model::new();
++    let conn = model.open();
++    let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++    for (sql, ok) in [
++        ("CREATE TABLE main.t(k); INSERT INTO main.t VALUES(1);
++          CREATE TEMP TABLE t(k); INSERT INTO temp.t VALUES(2);
++          CREATE TEMP VIEW m AS SELECT k FROM main.t;
++          CREATE TEMP VIEW local AS SELECT k FROM t;
++          CREATE TEMP TRIGGER tr AFTER INSERT ON main.t BEGIN SELECT 1; END;
++          BEGIN; INSERT INTO main.t VALUES(3)", true),
++        ("ALTER TABLE temp.t RENAME TO r", false),
++        ("DROP TRIGGER tr; ALTER TABLE temp.t RENAME TO r", true),
++        ("ROLLBACK", true),
++    ] {
++        assert_eq!(sqlite.execute_batch(sql).is_ok(), ok, "{sql}");
++        assert_eq!(conn.execute(sql).is_ok(), ok, "{sql}");
++        assert_eq!(conn.get_auto_commit(), sqlite.is_autocommit());
++        for query in [
++            "SELECT name,tbl_name,sql FROM sqlite_temp_schema ORDER BY name",
++            "SELECT k FROM m ORDER BY k",
++            "SELECT k FROM local",
++        ] {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, query),
++                super::common::sqlite_exec_rows(&sqlite, query),
++                "{sql}; {query}"
++            );
++        }
++    }
++}
++
+ #[test]
+ fn logical_rename_main_resolves_temp_views_and_trigger_bodies_before_the_move() {
+     let model = Model::new();
+-- 
+2.43.0
+

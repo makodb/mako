@@ -1,0 +1,137 @@
+diff --git a/core/incremental/cursor.rs b/core/incremental/cursor.rs
+index 4e2c33c83..1d9f8acbe 100644
+--- a/core/incremental/cursor.rs
++++ b/core/incremental/cursor.rs
+@@ -245,7 +245,7 @@ impl CursorTrait for MaterializedViewCursor {
+         self.btree_cursor.has_rowid()
+     }
+ 
+-    fn get_pager(&self) -> Arc<Pager> {
++    fn get_pager(&self) -> Option<Arc<Pager>> {
+         self.btree_cursor.get_pager()
+     }
+ 
+@@ -317,6 +317,16 @@ mod tests {
+         null_flag: bool,
+     }
+ 
++    #[test]
++    fn logical_cursor_can_be_used_without_pager() {
++        let mut cursor = crate::types::Cursor::new_btree_dyn(Box::new(MockBTreeCursor::new()));
++        let cursor = cursor.as_btree_mut();
++        assert!(cursor.get_pager().is_none());
++        assert!(matches!(cursor.next_row(), CursorStep::IO(_)));
++        assert!(matches!(cursor.next_row(), CursorStep::Row));
++        assert!(matches!(cursor.record().unwrap(), IOResult::Done(Some(_))));
++    }
++
+     #[test]
+     fn cursor_step_owns_io_after_cursor_is_dropped() {
+         for forward in [true, false] {
+@@ -560,10 +570,6 @@ mod tests {
+             true
+         }
+ 
+-        fn get_pager(&self) -> Arc<Pager> {
+-            panic!("MockBTreeCursor::get_pager should not be called")
+-        }
+-
+         fn get_skip_advance(&self) -> bool {
+             false
+         }
+diff --git a/core/mvcc/cursor.rs b/core/mvcc/cursor.rs
+index a1ac15ae4..6ba58b08d 100644
+--- a/core/mvcc/cursor.rs
++++ b/core/mvcc/cursor.rs
+@@ -1216,7 +1216,12 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> MvccLazyCursor<Clock
+                             break maybe_rowid.map(RowKey::Int);
+                         }
+                         IOResult::IO(c) => {
+-                            c.wait(self.btree_cursor.get_pager().io.as_ref())?; // FIXME: sync IO hack
++                            let pager = self.btree_cursor.get_pager().ok_or_else(|| {
++                                LimboError::InternalError(
++                                    "MVCC page I/O requires a pager-backed cursor".to_string(),
++                                )
++                            })?;
++                            c.wait(pager.io.as_ref())?; // FIXME: sync IO hack
+                         }
+                     }
+                 };
+@@ -1229,7 +1234,12 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> MvccLazyCursor<Clock
+                             break maybe_record;
+                         }
+                         IOResult::IO(c) => {
+-                            c.wait(self.btree_cursor.get_pager().io.as_ref())?; // FIXME: sync IO hack
++                            let pager = self.btree_cursor.get_pager().ok_or_else(|| {
++                                LimboError::InternalError(
++                                    "MVCC page I/O requires a pager-backed cursor".to_string(),
++                                )
++                            })?;
++                            c.wait(pager.io.as_ref())?; // FIXME: sync IO hack
+                         }
+                     }
+                 };
+@@ -2472,7 +2482,7 @@ impl<Clock: LogicalClock + 'static, A: ConcurrentAllocator> CursorTrait
+         }
+     }
+ 
+-    fn get_pager(&self) -> Arc<Pager> {
++    fn get_pager(&self) -> Option<Arc<Pager>> {
+         self.btree_cursor.get_pager()
+     }
+ 
+diff --git a/core/storage/btree.rs b/core/storage/btree.rs
+index 7791c4fc9..23e01b841 100644
+--- a/core/storage/btree.rs
++++ b/core/storage/btree.rs
+@@ -851,7 +851,11 @@ pub trait CursorTrait: Any + Send + Sync {
+     // --- start: BTreeCursor specific functions ----
+     fn invalidate_record(&mut self);
+     fn has_rowid(&self) -> bool;
+-    fn get_pager(&self) -> Arc<Pager>;
++    /// Page storage is optional. Logical storage cursors must not manufacture a
++    /// pager to satisfy the executor. Page-only callers must handle its absence.
++    fn get_pager(&self) -> Option<Arc<Pager>> {
++        None
++    }
+     fn get_skip_advance(&self) -> bool;
+     /// Invalidate cached navigation state. Must be called on cursors that
+     /// share a btree (e.g. OpenDup cursors) when the btree structure is
+@@ -7790,8 +7794,8 @@ impl CursorTrait for BTreeCursor {
+     }
+ 
+     #[inline]
+-    fn get_pager(&self) -> Arc<Pager> {
+-        self.pager.clone()
++    fn get_pager(&self) -> Option<Arc<Pager>> {
++        Some(self.pager.clone())
+     }
+ 
+     #[inline]
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 2225a3392..3cebe73f1 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -14313,7 +14313,10 @@ fn op_clear_btree_inner(
+                 for other_cursor_opt in state.cursors.iter_mut().flatten() {
+                     if let Cursor::BTree(..) | Cursor::Dyn(..) = other_cursor_opt {
+                         let btree_cursor = other_cursor_opt.as_btree_mut();
+-                        if Arc::ptr_eq(&btree_cursor.get_pager(), pager) {
++                        if btree_cursor
++                            .get_pager()
++                            .is_some_and(|cursor_pager| Arc::ptr_eq(&cursor_pager, pager))
++                        {
+                             btree_cursor.invalidate_btree_cache();
+                         }
+                     }
+@@ -16590,7 +16593,9 @@ pub fn op_open_dup(
+     // We use the pager from the original cursor instead of the one attached to
+     // the connection because each ephemeral table creates its own pager (and
+     // a separate database file).
+-    let pager = original_cursor.get_pager();
++    let pager = original_cursor.get_pager().ok_or_else(|| {
++        LimboError::InternalError("OpenDup requires a pager-backed cursor".to_string())
++    })?;
+ 
+     // Ephemeral tables have their own pager, so we need to check if this is an
+     // ephemeral cursor by comparing pagers. Ephemeral cursors should NOT be wrapped

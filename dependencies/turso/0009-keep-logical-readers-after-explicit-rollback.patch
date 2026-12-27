@@ -1,0 +1,142 @@
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index 32676d2a154716be2cc02d669e2f3d72dcf0e6f5..3d5e553567d40900910738b0e8fdc792cedba4a3 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -68,7 +68,7 @@ impl Connection {
+             return Ok(IOResult::Done(()));
+         }
+         if rollback {
+-            self.rollback_logical()?;
++            self.rollback_logical_with_read_view(keep_read_view)?;
+         } else {
+             let session = self.logical_session.as_ref().expect("logical session");
+             return_if_io!(session.commit(keep_read_view));
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 860493a9556431ac1f49f9dcb380ca778c31553b..cded483009398ab6e231d2cb6bd4dade4fb50a91 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -5583,8 +5583,11 @@ pub fn op_auto_commit(
+ 
+         match tx_op {
+             TxOp::Rollback => {
++                let keep_logical_read = conn.logical_session.is_some()
++                    && conn.n_active_read_statements.load(Ordering::SeqCst)
++                        > i32::from(state.is_active_read);
+                 if conn.logical_session.is_some() {
+-                    conn.rollback_logical()?;
++                    conn.rollback_logical_with_read_view(keep_logical_read)?;
+                 } else if let Some(mv_store) = mv_store.as_ref() {
+                     if let Some(tx_id) = conn.get_mv_tx_id() {
+                         mv_store.rollback_tx(tx_id, pager.clone(), &conn, MAIN_DB_ID);
+@@ -5601,7 +5604,11 @@ pub fn op_auto_commit(
+                 if let Some(hooks) = conn.hooks() {
+                     hooks.transaction_rolled_back(&conn);
+                 }
+-                conn.set_tx_state(TransactionState::None);
++                conn.set_tx_state(if keep_logical_read {
++                    TransactionState::Read
++                } else {
++                    TransactionState::None
++                });
+                 conn.auto_commit.store(true, Ordering::SeqCst);
+                 conn.set_tx_read_only(false);
+                 conn.set_cdc_transaction_id(-1);
+@@ -5684,15 +5691,21 @@ pub fn op_auto_commit(
+     // an IO yield would then fail `valid_transition` with a torn-down
+     // transaction.
+ 
+-    let res = match program.commit_txn(
+-        connection,
+-        pager.clone(),
+-        state,
+-        mv_store.as_ref(),
+-        *rollback,
+-    )? {
+-        IOResult::Done(_) => InsnFunctionStepResult::Done,
+-        IOResult::IO(io) => return Ok(state.suspend_on_io(io)),
++    let res = if matches!(tx_op, TxOp::Rollback) && conn.logical_session.is_some() {
++        // The synchronous logical rollback above already completed once and
++        // retained any sibling readers. Do not roll that view back a second time.
++        InsnFunctionStepResult::Done
++    } else {
++        match program.commit_txn(
++            connection,
++            pager.clone(),
++            state,
++            mv_store.as_ref(),
++            *rollback,
++        )? {
++            IOResult::Done(_) => InsnFunctionStepResult::Done,
++            IOResult::IO(io) => return Ok(state.suspend_on_io(io)),
++        }
+     };
+ 
+     if mv_store.is_none() {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 0dcf5336b290d7f10172b533623699ef60000bf2..8ef4e70b61192edb477c5bb15c6ac1cc5a54072b 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -1303,6 +1303,63 @@ fn logical_transaction_state_last_reader_drops_during_writer_commit() {
+     drop(writer);
+ }
+ 
++#[test]
++fn logical_transaction_state_explicit_read_only_rollback_keeps_readers() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, value INTEGER)")
++        .unwrap();
++    conn.execute("INSERT INTO items VALUES(1,10),(2,20)")
++        .unwrap();
++    let observer = model.open();
++    conn.execute("BEGIN").unwrap();
++    let mut reader = conn
++        .prepare("SELECT id,value FROM items ORDER BY id")
++        .unwrap();
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    let before = model
++        .store
++        .lock()
++        .unwrap()
++        .events
++        .iter()
++        .filter(|e| **e == "rollback")
++        .count();
++    conn.execute("ROLLBACK").unwrap();
++    assert!(conn.get_auto_commit());
++    assert_eq!(
++        model
++            .store
++            .lock()
++            .unwrap()
++            .events
++            .iter()
++            .filter(|e| **e == "rollback")
++            .count(),
++        before + 1
++    );
++    observer
++        .execute("UPDATE items SET value=21 WHERE id=2")
++        .unwrap();
++    assert!(matches!(
++        reader.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(reader.row().unwrap().get::<i64>(1).unwrap(), 20);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items WHERE id=2"),
++        vec![vec![rusqlite::types::Value::Integer(20)]]
++    );
++    drop(reader);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM items WHERE id=2"),
++        vec![vec![rusqlite::types::Value::Integer(21)]]
++    );
++}
++
+ #[test]
+ fn logical_transaction_state_failed_autocommit_writer_preserves_reader() {
+     let model = Model::new();

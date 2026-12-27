@@ -17,6 +17,13 @@ use sto_core::protocol::{
     participant::Lane,
 };
 
+pub(crate) const IDLE_MILLIS: u64 = 30_000;
+
+#[path = "catalog_extension.rs"]
+mod catalog_extension;
+#[path = "catalog_views.rs"]
+mod catalog_views;
+
 pub(crate) struct NativeEngine {
     worker: sto::Worker,
     store: Weak<Store>,
@@ -33,8 +40,19 @@ pub(crate) struct NativeEngine {
     receipt: Option<GatewayReceipt>,
     last_progress: Instant,
     staged_bytes: usize,
+    read_only_view: bool,
+    exported_read_view: Option<sto_core::protocol::read_lease::Id>,
+    exported_connection: Option<ConnectionLeaseId>,
+    prior_read_views: Vec<sto_core::protocol::read_lease::Id>,
+    prior_connections: Vec<ConnectionLeaseId>,
+    pending_extension: Option<(sto_core::protocol::scope_set::Extension, crate::writer_claims::Readers)>,
+    confirmed_extension: Option<sto_core::protocol::scope_set::Extension>,
+    writer_claims: Vec<crate::writer_claims::Held>,
+    reader_claim: Option<crate::writer_claims::Readers>,
+    captured_view: bool,
+    catalog_views: catalog_views::Views,
+    staged_writes: bool,
     snapshot_only: bool,
-    wrote: bool,
 }
 impl NativeEngine {
     pub(crate) fn new(store: &Arc<Store>, network: Arc<Network>) -> Result<Self> {
@@ -54,8 +72,19 @@ impl NativeEngine {
             receipt: None,
             last_progress: Instant::now(),
             staged_bytes: 0,
+            read_only_view: false,
+            exported_read_view: None,
+            exported_connection: None,
+            prior_read_views: Vec::new(),
+            prior_connections: Vec::new(),
+            pending_extension: None,
+            confirmed_extension: None,
+            writer_claims: Vec::new(),
+            reader_claim: None,
+            captured_view: false,
+            catalog_views: catalog_views::Views::default(),
+            staged_writes: false,
             snapshot_only: false,
-            wrote: false,
         })
     }
     fn store(&self) -> Result<Arc<Store>> {
@@ -73,10 +102,95 @@ impl NativeEngine {
         self.worker.abort().map_err(engine)?;
         self.retained = false;
         self.phase = Phase::Aborted;
+        self.confirm_exports(Outcome::Abort);
+        self.catalog_views.clear();
+        self.finish_writer()?;
+        self.pending_extension.take();
+        self.reader_claim.take();
         self.protection.take();
         Ok(())
     }
-    fn lock(&mut self, id: TransactionId, lease: u64, term: u32) -> Result<TransactionValue> {
+    fn writer_origin(&self) -> sto_core::protocol::read_lease::Origin {
+        sto_core::protocol::read_lease::Origin {
+            transaction: self.id.expect("claim has an original transaction"),
+            participant_lease: self.lease.expect("claim has a participant lease"),
+            term: self.term.expect("claim has an original term"),
+        }
+    }
+    fn frozen_writers(&self) -> Result<Option<sto_core::protocol::journal::writers::Writers>> {
+        if self.writer_claims.is_empty() { return Ok(None); }
+        let writers = self.writer_claims.iter().map(|held| held.frozen()).collect::<Result<Vec<_>>>()?;
+        sto_core::protocol::journal::writers::Writers::new(writers).map(Some)
+    }
+    fn restore_writers(
+        store: &Store,
+        origin: sto_core::protocol::read_lease::Origin,
+        writers: Option<&sto_core::protocol::journal::writers::Writers>,
+    ) -> Result<Vec<crate::writer_claims::Held>> {
+        writers.into_iter().flat_map(|writers| writers.as_slice()).map(|writer| {
+            store.writer_claims.restore(origin, writer.claim().clone(), writer.excludes_readers(), writer.excludes_connections())
+        }).collect()
+    }
+    // Call only after confirmed physical install or abort. Remove each claim
+    // only after its cleanup succeeds; a failure keeps the rest and fences admission.
+    fn finish_writer(&mut self) -> Result<()> {
+        if self.writer_claims.is_empty() { return Ok(()); }
+        let store = self.store()?;
+        let origin = self.writer_origin();
+        while let Some(held) = self.writer_claims.last() {
+            if let Err(error) = store.writer_claims.finish(held, origin) {
+                store.fence(error.clone());
+                if let Some(protection) = self.protection.take() { store.quarantine(protection); }
+                return Err(error);
+            }
+            self.writer_claims.pop();
+        }
+        Ok(())
+    }
+    fn confirm_exports(&self, outcome: Outcome) {
+        if self.exported_read_view.is_none() && self.exported_connection.is_none()
+            && self.prior_read_views.is_empty() && self.prior_connections.is_empty()
+            && self.catalog_views.exports().next().is_none()
+            && self.catalog_views.connection_exports().next().is_none() { return; }
+        if let Ok(store) = self.store() {
+            let origin = self.writer_origin();
+            for connection in self.prior_connections.iter().copied().chain(self.exported_connection).chain(self.catalog_views.connection_exports()) {
+                let _ = store.connections.complete(connection, origin, outcome);
+            }
+            for (view, scope, log_id, writable) in self.catalog_views.exports() {
+                // A read-only sibling cannot inherit the writer alias's own
+                // publication allowance, even when both name the same catalog.
+                let own_mutations = if outcome == Outcome::Commit && writable {
+                    self.prepared_rows.as_ref().expect("committed alias has frozen redo")
+                        .iter().filter(|row| row.table == log_id && row.key.starts_with(scope.prefix()))
+                        .count() as u64
+                } else { 0 };
+                let _ = store.read_views.complete(view, origin, outcome, own_mutations);
+            }
+            if !self.prior_read_views.is_empty() || self.exported_read_view.is_some() {
+                // An expired export does not change a known transaction outcome.
+                // Every surviving export retains its original scopes and base.
+                let own_mutations = if outcome == Outcome::Commit {
+                    u64::try_from(self.prepared_rows.as_ref().expect("committed export has frozen redo").len())
+                        .expect("prepared row count fits u64")
+                } else { 0 };
+                for view in self.prior_read_views.iter().copied().chain(self.exported_read_view) {
+                    let _ = store.read_views.complete(view, origin, outcome, own_mutations);
+                }
+            }
+        }
+    }
+    fn lock(
+        &mut self,
+        id: TransactionId,
+        lease: u64,
+        term: u32,
+        read_only_view: bool,
+    ) -> Result<TransactionValue> {
+        if self.pending_extension.is_some() || self.catalog_views.pending() {
+            return Err(Error::new(ErrorCode::Invalid, "catalog capture must confirm before prepare"));
+        }
+        self.catalog_views.check()?;
         if !sto_core::protocol::verified::admission::historical_prepare(self.snapshot_only) {
             return Err(Error::new(
                 ErrorCode::Invalid,
@@ -86,6 +200,12 @@ impl NativeEngine {
         let store = self.store()?;
         if self.id == Some(id) {
             if let Some(timestamp) = self.proposal {
+                if self.read_only_view != read_only_view {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "participant lock mode changed",
+                    ));
+                }
                 return Ok(TransactionValue::Locked {
                     timestamp,
                     durable: store.journal.durable(),
@@ -105,24 +225,43 @@ impl NativeEngine {
             ));
         }
         self.protection.as_ref().expect("executing epoch").check()?;
+        if let Some(reader) = &self.reader_claim {
+            reader.check(self.protection.as_ref().expect("executing epoch"))?;
+        }
+        for held in &self.writer_claims {
+            if held.promotion_pending { return Err(Error::new(ErrorCode::Invalid, "writer promotion must confirm before locking")); }
+            store.writer_claims.before_lock(held, self.writer_origin(), self.protection.as_ref().unwrap())?;
+        }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
-        let result = participant
-            .lock()
-            .and_then(|()| participant.timestamp())
-            .map_err(engine);
+        let result = (|| {
+            if read_only_view {
+                participant.seal_read_view()?;
+            }
+            participant.lock()?;
+            participant.timestamp()
+        })()
+        .map_err(engine);
         participant.retain();
         let timestamp = result?;
         self.id = Some(id);
         self.lease = Some(lease);
         self.term = Some(term);
         self.proposal = Some(timestamp);
+        self.read_only_view = read_only_view;
         self.phase = Phase::Locked;
+        // Locked participants cannot serve application reads again. Exported
+        // views retain their own Arc until every borrower finishes. Keeping an
+        // otherwise unused read claim here would obstruct authority recovery
+        // of the prepared writer that must resolve that very claim.
+        self.pending_extension.take();
+        self.reader_claim.take();
         self.last_progress = Instant::now();
         Ok(TransactionValue::Locked {
             timestamp,
             durable: store.journal.durable(),
         })
     }
+
     fn prepare(
         &mut self,
         transaction: &Transaction,
@@ -178,16 +317,38 @@ impl NativeEngine {
             // Retain even if append or validation later refuses. Only a saved
             // Abort may release a participant after its prepare might be saved.
             participant.retain();
-            self.prepared_rows = Some(result?);
+            let rows = result?;
+            for held in &self.writer_claims {
+                store.writer_claims.prepare(held, self.writer_origin(), self.protection.as_ref().unwrap())?;
+            }
+            self.prepared_rows = Some(rows);
             self.phase = core::begin_prepare(self.phase, true, true);
             self.transaction = Some(transaction.clone());
             self.receipt = receipt.cloned();
         }
-        store.journal.apply(&Record::Prepare {
-            transaction: transaction.clone(),
-            rows: self.prepared_rows.as_ref().expect("frozen redo").clone(),
-            receipt: self.receipt.clone(),
-        })?;
+        let rows = self.prepared_rows.as_ref().expect("frozen redo").clone();
+        let record = match self.writer_claims.as_slice() {
+            [] => Record::Prepare { transaction: transaction.clone(), rows, receipt: self.receipt.clone() },
+            [held] => {
+                if self.receipt.is_some() {
+                    return Err(Error::new(ErrorCode::Invalid, "scoped writer cannot prepare a gateway receipt"));
+                }
+                if held.connection_exclusion.is_some() {
+                    Record::PrepareConnectionExclusive { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+                } else if held.exclusion.is_some() {
+                    Record::PrepareExclusive { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+                } else {
+                    Record::PrepareWriter { transaction: transaction.clone(), rows, writer: held.claim.clone() }
+                }
+            }
+            _ => {
+                if self.receipt.is_some() {
+                    return Err(Error::new(ErrorCode::Invalid, "scoped writer cannot prepare a gateway receipt"));
+                }
+                Record::PrepareCatalogs { transaction: transaction.clone(), rows, writers: self.frozen_writers()?.expect("nonempty writer claims") }
+            }
+        };
+        store.journal.apply(&record)?;
         self.phase = core::prepared(self.phase, true);
         self.last_progress = Instant::now();
         Ok(TransactionValue::Prepared)
@@ -216,7 +377,9 @@ impl NativeEngine {
                 "completion has no matching saved decision",
             ));
         }
-        let current = self.id == Some(transaction.id);
+        let current = self.id == Some(transaction.id)
+            && self.lease == transaction.member(store.owner).map(|member| member.lease)
+            && self.term == Some(transaction.commit_time.term().get());
         let saved = store.journal.lookup(transaction.id)?;
         if saved
             .as_ref()
@@ -283,6 +446,11 @@ impl NativeEngine {
             // A Preparing state can resolve a saved Prepare whose reply was lost.
             self.phase = core::prepared(self.phase, true);
             self.phase = core::finish(self.phase, outcome.decision(), true, true);
+            self.confirm_exports(outcome);
+            self.catalog_views.clear();
+            self.finish_writer()?;
+            self.pending_extension.take();
+        self.reader_claim.take();
             self.protection.take();
         }
         self.last_progress = Instant::now();
@@ -293,20 +461,31 @@ impl NativeEngine {
             return Ok(());
         }
         let store = self.store()?;
+        let prepared = entry.participant.expect("unresolved participant");
+        let saved_writers = prepared.saved_writers()?;
         let transaction = entry.transaction;
         store
             .term
             .fetch_max(transaction.commit_time.term().get(), Ordering::AcqRel);
         if self.retained {
             if self.transaction.as_ref() == Some(&transaction) {
+                if self.frozen_writers()? != saved_writers {
+                    return Err(Error::new(ErrorCode::Unknown, "saved prepared ownership differs from retained ownership"));
+                }
                 // Reacquire authority for a new term without dropping locks.
                 self.protection = Some(store.protect_recovered()?);
+                self.writer_claims = Self::restore_writers(&store, self.writer_origin(), saved_writers.as_ref())?;
                 return Ok(());
             }
             self.abort_unprepared()?;
         }
         self.protection = Some(store.protect_recovered()?);
-        let prepared = entry.participant.expect("unresolved participant");
+        let origin = sto_core::protocol::read_lease::Origin {
+            transaction: transaction.id,
+            participant_lease: transaction.member(store.owner).expect("recovered member").lease,
+            term: transaction.commit_time.term().get(),
+        };
+        let writer_claims = Self::restore_writers(&store, origin, saved_writers.as_ref())?;
         let rows = prepared.rows.expect("unresolved intent");
         let mut participant = self
             .worker
@@ -385,7 +564,8 @@ impl NativeEngine {
         self.transaction = Some(transaction);
         self.prepared_rows = Some(rows);
         self.receipt = prepared.receipt;
-        self.last_progress = Instant::now() - Duration::from_secs(31);
+        self.writer_claims = writer_claims;
+        self.last_progress = Instant::now() - Duration::from_millis(IDLE_MILLIS + 1_000);
         if let Err(error) = &result {
             store.fence(error.clone());
         }
@@ -409,38 +589,47 @@ impl ParticipantEngine for NativeEngine {
         self.protection.take();
     }
     fn retain_uncertain(&mut self) {}
-    fn execute(&mut self, request: &Request, begin: bool) -> Result<Value> {
-        if begin
-            && request.action != Action::Abort
-            && self
-                .store()?
-                .membership
-                .get()
-                .is_some_and(|m| !m.origin(request.stream.node))
-        {
-            return Err(Error::new(
-                ErrorCode::RouteChanged,
-                "coordinator is not active in the registry",
-            ));
+    fn execute(&mut self, request: &Request, id: TransactionId, begin: bool) -> Result<Value> {
+        if begin && request.action != Action::Abort && self.store()?.membership.get().is_some_and(|m|!m.origin(request.stream.node)) {
+            return Err(Error::new(ErrorCode::RouteChanged,"coordinator is not active in the registry"));
         }
         let store = self.store()?;
         store.health()?;
         if begin {
+            // A saved Abort may have arrived before the first data request.
+            // Its tombstone must also fence late execution, not only Prepare.
+            if store.journal.lookup(id)?.is_some_and(|entry| {
+                entry.decision.is_some()
+                    || entry.participant.as_ref().is_some_and(|p| p.outcome.is_some())
+            }) {
+                return Err(Error::new(ErrorCode::Conflict, "attempt already has a saved outcome"));
+            }
             if self.retained {
                 self.abort_unprepared()?;
             }
             self.protection.take();
-            self.id = None;
-            self.lease = None;
-            self.term = None;
+            self.id = Some(id);
+            self.lease = Some(request.identity.incarnation);
+            self.term = Some(request.identity.term);
             self.transaction = None;
             self.proposal = None;
             self.prepared_rows = None;
             self.receipt = None;
             self.phase = Phase::Executing;
             self.staged_bytes = 0;
+            self.read_only_view = false;
+            self.exported_read_view = None;
+            self.exported_connection = None;
+            self.prior_read_views.clear();
+            self.prior_connections.clear();
+            self.pending_extension = None;
+            self.confirmed_extension = None;
+            self.writer_claims.clear();
+            self.reader_claim = None;
+            self.captured_view = false;
+            self.catalog_views.clear();
+            self.staged_writes = false;
             self.snapshot_only = false;
-            self.wrote = false;
             store
                 .term
                 .fetch_max(request.identity.term, Ordering::AcqRel);
@@ -465,11 +654,14 @@ impl ParticipantEngine for NativeEngine {
         if !sto_core::protocol::verified::admission::historical_operation(
             self.snapshot_only,
             historical,
-            self.wrote,
+            self.staged_writes || self.captured_view,
             matches!(self.phase, Phase::Executing),
             matches!(
                 request.action,
                 Action::Stage { .. } | Action::Install { .. } | Action::Validate
+                    | Action::CaptureReadView { .. } | Action::CaptureScopedReadView { .. }
+                    | Action::CaptureCatalogReadView { .. } | Action::PrepareCatalogExtension { .. }
+                    | Action::ConfirmCatalogExtension { .. } | Action::CancelCatalogExtension { .. }
             ),
         ) {
             self.abort_unprepared()?;
@@ -479,16 +671,57 @@ impl ParticipantEngine for NativeEngine {
             ));
         }
         self.snapshot_only |= historical;
+        let origin = self.writer_origin();
+        let preflight = (|| {
+            self.catalog_views.check()?;
+            if self.catalog_views.writers_pending() && matches!(request.action,
+                Action::AcquireWriter { .. } | Action::PromoteWriter { .. }
+                | Action::ConfirmWriterPromotion { .. } | Action::RevertWriterPromotion { .. }
+                | Action::CancelWriter { .. } | Action::ExcludeReaders { .. } | Action::ExcludeConnections { .. })
+            {
+                return Err(Error::new(ErrorCode::Invalid, "alias admission owns its pending claim changes"));
+            }
+            if !self.catalog_views.is_empty() && matches!(request.action, Action::Stage { .. }) {
+                return Err(Error::new(ErrorCode::Invalid, "alias views require explicit catalog writer adoption before mutation"));
+            }
+            if self.pending_extension.is_some() && !matches!(request.action,
+                Action::PrepareCatalogExtension { .. } | Action::ConfirmCatalogExtension { .. }
+                | Action::CancelCatalogExtension { .. } | Action::Heartbeat { .. } | Action::CheckReadView { .. })
+            {
+                return Err(Error::new(ErrorCode::Invalid, "catalog extension is not confirmed"));
+            }
+            if let Some(reader) = &self.reader_claim {
+                reader.check(self.protection.as_ref().expect("executing epoch"))?;
+                reader.action(&request.action)?;
+            }
+            for held in &self.writer_claims {
+                if !matches!(request.action, Action::CancelWriter { .. }) {
+                    store.writer_claims.renew(held, origin, self.protection.as_ref().expect("executing epoch"))?;
+                }
+            }
+            if let Action::Stage { writes } = &request.action {
+                if self.writer_claims.iter().any(|held| held.promotion_pending) {
+                    return Err(Error::new(ErrorCode::Invalid, "writer promotion must confirm before mutation"));
+                }
+                if !self.writer_claims.is_empty() && writes.iter().any(|write| {
+                    write.access.table.warehouse != 0 || !self.writer_claims.iter().any(|held| {
+                        write.access.table.table == held.claim.scope.table() && write.key.starts_with(held.claim.scope.prefix())
+                    })
+                }) {
+                    return Err(Error::new(ErrorCode::Invalid, "mutation is outside the scoped writer claims"));
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = preflight {
+            self.abort_unprepared()?;
+            return Err(error);
+        }
         if let Action::Stage { writes } = &request.action {
-            self.wrote = true;
-            let limit = if store.journal.durable() {
-                sto_core::limits::MAX_TRANSACTION_BYTES
-            } else {
-                sto_core::protocol::journal::MAX_VOLATILE_PREPARE_BYTES
-            };
-            let bytes = writes.iter().fold(self.staged_bytes, |n, w| {
-                n.saturating_add(w.key.len()).saturating_add(w.value.len())
-            });
+            self.staged_writes = true;
+            let limit = if store.journal.durable() { sto_core::limits::MAX_TRANSACTION_BYTES }
+                else { sto_core::protocol::journal::MAX_VOLATILE_PREPARE_BYTES };
+            let bytes = writes.iter().fold(self.staged_bytes, |n, w| n.saturating_add(w.key.len()).saturating_add(w.value.len()));
             if bytes > limit {
                 self.abort_unprepared()?;
                 return Err(Error::new(
@@ -498,15 +731,193 @@ impl ParticipantEngine for NativeEngine {
             }
             self.staged_bytes = bytes;
         }
+        if matches!(request.action, Action::PrepareCatalogExtension { .. }
+            | Action::ConfirmCatalogExtension { .. } | Action::CancelCatalogExtension { .. })
+        {
+            let result = self.catalog_extension(&store, origin, &request.action);
+            if result.is_err() { self.abort_unprepared()?; }
+            return result;
+        }
+        if let Action::CatalogView { owner, view, operation } = &request.action {
+            let result = self.catalog_view(&store, *owner, request.identity, view, operation);
+            if result.is_err() { self.abort_unprepared()?; }
+            return result;
+        }
         let mut participant = self.worker.resume_participant().map_err(engine)?;
-        let result = execute(
-            &store,
-            self.protection.as_ref().expect("executing epoch"),
-            &mut participant,
-            request.identity,
-            &request.action,
-        );
+        let protection = self.protection.as_ref().expect("executing epoch");
+        let catalog_capture = match &request.action {
+            Action::CaptureScopedReadView { owner, scope } => Some((*owner, scope.clone().into())),
+            Action::CaptureCatalogReadView { owner, scopes } => Some((*owner, scopes.clone())),
+            _ => None,
+        };
+        let result = if let Some((owner, scopes)) = catalog_capture {
+            if owner != store.owner || (self.captured_view && self.reader_claim.is_none())
+                || self.staged_writes || !self.writer_claims.is_empty()
+            {
+                Err(Error::new(ErrorCode::Invalid, "scoped reader requires its original effect-free capture"))
+            } else {
+                let capture = if self.reader_claim.is_some() { Ok(()) } else {
+                    store.writer_claims.capture_readers(origin, &scopes, protection).map(|reader| {
+                        self.reader_claim = Some(reader);
+                    })
+                };
+                capture.and_then(|()| {
+                    participant.capture_read_view().map_err(engine)?;
+                    self.catalog_views.retain_original(&mut participant)?;
+                    self.captured_view = true;
+                    Ok(Value::Done)
+                })
+            }
+        } else if let Action::AcquireWriter { owner, claim } = &request.action {
+            if *owner != store.owner || !self.captured_view || self.staged_writes
+                || self.writer_claims.iter().any(|held| held.claim.scope == claim.scope && held.claim != *claim)
+            {
+                Err(Error::new(ErrorCode::Invalid, "writer claim requires its captured, effect-free participant and fixed scope/mode"))
+            } else {
+                let mut claims: Vec<_> = self.writer_claims.iter().map(|held| held.claim.clone()).collect();
+                if !claims.iter().any(|prior| prior.scope == claim.scope) { claims.push(claim.clone()); }
+                sto_core::protocol::write_reservations::ClaimSet::new(claims).and_then(|_| store.writer_claims.acquire(origin, claim, protection)).and_then(|acquisition| {
+                    if let sto_core::protocol::write_reservations::Acquisition::Granted(id) = acquisition {
+                        if let Some(held) = self.writer_claims.iter().find(|held| held.claim.scope == claim.scope) {
+                            if held.id != id { return Err(Error::new(ErrorCode::Fatal, "writer reacquisition changed its identity")); }
+                        } else {
+                            self.writer_claims.push(crate::writer_claims::Held { id, claim: claim.clone(), promotion_pending: false, exclusion: None, exclusion_source: None, exclusion_alias: None, connection_exclusion: None, connection_source: None });
+                        }
+                    }
+                    protection.check()?;
+                    Ok(Value::WriterClaim(acquisition))
+                })
+            }
+        } else if let Action::ExcludeReaders { owner, scope, source } = &request.action {
+            (|| {
+                if *owner != store.owner || self.reader_claim.as_ref().is_none_or(|reader| reader.find(scope).is_none()) {
+                    return Err(Error::new(ErrorCode::Invalid, "reader exclusion requires its original scoped capture"));
+                }
+                let held = self.writer_claims.iter_mut().find(|held| held.claim.scope == *scope).ok_or_else(|| Error::new(ErrorCode::Invalid, "reader exclusion requires a writer"))?;
+                if held.claim.scope != *scope {
+                    return Err(Error::new(ErrorCode::Invalid, "reader exclusion scope changed"));
+                }
+                // Borrow the View before entering Claims. A saved gate keeps its
+                // exact exemption even after the source lease has closed.
+                let view = if held.exclusion.is_none() {
+                    source.map(|id| store.read_views.get(id)).transpose()?
+                } else { None };
+                let reader = view.as_ref().map(|view| view.completed_reader(scope)).transpose()?;
+                let admission = store.writer_claims.exclude(held, origin, *source, reader.as_deref(), protection)?;
+                protection.check()?;
+                Ok(Value::ReaderExclusion(admission))
+            })()
+        } else if let Action::ExcludeConnections { owner, scope, source } = &request.action {
+            (|| {
+                if *owner != store.owner || self.reader_claim.as_ref().is_none_or(|reader| reader.find(scope).is_none()) {
+                    return Err(Error::new(ErrorCode::Invalid, "connection exclusion requires its original scoped capture"));
+                }
+                let held = self.writer_claims.iter_mut().find(|held| held.claim.scope == *scope).ok_or_else(|| Error::new(ErrorCode::Invalid, "connection exclusion requires a writer"))?;
+                if held.claim.scope != *scope {
+                    return Err(Error::new(ErrorCode::Invalid, "connection exclusion scope changed"));
+                }
+                // Completed membership is borrowed before entering Claims. A
+                // retained gate keeps the exact exemption after lease closure.
+                let connection = if held.connection_exclusion.is_none() {
+                    source.map(|id| store.connections.get(id)).transpose()?
+                } else { None };
+                let claim = connection.as_ref().map(|connection| connection.claim(scope)).transpose()?;
+                let admission = store.writer_claims.exclude_connections(held, origin, *source, claim, protection)?;
+                protection.check()?;
+                Ok(Value::ConnectionExclusion(admission))
+            })()
+        } else if let Action::PromoteWriter { owner, claim } = &request.action {
+            if *owner != store.owner || !self.captured_view
+                || claim.mode != sto_core::protocol::write_reservations::Mode::Reserved
+            {
+                Err(Error::new(ErrorCode::Invalid, "promotion requires its captured owner and Reserved mode"))
+            } else if let Some(held) = self.writer_claims.iter_mut().find(|held| held.claim.scope == claim.scope) {
+                if held.claim.scope != claim.scope {
+                    Err(Error::new(ErrorCode::Invalid, "writer promotion scope changed"))
+                } else {
+                    store.writer_claims.promote(held, origin, protection).and_then(|acquisition| {
+                        protection.check()?;
+                        Ok(Value::WriterClaim(acquisition))
+                    })
+                }
+            } else {
+                Err(Error::new(ErrorCode::Invalid, "writer promotion requires existing Shared ownership"))
+            }
+        } else if let Action::ConfirmWriterPromotion { id } | Action::RevertWriterPromotion { id } = &request.action {
+            if let Some(held) = self.writer_claims.iter_mut().find(|held| held.id == *id) {
+                if held.id != *id {
+                    Err(Error::new(ErrorCode::Conflict, "writer promotion identity changed"))
+                } else {
+                    let result = if matches!(request.action, Action::ConfirmWriterPromotion { .. }) {
+                        store.writer_claims.confirm_promotion(held, origin, protection)
+                    } else { store.writer_claims.revert_promotion(held, origin, protection) };
+                    result.and_then(|()| { protection.check()?; Ok(Value::Done) })
+                }
+            } else { Err(Error::new(ErrorCode::Conflict, "writer claim is missing")) }
+        } else if let Action::CancelWriter { id } = &request.action {
+            if let Some(index) = self.writer_claims.iter().position(|held| held.id == *id) {
+                store.writer_claims.cancel(&self.writer_claims[index], origin, !self.staged_writes).map(|()| {
+                    self.writer_claims.remove(index);
+                    Value::Done
+                })
+            } else {
+                Err(Error::new(ErrorCode::Conflict, "writer claim is missing or cancellation identity changed"))
+            }
+        } else if let Action::ExportConnectionLease { owner } = &request.action {
+            (|| {
+                let invalid = || Error::new(ErrorCode::Invalid, "connection export requires its original scoped capture");
+                let reader = self.reader_claim.as_ref().ok_or_else(invalid)?;
+                if *owner != store.owner || !self.captured_view
+                    || !matches!(self.phase, Phase::Executing) || self.snapshot_only
+                {
+                    return Err(invalid());
+                }
+                if let Some(connection) = self.exported_connection {
+                    return store.connections.renew(connection).map(|()| Value::ConnectionLease(connection));
+                }
+                store.connections.export(&store, protection, origin, reader).map(|connection| {
+                    // Cache before any subsequent authority check or response.
+                    self.exported_connection = Some(connection);
+                    Value::ConnectionLease(connection)
+                })
+            })()
+        } else if let Action::ExportReadView { owner } = &request.action {
+            if *owner != store.owner {
+                Err(Error::new(ErrorCode::Invalid, "read-view physical owner mismatch"))
+            } else if let Some(view) = self.exported_read_view {
+                store.read_views.renew(view).map(|()| Value::OwnedReadView(view))
+            } else {
+                let origin = sto_core::protocol::read_lease::Origin {
+                    transaction: id, participant_lease: request.identity.incarnation, term: request.identity.term,
+                };
+                store.read_views.export(&mut participant, protection, origin, self.reader_claim.clone()).map(|view| {
+                    self.exported_read_view = Some(view);
+                    Value::OwnedReadView(view)
+                })
+            }
+        } else {
+            execute(&store, protection, &mut participant, request.identity, &request.action)
+                .and_then(|value| {
+                    if matches!(request.action, Action::CaptureReadView { .. }) { self.captured_view = true; }
+                    if matches!(request.action, Action::Heartbeat { .. }) {
+                        for view in self.prior_read_views.iter().copied().chain(self.exported_read_view) {
+                            store.read_views.renew(view)?;
+                        }
+                        for (view, _, _, _) in self.catalog_views.exports() {
+                            store.read_views.renew(view)?;
+                        }
+                        for connection in self.prior_connections.iter().copied().chain(self.exported_connection).chain(self.catalog_views.connection_exports()) {
+                            store.connections.renew(connection)?;
+                        }
+                    }
+                    Ok(value)
+                })
+        };
         participant.retain();
+        let result = result.and_then(|value| {
+            if let Some(reader) = &self.reader_claim { reader.check(protection)?; }
+            Ok(value)
+        });
         if result.is_err() {
             self.abort_unprepared()?;
         }
@@ -515,7 +926,8 @@ impl ParticipantEngine for NativeEngine {
 }
 impl Drop for NativeEngine {
     fn drop(&mut self) {
-        if matches!(self.phase, Phase::Preparing | Phase::Prepared) {
+        let frozen = matches!(self.phase, Phase::Preparing | Phase::Prepared);
+        if frozen {
             if let Some(store) = self.store.upgrade() {
                 // A worker panic can unwind this owner independently of shard
                 // shutdown. Fence before native Drop releases its locks, and
@@ -526,7 +938,16 @@ impl Drop for NativeEngine {
                 }
             }
         }
-        let _ = self.worker.abort();
+        let aborted = self.worker.abort().map_err(engine);
+        if aborted.is_ok() && !frozen { let _ = self.finish_writer(); }
+        if let Err(error) = aborted {
+            if !self.writer_claims.is_empty() {
+                if let Some(store) = self.store.upgrade() {
+                    store.fence(error);
+                    if let Some(protection) = self.protection.take() { store.quarantine(protection); }
+                }
+            }
+        }
         // Durable intent survives and must be restored before serving again.
     }
 }
@@ -552,7 +973,7 @@ pub(crate) fn transaction(
             ));
         }
         match &request.action {
-            TransactionAction::Lock => {
+            TransactionAction::Lock | TransactionAction::LockReadView => {
                 if !current {
                     return Err(Error::new(
                         ErrorCode::Conflict,
@@ -560,7 +981,7 @@ pub(crate) fn transaction(
                     ));
                 }
                 lane.engine_mut()
-                    .lock(request.id, request.lease, request.term)
+                    .lock(request.id, request.lease, request.term, matches!(request.action, TransactionAction::LockReadView))
             }
             TransactionAction::Prepare(transaction)
             | TransactionAction::PrepareGateway { transaction, .. }
@@ -617,7 +1038,7 @@ pub(crate) fn transaction(
 
 pub(crate) fn resolve_idle(lane: &mut Lane<NativeEngine>) {
     let engine = lane.engine_mut();
-    if engine.last_progress.elapsed() < Duration::from_secs(30) {
+    if engine.last_progress.elapsed() < Duration::from_millis(IDLE_MILLIS) {
         return;
     }
     if engine.retained && matches!(engine.phase, Phase::Executing | Phase::Locked) {
@@ -868,7 +1289,31 @@ fn execute(
             }
             Ok(Value::Done)
         }
+        Action::CaptureReadView { owner } | Action::CheckReadView { owner }
+        | Action::Heartbeat { owner } => {
+            if *owner != store.owner {
+                return Err(Error::new(ErrorCode::Invalid, "read-view physical owner mismatch"));
+            }
+            match action {
+                Action::CaptureReadView { .. } => {
+                    participant.capture_read_view().map_err(engine)?;
+                    Ok(Value::Done)
+                }
+                Action::CheckReadView { .. } => {
+                    participant.check_read_view().map(Value::ReadView).map_err(engine)
+                }
+                _ => Ok(Value::Done),
+            }
+        }
+        Action::CatalogView { .. } => Err(Error::new(ErrorCode::Invalid, "alias capture requires its owning participant")),
         Action::Begin => Ok(Value::Done),
+        Action::ExportReadView { .. } => Err(Error::new(ErrorCode::Invalid, "export requires its owning participant")),
+        Action::ExportConnectionLease { .. } => Err(Error::new(ErrorCode::Invalid, "connection export requires its owning participant")),
+        Action::PrepareCatalogExtension { .. } | Action::ConfirmCatalogExtension { .. } | Action::CancelCatalogExtension { .. } |
+        Action::CaptureScopedReadView { .. } | Action::CaptureCatalogReadView { .. } | Action::ExcludeReaders { .. } | Action::ExcludeConnections { .. } => Err(Error::new(ErrorCode::Invalid, "scoped capture requires its owning participant")),
+        Action::AcquireWriter { .. } | Action::CancelWriter { .. }
+        | Action::PromoteWriter { .. } | Action::ConfirmWriterPromotion { .. }
+        | Action::RevertWriterPromotion { .. } => Err(Error::new(ErrorCode::Invalid, "writer claim requires its owning participant")),
         Action::Timestamp | Action::Validate | Action::Install { .. } => Err(Error::new(
             ErrorCode::Invalid,
             "use the OCC prepare/decision protocol",

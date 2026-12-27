@@ -1,0 +1,347 @@
+From 242acacf6e9d147da5b0e001add648e414c77b44 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 13:33:01 +0000
+Subject: [PATCH] sqlite: validate names and definitions in logical catalogs
+
+Check stored object and owner names before publishing parsed definitions. Allow repair and reject invalid stored index statements without panicking.
+---
+ core/connection/logical_attach.rs    | 27 +++++++-
+ core/schema.rs                       | 93 ++++++++++++++++++++++++++--
+ core/schema/load.rs                  |  8 ++-
+ core/util.rs                         |  2 +
+ core/vdbe/execute.rs                 |  5 +-
+ tests/integration/logical_storage.rs | 24 +++++++
+ 6 files changed, 147 insertions(+), 12 deletions(-)
+
+diff --git a/core/connection/logical_attach.rs b/core/connection/logical_attach.rs
+index ee86244c4..5b60de6d4 100644
+--- a/core/connection/logical_attach.rs
++++ b/core/connection/logical_attach.rs
+@@ -36,7 +36,13 @@ impl Connection {
+         )))
+     }
+ 
+-    pub(crate) fn check_catalog_root(&self, ty: &str, root: i64) -> Result<()> {
++    pub(crate) fn check_catalog_names(&self) -> bool {
++        self.supports_writable_schema()
++            && self.dialect().name() == "sqlite"
++            && (!self.writable_schema() || self.defensive())
++    }
++
++    pub(crate) fn check_catalog_entry(&self, ty: &str, root: i64, sql: Option<&str>) -> Result<()> {
+         if self.supports_writable_schema() {
+             // The catalog itself is tree 1. Never install user tables or
+             // indexes over it, including when a catalog is being repaired.
+@@ -51,6 +57,20 @@ impl Connection {
+                     "invalid {ty} root page {root}"
+                 )));
+             }
++            // Index construction is deferred until after all rows load. In
++            // repair mode, discard an invalid definition before staging it
++            // so the catalog can still be queried and corrected.
++            if ty == "index" && self.writable_schema() {
++                if let Some(sql) = sql {
++                    let cmd = crate::dialect::parse_statement(self.dialect().as_ref(), sql)?;
++                    if !matches!(
++                        cmd,
++                        Some(crate::ast::Cmd::Stmt(crate::ast::Stmt::CreateIndex { .. }))
++                    ) {
++                        return Err(LimboError::Corrupt("invalid index SQL".into()));
++                    }
++                }
++            }
+         }
+         Ok(())
+     }
+@@ -102,11 +122,12 @@ impl Connection {
+                 continue;
+             }
+             self.validate_schema_sql_length(name.as_str()?, sql)?;
+-            if let Err(e) = self.check_catalog_root(ty.as_str()?, *root) {
++            if let Err(e) = self.check_catalog_entry(ty.as_str()?, *root, sql) {
+                 self.catalog_definition_error(name.as_str()?, e)?;
+                 continue;
+             }
+-            if let Err(e) = schema.handle_schema_row(
++            if let Err(e) = schema.load_catalog_row(
++                self.check_catalog_names(),
+                 id,
+                 ty.as_str()?,
+                 name.as_str()?,
+diff --git a/core/schema.rs b/core/schema.rs
+index 956e5e0a1..d713efe95 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -1612,6 +1612,17 @@ impl RangeOffsets {
+     }
+ }
+ 
++// SQLite compares identifiers with ASCII case folding. Check the names
++// before the loader replaces them with normalized catalog spellings.
++fn check_catalog_names(name: &str, table: &str, object: &str, owner: &str) -> Result<()> {
++    if !name.eq_ignore_ascii_case(object) || !table.eq_ignore_ascii_case(owner) {
++        return Err(LimboError::Corrupt(format!(
++            "malformed database schema ({name})"
++        )));
++    }
++    Ok(())
++}
++
+ impl Schema {
+     fn normalize_table_lookup_name(&self, name: &str) -> String {
+         let name = normalize_ident(name);
+@@ -4080,6 +4091,14 @@ impl Schema {
+                 table.as_ref(),
+                 self,
+             )?;
++            if let Some(name) = &unparsed_sql_from_index.expected_name {
++                check_catalog_names(
++                    name,
++                    &unparsed_sql_from_index.table_name,
++                    &index.name,
++                    &index.table_name,
++                )?;
++            }
+             let index_name = self.demangle_name(&index.name).1.to_string();
+             index.name = index_name;
+             if let Some(declared_name) = &mut index.declared_name {
+@@ -4646,6 +4665,50 @@ impl Schema {
+         resolve_attached_db: &dyn Fn(&str) -> Option<usize>,
+         dialect: &dyn crate::dialect::Dialect,
+     ) -> Result<()> {
++        self.load_catalog_row(
++            false,
++            database_id,
++            ty,
++            name,
++            table_name,
++            root_page,
++            maybe_sql,
++            syms,
++            from_sql_indexes,
++            automatic_indices,
++            dbsp_state_roots,
++            dbsp_state_index_roots,
++            view_info,
++            resolve_attached_db,
++            dialect,
++        )
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    pub(crate) fn load_catalog_row(
++        &mut self,
++        check_names: bool,
++        database_id: usize,
++        ty: &str,
++        name: &str,
++        table_name: &str,
++        root_page: i64,
++        maybe_sql: Option<&str>,
++        syms: &SymbolTable,
++        from_sql_indexes: &mut Vec<UnparsedFromSqlIndex>,
++        automatic_indices: &mut HashMap<String, Vec<(String, i64)>>,
++        dbsp_state_roots: &mut HashMap<String, i64>,
++        dbsp_state_index_roots: &mut HashMap<String, i64>,
++        view_info: &mut HashMap<String, StoredView>,
++        resolve_attached_db: &dyn Fn(&str) -> Option<usize>,
++        dialect: &dyn crate::dialect::Dialect,
++    ) -> Result<()> {
++        let check = |object: &str, owner: &str| {
++            if check_names {
++                check_catalog_names(name, table_name, object, owner)?;
++            }
++            Ok::<(), LimboError>(())
++        };
+         match ty {
+             "table" => {
+                 let sql = maybe_sql
+@@ -4666,6 +4729,8 @@ impl Schema {
+                         }
+                     };
+ 
++                    let declared = create_vtab.tbl_name.name.as_str();
++                    check(declared, declared)?;
+                     // a virtual table is found in the sqlite_schema, but it's no
+                     // longer in the in-memory schema. We need to recreate it if
+                     // the module is loaded in the symbol table.
+@@ -4690,6 +4755,7 @@ impl Schema {
+                     self.add_virtual_table(NamespaceId::ROOT, vtab)?;
+                 } else {
+                     let mut table = dialect.parse_table_sql(sql, root_page)?;
++                    check(&table.name, &table.name)?;
+                     validate_loaded_table_functions(&table, dialect, syms)?;
+                     let (namespace, table_name) = self.demangle_name(&table.name);
+                     if !namespace.is_root() {
+@@ -4770,6 +4836,7 @@ impl Schema {
+                 match maybe_sql {
+                     Some(sql) => {
+                         from_sql_indexes.push(UnparsedFromSqlIndex {
++                            expected_name: check_names.then(|| name.to_string()),
+                             table_name: table_name.to_string(),
+                             root_page,
+                             sql: sql.to_string(),
+@@ -4848,11 +4915,12 @@ impl Schema {
+                                 .insert(name.to_string(), (namespace, sql.to_string(), root_page));
+                         }
+                         Stmt::CreateView {
+-                            view_name: _,
++                            view_name: declared,
+                             columns: column_names,
+                             select,
+                             ..
+                         } => {
++                            check(declared.name.as_str(), declared.name.as_str())?;
+                             if !self.namespace_names_loaded {
+                                 view_info.insert(
+                                     name.to_string(),
+@@ -4868,6 +4936,11 @@ impl Schema {
+                                 )?;
+                             }
+                         }
++                        _ if check_names => {
++                            return Err(LimboError::Corrupt(format!(
++                                "invalid view SQL for {name}"
++                            )));
++                        }
+                         _ => {}
+                     }
+                 }
+@@ -4896,10 +4969,11 @@ impl Schema {
+                     commands,
+                 }))) = crate::dialect::parse_statement(dialect, sql)
+                 else {
+-                    return Err(crate::LimboError::ParseError(format!(
+-                        "invalid trigger sql: {sql}"
++                    return Err(LimboError::Corrupt(format!(
++                        "invalid trigger SQL for {name}"
+                     )));
+                 };
++                check(original_trigger_name.name.as_str(), tbl_name.name.as_str())?;
+                 // Resolve the target database from the SQL qualifier:
+                 // CREATE TEMP TRIGGER ... ON main.tbl → target is MAIN_DB_ID
+                 // CREATE TEMP TRIGGER ... ON tbl     → target is None (unqualified)
+@@ -9924,7 +9998,14 @@ impl Index {
+         table: &BTreeTable,
+         schema: &Schema,
+     ) -> Result<Index> {
+-        let cmd = crate::dialect::parse_statement(dialect, sql)?;
++        let cmd = crate::dialect::parse_statement(dialect, sql).map_err(|err| match &err {
++            LimboError::LexerError(e)
++                if !matches!(e.as_ref(), crate::ast::error::Error::SqlTooLong) =>
++            {
++                LimboError::Corrupt(format!("invalid stored index SQL: {err}"))
++            }
++            _ => err,
++        })?;
+         match cmd {
+             Some(Cmd::Stmt(Stmt::CreateIndex {
+                 idx_name,
+@@ -10018,7 +10099,9 @@ impl Index {
+                     .with_primary_key(table, false)?)
+                 }
+             }
+-            _ => todo!("Expected create index statement"),
++            _ => Err(LimboError::Corrupt(
++                "expected CREATE INDEX in stored index SQL".into(),
++            )),
+         }
+     }
+ 
+diff --git a/core/schema/load.rs b/core/schema/load.rs
+index 23acbc5a4..02448843a 100644
+--- a/core/schema/load.rs
++++ b/core/schema/load.rs
+@@ -385,10 +385,11 @@ impl LoadStep for SchemaRows {
+         let root_page = row.get::<i64>(3)?;
+         let sql = row.get::<&str>(4).ok();
+         self.conn.validate_schema_sql_length(name, sql)?;
+-        if let Err(e) = self.conn.check_catalog_root(ty, root_page) {
++        if let Err(e) = self.conn.check_catalog_entry(ty, root_page, sql) {
+             return self.conn.catalog_definition_error(name, e);
+         }
+-        if let Err(e) = Schema::try_make_mut(&mut load.schema)?.handle_schema_row(
++        if let Err(e) = Schema::try_make_mut(&mut load.schema)?.load_catalog_row(
++            self.conn.check_catalog_names(),
+             crate::MAIN_DB_ID,
+             ty,
+             name,
+@@ -480,6 +481,9 @@ impl LoadStep for SchemaRows {
+             schema.install_automatic_index_root(namespace, &table.name, name, root_page)?;
+             return Ok(());
+         };
++        if self.conn.check_catalog_names() {
++            super::check_catalog_names(name, table_name, &index.name, &index.table_name)?;
++        }
+         let index_name = schema.demangle_name(&index.name).1.to_owned();
+         index.name = index_name;
+         if let Some(declared_name) = &mut index.declared_name {
+diff --git a/core/util.rs b/core/util.rs
+index 1dadf11f5..76a0d9a57 100644
+--- a/core/util.rs
++++ b/core/util.rs
+@@ -242,6 +242,8 @@ pub fn renamed_automatic_index_name(
+ ///
+ /// CREATE INDEX idx ON table_name(sql)
+ pub struct UnparsedFromSqlIndex {
++    /// Verify the catalog name once the deferred CREATE INDEX has been parsed.
++    pub expected_name: Option<String>,
+     pub table_name: String,
+     pub root_page: i64,
+     pub sql: String,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 1a354503c..5a3f101e5 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -16405,10 +16405,11 @@ impl ParseSchemaObjects {
+         let dialect = conn.dialect();
+         conn.with_database_schema_mut(db, |schema| {
+             let attached_resolver = |alias: &str| qualifiers.database_id(&normalize_ident(alias));
+-            if let Err(e) = conn.check_catalog_root(&row.ty, row.root_page) {
++            if let Err(e) = conn.check_catalog_entry(&row.ty, row.root_page, row.sql.as_deref()) {
+                 return conn.catalog_definition_error(&row.name, e);
+             }
+-            if let Err(e) = schema.handle_schema_row(
++            if let Err(e) = schema.load_catalog_row(
++                conn.check_catalog_names(),
+                 db,
+                 &row.ty,
+                 &row.name,
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 521db4ae0..c1204afce 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -3710,6 +3710,30 @@ fn logical_readonly_reserved_begin_captures_read_view_and_remains_read() {
+     );
+ }
+ 
++#[test]
++fn logical_catalog_names_match_declared_table_and_index_owner() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(x); CREATE TABLE other(x); CREATE INDEX by_x ON t(x)")
++        .unwrap();
++    for edit in [
++        "UPDATE sqlite_schema SET sql='CREATE TABLE u(x)' WHERE name='t'",
++        "UPDATE sqlite_schema SET tbl_name='other' WHERE name='by_x'",
++        "UPDATE sqlite_schema SET sql='SELECT 1' WHERE name='by_x'",
++        "UPDATE sqlite_schema SET sql='CREATE INDEX by_x ON t(' WHERE name='by_x'",
++    ] {
++        conn.execute("BEGIN; PRAGMA writable_schema=ON").unwrap();
++        conn.execute(edit).unwrap();
++        conn.execute("PRAGMA writable_schema=RESET").unwrap();
++        assert!(matches!(
++            conn.prepare("SELECT x FROM t INDEXED BY by_x"),
++            Err(LimboError::Corrupt(_))
++        ));
++        conn.execute("ROLLBACK").unwrap();
++        conn.execute("SELECT x FROM t INDEXED BY by_x").unwrap();
++    }
++}
++
+ #[test]
+ fn logical_writable_schema_repairs_without_changing_cookie() {
+     let model = Model::new();
+-- 
+2.43.0
+

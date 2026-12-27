@@ -102,6 +102,7 @@ struct mt_write {
   mt_row *const row;
   value_ref value;
   mt_commit_time commit_time{};
+  uint64_t publication = 0, version = 1;
   mt_write *previous = nullptr;
   bool installed = false;
   mt_write(mt_row *r, mt_value *v) : row(r), value(v) {}
@@ -109,6 +110,7 @@ struct mt_write {
 struct budget_state {
   const uint64_t maximum;
   std::atomic<uint64_t> used{0};
+  std::atomic<uint64_t> publication{0}, retain_from{UINT64_MAX};
   explicit budget_state(uint64_t max) : maximum(max) {}
   bool charge(uint64_t n) noexcept {
     auto old = used.load();
@@ -163,6 +165,7 @@ struct mt_row {
   bool has_history = false;
   unsigned char hot_padding[6]{};
   mt_write *history = nullptr;
+  uint64_t publication = 0, snapshot_pruned_through = UINT64_MAX;
   mt_commit_time commit_time{};
   mt_timestamp pruned_through{};
   mt_row *next = nullptr;
@@ -202,7 +205,7 @@ static_assert(offsetof(mt_row, embedded) == 24);
 static_assert(offsetof(mt_row, inline_bytes) == 40);
 static_assert(offsetof(mt_row, has_history) < 64);
 static_assert(offsetof(mt_row, history) == 64);
-static_assert(sizeof(mt_row) == 136);
+static_assert(sizeof(mt_row) == 152);
 static_assert(sizeof(std::atomic<unsigned char>) == 1 &&
               std::atomic<unsigned char>::is_always_lock_free);
 
@@ -382,6 +385,36 @@ extern "C" mt_status mako_rows_resolve(mt_rows *t, mt_thread *worker,
       __builtin_prefetch(*out, 0, 3);
   }
   return result;
+}
+extern "C" uint64_t mako_row_budget_publication(const mt_row_budget *budget) noexcept {
+  return budget->state->publication.load(std::memory_order_acquire);
+}
+extern "C" void mako_row_budget_retain_from(mt_row_budget *budget, uint64_t cut) noexcept {
+  budget->state->retain_from.store(cut, std::memory_order_release);
+}
+extern "C" mt_status mako_row_read_at(mt_rows *t, mt_row *r, uint64_t cut,
+                                     mt_value **out, mt_row_view *result) noexcept {
+  *out = nullptr;
+  *result = {};
+  if (t->poisoned.load()) return MT_ERR_POISONED;
+  std::lock_guard guard(r->mutex);
+  auto value = r->current.load(std::memory_order_relaxed);
+  auto time = r->commit_time;
+  auto version = r->state.load(std::memory_order_acquire) >> 16;
+  auto publication = r->publication;
+  auto previous = r->history;
+  while (publication > cut) {
+    if (!previous) return MT_ERR_BUSY;
+    value = previous->value.ptr;
+    time = previous->commit_time;
+    version = previous->version;
+    publication = previous->publication;
+    previous = previous->previous;
+  }
+  *out = mako_value_clone(value);
+  view(**out, version, *result);
+  result->commit_time = time;
+  return MT_OK;
 }
 extern "C" uint64_t mako_rows_generation(const mt_rows *t) noexcept {
   return t->generation.load();
@@ -595,6 +628,13 @@ extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_
     t->poisoned.store(true);
     return MT_ERR_POISONED;
   }
+  auto publication = t->budget->publication.load(std::memory_order_acquire);
+  do {
+    // UINT64_MAX is the no-retention sentinel. Never wrap or publish it.
+    if (publication >= UINT64_MAX - 1) return MT_ERR_OUT_OF_MEMORY;
+  } while (!t->budget->publication.compare_exchange_weak(publication, publication + 1));
+  const auto snapshot_floor = t->budget->retain_from.load(std::memory_order_acquire);
+  const bool distributed_history = time.timestamp.origin || r->commit_time.timestamp.origin;
   const auto current = r->current.load(std::memory_order_relaxed);
   const auto was_live = current->present();
   const auto embedded_refs =
@@ -606,7 +646,8 @@ extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_
   const bool reuse_current =
       current == &r->embedded && embedded_refs == (mt_value::flag | 1);
   const bool revive_unused = embedded_refs == mt_value::flag;
-  if (!time.timestamp.origin && !r->commit_time.timestamp.origin && prepared_size <= sizeof(r->inline_bytes) &&
+  if (snapshot_floor == UINT64_MAX && !time.timestamp.origin && !r->commit_time.timestamp.origin &&
+      prepared_size <= sizeof(r->inline_bytes) &&
       (reuse_current || revive_unused)) {
     if (revive_unused) {
       r->allocation_refs.fetch_add(1, std::memory_order_relaxed);
@@ -632,7 +673,9 @@ extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_
   } else {
     w->value.ptr = r->current.exchange(w->value.ptr, std::memory_order_release);
     w->commit_time = r->commit_time;
-    if (time.timestamp.origin || r->commit_time.timestamp.origin) {
+    w->version = state >> 16;
+    w->publication = r->publication;
+    if (distributed_history || snapshot_floor != UINT64_MAX) {
       w->previous = r->history;
       w->references.fetch_add(1, std::memory_order_relaxed);
       r->history = w;
@@ -643,6 +686,7 @@ extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_
     }
   }
   r->commit_time = time;
+  r->publication = publication + 1;
   r->state.store((version << 16) | owner, std::memory_order_release);
   r->installed = true;
   w->installed = true;
@@ -654,23 +698,28 @@ extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_
   }
   mt_timestamp floor;
   { std::lock_guard guard(t->floor_mutex); floor = t->floor; }
-  // Retain exactly the history prefix authorized by the visibility floor.
-  if (r->has_history) {
-    if (floor.origin && r->history->commit_time.timestamp < floor) {
-      discard(std::exchange(r->history, nullptr));
-    } else if (floor > r->pruned_through) {
-      auto *link = &r->history;
-      while (*link) {
-        if ((*link)->commit_time.timestamp < floor) {
-          discard(std::exchange(*link, nullptr));
-          break;
-        }
-        link = &(*link)->previous;
+  // Retain the union of distributed history and the oldest SQL cut. The
+  // first version at/below that cut is its base, including an initial absence.
+  if (r->has_history &&
+      (floor > r->pruned_through || snapshot_floor != r->snapshot_pruned_through ||
+       (floor.origin && r->history->commit_time.timestamp < floor))) {
+    bool snapshot_needed = snapshot_floor != UINT64_MAX && r->publication > snapshot_floor;
+    auto *link = &r->history;
+    while (*link) {
+      auto *node = *link;
+      const bool keep_snapshot = snapshot_needed;
+      if (node->publication <= snapshot_floor) snapshot_needed = false;
+      const bool keep_distributed = distributed_history && (!floor.origin || !(node->commit_time.timestamp < floor));
+      if (!keep_snapshot && !keep_distributed) {
+        discard(std::exchange(*link, nullptr));
+        break;
       }
+      link = &node->previous;
     }
     r->has_history = r->history != nullptr;
   }
   r->pruned_through = std::max(r->pruned_through, floor);
+  r->snapshot_pruned_through = snapshot_floor;
   return MT_OK;
 }
 extern "C" mt_status mako_row_unlock(mt_rows *t, mt_row *r, uint32_t owner,
@@ -700,7 +749,7 @@ extern "C" void mako_row_key(const mt_row *r, const unsigned char **p,
 }
 
 extern "C" uint64_t mako_rows_abi(void) noexcept {
-  return (UINT64_C(6) << 48) | (uint64_t(sizeof(mt_row_view)) << 32) |
+  return (UINT64_C(7) << 48) | (uint64_t(sizeof(mt_row_view)) << 32) |
          (uint64_t(alignof(mt_row_view)) << 24) |
          (uint64_t(sizeof(mt_visibility)) << 8) |
          uint64_t(alignof(mt_visibility));

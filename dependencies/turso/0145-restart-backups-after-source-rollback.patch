@@ -1,0 +1,186 @@
+From 71a08d297356baf46ca5a69ff82f79bd673dcf2a Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 21:07:46 +0000
+Subject: [PATCH] restart backups after wal source rollback without releasing
+ writers
+
+---
+ core/backup.rs                       | 43 ++++++++++++++++++++--------
+ core/storage/logical.rs              | 25 +++++++++++++---
+ core/vdbe/execute.rs                 |  6 +++-
+ docs/sql-reference/compatibility.mdx | 13 ++++++---
+ 4 files changed, 66 insertions(+), 21 deletions(-)
+
+diff --git a/core/backup.rs b/core/backup.rs
+index 8dfb64d99..74ff0d5f7 100644
+--- a/core/backup.rs
++++ b/core/backup.rs
+@@ -1,7 +1,7 @@
+ //! Ownership and completion of a logical database backup.
+ use crate::storage::logical::{
+-    Catalog, CatalogChanges, CatalogImport, Cookie, ImportMetadata, JournalContext, RawRecord,
+-    RecordStream, ReservationMode, SnapshotIdentity,
++    Catalog, CatalogChange, CatalogChanges, CatalogImport, Cookie, ImportMetadata, JournalContext,
++    RawRecord, RecordStream, ReservationMode, SnapshotIdentity,
+ };
+ use crate::sync::{atomic::Ordering, Arc};
+ use crate::util::IOExt;
+@@ -198,24 +198,30 @@ impl Backup {
+             .as_ref()
+             .map(|transfer| transfer.snapshot.clone())
+             .unwrap_or_else(|| snapshot.clone());
+-        let local = self
+-            .changes
+-            .as_mut()
+-            .is_some_and(|changes| changes.advance(previous.as_ref(), snapshot.as_ref()));
++        let change = self.changes.as_mut().map_or_else(
++            || {
++                if previous.same(snapshot.as_ref()) {
++                    CatalogChange::Unchanged
++                } else {
++                    CatalogChange::Restart
++                }
++            },
++            |changes| changes.advance(previous.as_ref(), snapshot.as_ref()),
++        );
+         let mut refresh = 0;
+-        if !previous.same(snapshot.as_ref()) {
+-            if local {
++        if matches!(change, CatalogChange::Restart) {
++            self.restart_copy()?;
++        } else if !previous.same(snapshot.as_ref()) {
++            if matches!(change, CatalogChange::Local) {
+                 // Rewrite the copied prefix from the new certified image while
+                 // retaining destination writer ownership. This performs the
+                 // refresh work; it does not merely credit old progress counters.
+                 let transfer = self.transfer.as_mut().expect("changed transfer");
+                 refresh = u64::from(self.page_count) * u64::from(transfer.metadata.page_size)
+                     - transfer.left;
+-                transfer.import.cancel()?;
+-                self.transfer = None;
+-                self.copied = false;
++                self.restart_copy()?;
+             } else {
+-                self.restart_destination()?;
++                self.restart_copy()?;
+             }
+         }
+         if self.transfer.is_none() {
+@@ -308,6 +314,19 @@ impl Backup {
+         Ok(())
+     }
+ 
++    fn restart_copy(&mut self) -> Result<()> {
++        // A source restart must retain the original destination writer. Cancel
++        // partial import effects inside that attempt before replacing the copy.
++        // A finished import is closed; its replacement still happens within the
++        // same destination transaction and is discarded by outer cancellation.
++        if let Some(transfer) = self.transfer.as_mut() {
++            transfer.import.cancel()?;
++        }
++        self.transfer = None;
++        self.copied = false;
++        Ok(())
++    }
++
+     fn restart_destination(&mut self) -> Result<()> {
+         if self.destination_attempt {
+             self.destination
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 8d1791f1c..191bac194 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -45,12 +45,23 @@ pub trait SnapshotIdentity: std::any::Any + Send + Sync {
+ }
+ 
+ /// Observe commits made by this source connection without retaining read views.
+-/// Each call consumes the preceding observation interval. True requires a
++/// Each call consumes the preceding observation interval. Local requires a
+ /// continuous certified chain from `previous` to `current` containing only
+-/// this connection's known commits. Missing evidence or foreign writes return
+-/// false. Counters of SQL statements or affected rows cannot prove this fact.
++/// this connection's known commits. Restart also covers source rollback events
++/// that invalidate backup progress without changing committed contents.
++/// Counters of SQL statements or affected rows cannot prove a local chain.
+ pub trait CatalogChanges: Send {
+-    fn advance(&mut self, previous: &dyn SnapshotIdentity, current: &dyn SnapshotIdentity) -> bool;
++    fn advance(
++        &mut self,
++        previous: &dyn SnapshotIdentity,
++        current: &dyn SnapshotIdentity,
++    ) -> CatalogChange;
++}
++
++pub enum CatalogChange {
++    Unchanged,
++    Local,
++    Restart,
+ }
+ 
+ #[derive(Clone, Copy, Debug)]
+@@ -473,6 +484,12 @@ pub trait Session: Catalog {
+     /// writer will be discarded by the frontend and must not apply effects
+     /// later or require its old operation to be resumed to finish cleanup.
+     fn rollback_to(&self, mark: u64) -> Result<()>;
++    /// Rewind the savepoint that started this transaction. Keep its mark and
++    /// the transaction open, but emit the provider's transaction-rollback
++    /// notifications. A nested savepoint does not use this operation.
++    fn rollback_to_start(&self, mark: u64) -> Result<()> {
++        self.rollback_to(mark)
++    }
+     /// Admit commit before the frontend changes autocommit or releases statement
+     /// state. Busy preserves the original transaction, effects and savepoints.
+     /// This synchronous check must not publish or consume the transaction. A
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 3156bf42c..477db0ba0 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -6388,7 +6388,11 @@ pub fn op_savepoint(
+                     conn.trip_logical_writers();
+                     conn.trip_logical_schema_cursors();
+                     if let Some(mark) = frame.logical_mark {
+-                        session.rollback_to(mark)?;
++                        if frame.starts_transaction {
++                            session.rollback_to_start(mark)?;
++                        } else {
++                            session.rollback_to(mark)?;
++                        }
+                     }
+                     Ok(Some(frame.deferred_fk_violations))
+                 })?
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 3354a5d2f..87d9768be 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -271,8 +271,8 @@ already held by the caller. An unfinished backup rolls back its destination.
+ Known commit conflicts can be retried; uncertain completion remains fenced.
+ 
+ Positive step budgets advance through records using the provider's allocation
+-units. Zero-budget steps retain progress, and a negative budget copies the
+-remainder. Free allocation units and stored schema records are preserved without
++units. Zero-budget steps process source changes without advancing the copy, and
++a negative budget copies the remainder. Free allocation units and stored schema records are preserved without
+ calling application collations or SQL functions. External source changes restart
+ the copy. Providers can certify a continuous chain of commits made through the
+ source connection. Those changes refresh the copied portion and preserve progress
+@@ -281,10 +281,15 @@ The destination schema cookie advances from its previous value, and
+ old prepared statements refresh after known commit. Attached destinations reserve
+ only the selected catalog.
+ 
++Rolling back source writes in WAL mode restarts the copy at the next step, even
++when committed contents are unchanged. Rewinding the savepoint that started the
++transaction has the same effect. Empty/read-only rollbacks and ordinary nested
++savepoint rollbacks preserve progress. Source-triggered restarts retain the
++destination writer reservation.
++
+ Compatibility is partial. Source views with inherited committed overlays do not
+ yet have equivalent-image provenance and can still restart. Native and TEMP
+-endpoints remain unsupported. Restart notification after a source WAL rollback
+-also remains open. Large records are
++endpoints remain unsupported. Large records are
+ read and staged as complete records, so a step's copied-byte budget does not yet
+ bound all storage I/O. Allocation failures, asynchronous provider retries and
+ physical SQLite page accounting need further work.
+-- 
+2.43.0
+

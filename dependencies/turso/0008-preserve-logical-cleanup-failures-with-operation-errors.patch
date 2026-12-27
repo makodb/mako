@@ -1,0 +1,320 @@
+diff --git a/core/error.rs b/core/error.rs
+index 09e2fdee3..8421a2c3e 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -94,6 +94,14 @@ pub enum LimboError {
+     InternalError(String),
+     #[error("{0}")]
+     IoBackendUnavailable(String),
++    /// The original operation may already have submitted a durable decision.
++    /// Keep both errors so a cleanup refusal cannot erase its outcome context.
++    #[error("logical storage cleanup failed: {cleanup}; original error: {operation}")]
++    LogicalCleanupFailure {
++        operation: Box<LimboError>,
++        #[source]
++        cleanup: Box<LimboError>,
++    },
+     /// An error raised by emitted bytecode (`Insn::Halt` with SQLITE_ERROR),
+     /// e.g. ALTER TABLE validation or window-function argument checks.
+     /// Displayed bare, like sqlite3_errmsg. Kept distinct from `Constraint`
+@@ -295,6 +303,7 @@ impl LimboError {
+             Self::TableLocked => 6,
+             Self::ReadOnly => 8,
+             Self::Interrupt => 9,
++            Self::LogicalCleanupFailure { .. } => 10,
+             Self::Corrupt(_) => 11,
+             Self::DatabaseFull | Self::SequenceExhausted { .. } => 13,
+             Self::CompletionError(CompletionError::IOError(_, "open")) => 14,
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 949d5a50a..8a9fc791c 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -3006,10 +3006,10 @@ impl Program {
+                 return Some(ProgramStep::Error(checkpoint_err.into()));
+             }
+             let err = err.into();
+-            if let Err(abort_err) = self.abort(connection, pager, Some(&err), state, true) {
+-                tracing::error!("Abort failed during error handling: {abort_err}");
+-            }
+-            return Some(ProgramStep::Error(err.into()));
++            let cleanup = self.abort(connection, pager, Some(&err), state, true);
++            return Some(ProgramStep::Error(
++                Self::error_after_cleanup(connection, err, cleanup).into(),
++            ));
+         }
+         state.io_completions = None;
+         None
+@@ -3041,12 +3041,10 @@ impl Program {
+         };
+         match prepared {
+             Ok(IOResult::Done(())) => {
+-                if let Err(abort_err) =
+-                    self.abort(connection, pager, Some(&fail_error), state, true)
+-                {
+-                    tracing::error!("Abort failed after preparing FAIL index methods: {abort_err}");
+-                }
+-                Some(ProgramStep::Error(fail_error.into()))
++                let cleanup = self.abort(connection, pager, Some(&fail_error), state, true);
++                Some(ProgramStep::Error(
++                    Self::error_after_cleanup(connection, fail_error, cleanup).into(),
++                ))
+             }
+             Ok(IOResult::IO(io)) => {
+                 state.pending_fail_prepare_error = Some(fail_error);
+@@ -3072,15 +3070,10 @@ impl Program {
+                 // returning the real preparation error to the caller.
+                 let rollback_error =
+                     LimboError::Raise(ResolveType::Rollback, prepare_error.clone());
+-                if let Err(abort_err) =
+-                    self.abort(connection, pager, Some(&rollback_error), state, true)
+-                {
+-                    tracing::error!(
+-                        "Abort also failed after FAIL index-method preparation: \
+-                         {abort_err}"
+-                    );
+-                }
+-                Some(ProgramStep::Error(prepare_error))
++                let cleanup = self.abort(connection, pager, Some(&rollback_error), state, true);
++                Some(ProgramStep::Error(
++                    Self::error_after_cleanup(connection, *prepare_error, cleanup).into(),
++                ))
+             }
+         }
+     }
+@@ -3240,12 +3233,29 @@ impl Program {
+                 None
+             }
+             err => {
+-                if let Err(abort_err) = self.abort(connection, pager, Some(&err), state, true) {
+-                    tracing::error!("Abort failed during error handling: {abort_err}");
+-                }
+-                Some(ProgramStep::Error(err.into()))
++                let cleanup = self.abort(connection, pager, Some(&err), state, true);
++                Some(ProgramStep::Error(
++                    Self::error_after_cleanup(connection, err, cleanup).into(),
++                ))
++            }
++        }
++    }
++
++    fn error_after_cleanup(
++        connection: &Connection,
++        operation: LimboError,
++        result: Result<()>,
++    ) -> LimboError {
++        if let Err(cleanup) = result {
++            tracing::error!("Abort failed during error handling: {cleanup}");
++            if connection.logical_session.is_some() {
++                return LimboError::LogicalCleanupFailure {
++                    operation: Box::new(operation),
++                    cleanup: Box::new(cleanup),
++                };
+             }
+         }
++        operation
+     }
+ 
+     /// Apply and consume the transaction change log, resetting the resumable
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 7bbe6ced2..0dcf5336b 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -34,8 +34,10 @@ struct Store {
+ struct Model {
+     store: Arc<Mutex<Store>>,
+     fail_cookie: Arc<AtomicBool>,
++    fail_rollback: Arc<AtomicBool>,
+     yield_create: Arc<AtomicBool>,
+     yield_commit: Arc<AtomicBool>,
++    lose_commit: Arc<AtomicBool>,
+     pause_insert: Arc<Mutex<Option<Completion>>>,
+     pause_commit: Arc<Mutex<Option<Completion>>>,
+ }
+@@ -54,8 +56,10 @@ impl Model {
+                 ..Store::default()
+             })),
+             fail_cookie: Arc::new(AtomicBool::new(false)),
++            fail_rollback: Arc::new(AtomicBool::new(false)),
+             yield_create: Arc::new(AtomicBool::new(false)),
+             yield_commit: Arc::new(AtomicBool::new(false)),
++            lose_commit: Arc::new(AtomicBool::new(false)),
+             pause_insert: Arc::new(Mutex::new(None)),
+             pause_commit: Arc::new(Mutex::new(None)),
+         }
+@@ -78,6 +82,7 @@ impl Backend for Model {
+ #[derive(Default)]
+ struct Local {
+     active: bool,
++    failed_cleanup: bool,
+     image: Option<Image>,
+     write_base: Option<Image>,
+     version: u64,
+@@ -95,6 +100,11 @@ struct ModelSession {
+ }
+ impl ModelSession {
+     fn capture(&self, local: &mut Local) -> Result<()> {
++        if local.failed_cleanup {
++            return Err(LimboError::IoBackendUnavailable(
++                "logical cleanup unresolved".into(),
++            ));
++        }
+         if !local.active {
+             return Err(LimboError::InternalError(
+                 "logical transaction missing".into(),
+@@ -133,6 +143,11 @@ impl ModelSession {
+ impl Session for ModelSession {
+     fn begin(&self, write: bool) -> IOResultOr<()> {
+         let mut local = self.local.lock().unwrap();
++        if local.failed_cleanup {
++            return Err(
++                LimboError::IoBackendUnavailable("logical cleanup unresolved".into()).into(),
++            );
++        }
+         if local.pending_commit.is_some() {
+             return Err(LimboError::Busy.into());
+         }
+@@ -258,6 +273,11 @@ impl Session for ModelSession {
+     }
+     fn commit(&self, keep_read_view: bool) -> IOResultOr<()> {
+         let mut local = self.local.lock().unwrap();
++        if local.failed_cleanup {
++            return Err(
++                LimboError::IoBackendUnavailable("logical cleanup unresolved".into()).into(),
++            );
++        }
+         if let Some(keep) = local.pending_commit.take() {
+             assert_eq!(
+                 keep, keep_read_view,
+@@ -285,6 +305,13 @@ impl Session for ModelSession {
+         local.write = false;
+         local.write_base = None;
+         local.marks.clear();
++        if write && self.model.lose_commit.swap(false, AtomicOrdering::SeqCst) {
++            local.pending_commit = Some(keep_read_view);
++            return Err(LimboError::IoBackendUnavailable(
++                "lost logical commit reply for attempt test-51".into(),
++            )
++            .into());
++        }
+         if let Some(completion) = self.model.pause_commit.lock().unwrap().take() {
+             local.pending_commit = Some(keep_read_view);
+             return Ok(IOResult::IO(IOCompletions(completion)));
+@@ -300,6 +327,13 @@ impl Session for ModelSession {
+         if local.pending_commit.is_some() {
+             return Err(LimboError::Busy);
+         }
++        if self.model.fail_rollback.load(AtomicOrdering::SeqCst) {
++            local.failed_cleanup = true;
++            return Err(LimboError::IoBackendUnavailable(
++                "injected logical rollback failure".into(),
++            ));
++        }
++        local.failed_cleanup = false;
+         self.model.store.lock().unwrap().events.push("rollback");
+         if keep_read_view {
+             if let Some(base) = local.write_base.take() {
+@@ -1488,3 +1522,104 @@ fn logical_transaction_state_reprepare_keeps_sibling_snapshot() {
+         vec![vec![rusqlite::types::Value::Integer(21)]]
+     );
+ }
++
++#[test]
++fn logical_cleanup_error_preserves_constraint_and_fences_reuse() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, value INTEGER UNIQUE)")
++        .unwrap();
++    conn.execute("INSERT INTO items VALUES(1,10),(2,20)")
++        .unwrap();
++    model.fail_rollback.store(true, AtomicOrdering::SeqCst);
++    let error = conn
++        .execute("INSERT INTO items VALUES(3,30),(4,20)")
++        .unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 10, "{error}");
++    assert!(error.to_string().contains("rollback failure"), "{error}");
++    assert!(error.to_string().contains("UNIQUE"), "{error}");
++    assert!(conn
++        .execute("SELECT * FROM items")
++        .unwrap_err()
++        .to_string()
++        .contains("unresolved"));
++    model.fail_rollback.store(false, AtomicOrdering::SeqCst);
++    drop(conn);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(2)]]
++    );
++}
++
++#[test]
++fn logical_cleanup_error_preserves_pending_io_failure() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY)")
++        .unwrap();
++    let mut writer = conn.prepare("INSERT INTO items VALUES(1),(2)").unwrap();
++    let completion = Completion::new_wait();
++    *model.pause_insert.lock().unwrap() = Some(completion.clone());
++    assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++    model.fail_rollback.store(true, AtomicOrdering::SeqCst);
++    completion.error(turso_core::CompletionError::IOError(
++        std::io::ErrorKind::Other,
++        "injected write",
++    ));
++    let error = writer.step().unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 10, "{error}");
++    assert!(error.to_string().contains("rollback failure"), "{error}");
++    assert!(error.to_string().contains("injected write"), "{error}");
++    model.fail_rollback.store(false, AtomicOrdering::SeqCst);
++    drop(writer);
++    drop(conn);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(0)]]
++    );
++}
++
++#[test]
++fn logical_cleanup_error_keeps_commit_failure_when_rollback_is_busy() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY)")
++        .unwrap();
++    let mut writer = conn.prepare("INSERT INTO items VALUES(1)").unwrap();
++    let completion = Completion::new_wait();
++    *model.pause_commit.lock().unwrap() = Some(completion.clone());
++    assert!(matches!(writer.step().unwrap(), turso_core::StepResult::IO));
++    completion.error(turso_core::CompletionError::IOError(
++        std::io::ErrorKind::Other,
++        "commit reply for attempt test-37",
++    ));
++    let error = writer.step().unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 10, "{error}");
++    assert!(error.to_string().contains("attempt test-37"), "{error}");
++    assert!(error.to_string().contains("cleanup"), "{error}");
++    drop(writer);
++    drop(conn);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++}
++
++#[test]
++fn logical_cleanup_error_preserves_trigger_fail_and_uncertain_commit() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY)")
++        .unwrap();
++    conn.execute("CREATE TRIGGER keep_insert AFTER INSERT ON items BEGIN SELECT RAISE(FAIL,'kept by fail'); END").unwrap();
++    model.lose_commit.store(true, AtomicOrdering::SeqCst);
++    let error = conn.execute("INSERT INTO items VALUES(1)").unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 10, "{error}");
++    assert!(error.to_string().contains("kept by fail"), "{error}");
++    assert!(error.to_string().contains("attempt test-51"), "{error}");
++    drop(conn);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM items"),
++        vec![vec![rusqlite::types::Value::Integer(1)]]
++    );
++}

@@ -1,0 +1,357 @@
+diff --git a/bindings/c/tests/sqlite3_explain_metadata_tests.c b/bindings/c/tests/sqlite3_explain_metadata_tests.c
+new file mode 100644
+index 000000000..ed1d8d958
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_explain_metadata_tests.c
+@@ -0,0 +1,6 @@
++#include <assert.h>
++#include <stdio.h>
++#include "sqlite3.h"
++static void quote(const char *s){if(!s){printf("null");return;}putchar('"');for(;*s;s++){unsigned char c=*s;if(c=='"'||c=='\\')putchar('\\');if(c<32)printf("\\u%04x",c);else putchar(c);}putchar('"');}
++static void observe(sqlite3_stmt *s,int query,int phase,int rc){printf("{\"query\":%d,\"phase\":%d,\"rc\":%d,\"columns\":[",query,phase,rc);for(int i=0;i<sqlite3_column_count(s);i++){if(i)putchar(',');printf("{\"name\":");quote(sqlite3_column_name(s,i));printf(",\"type\":");quote(sqlite3_column_decltype(s,i));printf(",\"table\":");quote(sqlite3_column_table_name(s,i));putchar('}');}puts("]}");}
++int main(void){sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);assert(sqlite3_exec(db,"CREATE TABLE t(v VARCHAR(40));INSERT INTO t VALUES(1)",NULL,NULL,NULL)==SQLITE_OK);const char *queries[]={"EXPLAIN SELECT 1","EXPLAIN SELECT v FROM t","EXPLAIN INSERT INTO t VALUES(2)","EXPLAIN QUERY PLAN SELECT v FROM t","EXPLAIN QUERY PLAN UPDATE t SET v=v+1","EXPLAIN QUERY PLAN SELECT 1"};for(unsigned i=0;i<sizeof queries/sizeof *queries;i++){sqlite3_stmt *s=NULL;assert(sqlite3_prepare_v2(db,queries[i],-1,&s,NULL)==SQLITE_OK);observe(s,(int)i,0,SQLITE_OK);int rc=sqlite3_step(s);assert(rc==SQLITE_ROW);observe(s,(int)i,1,rc);assert(sqlite3_finalize(s)==SQLITE_OK);}assert(sqlite3_close(db)==SQLITE_OK);return 0;}
+diff --git a/bindings/c/tests/sqlite3_metadata_length_history_tests.c b/bindings/c/tests/sqlite3_metadata_length_history_tests.c
+new file mode 100644
+index 000000000..93d9a10f8
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_metadata_length_history_tests.c
+@@ -0,0 +1,11 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++#define LONG "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"
++static void quote(const char *s){if(!s){printf("null");return;}putchar('"');for(;*s;s++){unsigned char c=*s;if(c=='"'||c=='\\')putchar('\\');if(c<32)printf("\\u%04x",c);else putchar(c);}putchar('"');}
++static void setup(sqlite3 *db,const char *sql){sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);int rc=sqlite3_exec(db,sql,0,0,0);if(rc)fprintf(stderr,"setup %s: %d %s\n",sql,rc,sqlite3_errmsg(db));assert(rc==0);}
++static void note(sqlite3 *db,sqlite3_stmt *s,const char *label,int rc){printf("{\"case\":");quote(label);printf(",\"rc\":%d,\"columns\":%d,\"parameters\":%d,\"reprepare\":%d,\"value\":%d,\"name\":",rc,s?sqlite3_column_count(s):0,s?sqlite3_bind_parameter_count(s):0,s?sqlite3_stmt_status(s,SQLITE_STMTSTATUS_REPREPARE,0):-1,rc==SQLITE_ROW?sqlite3_column_int(s,0):-1);quote(s?sqlite3_column_name(s,0):NULL);printf(",\"type\":");quote(s?sqlite3_column_decltype(s,0):NULL);printf(",\"code\":%d,\"message\":",sqlite3_extended_errcode(db));quote(sqlite3_errmsg(db));puts("}");}
++static void step(sqlite3 *db,sqlite3_stmt *s,const char *label){int rc=sqlite3_step(s);note(db,s,label,rc);while(rc==SQLITE_ROW)rc=sqlite3_step(s);}
++int main(void){sqlite3 *db=0;sqlite3_stmt *s=0,*cold=0;assert(sqlite3_open(":memory:",&db)==0);setup(db,"CREATE TABLE t(v INTEGER);INSERT INTO t VALUES(1)");const char *sql="SELECT ?1+v AS \"" LONG "\" FROM t";int rc=sqlite3_prepare_v2(db,sql,-1,&s,0);assert(rc==0);assert(sqlite3_bind_int(s,1,7)==0);note(db,s,"prepared",rc);sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32);note(db,s,"retained-low",-1);step(db,s,"step-low");note(db,s,"reset-low",sqlite3_reset(s));rc=sqlite3_prepare_v2(db,sql,-1,&cold,0);note(db,cold,"cached-prepare-low",rc);sqlite3_finalize(cold);setup(db,"CREATE INDEX ix ON t(v)");sqlite3_limit(db,SQLITE_LIMIT_LENGTH,32);step(db,s,"failed-reprepare");note(db,s,"reset-failed-reprepare",sqlite3_reset(s));sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);step(db,s,"retry-reprepare");note(db,s,"reset-retry",sqlite3_reset(s));sqlite3_finalize(s);
++assert(sqlite3_prepare_v2(db,"SELECT v FROM t",-1,&s,0)==0);note(db,s,"names-prepared",0);setup(db,"PRAGMA full_column_names=ON;PRAGMA short_column_names=OFF");note(db,s,"names-before-step",-1);step(db,s,"names-after-step");note(db,s,"names-reset",sqlite3_reset(s));setup(db,"PRAGMA full_column_names=OFF;PRAGMA short_column_names=ON");note(db,s,"names-reverted-before-step",-1);step(db,s,"names-reverted-after-step");sqlite3_finalize(s);assert(sqlite3_close(db)==0);return 0;}
+diff --git a/bindings/c/tests/sqlite3_metadata_length_tests.c b/bindings/c/tests/sqlite3_metadata_length_tests.c
+new file mode 100644
+index 000000000..64881ae7d
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_metadata_length_tests.c
+@@ -0,0 +1,27 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++#define LONG "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"
++static void setup(sqlite3 *db,const char *sql){int rc=sqlite3_exec(db,sql,0,0,0);if(rc)fprintf(stderr,"setup %d %s\n",rc,sqlite3_errmsg(db));assert(rc==0);}
++static void quote(const char *s){putchar('"');for(;*s;s++){unsigned char c=*s;if(c=='"'||c=='\\')putchar('\\');if(c<32)printf("\\u%04x",c);else putchar(c);}putchar('"');}
++static void observe(sqlite3 *db,const char *label,int n,int limit,const char *sql){sqlite3_stmt *s=0;const char *tail=0;int rc=sqlite3_prepare_v2(db,sql,-1,&s,&tail);char error[256];snprintf(error,sizeof error,"%s",sqlite3_errmsg(db));int columns=s?sqlite3_column_count(s):0;const char *name=s?sqlite3_column_name(s,0):0,*type=s?sqlite3_column_decltype(s,0):0;int name_len=name?(int)strlen(name):-1,type_len=type?(int)strlen(type):-1;int step=s?sqlite3_step(s):-1;printf("{\"case\":\"%s\",\"n\":%d,\"limit\":%d,\"prepare\":%d,\"tail\":%lld,\"columns\":%d,\"name_bytes\":%d,\"type_bytes\":%d,\"message\":",label,n,limit,rc,tail?(long long)(tail-sql):-1LL,columns,name_len,type_len);quote(error);printf(",\"step\":%d,\"finalize\":%d}\n",step,sqlite3_finalize(s));}
++int main(void){sqlite3 *db=0;assert(sqlite3_open(":memory:",&db)==0);setup(db,"CREATE TABLE t(\"" LONG "\" TEXT,s TEXT);INSERT INTO t VALUES(7,8);CREATE TABLE \"" LONG "\"(s TEXT);INSERT INTO \"" LONG "\" VALUES(9);CREATE VIEW v(\"" LONG "\")AS SELECT s FROM t;CREATE TABLE u(v);CREATE TRIGGER tr AFTER INSERT ON u BEGIN SELECT 1 AS \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\";END");
++ const int limits[]={128,30,31,32,33,63,64,65};const int sizes[]={30,31,32,33,63,64,65,70};
++ for(unsigned k=0;k<sizeof limits/sizeof *limits;k++){int limit=limits[k];sqlite3_limit(db,SQLITE_LIMIT_LENGTH,limit);for(unsigned j=0;j<sizeof sizes/sizeof *sizes;j++){int n=sizes[j];char text[128],sql[512];memset(text,'a',n);text[n]=0;snprintf(sql,sizeof sql,"SELECT 1 AS \"%s\"",text);observe(db,"alias",n,limit,sql);snprintf(sql,sizeof sql,"SELECT '%s'",text);observe(db,"literal-name",n,limit,sql);}
++ const char *queries[]={"SELECT \"" LONG "\" FROM t","SELECT \"" LONG "\" AS q FROM t","SELECT +\"" LONG "\" AS q FROM t","SELECT s FROM \"" LONG "\"","SELECT s AS q FROM \"" LONG "\"","SELECT * FROM v","SELECT \"" LONG "\" AS q FROM v","SELECT * FROM(SELECT 1 AS \"" LONG "\")","SELECT \"" LONG "\" AS q FROM(SELECT 1 AS \"" LONG "\")","WITH c(\"" LONG "\")AS(SELECT 1)SELECT \"" LONG "\" AS q FROM c","SELECT 1 AS q UNION ALL SELECT 2 AS \"" LONG "\"","SELECT 1 AS \"" LONG "\" UNION ALL SELECT 2 AS q",
++ "EXPLAIN SELECT 1 AS \"" LONG "\"",
++ "EXPLAIN QUERY PLAN SELECT 1 AS \"" LONG "\"",
++ "SELECT missing AS \"" LONG "\"",
++ "SELECT 1 AS \"" LONG "\" ORDER BY missing",
++ "SELECT 1 AS \"" LONG "\" LIMIT missing()",
++ "SELECT sum(1) AS \"" LONG "\"",
++ "INSERT INTO t(s)VALUES(1)RETURNING 1 AS \"" LONG "\"",
++ "UPDATE t SET s=s RETURNING 1 AS \"" LONG "\"",
++ "DELETE FROM t WHERE 0 RETURNING 1 AS \"" LONG "\"",
++ "SELECT 1 AS q FROM(SELECT 1 AS \"" LONG "\")",
++ "INSERT INTO u VALUES(1)"};
++ for(unsigned j=0;j<sizeof queries/sizeof *queries;j++)observe(db,"origin",(int)j,limit,queries[j]);
++ }
++ sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);assert(sqlite3_close(db)==0);return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_origin_length_tests.c b/bindings/c/tests/sqlite3_origin_length_tests.c
+new file mode 100644
+index 000000000..994226764
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_origin_length_tests.c
+@@ -0,0 +1,11 @@
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++#define LONG "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl"
++#define UTF8_COLUMN "üüüüüüüüüüüüüüüüü"
++static void quote(const char *s){if(!s){printf("null");return;}putchar('"');for(;*s;s++){unsigned char c=*s;if(c=='"'||c=='\\')putchar('\\');if(c<32)printf("\\u%04x",c);else putchar(c);}putchar('"');}
++static void setup(sqlite3 *db,const char *sql){int rc=sqlite3_exec(db,sql,NULL,NULL,NULL);if(rc)fprintf(stderr,"setup %d %s: %s\n",rc,sql,sqlite3_errmsg(db));assert(rc==SQLITE_OK);}
++static void observe(sqlite3 *db,const char *sql,int query,int limit){sqlite3_stmt *s=NULL;int rc=sqlite3_prepare_v2(db,sql,-1,&s,NULL);printf("{\"query\":%d,\"limit\":%d,\"prepare\":%d,\"name\":",query,limit,rc);quote(s?sqlite3_column_name(s,0):NULL);printf(",\"type\":");quote(s?sqlite3_column_decltype(s,0):NULL);printf(",\"message\":");quote(sqlite3_errmsg(db));printf(",\"step\":%d,\"finalize\":%d}\n",s?sqlite3_step(s):-1,0);assert(sqlite3_finalize(s)==SQLITE_OK);}
++int main(void){void (*enable)(void)=(void (*)(void))dlsym(RTLD_DEFAULT,"turso_enable_experimental");if(enable)enable();sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);setup(db,"CREATE TABLE types(v \"" LONG "\");INSERT INTO types VALUES(1);ATTACH ':memory:' AS \"" LONG "\";CREATE TABLE \"" LONG "\".t(v INTEGER);INSERT INTO \"" LONG "\".t VALUES(1);CREATE TABLE names(\"" UTF8_COLUMN "\" INTEGER);INSERT INTO names VALUES(1)");const char *queries[]={"SELECT v AS q FROM types","SELECT +v AS q FROM types","SELECT (SELECT v FROM types) AS q","SELECT v AS q FROM \"" LONG "\".t","SELECT +v AS q FROM \"" LONG "\".t","SELECT 1 AS \"界界界界界界界界界界界\"","SELECT 1 AS \"界界界界界界界界界界\"","SELECT \"" UTF8_COLUMN "\" AS q FROM names","SELECT +\"" UTF8_COLUMN "\" AS q FROM names"};const int limits[]={32,63,64,65};for(unsigned k=0;k<sizeof limits/sizeof *limits;k++){sqlite3_limit(db,SQLITE_LIMIT_LENGTH,limits[k]);for(unsigned q=0;q<sizeof queries/sizeof *queries;q++)observe(db,queries[q],(int)q,limits[k]);}sqlite3_limit(db,SQLITE_LIMIT_LENGTH,1024);assert(sqlite3_close(db)==SQLITE_OK);return 0;}
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index c102a6b65..2156d9625 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -281,6 +281,11 @@ pub trait Dialect: Send + Sync + 'static {
+     /// string literals, quoted identifiers and comments are not parameters.
+     fn parameter_marker_ranges(&self, sql: &str) -> Result<Vec<Range<usize>>>;
+ 
++    /// SQLite stores result names, types and origins as length-bounded values.
++    fn limits_result_metadata_length(&self) -> bool {
++        true
++    }
++
+     /// Source ranges for commands in a stored SQLite CREATE TRIGGER.
+     /// Dialects that return themselves from get_internal_dialect must override.
+     fn trigger_command_spans(&self, sql: &str) -> Result<Vec<Range<usize>>> {
+diff --git a/core/statement.rs b/core/statement.rs
+index 1a6c58e49..a5d21f415 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -332,6 +332,7 @@ impl Statement {
+         origin: StatementOrigin,
+         nested_guard_active: bool,
+     ) -> Result<Self> {
++        Self::validate_result_metadata(&program, &connection, origin)?;
+         let (max_registers, cursor_count) = match query_mode {
+             QueryMode::Normal => (program.max_registers, program.cursor_ref.len()),
+             QueryMode::Explain => (EXPLAIN_COLUMNS.len(), 0),
+@@ -370,6 +371,45 @@ impl Statement {
+         })
+     }
+ 
++    fn validate_result_metadata(
++        program: &vdbe::Program,
++        connection: &Connection,
++        origin: StatementOrigin,
++    ) -> Result<()> {
++        // Trigger subprograms discard their SELECT output. Engine helpers do
++        // not create application result metadata in SQLite either.
++        if origin != StatementOrigin::Root || !connection.dialect().limits_result_metadata_length()
++        {
++            return Ok(());
++        }
++        let limit = connection.limit(crate::limits::Limit::Length);
++        for (index, column) in program.result_columns.iter().enumerate() {
++            // EXPLAIN still compiles the underlying statement's metadata before
++            // replacing it with its own fixed result columns.
++            if program_column_name(program, connection, QueryMode::Normal, index).len() > limit {
++                return Err(LimboError::TooBig);
++            }
++            let metadata = ColumnOriginSource::from_expr(&column.expr, &program.table_references)
++                .and_then(|source| source.resolve(connection));
++            if let Some(metadata) = metadata {
++                for value in [
++                    metadata.database.as_deref(),
++                    Some(metadata.table.as_str()),
++                    Some(metadata.column.as_str()),
++                    metadata.declared_type.as_deref(),
++                ]
++                .into_iter()
++                .flatten()
++                {
++                    if value.len() > limit {
++                        return Err(LimboError::TooBig);
++                    }
++                }
++            }
++        }
++        Ok(())
++    }
++
+     /// Mark this statement as the parked backing statement of an incremental
+     /// blob handle. Must be called before the first `step()` so the blob
+     /// accounting stays in lockstep with the root-statement count.
+@@ -1350,6 +1390,8 @@ impl Statement {
+             }
+         };
+ 
++        Self::validate_result_metadata(&new_program, &conn, self.origin)?;
++
+         // Save parameters before they are reset
+         let parameters = std::mem::take(&mut self.state.parameters);
+         let (max_registers, cursor_count) = match self.query_mode {
+@@ -1403,59 +1445,7 @@ impl Statement {
+     }
+ 
+     pub fn get_column_name(&self, idx: usize) -> Cow<'_, str> {
+-        if self.query_mode == QueryMode::Explain {
+-            return Cow::Owned(EXPLAIN_COLUMNS.get(idx).expect("No column").to_string());
+-        }
+-        if let QueryMode::ExplainQueryPlan { format } = self.query_mode {
+-            let columns: &[&str] = match format {
+-                EqpFormat::Text => &EXPLAIN_QUERY_PLAN_COLUMNS,
+-                EqpFormat::Json => &EXPLAIN_QUERY_PLAN_JSON_COLUMNS,
+-            };
+-            return Cow::Owned(columns.get(idx).expect("No column").to_string());
+-        }
+-        match self.query_mode {
+-            QueryMode::Normal => {
+-                let column = &self.program.result_columns.get(idx).expect("No column");
+-
+-                // 1. Explicit alias (AS clause) or SELECT * expansion always wins.
+-                if let Some(alias) = &column.alias {
+-                    return Cow::Borrowed(alias);
+-                }
+-
+-                let full = self.connection.get_full_column_names();
+-                let short = self.connection.get_short_column_names();
+-
+-                if short || full {
+-                    if let Some(name) = Self::column_reference_name(
+-                        &column.expr,
+-                        &self.program.table_references,
+-                        full,
+-                    ) {
+-                        return name;
+-                    }
+-                }
+-                // Expressions keep their original text even when window planning
+-                // moves their evaluation into an internal source column.
+-                if let Some(name) = &column.implicit_column_name {
+-                    return Cow::Borrowed(name);
+-                }
+-                match column.name(&self.program.table_references) {
+-                    Some(name) => Cow::Borrowed(name),
+-                    None => {
+-                        let tables = [&self.program.table_references];
+-                        let ctx = PlanContext(&tables);
+-                        Cow::Owned(column.expr.displayer(&ctx).to_string())
+-                    }
+-                }
+-            }
+-            QueryMode::Explain => Cow::Borrowed(EXPLAIN_COLUMNS[idx]),
+-            QueryMode::ExplainQueryPlan {
+-                format: EqpFormat::Text,
+-            } => Cow::Borrowed(EXPLAIN_QUERY_PLAN_COLUMNS[idx]),
+-            QueryMode::ExplainQueryPlan {
+-                format: EqpFormat::Json,
+-            } => Cow::Borrowed(EXPLAIN_QUERY_PLAN_JSON_COLUMNS[idx]),
+-        }
++        program_column_name(&self.program, &self.connection, self.query_mode, idx)
+     }
+ 
+     fn column_reference_name<'a>(
+@@ -1515,21 +1505,6 @@ impl Statement {
+     ///
+     /// See: <https://sqlite.org/c3ref/column_decltype.html>
+     pub fn get_column_decltype(&self, idx: usize) -> Option<String> {
+-        if self.query_mode == QueryMode::Explain {
+-            return Some(
+-                EXPLAIN_COLUMNS_TYPE
+-                    .get(idx)
+-                    .expect("No column")
+-                    .to_string(),
+-            );
+-        }
+-        if let QueryMode::ExplainQueryPlan { format } = self.query_mode {
+-            let column_types: &[&str] = match format {
+-                EqpFormat::Text => &EXPLAIN_QUERY_PLAN_COLUMNS_TYPE,
+-                EqpFormat::Json => &EXPLAIN_QUERY_PLAN_JSON_COLUMNS_TYPE,
+-            };
+-            return Some(column_types.get(idx).expect("No column").to_string());
+-        }
+         self.get_column_origin(idx)?.declared_type
+     }
+ 
+@@ -2103,6 +2078,66 @@ impl Drop for Statement {
+     }
+ }
+ 
++/// Shared by metadata inspection and preparation, including reprepare.
++fn program_column_name<'a>(
++    program: &'a vdbe::Program,
++    connection: &Connection,
++    query_mode: QueryMode,
++    idx: usize,
++) -> Cow<'a, str> {
++    if query_mode == QueryMode::Explain {
++        return Cow::Owned(EXPLAIN_COLUMNS.get(idx).expect("No column").to_string());
++    }
++    if let QueryMode::ExplainQueryPlan { format } = query_mode {
++        let columns: &[&str] = match format {
++            EqpFormat::Text => &EXPLAIN_QUERY_PLAN_COLUMNS,
++            EqpFormat::Json => &EXPLAIN_QUERY_PLAN_JSON_COLUMNS,
++        };
++        return Cow::Owned(columns.get(idx).expect("No column").to_string());
++    }
++    match query_mode {
++        QueryMode::Normal => {
++            let column = &program.result_columns.get(idx).expect("No column");
++
++            // 1. Explicit alias (AS clause) or SELECT * expansion always wins.
++            if let Some(alias) = &column.alias {
++                return Cow::Borrowed(alias);
++            }
++
++            let full = connection.get_full_column_names();
++            let short = connection.get_short_column_names();
++
++            if short || full {
++                if let Some(name) =
++                    Statement::column_reference_name(&column.expr, &program.table_references, full)
++                {
++                    return name;
++                }
++            }
++            // Expressions keep their original text even when window planning
++            // moves their evaluation into an internal source column.
++            if let Some(name) = &column.implicit_column_name {
++                return Cow::Borrowed(name);
++            }
++            match column.name(&program.table_references) {
++                Some(name) => Cow::Borrowed(name),
++                None => {
++                    let tables = [&program.table_references];
++                    let ctx = PlanContext(&tables);
++                    Cow::Owned(column.expr.displayer(&ctx).to_string())
++                }
++            }
++        }
++        QueryMode::Explain => Cow::Borrowed(EXPLAIN_COLUMNS[idx]),
++        QueryMode::ExplainQueryPlan {
++            format: EqpFormat::Text,
++        } => Cow::Borrowed(EXPLAIN_QUERY_PLAN_COLUMNS[idx]),
++        QueryMode::ExplainQueryPlan {
++            format: EqpFormat::Json,
++        } => Cow::Borrowed(EXPLAIN_QUERY_PLAN_JSON_COLUMNS[idx]),
++    }
++}
++
+ /// A leaf column retained after scalar-subquery plans are emitted. Keeping the
+ /// source lets recursive CTE types finish planning before metadata is read.
+ #[derive(Debug, Clone)]
+diff --git a/docs/sql-reference/runtime-limits.mdx b/docs/sql-reference/runtime-limits.mdx
+index d3cfabf2a..3eadc5c25 100644
+--- a/docs/sql-reference/runtime-limits.mdx
++++ b/docs/sql-reference/runtime-limits.mdx
+@@ -21,8 +21,9 @@ allocating their result buffers. Record construction checks the encoded header
+ and value sizes before reserving its buffer. Column instructions check the bytes
+ of each fetched value. These checks run during statement execution, including
+ when a connection limit is lowered after preparation. Column reads still need
+-checks before allocating their buffers. Aggregate buffers, special function
+-boundaries and result metadata still need their own enforcement.
++checks before allocating their buffers. Special function boundaries and the
++remaining aggregate allocation paths still need enforcement. Result metadata
++is checked during preparation, but its checks do not yet bound every allocation.
+ `hex` and `quote` account for their terminating byte before allocating output.
+ `group_concat` retains a length failure in its accumulator and reports it when
+ returning the aggregate value. Later input expressions still run before that
+@@ -140,3 +141,13 @@ diagnostics before executing application callbacks.
+ If a later trigger label exceeds the limit after a SQL compilation error,
+ SQLite reports `SQLITE_TOOBIG` while retaining the earlier error message.
+ Command rewrite failures are reported in compilation order.
++
++Preparing a statement checks the byte lengths of its result names, declared
++types and origin database/table/column names. EXPLAIN also checks the underlying
++statement's metadata. Reprepare checks the new metadata before replacing the
++old program; lowering the limit alone does not recheck an existing statement.
++Trigger SELECT results that the caller discards do not incur this check.
++
++EXPLAIN and EXPLAIN QUERY PLAN columns have no declared table type, matching
++`sqlite3_column_decltype()`. Their runtime values still have ordinary SQLite
++types, and normalized type inspection remains available to frontend clients.
+diff --git a/postgres/frontend/catalog.rs b/postgres/frontend/catalog.rs
+index a5633771b..d8b4dd0a4 100644
+--- a/postgres/frontend/catalog.rs
++++ b/postgres/frontend/catalog.rs
+@@ -183,6 +183,10 @@ impl Dialect for PostgresDialect {
+         turso_sqlite::SqliteDialect.parameter_marker_ranges(sql)
+     }
+ 
++    fn limits_result_metadata_length(&self) -> bool {
++        false
++    }
++
+     fn check_trigger_trace_length(
+         &self,
+         _prefix_length: usize,

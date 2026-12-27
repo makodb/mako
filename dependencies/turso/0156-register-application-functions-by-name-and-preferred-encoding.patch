@@ -1,0 +1,757 @@
+From c5c1d4e84ee52403834b89e3a14356fdc3a2b127 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 00:30:05 +0000
+Subject: [PATCH] c: register application functions by name and preferred
+ encoding
+
+Share native UTF-16 conversion with collation names. Retain separate definitions and ownership per encoding so replacing one overload cannot retire another or free shared SQLITE_ANY data early.
+---
+ bindings/c/include/sqlite3.h                  |  19 ++
+ bindings/c/src/collation_factory.rs           |  15 +-
+ bindings/c/src/function_registration.rs       | 179 ++++++++++++++++++
+ bindings/c/src/lib.rs                         | 166 +++++++---------
+ bindings/c/src/text64.rs                      |  16 ++
+ bindings/c/tests/prepare16_allocation.rs      |  36 ++++
+ .../c/tests/sqlite3_function_encoding_tests.c |  69 +++++++
+ .../c/tests/sqlite3_function_names_tests.c    |  96 ++++++++++
+ docs/sql-reference/compatibility.mdx          |  14 ++
+ 9 files changed, 502 insertions(+), 108 deletions(-)
+ create mode 100644 bindings/c/src/function_registration.rs
+ create mode 100644 bindings/c/tests/sqlite3_function_encoding_tests.c
+ create mode 100644 bindings/c/tests/sqlite3_function_names_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 1beb36f4e..2bd284675 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -68,6 +68,7 @@ typedef unsigned long long sqlite3_uint64;
+ #define SQLITE_UTF16LE 2
+ #define SQLITE_UTF16BE 3
+ #define SQLITE_UTF16 4
++#define SQLITE_ANY 5
+ #define SQLITE_UTF16_ALIGNED 8
+ #define SQLITE_DETERMINISTIC 0x000000800
+ 
+@@ -465,6 +466,24 @@ int sqlite3_create_collation_v2(sqlite3 *_db,
+                                 int (*_cmp)(void *, int, const void *, int, const void *),
+                                 void (*_destroy)(void *));
+ 
++int sqlite3_create_function(sqlite3 *_db,
++                            const char *_name,
++                            int _n_args,
++                            int _enc,
++                            void *_context,
++                            void (*_func)(sqlite3_context *, int, sqlite3_value **),
++                            void (*_step)(sqlite3_context *, int, sqlite3_value **),
++                            void (*_final_)(sqlite3_context *));
++
++int sqlite3_create_function16(sqlite3 *_db,
++                              const void *_name,
++                              int _n_args,
++                              int _enc,
++                              void *_context,
++                              void (*_func)(sqlite3_context *, int, sqlite3_value **),
++                              void (*_step)(sqlite3_context *, int, sqlite3_value **),
++                              void (*_final_)(sqlite3_context *));
++
+ int sqlite3_create_function_v2(sqlite3 *_db,
+                                const char *_name,
+                                int _n_args,
+diff --git a/bindings/c/src/collation_factory.rs b/bindings/c/src/collation_factory.rs
+index 94a67b405..a9822eda8 100644
+--- a/bindings/c/src/collation_factory.rs
++++ b/bindings/c/src/collation_factory.rs
+@@ -46,20 +46,7 @@ pub unsafe extern "C" fn sqlite3_create_collation16(
+     if db.is_null() || name.is_null() {
+         return SQLITE_MISUSE;
+     }
+-    let bytes = name.cast::<u8>();
+-    let mut length = 0;
+-    while *bytes.add(length) != 0 || *bytes.add(length + 1) != 0 {
+-        length += 2;
+-    }
+-    let native = if cfg!(target_endian = "little") { 2 } else { 3 };
+-    let converted = text64::text_bytes(std::slice::from_raw_parts(bytes, length), native).and_then(
+-        |mut bytes| {
+-            bytes.try_reserve(1)?;
+-            bytes.push(0);
+-            Ok(bytes)
+-        },
+-    );
+-    let name = match converted {
++    let name = match text64::native_utf16_name(name) {
+         Ok(name) => name,
+         Err(error) => return set_db_err(&mut (*db).inner.lock().unwrap(), error),
+     };
+diff --git a/bindings/c/src/function_registration.rs b/bindings/c/src/function_registration.rs
+new file mode 100644
+index 000000000..c25e8da63
+--- /dev/null
++++ b/bindings/c/src/function_registration.rs
+@@ -0,0 +1,179 @@
++//! SQLite application function overloads for the UTF-8 SQL engine.
++use super::*;
++
++const UTF8: u8 = 1;
++const UTF16LE: u8 = 2;
++const UTF16BE: u8 = 3;
++const NATIVE: u8 = if cfg!(target_endian = "little") {
++    UTF16LE
++} else {
++    UTF16BE
++};
++
++pub(super) fn encodings(flags: i32) -> &'static [u8] {
++    match flags & 7 {
++        2 => &[UTF16LE],
++        3 => &[UTF16BE],
++        4 => &[NATIVE],
++        5 => &[UTF8, UTF16LE, UTF16BE], // SQLITE_ANY
++        _ => &[UTF8],
++    }
++}
++
++/// Deletion can itself carry a destructor. Keep its owner until the
++/// definition is overwritten or the connection closes. SQLITE_ANY shares
++/// the same owner across all encodings it successfully installs.
++#[derive(Clone)]
++pub(super) struct Registration {
++    pub(super) owner: Arc<FunctionOwner>,
++    pub(super) callback: Option<Arc<FunctionCallback>>,
++}
++
++/// SQLite searches newest definitions first, but updating an encoding
++/// leaves its position unchanged. A deleted definition still participates
++/// in lookup, so a less preferred encoding cannot resurrect the function.
++#[derive(Default)]
++pub(super) struct Registrations(Vec<(u8, Registration)>);
++
++impl Registrations {
++    fn slot(&self, encoding: u8) -> Option<usize> {
++        self.0.iter().position(|(enc, _)| *enc == encoding)
++    }
++
++    // For a UTF-8 connection the two UTF-16 encodings have equal priority.
++    fn selected(&self, encoding: u8) -> bool {
++        encoding == UTF8
++            || (self.slot(UTF8).is_none()
++                && self.slot(encoding).is_none_or(|i| i + 1 == self.0.len()))
++    }
++
++    fn references(&self, entry: &Registration) -> usize {
++        self.0
++            .iter()
++            .filter(|(_, other)| Arc::ptr_eq(&other.owner, &entry.owner))
++            .count()
++    }
++
++    pub(super) fn retire(&self) {
++        for (_, entry) in &self.0 {
++            if let Some(callback) = &entry.callback {
++                callback.retire();
++            }
++        }
++    }
++}
++
++pub(super) unsafe fn install(
++    db: *mut sqlite3,
++    conn: &turso_core::Connection,
++    name: &str,
++    arity: i32,
++    flags: i32,
++    encoding: u8,
++    registration: Registration,
++) -> i32 {
++    let key = (name.to_ascii_lowercase(), arity);
++    let (replacing, destroy) = {
++        let inner = (*db).inner.lock().unwrap();
++        if let Some(entries) = inner.function_callbacks.get(&key) {
++            let old = entries.slot(encoding).map(|i| &entries.0[i].1);
++            (
++                old.is_some_and(|old| old.callback.is_some()),
++                old.filter(|old| entries.references(old) == 1)
++                    .map(|old| old.owner.clone()),
++            )
++        } else {
++            let builtin = encoding == UTF8
++                && conn
++                    .external_function_arity_matches(name, arity)
++                    .unwrap_or_else(|| {
++                        turso_core::function::Func::builtin_registration_has_arity(name, arity)
++                    });
++            (builtin, None)
++        }
++    };
++    if replacing && conn.has_active_root_statement() {
++        return set_db_err_msg(
++            &mut (*db).inner.lock().unwrap(),
++            SQLITE_BUSY,
++            "unable to delete/modify user-function due to active statements",
++        );
++    }
++    if !replacing && registration.callback.is_none() {
++        return SQLITE_OK;
++    }
++    if let Some(previous) = destroy {
++        // A destructor can run SQL or register another function. Keep the
++        // previous definition visible and release the handle lock first.
++        previous.destroy_once();
++    }
++    let selected = (*db)
++        .inner
++        .lock()
++        .unwrap()
++        .function_callbacks
++        .get(&key)
++        .is_none_or(|entries| entries.selected(encoding));
++    if selected {
++        if let Some(callback) = &registration.callback {
++            if publish(conn, name, arity, flags, callback).is_err() {
++                return SQLITE_ERROR;
++            }
++        } else {
++            conn.unregister_external_function(name, arity);
++        }
++    }
++    let old = {
++        let mut inner = (*db).inner.lock().unwrap();
++        let entries = inner.function_callbacks.entry(key).or_default();
++        if let Some(i) = entries.slot(encoding) {
++            let old = std::mem::replace(&mut entries.0[i].1, registration);
++            if entries.references(&old) == 0 {
++                Some(old)
++            } else {
++                None
++            }
++        } else {
++            entries.0.push((encoding, registration));
++            None
++        }
++    };
++    if let Some(old) = old {
++        if let Some(callback) = old.callback {
++            callback.retire();
++        }
++    }
++    SQLITE_OK
++}
++
++fn publish(
++    conn: &turso_core::Connection,
++    name: &str,
++    arity: i32,
++    flags: i32,
++    callback: &Arc<FunctionCallback>,
++) -> turso_core::Result<()> {
++    let deterministic = flags & SQLITE_DETERMINISTIC != 0;
++    match callback.callbacks {
++        FunctionCallbacks::Scalar(_) => conn.register_native_scalar(
++            name,
++            arity,
++            deterministic,
++            scalar::Factory(callback.clone()),
++        )?,
++        FunctionCallbacks::Aggregate { .. } => conn.register_native_aggregate(
++            name,
++            arity,
++            deterministic,
++            aggregate::Factory(callback.clone()),
++        )?,
++    }
++    conn.set_external_function_access(
++        name,
++        arity,
++        turso_core::function::FunctionAccess {
++            direct_only: flags & 0x0008_0000 != 0,
++            innocuous: flags & 0x0020_0000 != 0,
++        },
++    )
++}
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 7b4b5adb7..47c9de3ad 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -30,6 +30,7 @@ pub use collation_factory::{
+     sqlite3_collation_needed, sqlite3_collation_needed16, sqlite3_create_collation,
+     sqlite3_create_collation16,
+ };
++mod function_registration;
+ mod prepare16;
+ mod scalar;
+ pub use prepare16::{sqlite3_prepare16_v2, sqlite3_prepare16_v3};
+@@ -256,7 +257,8 @@ struct sqlite3Inner {
+     live: Option<LiveConnection>,
+     /// Registration ownership is separate from references in old compiled
+     /// programs, which may remain alive until their next step or finalize.
+-    function_callbacks: std::collections::BTreeMap<(String, i32), Arc<FunctionCallback>>,
++    function_callbacks:
++        std::collections::BTreeMap<(String, i32), function_registration::Registrations>,
+     collation_callbacks: std::collections::BTreeMap<String, Arc<collation::Family>>,
+     pub(crate) err_code: ffi::c_int,
+     pub(crate) err_mask: ffi::c_int,
+@@ -835,15 +837,6 @@ struct FunctionCallback {
+ }
+ 
+ impl FunctionCallback {
+-    fn destroy_before_replacement(&self) {
+-        let owner = self.owner.lock().unwrap().clone();
+-        // SQLite still exposes the old callback during its destructor. Keep
+-        // the owner available for a nested query until the destructor returns.
+-        if let Some(owner) = owner {
+-            owner.destroy_once();
+-        }
+-    }
+-
+     fn retire(&self) {
+         let owner = self.owner.lock().unwrap().take();
+         // Destructors may re-enter SQLite; invoke them outside the owner lock.
+@@ -4136,6 +4129,54 @@ pub unsafe extern "C" fn sqlite3_strnicmp(
+     }
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_create_function(
++    db: *mut sqlite3,
++    name: *const ffi::c_char,
++    n_args: ffi::c_int,
++    enc: ffi::c_int,
++    context: *mut ffi::c_void,
++    func: Option<unsafe extern "C" fn()>,
++    step: Option<unsafe extern "C" fn()>,
++    final_: Option<unsafe extern "C" fn()>,
++) -> ffi::c_int {
++    sqlite3_create_function_v2(db, name, n_args, enc, context, func, step, final_, None)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_create_function16(
++    db: *mut sqlite3,
++    name: *const ffi::c_void,
++    n_args: ffi::c_int,
++    enc: ffi::c_int,
++    context: *mut ffi::c_void,
++    func: Option<unsafe extern "C" fn()>,
++    step: Option<unsafe extern "C" fn()>,
++    final_: Option<unsafe extern "C" fn()>,
++) -> ffi::c_int {
++    let _api = enter_db(db);
++    if db.is_null() || name.is_null() {
++        return SQLITE_MISUSE;
++    }
++    let name = match text64::native_utf16_name(name) {
++        Ok(name) => name,
++        Err(error) => return set_db_err(&mut (*db).inner.lock().unwrap(), error),
++    };
++    create_function(
++        db,
++        name.as_ptr().cast(),
++        n_args,
++        enc,
++        context,
++        func,
++        step,
++        final_,
++        None,
++        None,
++        None,
++    )
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_create_function_v2(
+     db: *mut sqlite3,
+@@ -4208,93 +4249,30 @@ unsafe fn create_function(
+         (None, None, None) => None,
+         _ => return SQLITE_MISUSE,
+     };
+-    let replacing = conn
+-        .external_function_arity_matches(func_name, n_args)
+-        .unwrap_or_else(|| {
+-            turso_core::function::Func::builtin_registration_has_arity(func_name, n_args)
+-        });
+-    if replacing && conn.has_active_root_statement() {
+-        let mut inner = (*db).inner.lock().unwrap();
+-        return set_db_err_code(&mut inner, SQLITE_BUSY);
+-    }
+-    let key = (func_name.to_ascii_lowercase(), n_args);
+-    let previous = (*db)
+-        .inner
+-        .lock()
+-        .unwrap()
+-        .function_callbacks
+-        .get(&key)
+-        .cloned();
+-    if let Some(previous) = previous {
+-        previous.destroy_before_replacement();
+-    }
+-    let Some(callbacks) = callbacks else {
+-        // Removing an absent arity must not reserve it or shadow a variadic
+-        // callback. SQLite treats this deletion as a no-op.
+-        if !replacing {
+-            return SQLITE_OK;
+-        }
+-        conn.unregister_external_function(func_name, n_args);
+-        let old = (*db).inner.lock().unwrap().function_callbacks.remove(&key);
+-        if let Some(old) = old {
+-            old.retire();
+-        }
+-        return SQLITE_OK;
++    let owner = Arc::new(owner);
++    let registration = function_registration::Registration {
++        callback: callbacks.map(|callbacks| {
++            Arc::new(FunctionCallback {
++                owner: Mutex::new(Some(owner.clone())),
++                callbacks,
++                db: db as usize,
++            })
++        }),
++        owner,
+     };
+-    let callback = Arc::new(FunctionCallback {
+-        owner: Mutex::new(Some(Arc::new(owner))),
+-        callbacks,
+-        db: db as usize,
+-    });
+-    match callbacks {
+-        FunctionCallbacks::Scalar(_) => {
+-            if conn
+-                .register_native_scalar(
+-                    func_name,
+-                    n_args,
+-                    enc & SQLITE_DETERMINISTIC != 0,
+-                    scalar::Factory(callback.clone()),
+-                )
+-                .is_err()
+-            {
+-                return SQLITE_ERROR;
+-            }
+-        }
+-        FunctionCallbacks::Aggregate { .. } => {
+-            if conn
+-                .register_native_aggregate(
+-                    func_name,
+-                    n_args,
+-                    enc & SQLITE_DETERMINISTIC != 0,
+-                    aggregate::Factory(callback.clone()),
+-                )
+-                .is_err()
+-            {
+-                return SQLITE_ERROR;
+-            }
+-        }
+-    }
+-    if conn
+-        .set_external_function_access(
++    for &encoding in function_registration::encodings(enc) {
++        let rc = function_registration::install(
++            db,
++            &conn,
+             func_name,
+             n_args,
+-            turso_core::function::FunctionAccess {
+-                direct_only: enc & 0x0008_0000 != 0,
+-                innocuous: enc & 0x0020_0000 != 0,
+-            },
+-        )
+-        .is_err()
+-    {
+-        return SQLITE_ERROR;
+-    }
+-    let old = (*db)
+-        .inner
+-        .lock()
+-        .unwrap()
+-        .function_callbacks
+-        .insert(key, callback);
+-    if let Some(old) = old {
+-        old.retire();
++            enc,
++            encoding,
++            registration.clone(),
++        );
++        if rc != SQLITE_OK {
++            return rc;
++        }
+     }
+     SQLITE_OK
+ }
+diff --git a/bindings/c/src/text64.rs b/bindings/c/src/text64.rs
+index fb6d87f49..d377e9b17 100644
+--- a/bindings/c/src/text64.rs
++++ b/bindings/c/src/text64.rs
+@@ -324,6 +324,22 @@ fn normalize_encoding(encoding: u8) -> Option<u8> {
+     }
+ }
+ 
++/// Convert a terminated, possibly unaligned UTF-16 name to a terminated
++/// UTF-8 string. The API's encoding argument applies to callback data only.
++pub(super) unsafe fn native_utf16_name(name: *const ffi::c_void) -> Result<Vec<u8>, LimboError> {
++    let bytes = name.cast::<u8>();
++    let mut length = 0;
++    while *bytes.add(length) != 0 || *bytes.add(length + 1) != 0 {
++        length += 2;
++    }
++    let native = if cfg!(target_endian = "little") { 2 } else { 3 };
++    text_bytes(std::slice::from_raw_parts(bytes, length), native).and_then(|mut bytes| {
++        bytes.try_reserve(1)?;
++        bytes.push(0);
++        Ok(bytes)
++    })
++}
++
+ pub(super) fn text_bytes(mut input: &[u8], mut encoding: u8) -> Result<Vec<u8>, LimboError> {
+     let mut bytes = Vec::new();
+     if encoding == UTF8 {
+diff --git a/bindings/c/tests/prepare16_allocation.rs b/bindings/c/tests/prepare16_allocation.rs
+index 7fa237bd7..96eb09e40 100644
+--- a/bindings/c/tests/prepare16_allocation.rs
++++ b/bindings/c/tests/prepare16_allocation.rs
+@@ -85,6 +85,42 @@ fn failed_conversion_preserves_tail_and_allows_retry() {
+             assert_eq!(sqlite3_column_bytes(statement, 0), 1073);
+             assert_eq!(sqlite3_finalize(statement), SQLITE_OK);
+         }
++        // Name conversion uses the same UTF-16 allocation rule. Failure
++        // must leave the existing builtin intact and allow a fresh attempt.
++        let name: Vec<u16> = "length".encode_utf16().chain(Some(0)).collect();
++        let remove = || {
++            sqlite3_create_function16(
++                db,
++                name.as_ptr().cast(),
++                1,
++                1,
++                ptr::null_mut(),
++                None,
++                None,
++                None,
++            )
++        };
++        FAILURES.store(0, Ordering::SeqCst);
++        FAIL_SIZE.store((name.len() - 1) * 4 + 1, Ordering::SeqCst);
++        let code = remove();
++        FAIL_SIZE.store(0, Ordering::SeqCst);
++        assert_eq!(FAILURES.load(Ordering::SeqCst), 1);
++        assert_eq!(code, SQLITE_NOMEM);
++        assert_eq!(sqlite3_errcode(db), SQLITE_NOMEM);
++        let mut stmt = ptr::null_mut();
++        let query = c"SELECT length('abc')";
++        assert_eq!(
++            sqlite3_prepare_v2(db, query.as_ptr(), -1, &mut stmt, ptr::null_mut()),
++            SQLITE_OK
++        );
++        assert_eq!(sqlite3_step(stmt), SQLITE_ROW);
++        assert_eq!(sqlite3_column_int(stmt, 0), 3);
++        assert_eq!(sqlite3_finalize(stmt), SQLITE_OK);
++        assert_eq!(remove(), SQLITE_OK);
++        assert_eq!(
++            sqlite3_prepare_v2(db, query.as_ptr(), -1, &mut stmt, ptr::null_mut()),
++            SQLITE_ERROR
++        );
+         assert_eq!(sqlite3_close(db), SQLITE_OK);
+     }
+ }
+diff --git a/bindings/c/tests/sqlite3_function_encoding_tests.c b/bindings/c/tests/sqlite3_function_encoding_tests.c
+new file mode 100644
+index 000000000..f62c6b841
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_function_encoding_tests.c
+@@ -0,0 +1,69 @@
++/* The preferred callback encoding and the encoding of its name are independent. */
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++typedef struct { int n, destroyed; } Payload;
++static Payload payload[8];
++static void release(void *p) { ((Payload *)p)->destroyed++; }
++static void scalar(sqlite3_context *ctx, int count, sqlite3_value **args) {
++    (void)args;
++    assert(count == 0);
++    sqlite3_result_int(ctx, ((Payload *)sqlite3_user_data(ctx))->n);
++}
++static void change(sqlite3 *db, int id, int enc) {
++    Payload *p = &payload[id];
++    p->n = id;
++    int rc = sqlite3_create_function_v2(db, "preferred", 0, enc, p,
++        id ? scalar : NULL, NULL, NULL, id ? release : NULL);
++    sqlite3_stmt *s = NULL;
++    int code = sqlite3_prepare_v2(db, "SELECT preferred()", -1, &s, NULL);
++    int result = -1;
++    if (code == SQLITE_OK && (code = sqlite3_step(s)) == SQLITE_ROW)
++        result = sqlite3_column_int(s, 0);
++    sqlite3_finalize(s);
++    printf("{\"id\":%d,\"rc\":%d,\"code\":%d,\"value\":%d,\"released\":[%d,%d,%d,%d,%d]}\n",
++        id, rc, code, result, payload[1].destroyed, payload[2].destroyed,
++        payload[3].destroyed, payload[4].destroyed, payload[5].destroyed);
++}
++static sqlite3 *connection;
++static int sequence;
++static void reenter(void *p) {
++    Payload *entry = (Payload *)p;
++    sequence = sequence * 10 + entry->n;
++    sqlite3_stmt *stmt = NULL;
++    int code = sqlite3_prepare_v2(connection, "SELECT retiring()", -1, &stmt, NULL);
++    int value = -1;
++    if (code == SQLITE_OK && (code = sqlite3_step(stmt)) == SQLITE_ROW)
++        value = sqlite3_column_int(stmt, 0);
++    sqlite3_finalize(stmt);
++    printf("{\"sequence\":%d,\"code\":%d,\"value\":%d}\n", sequence, code, value);
++}
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int mode = atoi(argv[1]);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    change(db, 1, mode == 0 ? SQLITE_UTF8 : mode == 1 ? SQLITE_UTF16LE : SQLITE_ANY);
++    change(db, 2, SQLITE_UTF16BE);
++    change(db, 3, SQLITE_UTF16LE);
++    change(db, 4, SQLITE_UTF8);
++    change(db, 0, SQLITE_UTF8);
++    change(db, 5, SQLITE_UTF16);
++    change(db, 0, SQLITE_ANY);
++    connection = db;
++    payload[6].n = 6;
++    payload[7].n = 7;
++    assert(sqlite3_create_function_v2(db, "retiring", 0, SQLITE_UTF8, &payload[6],
++                                      scalar, NULL, NULL, reenter) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "retiring", 0, SQLITE_UTF8, &payload[7],
++                                      NULL, NULL, NULL, reenter) == SQLITE_OK);
++    printf("{\"after_delete\":%d}\n", sequence);
++    assert(sqlite3_create_function_v2(db, "retiring", 0, SQLITE_UTF8, &payload[1],
++                                      scalar, NULL, NULL, NULL) == SQLITE_OK);
++    printf("{\"after_replacement\":%d}\n", sequence);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    for (int i = 1; i <= 5; i++) assert(payload[i].destroyed == 1);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_function_names_tests.c b/bindings/c/tests/sqlite3_function_names_tests.c
+new file mode 100644
+index 000000000..4606bf13a
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_function_names_tests.c
+@@ -0,0 +1,96 @@
++/* Compare the two destructor-free function APIs against SQLite. */
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <uchar.h>
++
++static int mode;
++static int base = 10, next = 20, destroyed;
++static void destroy(void *p) { assert(p == &base); destroyed++; }
++static void scalar(sqlite3_context *ctx, int n, sqlite3_value **args) {
++    assert(n == 1);
++    sqlite3_result_int(ctx, *(int *)sqlite3_user_data(ctx) + sqlite3_value_int(args[0]));
++}
++static void step(sqlite3_context *ctx, int n, sqlite3_value **args) {
++    assert(n == 1);
++    int *sum = (int *)sqlite3_aggregate_context(ctx, sizeof(int));
++    assert(sum);
++    *sum += sqlite3_value_int(args[0]);
++}
++static void finish(sqlite3_context *ctx) {
++    int *sum = (int *)sqlite3_aggregate_context(ctx, 0);
++    sqlite3_result_int(ctx, *(int *)sqlite3_user_data(ctx) + (sum ? *sum : 0));
++}
++static int install(sqlite3 *db, int *p, int kind, int arity) {
++    const char16_t name[] = u"app_é😀";
++    int flags = SQLITE_UTF8 | SQLITE_DETERMINISTIC;
++    if (!mode)
++        return sqlite3_create_function(db, "app_é😀", arity, flags, p,
++            kind & 1 ? scalar : NULL, kind & 2 ? step : NULL, kind & 2 ? finish : NULL);
++    unsigned char buf[sizeof(name) + 3];
++    unsigned char *data = buf + (mode == 4);
++    int bom = mode == 2 || mode == 3;
++    for (size_t i = 0; i < sizeof(name) / 2 + bom; i++) {
++        uint16_t c = bom && !i ? 0xfeff : name[i - bom];
++        if (mode == 3) c = (uint16_t)((c << 8) | (c >> 8));
++        memcpy(data + i * 2, &c, 2);
++    }
++    int rc = sqlite3_create_function16(db, data, arity, flags, p,
++        kind & 1 ? scalar : NULL, kind & 2 ? step : NULL, kind & 2 ? finish : NULL);
++    memset(buf, 0, sizeof(buf));
++    return rc;
++}
++static void observe(int rc, sqlite3 *db) {
++    sqlite3_stmt *s = NULL;
++    int code = sqlite3_prepare_v2(db, "SELECT \"app_é😀\"(v) FROM t", -1, &s, NULL);
++    int n = 0, total = 0;
++    if (code == SQLITE_OK) {
++        while ((code = sqlite3_step(s)) == SQLITE_ROW) {
++            total += sqlite3_column_int(s, 0);
++            n++;
++        }
++    }
++    sqlite3_finalize(s);
++    printf("{\"registration\":%d,\"code\":%d,\"rows\":%d,\"total\":%d,\"destroyed\":%d}\n",
++           rc, code, n, total, destroyed);
++}
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    mode = atoi(argv[1]);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_exec(db, "CREATE TABLE t(v); INSERT INTO t VALUES(1),(2)",
++                        NULL, NULL, NULL) == SQLITE_OK);
++    observe(sqlite3_create_function_v2(db, "app_é😀", 1, SQLITE_UTF8, &base,
++                                     scalar, NULL, NULL, destroy), db);
++    observe(install(db, &next, 3, 1), db);
++    observe(install(db, &next, 1, -2), db);
++    observe(install(db, &next, 1, 1001), db);
++    sqlite3_stmt *live = NULL;
++    assert(sqlite3_prepare_v2(db, "SELECT v FROM t", -1, &live, NULL) == SQLITE_OK);
++    assert(sqlite3_step(live) == SQLITE_ROW);
++    observe(install(db, &next, 1, 1), db);
++    assert(sqlite3_finalize(live) == SQLITE_OK);
++    observe(install(db, &next, 1, 1), db);
++    observe(install(db, &base, 2, 1), db);
++    observe(install(db, NULL, 0, 1), db);
++    for (int length = 255; length <= 256; length++) {
++        /* 127 two-byte characters and one or two ASCII characters. */
++        char utf8[257] = {0};
++        char16_t wide[130] = {0};
++        for (int i = 0; i < 127; i++) {
++            wide[i] = 0xe9;
++            memcpy(utf8 + i*2, "é", 2);
++        }
++        for (int i = 254; i < length; i++) utf8[i] = wide[i-127] = 'x';
++        int rc = mode ? sqlite3_create_function16(db, wide, 1, SQLITE_UTF16, &base, scalar, NULL, NULL)
++                      : sqlite3_create_function(db, utf8, 1, SQLITE_UTF16, &base, scalar, NULL, NULL);
++        printf("{\"bytes\":%d,\"registration\":%d}\n", length, rc);
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    assert(destroyed == 1);
++    return 0;
++}
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 84659c57e..71ef00fe5 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -260,6 +260,20 @@ without a contiguous image, but logical image sizing still allocates temporary
+ storage. Allocation failures, empty-image trace resets, callback reentry, native
+ MVCC and database encodings need further qualification.
+ 
++### Application functions
++
++`sqlite3_create_function`, `sqlite3_create_function16` and
++`sqlite3_create_function_v2` register connection-local scalar and aggregate
++functions. The UTF-16 entry point reads a terminated native-endian name and
++honors a leading byte-order mark. The 255-byte limit applies after conversion
++to UTF-8. Function names must be valid UTF-8 after conversion.
++
++The preferred argument encoding is independent of the name encoding.
++For a given name and arity, the UTF-8 engine prefers a UTF-8 definition.
++The two UTF-16 forms have equal priority when a UTF-8 definition is absent.
++A registration with `SQLITE_ANY` shares one destructor across its encodings.
++This does not implement UTF-16 database storage.
++
+ ### Logical commit errors
+ 
+ If the storage provider reports an I/O error while preparing to commit,
+-- 
+2.43.0
+

@@ -9,6 +9,8 @@
 
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
+mod catalog_alias;
+pub use catalog_alias::{CatalogAlias, CatalogAliasBackend, CatalogWriterAdmission};
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
 #[cfg(any(test, feature = "test-support"))]
@@ -87,6 +89,53 @@ pub struct VersionedScan {
     pub read_dependency: MakoTimestamp,
 }
 
+pub use sto_core::protocol::wire::ReadViewCheck;
+
+/// An immutable exported base, independent of the affine participant and worker.
+/// Callers retain certification, routing protection and outcome authority. This
+/// handle registers no OCC dependencies and cannot itself be upgraded to write.
+/// It excludes private writes and all later commits, including the exporter's;
+/// a SQL session must overlay its own known committed effects separately.
+pub trait OwnedReadViewBackend: Send + Sync {
+    fn check_lifetime(&self) -> Result<()>;
+    /// Current publication facts for the same distributed base and epoch.
+    /// Each installed row version must advance the generation, including
+    /// multiple decisions coalesced into one batch. This does not grant write
+    /// admission or attest the exporting transaction's terminal outcome.
+    fn read_view_facts(&self) -> Result<ReadViewCheck> {
+        Err(Error::invalid("owned publication facts are unsupported"))
+    }
+    fn get(&self, table: &Table, key: &[u8]) -> Result<VersionedValue>;
+    /// Bounded output. Row times are not a validation dependency for the range.
+    fn scan(
+        &self,
+        table: &Table,
+        lower: Bound<&[u8]>,
+        upper: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<VersionedRow>>;
+}
+
+/// An immutable base bound to one physical table and byte prefix at capture.
+/// Reads cannot select another table or exceed the captured bounds. Catalog
+/// facts describe publication in that scope; global facts still certify the
+/// distributed physical cut. Neither fact replaces native OCC or write admission.
+pub trait CatalogReadViewBackend: Any + Send + Sync {
+    fn as_any(&self) -> &dyn Any;
+    fn check_lifetime(&self) -> Result<()>;
+    fn catalog_facts(&self) -> Result<sto_core::catalog::Facts>;
+    fn read_view_facts(&self) -> Result<ReadViewCheck>;
+    fn get(&self, key: &[u8]) -> Result<VersionedValue>;
+    fn scan(
+        &self,
+        lower: Bound<&[u8]>,
+        upper: Bound<&[u8]>,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<VersionedRow>>;
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckpointRow {
     pub key: Vec<u8>,
@@ -118,6 +167,22 @@ pub trait Backend: Any + Send + Sync {
     fn kind(&self) -> EngineKind;
     fn as_any(&self) -> &dyn Any;
     fn worker(&self) -> Result<Box<dyn WorkerBackend>>;
+    /// Capture a separate immutable physical base without opening a transaction
+    /// or replacing any participant's view. This is not a distributed snapshot
+    /// certificate or write admission. Callers must certify and retain authority
+    /// before exposing data. It shares the backend's ordinary view budget.
+    fn capture_read_view(&self) -> Result<Arc<dyn OwnedReadViewBackend>> {
+        Err(Error::invalid("independent read views are unsupported"))
+    }
+    /// Register scoped publication ownership before capturing the physical base.
+    /// Failed capture must release both reservations and preserve existing views.
+    fn capture_catalog_read_view(
+        &self,
+        _table: &Table,
+        _prefix: &[u8],
+    ) -> Result<Arc<dyn CatalogReadViewBackend>> {
+        Err(Error::invalid("bounded catalog views are unsupported"))
+    }
     fn persistent(&self) -> Option<Arc<dyn PersistentApplication>> {
         None
     }
@@ -274,6 +339,95 @@ pub trait LocalTransaction {
 /// Drop before installation aborts. An uncertain/installed outcome must fence
 /// instead of rolling back. After validate, writes and returned intent are frozen.
 pub trait ParticipantBackend {
+    /// Bind a certified physical capture to this original participant. Clones
+    /// of a capture reuse its native binding. Handles cannot cross participants.
+    fn bind_catalog_view(
+        &mut self,
+        _view: Arc<dyn CatalogReadViewBackend>,
+    ) -> Result<CatalogAlias> {
+        Err(Error::invalid("catalog aliases are unsupported"))
+    }
+    /// Local tentative admission only. The caller certifies every owner before
+    /// confirmation and cancels all Pending replies after a typed refusal.
+    /// AlreadyWritable is a prior admission and must not be canceled by this call.
+    fn stage_catalog_writer(
+        &mut self,
+        _alias: &CatalogAlias,
+        _attempt: u64,
+    ) -> Result<CatalogWriterAdmission> {
+        Err(Error::invalid("catalog writer admission is unsupported"))
+    }
+    /// Once any owner confirms, errors require original-transaction resolution.
+    /// No writes may be exposed until every owner has confirmed the same round.
+    fn confirm_catalog_writer(&mut self, _alias: &CatalogAlias, _attempt: u64) -> Result<()> {
+        Err(Error::invalid("catalog writer admission is unsupported"))
+    }
+    /// Preserve observations and other writers. Only the exact pending attempt
+    /// can be canceled; confirmed admission is irreversible within this frame.
+    fn cancel_catalog_writer(&mut self, _alias: &CatalogAlias, _attempt: u64) -> Result<()> {
+        Err(Error::invalid("catalog writer admission is unsupported"))
+    }
+    fn catalog_get(&mut self, _alias: &CatalogAlias, _key: &[u8]) -> Result<VersionedValue> {
+        Err(Error::invalid("catalog aliases are unsupported"))
+    }
+    fn catalog_mutate(
+        &mut self,
+        _alias: &CatalogAlias,
+        _table_id: u16,
+        _mutation: Mutation,
+        _key: &[u8],
+        _value: &[u8],
+        _lock_now: bool,
+    ) -> Result<bool> {
+        Err(Error::invalid("catalog aliases are unsupported"))
+    }
+    /// Scoped range dependency includes original tombstones and omitted rows.
+    /// Private values come from the original participant's native intents.
+    fn catalog_scan(
+        &mut self,
+        _alias: &CatalogAlias,
+        _lower: Bound<&[u8]>,
+        _upper: Bound<&[u8]>,
+        _reverse: bool,
+        _limit: usize,
+    ) -> Result<VersionedScan> {
+        Err(Error::invalid("catalog aliases are unsupported"))
+    }
+    /// Export an already captured, unmodified base before prepare. Unsupported
+    /// backends fail without changing the attempt. Clones share its bounded
+    /// reservation; the last handle releases the physical snapshot ownership.
+    fn export_read_view(&mut self) -> Result<Arc<dyn OwnedReadViewBackend>> {
+        Err(Error::invalid(
+            "owned read views are unsupported by this backend",
+        ))
+    }
+    /// Retain a fixed view before staging any mutations. The coordinator must
+    /// capture every relevant participant before checking any of them, bind
+    /// replies to the same attempt and routing context, and withhold data until
+    /// every check succeeds. Unsupported backends fail before SQL sees rows.
+    fn capture_read_view(&mut self) -> Result<()> {
+        Err(Error::invalid(
+            "retained read views are unsupported by this backend",
+        ))
+    }
+    /// A stale or busy view is a successful observation with is_current false;
+    /// it must not destroy the captured view or freeze the transaction. Errors
+    /// still carry their ordinary cleanup/fencing requirements.
+    fn check_read_view(&mut self) -> Result<ReadViewCheck> {
+        Err(Error::invalid(
+            "retained read views are unsupported by this backend",
+        ))
+    }
+    /// Freeze a captured, unmodified view for read-only completion. This checks
+    /// that no private writes exist, without revalidating against later commits.
+    /// The coordinator must already have certified the complete captured view.
+    /// After sealing, ordinary access is forbidden; the normal durable decision
+    /// protocol still determines completion.
+    fn seal_read_view(&mut self) -> Result<()> {
+        Err(Error::invalid(
+            "retained read views are unsupported by this backend",
+        ))
+    }
     fn get(&mut self, table: &Table, key: &[u8]) -> Result<VersionedValue>;
     #[allow(clippy::too_many_arguments)]
     fn mutate(
@@ -317,6 +471,21 @@ impl Database {
     }
     pub fn persistent(&self) -> Option<Arc<dyn PersistentApplication>> {
         self.0.persistent()
+    }
+
+    pub fn capture_read_view(&self) -> Result<Arc<dyn OwnedReadViewBackend>> {
+        self.0.capture_read_view()
+    }
+
+    pub fn capture_catalog_read_view(
+        &self,
+        table: &Table,
+        prefix: &[u8],
+    ) -> Result<Arc<dyn CatalogReadViewBackend>> {
+        if !table.belongs_to(self) {
+            return Err(Error::invalid("foreign catalog table"));
+        }
+        self.0.capture_catalog_read_view(table, prefix)
     }
 
     pub fn worker(&self) -> Result<Worker> {

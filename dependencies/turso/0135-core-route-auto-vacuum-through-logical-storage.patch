@@ -1,0 +1,644 @@
+diff --git a/ast/lib.rs b/ast/lib.rs
+index 1f0fc1fa4be3bfa266441dcd95e9416625404f5a..d74e187683fbb280172c760935584193b44451e0 100644
+--- a/ast/lib.rs
++++ b/ast/lib.rs
+@@ -2420,6 +2420,8 @@ pub enum PragmaName {
+     IgnoreCheckConstraints,
+     /// Run integrity check on the database file
+     IntegrityCheck,
++    /// Reclaim a bounded number of free allocation units.
++    IncrementalVacuum,
+     /// `journal_mode` pragma
+     JournalMode,
+     /// `locking_mode` pragma
+diff --git a/core/pragma.rs b/core/pragma.rs
+index cb202d8498efc2d2e30b1e1b55e21abdccc90b71..685d5903a01819f5be62aeae0adf3a3db23c5d33 100644
+--- a/core/pragma.rs
++++ b/core/pragma.rs
+@@ -149,6 +149,7 @@ pub fn pragma_for(pragma: &PragmaName) -> Pragma {
+             PragmaFlags::NoColumns1 | PragmaFlags::Result0,
+             &["auto_vacuum"],
+         ),
++        IncrementalVacuum => Pragma::new(PragmaFlags::NeedSchema | PragmaFlags::NoColumns, &[]),
+         AutomaticIndex => Pragma::new(
+             PragmaFlags::NoColumns1 | PragmaFlags::Result0,
+             &["automatic_index"],
+diff --git a/core/statement.rs b/core/statement.rs
+index 518d34e6e46cd7c53cc53d66785099361cde9632..fd2af166519c5bdd7f821961e9044fba31acdf69 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -1930,14 +1930,17 @@ impl Statement {
+         let mut statement_failed = false;
+         if self.state.execution_state.is_running() {
+             if self.query_mode == QueryMode::Normal
+-                && (((self.program.change_cnt_on || self.state.is_active_logical_journal)
++                && (((self.program.change_cnt_on
++                    || self.state.is_active_logical_journal
++                    || self.state.incremental_vacuum_progress)
+                     && self.has_returned_row)
+                     || self.state.finishes_logical_temp_commit(&self.connection))
+                 && !self.state.logical_commit_busy
+             {
+                 // Buffered RETURNING and journal queries can own completed
+-                // writes. A logical main commit can also finish before its
+-                // private TEMP data. All three finish through Halt on reset.
++                // writes. Incremental vacuum retains its completed steps.
++                // A logical main commit can also finish before its private
++                // TEMP data. These operations finish through Halt on reset.
+                 let mut halt_completed = false;
+                 loop {
+                     match vdbe::execute::halt(
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 02587d559bfb0b7826cca01e842c6612fe785b6d..284f21ab1a77f2c6e45a19405f8aea9c62a5873c 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -10,6 +10,7 @@ use crate::Result;
+ pub(crate) mod cursor;
+ 
+ pub use super::btree::{blob_column_range, BTreeKey, CursorTrait};
++pub use super::pager::AutoVacuumMode;
+ pub use crate::types::{
+     IOResult, IOResultOr, ImmutableRecord, IndexInfo, SeekKey, SeekOp, SeekResult,
+ };
+@@ -165,6 +166,31 @@ pub trait Catalog: Send + Sync {
+         ))
+     }
+ 
++    /// Query or change the connection's cached auto-vacuum mode during prepare.
++    /// Once the format is fixed, changing between disabled and enabled modes
++    /// waits for VACUUM; FULL/INCREMENTAL may change immediately. Do not publish
++    /// metadata here. An accepted enabled mode generates a transactional cookie
++    /// write when the prepared statement runs. Check connection fencing even
++    /// when returning a cached value. Fresh data captures refresh persisted mode.
++    fn auto_vacuum(&self, _requested: Option<AutoVacuumMode>) -> Result<AutoVacuumMode> {
++        Err(crate::LimboError::InvalidArgument(
++            "auto-vacuum metadata is not implemented for logical storage".into(),
++        ))
++    }
++
++    /// Reclaim at most one free allocation unit in the active write transaction.
++    /// Return true when a unit was reclaimed, false when no work remains or the
++    /// format has auto-vacuum disabled. Both FULL and INCREMENTAL formats allow
++    /// explicit steps. Keep retained versions owned by their readers. A step
++    /// must participate in statement/savepoint rollback, without committing or
++    /// refreshing the view. Re-entry after IO resumes the same step.
++    fn incremental_vacuum(&self) -> IOResultOr<bool> {
++        Err(crate::LimboError::InvalidArgument(
++            "incremental vacuum is not implemented for logical storage".into(),
++        )
++        .into())
++    }
++
+     /// Allocation count in the current transaction, including private writes.
+     /// Providers define their allocation units; these need not be file pages.
+     /// Errors propagate, including an unavailable or invalid retained view.
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index afdf9ea88832decd6710a695ce003c3c42bdcf2a..472dcac30717b2a595a8a9b80fd7656e25491d55 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -687,26 +687,40 @@ fn update_pragma(
+             )?;
+             Ok(TransactionMode::None)
+         }
++        PragmaName::IncrementalVacuum => {
++            emit_incremental_vacuum(program, database_id, Some(&value))
++        }
+         PragmaName::AutoVacuum => {
+-            // SQLite spells the three modes either by name or by number, and
+-            // treats the two spellings as the same thing.
+-            let requested_mode = match &value {
+-                Expr::Name(name) => {
+-                    let name = name.as_str().as_bytes();
+-                    match_ignore_ascii_case!(match name {
+-                        b"none" => Some(AutoVacuumMode::None),
+-                        b"full" => Some(AutoVacuumMode::Full),
+-                        b"incremental" => Some(AutoVacuumMode::Incremental),
+-                        _ => Some(AutoVacuumMode::None),
+-                    })
++            let requested_mode = Some(auto_vacuum_argument(&value)?);
++            if let Some(catalog) = connection.logical_catalog(database_id) {
++                let requested = requested_mode.expect("parsed auto-vacuum mode");
++                let current = catalog.auto_vacuum(Some(requested))?;
++                if current != requested || requested == AutoVacuumMode::None {
++                    return Ok(TransactionMode::None);
+                 }
+-                _ => match parse_signed_number(&value) {
+-                    Ok(Value::Numeric(Numeric::Integer(n @ 0..=2))) => {
+-                        Some(AutoVacuumMode::from(n as u8))
+-                    }
+-                    _ => Some(AutoVacuumMode::None),
+-                },
+-            };
++                // Preparation changes the connection cache. Persist the enabled
++                // mode only when this statement executes, on a capable format.
++                let flag = program.alloc_register();
++                let done = program.allocate_label();
++                program.emit_insn(Insn::ReadCookie {
++                    db: database_id,
++                    dest: flag,
++                    cookie: Cookie::LargestRootPageNumber,
++                });
++                program.emit_insn(Insn::IfNot {
++                    reg: flag,
++                    target_pc: done,
++                    jump_if_null: true,
++                });
++                program.emit_insn(Insn::SetCookie {
++                    db: database_id,
++                    cookie: Cookie::IncrementalVacuum,
++                    value: i32::from(u8::from(requested) - 1),
++                    p5: 0,
++                });
++                program.preassign_label_to_next_insn(done);
++                return Ok(TransactionMode::Write);
++            }
+ 
+             // Auto-vacuum is off unless the experimental flag turns it on, so
+             // asking for NONE only restates the state the database is already
+@@ -1749,9 +1763,17 @@ fn query_pragma(
+             program.add_pragma_result_column(pragma.to_string());
+             Ok(TransactionMode::None)
+         }
++        PragmaName::IncrementalVacuum => {
++            emit_incremental_vacuum(program, database_id, value.as_ref())
++        }
+         PragmaName::AutoVacuum => {
+-            let pager = connection.get_pager_from_database_index(&database_id)?;
+-            let auto_vacuum_mode = pager.get_auto_vacuum_mode();
++            let auto_vacuum_mode = if let Some(catalog) = connection.logical_catalog(database_id) {
++                catalog.auto_vacuum(None)?
++            } else {
++                connection
++                    .get_pager_from_database_index(&database_id)?
++                    .get_auto_vacuum_mode()
++            };
+             let auto_vacuum_mode_i64: i64 = match auto_vacuum_mode {
+                 AutoVacuumMode::None => 0,
+                 AutoVacuumMode::Full => 1,
+@@ -2321,6 +2343,56 @@ fn pragma_int_value(expr: &ast::Expr, data: &Value) -> Option<i32> {
+     Some(i32::try_from(value).unwrap_or(0))
+ }
+ 
++fn emit_incremental_vacuum(
++    program: &mut ProgramBuilder,
++    database_id: usize,
++    argument: Option<&ast::Expr>,
++) -> crate::Result<TransactionMode> {
++    let limit = match argument {
++        Some(value) => header_integer(&pragma_token(value, "incremental_vacuum")?),
++        None => 0,
++    };
++    let limit = if limit > 0 { limit } else { i32::MAX };
++    let counter = program.alloc_register();
++    let next = program.allocate_label();
++    let done = program.allocate_label();
++    program.emit_int(i64::from(limit), counter);
++    program.preassign_label_to_next_insn(next);
++    program.emit_insn(Insn::IncrVacuum {
++        db: database_id,
++        target_pc: done,
++    });
++    program.emit_result_row(counter, 0);
++    program.emit_insn(Insn::AddImm {
++        register: counter,
++        value: -1,
++    });
++    program.emit_insn(Insn::IfPos {
++        reg: counter,
++        target_pc: next,
++        decrement_by: 0,
++    });
++    program.preassign_label_to_next_insn(done);
++    Ok(TransactionMode::Write)
++}
++
++fn auto_vacuum_argument(expr: &ast::Expr) -> crate::Result<AutoVacuumMode> {
++    let token = pragma_token(expr, "auto_vacuum")?;
++    Ok(if token.eq_ignore_ascii_case("full") {
++        AutoVacuumMode::Full
++    } else if token.eq_ignore_ascii_case("incremental") {
++        AutoVacuumMode::Incremental
++    } else if token.eq_ignore_ascii_case("none") {
++        AutoVacuumMode::None
++    } else {
++        match header_integer(&token) {
++            1 => AutoVacuumMode::Full,
++            2 => AutoVacuumMode::Incremental,
++            _ => AutoVacuumMode::None,
++        }
++    })
++}
++
+ // SQLite uses sqlite3DecOrHexToI64 here. Invalid, negative and overflowing
+ // arguments query the old limit. Fractions and exponent notation are invalid.
+ fn maximum_page_argument(expr: &ast::Expr) -> crate::Result<u32> {
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index 728202edd758b2e1bfaeb2f67a814eca93b81c84..fbba71e4212fb1fcb40b9144efc29b0df1fdacf9 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -2289,6 +2289,7 @@ impl ProgramBuilder {
+                 Insn::HashGraceAdvancePartition { target_pc, .. } => {
+                     resolve(target_pc, "HashGraceAdvancePartition")?
+                 }
++                Insn::IncrVacuum { target_pc, .. } => resolve(target_pc, "IncrVacuum")?,
+                 Insn::Program {
+                     ignore_jump_target, ..
+                 } => resolve(ignore_jump_target, "Program")?,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 9ae11bbbef4114778cff9c5c92b9d0730c4d4ca3..a7471803fc34a7cf7e995202e999c6f2af8e6c9a 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -16135,6 +16135,35 @@ pub fn op_is_null(
+     Ok(InsnFunctionStepResult::Step)
+ }
+ 
++pub fn op_incr_vacuum(
++    _program: &Program,
++    state: &mut ProgramState,
++    insn: &Insn,
++    connection: &Arc<Connection>,
++    _pager: &Arc<Pager>,
++) -> InsnResult {
++    load_insn!(IncrVacuum { db, target_pc }, insn);
++    let reclaimed = if let Some(catalog) = connection.logical_catalog(*db) {
++        return_if_io!(state, catalog.incremental_vacuum())
++    } else {
++        let pager = connection.get_pager_from_database_index(db)?;
++        if pager.get_auto_vacuum_mode() != crate::storage::pager::AutoVacuumMode::None {
++            return Err(LimboError::InvalidArgument(
++                "incremental vacuum is not implemented for native page storage".into(),
++            )
++            .into());
++        }
++        false
++    };
++    if reclaimed {
++        state.incremental_vacuum_progress = true;
++        state.pc += 1;
++    } else {
++        state.pc = target_pc.as_offset_int();
++    }
++    Ok(InsnFunctionStepResult::Step)
++}
++
+ pub fn op_page_count(
+     _program: &Program,
+     state: &mut ProgramState,
+diff --git a/core/vdbe/explain.rs b/core/vdbe/explain.rs
+index cc4870317a8ef474d152d8d5e54a734560e79ad4..3bc2fe8002c305656e2202856ef44480a629f0b8 100644
+--- a/core/vdbe/explain.rs
++++ b/core/vdbe/explain.rs
+@@ -2948,6 +2948,15 @@ pub fn insn_to_row(
+             0,
+             format!("db={db}"),
+         ),
++        Insn::IncrVacuum { db, target_pc } => (
++            "IncrVacuum",
++            *db as i64,
++            target_pc.as_debug_int() as i64,
++            0,
++            Value::Null,
++            0,
++            format!("reclaim one unit from db={db}; jump when finished"),
++        ),
+         Insn::InitCdcVersion { cdc_table_name, version, cdc_mode } => (
+             "InitCdcVersion",
+             0,
+diff --git a/core/vdbe/insn.rs b/core/vdbe/insn.rs
+index 08fc8a679a4a9206de6d63c1bf6e68887378333d..8feead1c07b83b6b14890308e44c5452a34ecb18 100644
+--- a/core/vdbe/insn.rs
++++ b/core/vdbe/insn.rs
+@@ -2459,6 +2459,13 @@ pub enum Insn {
+         db: usize,
+     },
+ 
++    /// Reclaim one free unit, or jump when no work remains. The surrounding
++    /// program owns write admission, zero-column results and the step limit.
++    IncrVacuum {
++        db: usize,
++        target_pc: BranchOffset,
++    },
++
+     /// Ensure turso_cdc_version table exists and insert/replace a version row,
+     /// then enable CDC on the connection. Runs nested SQL at VDBE execution time
+     /// (same pattern as ParseSchema). CDC is enabled after version table operations
+@@ -2731,6 +2738,7 @@ impl InsnVariants {
+             InsnVariants::HashGraceAdvancePartition => execute::op_hash_grace_advance_partition,
+             InsnVariants::VacuumInto => execute::op_vacuum_into,
+             InsnVariants::Vacuum => execute::op_vacuum,
++            InsnVariants::IncrVacuum => execute::op_incr_vacuum,
+             InsnVariants::InitCdcVersion => execute::op_init_cdc_version,
+         }
+     }
+@@ -2850,6 +2858,7 @@ impl Insn {
+             | Self::AddColumn { .. }
+             | Self::AlterColumn { .. }
+             | Self::JournalMode { .. }
++            | Self::IncrVacuum { .. }
+             | Self::Vacuum { .. } => false,
+             Self::MaxPgcnt { new_max, .. } => *new_max == 0,
+             // A recursive foreign-key action is treated as writable while it's still being
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index faf916f34b8ea1a11735b6172c3de3fdd8a10ff5..d4a606e4cdc4c57595ad49fbb33000c7632e93b6 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1364,6 +1364,8 @@ pub struct ProgramState {
+     pub(crate) is_blob_handle: bool,
+     /// This root statement has executed a logical JournalMode instruction.
+     pub(crate) is_active_logical_journal: bool,
++    /// At least one explicit vacuum step completed. Reset keeps those steps.
++    pub(crate) incremental_vacuum_progress: bool,
+     /// Whether this statement has passed a `Transaction` instruction and is
+     /// counted in `Connection::n_active_read_statements`.
+     pub(crate) is_active_read: bool,
+@@ -1509,6 +1511,7 @@ impl ProgramState {
+             is_active_write: false,
+             is_blob_handle: false,
+             is_active_logical_journal: false,
++            incremental_vacuum_progress: false,
+             is_active_read: false,
+             is_active_temp_read: false,
+             is_active_destroy: false,
+@@ -1683,6 +1686,7 @@ impl ProgramState {
+             self.deferred_seeks.resize(max_cursors, None);
+         }
+         self.result_row = None;
++        self.incremental_vacuum_progress = false;
+         if let Some(max_registers) = max_registers {
+             // into_vec and into_boxed_slice do not allocate
+             let mut registers = std::mem::take(&mut self.registers).into_vec();
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index 2bb1834ee987424d2092117d63c1c748a4461cd7..3e211918bf02ac21b835bb62ee87551c56c2ab56 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -455,18 +455,49 @@ PRAGMA auto_vacuum = full;       -- same as = 1
+ PRAGMA auto_vacuum = incremental; -- same as = 2
+ ```
+ 
+-Auto-vacuum is experimental: setting a mode other than `none` fails with
++For native page storage, auto-vacuum is experimental: setting a mode other than `none` fails with
+ `Autovacuum is not enabled. Use --experimental-autovacuum flag to enable it.`
+ unless the database was opened with the `--experimental-autovacuum` flag. Writing
+ `none` is always allowed, and unrecognized names or numbers are treated as `none`.
+ The `incremental` mode can be set but is not supported yet: the next write fails with
+ `Incremental auto-vacuum is not supported`.
+ 
+-Like SQLite, the mode is fixed once page 1 of the database file exists: setting the
+-pragma after the database has been initialized is silently ignored. Opening a database
++Native page storage currently ignores all mode assignments once page 1 exists.
++SQLite allows FULL and INCREMENTAL to switch in place, so this is a native-storage
++limitation. Opening a database
+ that already has auto-vacuum enabled without the flag logs a warning and opens the
+ connection read-only.
+ 
++Logical storage delegates this policy to its catalog provider. Mako supports
++NONE, FULL and INCREMENTAL without the native experimental flag. The setting is
++cached during preparation and persisted when an accepted enabled-mode statement
++executes. FULL reclaims unused logical allocation units at commit. INCREMENTAL
++keeps those units until explicit reclamation. Neither mode removes versions
++still owned by retained readers. Allocation units need not equal SQLite file
++pages. Switching between disabled and enabled formats requires `VACUUM`; logical
++`VACUUM` support is still pending.
++
++### incremental_vacuum
++
++```sql
++PRAGMA incremental_vacuum;       -- reclaim all free units
++PRAGMA incremental_vacuum(10);   -- reclaim at most ten units
++PRAGMA aux.incremental_vacuum=2;
++```
++
++The statement opens a write transaction even if auto-vacuum is disabled or no
++free units remain. Each completed step yields one row with zero columns. A
++positive argument limits the number of steps; omitted, nonpositive and invalid
++arguments mean all remaining units. Numeric arguments use SQLite's signed
++32-bit prefix conversion.
++
++Mako performs each step within the active transaction, so savepoint or transaction
++rollback restores its allocation changes. Resetting the statement after a result
++row retains the completed steps, subject to an enclosing transaction's outcome.
++Explicit steps also work inside a FULL-mode transaction before commit reclamation.
++The native pager currently supports only the disabled-mode no-op; enabled native
++formats report an unsupported-operation error.
++
+ ### cache_size
+ 
+ Returns or sets the suggested maximum number of database pages held in memory.
+diff --git a/sqlite/conformance/sqlite-sqltests/pragma-incremental-vacuum.sqltest b/sqlite/conformance/sqlite-sqltests/pragma-incremental-vacuum.sqltest
+new file mode 100644
+index 0000000000000000000000000000000000000000..fd7cca4f391b6e56bf5265cafb7177a99648ae40
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/pragma-incremental-vacuum.sqltest
+@@ -0,0 +1,31 @@
++@database :memory:
++
++# Even with auto-vacuum disabled, this pragma opens a write transaction.
++# Unknown pragmas are ignored, which previously hid the missing implementation.
++test incremental-vacuum-materializes-empty-database {
++    PRAGMA page_count;
++    PRAGMA incremental_vacuum;
++    PRAGMA page_count;
++}
++expect {
++    0
++    1
++}
++
++test incremental-vacuum-disabled-preserves-data {
++    CREATE TABLE items(v);
++    INSERT INTO items VALUES(7);
++    PRAGMA incremental_vacuum(2);
++    SELECT v FROM items;
++}
++expect {
++    7
++}
++
++test incremental-vacuum-disabled-still-requires-writes {
++    CREATE TABLE items(v);
++    PRAGMA query_only=1;
++    PRAGMA incremental_vacuum(1);
++}
++expect error {
++}
+diff --git a/testing/logical-model/mod.rs b/testing/logical-model/mod.rs
+index bbcca8b1f8292d8d45f2c815f5de2b0a8aa1a48f..3994098efb56c22a7f9bfe911586c2c15b1b00fe 100644
+--- a/testing/logical-model/mod.rs
++++ b/testing/logical-model/mod.rs
+@@ -221,7 +221,13 @@ impl ModelSession {
+     pub(crate) fn event(&self, event: &'static str) -> Result<()> {
+         if matches!(
+             event,
+-            "insert" | "delete" | "create_tree" | "destroy_tree" | "clear_tree" | "write_cookie"
++            "insert"
++                | "delete"
++                | "create_tree"
++                | "destroy_tree"
++                | "clear_tree"
++                | "write_cookie"
++                | "incremental_vacuum"
+         ) {
+             if self.model.readonly {
+                 return Err(LimboError::ReadOnly);
+@@ -351,6 +357,38 @@ impl Catalog for ModelSession {
+         }
+         Ok(local.page_size)
+     }
++    fn incremental_vacuum(&self) -> IOResultOr<bool> {
++        if !self.model.capacity_enabled.load(AtomicOrdering::SeqCst) {
++            return Err(LimboError::InvalidArgument("model capacity disabled".into()).into());
++        }
++        if self.model.fail_capacity.swap(false, AtomicOrdering::SeqCst) {
++            return Err(LimboError::Corrupt("injected allocation metadata failure".into()).into());
++        }
++        if let Some(completion) = self.model.pause_capacity.lock().unwrap().take() {
++            return Ok(IOResult::IO(IOCompletions(completion)));
++        }
++        self.event("incremental_vacuum")?;
++        // Dispatch tests seed free units explicitly. The production adapter's
++        // KV model tests allocation and reclamation from actual row changes.
++        Ok(IOResult::Done(self.image(|image| {
++            let enabled = image
++                .cookies
++                .get(&(Cookie::LargestRootPageNumber as u8))
++                .copied()
++                .unwrap_or(0)
++                != 0;
++            let free = image
++                .cookies
++                .entry(Cookie::FreePageCount as u8)
++                .or_default();
++            if enabled && *free > 0 {
++                *free -= 1;
++                Ok(true)
++            } else {
++                Ok(false)
++            }
++        })?))
++    }
+     fn begin_schema_probe(&self) -> IOResultOr<()> {
+         assert!(matches!(self.begin(false)?, IOResult::Done(())));
+         self.local.lock().unwrap().schema_probe = true;
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index eb66af2e0f9437105fe7f9c2870db793bf9c9ea6..2c776bec240e0ce27b9f4dd5d0808f08925ba5da 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -9390,3 +9390,118 @@ fn logical_implicit_locale_policy_invalidates_prepared_statements() {
+     conn.set_implicit_locale_collations(true);
+     conn.execute("SELECT v FROM t ORDER BY v").unwrap();
+ }
++
++// These cases inspect step/reset/IO behavior, which the SQL DSL cannot express.
++fn incremental_vacuum_model() -> Model {
++    let model = Model::new();
++    model.capacity_enabled.store(true, AtomicOrdering::SeqCst);
++    {
++        let mut store = model.store.lock().unwrap();
++        store.image.cookies.insert(Cookie::PageSize as u8, 512);
++        store
++            .image
++            .cookies
++            .insert(Cookie::LargestRootPageNumber as u8, 1);
++        store
++            .image
++            .cookies
++            .insert(Cookie::IncrementalVacuum as u8, 1);
++        store.image.cookies.insert(Cookie::FreePageCount as u8, 4);
++    }
++    model
++}
++
++#[test]
++fn logical_incremental_vacuum_resumes_one_step_without_repeating_effects() {
++    let model = incremental_vacuum_model();
++    let conn = model.open();
++    let mut statement = conn.prepare("PRAGMA incremental_vacuum(2)").unwrap();
++    assert_eq!(statement.num_columns(), 0);
++    assert!(!statement.access().metadata().readonly);
++    let completion = Completion::new_wait();
++    *model.pause_capacity.lock().unwrap() = Some(completion.clone());
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::IO
++    ));
++    completion.complete(0);
++    for _ in 0..2 {
++        assert!(matches!(
++            statement.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        assert_eq!(statement.row().unwrap().get_values().count(), 0);
++    }
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    drop(statement);
++    let store = model.store.lock().unwrap();
++    assert_eq!(store.image.cookies[&(Cookie::FreePageCount as u8)], 2);
++    assert_eq!(
++        store
++            .events
++            .iter()
++            .filter(|&&e| e == "incremental_vacuum")
++            .count(),
++        2
++    );
++}
++
++#[test]
++fn logical_incremental_vacuum_reset_and_drop_keep_only_completed_steps() {
++    for completed in [0, 1] {
++        for reset in [false, true] {
++            let model = incremental_vacuum_model();
++            let conn = model.open();
++            let mut statement = conn.prepare("PRAGMA incremental_vacuum(3)").unwrap();
++            if completed == 1 {
++                assert!(matches!(
++                    statement.step().unwrap(),
++                    turso_core::StepResult::Row
++                ));
++            }
++            let completion = Completion::new_wait();
++            *model.pause_capacity.lock().unwrap() = Some(completion.clone());
++            assert!(matches!(
++                statement.step().unwrap(),
++                turso_core::StepResult::IO
++            ));
++            completion.complete(0);
++            if reset {
++                statement.reset().unwrap();
++            }
++            drop(statement);
++            assert_eq!(
++                model.store.lock().unwrap().image.cookies[&(Cookie::FreePageCount as u8)],
++                4 - completed
++            );
++            assert!(conn.get_auto_commit());
++            conn.execute("SELECT 1").unwrap();
++        }
++    }
++}
++
++#[test]
++fn logical_incremental_vacuum_error_rolls_back_completed_steps() {
++    let model = incremental_vacuum_model();
++    let conn = model.open();
++    let mut statement = conn.prepare("PRAGMA incremental_vacuum(3)").unwrap();
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    model.fail_capacity.store(true, AtomicOrdering::SeqCst);
++    assert_eq!(statement.step().unwrap_err().sqlite_result_code(), 11);
++    drop(statement);
++    assert_eq!(
++        model.store.lock().unwrap().image.cookies[&(Cookie::FreePageCount as u8)],
++        4
++    );
++    conn.execute("PRAGMA incremental_vacuum(1)").unwrap();
++    assert_eq!(
++        model.store.lock().unwrap().image.cookies[&(Cookie::FreePageCount as u8)],
++        3
++    );
++}

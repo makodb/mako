@@ -860,6 +860,17 @@ name = "mako-history"
 version = "0.1.0"
 
 [[package]]
+name = "mako-kv"
+version = "0.1.0"
+dependencies = [
+ "mako-runtime",
+ "mako-storage-api",
+ "serde_json",
+ "sto-core",
+ "vstd",
+]
+
+[[package]]
 name = "mako-mongodb"
 version = "0.1.0"
 dependencies = [
@@ -927,9 +938,9 @@ name = "mako-rocksdb"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "mako-kv",
  "mako-runtime",
  "mako-sharding",
- "mako-storage-api",
  "rocksdb",
  "serde_json",
  "sto-core",
@@ -976,6 +987,13 @@ version = "0.1.0"
 dependencies = [
  "parking_lot",
  "rocksdb",
+ "vstd",
+]
+
+[[package]]
+name = "mako-sql-storage"
+version = "0.1.0"
+dependencies = [
  "vstd",
 ]
 
@@ -1701,6 +1719,7 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_bytes",
+ "serde_json",
  "trybuild",
  "verus_builtin",
  "verus_builtin_macros",

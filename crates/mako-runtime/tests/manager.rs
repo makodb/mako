@@ -28,6 +28,7 @@ fn configs(root: &std::path::Path) -> Vec<Config> {
             nodes: 2,
             listen: peers[&owner].clone(),
             tables: vec![TableSpec {
+                access: Default::default(),
                 id: 1,
                 name: "default".into(),
                 kind: Kind::Governed,
@@ -400,6 +401,7 @@ fn registry_grows_a_live_shard_migrates_drains_retires_and_recovers() {
     data[0].nodes = 1;
     data[0].warehouses_per_shard = 1;
     data[0].tables.push(TableSpec {
+        access: Default::default(),
         id: 2,
         name: "warehouses".into(),
         kind: Kind::Governed,
@@ -1353,3 +1355,7 @@ fn prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_remov
     replacement_process.stop();
     manager.stop();
 }
+
+#[cfg(feature = "test-hooks")]
+#[path = "support/checkpoint_managed.rs"]
+mod checkpoint_managed;

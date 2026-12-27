@@ -1,0 +1,17 @@
+# SQL is a leaf workspace: normal Mako builds do not require a Turso checkout.
+[workspace]
+resolver = "2"
+members = ["mako-sql", "mako-sql-cli", "mako-sql-corpus", "mako-sql-capi"]
+
+[patch."https://github.com/verus-lang/verus"]
+vstd = { version = "=0.0.0-2026-08-02-0125" }
+
+# Match the main workspace's RocksDB list_cf allocation fix.
+[patch.crates-io]
+rocksdb = { path = "../third-party/rocksdb-rust" }
+
+[profile.release]
+lto = false
+panic = "abort"
+codegen-units = 1
+opt-level = 3

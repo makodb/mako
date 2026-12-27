@@ -1,0 +1,170 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 625947814..20bdada94 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -308,6 +308,9 @@ pub struct sqlite3_stmt {
+     /// High-water mark of `search_count` already published to the global
+     /// counter, so each step contributes only the delta.
+     pub(crate) prev_search_count: i64,
++    /// The statement owns its last execution result even when another API call
++    /// changes the connection's diagnostic before reset or finalize.
++    last_result: Option<(ffi::c_int, Option<CString>)>,
+ }
+ 
+ #[cfg(feature = "csv")]
+@@ -334,6 +337,7 @@ impl sqlite3_stmt {
+             text_cache: vec![vec![]; n_cols],
+             value_cache: (0..n_cols).map(|_| None).collect(),
+             prev_search_count: 0,
++            last_result: None,
+         }
+     }
+     #[inline]
+@@ -1187,28 +1191,37 @@ pub unsafe extern "C" fn sqlite3_prepare_v3(
+     sqlite3_prepare_v2(db, sql, n_byte, out_stmt, tail)
+ }
+ 
+-unsafe fn stmt_run_to_completion(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+-    let stmt_ref = &mut *stmt;
+-    while stmt_ref.stmt.execution_state().is_running() {
+-        let result = sqlite3_step(stmt);
+-        if result != SQLITE_DONE && result != SQLITE_ROW {
+-            return result;
++unsafe fn reset_statement(stmt: &mut sqlite3_stmt) -> ffi::c_int {
++    let previous = stmt.last_result.take();
++    // Core reset halts buffered RETURNING and releases active readers/writers.
++    // Stepping to completion would evaluate unread rows or retry a busy write.
++    let cleanup = stmt.stmt.reset();
++    stmt.prev_search_count = 0;
++    stmt.clear_text_cache();
++    let mut db = stmt.db.inner.lock().unwrap();
++    if let Err(error) = cleanup {
++        // A failed commit/cleanup is observable even after a successful row.
++        return set_db_err(&mut db, error);
++    }
++    match previous {
++        Some((SQLITE_ROW | SQLITE_DONE, _)) => set_db_err_code(&mut db, SQLITE_OK),
++        Some((code, message)) => {
++            db.err_code = code;
++            db.p_err = message;
++            code & db.err_mask
+         }
++        // An unexecuted statement must not overwrite another statement's error.
++        None => SQLITE_OK,
+     }
+-    SQLITE_OK
+ }
+ 
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_finalize(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     if stmt.is_null() {
+-        return SQLITE_MISUSE;
++        return SQLITE_OK;
+     }
+     let stmt_ref = &mut *stmt;
+-
+-    // first, finalize any execution if it was unfinished
+-    // (for example, many drivers can consume just one row and finalize statement after that, while there still can be work to do)
+-    // (this is necessary because queries like INSERT INTO t VALUES (1), (2), (3) RETURNING id return values within a transaction)
+-    let result = stmt_run_to_completion(stmt);
++    let result = reset_statement(stmt_ref);
+ 
+     {
+         let mut db_inner = stmt_ref.db.inner.lock().unwrap();
+@@ -1240,8 +1253,10 @@ pub unsafe extern "C" fn sqlite3_finalize(stmt: *mut sqlite3_stmt) -> ffi::c_int
+ 
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    if stmt.is_null() {
++        return SQLITE_MISUSE;
++    }
+     let stmt = &mut *stmt;
+-    let db = &stmt.db;
+     // Do not hold the handle lock across the step. A user-defined function
+     // invoked mid-step may re-enter the C API on the same handle (SQLite
+     // allows e.g. a nested prepare/step from inside a scalar callback), and
+@@ -1249,25 +1264,21 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     // Nothing here needs the lock while stepping: core's Connection is
+     // internally synchronized, and the statement itself was never protected
+     // by the handle lock to begin with.
+-    let res = stmt.stmt.run_one_step_blocking(|| Ok(()), || Ok(()));
++    let res = stmt
++        .stmt
++        .run_one_step_blocking(|| Ok(()), || Ok(()))
++        .map(|row| row.is_some());
++    stmt.clear_text_cache();
++    let mut db_inner = stmt.db.inner.lock().unwrap();
+     let rc = match res {
+-        Ok(Some(_)) => {
+-            stmt.clear_text_cache();
+-            SQLITE_ROW
+-        }
+-        Ok(None) => {
+-            stmt.clear_text_cache();
+-            SQLITE_DONE
+-        }
+-        Err(LimboError::Busy) => set_db_err_code(&mut db.inner.lock().unwrap(), SQLITE_BUSY),
+-        Err(LimboError::Interrupt) => {
+-            set_db_err_code(&mut db.inner.lock().unwrap(), SQLITE_INTERRUPT)
+-        }
+-        Err(err) => {
+-            let mut db_inner = db.inner.lock().unwrap();
+-            set_db_err(&mut db_inner, err)
+-        }
++        Ok(true) => set_db_err_code(&mut db_inner, SQLITE_ROW),
++        Ok(false) => set_db_err_code(&mut db_inner, SQLITE_DONE),
++        Err(LimboError::Busy) => set_db_err_code(&mut db_inner, SQLITE_BUSY),
++        Err(LimboError::Interrupt) => set_db_err_code(&mut db_inner, SQLITE_INTERRUPT),
++        Err(err) => set_db_err(&mut db_inner, err),
+     };
++    stmt.last_result = Some((db_inner.err_code, db_inner.p_err.clone()));
++    drop(db_inner);
+     let current = stmt.stmt.metrics().search_count;
+     let delta = current - stmt.prev_search_count;
+     stmt.prev_search_count = current;
+@@ -1377,19 +1388,7 @@ pub unsafe extern "C" fn sqlite3_reset(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+         // sqlite3 returns SQLITE_OK if( pStmt==0 ){
+         return SQLITE_OK;
+     }
+-    let stmt = &mut *stmt;
+-    // first, finalize any execution if it was unfinished
+-    // (for example, many drivers can consume just one row and finalize statement after that, while there still can be work to do)
+-    // (this is necessary because queries like INSERT INTO t VALUES (1), (2), (3) RETURNING id return values within a transaction)
+-    let result = stmt_run_to_completion(stmt);
+-    if let Err(err) = stmt.stmt.reset() {
+-        if result == SQLITE_OK {
+-            return handle_limbo_err(err, std::ptr::null_mut());
+-        }
+-    }
+-    stmt.prev_search_count = 0;
+-    stmt.clear_text_cache();
+-    result
++    reset_statement(&mut *stmt)
+ }
+ 
+ #[no_mangle]
+@@ -3797,15 +3796,6 @@ fn limbo_err_code(err: &LimboError) -> i32 {
+     }
+ }
+ 
+-fn handle_limbo_err(err: LimboError, container: *mut *mut ffi::c_char) -> i32 {
+-    let code = limbo_err_code(&err);
+-    if !container.is_null() {
+-        let err_msg = format!("{err}");
+-        unsafe { *container = CString::new(err_msg).unwrap().into_raw() };
+-    }
+-    code
+-}
+-
+ /// Store a LimboError on the database handle, returning the SQLite error code.
+ unsafe fn set_db_err(db: &mut sqlite3Inner, err: LimboError) -> i32 {
+     set_db_err_msg(db, limbo_err_code(&err), &format!("{err}"))
+@@ -3825,7 +3815,7 @@ fn set_db_err_code(db: &mut sqlite3Inner, code: i32) -> i32 {
+     code
+ }
+ 
+-#[cfg(test)]
++#[cfg(all(test, not(feature = "external-storage")))]
+ mod tests {
+     use turso_core::SessionRole;
+ 

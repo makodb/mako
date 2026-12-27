@@ -1,0 +1,39 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index e25817b5f..c3e0d6a6d 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -1127,6 +1127,9 @@ impl Connection {
+         input: &str,
+         origin: StatementOrigin,
+     ) -> Result<(Program, Arc<Pager>, QueryMode)> {
++        // Query, consume and batch APIs also compile directly. Reject a failed
++        // connection before translation can apply a connection-setting pragma.
++        self.check_logical_connection()?;
+         if self.logical_session.is_some() && !self.prepare_cached_logical_format(&cmd)? {
+             self.maybe_reparse_schema()?;
+         }
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 51a593f22..48b4ba92c 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -8097,6 +8097,20 @@ fn logical_private_second_completion_failure_fences_every_catalog_and_preserves_
+     for sql in ["SELECT 1", "SELECT * FROM main.t", "SELECT * FROM mem.t", "SELECT * FROM scratch.t", "ROLLBACK"] {
+         assert!(conn.execute(sql).is_err(), "{sql}");
+     }
++    // These entry points compile directly. They must fail before returning a
++    // statement or applying a pragma during translation.
++    for sql in ["SELECT 1", "SELECT * FROM mem.t", "PRAGMA query_only=ON", "PRAGMA defer_foreign_keys=ON"] {
++        let query_error = conn.query(sql).err().expect("failed connection accepted query");
++        assert_eq!(query_error.sqlite_result_code(), 10);
++        let consume_error = conn.consume_stmt(sql).err().expect("failed connection accepted consume");
++        assert_eq!(consume_error.sqlite_result_code(), 10);
++        let execute_error = conn.execute(sql).unwrap_err();
++        assert_eq!(execute_error.sqlite_result_code(), 10);
++        let batch_error = conn.prepare_execute_batch(sql).unwrap_err();
++        assert_eq!(batch_error.sqlite_result_code(), 10);
++        assert!(!conn.get_query_only());
++        assert!(!conn.defer_foreign_keys());
++    }
+     assert!(reader.step().is_err());
+     let _ = statement.reset();
+     drop(reader);

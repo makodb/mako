@@ -13,6 +13,7 @@ fn all_three_backends_obey_the_same_transaction_log_contract() {
     log_contract::check(&MemoryLog::new(0), false);
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,

@@ -9,7 +9,6 @@
 
 pub mod backend;
 mod batch;
-mod error;
 mod options;
 mod replication;
 pub use replication::{
@@ -23,7 +22,7 @@ pub use snapshot::{DBRawIterator, DBRawIteratorWithThreadMode, Snapshot, Snapsho
 mod runtime;
 
 pub use batch::WriteBatch;
-pub use error::{Error, ErrorKind, Result};
+pub use mako_kv::{Error, ErrorKind, Result};
 #[cfg(feature = "rocksdb-engine")]
 pub use mako_runtime::manager::Connection as ManagerConnection;
 #[cfg(feature = "rocksdb-engine")]

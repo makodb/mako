@@ -1,0 +1,510 @@
+From 33ccfea7bbe12a8766614aabfeba4522df9ba890 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 12:01:52 +0000
+Subject: [PATCH] sqlite: preserve schema literals during ALTER TABLE
+
+Resolve legacy strings before renaming columns. Preserve stored text for ADD COLUMN, validate strict renames and account for the TEMP catalog.
+---
+ core/function.rs                              |  8 +-
+ core/schema.rs                                | 16 ++--
+ core/schema/alter_table.rs                    | 94 +++++++++++++++++++
+ core/translate/alter.rs                       | 12 ++-
+ core/translate/index.rs                       |  4 +-
+ .../schema/sqlite_schema_alter_rows.rs        | 36 ++++++-
+ core/vdbe/execute.rs                          | 82 ++++++++++++++--
+ tests/integration/logical_storage.rs          | 45 +++++++++
+ 8 files changed, 273 insertions(+), 24 deletions(-)
+
+diff --git a/core/function.rs b/core/function.rs
+index a097a49a3..7869e0fc5 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -2058,17 +2058,19 @@ impl Display for MathFunc {
+ #[derive(Debug, Clone)]
+ pub enum AlterTableFunc {
+     FormatColumnSql,
+-    RenameTable { temporary: bool },
++    FixTempQuotes,
++    RenameTable { database_id: usize },
+     AlterColumn,
+-    RenameColumn,
++    RenameColumn { database_id: usize },
+ }
+ 
+ impl Display for AlterTableFunc {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         match self {
++            AlterTableFunc::FixTempQuotes => write!(f, "limbo_fix_temp_quotes"),
+             AlterTableFunc::FormatColumnSql => write!(f, "limbo_format_column_sql"),
+             AlterTableFunc::RenameTable { .. } => write!(f, "limbo_rename_table"),
+-            AlterTableFunc::RenameColumn => write!(f, "limbo_rename_column"),
++            AlterTableFunc::RenameColumn { .. } => write!(f, "limbo_rename_column"),
+             AlterTableFunc::AlterColumn => write!(f, "limbo_alter_column"),
+         }
+     }
+diff --git a/core/schema.rs b/core/schema.rs
+index adbf85a2a..dcae1fcb0 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -7968,14 +7968,18 @@ pub(crate) fn bind_table_strings(body: &mut CreateTableBody) -> Result<()> {
+     Ok(())
+ }
+ 
+-pub(crate) fn bind_index_strings(table: &BTreeTable, expr: &mut Expr) -> Result<()> {
+-    bind_schema_strings(expr, |name| {
+-        table.get_column(name).is_some()
+-            || (table.has_rowid
++impl BTreeTable {
++    pub(crate) fn has_schema_column(&self, name: &str) -> bool {
++        self.get_column(name).is_some()
++            || (self.has_rowid
+                 && ROWID_STRS
+                     .iter()
+                     .any(|alias| alias.eq_ignore_ascii_case(name)))
+-    })
++    }
++
++    pub(crate) fn bind_schema_strings(&self, expr: &mut Expr) -> Result<()> {
++        bind_schema_strings(expr, |name| self.has_schema_column(name))
++    }
+ }
+ 
+ /// `supports_namespaces` says whether the database supports namespaces, so that
+@@ -9923,7 +9927,7 @@ impl Index {
+             })) => {
+                 let allow_strings = dialect.name() == "sqlite";
+                 if let Some(expr) = where_clause.as_deref_mut().filter(|_| allow_strings) {
+-                    bind_index_strings(table, expr)?;
++                    table.bind_schema_strings(expr)?;
+                 }
+                 let index_name = normalize_ident(idx_name.name.as_str());
+                 let declared_name = dialect
+diff --git a/core/schema/alter_table.rs b/core/schema/alter_table.rs
+index 2b068d5bc..9e19cfe2d 100644
+--- a/core/schema/alter_table.rs
++++ b/core/schema/alter_table.rs
+@@ -10,6 +10,100 @@ use crate::{
+ };
+ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+ 
++/// A column rename can turn a legacy string into a reference to the new
++/// column. Resolve against the original table before any name changes.
++/// Only the selected tokens change, preserving comments and identifiers.
++pub(crate) fn fix_schema_quotes(
++    stmt: &ast::Stmt,
++    table: &crate::schema::BTreeTable,
++    sql: &str,
++    allow_strings: bool,
++) -> Result<Option<String>> {
++    let mut edits = Vec::new();
++    let mut visit = |expr: &ast::Expr| -> Result<()> {
++        crate::translate::expr::walk_expr(expr, &mut |node| {
++            if let ast::Expr::Id(name) | ast::Expr::Name(name) = node {
++                if name.quoted_with('"') && !table.has_schema_column(name.as_str()) {
++                    if !allow_strings {
++                        return Err(LimboError::ParseError(format!(
++                            "no such column: {}",
++                            name.as_str()
++                        )));
++                    }
++                    let span = name.source_span().ok_or_else(|| {
++                        LimboError::InternalError("schema literal has no token position".into())
++                    })?;
++                    edits.push((span.clone(), name.as_literal()));
++                }
++            }
++            Ok(WalkControl::Continue)
++        })?;
++        Ok(())
++    };
++    match stmt {
++        ast::Stmt::CreateTable {
++            body:
++                ast::CreateTableBody::ColumnsAndConstraints {
++                    columns,
++                    constraints,
++                    ..
++                },
++            ..
++        } => {
++            for column in columns {
++                for constraint in &column.constraints {
++                    match &constraint.constraint {
++                        ast::ColumnConstraint::Check { expr, .. }
++                        | ast::ColumnConstraint::Generated { expr, .. } => visit(expr)?,
++                        _ => {}
++                    }
++                }
++            }
++            for constraint in constraints {
++                if let ast::TableConstraint::Check { expr, .. } = &constraint.constraint {
++                    visit(expr)?;
++                }
++            }
++        }
++        ast::Stmt::CreateIndex {
++            columns,
++            where_clause,
++            ..
++        } => {
++            for term in columns {
++                visit(&term.expr)?;
++            }
++            if let Some(expr) = where_clause {
++                visit(expr)?;
++            }
++        }
++        _ => {}
++    }
++    if edits.is_empty() {
++        return Ok(None);
++    }
++    edits.sort_by_key(|(span, _)| (span.start, span.end));
++    edits.dedup();
++    let mut output = String::with_capacity(sql.len());
++    let mut end = 0;
++    for (span, literal) in edits {
++        if span.start < end
++            || !sql
++                .get(span.clone())
++                .is_some_and(|token| token.starts_with('"') && token.ends_with('"'))
++        {
++            return Err(LimboError::InternalError(
++                "invalid schema literal position".into(),
++            ));
++        }
++        output.push_str(&sql[end..span.start]);
++        output.push_str(&literal);
++        end = span.end;
++    }
++    output.push_str(&sql[end..]);
++    Ok(Some(output))
++}
++
+ pub fn rewrite_fk_parent_cols_if_self_ref(
+     clause: &mut ast::ForeignKeyClause,
+     table: &str,
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index 715853479..6f0fdc514 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -1113,7 +1113,7 @@ pub fn translate_alter_table(
+                     _ => {}
+                 }
+             }
+-            let constraints = col_def.constraints.clone();
++            let mut constraints = col_def.constraints.clone();
+             let mut column = Column::from_definition(
+                 &col_def,
+                 FromDefinitionFlags::empty()
+@@ -1164,6 +1164,16 @@ pub fn translate_alter_table(
+             // TODO: All quoted ids will be quoted with `[]`, we should store some info from the parsed AST
+             btree.columns_mut().push(column.clone());
+ 
++            // ADD COLUMN reparses the stored definition, where SQLite accepts
++            // legacy strings even with DQS_DDL off. Keep the input SQL intact.
++            if resolver.catalog.dialect.name() == "sqlite" {
++                for constraint in &mut constraints {
++                    if let ast::ColumnConstraint::Check { expr, .. } = &mut constraint.constraint {
++                        btree.bind_schema_strings(expr)?;
++                    }
++                }
++            }
++
+             // Add foreign key constraints and CHECK constraints to the btree table
+             for constraint in &constraints {
+                 match &constraint.constraint {
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index b12d510c6..3c67a8183 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -200,7 +200,7 @@ pub fn translate_create_index(
+     }
+     let allow_strings = connection.allow_schema_strings();
+     if let Some(expr) = where_clause.as_deref_mut().filter(|_| allow_strings) {
+-        crate::schema::bind_index_strings(&tbl, expr)?;
++        tbl.bind_schema_strings(expr)?;
+     }
+     // Not checked when the schema loads or when a nested statement such as VACUUM
+     // replays the stored schema, so databases that already have such an index keep
+@@ -1164,7 +1164,7 @@ fn resolve_sorted_columns_with_catalog(
+             }
+             let mut expr = sc.expr.clone();
+             if allow_strings {
+-                crate::schema::bind_index_strings(table, &mut expr)?;
++                table.bind_schema_strings(&mut expr)?;
+             }
+             let (_, unwrapped_expr) = extract_collation(&expr, resolver)?;
+             if !validate_index_expression(unwrapped_expr, table, resolver, syms)? {
+diff --git a/core/translate/schema/sqlite_schema_alter_rows.rs b/core/translate/schema/sqlite_schema_alter_rows.rs
+index 47db83c26..85e4f0817 100644
+--- a/core/translate/schema/sqlite_schema_alter_rows.rs
++++ b/core/translate/schema/sqlite_schema_alter_rows.rs
+@@ -41,7 +41,7 @@ pub(super) fn emit_rename_table_rows(
+         program,
+         ctx,
+         AlterTableFunc::RenameTable {
+-            temporary: ctx.database_id == TEMP_DB_ID,
++            database_id: ctx.database_id,
+         },
+         &[
+             old_name_argument.to_string(),
+@@ -134,7 +134,9 @@ pub(super) fn emit_rename_column_rows(
+     emit_rewrite_of_every_row(
+         program,
+         ctx,
+-        AlterTableFunc::RenameColumn,
++        AlterTableFunc::RenameColumn {
++            database_id: ctx.database_id,
++        },
+         &[
+             resolver.mangle_name(namespace, column.table),
+             column.written_old_name.to_string(),
+@@ -149,6 +151,36 @@ pub(super) fn emit_rename_column_rows(
+         column.written_table_name,
+     );
+ 
++    // SQLite also fixes legacy literals in the TEMP catalog, even in a
++    // table unrelated to the rename. Its schema version stays unchanged.
++    if ctx.database_id != TEMP_DB_ID && ctx.connection.temp.database.read().is_some() {
++        let (cookie, needs_fix) = resolver.with_schema(TEMP_DB_ID, |schema| {
++            let needs_fix = schema
++                .tables(NamespaceId::ROOT)
++                .filter_map(|table| table.btree())
++                .any(|t| {
++                    !t.check_constraints.is_empty()
++                        || t.has_generated_columns()
++                        || schema
++                            .get_indices(NamespaceId::ROOT, &t.name)
++                            .next()
++                            .is_some()
++                });
++            (schema.schema_version, needs_fix)
++        });
++        if needs_fix {
++            program.begin_write_on_database(TEMP_DB_ID, cookie)?;
++            let temp = CmdContext::new(ctx.connection, resolver, TEMP_DB_ID);
++            emit_rewrite_of_every_row(
++                program,
++                &temp,
++                AlterTableFunc::FixTempQuotes,
++                &[],
++                SQLITE_TABLEID,
++            );
++            temp.close_sqlite_schema_cursor(program);
++        }
++    }
+     for trigger in column.triggers {
+         let stored_name = resolver.mangle_name(trigger.namespace, &trigger.name);
+         emit_update_of_stored_sql(
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 9cfc23ba7..9f0acf954 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -11311,6 +11311,49 @@ fn parse_schema_sql_for_alter(
+     dialect.parse_internal(sql).map(|(cmd, _)| cmd)
+ }
+ 
++// Table renames validate the stored expressions under the current DQS
++// setting. Column renames must also re-quote the legacy literals before
++// resolving renamed columns. Reparse the edited SQL for fresh token offsets.
++fn rename_schema_text(
++    connection: &Connection,
++    op: &AlterTableFunc,
++    kind: &str,
++    root: i64,
++    table_name: &str,
++    sql: Value,
++) -> Result<Value> {
++    let db = match op {
++        AlterTableFunc::FixTempQuotes => crate::TEMP_DB_ID,
++        AlterTableFunc::RenameColumn { database_id } => *database_id,
++        AlterTableFunc::RenameTable { database_id } if !connection.get_dqs_ddl() => *database_id,
++        _ => return Ok(sql),
++    };
++    let Value::Text(text) = &sql else {
++        return Ok(sql);
++    };
++    let original = text.as_str()?;
++    if root == 0 || !original.contains('"') || connection.dialect().name() != "sqlite" {
++        return Ok(sql);
++    }
++    let Some(table) = connection.with_schema(db, |schema| {
++        schema.get_btree_table(NamespaceId::ROOT, table_name)
++    }) else {
++        return Ok(sql);
++    };
++    let Some(ast::Cmd::Stmt(stmt)) =
++        parse_schema_sql_for_alter(connection.dialect().as_ref(), kind, root, original)?
++    else {
++        return Ok(sql);
++    };
++    let fixed = crate::schema::alter_table::fix_schema_quotes(
++        &stmt,
++        &table,
++        original,
++        connection.get_dqs_ddl(),
++    )?;
++    Ok(fixed.map(|s| Value::Text(Text::from(s))).unwrap_or(sql))
++}
++
+ pub fn op_function(
+     _program: &Program,
+     state: &mut ProgramState,
+@@ -11904,13 +11947,20 @@ pub fn op_function(
+                 panic!("sqlite_schema.root_page should be INTEGER")
+             };
+ 
+-            let sql = &state.registers[*start_reg + 4].get_value().clone();
++            let sql = &rename_schema_text(
++                connection,
++                alter_func,
++                entry_type.as_str()?,
++                *root_page,
++                &tbl_name,
++                state.registers[*start_reg + 4].get_value().clone(),
++            )?;
+ 
+             let (new_name, new_tbl_name, new_sql) = match alter_func {
+                 AlterTableFunc::FormatColumnSql => unreachable!("handled above"),
+-                AlterTableFunc::RenameTable {
+-                    temporary: temp_schema,
+-                } => {
++                AlterTableFunc::FixTempQuotes => (name, tbl_name, None),
++                AlterTableFunc::RenameTable { database_id } => {
++                    let temp_schema = *database_id == crate::TEMP_DB_ID;
+                     let legacy = connection.legacy_alter_table();
+                     let rename_from = {
+                         match &state.registers[*start_reg + 5].get_value() {
+@@ -12200,7 +12250,7 @@ pub fn op_function(
+                                 // A TEMP trigger on another database's same-named table
+                                 // would acquire a tbl_name that disagrees with its ON clause.
+                                 // SQLite rejects that schema during execution in either mode.
+-                                if *temp_schema
++                                if temp_schema
+                                     && trigger_tbl == rename_from
+                                     && trigger_tbl_name
+                                         .namespace
+@@ -12233,7 +12283,7 @@ pub fn op_function(
+                                         &mut commands,
+                                         &rename_from,
+                                         original_rename_to.as_str()?,
+-                                        *temp_schema,
++                                        temp_schema,
+                                     );
+                                 }
+ 
+@@ -12264,7 +12314,7 @@ pub fn op_function(
+                                     supports_namespaces,
+                                     original_rename_to.as_str()?,
+                                 );
+-                                let qualifiers = if *temp_schema {
++                                let qualifiers = if temp_schema {
+                                     Some(vec!["temp".to_owned()])
+                                 } else {
+                                     connection.with_schema(crate::MAIN_DB_ID, |schema| {
+@@ -12288,7 +12338,7 @@ pub fn op_function(
+ 
+                     (new_name, new_tbl_name, new_sql)
+                 }
+-                AlterTableFunc::AlterColumn | AlterTableFunc::RenameColumn => {
++                AlterTableFunc::AlterColumn | AlterTableFunc::RenameColumn { .. } => {
+                     let table = {
+                         match &state.registers[*start_reg + 5].get_value() {
+                             Value::Text(rename_to) => normalize_ident(rename_to.as_str()?),
+@@ -12315,7 +12365,7 @@ pub fn op_function(
+                         .dialect()
+                         .parse_internal_column_definition(column_def)?;
+ 
+-                    let rename = matches!(alter_func, AlterTableFunc::RenameColumn);
++                    let rename = matches!(alter_func, AlterTableFunc::RenameColumn { .. });
+                     let force_quotes = rename
+                         && matches!(
+                             state.registers[*start_reg + 8].get_value(),
+@@ -12355,6 +12405,18 @@ pub fn op_function(
+                                     break 'sql None;
+                                 }
+ 
++                                // During RENAME COLUMN SQLite resolves an unqualified
++                                // index target against TEMP first. A shadowed index
++                                // does not refer to the column being renamed. Loading
++                                // the new catalog will validate its unchanged text.
++                                if matches!(alter_func, AlterTableFunc::RenameColumn { database_id } if *database_id != crate::TEMP_DB_ID)
++                                    && connection.with_schema(crate::TEMP_DB_ID, |schema| {
++                                        schema.get_table(NamespaceId::ROOT, &table).is_some()
++                                    })
++                                {
++                                    break 'sql None;
++                                }
++
+                                 for column in &mut columns {
+                                     rename_identifiers(
+                                         column.expr.as_mut(),
+@@ -12441,7 +12503,7 @@ pub fn op_function(
+ 
+                                     match alter_func {
+                                         AlterTableFunc::AlterColumn => *column = column_def.clone(),
+-                                        AlterTableFunc::RenameColumn => {
++                                        AlterTableFunc::RenameColumn { .. } => {
+                                             column.col_name =
+                                                 column.col_name.renamed_as(&column_def.col_name)
+                                         }
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 2c384e60a..251251dd9 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -83,6 +83,51 @@ fn logical_data_rollback_preserves_initialized_literals() {
+     ));
+ }
+ 
++#[test]
++fn logical_alter_quoted_literals_survive_undo_and_reopen() {
++    let model = Model::new();
++    model.integrity_enabled.store(true, AtomicOrdering::SeqCst);
++    let conn = model.open();
++    let schema = "SELECT sql FROM sqlite_schema ORDER BY name";
++    conn.execute(
++        r#"CREATE TABLE t(x, y AS ("x"||"suffix"), CHECK(x<>"no"));
++           CREATE INDEX i ON t(x||"suffix");
++           INSERT INTO t VALUES('ok')"#,
++    )
++    .unwrap();
++    let before = super::common::limbo_exec_rows(&conn, schema);
++    conn.set_dqs_ddl(false);
++    conn.execute("BEGIN; INSERT INTO t VALUES('prior')")
++        .unwrap();
++    let mut rename = conn.prepare("ALTER TABLE t RENAME x TO suffix").unwrap();
++    assert!(rename.step().is_err());
++    drop(rename);
++    assert!(!conn.get_auto_commit());
++    assert_eq!(super::common::limbo_exec_rows(&conn, schema), before);
++    conn.set_dqs_ddl(true);
++    conn.execute("SAVEPOINT s; ALTER TABLE t RENAME x TO suffix; ROLLBACK TO s; RELEASE s")
++        .unwrap();
++    assert_eq!(super::common::limbo_exec_rows(&conn, schema), before);
++    conn.execute("ALTER TABLE t RENAME x TO suffix; COMMIT")
++        .unwrap();
++    drop(conn);
++    let conn = model.open();
++    conn.set_dqs_ddl(false);
++    conn.set_dqs_dml(false);
++    conn.execute(r#"ALTER TABLE t ADD COLUMN z TEXT CHECK(z<>"no")"#)
++        .unwrap();
++    assert!(conn
++        .execute("INSERT INTO t(suffix,z) VALUES('ok','no')")
++        .is_err());
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT y FROM t INDEXED BY i ORDER BY y"),
++        vec![
++            vec![rusqlite::types::Value::Text("oksuffix".into())],
++            vec![rusqlite::types::Value::Text("priorsuffix".into())],
++        ]
++    );
++}
++
+ #[test]
+ fn logical_dqs_settings_let_existing_schema_keep_its_meaning() {
+     let model = Model::new();
+-- 
+2.43.0
+

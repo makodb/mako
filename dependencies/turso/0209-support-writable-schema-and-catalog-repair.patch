@@ -1,0 +1,592 @@
+From d77981860e5094126309eddce934f2e920e0b40b Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 13:16:23 +0000
+Subject: [PATCH] sqlite: support writable schema and catalog repair
+
+Permit direct catalog DML on logical connections only when explicitly enabled. Enforce defensive mode, reload on RESET and report malformed definitions without panicking.
+---
+ ast/lib.rs                           |  2 +
+ bindings/c/src/lib.rs                |  6 +++
+ core/connection.rs                   | 65 +++++++++++++++++++++++++++-
+ core/connection/attached_schemas.rs  |  9 +++-
+ core/connection/logical_attach.rs    | 60 +++++++++++++++++++++----
+ core/database.rs                     |  1 +
+ core/pragma.rs                       |  4 ++
+ core/schema.rs                       | 10 +++--
+ core/schema/load.rs                  |  9 +++-
+ core/translate/delete.rs             |  2 +-
+ core/translate/insert.rs             |  2 +-
+ core/translate/pragma.rs             | 40 ++++++++++++-----
+ core/translate/update.rs             |  2 +-
+ core/vdbe/execute.rs                 | 26 ++++++++---
+ tests/integration/logical_storage.rs | 55 +++++++++++++++++++++++
+ 15 files changed, 254 insertions(+), 39 deletions(-)
+
+diff --git a/ast/lib.rs b/ast/lib.rs
+index b60a8eeec..63b047219 100644
+--- a/ast/lib.rs
++++ b/ast/lib.rs
+@@ -2511,6 +2511,8 @@ pub enum PragmaName {
+     RecursiveTriggers,
+     /// Permit application functions without INNOCUOUS in persistent schemas.
+     TrustedSchema,
++    /// Permit direct SQL changes to the schema catalog.
++    WritableSchema,
+     /// Returns schema version of the database file.
+     SchemaVersion,
+     /// Deprecated: control whether unaliased column names omit the table name prefix
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 62c8d7d5d..ef39b2e63 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2332,6 +2332,9 @@ pub unsafe extern "C" fn turso_db_config_int(
+             Connection::get_trusted_schema,
+         ),
+         SQLITE_DBCONFIG_DEFENSIVE => (Connection::set_defensive, Connection::defensive),
++        SQLITE_DBCONFIG_WRITABLE_SCHEMA => {
++            (Connection::set_writable_schema, Connection::writable_schema)
++        }
+         // An unsupported setting must not report success.
+         _ => return SQLITE_ERROR,
+     };
+@@ -2339,6 +2342,9 @@ pub unsafe extern "C" fn turso_db_config_int(
+     let Some(conn) = inner.connection() else {
+         return SQLITE_MISUSE;
+     };
++    if op == SQLITE_DBCONFIG_WRITABLE_SCHEMA && !conn.supports_writable_schema() {
++        return SQLITE_ERROR;
++    }
+     if value >= 0 {
+         set(&conn, value != 0);
+     }
+diff --git a/core/connection.rs b/core/connection.rs
+index 7417168da..641b5e898 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -717,6 +717,7 @@ pub struct Connection {
+     pub(crate) index_query_state: Mutex<index_collations::IndexQueryState>,
+     pub(crate) trusted_schema: AtomicBool,
+     pub(crate) defensive: AtomicBool,
++    pub(crate) writable_schema: AtomicBool,
+     /// A failed schema load must be retried before the next preparation
+     /// that uses that catalog. Constant statements do not read its schema.
+     pub(crate) schema_load_failed: Mutex<HashSet<usize>>,
+@@ -1352,10 +1353,12 @@ impl Connection {
+         if self.logical_session.is_some() {
+             // Providers without an independent metadata probe still support an
+             // idle schema read. Preserve pre-read savepoints through that path.
+-            let version = self.schema.read().schema_version;
++            // A repaired catalog can install a new schema with the old
++            // cookie. Retry lookup if the idle loader replaced the cache.
++            let previous = self.schema.read().clone();
+             self.maybe_reparse_schema()?;
+             let changed = self.refresh_logical_schemas_for_lookup()?;
+-            return Ok(changed || version != self.schema.read().schema_version);
++            return Ok(changed || !Arc::ptr_eq(&previous, &self.schema.read()));
+         }
+         if !msg.contains("no such table")
+             && !msg.contains("table not found")
+@@ -5443,6 +5446,64 @@ impl Connection {
+         names
+     }
+ 
++    pub fn supports_writable_schema(&self) -> bool {
++        self.logical_session.is_some()
++    }
++
++    pub fn writable_schema(&self) -> bool {
++        self.writable_schema.load(Ordering::Acquire)
++    }
++
++    pub fn set_writable_schema(&self, enabled: bool) {
++        if self.writable_schema.swap(enabled, Ordering::AcqRel) != enabled {
++            self.bump_prepare_context_generation();
++        }
++    }
++
++    pub(crate) fn prepare_writable_schema(&self, enabled: bool, reset: bool) {
++        // The C API can set this flag while defensive. The SQL setter
++        // ignores attempts to enable it until defensive mode is off.
++        if !enabled || !self.defensive() {
++            self.writable_schema.store(enabled, Ordering::Release);
++        }
++        if reset {
++            // Reuse the forced schema reload on the next access to each
++            // catalog, even if an edit left its schema cookie unchanged.
++            let mut ids = vec![MAIN_DB_ID];
++            ids.extend(
++                self.attached_databases
++                    .read()
++                    .index_to_data
++                    .iter()
++                    .filter_map(|(&id, entry)| entry.logical.is_some().then_some(id)),
++            );
++            self.schema_load_failed.lock().extend(ids.iter().copied());
++            // TEMP has a private pager, separate from the logical catalogs.
++            if self.temp.database.read().is_some() {
++                self.schema_load_failed.lock().insert(TEMP_DB_ID);
++            }
++
++            // A reload with no DDL changes the connection cache even if
++            // the data transaction rolls back. Capture the new definition
++            // on the next successful schema check. Keep the original undo
++            // snapshot for catalogs with transactional schema changes.
++            if self.logical_saved_schema.lock().is_some() {
++                let dirty = self.logical_schema_dirty.lock();
++                self.logical_schema_pending
++                    .lock()
++                    .extend(ids.into_iter().filter(|id| !dirty.contains(id)));
++            }
++        }
++    }
++
++    pub(crate) fn allow_user_dml(&self, name: &str) -> bool {
++        crate::schema::allow_user_dml(name)
++            || (crate::schema::is_schema_name(name)
++                && self.supports_writable_schema()
++                && self.writable_schema()
++                && !self.defensive())
++    }
++
+     pub fn defensive(&self) -> bool {
+         self.defensive.load(Ordering::Acquire)
+     }
+diff --git a/core/connection/attached_schemas.rs b/core/connection/attached_schemas.rs
+index 3ae9b6e57..3c449c368 100644
+--- a/core/connection/attached_schemas.rs
++++ b/core/connection/attached_schemas.rs
+@@ -121,13 +121,18 @@ impl Connection {
+             if owned_mv_tx.is_some() && shared.schema_version == cookie {
+                 return Ok(shared);
+             }
+-            if current.schema_version == cookie {
++            // writable_schema=RESET invalidates the connection's TEMP
++            // definition without advancing the catalog cookie.
++            let force_reload = id == crate::TEMP_DB_ID
++                && self.logical_session.is_some()
++                && self.schema_load_failed.lock().contains(&id);
++            if !force_reload && current.schema_version == cookie {
+                 return Ok(current);
+             }
+             if !self.dialect().eager_schema_refresh_on_prepare() {
+                 return crate::vdbe::execute::reload_native_sqlite_catalog(self, id, cookie);
+             }
+-            if shared.schema_version == cookie {
++            if !force_reload && shared.schema_version == cookie {
+                 return Ok(shared);
+             }
+             let btree = BTreeCursor::new_table_boxed(pager.clone(), 1, 5);
+diff --git a/core/connection/logical_attach.rs b/core/connection/logical_attach.rs
+index e9d4bd06a..ee86244c4 100644
+--- a/core/connection/logical_attach.rs
++++ b/core/connection/logical_attach.rs
+@@ -16,6 +16,45 @@ use crate::{Database, DatabaseOpts, MemoryIO, OpenOptions};
+ use crate::{HashMap, LimboError, Result, Schema};
+ 
+ impl Connection {
++    // Only stored-definition errors can be ignored while repairing a
++    // catalog. Storage, allocation, access and limit errors still propagate.
++    pub(crate) fn catalog_definition_error(&self, name: &str, err: LimboError) -> Result<()> {
++        if !self.supports_writable_schema() {
++            return Err(err);
++        }
++        match &err {
++            LimboError::Corrupt(_) => {}
++            LimboError::LexerError(e)
++                if !matches!(e.as_ref(), crate::ast::error::Error::SqlTooLong) => {}
++            _ => return Err(err),
++        }
++        if self.writable_schema() {
++            return Ok(());
++        }
++        Err(LimboError::Corrupt(format!(
++            "malformed database schema ({name}) - {err}"
++        )))
++    }
++
++    pub(crate) fn check_catalog_root(&self, ty: &str, root: i64) -> Result<()> {
++        if self.supports_writable_schema() {
++            // The catalog itself is tree 1. Never install user tables or
++            // indexes over it, including when a catalog is being repaired.
++            let valid = match ty {
++                "table" => root == 0 || root > 1,
++                "index" => root > 1,
++                "view" | "trigger" => root == 0,
++                _ => false,
++            };
++            if !valid {
++                return Err(LimboError::Corrupt(format!(
++                    "invalid {ty} root page {root}"
++                )));
++            }
++        }
++        Ok(())
++    }
++
+     pub(crate) fn parse_logical_schema(
+         &self,
+         id: usize,
+@@ -55,16 +94,19 @@ impl Connection {
+                 ValueRef::Null => None,
+                 _ => return Err(LimboError::Corrupt("invalid logical schema SQL".into())),
+             };
+-            if matches!(ty.as_str()?, "table" | "view" | "trigger") && sql.is_none() {
+-                return Err(LimboError::Corrupt("missing logical schema SQL".into()));
+-            }
+             if !matches!(ty.as_str()?, "table" | "index" | "view" | "trigger") {
+-                return Err(LimboError::Corrupt(
+-                    "invalid logical schema object type".into(),
+-                ));
++                self.catalog_definition_error(
++                    name.as_str()?,
++                    LimboError::Corrupt("invalid logical schema object type".into()),
++                )?;
++                continue;
+             }
+             self.validate_schema_sql_length(name.as_str()?, sql)?;
+-            schema.handle_schema_row(
++            if let Err(e) = self.check_catalog_root(ty.as_str()?, *root) {
++                self.catalog_definition_error(name.as_str()?, e)?;
++                continue;
++            }
++            if let Err(e) = schema.handle_schema_row(
+                 id,
+                 ty.as_str()?,
+                 name.as_str()?,
+@@ -79,7 +121,9 @@ impl Connection {
+                 &mut materialized_view_info,
+                 &attached_resolver,
+                 dialect.as_ref(),
+-            )?;
++            ) {
++                self.catalog_definition_error(name.as_str()?, e)?;
++            }
+         }
+         schema.populate_types_views_then_indices(
+             dialect.as_ref(),
+diff --git a/core/database.rs b/core/database.rs
+index 05c76498f..a74977397 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3247,6 +3247,7 @@ impl Database {
+             index_query_state: Mutex::new(Default::default()),
+             trusted_schema: AtomicBool::new(true),
+             defensive: AtomicBool::new(false),
++            writable_schema: AtomicBool::new(false),
+             schema_load_failed: Mutex::new(HashSet::default()),
+             prepare_context_generation: AtomicU64::new(0),
+             session_role: role,
+diff --git a/core/pragma.rs b/core/pragma.rs
+index 296c79547..69218b75f 100644
+--- a/core/pragma.rs
++++ b/core/pragma.rs
+@@ -190,6 +190,10 @@ pub fn pragma_for(pragma: &PragmaName) -> Pragma {
+             PragmaFlags::Result0 | PragmaFlags::NoColumns1,
+             &["legacy_alter_table"],
+         ),
++        WritableSchema => Pragma::new(
++            PragmaFlags::Result0 | PragmaFlags::NoColumns1,
++            &["writable_schema"],
++        ),
+         TrustedSchema => Pragma::new(
+             PragmaFlags::Result0 | PragmaFlags::NoColumns1,
+             &["trusted_schema"],
+diff --git a/core/schema.rs b/core/schema.rs
+index c4cef2f71..956e5e0a1 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -4648,7 +4648,8 @@ impl Schema {
+     ) -> Result<()> {
+         match ty {
+             "table" => {
+-                let sql = maybe_sql.expect("sql should be present for table");
++                let sql = maybe_sql
++                    .ok_or_else(|| LimboError::Corrupt(format!("missing SQL for table {name}")))?;
+                 // In the SQLite file format a `type='table'` row describes a
+                 // virtual table iff its rootpage is 0: virtual tables have no
+                 // B-tree, while every real table stores a nonzero root (MVCC
+@@ -4813,7 +4814,8 @@ impl Schema {
+             "view" => {
+                 use crate::ast::{Cmd, Stmt};
+ 
+-                let sql = maybe_sql.expect("sql should be present for view");
++                let sql = maybe_sql
++                    .ok_or_else(|| LimboError::Corrupt(format!("missing SQL for view {name}")))?;
+                 let (namespace, view_name) = self.demangle_name(name);
+                 let view_name = view_name.to_string();
+                 if !namespace.is_root() {
+@@ -4873,7 +4875,9 @@ impl Schema {
+             "trigger" => {
+                 use crate::ast::{Cmd, Stmt};
+ 
+-                let sql = maybe_sql.expect("sql should be present for trigger");
++                let sql = maybe_sql.ok_or_else(|| {
++                    LimboError::Corrupt(format!("missing SQL for trigger {name}"))
++                })?;
+                 let (namespace, trigger_name) = self.demangle_name(name);
+                 let trigger_name = normalize_ident(trigger_name);
+                 if !namespace.is_root() {
+diff --git a/core/schema/load.rs b/core/schema/load.rs
+index 27ba6ee90..23acbc5a4 100644
+--- a/core/schema/load.rs
++++ b/core/schema/load.rs
+@@ -385,7 +385,10 @@ impl LoadStep for SchemaRows {
+         let root_page = row.get::<i64>(3)?;
+         let sql = row.get::<&str>(4).ok();
+         self.conn.validate_schema_sql_length(name, sql)?;
+-        Schema::try_make_mut(&mut load.schema)?.handle_schema_row(
++        if let Err(e) = self.conn.check_catalog_root(ty, root_page) {
++            return self.conn.catalog_definition_error(name, e);
++        }
++        if let Err(e) = Schema::try_make_mut(&mut load.schema)?.handle_schema_row(
+             crate::MAIN_DB_ID,
+             ty,
+             name,
+@@ -400,7 +403,9 @@ impl LoadStep for SchemaRows {
+             &mut unbuilt.materialized_view_info,
+             &attached_database_id,
+             self.conn.db.dialect().as_ref(),
+-        )?;
++        ) {
++            return self.conn.catalog_definition_error(name, e);
++        }
+         if !matches!(ty, "table" | "index")
+             || self.conn.internal_statement_factory.read().is_none()
+             || self.conn.experimental_custom_types_enabled()
+diff --git a/core/translate/delete.rs b/core/translate/delete.rs
+index cfb6ee22d..64c832cec 100644
+--- a/core/translate/delete.rs
++++ b/core/translate/delete.rs
+@@ -38,7 +38,7 @@ fn validate_delete(
+     // Check if this is a system table that should be protected from direct writes
+     if !connection.is_nested_stmt()
+         && !connection.is_mvcc_bootstrap_connection()
+-        && !crate::schema::allow_user_dml(tbl_name)
++        && !connection.allow_user_dml(tbl_name)
+     {
+         crate::bail_parse_error!("table {tbl_name} may not be modified");
+     }
+diff --git a/core/translate/insert.rs b/core/translate/insert.rs
+index 8ab54b389..279faa1d5 100644
+--- a/core/translate/insert.rs
++++ b/core/translate/insert.rs
+@@ -88,7 +88,7 @@ fn validate(
+     // Check if this is a system table that should be protected from direct writes
+     if !conn.is_nested_stmt()
+         && !conn.is_mvcc_bootstrap_connection()
+-        && !crate::schema::allow_user_dml(table_name)
++        && !conn.allow_user_dml(table_name)
+     {
+         crate::bail_parse_error!("table {} may not be modified", table_name);
+     }
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 1dd497cd4..61b128e01 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -826,18 +826,17 @@ fn update_pragma(
+         PragmaName::QueryOnly
+         | PragmaName::RecursiveTriggers
+         | PragmaName::LegacyAlterTable
+-        | PragmaName::TrustedSchema => {
+-            query_pragma(
+-                pragma,
+-                resolver,
+-                Some(value),
+-                pager,
+-                connection,
+-                namespace,
+-                schema_was_explicit,
+-                program,
+-            )
+-        }
++        | PragmaName::WritableSchema
++        | PragmaName::TrustedSchema => query_pragma(
++            pragma,
++            resolver,
++            Some(value),
++            pager,
++            connection,
++            namespace,
++            schema_was_explicit,
++            program,
++        ),
+         PragmaName::FreelistCount => query_pragma(
+             PragmaName::FreelistCount,
+             resolver,
+@@ -1957,6 +1956,23 @@ fn query_pragma(
+             }
+             Ok(TransactionMode::None)
+         }
++        PragmaName::WritableSchema => {
++            if !connection.supports_writable_schema() {
++                return Ok(TransactionMode::None);
++            }
++            if let Some(value_expr) = value {
++                let enabled = boolean_pragma_value(&value_expr, "writable_schema")?;
++                let reset =
++                    pragma_token(&value_expr, "writable_schema")?.eq_ignore_ascii_case("reset");
++                connection.prepare_writable_schema(enabled, reset);
++                program.emit_insn(Insn::Expire { only_this: false });
++            } else {
++                program.emit_int(i64::from(connection.writable_schema()), register);
++                program.emit_result_row(register, 1);
++                program.add_pragma_result_column(pragma.to_string());
++            }
++            Ok(TransactionMode::None)
++        }
+         PragmaName::TrustedSchema => {
+             if let Some(value_expr) = value {
+                 connection
+diff --git a/core/translate/update.rs b/core/translate/update.rs
+index 8018e5bca..98d8e45e7 100644
+--- a/core/translate/update.rs
++++ b/core/translate/update.rs
+@@ -314,7 +314,7 @@ fn validate_update(
+     if !is_internal_schema_change
+         && !conn.is_nested_stmt()
+         && !conn.is_mvcc_bootstrap_connection()
+-        && !crate::schema::allow_user_dml(table_name)
++        && !conn.allow_user_dml(table_name)
+     {
+         crate::bail_parse_error!("table {} may not be modified", table_name);
+     }
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 5627dd19d..1a354503c 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -11929,23 +11929,23 @@ pub fn op_function(
+         crate::function::Func::AlterTable(alter_func) => {
+             let r#type = &state.registers[*start_reg].get_value().clone();
+             let Value::Text(entry_type) = r#type else {
+-                panic!("sqlite_schema.type should be TEXT")
++                crate::bail_corrupt_error!("sqlite_schema.type should be TEXT")
+             };
+ 
+             let Value::Text(name) = &state.registers[*start_reg + 1].get_value() else {
+-                panic!("sqlite_schema.name should be TEXT")
++                crate::bail_corrupt_error!("sqlite_schema.name should be TEXT")
+             };
+             let name = name.to_string();
+ 
+             let Value::Text(tbl_name) = &state.registers[*start_reg + 2].get_value() else {
+-                panic!("sqlite_schema.tbl_name should be TEXT")
++                crate::bail_corrupt_error!("sqlite_schema.tbl_name should be TEXT")
+             };
+             let tbl_name = tbl_name.to_string();
+ 
+             let Value::Numeric(Numeric::Integer(root_page)) =
+                 &state.registers[*start_reg + 3].get_value().clone()
+             else {
+-                panic!("sqlite_schema.root_page should be INTEGER")
++                crate::bail_corrupt_error!("sqlite_schema.root_page should be INTEGER")
+             };
+ 
+             let sql = &alter_schema_text(
+@@ -13420,7 +13420,14 @@ pub fn op_insert(
+                         .explain
+                         .ephemeral_cursors
+                         .contains(cursor_id);
+-                if !is_schema_root && !is_ephemeral {
++                // Direct writable_schema DML contributes to changes() and
++                // last_insert_rowid(). Internal DDL writes remain invisible.
++                let user_catalog_write = is_schema_root
++                    && program.change_cnt_on
++                    && connection.supports_writable_schema()
++                    && connection.writable_schema()
++                    && !connection.is_nested_stmt();
++                if (!is_schema_root || user_catalog_write) && !is_ephemeral {
+                     state.active_op_state.insert().sub_state = OpInsertSubState::UpdateLastRowid;
+                 } else {
+                     // Schema table and ephemeral writes must not produce
+@@ -16398,7 +16405,10 @@ impl ParseSchemaObjects {
+         let dialect = conn.dialect();
+         conn.with_database_schema_mut(db, |schema| {
+             let attached_resolver = |alias: &str| qualifiers.database_id(&normalize_ident(alias));
+-            schema.handle_schema_row(
++            if let Err(e) = conn.check_catalog_root(&row.ty, row.root_page) {
++                return conn.catalog_definition_error(&row.name, e);
++            }
++            if let Err(e) = schema.handle_schema_row(
+                 db,
+                 &row.ty,
+                 &row.name,
+@@ -16413,7 +16423,9 @@ impl ParseSchemaObjects {
+                 &mut self.materialized_view_info,
+                 &attached_resolver,
+                 dialect.as_ref(),
+-            )?;
++            ) {
++                return conn.catalog_definition_error(&row.name, e);
++            }
+             // An ordinary index can be used by the next schema-row callback
+             // once its table and type metadata are present. Materialized-view
+             // indexes still wait for the backing table built in finish().
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 52cc3b25e..521db4ae0 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -3710,6 +3710,61 @@ fn logical_readonly_reserved_begin_captures_read_view_and_remains_read() {
+     );
+ }
+ 
++#[test]
++fn logical_writable_schema_repairs_without_changing_cookie() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(x); INSERT INTO t VALUES (17)")
++        .unwrap();
++    conn.execute("PRAGMA writable_schema=ON").unwrap();
++    assert!(conn.writable_schema());
++    assert!(!model.open().writable_schema());
++    conn.execute("UPDATE sqlite_schema SET sql=NULL WHERE name='t'")
++        .unwrap();
++    conn.execute("PRAGMA writable_schema=RESET").unwrap();
++    assert!(!conn.writable_schema());
++    assert!(matches!(
++        conn.prepare("SELECT x FROM t"),
++        Err(LimboError::Corrupt(_))
++    ));
++    conn.set_writable_schema(true);
++    conn.execute("UPDATE sqlite_schema SET sql='CREATE TABLE t(y)' WHERE name='t'")
++        .unwrap();
++    conn.execute("PRAGMA writable_schema=RESET").unwrap();
++    for db in [&conn, &model.open()] {
++        assert_eq!(
++            super::common::limbo_exec_rows(db, "SELECT y FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(17)]]
++        );
++        schema_cookie_rows(db, 1);
++    }
++}
++
++#[test]
++fn logical_writable_schema_cannot_alias_the_catalog_tree() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(x); INSERT INTO t VALUES(9)")
++        .unwrap();
++    conn.set_writable_schema(true);
++    conn.set_defensive(true);
++    assert!(conn.writable_schema());
++    assert!(conn.prepare("DELETE FROM sqlite_schema").is_err());
++    conn.set_defensive(false);
++    conn.execute("BEGIN; UPDATE sqlite_schema SET rootpage=1 WHERE name='t'")
++        .unwrap();
++    conn.execute("PRAGMA writable_schema=RESET").unwrap();
++    assert!(matches!(
++        conn.prepare("SELECT x FROM t"),
++        Err(LimboError::Corrupt(_))
++    ));
++    conn.execute("ROLLBACK").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT x FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(9)]]
++    );
++}
++
+ #[test]
+ fn logical_schema_aliases_obey_catalog_and_write_restrictions() {
+     let model = Model::new();
+-- 
+2.43.0
+

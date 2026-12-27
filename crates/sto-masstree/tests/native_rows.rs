@@ -17,6 +17,85 @@ fn publish(row: &sto_masstree::rows::Row, bytes: Option<&[u8]>, version: u64, ti
     guard.install(&mut write, version, time).unwrap();
     guard.release(1).unwrap();
 }
+
+#[test]
+fn catalog_owner_facts_follow_guard_identity_installation_and_cleanup() {
+    let (_, worker, rows) = setup();
+    let (one, _) = rows.resolve(&worker, b"a/one").unwrap();
+    let (two, _) = rows.resolve(&worker, b"a/two").unwrap();
+    let (three, _) = rows.resolve(&worker, b"a/three").unwrap();
+    let (outside, _) = rows.resolve(&worker, b"b/one").unwrap();
+    let mut first = one.lock(0).unwrap();
+    let pin = rows.capture_catalog_pin(b"a/").unwrap();
+    let mut second = two.lock(0).unwrap();
+    let mut foreign = three.lock(1).unwrap();
+    let mut other = outside.lock(0).unwrap();
+    assert!(one.lock(1).is_err());
+    let facts = pin.facts_for_owner(0).unwrap();
+    assert_eq!(facts.publication, pin.facts().unwrap());
+    assert_eq!((facts.publication.writers, facts.owned_writers), (3, 2));
+    assert_eq!(pin.facts_for_owner(1).unwrap().owned_writers, 1);
+    let mut write = first.prepare(&Value::new(Some(b"new")).unwrap()).unwrap();
+    first.install(&mut write, 2, commit(10)).unwrap();
+    let facts = pin.facts_for_owner(0).unwrap();
+    assert_eq!(
+        (
+            facts.publication.current,
+            facts.publication.writers,
+            facts.owned_writers
+        ),
+        (1, 3, 2)
+    );
+    first.release(1).unwrap();
+    second.release(0).unwrap();
+    other.release(0).unwrap();
+    let facts = pin.facts_for_owner(0).unwrap();
+    assert_eq!((facts.publication.writers, facts.owned_writers), (1, 0));
+    foreign.release(0).unwrap();
+    assert_eq!(pin.facts_for_owner(0).unwrap().publication.writers, 0);
+}
+
+#[test]
+fn catalog_owner_facts_cover_borrowed_tickets_and_checked_native_tags() {
+    let (_, worker, rows) = setup();
+    let (one, _) = rows.resolve(&worker, b"a/one").unwrap();
+    let (two, _) = rows.resolve(&worker, b"a/two").unwrap();
+    let pin = rows.capture_catalog_pin(b"a/").unwrap();
+    let maximum = sto_core::OwnerId::MAX_VALUE;
+    let mut first = rows.lock_ticket(one.token(), 0).unwrap();
+    let mut second = rows.lock_ticket(two.token(), maximum).unwrap();
+    assert_eq!(pin.facts_for_owner(0).unwrap().owned_writers, 1);
+    assert_eq!(pin.facts_for_owner(maximum).unwrap().owned_writers, 1);
+    assert_eq!(pin.facts_for_owner(1).unwrap().owned_writers, 0);
+    assert!(pin.facts_for_owner(maximum + 1).is_err());
+    assert!(two.lock(u32::MAX).is_err());
+    assert!(two.lock(maximum + 1).is_err());
+    assert_eq!(pin.facts().unwrap().writers, 2);
+    rows.release_ticket(&mut first, 0).unwrap();
+    rows.release_ticket(&mut second, 0).unwrap();
+    assert!(pin.facts().unwrap().is_current());
+}
+
+#[test]
+fn abandoned_native_owner_facts_cannot_certify_a_retained_catalog() {
+    let (_, worker, rows) = setup();
+    let (row, _) = rows.resolve(&worker, b"a/key").unwrap();
+    let pin = rows.capture_catalog_pin(b"a/").unwrap();
+    let mut guard = row.lock(0).unwrap();
+    let mut write = guard
+        .prepare(&Value::new(Some(b"unknown")).unwrap())
+        .unwrap();
+    guard.install(&mut write, 2, commit(10)).unwrap();
+    drop(guard);
+    assert!(matches!(
+        pin.facts_for_owner(0),
+        Err(Error::Native(NativeStatus::Poisoned))
+    ));
+    assert!(matches!(
+        pin.facts(),
+        Err(Error::Native(NativeStatus::Poisoned))
+    ));
+}
 #[test]
 fn native_buffers_are_retained_without_copy_and_outlive_rows() {
     let (_, worker, rows) = setup();
@@ -117,6 +196,77 @@ fn native_directory_owns_binary_keys_and_enforces_capacity() {
             expected
         );
     }
+}
+
+#[test]
+fn scan_boundaries_one_byte_beyond_the_native_key_limit_keep_binary_order() {
+    use masstree::KeyBound;
+    let runtime = Runtime::new(RuntimeConfig::new().with_max_key_length(16)).unwrap();
+    let worker = runtime.attach().unwrap();
+    let rows = Rows::new(&runtime, &worker, 8, 4096).unwrap();
+    let mut middle = vec![0; 16];
+    middle[15] = 1;
+    let keys = vec![vec![], vec![0; 15], vec![0; 16], middle, vec![255; 16]];
+    for key in &keys {
+        rows.resolve(&worker, key).unwrap();
+    }
+    for prefix in [&keys[2], &keys[3], &keys[4]] {
+        for suffix in [0, 255] {
+            let mut boundary = prefix.clone();
+            boundary.push(suffix);
+            for included in [false, true] {
+                for lower in [false, true] {
+                    for direction in [ScanDirection::Forward, ScanDirection::Reverse] {
+                        let bound = if included {
+                            KeyBound::Included(&boundary)
+                        } else {
+                            KeyBound::Excluded(&boundary)
+                        };
+                        let request = if lower {
+                            ScanRequest::new(direction).with_lower(bound)
+                        } else {
+                            ScanRequest::new(direction).with_upper(bound)
+                        };
+                        let actual = rows.scan(&worker, request).unwrap();
+                        assert!(actual.end);
+                        let mut expected: Vec<_> = keys
+                            .iter()
+                            .filter(|key| {
+                                if lower {
+                                    *key > &boundary || (included && *key == &boundary)
+                                } else {
+                                    *key < &boundary || (included && *key == &boundary)
+                                }
+                            })
+                            .cloned()
+                            .collect();
+                        if direction == ScanDirection::Reverse {
+                            expected.reverse();
+                        }
+                        assert_eq!(
+                            actual
+                                .entries
+                                .iter()
+                                .map(|r| r.key().to_vec())
+                                .collect::<Vec<_>>(),
+                            expected
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(matches!(
+        rows.resolve(&worker, &[0; 17]),
+        Err(Error::Native(NativeStatus::KeyTooLarge))
+    ));
+    assert!(matches!(
+        rows.scan(
+            &worker,
+            ScanRequest::new(ScanDirection::Forward).with_lower(KeyBound::Included(&[0; 18]))
+        ),
+        Err(Error::KeyTooLarge { .. })
+    ));
 }
 #[test]
 fn abandoning_a_native_lock_fences_the_table() {
@@ -577,6 +727,286 @@ fn local_and_timestamped_updates_preserve_pins_across_history_pruning() {
     drop(worker);
     assert_eq!(local.value.bytes(), Some(b"local".as_slice()));
     assert_eq!(historical.value.bytes(), Some(b"remote-one".as_slice()));
+}
+
+#[test]
+fn retained_cuts_preserve_local_values_metadata_and_post_capture_absence() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (row, _) = rows.resolve(&worker, b"original").unwrap();
+    publish(&row, Some(b"old"), 2, commit(0));
+    let first = budget.capture().unwrap();
+    publish(&row, Some(b"new"), 3, commit(10));
+    let second = budget.capture().unwrap();
+    publish(&row, None, 4, commit(20));
+    let (late, _) = rows.resolve(&worker, b"late").unwrap();
+    publish(&late, Some(b"inserted later"), 2, commit(30));
+    let old = row.read_at(&first).unwrap();
+    assert_eq!(
+        (old.value.bytes(), old.version, old.commit_time),
+        (Some(b"old".as_slice()), 2, CommitTime::ZERO)
+    );
+    let newer = row.read_at(&second).unwrap();
+    assert_eq!(
+        (newer.value.bytes(), newer.version, newer.commit_time),
+        (Some(b"new".as_slice()), 3, commit(10))
+    );
+    assert_eq!(late.read_at(&first).unwrap().value.bytes(), None);
+    assert_eq!(late.read_at(&second).unwrap().value.bytes(), None);
+    assert_eq!(first.facts().unwrap(), (1, 4, 0));
+    let latest = budget.capture().unwrap();
+    assert_eq!(row.read_at(&latest).unwrap().value.bytes(), None);
+    assert_eq!(
+        late.read_at(&latest).unwrap().value.bytes(),
+        Some(b"inserted later".as_slice())
+    );
+}
+
+#[test]
+fn concurrent_cuts_never_include_a_partial_multirow_installation() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (a, _) = rows.resolve(&worker, b"a").unwrap();
+    let (b, _) = rows.resolve(&worker, b"b").unwrap();
+    let (ready, installed) = std::sync::mpsc::sync_channel(0);
+    let (resume, next) = std::sync::mpsc::sync_channel(0);
+    std::thread::scope(|scope| {
+        let runtime = &runtime;
+        let rows = &rows;
+        let writer = scope.spawn(move || {
+            let worker = runtime.attach().unwrap();
+            let (a, _) = rows.resolve(&worker, b"a").unwrap();
+            let (b, _) = rows.resolve(&worker, b"b").unwrap();
+            for version in 2u64..130 {
+                next.recv().unwrap();
+                let value = Value::new(Some(&version.to_be_bytes())).unwrap();
+                let mut first = a.lock(1).unwrap();
+                let mut second = b.lock(1).unwrap();
+                let mut aw = first.prepare(&value).unwrap();
+                let mut bw = second.prepare(&value).unwrap();
+                first.install(&mut aw, version, commit(0)).unwrap();
+                ready.send(()).unwrap();
+                next.recv().unwrap();
+                second.install(&mut bw, version, commit(0)).unwrap();
+                first.release(1).unwrap();
+                ready.send(()).unwrap();
+                next.recv().unwrap();
+                second.release(1).unwrap();
+                ready.send(()).unwrap();
+            }
+        });
+        for version in 2u64..130 {
+            let old = budget.capture().unwrap();
+            let before = a.read_at(&old).unwrap();
+            assert_eq!(before.value.bytes(), b.read_at(&old).unwrap().value.bytes());
+            resume.send(()).unwrap();
+            installed.recv().unwrap();
+            for expected_writers in [2, 1] {
+                assert!(matches!(
+                    budget.capture(),
+                    Err(Error::Native(NativeStatus::Busy))
+                ));
+                assert_eq!(old.facts().unwrap().2, expected_writers);
+                assert_eq!(a.read_at(&old).unwrap().value.bytes(), before.value.bytes());
+                assert_eq!(b.read_at(&old).unwrap().value.bytes(), before.value.bytes());
+                resume.send(()).unwrap();
+                installed.recv().unwrap();
+            }
+            let current = budget.capture().unwrap();
+            assert_eq!(current.publication(), (version - 1) * 2);
+            assert_eq!(
+                a.read_at(&current).unwrap().value.bytes(),
+                Some(version.to_be_bytes().as_slice())
+            );
+            assert_eq!(
+                b.read_at(&current).unwrap().value.bytes(),
+                Some(version.to_be_bytes().as_slice())
+            );
+        }
+        writer.join().unwrap();
+    });
+}
+
+#[test]
+fn retained_cuts_ignore_later_locks_and_pin_history_across_distributed_pruning() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (row, _) = rows.resolve(&worker, b"key").unwrap();
+    publish(&row, Some(b"one"), 2, commit(10));
+    let first = budget.capture().unwrap();
+    publish(&row, Some(b"two"), 3, commit(20));
+    let second = budget.capture().unwrap();
+    rows.advance_floor(stamp(1000));
+    publish(&row, Some(b"three"), 4, commit(30));
+    let mut guard = row.lock(5).unwrap();
+    assert!(row.read(None, None, false).is_err());
+    assert_eq!(
+        row.read_at(&first).unwrap().value.bytes(),
+        Some(b"one".as_slice())
+    );
+    assert_eq!(
+        row.read_at(&second).unwrap().value.bytes(),
+        Some(b"two".as_slice())
+    );
+    guard.release(0).unwrap();
+    drop(first);
+    publish(&row, Some(b"four"), 5, commit(40));
+    let retained = row.read_at(&second).unwrap();
+    assert_eq!(
+        (retained.value.bytes(), retained.version),
+        (Some(b"two".as_slice()), 3)
+    );
+    drop(second);
+    publish(&row, Some(b"five"), 6, commit(50));
+    let mut visibility = Visibility {
+        term: 1,
+        stable: [MakoTimestamp::MAX; 10],
+        failed: MakoTimestamp::MAX,
+    };
+    visibility.stable[0] = stamp(20);
+    assert!(row.read(None, Some(visibility), false).is_err());
+    drop(row);
+    drop(rows);
+    drop(worker);
+    drop(runtime);
+    assert_eq!(retained.value.bytes(), Some(b"two".as_slice()));
+}
+
+#[test]
+fn cut_identity_rejects_foreign_and_later_tables_and_clones_share_capacity() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (row, _) = rows.resolve(&worker, b"original").unwrap();
+    let first = budget.capture().unwrap();
+    let clone = first.clone();
+    let late = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (late_row, _) = late.resolve(&worker, b"late").unwrap();
+    let foreign = Rows::new(&runtime, &worker, 32, 4096).unwrap();
+    let (foreign_row, _) = foreign.resolve(&worker, b"foreign").unwrap();
+    assert!(matches!(late_row.read_at(&first), Err(Error::WrongRuntime)));
+    assert!(matches!(
+        foreign_row.read_at(&first),
+        Err(Error::WrongRuntime)
+    ));
+    assert_eq!(row.read_at(&first).unwrap().value.bytes(), None);
+    let others = (1..128)
+        .map(|_| budget.capture().unwrap())
+        .collect::<Vec<_>>();
+    assert!(matches!(
+        budget.capture(),
+        Err(Error::Native(NativeStatus::OutOfMemory))
+    ));
+    drop(first);
+    assert!(budget.capture().is_err());
+    drop(clone);
+    let replacement = budget.capture().unwrap();
+    assert_eq!(late_row.read_at(&replacement).unwrap().value.bytes(), None);
+    drop(others);
+}
+
+#[test]
+fn a_multirow_publication_blocks_new_cuts_and_abandonment_fences_old_cuts() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (a, _) = rows.resolve(&worker, b"a").unwrap();
+    let (b, _) = rows.resolve(&worker, b"b").unwrap();
+    let old = budget.capture().unwrap();
+    let mut writer = budget.writer().unwrap();
+    writer.start_install().unwrap();
+    publish(&a, Some(b"first"), 2, commit(10));
+    assert!(matches!(
+        budget.capture(),
+        Err(Error::Native(NativeStatus::Busy))
+    ));
+    assert_eq!(old.facts().unwrap(), (0, 1, 1));
+    assert_eq!(a.read_at(&old).unwrap().value.bytes(), None);
+    publish(&b, Some(b"second"), 2, commit(10));
+    writer.complete();
+    assert_eq!(budget.capture().unwrap().publication(), 2);
+    let mut uncertain = budget.writer().unwrap();
+    uncertain.start_install().unwrap();
+    publish(&a, Some(b"unknown"), 3, commit(20));
+    drop(uncertain);
+    assert!(matches!(
+        old.facts(),
+        Err(Error::Native(NativeStatus::Poisoned))
+    ));
+    assert!(matches!(
+        a.read_at(&old),
+        Err(Error::Native(NativeStatus::Poisoned))
+    ));
+    assert!(budget.capture().is_err());
+}
+
+#[test]
+fn a_cut_cannot_include_an_installed_row_before_confirmed_lock_release() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let rows = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (row, _) = rows.resolve(&worker, b"key").unwrap();
+    publish(&row, Some(b"old"), 2, commit(10));
+    let old = budget.capture().unwrap();
+    let mut guard = row.lock(7).unwrap();
+    let mut write = guard.prepare(&Value::new(Some(b"new")).unwrap()).unwrap();
+    guard.install(&mut write, 3, commit(20)).unwrap();
+    assert!(matches!(
+        budget.capture(),
+        Err(Error::Native(NativeStatus::Busy))
+    ));
+    assert_eq!(old.facts().unwrap(), (1, 2, 1));
+    assert_eq!(
+        row.read_at(&old).unwrap().value.bytes(),
+        Some(b"old".as_slice())
+    );
+    guard.release(1).unwrap();
+    assert_eq!(old.facts().unwrap(), (1, 2, 0));
+    assert_eq!(
+        row.read_at(&budget.capture().unwrap())
+            .unwrap()
+            .value
+            .bytes(),
+        Some(b"new".as_slice())
+    );
+}
+
+#[test]
+fn pending_lock_facts_and_uncertain_release_cover_the_shared_budget() {
+    let runtime = Runtime::new(RuntimeConfig::new()).unwrap();
+    let worker = runtime.attach().unwrap();
+    let budget = sto_masstree::rows::Budget::new(1 << 20).unwrap();
+    let first = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let second = Rows::with_budget(&runtime, &worker, 32, 4096, &budget).unwrap();
+    let (a, _) = first.resolve(&worker, b"a").unwrap();
+    let (b, _) = second.resolve(&worker, b"b").unwrap();
+    let old = budget.capture().unwrap();
+    let mut guard = a.lock(9).unwrap();
+    assert_eq!(old.facts().unwrap(), (0, 0, 1));
+    let while_pending = budget.capture().unwrap();
+    assert_eq!(a.read_at(&while_pending).unwrap().value.bytes(), None);
+    guard.release(0).unwrap();
+    assert_eq!(old.facts().unwrap(), (0, 0, 0));
+    let mut guard = a.lock(9).unwrap();
+    let mut write = guard
+        .prepare(&Value::new(Some(b"unknown")).unwrap())
+        .unwrap();
+    guard.install(&mut write, 2, commit(10)).unwrap();
+    let _ = guard.release(2);
+    assert!(matches!(
+        b.read_at(&old),
+        Err(Error::Native(NativeStatus::Poisoned))
+    ));
+    assert!(budget.capture().is_err());
 }
 
 fn stamp(physical: u64) -> MakoTimestamp {

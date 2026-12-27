@@ -262,6 +262,183 @@ fn materialization_rejects_gaps_overlap_and_hidden_intermediate_conflicts() {
     }
 }
 
+#[test]
+fn generation_counts_each_published_mutation_in_a_batch_and_survives_replay() {
+    use sto_rocksdb::distributed::Batch;
+    let path = tempfile::tempdir().unwrap().keep();
+    eprintln!("publication counter fixture: {}", path.display());
+    let db = Database::open_distributed(&path, 7, true).unwrap();
+    db.distributed_table(1).unwrap();
+    let mut worker = db.attach_worker().unwrap();
+    let mut reader = worker.begin().unwrap();
+    let before = reader.read_view_facts().unwrap().captured_generation;
+    let original = reader.export_read_view().unwrap();
+    let prefixes = [prefix(1), prefix(2), prefix(3)];
+    let rows = [
+        vec![
+            publication_row(b"a", Some(b"a"), 20),
+            publication_row(b"b", Some(b"b"), 20),
+        ],
+        vec![publication_row(b"a", Some(b"a"), 30)],
+        vec![
+            publication_row(b"a", None, 40),
+            publication_row(b"c", None, 40),
+        ],
+    ];
+    let metadata = Vec::new();
+    let batches = (0..3)
+        .map(|i| Batch {
+            prefix: &prefixes[i],
+            rows: &rows[i],
+            metadata: &metadata,
+        })
+        .collect::<Vec<_>>();
+    db.apply_distributed_batch(&batches).unwrap();
+    let facts = reader.read_view_facts().unwrap();
+    assert_eq!(facts.captured_generation, before);
+    assert_eq!(facts.current_generation, before + 5);
+    assert_eq!(original.get(1, b"b").unwrap().value, None);
+    db.apply_distributed_batch(&batches).unwrap();
+    assert_eq!(
+        reader.read_view_facts().unwrap().current_generation,
+        before + 5
+    );
+    // Equal and obsolete logical times publish no new version.
+    db.apply_distributed(
+        None,
+        &[
+            publication_row(b"a", Some(b"a"), 30),
+            publication_row(b"b", Some(b"b"), 20),
+        ],
+        &metadata,
+    )
+    .unwrap();
+    assert_eq!(
+        reader.read_view_facts().unwrap().current_generation,
+        before + 5
+    );
+    // Metadata-only decisions are not data publications.
+    db.apply_distributed(
+        Some(&prefix(4)),
+        &[],
+        &vec![(b"decision".to_vec(), b"read-only".to_vec())],
+    )
+    .unwrap();
+    assert_eq!(
+        reader.read_view_facts().unwrap().current_generation,
+        before + 5
+    );
+    let aba_prefixes = [prefix(5), prefix(6)];
+    let aba_rows = [
+        vec![publication_row(b"b", Some(b"changed"), 50)],
+        vec![publication_row(b"b", Some(b"b"), 60)],
+    ];
+    db.apply_distributed_batch(&[
+        Batch {
+            prefix: &aba_prefixes[0],
+            rows: &aba_rows[0],
+            metadata: &metadata,
+        },
+        Batch {
+            prefix: &aba_prefixes[1],
+            rows: &aba_rows[1],
+            metadata: &metadata,
+        },
+    ])
+    .unwrap();
+    assert_eq!(
+        reader.read_view_facts().unwrap().current_generation,
+        before + 7
+    );
+    reader.rollback();
+    drop(original);
+    drop(worker);
+    drop(db);
+    let db = Database::open_distributed(&path, 7, true).unwrap();
+    let mut worker = db.attach_worker().unwrap();
+    let mut reader = worker.begin().unwrap();
+    assert_eq!(
+        reader.read_view_facts().unwrap().captured_generation,
+        before + 7
+    );
+    assert_eq!(reader.get(1, b"b").unwrap(), Some(b"b".to_vec()));
+    reader.rollback();
+    drop(worker);
+    drop(db);
+    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+#[cfg(feature = "test-hooks")]
+fn published_mutation_count_is_atomic_with_rows_across_storage_failure() {
+    use sto_rocksdb::distributed::Batch;
+    for (fault, applied) in [
+        (sto_rocksdb::ApplyFault::BeforeBatch, false),
+        (sto_rocksdb::ApplyFault::AfterBatch, true),
+    ] {
+        let path = tempfile::tempdir().unwrap().keep();
+        eprintln!("publication counter fault fixture: {}", path.display());
+        let db = Database::open_distributed(&path, 7, true).unwrap();
+        db.distributed_table(1).unwrap();
+        let mut worker = db.attach_worker().unwrap();
+        let mut reader = worker.begin().unwrap();
+        let before = reader.read_view_facts().unwrap().captured_generation;
+        let view = reader.export_read_view().unwrap();
+        reader.rollback();
+        drop(worker);
+        let prefixes = [prefix(1), prefix(2)];
+        let rows = [
+            vec![publication_row(b"a", Some(b"a"), 20)],
+            vec![publication_row(b"b", Some(b"b"), 30)],
+        ];
+        let metadata = Vec::new();
+        let batches = (0..2)
+            .map(|i| Batch {
+                prefix: &prefixes[i],
+                rows: &rows[i],
+                metadata: &metadata,
+            })
+            .collect::<Vec<_>>();
+        db.inject_apply_fault(fault);
+        assert!(db.apply_distributed_batch(&batches).is_err());
+        assert!(db.is_fenced());
+        assert!(view.check_lifetime().is_err());
+        assert!(db.attach_worker().is_err());
+        drop(view);
+        drop(db);
+        let db = Database::open_distributed(&path, 7, true).unwrap();
+        let mut worker = db.attach_worker().unwrap();
+        let reader = worker.begin().unwrap();
+        assert_eq!(
+            reader.read_view_facts().unwrap().captured_generation,
+            before + 2 * u64::from(applied)
+        );
+        reader.rollback();
+        assert_eq!(db.count(1).unwrap(), 2 * u64::from(applied));
+        db.apply_distributed_batch(&batches).unwrap();
+        db.apply_distributed_batch(&batches).unwrap();
+        let reader = worker.begin().unwrap();
+        assert_eq!(
+            reader.read_view_facts().unwrap().captured_generation,
+            before + 2
+        );
+        reader.rollback();
+        assert_eq!(db.count(1).unwrap(), 2);
+        drop(worker);
+        drop(db);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+}
+
+fn publication_row(key: &[u8], value: Option<&[u8]>, physical: u64) -> Row {
+    Row {
+        table: 1,
+        key: key.to_vec(),
+        value: value.map(Vec::from),
+        commit_time: commit(physical),
+    }
+}
+
 fn commit(physical: u64) -> CommitTime {
     CommitTime::new(
         MakoTimestamp::new((1 << 48) + physical, 123, 29).unwrap(),

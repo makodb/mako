@@ -1,0 +1,246 @@
+diff --git a/bindings/c/tests/sqlite3_literal_ownership_tests.c b/bindings/c/tests/sqlite3_literal_ownership_tests.c
+index 966131ac2..50e862104 100644
+--- a/bindings/c/tests/sqlite3_literal_ownership_tests.c
++++ b/bindings/c/tests/sqlite3_literal_ownership_tests.c
+@@ -16,7 +16,7 @@ static void observe(State *state,const char *name,sqlite3_stmt *stmt,int limit)
+  sqlite3 *db=state->db;sqlite3_limit(db,SQLITE_LIMIT_LENGTH,limit);state->calls=state->bytes=0;
+  int first=sqlite3_step(stmt),step=first,rows=0,value=-1;
+  while(step==SQLITE_ROW){if(rows==0)value=sqlite3_column_int(stmt,0);rows++;assert(rows<20);step=sqlite3_step(stmt);}
+- printf("{\"name\":");quote(name);printf(",\"limit\":%d,\"first\":%d,\"last\":%d,\"rows\":%d,\"value\":%d,\"calls\":%d,\"bytes\":%d,\"extended\":%d,\"error\":",limit,first,step,rows,value,state->calls,state->bytes,sqlite3_extended_errcode(db));quote(sqlite3_errmsg(db));printf(",\"reset\":%d}\n",sqlite3_reset(stmt));
++ printf("{\"reprepare\":%d,\"name\":",sqlite3_stmt_status(stmt,SQLITE_STMTSTATUS_REPREPARE,0));quote(name);printf(",\"limit\":%d,\"first\":%d,\"last\":%d,\"rows\":%d,\"value\":%d,\"calls\":%d,\"bytes\":%d,\"extended\":%d,\"error\":",limit,first,step,rows,value,state->calls,state->bytes,sqlite3_extended_errcode(db));quote(sqlite3_errmsg(db));printf(",\"reset\":%d}\n",sqlite3_reset(stmt));
+ }
+ int main(void) {
+  sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);State state={db,0,0,0};
+diff --git a/core/connection/attached_schemas.rs b/core/connection/attached_schemas.rs
+index 4beb9e019..8a6cc0ee5 100644
+--- a/core/connection/attached_schemas.rs
++++ b/core/connection/attached_schemas.rs
+@@ -179,19 +179,24 @@ impl Connection {
+         }
+     }
+ 
+-    pub(crate) fn restore_attached_schema_staging(&self, saved: HashMap<usize, Arc<Schema>>) {
++    pub(crate) fn restore_attached_schema_staging(
++        &self,
++        saved: HashMap<usize, Arc<Schema>>,
++    ) -> bool {
+         let catalog = self.attached_databases.read();
+         let mut staged = self.database_schemas.write();
+-        if catalog.index_to_data.iter().any(|(id, entry)| {
++        let changed = catalog.index_to_data.iter().any(|(id, entry)| {
+             let read = entry.read_schema();
+             !Arc::ptr_eq(
+                 staged.get(id).unwrap_or(&read),
+                 saved.get(id).unwrap_or(&read),
+             )
+-        }) {
++        });
++        if changed {
+             self.sqlite_schema_initialized
+                 .store(false, Ordering::SeqCst);
+         }
+         *staged = saved;
++        changed
+     }
+ }
+diff --git a/core/connection/logical_schemas.rs b/core/connection/logical_schemas.rs
+index 7843a0ba3..f8eebba71 100644
+--- a/core/connection/logical_schemas.rs
++++ b/core/connection/logical_schemas.rs
+@@ -79,7 +79,7 @@ impl LogicalSchemaSnapshot {
+     }
+ 
+     pub(crate) fn restore(&self, connection: &Connection, base: Option<&Self>) {
+-        connection.restore_sqlite_schema(self.main.clone());
++        let mut changed = connection.restore_sqlite_schema(self.main.clone());
+         let catalog = connection.attached_databases.read();
+         let mut staged = connection.database_schemas.write();
+         for (&id, entry) in &catalog.index_to_data {
+@@ -104,13 +104,18 @@ impl LogicalSchemaSnapshot {
+                 .cloned()
+                 .unwrap_or_else(|| entry.read_schema());
+             if !Arc::ptr_eq(&previous, &schema) {
++                changed = true;
+                 connection
+                     .sqlite_schema_initialized
+                     .store(false, Ordering::SeqCst);
+             }
+             staged.insert(id, schema);
+         }
+-        connection.bump_prepare_context_generation();
++        // Data rollback keeps the same schema. Recompiling in that case would
++        // discard initialized literals and change callback-visible diagnostics.
++        if changed {
++            connection.bump_prepare_context_generation();
++        }
+     }
+ }
+ 
+diff --git a/core/connection/table_metadata.rs b/core/connection/table_metadata.rs
+index 0936d125c..2607301fd 100644
+--- a/core/connection/table_metadata.rs
++++ b/core/connection/table_metadata.rs
+@@ -18,13 +18,15 @@ pub struct TableColumnMetadata {
+ impl Connection {
+     /// Undo a schema change without treating the restored description as a
+     /// freshly loaded SQLite cache. A data-only rollback keeps the same Arc.
+-    pub(crate) fn restore_sqlite_schema(&self, schema: Arc<crate::schema::Schema>) {
++    pub(crate) fn restore_sqlite_schema(&self, schema: Arc<crate::schema::Schema>) -> bool {
+         let mut current = self.schema.write();
+-        if !Arc::ptr_eq(&current, &schema) {
++        let changed = !Arc::ptr_eq(&current, &schema);
++        if changed {
+             self.sqlite_schema_initialized
+                 .store(false, Ordering::SeqCst);
+         }
+         *current = schema;
++        changed
+     }
+ 
+     /// Initialize unloaded schemas, then inspect this connection's cached
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 83fcf9c32..c102a6b65 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -282,6 +282,7 @@ pub trait Dialect: Send + Sync + 'static {
+     fn parameter_marker_ranges(&self, sql: &str) -> Result<Vec<Range<usize>>>;
+ 
+     /// Source ranges for commands in a stored SQLite CREATE TRIGGER.
++    /// Dialects that return themselves from get_internal_dialect must override.
+     fn trigger_command_spans(&self, sql: &str) -> Result<Vec<Range<usize>>> {
+         self.get_internal_dialect().trigger_command_spans(sql)
+     }
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 036232543..f5e564ef6 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -6353,18 +6353,22 @@ pub fn op_savepoint(
+             // consistent across tables / indexes / sequences without any
+             // I/O.
+             if let Some(info) = frame_info {
+-                conn.restore_sqlite_schema(info.main_schema_snapshot);
++                let mut schema_changed = conn.restore_sqlite_schema(info.main_schema_snapshot);
+                 if let Some(temp_db) = conn.temp.database.read().as_ref() {
+-                    match info.temp_schema_snapshot {
+-                        Some(snap) => *temp_db.db.schema.lock() = snap,
+-                        None => *temp_db.db.schema.lock() = conn.empty_temp_schema(),
+-                    }
+-                }
+-                conn.restore_attached_schema_staging(info.staged_schema_snapshot);
++                    let saved = info
++                        .temp_schema_snapshot
++                        .unwrap_or_else(|| conn.empty_temp_schema());
++                    let mut current = temp_db.db.schema.lock();
++                    schema_changed |= !Arc::ptr_eq(&current, &saved);
++                    *current = saved;
++                }
++                schema_changed |= conn.restore_attached_schema_staging(info.staged_schema_snapshot);
+                 if let Some(snapshot) = info.logical_schema_snapshot {
+                     conn.restore_logical_schemas(&snapshot);
+                 }
+-                conn.bump_prepare_context_generation();
++                if schema_changed {
++                    conn.bump_prepare_context_generation();
++                }
+                 if let (Some(hooks), Some(memo)) = (conn.hooks(), &info.hooks_memo) {
+                     hooks.rolled_back_to_savepoint(&conn, memo);
+                 }
+diff --git a/docs/sql-reference/runtime-limits.mdx b/docs/sql-reference/runtime-limits.mdx
+index ce3f38d8f..d3cfabf2a 100644
+--- a/docs/sql-reference/runtime-limits.mdx
++++ b/docs/sql-reference/runtime-limits.mdx
+@@ -36,6 +36,8 @@ Statement reset retains this initialization, including for trigger subprograms.
+ Reprepare clears it. Separately prepared statements keep independent state even
+ when they share cached bytecode. This follows SQLite's String8-to-String change;
+ later scalar operations still apply their own length checks.
++Rolling back data without changing the schema retains the prepared program and
++its initialized literals. Restoring a changed schema still expires the program.
+ Successful C API steps update the result code while retaining the connection's
+ stored diagnostic text. Reset and finalize restore the statement's own result.
+ An automatic reset transfers that diagnostic but ignores the prior execution's
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index a98e7a0c6..3cb4e564e 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -13,6 +13,81 @@ use turso_core::{
+ };
+ use turso_sqlite::SqliteDialect;
+ 
++#[test]
++fn logical_data_rollback_keeps_prepared_program() {
++    let mut unexpected = Vec::new();
++    for sql in [
++        "BEGIN; INSERT INTO t VALUES(2); ROLLBACK",
++        "BEGIN; SAVEPOINT s; INSERT INTO t VALUES(2); ROLLBACK TO s; RELEASE s; COMMIT",
++        "INSERT INTO t VALUES(1)",
++    ] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute("CREATE TABLE t(v INTEGER PRIMARY KEY); INSERT INTO t VALUES(1)")
++            .unwrap();
++        let mut statement = conn.prepare("SELECT v FROM t").unwrap();
++        assert!(matches!(
++            statement.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        assert!(matches!(
++            statement.step().unwrap(),
++            turso_core::StepResult::Done
++        ));
++        statement.reset().unwrap();
++        statement.reset_stmt_status(turso_core::StatementStatusCounter::Reprepare);
++        let result = conn.execute(sql);
++        assert_eq!(result.is_err(), sql == "INSERT INTO t VALUES(1)");
++        assert!(matches!(
++            statement.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        assert_eq!(statement.row().unwrap().get::<i64>(0).unwrap(), 1);
++        assert!(matches!(
++            statement.step().unwrap(),
++            turso_core::StepResult::Done
++        ));
++        let count = statement.stmt_status(turso_core::StatementStatusCounter::Reprepare);
++        if count != 0 {
++            unexpected.push((sql, count));
++        }
++    }
++    assert!(
++        unexpected.is_empty(),
++        "data rollback recompiled statements: {unexpected:?}"
++    );
++}
++
++#[test]
++fn logical_data_rollback_preserves_initialized_literals() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v INTEGER PRIMARY KEY); INSERT INTO t VALUES(1)")
++        .unwrap();
++    let sql = format!("SELECT length('{}') AS q FROM t", "a".repeat(64));
++    let mut statement = conn.prepare(sql).unwrap();
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    statement.reset().unwrap();
++    assert!(conn.execute("INSERT INTO t VALUES(1)").is_err());
++    conn.set_limit(turso_core::limits::Limit::Length as i32, 32);
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::Row
++    ));
++    assert_eq!(statement.row().unwrap().get::<i64>(0).unwrap(), 64);
++    assert!(matches!(
++        statement.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++}
++
+ #[test]
+ fn logical_failed_schema_load_rechecks_queries_without_row_reads() {
+     unsafe extern "C" fn scalar(

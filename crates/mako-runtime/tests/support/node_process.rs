@@ -31,7 +31,10 @@ impl Process {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_mako_node"))
+        let executable = std::env::var_os("CARGO_BIN_EXE_mako_node")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_mako_node")));
+        let mut child = Command::new(executable)
             .arg("--config")
             .arg(&path)
             .arg("--exit-on-stdin-close")

@@ -15,6 +15,9 @@
 //! is fallible and transaction-wide; item install callbacks publish metadata
 //! only after that operation succeeds.
 
+#[cfg(feature = "distributed")]
+pub mod catalog;
+
 pub mod direct_commit;
 pub mod error;
 pub mod hook;

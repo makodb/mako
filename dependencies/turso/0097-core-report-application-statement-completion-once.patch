@@ -1,0 +1,33 @@
+diff --git a/core/connection_hooks.rs b/core/connection_hooks.rs
+index eda15a5d7..bc997835b 100644
+--- a/core/connection_hooks.rs
++++ b/core/connection_hooks.rs
+@@ -6,6 +6,9 @@ use crate::Connection;
+ pub type SavepointMemo = Arc<dyn Any + Send + Sync>;
+ 
+ pub trait ConnectionHooks: Send + Sync {
++    /// An application root statement finished. Internal schema reads and
++    /// engine schema writes keep their transaction accounting but do not
++    /// publish an application statement completion.
+     fn root_statement_ended(&self, conn: &Connection, failed: bool);
+     fn transaction_rolled_back(&self, conn: &Connection);
+     fn savepoint_created(&self, conn: &Connection) -> SavepointMemo;
+diff --git a/core/statement.rs b/core/statement.rs
+index a5d21f415..827d64902 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -657,8 +657,12 @@ impl Statement {
+     fn release_active_root_if_counted(&mut self, statement_failed: bool) {
+         if self.counted_as_active_root {
+             let conn = &self.connection;
+-            if let Some(hooks) = conn.hooks() {
+-                hooks.root_statement_ended(conn, statement_failed);
++            // Engine metadata reads share transaction accounting with root
++            // statements, but do not complete an application statement.
++            if self.origin == StatementOrigin::Root {
++                if let Some(hooks) = conn.hooks() {
++                    hooks.root_statement_ended(conn, statement_failed);
++                }
+             }
+             // Blob count drops before the root count so a concurrent
+             // checkpoint-guard read never sees fewer non-blob statements

@@ -1,0 +1,122 @@
+From f27ce0aea5098fcd70e9691bf8aaf5975d4c59e8 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 19:00:47 +0000
+Subject: [PATCH] core: expose transactional catalog transfer contracts
+
+Describe stored trees without schema parsing and replace raw records inside the caller-owned transaction. Raw streams need only the stored tree kind. Mako implements these optional contracts over its existing KV session; backup and deserialization lifecycle work remains separate.
+---
+ core/serialization.rs                |  3 +-
+ core/storage/logical.rs              | 49 +++++++++++++++++++++++++++-
+ docs/sql-reference/compatibility.mdx | 10 +++++-
+ 3 files changed, 59 insertions(+), 3 deletions(-)
+
+diff --git a/core/serialization.rs b/core/serialization.rs
+index df6e426f4..b4efdf128 100644
+--- a/core/serialization.rs
++++ b/core/serialization.rs
+@@ -185,7 +185,8 @@ impl Connection {
+             .filter(|(root, _)| *root != 1)
+             .chain(std::iter::once(&(1, Tree::Table { columns: 5 })))
+         {
+-            let mut source = io.block(|| catalog.open_record_stream(*root, kind.clone()))?;
++            let mut source = io
++                .block(|| catalog.open_record_stream(*root, !matches!(kind, Tree::Table { .. })))?;
+             let info = match kind {
+                 Tree::Table { .. } => None,
+                 Tree::Index { info } | Tree::WithoutRowid { info, .. } => Some(info.clone()),
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 0a3f11bde..ababef198 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -29,6 +29,27 @@ pub trait RecordStream: Send {
+     fn next_record(&mut self) -> IOResultOr<Option<RawRecord>>;
+ }
+ 
++#[derive(Clone, Copy, Debug)]
++pub struct ImportTree {
++    pub root: i64,
++    pub index: bool,
++    pub records: u64,
++}
++
++pub struct ImportMetadata {
++    pub trees: Vec<ImportTree>,
++    pub page_size: u32,
++    pub auto_vacuum: AutoVacuumMode,
++    pub cookies: Vec<(Cookie, i64)>,
++}
++
++/// The owner retains one source view and settles its I/O before returning each
++/// record. Trees arrive in metadata order and records in stored key order.
++/// Import never invokes application functions or comparison callbacks.
++pub trait RecordImport {
++    fn next_record(&mut self, root: i64) -> Result<Option<RawRecord>>;
++}
++
+ #[derive(Clone, Debug)]
+ pub enum Tree {
+     Table {
+@@ -285,12 +306,38 @@ pub trait Catalog: Send + Sync {
+         .into())
+     }
+     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn CursorTrait>>;
+-    fn open_record_stream(&self, _tree: i64, _kind: Tree) -> IOResultOr<Box<dyn RecordStream>> {
++    fn open_record_stream(&self, _tree: i64, _index: bool) -> IOResultOr<Box<dyn RecordStream>> {
+         Err(crate::LimboError::InvalidArgument(
+             "raw record export is not implemented by this provider".into(),
+         )
+         .into())
+     }
++    /// Describe every live tree and the stored format in the existing read view.
++    /// This must not parse schema SQL, resolve collations or call application
++    /// code. The caller retains this view until its raw record streams finish.
++    fn export_metadata(&self) -> IOResultOr<ImportMetadata> {
++        Err(crate::LimboError::InvalidArgument(
++            "raw catalog metadata export is not implemented by this provider".into(),
++        )
++        .into())
++    }
++    /// Replace the complete catalog in an admitted write transaction. Preserve
++    /// the destination journal policy and old readers. Failure undoes all
++    /// accepted effects; completion remains owned by the caller. The caller
++    /// exclusively owns the destination connection and must finish or roll back
++    /// before executing SQL or using old cursors. It owns schema invalidation,
++    /// the replacement schema cookie and page-size admission rules. If yielding,
++    /// resume this same import without replaying source records.
++    fn replace_contents(
++        &self,
++        _metadata: &ImportMetadata,
++        _source: &mut dyn RecordImport,
++    ) -> IOResultOr<()> {
++        Err(crate::LimboError::InvalidArgument(
++            "raw catalog import is not implemented by this provider".into(),
++        )
++        .into())
++    }
+     fn create_tree(&self, index: bool) -> IOResultOr<i64>;
+     fn destroy_tree(&self, tree: i64) -> IOResultOr<()>;
+     fn clear_tree(&self, tree: i64) -> IOResultOr<u64>;
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index baf98c069..7846e89b2 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -242,7 +242,15 @@ Logical statement rollback still restores its schema cache earlier than SQLite.
+ image, including uncommitted changes, ordinary tables, indexes and schema.
+ Logical storage providers must implement the raw record stream contract. The
+ copy preserves stored record order without running application collations or
+-SQL functions. TEMP uses the connection's native pager.
++SQL functions. A stream retains the view in which it was opened, including
++before its first record is read. TEMP uses the connection's native pager.
++
++The provider contract also supports raw catalog metadata export and transactional
++replacement. These operations do not resolve schema collations or evaluate SQL.
++The embedding must retain the source view, exclusively own the destination
++connection, and complete or roll back its transaction before using old cursors.
++These storage operations are prerequisites for the backup and import APIs;
++they do not implement those public APIs on their own.
+ 
+ This support is partial. NOCOPY reports the size and returns NULL for storage
+ without a contiguous image, but logical image sizing still allocates temporary
+-- 
+2.43.0
+

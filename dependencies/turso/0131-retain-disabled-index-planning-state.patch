@@ -1,0 +1,611 @@
+diff --git a/bindings/c/tests/sqlite3_disabled_index_tests.c b/bindings/c/tests/sqlite3_disabled_index_tests.c
+new file mode 100644
+index 000000000..39d325de8
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_disabled_index_tests.c
+@@ -0,0 +1,88 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++static int compare(void *arg, int na, const void *a, int nb, const void *b) {
++    (void)arg;
++    int n = na < nb ? na : nb;
++    int c = n ? memcmp(a, b, (size_t)n) : 0;
++    return c ? c : (na > nb) - (na < nb);
++}
++static void registration(sqlite3 *db, int encoding) {
++    assert(sqlite3_create_collation_v2(db, "app_order", encoding, NULL, compare, NULL) == SQLITE_OK);
++}
++static void execute(sqlite3 *db, const char *sql) {
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (rc) fprintf(stderr, "%s: %d %s\n", sql, rc, sqlite3_errmsg(db));
++    assert(rc == SQLITE_OK);
++}
++static void query(sqlite3 *db, const char *stage, const char *sql) {
++    sqlite3_stmt *stmt = NULL;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL), step = rc, rows = 0, hash = 0;
++    if (rc == SQLITE_OK) {
++        while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
++            assert(++rows < 20);
++            const unsigned char *text = sqlite3_column_text(stmt, 0);
++            hash = (hash * 31 + (text ? text[0] : 0)) % 100000;
++        }
++    }
++    printf("{\"stage\":\"%s\",\"prepare\":%d,\"step\":%d,\"rows\":%d,\"hash\":%d}\n", stage, rc, step, rows, hash);
++    sqlite3_finalize(stmt);
++}
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    int kind, peer_reload, encoding;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d-%d%c", &kind, &peer_reload, &encoding, &extra) == 3);
++    assert(kind >= 0 && kind < 4 && peer_reload >= 0 && peer_reload < 2 && encoding >= 1 && encoding <= 3);
++    sqlite3 *a = NULL, *b = NULL;
++    assert(sqlite3_open(argv[2], &a) == SQLITE_OK);
++    registration(a, SQLITE_UTF8);
++    if (kind == 3) {
++        execute(a, "CREATE TABLE t(k TEXT COLLATE app_order, v TEXT); CREATE UNIQUE INDEX ix ON t(k)");
++    } else if (kind == 0) {
++        execute(a, "CREATE TABLE t(k TEXT, v TEXT); CREATE INDEX ix ON t(k COLLATE app_order)");
++    } else {
++        execute(a, "CREATE TABLE t(k TEXT COLLATE app_order PRIMARY KEY, v TEXT) WITHOUT ROWID");
++        if (kind == 1) execute(a, "CREATE INDEX by_v ON t(v)");
++    }
++    execute(a, "INSERT INTO t VALUES('b','y'),('a','x'),('c','z')");
++    assert(sqlite3_open(argv[2], &b) == SQLITE_OK);
++    const char *scan = (kind == 0 || kind == 3) ? "SELECT k FROM t INDEXED BY ix"
++        : "SELECT k FROM t INDEXED BY sqlite_autoindex_t_1";
++    const char *count = (kind == 0 || kind == 3) ? "SELECT count(*) FROM t INDEXED BY ix"
++        : "SELECT count(*) FROM t INDEXED BY sqlite_autoindex_t_1";
++    query(b, "missing", scan);
++    query(a, "other_connection", scan);
++    registration(b, encoding);
++    query(b, "registered_still_disabled", scan);
++    query(b, "count", count);
++    if (kind == 1) query(b, "alternative", "SELECT k FROM t INDEXED BY by_v ORDER BY v");
++    else query(b, "alternative", (kind == 0 || kind == 3) ? "SELECT k FROM t ORDER BY rowid" : "SELECT k FROM t");
++    query(b, "not_indexed", "SELECT k FROM t NOT INDEXED");
++    query(b, "primary_lookup", "SELECT v FROM t WHERE k='a'");
++    char forced_lookup[160];
++    snprintf(forced_lookup, sizeof(forced_lookup), "%s WHERE k='a'", scan);
++    query(b, "forced_lookup", forced_lookup);
++    query(b, "range_lookup", "SELECT v FROM t WHERE k>'a' ORDER BY v");
++    query(b, "unrelated", "SELECT 1");
++    query(b, "still_disabled", scan);
++    /* A write maintains an index even when the planner cannot select it. */
++    int write = sqlite3_exec(b, "INSERT INTO t VALUES('d','w')", NULL, NULL, NULL);
++    printf("{\"stage\":\"write\",\"rc\":%d}\n", write);
++    execute(peer_reload ? a : b, "CREATE TABLE refresh_schema(x)");
++    query(b, "after_ddl", scan);
++    query(a, "other_after_reload", scan);
++    query(b, "schema_read", "SELECT count(*) FROM sqlite_schema");
++    query(b, "after_schema_read", scan);
++    assert(sqlite3_close(b) == SQLITE_OK);
++    b = NULL;
++    assert(sqlite3_open(argv[2], &b) == SQLITE_OK);
++    registration(b, encoding);
++    query(b, "reopened", scan);
++    assert(sqlite3_close(a) == SQLITE_OK);
++    assert(sqlite3_close(b) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/connection.rs b/core/connection.rs
+index 23a8f8cc4..edf32622e 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -411,6 +411,7 @@ impl StorageStatsRead {
+     }
+ }
+ 
++mod index_collations;
+ mod logical;
+ mod logical_attach;
+ mod logical_schemas;
+@@ -699,6 +700,7 @@ pub struct Connection {
+     /// Schemas this connection has checked against its application functions.
+     /// Registering a new function does not reload an already checked schema.
+     pub(crate) schema_function_checks: Mutex<HashSet<usize>>,
++    pub(crate) index_query_state: Mutex<index_collations::IndexQueryState>,
+     pub(crate) trusted_schema: AtomicBool,
+     /// A failed schema load must be retried before the next preparation
+     /// that uses that catalog. Constant statements do not read its schema.
+@@ -1241,7 +1243,11 @@ impl Connection {
+         };
+         // An expression limit is independent of schema freshness. Retrying it
+         // would replace cached view parse choices after an unrelated peer DDL.
+-        if msg.starts_with("Expression tree is too large (maximum depth ") {
++        // A disabled index also remains disabled until a statement executes
++        // and reloads the schema; its planning error is not a schema probe.
++        if msg.starts_with("Expression tree is too large (maximum depth ")
++            || msg == "no query solution"
++        {
+             return Ok(false);
+         }
+         if self.logical_session.is_some() {
+@@ -1275,8 +1281,47 @@ impl Connection {
+         Ok(true)
+     }
+ 
+-    #[turso_macros::trace_stack]
+     fn compile_cmd(
++        self: &Arc<Connection>,
++        mut cmd: Cmd,
++        input: &str,
++        origin: StatementOrigin,
++    ) -> Result<(Program, Arc<Pager>, QueryMode)> {
++        // Match SQLite's bound on retries after disabling an unusable index.
++        for attempt in 0..=25 {
++            match self.compile_cmd_once(cmd, input, origin) {
++                Err(LimboError::IndexCollationUnavailable {
++                    database_id,
++                    root,
++                    name,
++                }) => {
++                    let added = self.disable_index_query(database_id, root)?;
++                    if !added {
++                        return Err(LimboError::MissingCollation(name.into_string()));
++                    }
++                    if attempt == 25 {
++                        return Err(LimboError::IndexCollationUnavailable {
++                            database_id,
++                            root,
++                            name,
++                        });
++                    }
++                    // Reparse instead of cloning an arbitrarily deep AST.
++                    let (parsed, _) = if matches!(origin, StatementOrigin::EngineSchemaWrite) {
++                        self.dialect().parse_internal(input)?
++                    } else {
++                        self.parse_sql(input)?
++                    };
++                    cmd = parsed.ok_or_else(|| LimboError::MissingCollation(name.into_string()))?;
++                }
++                result => return result,
++            }
++        }
++        unreachable!("the final attempt returns its result")
++    }
++
++    #[turso_macros::trace_stack]
++    fn compile_cmd_once(
+         self: &Arc<Connection>,
+         cmd: Cmd,
+         input: &str,
+diff --git a/core/connection/index_collations.rs b/core/connection/index_collations.rs
+new file mode 100644
+index 000000000..146b8a223
+--- /dev/null
++++ b/core/connection/index_collations.rs
+@@ -0,0 +1,112 @@
++//! Index planning failures belong to a connection's loaded schema, not to a
++//! collation registration or the catalog shared by other connections.
++use super::Connection;
++use crate::{
++    schema::{BTreeTable, Index, Schema},
++    sync::{Arc, Weak},
++    Result,
++};
++use rustc_hash::FxHashMap as HashMap;
++
++#[derive(Default)]
++pub(crate) struct IndexQueryState {
++    indexes: HashMap<(usize, i64), DisabledIndex>,
++}
++
++enum DisabledIndex {
++    Index(Weak<Index>),
++    Primary(Weak<BTreeTable>),
++}
++
++impl DisabledIndex {
++    fn from_schema(schema: &Schema, root: i64) -> Option<Self> {
++        if let Some(index) = schema.all_indexes().find(|index| index.root_page == root) {
++            return Some(Self::Index(Arc::downgrade(index)));
++        }
++        schema.all_tables().find_map(|table| {
++            let table = table.btree()?;
++            (!table.has_rowid && table.root_page == root)
++                .then(|| Self::Primary(Arc::downgrade(&table)))
++        })
++    }
++
++    fn matches(&self, current: &Self) -> bool {
++        match (self, current) {
++            (Self::Index(a), Self::Index(b)) => a.ptr_eq(b),
++            (Self::Primary(a), Self::Primary(b)) => a.ptr_eq(b),
++            _ => false,
++        }
++    }
++
++    fn is_loaded(&self) -> bool {
++        match self {
++            Self::Index(index) => index.strong_count() != 0,
++            Self::Primary(table) => table.strong_count() != 0,
++        }
++    }
++}
++
++impl Connection {
++    fn index_query_schema(&self, database_id: usize) -> Option<Arc<Schema>> {
++        match database_id {
++            crate::MAIN_DB_ID => Some(self.schema.read().clone()),
++            crate::TEMP_DB_ID => self
++                .temp
++                .database
++                .read()
++                .as_ref()
++                .map(|temp| temp.db.schema.lock().clone()),
++            id => self.database_schemas.read().get(&id).cloned().or_else(|| {
++                self.attached_databases
++                    .read()
++                    .index_to_data
++                    .get(&id)
++                    .map(|database| database.read_schema())
++            }),
++        }
++    }
++
++    pub(crate) fn index_query_disabled(&self, database_id: usize, root: i64) -> bool {
++        let mut state = self.index_query_state.lock();
++        let key = (database_id, root);
++        let Some(disabled) = state.indexes.get(&key) else {
++            return false;
++        };
++        let current = self
++            .index_query_schema(database_id)
++            .and_then(|schema| DisabledIndex::from_schema(&schema, root));
++        if current
++            .as_ref()
++            .is_some_and(|current| disabled.matches(current))
++        {
++            true
++        } else {
++            // Reloaded or recreated objects are usable again. An unrelated DDL
++            // copies the schema container but keeps this index's identity.
++            state.indexes.remove(&key);
++            false
++        }
++    }
++
++    pub(crate) fn disable_index_query(&self, database_id: usize, root: i64) -> Result<bool> {
++        let Some(current) = self
++            .index_query_schema(database_id)
++            .and_then(|schema| DisabledIndex::from_schema(&schema, root))
++        else {
++            return Ok(false);
++        };
++        let mut state = self.index_query_state.lock();
++        let key = (database_id, root);
++        if state
++            .indexes
++            .get(&key)
++            .is_some_and(|old| old.matches(&current))
++        {
++            return Ok(false);
++        }
++        state.indexes.retain(|_, index| index.is_loaded());
++        state.indexes.try_reserve(1)?;
++        state.indexes.insert(key, current);
++        Ok(true)
++    }
++}
+diff --git a/core/database.rs b/core/database.rs
+index e710bd2c0..7e1c478ad 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3181,6 +3181,7 @@ impl Database {
+             named_savepoints: RwLock::new(Vec::new()),
+             schema_reparse_in_progress: AtomicBool::new(false),
+             schema_function_checks: Mutex::new(HashSet::default()),
++            index_query_state: Mutex::new(Default::default()),
+             trusted_schema: AtomicBool::new(true),
+             schema_load_failed: Mutex::new(HashSet::default()),
+             prepare_context_generation: AtomicU64::new(0),
+diff --git a/core/error.rs b/core/error.rs
+index e9758f271..ac593a675 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -221,6 +221,16 @@ pub enum LimboError {
+     BusySnapshot,
+     #[error("Conflict: {0}")]
+     Conflict(String),
++    #[error("no such collation sequence: {0}")]
++    MissingCollation(String),
++    /// Compilation asks the connection to disable this index and try again.
++    #[error("no such collation sequence: {name}")]
++    IndexCollationUnavailable {
++        database_id: usize,
++        root: i64,
++        // No spare string capacity is needed in this retry-only payload.
++        name: Box<str>,
++    },
+     #[error("Database schema changed")]
+     SchemaUpdated,
+     #[error("Database schema conflict")]
+@@ -356,6 +366,8 @@ impl LimboError {
+             Self::Raise(_, error) => return error.sqlite_extended_result_code(),
+             Self::AbortRollback => return 516,
+             Self::BusySnapshot => return 517,
++            Self::MissingCollation(_) => return 257,
++            Self::IndexCollationUnavailable { .. } => return 513,
+             _ => return self.sqlite_result_code(),
+         };
+         code as i32
+diff --git a/core/translate/catalog.rs b/core/translate/catalog.rs
+index 8d224bba8..a15e90602 100644
+--- a/core/translate/catalog.rs
++++ b/core/translate/catalog.rs
+@@ -38,6 +38,7 @@ impl Drop for ExpressionBudgetScope<'_> {
+ 
+ pub(crate) struct CatalogContext<'a> {
+     schema: &'a Schema,
++    pub(crate) connection: Option<&'a crate::Connection>,
+     bound_schema: Option<Arc<Schema>>,
+     database_schemas: &'a RwLock<HashMap<usize, Arc<Schema>>>,
+     temp_database: &'a RwLock<Option<crate::connection::TempDatabase>>,
+@@ -113,6 +114,7 @@ impl<'a> CatalogContext<'a> {
+         let has_temp_schema = temp_database.read().is_some();
+         Self {
+             schema,
++            connection: None,
+             bound_schema: None,
+             database_schemas,
+             temp_database,
+@@ -139,6 +141,7 @@ impl<'a> CatalogContext<'a> {
+     pub(crate) fn fork(&self) -> Self {
+         Self {
+             schema: self.schema,
++            connection: self.connection,
+             bound_schema: self.bound_schema.clone(),
+             database_schemas: self.database_schemas,
+             temp_database: self.temp_database,
+@@ -158,6 +161,11 @@ impl<'a> CatalogContext<'a> {
+         }
+     }
+ 
++    pub(crate) fn index_query_disabled(&self, database_id: usize, root: i64) -> bool {
++        self.connection
++            .is_some_and(|connection| connection.index_query_disabled(database_id, root))
++    }
++
+     pub fn schema(&self) -> &Schema {
+         self.bound_schema.as_deref().unwrap_or(self.schema)
+     }
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index 6b7a5d239..f3276c014 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -164,6 +164,7 @@ pub fn translate(
+         origin,
+         connection.get_trusted_schema(),
+     );
++    resolver.catalog.connection = Some(&connection);
+     resolver.catalog.bind_schema_collations()?;
+     if !connection.schema_reparse_in_progress() {
+         resolver.catalog.function_schema_checks = Some(&connection.schema_function_checks);
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index 9659dcc66..bfbf86484 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -2717,15 +2717,52 @@ fn enforce_indexed_by_hints(
+     where_clause: &[WhereTerm],
+     simple_aggregate: Option<&SimpleAggregate>,
+     constraints_per_table: &mut [TableConstraints],
++    resolver: &Resolver,
+ ) -> Result<()> {
+     for (i, table_ref) in table_references.joined_tables().iter().enumerate() {
+-        let Some(ref indexed) = table_ref.indexed else {
++        let Some(table) = table_ref.btree() else {
+             continue;
+         };
+-        if table_ref.btree().is_none() {
++        let Some(cs) = constraints_per_table.get_mut(i) else {
+             continue;
++        };
++        let is_count = matches!(simple_aggregate, Some(SimpleAggregate::Count));
++        if !is_count {
++            let primary = if !table.has_rowid
++                && resolver
++                    .catalog
++                    .index_query_disabled(table_ref.namespace.database_id, table.root_page)
++            {
++                table.without_rowid_primary_index()?
++            } else {
++                None
++            };
++            let can_shortcut =
++                table_references.joined_tables().len() == 1 && table_ref.indexed.is_none();
++            cs.candidates.retain(|candidate| {
++                let root = match &candidate.index {
++                    Some(index) => index.root_page,
++                    None => match table_ref.btree() {
++                        Some(table) if !table.has_rowid => table.root_page,
++                        _ => return true,
++                    },
++                };
++                !resolver
++                    .catalog
++                    .index_query_disabled(table_ref.namespace.database_id, root)
++                    || (can_shortcut
++                        && disabled_index_shortcut(
++                            candidate,
++                            primary.as_ref(),
++                            &cs.constraints,
++                            &table,
++                        ))
++            });
++            if cs.candidates.is_empty() {
++                crate::bail_parse_error!("no query solution");
++            }
+         }
+-        let Some(cs) = constraints_per_table.get_mut(i) else {
++        let Some(ref indexed) = table_ref.indexed else {
+             continue;
+         };
+         match indexed {
+@@ -2738,6 +2775,9 @@ fn enforce_indexed_by_hints(
+                 {
+                     // The named primary index is this table's own tree.
+                     keep_index_hint_candidates(&mut cs.candidates, None);
++                    if !is_count && cs.candidates.is_empty() {
++                        crate::bail_parse_error!("no query solution");
++                    }
+                     continue;
+                 }
+                 // Verify the index exists and belongs to this table.
+@@ -2746,6 +2786,14 @@ fn enforce_indexed_by_hints(
+                 let Some(forced_index) = forced_index else {
+                     crate::bail_parse_error!("no such index: {}", idx_name);
+                 };
++                if !is_count
++                    && resolver.catalog.index_query_disabled(
++                        table_ref.namespace.database_id,
++                        forced_index.root_page,
++                    )
++                {
++                    crate::bail_parse_error!("no query solution");
++                }
+                 // A partial index can omit rows that a later RIGHT or FULL JOIN must keep.
+                 // SQLite treats that forced index as unusable, even if its predicate matches WHERE.
+                 let forced_partial_index_unusable = forced_index.where_clause.is_some()
+@@ -2766,12 +2814,64 @@ fn enforce_indexed_by_hints(
+                 }
+                 keep_index_hint_candidates(&mut cs.candidates, Some(forced_index));
+             }
+-            ast::Indexed::NotIndexed => keep_index_hint_candidates(&mut cs.candidates, None),
++            ast::Indexed::NotIndexed => {
++                // SQLite applies NOT INDEXED only to rowid tables. A WITHOUT
++                // ROWID table still considers its usable secondary indexes.
++                if table.has_rowid {
++                    keep_index_hint_candidates(&mut cs.candidates, None);
++                }
++            }
+         }
+     }
+     Ok(())
+ }
+ 
++// SQLite's whereShortCut bypasses bNoQuery for a single-table equality
++// lookup on all columns of a non-partial unique index with at most three keys.
++fn disabled_index_shortcut(
++    candidate: &ConstraintUseCandidate,
++    primary: Option<&Index>,
++    constraints: &[Constraint],
++    table: &BTreeTable,
++) -> bool {
++    let Some(index) = candidate.index.as_deref().or(primary) else {
++        return false;
++    };
++    if !index.unique || index.where_clause.is_some() || !(1..=3).contains(&index.columns.len()) {
++        return false;
++    }
++    let not_null = index.columns.iter().all(|column| {
++        column.expr.is_none()
++            && table
++                .columns()
++                .get(column.pos_in_table)
++                .is_some_and(|c| c.notnull())
++    });
++    index.columns.iter().enumerate().all(|(pos, key)| {
++        let usable = |constraint: &Constraint| {
++            constraint.usable
++                && constraint.outer_join_compatible
++                && constraint.lhs_mask.is_empty()
++                && (constraint.operator == ast::Operator::Equals.into()
++                    || (not_null && constraint.operator == ast::Operator::Is.into()))
++        };
++        if candidate.index.is_some() {
++            candidate.refs.iter().any(|reference| {
++                reference.index_col_pos == pos && usable(&constraints[reference.constraint_vec_pos])
++            })
++        } else {
++            constraints.iter().any(|constraint| {
++                constraint.table_col_pos == Some(key.pos_in_table)
++                    && constraint.index_column_can_serve(key)
++                    && constraint.satisfies_index_affinity(
++                        table.columns()[key.pos_in_table].comparison_affinity(),
++                    )
++                    && usable(constraint)
++            })
++        }
++    })
++}
++
+ /// Keep only the access candidates that an INDEXED BY or NOT INDEXED clause allows.
+ ///
+ /// `forced_index` is the INDEXED BY index, or `None` for NOT INDEXED, which
+@@ -3058,6 +3158,7 @@ fn find_table_access_plan(
+         where_clause,
+         simple_aggregate,
+         &mut constraints_per_table,
++        resolver,
+     )?;
+ 
+     let planning_context = JoinPlanningContext {
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index 81e604874..728202edd 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -2866,7 +2866,36 @@ impl ProgramBuilder {
+                     if let crate::translate::collate::CollationSeq::Text(collation) =
+                         column.collation
+                     {
+-                        collation.prepare_comparison()?;
++                        if let Err(error) = collation.prepare_comparison() {
++                            if matches!(
++                                collation,
++                                crate::translate::collate::TextCollation::Named(_)
++                            ) && index.root_page > 0
++                            {
++                                if let Some(database_id) =
++                                    self.insns.iter().find_map(|(insn, _)| match insn {
++                                        Insn::OpenRead {
++                                            cursor_id: opened,
++                                            db,
++                                            ..
++                                        }
++                                        | Insn::OpenWrite {
++                                            cursor_id: opened,
++                                            db,
++                                            ..
++                                        } if *opened == cursor_id => Some(*db),
++                                        _ => None,
++                                    })
++                                {
++                                    return Err(crate::LimboError::IndexCollationUnavailable {
++                                        database_id,
++                                        root: index.root_page,
++                                        name: collation.name().into_boxed_str(),
++                                    });
++                                }
++                            }
++                            return Err(error);
++                        }
+                     }
+                 }
+             }
+diff --git a/docs/sql-reference/expressions.mdx b/docs/sql-reference/expressions.mdx
+index eb6ae7c41..329050d85 100644
+--- a/docs/sql-reference/expressions.mdx
++++ b/docs/sql-reference/expressions.mdx
+@@ -250,10 +250,13 @@ statements, and closing the connection that created a table does not leave its
+ callback in the shared schema.
+ 
+ A rowid-table scan that does not compare text can read a column without its
+-custom collation. A comparison requires the registration. SQLite's persistent
+-disabling of an index after a missing-collation planning failure is not yet
+-implemented; registering the collation can make that index usable immediately
+-in Turso, while SQLite requires a schema reload in those cases.
++custom collation. A comparison requires the registration. If preparation finds
++an index whose collation is missing, that connection disables the index for
++ordinary query planning and retries with the remaining access paths. Registering
++the collation later does not clear that state. A schema reload or reopening the
++connection restores the index; unrelated local DDL does not. Other connections
++keep their own planning state. Writes still maintain disabled indexes. SQLite's
++count and single-table unique-key lookup shortcuts can still use those indexes.
+ 
+ A comparison error stops the statement. If the statement has a statement journal,
+ an out-of-memory comparison error rolls back that statement and can preserve

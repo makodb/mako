@@ -11,7 +11,8 @@ use crate::{
 };
 use mako_rocksdb_store::{BlobOp, Blobs};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{atomic::Ordering, Weak};
+#[cfg(feature = "test-hooks")]
+use std::sync::atomic::Ordering;
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
 
@@ -36,7 +37,9 @@ pub struct Prefix {
 pub type Metadata = Vec<(Vec<u8>, Vec<u8>)>;
 /// Consecutive, already decided log effects. One native batch publishes every
 /// effect and its replay identity, ending at the final position. The caller
-/// excludes application readers while publication is in progress.
+/// excludes application readers while publication is in progress. The data
+/// generation advances once per newly published row version, including repeated
+/// keys in successive effects. Replay and metadata-only effects do not advance it.
 pub struct Batch<'a> {
     pub prefix: &'a Prefix,
     pub rows: &'a [Row],
@@ -390,8 +393,12 @@ impl Database {
         let data_generation = if published.is_empty() {
             None
         } else {
+            // Coalescing multiple decisions into one native batch must not hide
+            // foreign mutations from a retained reader. Count every installed
+            // version, including identical values with a newer logical time.
+            let mutations = u64::try_from(published.len()).map_err(|_| Error::VersionExhausted)?;
             let generation = required_u64(rocks.get(GENERATION)?, "data generation")?
-                .checked_add(1)
+                .checked_add(mutations)
                 .ok_or(Error::VersionExhausted)?;
             batch.push((GENERATION.to_vec(), Some(generation.to_be_bytes().to_vec())));
             batch.push((CLOCK.to_vec(), Some(clock.to_be_bytes().to_vec())));
@@ -413,20 +420,15 @@ impl Database {
         if fault == crate::ApplyFault::BeforeBatch as u8 {
             return Err(Error::Storage("injected before external batch".into()));
         }
-        rocks.write_batch(&ops)?;
-        #[cfg(feature = "test-hooks")]
-        if fault == crate::ApplyFault::AfterBatch as u8 {
-            return Err(Error::Storage("injected ambiguous external batch".into()));
-        }
-        let metadata = mutex(&self.metadata);
-        for (key, generation) in published {
-            if let Some(meta) = metadata.get(&key).and_then(Weak::upgrade) {
-                meta.generation.store(generation, Ordering::Release);
+        // No new row allocation or capacity admission after the decision.
+        self.publish_rows(&published, data_generation, || {
+            rocks.write_batch(&ops)?;
+            #[cfg(feature = "test-hooks")]
+            if fault == crate::ApplyFault::AfterBatch as u8 {
+                return Err(Error::Storage("injected ambiguous external batch".into()));
             }
-        }
-        if let Some(generation) = data_generation {
-            self.range.generation.store(generation, Ordering::Release);
-        }
+            Ok(())
+        })?;
         Ok(())
     }
 

@@ -1,0 +1,1015 @@
+From 7ee41314cd402bda526d7564acb63e4be5008b51 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 06:21:13 +0000
+Subject: [PATCH] bindings/c: implement legacy prepare and statement expiration
+
+Keep SQL and binding metadata visible while disabling automatic schema and callback retries for legacy statements. Preserve detailed VM errors for reset and finalize. Expose callback-safe expiration and align index, TEMP, pragma and registration invalidation.
+---
+ bindings/c/include/sqlite3.h                  |   3 +
+ bindings/c/src/function_registration.rs       |  27 +--
+ bindings/c/src/lib.rs                         |  79 +++++++--
+ bindings/c/src/prepare16.rs                   |  38 +++-
+ bindings/c/tests/prepare16_allocation.rs      |  21 +--
+ .../c/tests/sqlite3_legacy_prepare_tests.c    | 162 ++++++++++++++++++
+ core/connection.rs                            |  67 +++++++-
+ core/statement.rs                             |  69 +++++++-
+ core/statement/access.rs                      |  18 ++
+ core/translate/index.rs                       |   3 +
+ core/translate/pragma.rs                      |  20 ++-
+ core/vdbe/execute.rs                          |  14 +-
+ core/vdbe/mod.rs                              |   5 +-
+ 13 files changed, 463 insertions(+), 63 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_legacy_prepare_tests.c
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index b19d75f3c..8d7b8da74 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -259,9 +259,11 @@ int sqlite3_set_authorizer(sqlite3 *db,
+ 
+ sqlite3 *sqlite3_context_db_handle(sqlite3_context *_context);
+ 
++int sqlite3_prepare(sqlite3 *db, const char *sql, int _len, sqlite3_stmt **out_stmt, const char **_tail);
+ int sqlite3_prepare_v2(sqlite3 *db, const char *sql, int _len, sqlite3_stmt **out_stmt, const char **_tail);
+ 
+ int sqlite3_prepare_v3(sqlite3 *db, const char *sql, int _len, unsigned int _prep_flags, sqlite3_stmt **out_stmt, const char **_tail);
++int sqlite3_prepare16(sqlite3 *db, const void *sql, int nByte, sqlite3_stmt **out_stmt, const void **tail);
+ int sqlite3_prepare16_v2(sqlite3 *db, const void *sql, int nByte, sqlite3_stmt **out_stmt, const void **tail);
+ int sqlite3_prepare16_v3(sqlite3 *db, const void *sql, int nByte, unsigned int prepFlags, sqlite3_stmt **out_stmt, const void **tail);
+ 
+@@ -287,6 +289,7 @@ int sqlite3_stmt_readonly(sqlite3_stmt *_stmt);
+ int sqlite3_stmt_isexplain(sqlite3_stmt *stmt);
+ int sqlite3_stmt_explain(sqlite3_stmt *stmt, int mode);
+ 
++int sqlite3_expired(sqlite3_stmt *_stmt);
+ int sqlite3_stmt_busy(sqlite3_stmt *_stmt);
+ 
+ int sqlite3_stmt_status(sqlite3_stmt *stmt, int op, int resetFlg);
+diff --git a/bindings/c/src/function_registration.rs b/bindings/c/src/function_registration.rs
+index c25e8da63..940cb86fe 100644
+--- a/bindings/c/src/function_registration.rs
++++ b/bindings/c/src/function_registration.rs
+@@ -116,7 +116,7 @@ pub(super) unsafe fn install(
+         .is_none_or(|entries| entries.selected(encoding));
+     if selected {
+         if let Some(callback) = &registration.callback {
+-            if publish(conn, name, arity, flags, callback).is_err() {
++            if publish(conn, name, arity, flags, callback, replacing).is_err() {
+                 return SQLITE_ERROR;
+             }
+         } else {
+@@ -152,28 +152,29 @@ fn publish(
+     arity: i32,
+     flags: i32,
+     callback: &Arc<FunctionCallback>,
++    replacing: bool,
+ ) -> turso_core::Result<()> {
++    let access = turso_core::function::FunctionAccess {
++        direct_only: flags & 0x0008_0000 != 0,
++        innocuous: flags & 0x0020_0000 != 0,
++    };
+     let deterministic = flags & SQLITE_DETERMINISTIC != 0;
+     match callback.callbacks {
+-        FunctionCallbacks::Scalar(_) => conn.register_native_scalar(
++        FunctionCallbacks::Scalar(_) => conn.register_native_scalar_with_access(
+             name,
+             arity,
+             deterministic,
+             scalar::Factory(callback.clone()),
+-        )?,
+-        FunctionCallbacks::Aggregate { .. } => conn.register_native_aggregate(
++            access,
++            replacing,
++        ),
++        FunctionCallbacks::Aggregate { .. } => conn.register_native_aggregate_with_access(
+             name,
+             arity,
+             deterministic,
+             aggregate::Factory(callback.clone()),
+-        )?,
++            access,
++            replacing,
++        ),
+     }
+-    conn.set_external_function_access(
+-        name,
+-        arity,
+-        turso_core::function::FunctionAccess {
+-            direct_only: flags & 0x0008_0000 != 0,
+-            innocuous: flags & 0x0020_0000 != 0,
+-        },
+-    )
+ }
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 20e0eab40..8d4431853 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -41,7 +41,7 @@ mod function_registration;
+ mod prepare16;
+ mod scalar;
+ mod string_utilities;
+-pub use prepare16::{sqlite3_prepare16_v2, sqlite3_prepare16_v3};
++pub use prepare16::{sqlite3_prepare16, sqlite3_prepare16_v2, sqlite3_prepare16_v3};
+ pub use string_utilities::*;
+ mod text64;
+ pub use text64::{
+@@ -465,6 +465,9 @@ pub struct sqlite3_stmt {
+     // SQLite omits saved SQL while preparing schema helper statements,
+     // including application statements prepared reentrantly by their hooks.
+     sql_visible: bool,
++    // sqlite3_prepare and sqlite3_prepare16 expose text but do not opt
++    // into automatic schema retry or detailed step errors.
++    legacy: bool,
+     // List traversal during a sibling's callback must not borrow its VM state.
+     next: Cell<*mut sqlite3_stmt>,
+     // Read without borrowing the VM, including from its own SQL callbacks.
+@@ -535,6 +538,7 @@ struct StatementState {
+     /// The statement owns its last execution result even when another API call
+     /// changes the connection's diagnostic before reset or finalize.
+     last_result: Option<(ffi::c_int, Option<CString>)>,
++    expired_before_run: bool,
+ }
+ 
+ #[cfg(feature = "csv")]
+@@ -583,10 +587,12 @@ impl sqlite3_stmt {
+                 value_cache: (0..n_cols).map(|_| None).collect(),
+                 prev_search_count: 0,
+                 last_result: None,
++                expired_before_run: false,
+             }),
+             db,
+             sql,
+             sql_visible,
++            legacy: false,
+             next: Cell::new(std::ptr::null_mut()),
+             can_bind: Cell::new(true),
+             busy: Cell::new(false),
+@@ -1455,6 +1461,17 @@ pub unsafe extern "C" fn sqlite3_context_db_handle(context: *mut ffi::c_void) ->
+     ctx.db as *mut ffi::c_void
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_prepare(
++    raw_db: *mut sqlite3,
++    sql: *const ffi::c_char,
++    n_byte: ffi::c_int,
++    out_stmt: *mut *mut sqlite3_stmt,
++    tail: *mut *const ffi::c_char,
++) -> ffi::c_int {
++    prepare_utf8(raw_db, sql, n_byte, out_stmt, tail, true)
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_prepare_v2(
+     raw_db: *mut sqlite3,
+@@ -1462,6 +1479,17 @@ pub unsafe extern "C" fn sqlite3_prepare_v2(
+     n_byte: ffi::c_int,
+     out_stmt: *mut *mut sqlite3_stmt,
+     tail: *mut *const ffi::c_char,
++) -> ffi::c_int {
++    prepare_utf8(raw_db, sql, n_byte, out_stmt, tail, false)
++}
++
++unsafe fn prepare_utf8(
++    raw_db: *mut sqlite3,
++    sql: *const ffi::c_char,
++    n_byte: ffi::c_int,
++    out_stmt: *mut *mut sqlite3_stmt,
++    tail: *mut *const ffi::c_char,
++    legacy: bool,
+ ) -> ffi::c_int {
+     let _api = unsafe { enter_db(raw_db) };
+     if !out_stmt.is_null() {
+@@ -1525,7 +1553,12 @@ pub unsafe extern "C" fn sqlite3_prepare_v2(
+         }
+     };
+     set_db_err_code(&mut db, SQLITE_OK);
++    let mut stmt = stmt;
++    if legacy {
++        stmt.use_legacy_prepare();
++    }
+     let new_stmt = Box::leak(Box::new(sqlite3_stmt::new(db_handle.clone(), stmt)));
++    new_stmt.legacy = legacy;
+     trace_callback::attach(new_stmt);
+ 
+     new_stmt.next.set(db.stmt_list);
+@@ -1563,6 +1596,7 @@ unsafe fn reset_statement(stmt: *mut sqlite3_stmt, automatic: bool) -> ffi::c_in
+     (*stmt).trace.schema_retry.set(false);
+     let state = (*stmt).state.get();
+     let previous = (*state).last_result.take();
++    let expired_before_run = std::mem::take(&mut (*state).expired_before_run);
+     (*stmt).running.set(true);
+     let cleanup = (*state).stmt.reset();
+     (*state).stmt.synchronize_access();
+@@ -1576,6 +1610,11 @@ unsafe fn reset_statement(stmt: *mut sqlite3_stmt, automatic: bool) -> ffi::c_in
+     if let Err(error) = cleanup {
+         return set_db_err(&mut db, error);
+     }
++    // No opcode ran on this attempt, so leave the connection's previous
++    // diagnostic alone even though reset/finalize must report SQLITE_SCHEMA.
++    if expired_before_run && !automatic {
++        return SQLITE_SCHEMA;
++    }
+     let result = match previous {
+         Some((SQLITE_ROW | SQLITE_DONE, _)) => set_db_err_code(&mut db, SQLITE_OK),
+         Some((code, message)) => {
+@@ -1656,6 +1695,10 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+         }
+     }
+     if !(*stmt).busy.get() {
++        if (*stmt).legacy && (*stmt).access.is_expired((*state).stmt.get_connection()) {
++            (*state).expired_before_run = true;
++            return SQLITE_ERROR;
++        }
+         let owner = &(*stmt).db;
+         owner.begin_sql((*state).stmt.get_connection());
+     }
+@@ -1671,7 +1714,7 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     let res = text64::resolve_pending(stmt).and_then(|()| {
+         (*state)
+             .stmt
+-            .run_one_step_blocking(|| Ok(()), || Ok(()))
++            .run_one_step_blocking_with_structured_errors()
+             .map(|row| row.is_some())
+     });
+     (*state).stmt.synchronize_access();
+@@ -1690,7 +1733,8 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     let owner = &(*stmt).db;
+     owner.synchronize_reprepare_diagnostics();
+     let mut db = owner.inner.lock().unwrap();
+-    let legacy_message = (!(*stmt).sql_visible).then(|| db.p_err.clone());
++    let legacy_message = ((*stmt).legacy || !(*stmt).sql_visible).then(|| db.p_err.clone());
++    let callback_error = matches!(&res, Err(LimboError::CallbackError { .. }));
+     let mut rc = match res {
+         Ok(has_row) => {
+             // sqlite3Step changes the result code without clearing pErr.
+@@ -1701,6 +1745,7 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+         }
+         Err(LimboError::Busy) => set_db_err_code(&mut db, SQLITE_BUSY),
+         Err(LimboError::Interrupt) => set_db_err_code(&mut db, SQLITE_INTERRUPT),
++        Err(LimboError::SchemaUpdated) if (*stmt).legacy => set_db_err_code(&mut db, SQLITE_SCHEMA),
+         Err(LimboError::Corrupt(_)) if !(*stmt).sql_visible => {
+             set_db_err_msg(&mut db, SQLITE_CORRUPT, "database disk image is malformed")
+         }
+@@ -1708,13 +1753,15 @@ pub unsafe extern "C" fn sqlite3_step(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     };
+     (*state).last_result = Some((db.err_code, db.p_err.clone()));
+     if let Some(message) = legacy_message {
+-        if !matches!(
+-            rc & 0xff,
+-            SQLITE_ROW | SQLITE_DONE | SQLITE_BUSY | SQLITE_MISUSE
+-        ) {
+-            // Schema-initialization preparation does not save SQL. Its step
+-            // reports the legacy error class; reset/finalize retain the real
+-            // VM result and diagnostic saved above.
++        if callback_error
++            || !matches!(
++                rc & 0xff,
++                SQLITE_ROW | SQLITE_DONE | SQLITE_BUSY | SQLITE_MISUSE
++            )
++        {
++            // A real lock wait is retryable. Callback failures, including a
++            // callback returning SQLITE_BUSY, are completed VM errors. Keep
++            // the detailed diagnostic for reset/finalize.
+             db.err_code = SQLITE_ERROR;
+             db.p_err = message;
+             rc = SQLITE_ERROR;
+@@ -1902,7 +1949,7 @@ pub unsafe extern "C" fn sqlite3_stmt_explain(
+     if explain_mode(handle) == mode {
+         return SQLITE_OK;
+     }
+-    if handle.engine_owned || !handle.sql_visible {
++    if handle.engine_owned || handle.legacy || !handle.sql_visible {
+         return SQLITE_ERROR;
+     }
+     let target = match mode {
+@@ -1931,6 +1978,16 @@ pub unsafe extern "C" fn sqlite3_stmt_explain(
+     }
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_expired(stmt: *mut sqlite3_stmt) -> ffi::c_int {
++    let _api = enter_stmt(stmt);
++    let Some(handle) = stmt.as_ref() else {
++        return 1;
++    };
++    let connection = handle.db.inner.lock().unwrap().connection();
++    connection.is_none_or(|conn| handle.access.is_expired(&conn)) as ffi::c_int
++}
++
+ /// EXPLAIN remains busy at EOF. Other statements stop being busy on completion.
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_stmt_busy(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+diff --git a/bindings/c/src/prepare16.rs b/bindings/c/src/prepare16.rs
+index 0701ecfc9..05086aa47 100644
+--- a/bindings/c/src/prepare16.rs
++++ b/bindings/c/src/prepare16.rs
+@@ -1,6 +1,17 @@
+-//! UTF-16 SQL input for the saved-SQL preparation APIs.
++//! UTF-16 SQL input for legacy and saved-SQL preparation.
+ use super::*;
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_prepare16(
++    db: *mut sqlite3,
++    sql: *const ffi::c_void,
++    n_byte: ffi::c_int,
++    out_stmt: *mut *mut sqlite3_stmt,
++    tail: *mut *const ffi::c_void,
++) -> ffi::c_int {
++    prepare_utf16(db, sql, n_byte, None, out_stmt, tail)
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_prepare16_v2(
+     db: *mut sqlite3,
+@@ -20,6 +31,17 @@ pub unsafe extern "C" fn sqlite3_prepare16_v3(
+     prep_flags: ffi::c_uint,
+     out_stmt: *mut *mut sqlite3_stmt,
+     tail: *mut *const ffi::c_void,
++) -> ffi::c_int {
++    prepare_utf16(db, sql, n_byte, Some(prep_flags), out_stmt, tail)
++}
++
++unsafe fn prepare_utf16(
++    db: *mut sqlite3,
++    sql: *const ffi::c_void,
++    n_byte: ffi::c_int,
++    prep_flags: Option<ffi::c_uint>,
++    out_stmt: *mut *mut sqlite3_stmt,
++    tail: *mut *const ffi::c_void,
+ ) -> ffi::c_int {
+     let _api = enter_db(db);
+     if !out_stmt.is_null() {
+@@ -57,14 +79,12 @@ pub unsafe extern "C" fn sqlite3_prepare16_v3(
+     let mut tail8 = std::ptr::null();
+     // SQLite applies the SQL length limit to the converted statement, not
+     // the original UTF-16 buffer or the text following its first statement.
+-    let code = sqlite3_prepare_v3(
+-        db,
+-        bytes.as_ptr().cast(),
+-        -1,
+-        prep_flags,
+-        out_stmt,
+-        &mut tail8,
+-    );
++    let code = match prep_flags {
++        Some(flags) => {
++            sqlite3_prepare_v3(db, bytes.as_ptr().cast(), -1, flags, out_stmt, &mut tail8)
++        }
++        None => sqlite3_prepare(db, bytes.as_ptr().cast(), -1, out_stmt, &mut tail8),
++    };
+     if !tail.is_null() && !tail8.is_null() {
+         let consumed = tail8.cast::<u8>().offset_from(bytes.as_ptr()) as usize;
+         *tail = sql.add(tail_offset(input, &bytes[..consumed])).cast();
+diff --git a/bindings/c/tests/prepare16_allocation.rs b/bindings/c/tests/prepare16_allocation.rs
+index 1790dbec0..63674146a 100644
+--- a/bindings/c/tests/prepare16_allocation.rs
++++ b/bindings/c/tests/prepare16_allocation.rs
+@@ -59,17 +59,21 @@ fn failed_conversion_preserves_tail_and_allows_retry() {
+         assert_eq!(sqlite3_open(c":memory:".as_ptr(), &mut db), SQLITE_OK);
+         let query = format!("SELECT '{}'", "x".repeat(1073));
+         let input: Vec<u16> = query.encode_utf16().chain(Some(0)).collect();
+-        for v3 in [false, true] {
++        for version in 1..=3 {
++            let prepare = |stmt: &mut *mut sqlite3_stmt, tail: &mut *const c_void| {
++                let sql = input.as_ptr().cast();
++                match version {
++                    1 => sqlite3_prepare16(db, sql, -1, stmt, tail),
++                    2 => sqlite3_prepare16_v2(db, sql, -1, stmt, tail),
++                    _ => sqlite3_prepare16_v3(db, sql, -1, 1, stmt, tail),
++                }
++            };
+             let mut statement = ptr::dangling_mut();
+             let sentinel = ptr::dangling::<c_void>();
+             let mut tail = sentinel;
+             FAILURES.store(0, Ordering::SeqCst);
+             FAIL_SIZE.store((input.len() - 1) * 4 + 1, Ordering::SeqCst);
+-            let code = if v3 {
+-                sqlite3_prepare16_v3(db, input.as_ptr().cast(), -1, 1, &mut statement, &mut tail)
+-            } else {
+-                sqlite3_prepare16_v2(db, input.as_ptr().cast(), -1, &mut statement, &mut tail)
+-            };
++            let code = prepare(&mut statement, &mut tail);
+             FAIL_SIZE.store(0, Ordering::SeqCst);
+             assert_eq!(FAILURES.load(Ordering::SeqCst), 1);
+             assert_eq!(code, SQLITE_NOMEM);
+@@ -77,10 +81,7 @@ fn failed_conversion_preserves_tail_and_allows_retry() {
+             assert!(statement.is_null());
+             assert_eq!(tail, sentinel);
+             assert!(sqlite3_next_stmt(db, ptr::null_mut()).is_null());
+-            assert_eq!(
+-                sqlite3_prepare16_v2(db, input.as_ptr().cast(), -1, &mut statement, &mut tail),
+-                SQLITE_OK
+-            );
++            assert_eq!(prepare(&mut statement, &mut tail), SQLITE_OK);
+             assert_eq!(sqlite3_step(statement), SQLITE_ROW);
+             assert_eq!(sqlite3_column_bytes(statement, 0), 1073);
+             assert_eq!(sqlite3_finalize(statement), SQLITE_OK);
+diff --git a/bindings/c/tests/sqlite3_legacy_prepare_tests.c b/bindings/c/tests/sqlite3_legacy_prepare_tests.c
+new file mode 100644
+index 000000000..af9a59e99
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_legacy_prepare_tests.c
+@@ -0,0 +1,162 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#ifdef LEGACY_PREPARE_STANDALONE
++static sqlite3 *db;
++static int calls;
++static int wide;
++
++static void observe(const char *op, sqlite3_stmt *s, int rc) {
++    printf("{\"op\":\"%s\",\"rc\":%d,\"code\":%d,\"extended\":%d,\"message\":\"%s\","
++           "\"expired\":%d,\"busy\":%d,\"run\":%d,\"retry\":%d,\"calls\":%d}\n",
++           op, rc, sqlite3_errcode(db), sqlite3_extended_errcode(db), sqlite3_errmsg(db),
++           sqlite3_expired(s), s ? sqlite3_stmt_busy(s) : 0,
++           s ? sqlite3_stmt_status(s, SQLITE_STMTSTATUS_RUN, 0) : 0,
++           s ? sqlite3_stmt_status(s, SQLITE_STMTSTATUS_REPREPARE, 0) : 0, calls);
++}
++
++static sqlite3_stmt *prepare(const char *sql) {
++    sqlite3_stmt *s = NULL;
++    if (wide) {
++        uint16_t units[256];
++        assert(strlen(sql) < sizeof(units) / sizeof(units[0]));
++        for (size_t i = 0; i <= strlen(sql); ++i) units[i] = (unsigned char)sql[i];
++        assert(sqlite3_prepare16(db, units, -1, &s, NULL) == SQLITE_OK);
++    } else {
++        assert(sqlite3_prepare(db, sql, -1, &s, NULL) == SQLITE_OK);
++    }
++    assert(s && sqlite3_sql(s) && !strcmp(sqlite3_sql(s), sql));
++    return s;
++}
++
++static void lifecycle(const char *sql, const char *change) {
++    sqlite3_stmt *s = prepare(sql);
++    observe("explain", s, sqlite3_stmt_explain(s, 1));
++    if (change) observe("change", s, sqlite3_exec(db, change, NULL, NULL, NULL));
++    observe("step", s, sqlite3_step(s));
++    observe("reset", s, sqlite3_reset(s));
++    observe("retry", s, sqlite3_step(s));
++    observe("finalize", NULL, sqlite3_finalize(s));
++}
++
++static void failcode(sqlite3_context *ctx, int argc, sqlite3_value **args) {
++    assert(argc == 1);
++    ++calls;
++    sqlite3_result_error_code(ctx, sqlite3_value_int(args[0]));
++}
++
++static sqlite3_stmt *executing;
++
++static void inspect(sqlite3_context *ctx, int argc, sqlite3_value **args) {
++    (void)argc;
++    (void)args;
++    sqlite3_result_int(ctx, sqlite3_expired(executing));
++}
++
++static void invalidation(void) {
++    sqlite3_stmt *s = prepare("SELECT 1");
++    int rc = sqlite3_create_function(db, "inspect", 0, SQLITE_UTF8, NULL, inspect, NULL, NULL);
++    observe("install", s, rc);
++    executing = prepare("SELECT inspect()");
++    observe("inspect", executing, sqlite3_step(executing));
++    assert(!sqlite3_column_int(executing, 0));
++    observe("inspect-finish", NULL, sqlite3_finalize(executing));
++    executing = NULL;
++    sqlite3_stmt *modern = NULL;
++    assert(!sqlite3_prepare_v2(db, "SELECT 2", -1, &modern, NULL));
++    rc = sqlite3_create_function(db, "inspect", 0, SQLITE_UTF8, NULL, inspect, NULL, NULL);
++    observe("replace", s, rc);
++    observe("modern-expired", modern, rc);
++    observe("legacy-step", s, sqlite3_step(s));
++    observe("legacy-finish", NULL, sqlite3_finalize(s));
++    observe("modern-step", modern, sqlite3_step(modern));
++    observe("modern-finish", NULL, sqlite3_finalize(modern));
++    s = prepare("PRAGMA user_version");
++    observe("pragma-row", s, sqlite3_step(s));
++    observe("pragma-done", s, sqlite3_step(s));
++    observe("pragma-finish", NULL, sqlite3_finalize(s));
++    s = prepare("SELECT 1");
++    assert(!sqlite3_prepare_v2(db, "CREATE TEMP TABLE tmp(x)", -1, &modern, NULL));
++    observe("temp", modern, sqlite3_step(modern));
++    observe("sibling", s, sqlite3_expired(s));
++    assert(!sqlite3_finalize(modern));
++    assert(!sqlite3_finalize(s));
++}
++
++static void transaction(void) {
++    assert(!sqlite3_exec(db, "CREATE TABLE t(x); BEGIN; INSERT INTO t VALUES(1)", NULL, NULL, NULL));
++    lifecycle("INSERT INTO t VALUES(2)", "ALTER TABLE t ADD COLUMN y");
++    assert(!sqlite3_get_autocommit(db));
++    assert(!sqlite3_exec(db, "INSERT INTO t VALUES(3,4); COMMIT", NULL, NULL, NULL));
++    sqlite3_stmt *s = prepare("SELECT sum(x) FROM t");
++    observe("sum", s, sqlite3_step(s));
++    assert(sqlite3_column_int(s, 0) == 4);
++    observe("finish", NULL, sqlite3_finalize(s));
++}
++
++static void input(void) {
++    sqlite3_stmt *s = NULL;
++    const char *sql = "  SELECT ?1;SELECT 2", *tail = NULL;
++    assert(sqlite3_prepare(db, sql, 20, &s, &tail) == SQLITE_OK);
++    assert(sqlite3_bind_int(s, 1, 123) == SQLITE_OK);
++    char *expanded = sqlite3_expanded_sql(s);
++    printf("{\"tail\":%d,\"sql\":\"%s\",\"expanded\":\"%s\"}\n",
++           (int)(tail - sql), sqlite3_sql(s), expanded);
++    sqlite3_free(expanded);
++    observe("row", s, sqlite3_step(s));
++    assert(sqlite3_column_int(s, 0) == 123);
++    observe("done", s, sqlite3_step(s));
++    observe("automatic", s, sqlite3_step(s));
++    observe("finish", NULL, sqlite3_finalize(s));
++    const uint16_t text[] = {'S','E','L','E','C','T',' ','\'',0xd83d,0xde03,'\'',';','X'};
++    const void *end = NULL;
++    assert(!sqlite3_prepare16(db, text, sizeof(text), &s, &end));
++    printf("{\"units\":%d,\"sql\":\"%s\"}\n",
++           (int)((const uint16_t *)end - text), sqlite3_sql(s));
++    observe("wide", s, sqlite3_step(s));
++    observe("finish", NULL, sqlite3_finalize(s));
++    int rc = sqlite3_prepare(db, "-- empty", -1, &s, NULL);
++    assert(!s);
++    observe("empty", s, rc);
++    rc = sqlite3_prepare16(db, text, 0, &s, NULL);
++    assert(!s);
++    observe("zero", s, rc);
++    rc = sqlite3_prepare(db, "SELECT * FROM absent", -1, &s, NULL);
++    assert(!s);
++    observe("no table", s, rc);
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    wide = strstr(argv[1], "16") != NULL;
++    assert(!sqlite3_extended_result_codes(db, 1));
++    if (!strcmp(argv[1], "input")) {
++        input();
++    } else if (!strcmp(argv[1], "invalidation")) {
++        invalidation();
++    } else if (!strcmp(argv[1], "transaction")) {
++        transaction();
++    } else if (!strncmp(argv[1], "schema", 6)) {
++        assert(!sqlite3_exec(db, "CREATE TABLE t(a); INSERT INTO t VALUES(1)", NULL, NULL, NULL));
++        lifecycle("SELECT * FROM t", "ALTER TABLE t ADD COLUMN b");
++        lifecycle("SELECT 2", "CREATE TABLE x(i)");
++        lifecycle("SELECT * FROM t", "CREATE INDEX idx ON t(b)");
++        lifecycle("SELECT * FROM t", "DROP TABLE t");
++        lifecycle("SELECT 3", "PRAGMA foreign_keys=ON");
++    } else if (!strncmp(argv[1], "errors", 6)) {
++        assert(!sqlite3_exec(db, "CREATE TABLE t(a UNIQUE); INSERT INTO t VALUES(1)", NULL, NULL, NULL));
++        assert(!sqlite3_create_function(db, "failcode", 1, SQLITE_UTF8, NULL, failcode, NULL, NULL));
++        lifecycle("INSERT INTO t VALUES(1)", NULL);
++        lifecycle("SELECT failcode(17)", NULL);
++        lifecycle("SELECT failcode(9)", NULL);
++        lifecycle("SELECT failcode(7)", NULL);
++        lifecycle("SELECT failcode(5)", NULL);
++    } else return 1;
++    assert(!sqlite3_close(db));
++    return 0;
++}
++#endif
+diff --git a/core/connection.rs b/core/connection.rs
+index 634c18b1b..74deb5878 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -415,10 +415,10 @@ mod collation_needed;
+ mod index_collations;
+ 
+ pub type CollationNeededHandler = dyn Fn(&str) -> Result<()> + Send + Sync;
++mod images;
+ mod logical;
+ mod logical_attach;
+ mod logical_schemas;
+-mod images;
+ pub(crate) use images::MainStorage;
+ mod table_metadata;
+ pub(crate) use logical::{LogicalStatementFrame, LogicalStatementMark};
+@@ -3161,9 +3161,12 @@ impl Connection {
+             pager.run_checkpoint_until_post_sync_gap_for_testing(CheckpointMode::Passive {
+                 upper_bound_inclusive: Some(upper_bound_inclusive),
+             })?;
+-        let authority = self.main_database().shared_wal_coordination()?.ok_or_else(|| {
+-            LimboError::InternalError("shared WAL authority is unavailable".into())
+-        })?;
++        let authority = self
++            .main_database()
++            .shared_wal_coordination()?
++            .ok_or_else(|| {
++                LimboError::InternalError("shared WAL authority is unavailable".into())
++            })?;
+         let snapshot_before_publish = authority.snapshot();
+         if snapshot_before_publish.nbackfills != 0 {
+             return Err(LimboError::InternalError(
+@@ -5309,6 +5312,27 @@ impl Connection {
+         argc: i32,
+         deterministic: bool,
+         scalar: F,
++    ) -> Result<()> {
++        self.register_native_scalar_with_access(
++            name,
++            argc,
++            deterministic,
++            scalar,
++            function::FunctionAccess::default(),
++            true,
++        )
++    }
++
++    /// Publish the callback and its access policy together. SQLite expires
++    /// existing programs only when replacing a registered definition.
++    pub fn register_native_scalar_with_access<F: crate::native_ext::ScalarFunction + 'static>(
++        &self,
++        name: &str,
++        argc: i32,
++        deterministic: bool,
++        scalar: F,
++        access: function::FunctionAccess,
++        expire: bool,
+     ) -> Result<()> {
+         function::ExternalFunc::validate_arg_count(argc)?;
+         let arity = if argc == -1 {
+@@ -5317,14 +5341,17 @@ impl Connection {
+             crate::native_ext::FunctionArity::Exact(argc as usize)
+         };
+         let name = crate::util::normalize_ident(name);
+-        let function =
++        let mut function =
+             function::ExternalFunc::new_native_scalar(name.clone(), arity, deterministic, scalar)?;
++        function.access = access;
+         let retired = self
+             .syms
+             .write()
+             .functions
+             .insert((name, argc), Some(Arc::new(function)));
+-        self.bump_prepare_context_generation();
++        if expire {
++            self.bump_prepare_context_generation();
++        }
+         drop(retired);
+         Ok(())
+     }
+@@ -5337,6 +5364,29 @@ impl Connection {
+         argc: i32,
+         deterministic: bool,
+         aggregate: F,
++    ) -> Result<()> {
++        self.register_native_aggregate_with_access(
++            name,
++            argc,
++            deterministic,
++            aggregate,
++            function::FunctionAccess::default(),
++            true,
++        )
++    }
++
++    /// Publish the callback and its access policy together. SQLite expires
++    /// existing programs only when replacing a registered definition.
++    pub fn register_native_aggregate_with_access<
++        F: crate::native_ext::AggregateFunction + 'static,
++    >(
++        &self,
++        name: &str,
++        argc: i32,
++        deterministic: bool,
++        aggregate: F,
++        access: function::FunctionAccess,
++        expire: bool,
+     ) -> Result<()> {
+         let name = crate::util::normalize_ident(name);
+         let mut function =
+@@ -5349,12 +5399,15 @@ impl Connection {
+             unreachable!("native aggregate constructor returns a native aggregate");
+         };
+         *flag = deterministic;
++        function.access = access;
+         let retired = self
+             .syms
+             .write()
+             .functions
+             .insert((name, argc), Some(Arc::new(function)));
+-        self.bump_prepare_context_generation();
++        if expire {
++            self.bump_prepare_context_generation();
++        }
+         drop(retired);
+         Ok(())
+     }
+diff --git a/core/statement.rs b/core/statement.rs
+index 5b782c1ea..9eb6f36ba 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -312,6 +312,7 @@ pub struct Statement {
+     /// Boxed because a `Cmd` is about 440 bytes, and most statements have no
+     /// command here: each move of a statement copies all of its bytes.
+     reprepare_cmd: Option<Box<Cmd>>,
++    legacy_prepare: bool,
+     reprepare_blob: Option<Box<crate::incremental_blob::BlobOpen>>,
+     access: Option<Arc<StatementAccess>>,
+     reprepare_observer: Option<Arc<ReprepareObserver>>,
+@@ -410,6 +411,7 @@ impl Statement {
+             nested_guard_active,
+             analyze_refresh: None,
+             reprepare_cmd: None,
++            legacy_prepare: false,
+             reprepare_blob: None,
+             access: None,
+             reprepare_observer: None,
+@@ -479,18 +481,32 @@ impl Statement {
+             self.state.parameters.share(),
+             self.state.metrics.share(),
+         ));
++        access.publish_expiration(self.active_generation(), self.state.expired);
+         self.access = Some(access.clone());
+         access
+     }
+ 
++    fn active_generation(&self) -> u64 {
++        self.state
++            .temp_cookie_generation
++            .unwrap_or(self.program.prepare_context.generation)
++    }
++
+     /// Publish dispatch-loop counts after the embedding's step/reset returns.
+     /// Callback-time reads observe completed batches without borrowing the VM.
+     pub fn synchronize_access(&mut self) {
+-        if self.access.is_some() {
++        if let Some(access) = &self.access {
+             self.state.sync_step_counts();
++            access.publish_expiration(self.active_generation(), self.state.expired);
+         }
+     }
+ 
++    /// The original sqlite3_prepare APIs expose SQL text but never retry a
++    /// statement against a different schema or rerun a failing callback.
++    pub fn use_legacy_prepare(&mut self) {
++        self.legacy_prepare = true;
++    }
++
+     fn access_metadata(&self) -> StatementMetadata {
+         StatementMetadata {
+             readonly: self.program.is_readonly(),
+@@ -865,11 +881,18 @@ impl Statement {
+                 self.connection.maybe_update_schema();
+             }
+             if self.state.expired
+-                || !self
+-                    .program
+-                    .prepare_context
+-                    .matches_connection(&self.connection)
++                || match self.state.temp_cookie_generation {
++                    Some(generation) => generation != self.connection.prepare_context_generation(),
++                    None => !self
++                        .program
++                        .prepare_context
++                        .matches_connection(&self.connection),
++                }
+             {
++                if self.legacy_prepare {
++                    self.release_active_root_if_counted(true);
++                    return Err(LimboError::SchemaUpdated);
++                }
+                 if let Err(err) = self.reprepare(None) {
+                     self.release_active_root_if_counted(true);
+                     return Err(err);
+@@ -919,6 +942,20 @@ impl Statement {
+             {
+                 break;
+             }
++            if !callback_schema {
++                self.state.expired = true;
++            }
++            if self.legacy_prepare {
++                // SchemaUpdated skips normal VM rollback. Release only an
++                // implicit transaction owned by this statement, preserving
++                // explicit transactions and other statements' snapshots.
++                if !callback_schema {
++                    if let Err(err) = self.rollback_autocommit_txn() {
++                        res = Err(Box::new(err));
++                    }
++                }
++                break;
++            }
+             // In a write transaction, reprepare may not help (e.g. cross-process
+             // schema change where the in-memory schema hasn't been refreshed from
+             // disk). Allow a few retries for the in-process case where reprepare
+@@ -980,7 +1017,8 @@ impl Statement {
+             self.busy_handler_state = None; // Reset busy state on completion
+             self.state.query_deadline = None;
+ 
+-            if self.program.refreshes_analyze_stats && matches!(self.query_mode, QueryMode::Normal) {
++            if self.program.refreshes_analyze_stats && matches!(self.query_mode, QueryMode::Normal)
++            {
+                 // The stats refresh runs a SELECT on this same connection. At
+                 // this point the original VM is done, so it must not count as a
+                 // sibling root statement for that internal SELECT.
+@@ -1327,11 +1365,26 @@ impl Statement {
+     /// You can optionally pass a handler to run after IO is advanced
+     pub fn run_one_step_blocking(
+         &mut self,
++        pre_io_func: impl FnMut() -> Result<()>,
++        post_io_func: impl FnMut() -> Result<()>,
++    ) -> Result<Option<&Row>> {
++        self.run_blocking(Self::step, pre_io_func, post_io_func)
++    }
++
++    /// Keep structured SQLite codes across IO, including for a private
++    /// connection whose normal Rust dialect renders constraints as text.
++    pub fn run_one_step_blocking_with_structured_errors(&mut self) -> Result<Option<&Row>> {
++        self.run_blocking(Self::step_with_structured_errors, || Ok(()), || Ok(()))
++    }
++
++    fn run_blocking(
++        &mut self,
++        step: impl Fn(&mut Self) -> Result<StepResult>,
+         mut pre_io_func: impl FnMut() -> Result<()>,
+         mut post_io_func: impl FnMut() -> Result<()>,
+     ) -> Result<Option<&Row>> {
+         let result = loop {
+-            match self.step()? {
++            match step(self)? {
+                 vdbe::StepResult::Done => break None,
+                 vdbe::StepResult::IO | vdbe::StepResult::Yield | vdbe::StepResult::Sleep { .. } => {
+                     pre_io_func()?;
+@@ -1561,8 +1614,10 @@ impl Statement {
+         self.query_mode = mode;
+         if let Some(access) = &self.access {
+             access.refresh(self.access_metadata());
++            access.publish_expiration(self.program.prepare_context.generation, false);
+         }
+         self.state.expired = false;
++        self.state.temp_cookie_generation = None;
+         // Load the parameters back into the state
+         self.state.parameters = parameters;
+         if let Some(observer) = &self.reprepare_observer {
+diff --git a/core/statement/access.rs b/core/statement/access.rs
+index 8aaae5881..15e336edb 100644
+--- a/core/statement/access.rs
++++ b/core/statement/access.rs
+@@ -125,6 +125,8 @@ pub struct StatementMetadata {
+ /// publishes a whole new metadata object after schema recompilation.
+ pub struct StatementAccess {
+     metadata: RwLock<Arc<StatementMetadata>>,
++    generation: std::sync::atomic::AtomicU64,
++    expired: std::sync::atomic::AtomicBool,
+     bindings: Arc<Mutex<Vec<Value>>>,
+     metrics: crate::vdbe::metrics_live::SharedMetrics,
+ }
+@@ -137,6 +139,8 @@ impl StatementAccess {
+     ) -> Self {
+         Self {
+             metadata: RwLock::new(Arc::new(metadata)),
++            generation: std::sync::atomic::AtomicU64::new(0),
++            expired: std::sync::atomic::AtomicBool::new(false),
+             bindings,
+             metrics,
+         }
+@@ -146,6 +150,20 @@ impl StatementAccess {
+         self.metrics.status(counter, reset)
+     }
+ 
++    pub(super) fn publish_expiration(&self, generation: u64, expired: bool) {
++        self.generation
++            .store(generation, std::sync::atomic::Ordering::Release);
++        self.expired
++            .store(expired, std::sync::atomic::Ordering::Release);
++    }
++
++    /// Read expiration without borrowing a VM currently executing a callback.
++    pub fn is_expired(&self, connection: &crate::Connection) -> bool {
++        self.expired.load(std::sync::atomic::Ordering::Acquire)
++            || self.generation.load(std::sync::atomic::Ordering::Acquire)
++                != connection.prepare_context_generation()
++    }
++
+     pub fn metadata(&self) -> Arc<StatementMetadata> {
+         self.metadata.read().unwrap().clone()
+     }
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index 52e148361..b1284cf6d 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -401,6 +401,9 @@ pub fn translate_create_index(
+         trigger_target_database_id: None,
+     });
+     cmd_context.close_sqlite_schema_cursor(program);
++    // SQLite expires all plans when a new index becomes available, even
++    // plans without a table read that would check the schema cookie.
++    program.emit_insn(Insn::Expire { only_this: false });
+ 
+     Ok(())
+ }
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 5bacb369a..20cc8a885 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -280,8 +280,22 @@ pub fn translate_pragma(
+ ) -> crate::Result<()> {
+     let opts = ProgramBuilderOpts::new(0, 20, 0);
+     program.extend(&opts);
+-    // SQLite compiles PRAGMAs again on reuse, including read-only forms.
+-    program.emit_insn(Insn::Expire { only_this: true });
++    // Header reads fetch their value on each execution. SQLite makes those
++    // programs reusable while compiling most other PRAGMAs as one-shot.
++    let pragma = parse_pragma_name(name.name.as_str());
++    let reusable = body.is_none()
++        && matches!(
++            pragma,
++            Some(
++                PragmaName::ApplicationId
++                    | PragmaName::UserVersion
++                    | PragmaName::SchemaVersion
++                    | PragmaName::FreelistCount
++            )
++        );
++    if !reusable {
++        program.emit_insn(Insn::Expire { only_this: true });
++    }
+ 
+     if name.name.as_str().eq_ignore_ascii_case("pragma_list") {
+         list_pragmas(program);
+@@ -291,7 +305,7 @@ pub fn translate_pragma(
+     let namespace = resolver.resolve_namespace(name)?;
+     let database_id = namespace.database_id;
+ 
+-    let Some(pragma) = parse_pragma_name(name.name.as_str()) else {
++    let Some(pragma) = pragma else {
+         // SQLite silently ignores unknown PRAGMA names.
+         return Ok(());
+     };
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 2e93a9b6b..4b9703e56 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -16449,13 +16449,22 @@ pub fn op_parse_schema(
+         insn
+     );
+ 
+-    parse_schema(
++    let result = parse_schema(
+         state,
+         connection,
+         db,
+         where_clause,
+         trigger_target_database_id,
+-    )
++    )?;
++    // Installing the TEMP catalog advances the generation again after
++    // SetCookie. Only the statement performing that update is exempt.
++    if *db == crate::TEMP_DB_ID
++        && state.temp_cookie_generation.is_some()
++        && matches!(result, InsnFunctionStepResult::Step)
++    {
++        state.temp_cookie_generation = Some(connection.prepare_context_generation());
++    }
++    Ok(result)
+ }
+ 
+ /// Read one native secondary catalog through the same real VM as ParseSchema.
+@@ -17283,6 +17292,7 @@ pub fn op_set_cookie(
+         // header write, including user_version and application_id. A global
+         // journal setter may have been prepared before TEMP existed.
+         connection.bump_prepare_context_generation();
++        state.temp_cookie_generation = Some(connection.prepare_context_generation());
+     }
+ 
+     state.pc += 1;
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index a6a6a3b98..9a4990f54 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1412,6 +1412,8 @@ pub struct ProgramState {
+     pub(crate) inherited_change_counts: Option<(i64, i64)>,
+     /// Persists across reset until this statement is compiled again.
+     pub(crate) expired: bool,
++    // TEMP SetCookie expires siblings while letting this VM continue.
++    pub(crate) temp_cookie_generation: Option<u64>,
+     /// The connection's MvStore handle, revalidated with one pointer compare
+     /// per use instead of a full ArcSwap load (see `ProgramState::mv_store`).
+     mv_store_cache: Option<arc_swap::Cache<MvStoreHandle, Option<Arc<MvStore>>>>,
+@@ -1538,6 +1540,7 @@ impl ProgramState {
+             n_total_change: AtomicI64::new(0),
+             inherited_change_counts: None,
+             expired: false,
++            temp_cookie_generation: None,
+             explain_state: RwLock::new(ExplainState::default()),
+             pending_fail_error: None,
+             pending_fail_prepare_error: None,
+@@ -2781,7 +2784,7 @@ pub struct PrepareContext {
+     /// connection's current generation to detect setting changes (pragmas,
+     /// attach/detach, extension registration, etc.) without rebuilding the full
+     /// context on every step.
+-    generation: u64,
++    pub(crate) generation: u64,
+ }
+ 
+ impl PrepareContext {
+-- 
+2.43.0
+

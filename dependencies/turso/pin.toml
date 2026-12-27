@@ -1,0 +1,7 @@
+# Baseline source; patches in series are applied in order by prepare_turso.py.
+repository = "https://github.com/tursodatabase/turso.git"
+revision = "a574b02af3fd637a620b62525c6b62250c887654"
+cargo_lock_sha256 = "6602239ab5eeaacb75fe4aab040f50e52be9d1fd97adf5f69a55fbabed2febc3"
+license_sha256 = "b646f9ee8bcaf87e8de75153b9df7a2861c7ac445c87e741768b3c2bccf47bc5"
+sqlite_compatibility_version = "3.50.4"
+rust_toolchain = "1.97.1"

@@ -51,6 +51,7 @@ fn reopen_case(replicated: bool, migration: bool, toggle: bool) {
         nodes: 1,
         listen: "127.0.0.1:0".into(),
         tables: vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,

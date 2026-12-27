@@ -1,0 +1,204 @@
+diff --git a/core/attach.rs b/core/attach.rs
+index 3658d28b2..3a21ffdea 100644
+--- a/core/attach.rs
++++ b/core/attach.rs
+@@ -673,7 +673,12 @@ impl Connection {
+         }
+ 
+         if let Some(catalog) = self.logical_catalog(database_id) {
+-            catalog.detach()?;
++            catalog.detach().map_err(|error| match error {
++                LimboError::Busy => LimboError::InvalidArgument(format!(
++                    "database {alias} is locked"
++                )),
++                other => other,
++            })?;
+             self.forget_logical_catalog_schema(database_id);
+             self.remove_qualifier(alias);
+             self.attached_databases.write().remove(database_id);
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index f83bb2c87..c67a95f8d 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -98,7 +98,8 @@ pub trait Catalog: Send + Sync {
+     }
+ 
+     /// Remove an unused attachment. A captured view or live storage cursor
+-    /// must refuse removal. Old handles must remain invalid after detachment,
++    /// must return Busy; SQL DETACH translates this to its locked-database
++    /// SQLITE_ERROR. Old handles must remain invalid after detachment,
+     /// even if the frontend later reuses its own database ID.
+     fn detach(&self) -> Result<()> {
+         Err(crate::LimboError::InvalidArgument(
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index f38a67593..3113d2cb5 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -645,7 +645,7 @@ pub fn translate_alter_table(
+     let database_id = namespace.database_id;
+     let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+     program.begin_write_on_database(database_id, schema_cookie)?;
+-    program.begin_read_operation()?;
++    program.begin_main_coordination(connection)?;
+     let table_name = qualified_name.name.as_str();
+     let mangled_table_name = resolver.mangle_name(namespace, &normalize_ident(table_name));
+     let schema_version = resolver.with_schema(database_id, |s| s.schema_version);
+diff --git a/core/translate/analyze.rs b/core/translate/analyze.rs
+index 14876835e..ff618df26 100644
+--- a/core/translate/analyze.rs
++++ b/core/translate/analyze.rs
+@@ -161,6 +161,7 @@ pub fn translate_analyze(
+     target_opt: Option<ast::QualifiedName>,
+     resolver: &Resolver,
+     program: &mut ProgramBuilder,
++    connection: &crate::Connection,
+ ) -> Result<()> {
+     // Resolve the target database and collect analyze targets.
+     let (namespace, analyze_targets) = resolve_analyze_targets(&target_opt, &resolver.catalog)?;
+@@ -171,7 +172,7 @@ pub fn translate_analyze(
+     // exclusive transaction required by OpenWrite on sqlite_schema).
+     let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+     program.begin_write_on_database(database_id, schema_cookie)?;
+-    program.begin_read_operation()?;
++    program.begin_main_coordination(connection)?;
+ 
+     // This is emitted early because SQLite does, and thus generated VDBE matches a bit closer.
+     let null_reg = program.alloc_register();
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index fd500c1b4..df5111d19 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -366,7 +366,7 @@ fn translate_statement(
+         ast::Stmt::AlterTable(alter) => {
+             translate_alter_table(alter, resolver, program, connection, input)?;
+         }
+-        ast::Stmt::Analyze { name } => translate_analyze(name, resolver, program)?,
++        ast::Stmt::Analyze { name } => translate_analyze(name, resolver, program, connection)?,
+         ast::Stmt::Attach { expr, db_name, key } => {
+             crate::attach::translate_attach(
+                 &expr,
+@@ -708,11 +708,9 @@ fn translate_statement(
+ 
+     if is_write {
+         if is_dml || scoped_schema_write {
+-            // Translators register their actual write database. Keep a
+-            // main read transaction to coordinate connection-level autocommit,
+-            // without upgrading an unrelated main snapshot for attached-only
+-            // writes.
+-            program.begin_read_operation()?;
++            // Translators register the actual write catalog. Native private
++            // pagers still need main to coordinate connection completion.
++            program.begin_main_coordination(connection)?;
+         } else {
+             program.begin_write_operation()?;
+         }
+@@ -720,7 +718,7 @@ fn translate_statement(
+ 
+     // Indicate read operations so that in the epilogue we can emit the correct type of transaction
+     if is_select && !program.table_references.is_empty() {
+-        program.begin_read_operation()?;
++        program.begin_main_coordination(connection)?;
+     }
+ 
+     // A statement with RETURNING already produces rows, so it never also returns
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 7776201b1..60f6d53df 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -285,7 +285,7 @@ pub fn translate_pragma(
+             resolver,
+             None,
+             pager,
+-            connection,
++            connection.clone(),
+             namespace,
+             schema_was_explicit,
+             program,
+@@ -307,7 +307,7 @@ pub fn translate_pragma(
+                 resolver,
+                 Some(*value),
+                 pager,
+-                connection,
++                connection.clone(),
+                 namespace,
+                 schema_was_explicit,
+                 program,
+@@ -317,7 +317,7 @@ pub fn translate_pragma(
+                 resolver,
+                 *value,
+                 pager,
+-                connection,
++                connection.clone(),
+                 namespace,
+                 schema_was_explicit,
+                 program,
+@@ -329,7 +329,7 @@ pub fn translate_pragma(
+         TransactionMode::Read => {
+             let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+             program.begin_read_on_database(database_id, schema_cookie)?;
+-            program.begin_read_operation()?;
++            program.begin_main_coordination(&connection)?;
+         }
+         TransactionMode::Write => {
+             if query_only && !logical_storage {
+@@ -339,7 +339,7 @@ pub fn translate_pragma(
+             program.begin_write_on_database(database_id, schema_cookie)?;
+             // TEMP header assignments write only their private pager. The
+             // main catalog needs a read for prepare/reparse, not a writer.
+-            program.begin_read_operation()?;
++            program.begin_main_coordination(&connection)?;
+         }
+         TransactionMode::Concurrent => {
+             program.begin_concurrent_operation();
+diff --git a/core/translate/trigger.rs b/core/translate/trigger.rs
+index d16d18319..40a3c29bd 100644
+--- a/core/translate/trigger.rs
++++ b/core/translate/trigger.rs
+@@ -170,7 +170,7 @@ pub fn translate_create_trigger(
+ 
+     let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+     program.begin_write_on_database(database_id, schema_cookie)?;
+-    program.begin_read_operation()?;
++    program.begin_main_coordination(connection)?;
+ 
+     // Temp-backed triggers follow SQLite's looser name-resolution rules and may
+     // access objects across schemas. Ordinary triggers stay schema-local.
+@@ -572,7 +572,7 @@ pub fn translate_drop_trigger(
+     let database_id = namespace.database_id;
+     let schema_cookie = resolver.with_schema(database_id, |s| s.schema_version);
+     program.begin_write_on_database(database_id, schema_cookie)?;
+-    program.begin_read_operation()?;
++    program.begin_main_coordination(connection)?;
+     let normalized_trigger_name = normalize_ident(trigger_name.name.as_str());
+ 
+     // Check if trigger exists
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index 61a03fbb7..3005f0bb9 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -2482,6 +2482,25 @@ impl ProgramBuilder {
+         self.read_databases.set(crate::MAIN_DB_ID)
+     }
+ 
++    /// Native secondary pagers still need main to coordinate autocommit.
++    /// Logical catalogs already share a connection-wide owner; opening main
++    /// here would capture an unrelated data view and block its writers.
++    pub fn begin_main_coordination(
++        &mut self,
++        connection: &Connection,
++    ) -> Result<(), alloc::TryReserveError> {
++        if connection.logical_session.is_some()
++            && self
++                .read_databases
++                .iter()
++                .chain(self.write_databases.iter())
++                .all(|id| connection.logical_catalog(id).is_some())
++        {
++            return Ok(());
++        }
++        self.begin_read_operation()
++    }
++
+     /// Begin a read operation on a specific attached database.
+     /// This ensures a Transaction instruction is emitted for the attached pager
+     /// so that a WAL read lock is acquired.

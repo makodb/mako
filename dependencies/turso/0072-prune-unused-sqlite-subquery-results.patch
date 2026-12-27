@@ -1,0 +1,365 @@
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index 591a02e72..deda55871 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -619,6 +619,11 @@ pub fn optimize_plan(
+     connection: &crate::Connection,
+ ) -> Result<()> {
+     let resources_before = subquery_resources(plan);
++    if resolver.catalog.dialect.elides_unused_subquery_results()
++        && matches!(plan, Plan::Select(_) | Plan::CompoundSelect { .. })
++    {
++        super::subquery::prepare_subquery_projection_demand(plan)?;
++    }
+     match plan {
+         Plan::Select(plan) => optimize_select_plan(plan, resolver)?,
+         Plan::Delete(plan) => optimize_delete_plan(plan, resolver)?,
+diff --git a/core/translate/select.rs b/core/translate/select.rs
+index 3961c399b..45fb9f0f0 100644
+--- a/core/translate/select.rs
++++ b/core/translate/select.rs
+@@ -1085,6 +1085,11 @@ fn finish_select_plan(
+                 "a SELECT DISTINCT ON expression that computes on an aggregate in a query without GROUP BY is not supported"
+             );
+         }
++        // Preserve the effect of the explicit outer ORDER BY on derived
++        // tables before dropping this single-row query's own sort keys.
++        if resolver.catalog.dialect.elides_unused_subquery_results() {
++            super::subquery::omit_redundant_subquery_order(&mut plan)?;
++        }
+         plan.order_by.clear();
+     }
+     let distinct_on_key_count = distinct_on_expr_count.min(plan.order_by.len());
+diff --git a/core/translate/subquery.rs b/core/translate/subquery.rs
+index 162e03afc..04467cdd7 100644
+--- a/core/translate/subquery.rs
++++ b/core/translate/subquery.rs
+@@ -1789,7 +1789,7 @@ fn emit_from_clause_table(
+             .dialect
+             .elides_unused_subquery_results()
+         {
+-            keep_used_subquery_columns(from_clause_subquery, col_used_mask);
++            keep_used_subquery_columns(from_clause_subquery, col_used_mask)?;
+         }
+         if !reuse_materialized_cte(program, from_clause_subquery, identifier, *internal_id) {
+             emit_from_clause_subquery_rows(
+@@ -1848,30 +1848,302 @@ fn explain_from_clause_table(
+ 
+ /// Skip unused scalar projections of ordinary derived tables and views.
+ /// Access checks run during name resolution, before this removes evaluation.
+-fn keep_used_subquery_columns(subquery: &mut FromClauseSubquery, used: &ColumnUsedMask) {
+-    if subquery.cte_id().is_some() || plan_is_correlated(&subquery.plan) {
+-        return;
++fn keep_used_subquery_columns(
++    subquery: &mut FromClauseSubquery,
++    used: &ColumnUsedMask,
++) -> Result<()> {
++    if subquery.requires_table_materialization() || plan_has_outer_scope_dependency(&subquery.plan)
++    {
++        return Ok(());
+     }
+-    let Plan::Select(plan) = subquery.plan.as_mut() else {
+-        return;
+-    };
+-    // These expressions can affect which rows exist, or have separate planned
+-    // work whose liveness must be proved before removing their result value.
+-    if plan.distinctness.is_distinct()
+-        || plan.group_by.is_some()
+-        || !plan.aggregates.is_empty()
+-        || plan.window.is_some()
++    keep_used_plan_columns(subquery.plan.as_mut(), used)
++}
++
++/// All references to a shared CTE read the same stored row. Collect their
++/// combined demand before changing any copy or emitting its materialization.
++/// Explicit MATERIALIZED remains an evaluation boundary.
++pub(crate) fn prepare_subquery_projection_demand(plan: &mut Plan) -> Result<()> {
++    fn visit_selects(
++        plan: &mut Plan,
++        window_input: bool,
++        visitor: &mut impl FnMut(&mut SelectPlan, bool) -> Result<()>,
++    ) -> Result<()> {
++        fn visit_select(
++            select: &mut SelectPlan,
++            window_input: bool,
++            visitor: &mut impl FnMut(&mut SelectPlan, bool) -> Result<()>,
++        ) -> Result<()> {
++            visitor(select, window_input)?;
++            let child_is_window_input = select.window.is_some();
++            for table in select.table_references.joined_tables_mut() {
++                if let Table::FromClauseSubquery(subquery) = &mut table.table {
++                    visit_selects(
++                        Arc::make_mut(subquery).plan.as_mut(),
++                        child_is_window_input,
++                        visitor,
++                    )?;
++                }
++            }
++            for subquery in &mut select.non_from_clause_subqueries {
++                if let SubqueryState::Unevaluated { plan: Some(plan) } = &mut subquery.state {
++                    visit_selects(plan, false, visitor)?;
++                }
++            }
++            Ok(())
++        }
++        match plan {
++            Plan::Select(select) => visit_select(select, window_input, visitor)?,
++            Plan::CompoundSelect {
++                left, right_most, ..
++            } => {
++                for (select, _) in left {
++                    visit_select(select, window_input, visitor)?;
++                }
++                visit_select(right_most, window_input, visitor)?;
++            }
++            Plan::RecursiveCte(cte) => {
++                visit_selects(&mut cte.initial_query, false, visitor)?;
++                visit_selects(&mut cte.recursive_query, false, visitor)?;
++            }
++            Plan::Delete(_) | Plan::Update(_) => {}
++        }
++        Ok(())
++    }
++
++    let mut used_by_cte: HashMap<usize, ColumnUsedMask> = HashMap::default();
++    let mut omit_order_by_cte: HashMap<usize, bool> = HashMap::default();
++    visit_selects(plan, false, &mut |select, window_input| {
++        let may_omit_order = !window_input && parent_permits_subquery_sort_elision(select);
++        for table in select.joined_tables() {
++            if let Table::FromClauseSubquery(subquery) = &table.table {
++                if let Some(id) = subquery.cte_id() {
++                    *omit_order_by_cte.entry(id).or_insert(true) &= may_omit_order;
++                    used_by_cte
++                        .entry(id)
++                        .or_default()
++                        .union_with(&table.col_used_mask)?;
++                }
++            }
++        }
++        Ok(())
++    })?;
++    visit_selects(plan, false, &mut |select, window_input| {
++        if !window_input {
++            omit_subquery_order_with_shared_demand(select, &omit_order_by_cte)?;
++        }
++        for table in select.table_references.joined_tables_mut() {
++            let Table::FromClauseSubquery(subquery) = &mut table.table else {
++                continue;
++            };
++            if !subquery.shared_materialization()
++                || subquery.materialize_hint()
++                || plan_has_outer_scope_dependency(&subquery.plan)
++            {
++                continue;
++            }
++            let used = &used_by_cte[&subquery.cte_id().expect("shared CTE has an identity")];
++            keep_used_plan_columns(Arc::make_mut(subquery).plan.as_mut(), used)?;
++        }
++        Ok(())
++    })
++}
++
++/// SQLite drops an inner sort when an outer sort or join supersedes it.
++/// LIMIT, windows, materialization fences and order-sensitive aggregates
++/// retain the sort and the expressions needed to produce its keys.
++pub(crate) fn omit_redundant_subquery_order(parent: &mut SelectPlan) -> Result<()> {
++    omit_subquery_order_with_shared_demand(parent, &HashMap::default())
++}
++
++fn parent_permits_subquery_sort_elision(parent: &SelectPlan) -> bool {
++    use crate::function::AggFunc;
++    (!parent.order_by.is_empty() || parent.joined_tables().len() >= 2)
++        && parent.window.is_none()
++        && parent.aggregates.iter().all(|aggregate| {
++            matches!(
++                aggregate.func,
++                AggFunc::Count | AggFunc::Count0 | AggFunc::Min | AggFunc::Max
++            )
++        })
++}
++
++fn omit_subquery_order_with_shared_demand(
++    parent: &mut SelectPlan,
++    shared_demand: &HashMap<usize, bool>,
++) -> Result<()> {
++    if !parent_permits_subquery_sort_elision(parent) {
++        return Ok(());
++    }
++    for table in parent.table_references.joined_tables_mut() {
++        let Table::FromClauseSubquery(subquery) = &mut table.table else {
++            continue;
++        };
++        if subquery.materialize_hint()
++            || (subquery.shared_materialization()
++                && !subquery
++                    .cte_id()
++                    .is_some_and(|id| shared_demand.get(&id) == Some(&true)))
++        {
++            continue;
++        }
++        match Arc::make_mut(subquery).plan.as_mut() {
++            Plan::Select(child)
++                if child.limit.is_none()
++                    && child.offset.is_none()
++                    && scalar_projection_can_be_pruned(child) =>
++            {
++                child.order_by.clear();
++                remove_unused_scalar_subqueries(child, true)?;
++            }
++            Plan::CompoundSelect {
++                left,
++                right_most,
++                order_by,
++                limit,
++                offset,
++            } if limit.is_none()
++                && offset.is_none()
++                && scalar_projection_can_be_pruned(right_most)
++                && left.iter().all(|(arm, operator)| {
++                    *operator == ast::CompoundOperator::UnionAll
++                        && scalar_projection_can_be_pruned(arm)
++                }) =>
++            {
++                *order_by = None;
++            }
++            _ => {}
++        }
++    }
++    Ok(())
++}
++
++fn keep_used_plan_columns(plan: &mut Plan, used: &ColumnUsedMask) -> Result<()> {
++    match plan {
++        Plan::Select(plan) if scalar_projection_can_be_pruned(plan) => {
++            keep_used_select_columns(plan, |column| used.get(column))?;
++        }
++        Plan::CompoundSelect {
++            left,
++            right_most,
++            order_by,
++            ..
++        } if scalar_projection_can_be_pruned(right_most)
++            && left.iter().all(|(plan, operator)| {
++                *operator == ast::CompoundOperator::UnionAll
++                    && scalar_projection_can_be_pruned(plan)
++            }) =>
++        {
++            // Every UNION ALL arm preserves the same result positions. Set
++            // operations that compare full rows cannot discard these values.
++            let is_used = |column| {
++                used.get(column)
++                    || order_by
++                        .as_ref()
++                        .is_some_and(|keys| keys.iter().any(|key| key.0 == column))
++            };
++            for (plan, _) in left {
++                keep_used_select_columns(plan, is_used)?;
++            }
++            keep_used_select_columns(right_most, is_used)?;
++        }
++        _ => {}
++    }
++    Ok(())
++}
++
++fn scalar_projection_can_be_pruned(plan: &SelectPlan) -> bool {
++    // These values affect row identity, grouping or separate scheduled work.
++    !plan.distinctness.is_distinct()
++        && plan.group_by.is_none()
++        && plan.aggregates.is_empty()
++        && plan.window.is_none()
++        && plan.values.is_empty()
++}
++
++fn keep_used_select_columns(plan: &mut SelectPlan, is_used: impl Fn(usize) -> bool) -> Result<()> {
++    for (column, result) in plan.result_columns.iter_mut().enumerate() {
++        let used_for_order = plan
++            .order_by
++            .iter()
++            .any(|(key, _, _)| crate::util::exprs_are_equivalent(key, &result.expr));
++        if !is_used(column) && !used_for_order {
++            result.expr = ast::Expr::Literal(ast::Literal::Null);
++        }
++    }
++    remove_unused_scalar_subqueries(plan, false)?;
++    propagate_plain_projection_demand(plan)?;
++    Ok(())
++}
++
++fn remove_unused_scalar_subqueries(plan: &mut SelectPlan, order_removed: bool) -> Result<()> {
++    // Result subqueries are scheduled separately from the expressions that read
++    // them. Remove their scheduled work only after checking every remaining
++    // expression in this ungrouped, non-window SELECT. Other origins stay live.
++    let mut referenced_subqueries = rustc_hash::FxHashSet::default();
++    for expr in plan
++        .result_columns
++        .iter()
++        .map(|result| &result.expr)
++        .chain(plan.where_clause.iter().map(|term| &term.expr))
++        .chain(plan.order_by.iter().map(|(expr, _, _)| expr.as_ref()))
++        .chain(plan.limit.as_deref())
++        .chain(plan.offset.as_deref())
++    {
++        walk_expr(expr, &mut |expr| -> Result<WalkControl> {
++            if let ast::Expr::SubqueryResult { subquery_id, .. } = expr {
++                referenced_subqueries.insert(*subquery_id);
++            }
++            Ok(WalkControl::Continue)
++        })?;
++    }
++    plan.non_from_clause_subqueries.retain(|subquery| {
++        (subquery.origin != SubqueryOrigin::SelectList
++            && !(order_removed && subquery.origin == SubqueryOrigin::SelectOrderBy))
++            || subquery.has_been_evaluated()
++            || referenced_subqueries.contains(&subquery.internal_id)
++    });
++    Ok(())
++}
++
++/// A plain projection can pass its reduced demand to the next derived table.
++/// Keep the existing masks for joins, searches, filters and scheduled work:
++/// those plans have consumers beyond the surviving result expressions.
++fn propagate_plain_projection_demand(plan: &mut SelectPlan) -> Result<()> {
++    if !plan.where_clause.is_empty()
+         || !plan.order_by.is_empty()
++        || plan.limit.is_some()
++        || plan.offset.is_some()
+         || !plan.non_from_clause_subqueries.is_empty()
+-        || !plan.values.is_empty()
+     {
+-        return;
++        return Ok(());
+     }
+-    for (column, result) in plan.result_columns.iter_mut().enumerate() {
+-        if !used.get(column) {
+-            result.expr = ast::Expr::Literal(ast::Literal::Null);
++    let [table] = plan.table_references.joined_tables_mut().as_mut_slice() else {
++        return Ok(());
++    };
++    if !matches!(
++        table.op,
++        Operation::Scan(super::plan::Scan::Subquery { .. })
++    ) || !matches!(table.table, Table::FromClauseSubquery(_))
++    {
++        return Ok(());
++    }
++    let mut used = ColumnUsedMask::default();
++    let mut counts = vec![0; table.columns().len()];
++    for result in &plan.result_columns {
++        match &result.expr {
++            ast::Expr::Column {
++                table: id, column, ..
++            } if *id == table.internal_id => {
++                used.set(*column)?;
++                counts[*column] += 1;
++            }
++            ast::Expr::Literal(ast::Literal::Null) => {}
++            _ => return Ok(()),
+         }
+     }
++    table.col_used_mask = used;
++    table.column_use_counts = counts;
++    Ok(())
+ }
+ 
+ /// Prepares the result columns of a parenthesized join group for the columns

@@ -1,0 +1,387 @@
+From 341b869a5645ecf12f9e82a13d631190b3af574e Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 17:41:33 +0000
+Subject: [PATCH] core: propagate cancellation through vacuum index builds
+
+Preserve INTERRUPT in blocking statement helpers, forward source execution control to export helpers, and poll cancellation during sorter comparisons including spilled chunks and merges. Compare callback cancellation with SQLite and exercise the same production-adapter regression over the KV model and both native engines.
+---
+ core/statement.rs                        |  10 +-
+ core/vdbe/execute.rs                     |   8 +-
+ core/vdbe/sorter.rs                      | 151 +++++++++++++++++++++--
+ core/vdbe/vacuum.rs                      |  42 ++++++-
+ docs/sql-reference/statements/vacuum.mdx |   6 +
+ 5 files changed, 197 insertions(+), 20 deletions(-)
+
+diff --git a/core/statement.rs b/core/statement.rs
+index fd2af1665..33754c4a6 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -1209,9 +1209,8 @@ impl Statement {
+                     self.pager.io.step()?
+                 }
+                 vdbe::StepResult::Row => continue,
+-                vdbe::StepResult::Interrupt | vdbe::StepResult::Busy => {
+-                    return Err(LimboError::Busy)
+-                }
++                vdbe::StepResult::Interrupt => return Err(LimboError::Interrupt),
++                vdbe::StepResult::Busy => return Err(LimboError::Busy),
+             }
+         }
+     }
+@@ -1228,9 +1227,8 @@ impl Statement {
+                     values.push(self.row().unwrap().get_values().cloned().collect());
+                     continue;
+                 }
+-                vdbe::StepResult::Interrupt | vdbe::StepResult::Busy => {
+-                    return Err(LimboError::Busy)
+-                }
++                vdbe::StepResult::Interrupt => return Err(LimboError::Interrupt),
++                vdbe::StepResult::Busy => return Err(LimboError::Busy),
+             }
+         }
+     }
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 46cd277ee..3156bf42c 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -10888,7 +10888,7 @@ pub fn op_sorter_open(
+         nulls_orders.push(*nulls);
+     }
+     let temp_store = connection.get_temp_store();
+-    let cursor = Sorter::new(
++    let mut cursor = Sorter::new(
+         &order,
+         collations,
+         nulls_orders,
+@@ -10897,6 +10897,7 @@ pub fn op_sorter_open(
+         pager.io.clone(),
+         temp_store,
+     )?;
++    cursor.set_execution_control(connection.clone(), state.query_deadline);
+     let cursors = &mut state.cursors;
+     cursors
+         .get_mut(*cursor_id)
+@@ -21659,6 +21660,11 @@ fn op_vacuum_into_inner(
+                 output_conn.set_reserved_bytes(reserved_space)?;
+ 
+                 mirror_symbols(connection, &output_conn);
++                crate::vdbe::vacuum::forward_vacuum_cancellation(
++                    connection.clone(),
++                    &output_conn,
++                    state.query_deadline,
++                );
+                 let source_custom_types = capture_custom_types(connection, source_db_id);
+ 
+                 let config = VacuumTargetBuildConfig {
+diff --git a/core/vdbe/sorter.rs b/core/vdbe/sorter.rs
+index 7406f449a..157781e26 100644
+--- a/core/vdbe/sorter.rs
++++ b/core/vdbe/sorter.rs
+@@ -150,6 +150,32 @@ enum InitChunkHeapState {
+ 
+ type ChunkHeapEntry = (Box<BoxedSortableRecord>, usize);
+ 
++#[derive(Default)]
++struct SorterExecutionControl {
++    connection: Option<Arc<crate::Connection>>,
++    deadline: Option<crate::MonotonicInstant>,
++    comparisons: u64,
++}
++
++impl SorterExecutionControl {
++    fn check(&mut self, io: &dyn IO) -> Result<()> {
++        let Some(connection) = &self.connection else {
++            return Ok(());
++        };
++        let previous = self.comparisons;
++        self.comparisons = previous.saturating_add(1);
++        if connection.is_interrupted()
++            || self
++                .deadline
++                .is_some_and(|deadline| io.current_time_monotonic() >= deadline)
++            || connection.should_interrupt_for_progress(previous, self.comparisons)
++        {
++            return Err(LimboError::Interrupt);
++        }
++        Ok(())
++    }
++}
++
+ pub struct Sorter {
+     /// Arena allocator for records - provides fast bump allocation and bulk deallocation.
+     /// All record data (payload bytes, key_values) is stored here for in-memory sorting.
+@@ -193,6 +219,7 @@ pub struct Sorter {
+     pending_completion: Option<(Completion, usize)>,
+     /// Temp storage mode (memory vs file) for spilled data
+     temp_store: crate::TempStore,
++    execution_control: SorterExecutionControl,
+ }
+ 
+ impl Sorter {
+@@ -237,6 +264,7 @@ impl Sorter {
+             init_chunk_heap_state: InitChunkHeapState::Start,
+             pending_completion: None,
+             temp_store,
++            execution_control: SorterExecutionControl::default(),
+         };
+         Ok(this)
+     }
+@@ -245,6 +273,25 @@ impl Sorter {
+         self.records.is_empty() && self.chunks.is_empty()
+     }
+ 
++    pub(crate) fn set_execution_control(
++        &mut self,
++        connection: Arc<crate::Connection>,
++        deadline: Option<crate::MonotonicInstant>,
++    ) {
++        self.execution_control.connection = Some(connection);
++        self.execution_control.deadline = deadline;
++    }
++
++    fn sort_records(&mut self) -> Result<()> {
++        let control = &mut self.execution_control;
++        let io = self.io.as_ref();
++        try_stable_sort_by(&mut self.records, |a, b| {
++            control.check(io)?;
++            // SAFETY: The arena owns these records and has not been reset.
++            unsafe { a.as_ref().try_cmp(b.as_ref()) }
++        })
++    }
++
+     pub const fn has_more(&self) -> bool {
+         self.current.is_some()
+     }
+@@ -258,10 +305,7 @@ impl Sorter {
+                         // Sort ascending then reverse - we pop from end so this gives ascending output.
+                         // NOTE: We can't just sort descending because stable sort preserves insertion
+                         // order for equal elements, and descending sort doesn't reverse equal elements.
+-                        // SAFETY: All pointers in records are valid (arena hasn't been reset).
+-                        try_stable_sort_by(&mut self.records, |a, b| unsafe {
+-                            a.as_ref().try_cmp(b.as_ref())
+-                        })?;
++                        self.sort_records()?;
+                         self.records.reverse();
+                         self.sort_state = SortState::Next;
+                     } else {
+@@ -479,9 +523,12 @@ impl Sorter {
+         }
+ 
+         // No pending IO - safe to pop from heap
+-        if let Some((next_record, chunk_idx)) =
+-            try_heap_pop(&mut self.chunk_heap, compare_chunk_entries)?
+-        {
++        let control = &mut self.execution_control;
++        let io = self.io.as_ref();
++        if let Some((next_record, chunk_idx)) = try_heap_pop(&mut self.chunk_heap, |a, b| {
++            control.check(io)?;
++            compare_chunk_entries(a, b)
++        })? {
+             if let Some(c) = self.push_to_chunk_heap(chunk_idx)? {
+                 self.pending_completion = Some((c, chunk_idx));
+             }
+@@ -499,6 +546,8 @@ impl Sorter {
+ 
+         match chunk.next()? {
+             ChunkNextResult::Done(Some(record)) => {
++                let control = &mut self.execution_control;
++                let io = self.io.as_ref();
+                 try_heap_push(
+                     &mut self.chunk_heap,
+                     (
+@@ -509,7 +558,10 @@ impl Sorter {
+                         )?),
+                         chunk_idx,
+                     ),
+-                    compare_chunk_entries,
++                    |a, b| {
++                        control.check(io)?;
++                        compare_chunk_entries(a, b)
++                    },
+                 )?;
+                 Ok(None)
+             }
+@@ -524,10 +576,7 @@ impl Sorter {
+             return Ok(None);
+         }
+ 
+-        // SAFETY: All pointers are valid (arena not reset).
+-        try_stable_sort_by(&mut self.records, |a, b| unsafe {
+-            a.as_ref().try_cmp(b.as_ref())
+-        })?;
++        self.sort_records()?;
+ 
+         let chunk_file = match &self.temp_file {
+             Some(temp_file) => temp_file.file.clone(),
+@@ -1108,6 +1157,84 @@ mod tests {
+         ChaCha8Rng,
+     };
+ 
++    fn controlled_sorter(buffer: usize) -> (Arc<dyn IO>, Arc<crate::Connection>, Sorter) {
++        let io: Arc<dyn IO> = Arc::new(crate::MemoryIO::new());
++        let db = crate::Database::open_file(
++            io.clone(),
++            ":memory:",
++            Arc::new(crate::dialect::cannot_parse::DialectThatCannotParse),
++        )
++        .unwrap();
++        let conn = db
++            .connect(crate::ConnectOpts::new(crate::SessionRole::Superuser))
++            .unwrap();
++        let mut sorter = Sorter::new(
++            &[SortOrder::Asc],
++            try_vec![CollationSeq::BINARY].unwrap(),
++            try_vec![None].unwrap(),
++            buffer,
++            64,
++            io.clone(),
++            crate::TempStore::Memory,
++        )
++        .unwrap();
++        sorter.set_execution_control(conn.clone(), None);
++        for n in 0..200 {
++            let values = try_vec![Value::from_i64((n * 3571) % 1024)].unwrap();
++            let record = ImmutableRecord::from_values(&values, 1).unwrap();
++            io.block(|| sorter.insert(&record)).unwrap();
++        }
++        (io, conn, sorter)
++    }
++
++    #[test]
++    fn cancelled_sort_and_expired_deadline_preserve_owned_records() {
++        for deadline in [false, true] {
++            let (io, conn, mut sorter) = controlled_sorter(1 << 20);
++            let count = sorter.records.len();
++            if deadline {
++                sorter.set_execution_control(
++                    conn.clone(),
++                    Some(crate::MonotonicInstant::from_nanos(0)),
++                );
++            } else {
++                conn.set_progress_handler(1, Some(Box::new(|| true)));
++            }
++            assert!(matches!(
++                io.block(|| sorter.sort()),
++                Err(LimboError::Interrupt)
++            ));
++            assert_eq!(sorter.records.len(), count);
++            conn.set_progress_handler(0, None);
++            sorter.set_execution_control(conn, None);
++            io.block(|| sorter.sort()).unwrap();
++            let mut seen = 0;
++            while sorter.has_more() {
++                seen += 1;
++                io.block(|| sorter.next()).unwrap();
++            }
++            assert_eq!(seen, count);
++        }
++    }
++
++    #[test]
++    fn cancelled_spill_sort_and_chunk_merge_preserve_heap_owners() {
++        let (io, conn, mut sorter) = controlled_sorter(64);
++        assert!(sorter.chunks.len() > 2);
++        conn.set_progress_handler(1, Some(Box::new(|| true)));
++        assert!(matches!(sorter.flush(), Err(LimboError::Interrupt)));
++        conn.set_progress_handler(0, None);
++        io.block(|| sorter.sort()).unwrap();
++        assert!(sorter.chunk_heap.len() > 2);
++        let before = sorter.chunk_heap.len();
++        conn.set_progress_handler(1, Some(Box::new(|| true)));
++        assert!(matches!(
++            io.block(|| sorter.next()),
++            Err(LimboError::Interrupt)
++        ));
++        assert_eq!(sorter.chunk_heap.len(), before);
++    }
++
+     fn get_seed() -> u64 {
+         std::env::var("SEED").map_or(
+             std::time::SystemTime::now()
+diff --git a/core/vdbe/vacuum.rs b/core/vdbe/vacuum.rs
+index f0246477c..043a0f6a3 100644
+--- a/core/vdbe/vacuum.rs
++++ b/core/vdbe/vacuum.rs
+@@ -3,7 +3,10 @@ mod ptrmap;
+ 
+ use crate::namespace::NamespaceId;
+ use crate::types::IOResultOr;
+-use std::sync::{atomic::Ordering, Arc};
++use std::sync::{
++    atomic::{AtomicU64, Ordering},
++    Arc,
++};
+ 
+ use crate::error::LimboError;
+ use crate::io::{Buffer, Completion, CompletionGroup, WriteBatch as IOWriteBatch};
+@@ -540,6 +543,26 @@ pub(crate) fn mirror_symbols(source: &Connection, target: &Connection) {
+     );
+ }
+ 
++/// Helper statements run on a separate connection but belong to the original
++/// VACUUM operation. Keep one progress count across helpers and sorter work.
++pub(crate) fn forward_vacuum_cancellation(
++    source: Arc<Connection>,
++    target: &Connection,
++    deadline: Option<crate::MonotonicInstant>,
++) {
++    let steps = AtomicU64::new(0);
++    target.set_progress_handler(
++        1,
++        Some(Box::new(move || {
++            let previous = steps.fetch_add(1, Ordering::Relaxed);
++            source.is_interrupted()
++                || deadline
++                    .is_some_and(|deadline| source.db.io.current_time_monotonic() >= deadline)
++                || source.should_interrupt_for_progress(previous, previous.wrapping_add(1))
++        })),
++    );
++}
++
+ /// Capture non-builtin custom type definitions from the source schema.
+ pub(crate) fn capture_custom_types(
+     source: &Connection,
+@@ -3191,6 +3214,23 @@ mod tests {
+         Ok(())
+     }
+ 
++    #[test]
++    fn vacuum_target_progress_uses_the_original_deadline() -> Result<()> {
++        let io: Arc<dyn IO> = Arc::new(MemoryIO::new());
++        let db = Database::open_file(io, ":memory:", Arc::new(DialectThatCannotParse))?;
++        let source = db.connect(ConnectOpts::new(SessionRole::Superuser))?;
++        let target = db.connect(ConnectOpts::new(SessionRole::Superuser))?;
++        forward_vacuum_cancellation(
++            source.clone(),
++            &target,
++            Some(MonotonicInstant::from_nanos(0)),
++        );
++        assert!(target.should_interrupt_for_progress(0, 1));
++        forward_vacuum_cancellation(source, &target, None);
++        assert!(!target.should_interrupt_for_progress(0, 1));
++        Ok(())
++    }
++
+     #[test]
+     fn finalize_vacuum_into_output_rejects_incomplete_checkpoint() -> Result<()> {
+         let io: Arc<dyn IO> = Arc::new(MemoryIO::new());
+diff --git a/docs/sql-reference/statements/vacuum.mdx b/docs/sql-reference/statements/vacuum.mdx
+index dddc436a7..b2d69684d 100644
+--- a/docs/sql-reference/statements/vacuum.mdx
++++ b/docs/sql-reference/statements/vacuum.mdx
+@@ -67,6 +67,12 @@ A short database or WAL write reports an I/O error instead of a panic. Success
+ requires the destination checkpoint to finish; a reader that prevents it returns
+ `BUSY`.
+ 
++Destination SQL helpers and index sorting observe the source connection's
++interrupt, progress handler and statement deadline. Sort comparisons count as
++approximate progress work, including sorting spilled chunks and merging them.
++Cancellation returns an interrupt error, rolls back private work and leaves the
++source connection available for another statement.
++
+ The remaining sections describe the native page-storage implementation.
+ 
+ ## Common Requirements
+-- 
+2.43.0
+

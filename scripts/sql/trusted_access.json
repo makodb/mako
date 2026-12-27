@@ -1,0 +1,29 @@
+[
+  {
+    "name": "trusted-access",
+    "source": "adapter",
+    "file": "c_function_access.c",
+    "headers": [
+      "c_function_access_cases.h"
+    ],
+    "modes": {
+      "origin-main": 264,
+      "origin-temp": 264,
+      "cached-stored": 135,
+      "cached-virtual": 135,
+      "cached-index": 135,
+      "cached-partial": 135,
+      "cached-check": 135,
+      "cached-default": 135,
+      "reopen": 60,
+      "edges-virtual-index": 84,
+      "edges-virtual-chain": 72,
+      "edges-stored-chain": 72,
+      "edges-replace-default": 72,
+      "edges-fk-default": 72
+    },
+    "guard": "MAKO_TEST_TRUSTED_CONFIG",
+    "paths": 1,
+    "void": false
+  }
+]

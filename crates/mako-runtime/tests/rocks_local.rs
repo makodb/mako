@@ -8,6 +8,8 @@ use mako_runtime::{
     wire::*,
 };
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+#[path = "support/unprepared_cleanup.rs"]
+mod unprepared_cleanup;
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::distributed::DistributedTerm;
 use sto_core::clock::MakoTimestamp;
@@ -27,6 +29,7 @@ fn target() -> Target {
 fn start(root: &Path, create: bool) -> (Arc<LocalLog>, Arc<Store>) {
     let schema = Schema::new(
         vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "rows".into(),
             kind: Kind::Governed,
@@ -98,6 +101,56 @@ fn stop(log: Arc<LocalLog>, store: Arc<Store>) {
     log.shutdown();
     drop(store);
     drop(log);
+}
+
+#[test]
+fn historical_and_certified_reads_cannot_share_an_attempt() {
+    let root = tempfile::tempdir().unwrap();
+    let (log, store) = start(root.path(), true);
+    for scoped in [false, true] {
+        for historical_first in [false, true] {
+            let snapshot = store.read_snapshot().unwrap();
+            let mut client = Client::new(
+                Arc::new(Network::default()),
+                BTreeMap::new(),
+                Stream { node: 0, worker: 1 },
+                0,
+                Duration::from_secs(5),
+            )
+            .unwrap();
+            let mut worker = store.database.worker().unwrap();
+            let mut tx = client.begin(store.clone(), &mut worker).unwrap();
+            let capture = |tx: &mut mako_runtime::client::Transaction<'_, '_>| {
+                if scoped {
+                    tx.capture_scoped_read_view(
+                        sto_core::protocol::write_reservations::Scope::new(1, vec![]).unwrap(),
+                    )
+                } else {
+                    tx.capture_read_view()
+                }
+            };
+            if historical_first {
+                tx.set_read_snapshot(snapshot).unwrap();
+                assert_eq!(capture(&mut tx).unwrap_err().code, ErrorCode::Invalid);
+                tx.abort().unwrap();
+            } else {
+                capture(&mut tx).unwrap();
+                assert_eq!(
+                    tx.set_read_snapshot(snapshot).unwrap_err().code,
+                    ErrorCode::Invalid
+                );
+                // Refusal leaves the certified reader and its original cut intact.
+                put(&store, b"bootstrap", b"later");
+                assert_eq!(
+                    tx.get(&target(), b"bootstrap").unwrap(),
+                    Some(b"seed".to_vec())
+                );
+                tx.commit().unwrap();
+                put(&store, b"bootstrap", b"seed");
+            }
+        }
+    }
+    stop(log, store);
 }
 
 #[test]

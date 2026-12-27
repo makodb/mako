@@ -183,6 +183,10 @@ impl Directory {
 }
 impl Drop for Directory {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("preserving failed manager fixture at {}", self.0.display());
+            return;
+        }
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }

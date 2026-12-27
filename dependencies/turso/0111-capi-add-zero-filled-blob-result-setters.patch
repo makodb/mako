@@ -1,0 +1,160 @@
+diff --git a/COMPAT.md b/COMPAT.md
+index 5e0c4ad21..3cb72465a 100644
+--- a/COMPAT.md
++++ b/COMPAT.md
+@@ -733,8 +733,8 @@ Modifiers:
+ | sqlite3_result_blob64        | ❌ No      |         |
+ | sqlite3_result_value         | ❌ No      |         |
+ | sqlite3_result_pointer       | ❌ No      |         |
+-| sqlite3_result_zeroblob      | ❌ No      |         |
+-| sqlite3_result_zeroblob64    | ❌ No      |         |
++| sqlite3_result_zeroblob | Partial | Values and length errors implemented; BLOB bytes are materialized. |
++| sqlite3_result_zeroblob64 | Partial | Values and length errors implemented; BLOB bytes are materialized. |
+ | sqlite3_result_error         | ❌ No      | Stub    |
+ | sqlite3_result_error16       | ❌ No      |         |
+ | sqlite3_result_error_code    | ❌ No      |         |
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 14d199b80..7dfe6fbff 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -368,6 +368,8 @@ void sqlite3_result_text(void *_context, const char *_text, int _len, void *_des
+ 
+ void sqlite3_result_blob(void *_context, const void *_blob, int _len, void *_destroy);
+ 
++void sqlite3_result_zeroblob(sqlite3_context *_context, int _len);
++int sqlite3_result_zeroblob64(sqlite3_context *_context, sqlite3_uint64 _len);
+ void sqlite3_result_value(sqlite3_context *_context, sqlite3_value *_value);
+ 
+ void sqlite3_result_error_code(sqlite3_context *_context, int _code);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index a86f5bb4c..48bf22347 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -3251,6 +3251,37 @@ pub unsafe extern "C" fn sqlite3_result_blob(
+     drop(buffer);
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_result_zeroblob(context: *mut ffi::c_void, len: ffi::c_int) {
++    sqlite3_result_zeroblob64(context, len.max(0) as u64);
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_result_zeroblob64(
++    context: *mut ffi::c_void,
++    len: u64,
++) -> ffi::c_int {
++    if context.is_null() {
++        return SQLITE_MISUSE;
++    }
++    let ctx = &mut *(context as *mut SqliteContext);
++    // Check the unsigned length before narrowing it or allocating the result.
++    if len > ctx.length_limit() as u64 {
++        ctx.set_length_error();
++        return SQLITE_TOOBIG;
++    }
++    let len = len as usize;
++    let mut bytes = Vec::new();
++    if bytes.try_reserve_exact(len).is_err() {
++        ctx.allocation_failed = true;
++        ctx.set_error(SQLITE_NOMEM, ExtValue::null());
++        return SQLITE_NOMEM;
++    }
++    bytes.resize(len, 0);
++    ctx.set_result(ExtValue::from_blob(bytes));
++    SQLITE_OK
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_result_value(context: *mut ffi::c_void, value: *mut ffi::c_void) {
+     if context.is_null() {
+diff --git a/bindings/c/tests/sqlite3_result_zeroblob_tests.c b/bindings/c/tests/sqlite3_result_zeroblob_tests.c
+new file mode 100644
+index 000000000..f1a6cd05d
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_zeroblob_tests.c
+@@ -0,0 +1,64 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static void (*zero32)(sqlite3_context *, int);
++static int (*zero64)(sqlite3_context *, sqlite3_uint64);
++static int wide, prior, length32, returned, destroyed, callback_destroyed;
++static sqlite3_uint64 length64;
++
++static void release(void *p) { destroyed++;free(p); }
++static void result(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argc;(void)argv;
++    if(prior==1) sqlite3_result_int(ctx,29);
++    if(prior==2) {
++        char *old=malloc(4);assert(old);memcpy(old,"old",4);
++        sqlite3_result_text(ctx,old,-1,release);
++    }
++    if(prior==3) sqlite3_result_error(ctx,"seed",-1);
++    returned=-100;
++    if(wide) returned=zero64(ctx,length64);
++    else zero32(ctx,length32);
++    callback_destroyed=destroyed;
++}
++
++int main(int argc, char **argv) {
++    int selected=argc>1 ? atoi(argv[1]) : -1;
++    setvbuf(stdout,NULL,_IONBF,0);
++    *(void **)(&zero32)=dlsym(RTLD_DEFAULT,"sqlite3_result_zeroblob");
++    *(void **)(&zero64)=dlsym(RTLD_DEFAULT,"sqlite3_result_zeroblob64");
++    printf("{\"zero32\":%d,\"zero64\":%d}\n",zero32!=NULL,zero64!=NULL);
++    if(!zero32 || !zero64) return 1;
++    const int sizes32[]={-7,0,1,3,31,32,63,64,65,INT_MAX};
++    const sqlite3_uint64 sizes64[]={0,1,3,31,32,63,64,65,INT_MAX,UINT64_MAX};
++    const int limits[]={0,1,32,64};
++    for(wide=0;wide<2;wide++) for(prior=0;prior<4;prior++) {
++        if(selected>=0 && selected!=wide*4+prior) continue;
++        sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);
++        assert(sqlite3_create_function_v2(db,"f",0,SQLITE_UTF8,NULL,result,NULL,NULL,NULL)==SQLITE_OK);
++        int original_limit=sqlite3_limit(db,SQLITE_LIMIT_LENGTH,-1);
++        for(int limit=0;limit<4;limit++) for(int n=0;n<10;n++) {
++        sqlite3_limit(db,SQLITE_LIMIT_LENGTH,original_limit);
++        sqlite3_stmt *s=NULL;assert(sqlite3_prepare_v2(db,"SELECT f()",-1,&s,NULL)==SQLITE_OK);
++        sqlite3_limit(db,SQLITE_LIMIT_LENGTH,limits[limit]);
++        length32=sizes32[n];length64=sizes64[n];destroyed=0;callback_destroyed=-1;
++        int rc=sqlite3_step(s),detail=sqlite3_extended_errcode(db),type=-1,bytes=-1,zeros=-1;
++        if(rc==SQLITE_ROW) {
++            type=sqlite3_column_type(s,0);bytes=sqlite3_column_bytes(s,0);
++            const unsigned char *p=sqlite3_column_blob(s,0);zeros=1;
++            assert(bytes<=64);
++            for(int i=0;i<bytes;i++) if(p[i]!=0) zeros=0;
++        }
++        int after_step=destroyed,reset=sqlite3_reset(s),after_reset=destroyed;
++        int finalize=sqlite3_finalize(s);
++        printf("{\"wide\":%d,\"prior\":%d,\"limit\":%d,\"n\":%d,\"step\":%d,\"detail\":%d,\"returned\":%d,\"type\":%d,\"bytes\":%d,\"zeros\":%d,\"callback_destroyed\":%d,\"step_destroyed\":%d,\"reset\":%d,\"reset_destroyed\":%d,\"finalize\":%d,\"final_destroyed\":%d}\n",wide,prior,limits[limit],n,rc,detail,returned,type,bytes,zeros,callback_destroyed,after_step,reset,after_reset,finalize,destroyed);
++        }
++        assert(sqlite3_close(db)==SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 154081c27..8c0e660a5 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -158,3 +158,15 @@ its statement while preserving earlier writes. An explicit transaction or other
+ active statement can still retain those writes. Closing an invalidated handle
+ releases it. Subsequent read/write/reopen calls fail with `SQLITE_ABORT`, except
+ that invalid byte ranges continue to return `SQLITE_ERROR` first.
++
++## Zero-filled callback results
++
++The C API provides `sqlite3_result_zeroblob` and `sqlite3_result_zeroblob64`.
++Both replace the callback result with a BLOB containing zero bytes. A negative
++length passed to the 32-bit function produces an empty BLOB. The 64-bit function
++checks the connection's length limit before narrowing the length and returns
++`SQLITE_TOOBIG` when the result exceeds that limit. Ordinary result replacement
++preserves an error code already set by the callback.
++
++This frontend materializes the BLOB bytes, so result memory grows with the
++requested length. It does not provide SQLite's fixed-memory zero-BLOB storage.

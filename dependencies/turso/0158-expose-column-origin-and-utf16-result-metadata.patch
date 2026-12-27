@@ -1,0 +1,493 @@
+From 043d753403846c53dcb3a7846a62aeb706445a56 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 00:43:03 +0000
+Subject: [PATCH] c: expose column origin and UTF-16 result metadata
+
+Resolve each result column once when publishing the statement metadata snapshot. Convert strings on demand and retain both encodings across callbacks until the next schema recompile or finalization.
+---
+ bindings/c/include/sqlite3.h                  |   7 +
+ bindings/c/src/column_metadata.rs             | 129 ++++++++++++++++++
+ bindings/c/src/lib.rs                         |  91 +-----------
+ bindings/c/tests/prepare16_allocation.rs      |  28 ++++
+ .../c/tests/sqlite3_metadata_lifetime_tests.c |  36 ++++-
+ .../c/tests/sqlite3_scalar_origin_tests.c     |   2 +
+ core/statement.rs                             |  19 ++-
+ core/statement/access.rs                      |   6 +-
+ docs/sql-reference/compatibility.mdx          |   8 ++
+ 9 files changed, 231 insertions(+), 95 deletions(-)
+ create mode 100644 bindings/c/src/column_metadata.rs
+
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 3baa4894c..4f28e0683 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -358,6 +358,13 @@ const char *sqlite3_column_decltype(sqlite3_stmt *_stmt, int _idx);
+ const char *sqlite3_column_name(sqlite3_stmt *_stmt, int _idx);
+ 
+ const char *sqlite3_column_table_name(sqlite3_stmt *_stmt, int _idx);
++const char *sqlite3_column_database_name(sqlite3_stmt *_stmt, int _idx);
++const char *sqlite3_column_origin_name(sqlite3_stmt *_stmt, int _idx);
++const void *sqlite3_column_name16(sqlite3_stmt *_stmt, int _idx);
++const void *sqlite3_column_decltype16(sqlite3_stmt *_stmt, int _idx);
++const void *sqlite3_column_table_name16(sqlite3_stmt *_stmt, int _idx);
++const void *sqlite3_column_database_name16(sqlite3_stmt *_stmt, int _idx);
++const void *sqlite3_column_origin_name16(sqlite3_stmt *_stmt, int _idx);
+ 
+ int sqlite3_column_int(sqlite3_stmt *stmt, int idx);
+ int64_t sqlite3_column_int64(sqlite3_stmt *_stmt, int _idx);
+diff --git a/bindings/c/src/column_metadata.rs b/bindings/c/src/column_metadata.rs
+new file mode 100644
+index 000000000..70aa2fab8
+--- /dev/null
++++ b/bindings/c/src/column_metadata.rs
+@@ -0,0 +1,129 @@
++//! Metadata remains available to callbacks while the VM is mutably borrowed.
++use super::*;
++use std::collections::HashMap;
++
++#[derive(Clone, Copy, Hash, PartialEq, Eq)]
++enum Field {
++    Name,
++    DeclaredType,
++    Table,
++    Database,
++    Origin,
++}
++
++type Strings<T> = HashMap<(usize, Field), Vec<T>>;
++
++pub(super) struct ColumnMetadataCache {
++    metadata: Arc<turso_core::StatementMetadata>,
++    utf8: Strings<u8>,
++    utf16: Strings<u16>,
++}
++
++// Each returned pointer refers to a separate buffer. Growing either map
++// moves the vectors but never their allocations. If conversion fails, leave
++// the cache empty for that field and return NULL without changing db errors.
++fn string<T: Default>(
++    strings: &mut Strings<T>,
++    key: (usize, Field),
++    text: &str,
++    units: impl Iterator<Item = T>,
++) -> Option<*const T> {
++    if let Some(existing) = strings.get(&key) {
++        return Some(existing.as_ptr());
++    }
++    if text.as_bytes().contains(&0) {
++        return None;
++    }
++    strings.try_reserve(1).ok()?;
++    let mut result = Vec::new();
++    // The number of UTF-16 units never exceeds the UTF-8 byte length.
++    result.try_reserve_exact(text.len() + 1).ok()?;
++    result.extend(units);
++    result.push(T::default());
++    let ptr = result.as_ptr();
++    strings.insert(key, result);
++    Some(ptr)
++}
++
++unsafe fn get(
++    stmt: *mut sqlite3_stmt,
++    idx: ffi::c_int,
++    field: Field,
++    wide: bool,
++) -> Option<*const ffi::c_void> {
++    let _api = enter_stmt(stmt);
++    let stmt = stmt.as_ref()?;
++    let index = usize::try_from(idx).ok()?;
++    let metadata = stmt.access.metadata();
++    let column = metadata.columns.get(index)?;
++    let text = match field {
++        Field::Name => &column.name,
++        Field::DeclaredType => column.declared_type.as_ref()?,
++        Field::Table => column.table_name.as_ref()?,
++        Field::Database => column.database_name.as_ref()?,
++        Field::Origin => column.origin_name.as_ref()?,
++    };
++    // Reprepare publishes a new metadata snapshot before callbacks run.
++    let slot = &mut *stmt.column_metadata.get();
++    if slot
++        .as_ref()
++        .is_none_or(|cache| !Arc::ptr_eq(&cache.metadata, &metadata))
++    {
++        *slot = Some(ColumnMetadataCache {
++            metadata: metadata.clone(),
++            utf8: HashMap::new(),
++            utf16: HashMap::new(),
++        });
++    }
++    let cache = slot.as_mut()?;
++    let key = (index, field);
++    if wide {
++        Some(string(&mut cache.utf16, key, text, text.encode_utf16())?.cast())
++    } else {
++        Some(string(&mut cache.utf8, key, text, text.bytes())?.cast())
++    }
++}
++
++macro_rules! accessors {
++    ($name:ident, $wide:ident, $field:ident) => {
++        #[no_mangle]
++        pub unsafe extern "C" fn $name(
++            stmt: *mut sqlite3_stmt,
++            idx: ffi::c_int,
++        ) -> *const ffi::c_char {
++            get(stmt, idx, Field::$field, false)
++                .unwrap_or(std::ptr::null())
++                .cast()
++        }
++
++        #[no_mangle]
++        pub unsafe extern "C" fn $wide(
++            stmt: *mut sqlite3_stmt,
++            idx: ffi::c_int,
++        ) -> *const ffi::c_void {
++            get(stmt, idx, Field::$field, true).unwrap_or(std::ptr::null())
++        }
++    };
++}
++
++accessors!(sqlite3_column_name, sqlite3_column_name16, Name);
++accessors!(
++    sqlite3_column_decltype,
++    sqlite3_column_decltype16,
++    DeclaredType
++);
++accessors!(
++    sqlite3_column_table_name,
++    sqlite3_column_table_name16,
++    Table
++);
++accessors!(
++    sqlite3_column_database_name,
++    sqlite3_column_database_name16,
++    Database
++);
++accessors!(
++    sqlite3_column_origin_name,
++    sqlite3_column_origin_name16,
++    Origin
++);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 6e5d479fa..3611dfce0 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -30,6 +30,9 @@ pub use collation_factory::{
+     sqlite3_collation_needed, sqlite3_collation_needed16, sqlite3_create_collation,
+     sqlite3_create_collation16,
+ };
++mod column_metadata;
++use column_metadata::ColumnMetadataCache;
++pub use column_metadata::*;
+ mod function_registration;
+ mod prepare16;
+ mod scalar;
+@@ -465,38 +468,6 @@ pub struct sqlite3_stmt {
+     column_metadata: UnsafeCell<Option<ColumnMetadataCache>>,
+ }
+ 
+-struct ColumnMetadataCache {
+-    metadata: Arc<turso_core::StatementMetadata>,
+-    columns: Vec<ColumnMetadataStrings>,
+-}
+-
+-struct ColumnMetadataStrings {
+-    name: Option<CString>,
+-    declared_type: Option<CString>,
+-    table_name: Option<CString>,
+-}
+-
+-impl ColumnMetadataCache {
+-    fn new(metadata: Arc<turso_core::StatementMetadata>) -> Self {
+-        let columns = metadata
+-            .columns
+-            .iter()
+-            .map(|column| ColumnMetadataStrings {
+-                name: CString::new(column.name.as_str()).ok(),
+-                declared_type: column
+-                    .declared_type
+-                    .as_deref()
+-                    .and_then(|value| CString::new(value).ok()),
+-                table_name: column
+-                    .table_name
+-                    .as_deref()
+-                    .and_then(|value| CString::new(value).ok()),
+-            })
+-            .collect();
+-        Self { metadata, columns }
+-    }
+-}
+-
+ struct BindingOwner {
+     destroy: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
+     value: *mut ffi::c_void,
+@@ -2955,62 +2926,6 @@ pub unsafe extern "C" fn sqlite3_column_count(stmt: *mut sqlite3_stmt) -> ffi::c
+     access.metadata().columns.len() as ffi::c_int
+ }
+ 
+-#[no_mangle]
+-pub unsafe extern "C" fn sqlite3_column_decltype(
+-    stmt: *mut sqlite3_stmt,
+-    idx: ffi::c_int,
+-) -> *const ffi::c_char {
+-    let _api = unsafe { enter_stmt(stmt) };
+-    column_metadata(stmt, idx, |column| &column.declared_type)
+-}
+-
+-#[no_mangle]
+-pub unsafe extern "C" fn sqlite3_column_name(
+-    stmt: *mut sqlite3_stmt,
+-    idx: ffi::c_int,
+-) -> *const ffi::c_char {
+-    let _api = unsafe { enter_stmt(stmt) };
+-    column_metadata(stmt, idx, |column| &column.name)
+-}
+-
+-#[no_mangle]
+-pub unsafe extern "C" fn sqlite3_column_table_name(
+-    stmt: *mut sqlite3_stmt,
+-    idx: ffi::c_int,
+-) -> *const ffi::c_char {
+-    let _api = unsafe { enter_stmt(stmt) };
+-    column_metadata(stmt, idx, |column| &column.table_name)
+-}
+-
+-// The caller holds connection admission. This helper has no callbacks and
+-// borrows only the C string cache, never the executing statement state.
+-unsafe fn column_metadata(
+-    stmt: *mut sqlite3_stmt,
+-    idx: ffi::c_int,
+-    field: fn(&ColumnMetadataStrings) -> &Option<CString>,
+-) -> *const ffi::c_char {
+-    if stmt.is_null() {
+-        return std::ptr::null();
+-    }
+-    let Ok(index) = usize::try_from(idx) else {
+-        return std::ptr::null();
+-    };
+-    let metadata = (*stmt).access.metadata();
+-    if index >= metadata.columns.len() {
+-        return std::ptr::null();
+-    }
+-    let cache = &mut *(*stmt).column_metadata.get();
+-    if cache
+-        .as_ref()
+-        .is_none_or(|cache| !Arc::ptr_eq(&cache.metadata, &metadata))
+-    {
+-        *cache = Some(ColumnMetadataCache::new(metadata));
+-    }
+-    field(&cache.as_ref().unwrap().columns[index])
+-        .as_ref()
+-        .map_or(std::ptr::null(), |value| value.as_ptr())
+-}
+-
+ /// Returns the value at column `idx` of the current row, or None when there
+ /// is no current row or the index is out of range.
+ unsafe fn column_value(stmt: *mut sqlite3_stmt, idx: ffi::c_int) -> Option<&'static Value> {
+diff --git a/bindings/c/tests/prepare16_allocation.rs b/bindings/c/tests/prepare16_allocation.rs
+index a5e768bc6..b6743e6b2 100644
+--- a/bindings/c/tests/prepare16_allocation.rs
++++ b/bindings/c/tests/prepare16_allocation.rs
+@@ -94,6 +94,34 @@ fn failed_conversion_preserves_tail_and_allows_retry() {
+         assert_eq!(code, SQLITE_NOMEM);
+         assert_eq!(sqlite3_complete16(complete.as_ptr().cast()), 1);
+ 
++        // A failed metadata conversion must leave the diagnostic and
++        // other cached strings unchanged. The next read retries it.
++        let alias = "x".repeat(1073);
++        let query = std::ffi::CString::new(format!("SELECT 42 AS {alias}")).unwrap();
++        let mut stmt = ptr::null_mut();
++        assert_eq!(
++            sqlite3_prepare_v2(db, query.as_ptr(), -1, &mut stmt, ptr::null_mut()),
++            SQLITE_OK
++        );
++        let narrow = sqlite3_column_name(stmt, 0);
++        assert!(!narrow.is_null());
++        FAILURES.store(0, Ordering::SeqCst);
++        FAIL_SIZE.store((alias.len() + 1) * 2, Ordering::SeqCst);
++        let wide = sqlite3_column_name16(stmt, 0);
++        FAIL_SIZE.store(0, Ordering::SeqCst);
++        assert_eq!(FAILURES.load(Ordering::SeqCst), 1);
++        assert!(wide.is_null());
++        assert_eq!(sqlite3_errcode(db), SQLITE_OK);
++        assert_eq!(sqlite3_column_name(stmt, 0), narrow);
++        let wide = sqlite3_column_name16(stmt, 0);
++        assert!(!wide.is_null());
++        let expected: Vec<u16> = alias.encode_utf16().chain(Some(0)).collect();
++        assert_eq!(
++            std::slice::from_raw_parts(wide.cast::<u16>(), expected.len()),
++            expected
++        );
++        assert_eq!(sqlite3_finalize(stmt), SQLITE_OK);
++
+         // Name conversion uses the same UTF-16 allocation rule. Failure
+         // must leave the existing builtin intact and allow a fresh attempt.
+         let name: Vec<u16> = "length".encode_utf16().chain(Some(0)).collect();
+diff --git a/bindings/c/tests/sqlite3_metadata_lifetime_tests.c b/bindings/c/tests/sqlite3_metadata_lifetime_tests.c
+index a1ef4d4dc..401faf636 100644
+--- a/bindings/c/tests/sqlite3_metadata_lifetime_tests.c
++++ b/bindings/c/tests/sqlite3_metadata_lifetime_tests.c
+@@ -1,20 +1,44 @@
+ #include <sqlite3.h>
+ #include <assert.h>
+ #include <stdio.h>
++#include <stdint.h>
+ #include <string.h>
+ 
+ static sqlite3_stmt *statement;
+ static int callback_count;
+ 
++static void show16(const void *value) {
++    if (!value) { fputs("null", stdout); return; }
++    assert((uintptr_t)value % _Alignof(uint16_t) == 0);
++    putchar('"');
++    for (const uint16_t *p=value; *p; ++p) printf("%04x", (unsigned)*p);
++    putchar('"');
++}
++
+ static void show(const char *phase) {
+     int count=sqlite3_column_count(statement);
+     for (int i=0;i<count;i++) {
+         const char *name=sqlite3_column_name(statement,i);
+         const char *type=sqlite3_column_decltype(statement,i);
+         const char *table=sqlite3_column_table_name(statement,i);
+-        printf("{\"phase\":\"%s\",\"index\":%d,\"name_present\":%d,\"name\":\"%s\",\"type_present\":%d,\"type\":\"%s\",\"table_present\":%d,\"table\":\"%s\"}\n",
++        const char *database=sqlite3_column_database_name(statement,i);
++        const char *origin=sqlite3_column_origin_name(statement,i);
++        printf("{\"database_present\":%d,\"database\":\"%s\",\"origin_present\":%d,\"origin\":\"%s\",",
++               database!=NULL,database?database:"",origin!=NULL,origin?origin:"");
++        printf("\"phase\":\"%s\",\"index\":%d,\"name_present\":%d,\"name\":\"%s\",\"type_present\":%d,\"type\":\"%s\",\"table_present\":%d,\"table\":\"%s\",",
+             phase,i,name!=NULL,name?name:"",type!=NULL,type?type:"",table!=NULL,table?table:"");
++        fputs("\"name16\":", stdout); show16(sqlite3_column_name16(statement,i));
++        fputs(",\"type16\":", stdout); show16(sqlite3_column_decltype16(statement,i));
++        fputs(",\"table16\":", stdout); show16(sqlite3_column_table_name16(statement,i));
++        fputs(",\"database16\":", stdout); show16(sqlite3_column_database_name16(statement,i));
++        fputs(",\"origin16\":", stdout); show16(sqlite3_column_origin_name16(statement,i));
++        puts("}");
+     }
++    assert(sqlite3_column_name16(statement,-1)==NULL);
++    assert(sqlite3_column_decltype16(statement,count)==NULL);
++    assert(sqlite3_column_table_name16(statement,-1)==NULL);
++    assert(sqlite3_column_database_name16(statement,count)==NULL);
++    assert(sqlite3_column_origin_name16(statement,-1)==NULL);
+     assert(sqlite3_column_name(statement,-1)==NULL);
+     assert(sqlite3_column_name(statement,count)==NULL);
+     assert(sqlite3_column_decltype(statement,-1)==NULL);
+@@ -34,7 +58,10 @@ int main(int argc,char **argv) {
+     assert(sqlite3_create_function_v2(db,"inspect",0,SQLITE_UTF8,NULL,inspect,NULL,NULL,NULL)==SQLITE_OK);
+     assert(sqlite3_exec(db,"CREATE TABLE t(a INTEGER,b TEXT); INSERT INTO t VALUES(1,'row'); CREATE TABLE \"\"(\"\" TEXT); INSERT INTO \"\" VALUES('empty');",NULL,NULL,NULL)==SQLITE_OK);
+     const char *sql;
+-    if (!strcmp(mode,"empty-alias")) sql="SELECT 1 AS \"\",a AS \"\" FROM t";
++    if (!strcmp(mode,"unicode")) {
++        assert(sqlite3_exec(db,"CREATE TABLE 表(列 TEXT); INSERT INTO 表 VALUES('row')",NULL,NULL,NULL)==SQLITE_OK);
++        sql="SELECT 列 AS 𐐀é,列||列 AS 結果 FROM 表";
++    } else if (!strcmp(mode,"empty-alias")) sql="SELECT 1 AS \"\",a AS \"\" FROM t";
+     else if (!strcmp(mode,"empty-table")) sql="SELECT * FROM \"\"";
+     else if (!strcmp(mode,"reprepare")) sql="SELECT inspect() AS observed,* FROM t";
+     else sql="SELECT a,b,a+1 AS expression FROM t";
+@@ -46,8 +73,13 @@ int main(int argc,char **argv) {
+         const char *name=sqlite3_column_name(statement,0);
+         const char *type=sqlite3_column_decltype(statement,0);
+         const char *table=sqlite3_column_table_name(statement,0);
++        const void *origin=sqlite3_column_origin_name16(statement,0);
++        const void *database=sqlite3_column_database_name16(statement,0);
++        assert(origin && database);
+         int same_name=1,same_type=1,same_table=1;
+         for (int i=0;i<10000;i++) {
++            assert(origin==sqlite3_column_origin_name16(statement,0));
++            assert(database==sqlite3_column_database_name16(statement,0));
+             same_name &= name==sqlite3_column_name(statement,0);
+             same_type &= type==sqlite3_column_decltype(statement,0);
+             same_table &= table==sqlite3_column_table_name(statement,0);
+diff --git a/bindings/c/tests/sqlite3_scalar_origin_tests.c b/bindings/c/tests/sqlite3_scalar_origin_tests.c
+index 3ac5d836a..8fda621f5 100644
+--- a/bindings/c/tests/sqlite3_scalar_origin_tests.c
++++ b/bindings/c/tests/sqlite3_scalar_origin_tests.c
+@@ -194,6 +194,8 @@ static void metadata(sqlite3_stmt *stmt, size_t number, int stage, int step) {
+         fputs("{\"name\":", stdout); text_or_null(sqlite3_column_name(stmt, i));
+         fputs(",\"type\":", stdout); text_or_null(sqlite3_column_decltype(stmt, i));
+         fputs(",\"table\":", stdout); text_or_null(sqlite3_column_table_name(stmt, i));
++        fputs(",\"origin\":", stdout); text_or_null(sqlite3_column_origin_name(stmt, i));
++        fputs(",\"database\":", stdout); text_or_null(sqlite3_column_database_name(stmt, i));
+         if (step == SQLITE_ROW) {
+             printf(",\"value_type\":%d,\"value\":", sqlite3_column_type(stmt, i));
+             text_or_null((const char *)sqlite3_column_text(stmt, i));
+diff --git a/core/statement.rs b/core/statement.rs
+index 72f601da4..c40c36514 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -496,10 +496,21 @@ impl Statement {
+             readonly: self.program.is_readonly(),
+             parameters: self.program.parameters.clone(),
+             columns: (0..self.num_columns())
+-                .map(|i| StatementColumnMetadata {
+-                    name: self.get_column_name(i).into_owned(),
+-                    declared_type: self.get_column_decltype(i),
+-                    table_name: self.get_column_table_name(i).map(Cow::into_owned),
++                .map(|i| {
++                    let name = self.get_column_name(i).into_owned();
++                    match self.get_column_origin(i) {
++                        Some(origin) => StatementColumnMetadata {
++                            name,
++                            declared_type: origin.declared_type,
++                            database_name: origin.database,
++                            table_name: Some(origin.table),
++                            origin_name: Some(origin.column),
++                        },
++                        None => StatementColumnMetadata {
++                            name,
++                            ..Default::default()
++                        },
++                    }
+                 })
+                 .collect(),
+             sql: self.get_sql().to_owned(),
+diff --git a/core/statement/access.rs b/core/statement/access.rs
+index 4caac671e..8aaae5881 100644
+--- a/core/statement/access.rs
++++ b/core/statement/access.rs
+@@ -103,11 +103,13 @@ impl Bindings {
+     }
+ }
+ 
+-#[derive(Debug)]
++#[derive(Debug, Default)]
+ pub struct StatementColumnMetadata {
+     pub name: String,
+     pub declared_type: Option<String>,
+     pub table_name: Option<String>,
++    pub database_name: Option<String>,
++    pub origin_name: Option<String>,
+ }
+ 
+ #[derive(Debug)]
+@@ -236,6 +238,8 @@ mod tests {
+                 name: name.to_owned(),
+                 declared_type: Some("INTEGER".to_owned()),
+                 table_name: None,
++                database_name: None,
++                origin_name: None,
+             }],
+             sql: "SELECT :p".to_owned(),
+             markers: Some(vec![7..9]),
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 1599f45f8..4e2e342cb 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -418,3 +418,11 @@ rules as `sqlite3_complete`. A byte order mark overrides native order.
+ `sqlite3_is_interrupted` exposes an interrupt request even when idle. The next
+ prepare or execution with no active statements clears the flag. Reading the
+ flag does not clear it or wait for a running statement to finish.
++
++## Result column metadata
++
++The C binding exposes column names, declared types and source database,
++table and column names in UTF-8 and native UTF-16. Expressions without a
++source column return NULL for origin fields. Schema recompilation refreshes
++the statement metadata available to callbacks. Copy strings needed beyond
++recompilation or finalization.
+-- 
+2.43.0
+

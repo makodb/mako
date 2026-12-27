@@ -2793,7 +2793,12 @@ extern "C" mt_status mako_row_index_scan(mt_tree *tree, mt_thread *thread,
         tree->native.rsearch_range_call_bounded(start, make_key(lower->key, lower->key_length), collector);
       else tree->native.rsearch_range_call_unbounded(start, collector);
     }
-    *count = collector.count; *leaf_count = collector.leaf_count; *end = collector.end;
-    return collector.overflow ? MT_ERR_OUT_OF_MEMORY : MT_OK;
+    *count = collector.count; *leaf_count = collector.leaf_count;
+    // Each returned row has all of its leaf observations: invoke() refuses
+    // the next row after on_resp_node() exhausts the observation buffer.
+    // Return that complete prefix as a short page. Its last key lets the
+    // caller resume without discarding a phantom-protection observation.
+    *end = collector.end && !collector.overflow;
+    return collector.overflow && !collector.count ? MT_ERR_OUT_OF_MEMORY : MT_OK;
   });
 }

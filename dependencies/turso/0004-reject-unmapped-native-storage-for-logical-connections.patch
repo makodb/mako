@@ -1,0 +1,627 @@
+diff --git a/core/attach.rs b/core/attach.rs
+index 49f350863..8240504ad 100644
+--- a/core/attach.rs
++++ b/core/attach.rs
+@@ -449,6 +449,7 @@ impl Connection {
+         state: &mut AttachDatabaseState,
+     ) -> IOResultOr<()> {
+         self.dialect_ref().validate_attach()?;
++        self.require_native_storage("ATTACH")?;
+         loop {
+             match state {
+                 AttachDatabaseState::Start => {
+diff --git a/core/connection.rs b/core/connection.rs
+index 8d370fa4f..1d30ae2f1 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -848,6 +848,7 @@ impl Connection {
+     }
+ 
+     pub(crate) fn ensure_temp_database(&self) -> Result<()> {
++        self.require_native_storage("TEMP tables")?;
+         if self.has_temp_database() {
+             return Ok(());
+         }
+@@ -1960,6 +1961,7 @@ impl Connection {
+     /// Read schema version at current transaction
+     #[cfg(all(feature = "fs", feature = "conn_raw_api"))]
+     pub fn read_schema_version(&self) -> Result<u32> {
++        self.require_native_storage("raw schema version access")?;
+         let pager = self.pager.load();
+         pager
+             .io
+@@ -1973,6 +1975,7 @@ impl Connection {
+     /// Write transaction must be opened in advance - otherwise method will panic
+     #[cfg(all(feature = "fs", feature = "conn_raw_api"))]
+     pub fn write_schema_version(self: &Arc<Connection>, version: u32) -> Result<()> {
++        self.require_native_storage("raw schema version access")?;
+         let TransactionState::Write { .. } = self.get_tx_state() else {
+             return Err(LimboError::InternalError(
+                 "write_schema_version must be called from within Write transaction".to_string(),
+@@ -2088,16 +2091,19 @@ impl Connection {
+     /// (so, if concurrent connection wrote something to the WAL - this method will not see this change)
+     #[cfg(all(feature = "fs", feature = "conn_raw_api"))]
+     pub fn wal_changed_pages_after(&self, frame_watermark: u64) -> Result<Vec<u32>> {
++        self.require_native_storage("raw WAL access")?;
+         self.pager.load().wal_changed_pages_after(frame_watermark)
+     }
+ 
+     #[cfg(all(feature = "fs", feature = "conn_raw_api"))]
+     pub fn wal_state(&self) -> Result<WalState> {
++        self.require_native_storage("raw WAL access")?;
+         self.pager.load().wal_state()
+     }
+ 
+     #[cfg(all(feature = "fs", feature = "conn_raw_api"))]
+     pub fn wal_get_frame(&self, frame_no: u64, frame: &mut [u8]) -> Result<WalFrameInfo> {
++        self.require_native_storage("raw WAL access")?;
+         use crate::storage::sqlite3_ondisk::parse_wal_frame_header;
+         use crate::Buffer;
+ 
+@@ -2127,12 +2133,14 @@ impl Connection {
+     /// If attempt to write frame at the position `frame_no` will create gap in the WAL - method will return error
+     #[cfg(all(feature = "fs", feature = "conn_raw_api"))]
+     pub fn wal_insert_frame(&self, frame_no: u64, frame: &[u8]) -> Result<WalFrameInfo> {
++        self.require_native_storage("raw WAL access")?;
+         self.pager.load().wal_insert_frame(frame_no, frame)
+     }
+ 
+     /// Start WAL session by initiating read+write transaction for this connection
+     #[cfg(all(feature = "fs", feature = "conn_raw_api"))]
+     pub fn wal_insert_begin(&self) -> Result<()> {
++        self.require_native_storage("raw WAL access")?;
+         let pager = self.pager.load();
+         pager.begin_read_tx()?;
+         // Sync-engine drives WAL maintenance explicitly: any auto-restart of
+@@ -2159,6 +2167,7 @@ impl Connection {
+     /// All frames written after last commit frame (db_size > 0) within the session will be rolled back
+     #[cfg(all(feature = "fs", feature = "conn_raw_api"))]
+     pub fn wal_insert_end(self: &Arc<Connection>, force_commit: bool) -> Result<()> {
++        self.require_native_storage("raw WAL access")?;
+         use crate::{return_if_io, types::IOResult};
+ 
+         {
+@@ -2225,6 +2234,7 @@ impl Connection {
+ 
+     /// Flush dirty pages to disk.
+     pub fn cacheflush(&self) -> Result<Vec<Completion>> {
++        self.require_native_storage("page cache flush")?;
+         if self.is_closed() {
+             return Err(LimboError::InternalError("Connection closed".to_string()));
+         }
+@@ -2233,6 +2243,7 @@ impl Connection {
+     }
+ 
+     pub fn checkpoint(self: &Arc<Self>, mode: CheckpointMode) -> Result<CheckpointResult> {
++        self.require_native_storage("WAL checkpoint")?;
+         use crate::mvcc::database::CheckpointStateMachine;
+         use crate::state_machine::{StateTransition, TransitionResult};
+         if self.is_closed() {
+@@ -2388,6 +2399,7 @@ impl Connection {
+     /// monotonically, otherwise new connections can re-adopt stale metadata.
+     #[cfg(feature = "conn_raw_api")]
+     pub fn publish_schema_after_external_restore(&self) -> Result<()> {
++        self.require_native_storage("external page restore")?;
+         if self.get_tx_state() != TransactionState::None {
+             return Err(LimboError::Busy);
+         }
+@@ -2436,6 +2448,7 @@ impl Connection {
+     /// raw WAL-insert session open.
+     #[cfg(all(feature = "fs", feature = "conn_raw_api"))]
+     pub fn commit_main_mvcc_tx_for_wal_session(self: &Arc<Self>) -> Result<()> {
++        self.require_native_storage("raw WAL access")?;
+         let mv_store_handle = self.mv_store();
+         let Some(mv_store) = mv_store_handle.as_ref() else {
+             return Ok(());
+@@ -2456,6 +2469,7 @@ impl Connection {
+ 
+     #[cfg(feature = "conn_raw_api")]
+     pub fn reload_wal_after_external_restore(&self) -> Result<()> {
++        self.require_native_storage("external page restore")?;
+         let encryption_key = self.encryption_key.clone();
+         self.db
+             .reload_wal_after_external_restore_with_encryption_key(encryption_key)
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index 15e990761..262d18a70 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -6,6 +6,15 @@ use crate::util::IOExt;
+ use crate::{return_if_io, Result};
+ 
+ impl Connection {
++    pub(crate) fn require_native_storage(&self, operation: &str) -> Result<()> {
++        if self.logical_session.is_some() {
++            return Err(crate::LimboError::InvalidArgument(format!(
++                "{operation} is not implemented for logical storage"
++            )));
++        }
++        Ok(())
++    }
++
+     pub(crate) fn begin_logical(&self, write: bool) -> IOResultOr<()> {
+         let session = self.logical_session.as_ref().expect("logical session");
+         return_if_io!(session.begin(write));
+diff --git a/core/database.rs b/core/database.rs
+index e99282605..094270f75 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -2622,6 +2622,11 @@ impl Database {
+         self: &Arc<Self>,
+         encryption_key: Option<EncryptionKey>,
+     ) -> Result<()> {
++        if self.logical_backend.get().is_some() {
++            return Err(LimboError::InvalidArgument(
++                "external page restore is not implemented for logical storage".into(),
++            ));
++        }
+         if self.page_codec_id.is_some() {
+             return Err(LimboError::InvalidArgument(
+                 "reloading a WAL after external restore is not supported with an external page codec"
+diff --git a/core/dbpage.rs b/core/dbpage.rs
+index 91445768d..3c28be990 100644
+--- a/core/dbpage.rs
++++ b/core/dbpage.rs
+@@ -53,6 +53,7 @@ impl InternalVirtualTable for DbPageTable {
+     }
+ 
+     fn open(&self, conn: Arc<Connection>) -> Result<Arc<RwLock<dyn InternalVirtualTableCursor>>> {
++        conn.require_native_storage("sqlite_dbpage")?;
+         let pager = conn.get_pager();
+         let cursor = DbPageCursor::new(pager);
+         Ok(Arc::new(RwLock::new(cursor)))
+diff --git a/core/incremental_blob.rs b/core/incremental_blob.rs
+index c0bfab57a..b32823028 100644
+--- a/core/incremental_blob.rs
++++ b/core/incremental_blob.rs
+@@ -286,6 +286,7 @@ impl Connection {
+         rowid: i64,
+         read_write: bool,
+     ) -> Result<Blob> {
++        self.require_native_storage("incremental blob I/O")?;
+         if self.mvcc_enabled() {
+             return Err(LimboError::InternalError(
+                 "incremental blob I/O is not supported in MVCC mode".to_string(),
+diff --git a/core/storage/pager.rs b/core/storage/pager.rs
+index e16d50538..3adb99aee 100644
+--- a/core/storage/pager.rs
++++ b/core/storage/pager.rs
+@@ -2244,6 +2244,7 @@ impl Pager {
+     /// Read page 1 (the database header page) using the header_ref_state state machine.
+     /// Used by HeaderRef and HeaderRefMut to avoid duplicating the page-loading logic.
+     fn read_header_page(&self) -> IOResultOr<PageRef> {
++        self.check_native_storage()?;
+         loop {
+             let state = self.header_ref_state.read().clone();
+             tracing::trace!("read_header_page - {:?}", state);
+@@ -3021,6 +3022,7 @@ impl Pager {
+     /// FIXME: handle no room in page cache
+     #[instrument(skip_all, level = Level::DEBUG)]
+     pub fn btree_create(&self, flags: &CreateBTreeFlags) -> IOResultOr<u32> {
++        self.check_native_storage()?;
+         let page_type = match flags {
+             _ if flags.is_table() => PageType::TableLeaf,
+             _ if flags.is_index() => PageType::IndexLeaf,
+@@ -3427,7 +3429,6 @@ impl Pager {
+     }
+ 
+     #[inline(always)]
+-    #[cfg_attr(debug_assertions, instrument(skip_all, level = Level::DEBUG))]
+     pub(crate) fn disable_native_storage(&self) {
+         self.native_storage_disabled.store(true, Ordering::Release);
+     }
+@@ -3441,6 +3442,7 @@ impl Pager {
+         Ok(())
+     }
+ 
++    #[cfg_attr(debug_assertions, instrument(skip_all, level = Level::DEBUG))]
+     pub fn begin_read_tx(&self) -> Result<()> {
+         self.check_native_storage()?;
+         let Some(wal) = self.wal.as_ref() else {
+@@ -3563,6 +3565,7 @@ impl Pager {
+         sync_mode: SyncMode,
+         update_transaction_state: bool,
+     ) -> IOResultOr<()> {
++        self.check_native_storage()?;
+         if connection.is_nested_stmt() {
+             // Parent statement will handle the transaction commit.
+             return Ok(IOResult::Done(()));
+@@ -4059,6 +4062,7 @@ impl Pager {
+     }
+ 
+     pub fn add_dirty(&self, page: &Page) -> Result<()> {
++        self.check_native_storage()?;
+         turso_assert!(
+             page.is_loaded(),
+             "page must be loaded in add_dirty() so its contents can be subjournaled",
+@@ -4087,6 +4091,7 @@ impl Pager {
+     }
+ 
+     pub fn wal_state(&self) -> Result<WalState> {
++        self.check_native_storage()?;
+         let Some(wal) = self.wal.as_ref() else {
+             turso_soft_unreachable!("wal_state() called on database without WAL");
+             return Err(LimboError::InternalError(
+@@ -4103,6 +4108,7 @@ impl Pager {
+     /// Unlike commit_wal, this function does not commit, checkpoint nor sync the WAL/Database.
+     #[instrument(skip_all, level = Level::DEBUG)]
+     pub fn cacheflush(&self) -> IOResultOr<Vec<Completion>> {
++        self.check_native_storage()?;
+         let wal = self
+             .wal
+             .as_ref()
+@@ -4671,6 +4677,7 @@ impl Pager {
+         sync_mode: SyncMode,
+         data_sync_retry: bool,
+     ) -> IOResultOr<()> {
++        self.check_native_storage()?;
+         {
+             let mut commit_info = self.commit_info.write();
+             if commit_info.state == CommitState::PrepareWal {
+@@ -5021,12 +5028,14 @@ impl Pager {
+ 
+     #[instrument(skip_all, level = Level::DEBUG)]
+     pub fn wal_changed_pages_after(&self, frame_watermark: u64) -> Result<Vec<u32>> {
++        self.check_native_storage()?;
+         let wal = self.wal.as_ref().unwrap();
+         wal.changed_pages_after(frame_watermark)
+     }
+ 
+     #[instrument(skip_all, level = Level::DEBUG)]
+     pub fn wal_get_frame(&self, frame_no: u64, frame: Arc<Buffer>) -> Result<Completion> {
++        self.check_native_storage()?;
+         let Some(wal) = self.wal.as_ref() else {
+             turso_soft_unreachable!("wal_get_frame() called on database without WAL");
+             return Err(LimboError::InternalError(
+@@ -5048,6 +5057,7 @@ impl Pager {
+         id = "wal_insert_frame_marks_cached_page_with_frame_number"
+     )]
+     pub fn wal_insert_frame(&self, frame_no: u64, frame: &[u8]) -> Result<WalFrameInfo> {
++        self.check_native_storage()?;
+         turso_assert!(
+             self.is_authenticated(),
+             "WAL frame insertion requires an authenticated pager"
+@@ -5243,6 +5253,7 @@ impl Pager {
+         sync_mode: crate::SyncMode,
+         clear_page_cache: bool,
+     ) -> IOResultOr<CheckpointResult> {
++        self.check_native_storage()?;
+         self.checkpoint_inner(
+             mode,
+             sync_mode,
+@@ -5773,6 +5784,7 @@ impl Pager {
+     // This is implemented in accordance with sqlite freepage2() function.
+     #[instrument(skip_all, level = Level::DEBUG)]
+     pub fn free_page(&self, mut page: Option<PageRef>, page_id: usize) -> IOResultOr<()> {
++        self.check_native_storage()?;
+         tracing::trace!("free_page(page_id={})", page_id);
+         // Number of reserved slots in trunk header (next pointer + leaf count)
+         const RESERVED_SLOTS: usize = 2;
+@@ -5912,6 +5924,7 @@ impl Pager {
+ 
+     #[instrument(skip_all, level = Level::DEBUG)]
+     pub fn allocate_page1(&self) -> IOResultOr<PageRef> {
++        self.check_native_storage()?;
+         turso_assert!(
+             self.is_authenticated(),
+             "page allocation requires an authenticated pager"
+@@ -6043,6 +6056,7 @@ impl Pager {
+     #[allow(clippy::readonly_write_lock)]
+     #[instrument(skip_all, level = Level::DEBUG)]
+     pub fn allocate_page(&self) -> IOResultOr<PageRef> {
++        self.check_native_storage()?;
+         // Ensure cache has room before allocating (we may spill dirty pages first)
+         return_if_io!(self.ensure_cache_space());
+ 
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 1d9c6f5cd..6e146a220 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -543,6 +543,7 @@ pub fn op_checkpoint(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("WAL checkpoint")?;
+     fn set_not_in_wal_result(state: &mut ProgramState, dest: usize) {
+         // Match SQLite for databases that are not in WAL mode.
+         state.registers[dest].set_int(0);
+@@ -1482,6 +1483,7 @@ pub fn op_vcreate(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("virtual table writes")?;
+     load_insn!(
+         VCreate {
+             module_name,
+@@ -1604,6 +1606,7 @@ pub fn op_vupdate(
+     connection: &Arc<Connection>,
+     pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("virtual table writes")?;
+     #[cfg(not(feature = "cli_only"))]
+     let _ = pager;
+     load_insn!(
+@@ -1732,6 +1735,7 @@ pub fn op_vdestroy(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("virtual table writes")?;
+     load_insn!(VDestroy { db: _, table_name }, insn);
+     let conn = connection.clone();
+     {
+@@ -1756,6 +1760,7 @@ pub fn op_vbegin(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("virtual table writes")?;
+     load_insn!(VBegin { cursor_id }, insn);
+     let cursor = state.get_cursor(*cursor_id);
+     let cursor = cursor.as_virtual_mut();
+@@ -1783,6 +1788,7 @@ pub fn op_vrename(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("virtual table writes")?;
+     load_insn!(
+         VRename {
+             cursor_id,
+@@ -4798,6 +4804,11 @@ pub fn op_transaction_inner(
+     // `write_databases` count for same-connection writer blocking and
+     // active-writer cleanup.
+     let statement_writes_db = program.write_databases.get(*db);
++    if *db == crate::MAIN_DB_ID && write && !statement_writes_db {
++        // The logical contract does not yet implement SQLite's explicit
++        // IMMEDIATE/EXCLUSIVE reservations. Do not silently weaken them.
++        connection.require_native_storage("reserved transaction modes")?;
++    }
+     if *db == crate::TEMP_DB_ID {
+         // BEGIN IMMEDIATE / EXCLUSIVE / CONCURRENT emit a write Transaction for
+         // temp without touching it. Like SQLite (OP_Transaction is a no-op when
+@@ -14140,6 +14151,7 @@ pub fn op_index_method_create(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("specialized index storage")?;
+     load_insn!(IndexMethodCreate { db, cursor_id }, insn);
+     if connection.is_readonly(*db) {
+         return Err(LimboError::ReadOnly.into());
+@@ -14175,6 +14187,7 @@ pub fn op_index_method_destroy(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("specialized index storage")?;
+     load_insn!(IndexMethodDestroy { db, cursor_id }, insn);
+     if connection.is_readonly(*db) {
+         return Err(LimboError::ReadOnly.into());
+@@ -14208,6 +14221,7 @@ pub fn op_index_method_optimize(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("specialized index storage")?;
+     load_insn!(IndexMethodOptimize { db, cursor_id }, insn);
+     if connection.is_readonly(*db) {
+         return Err(LimboError::ReadOnly.into());
+@@ -14238,9 +14252,10 @@ pub fn op_index_method_query(
+     _program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+-    _connection: &Arc<Connection>,
++    connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("specialized index storage")?;
+     load_insn!(
+         IndexMethodQuery {
+             db: _,
+@@ -15409,6 +15424,7 @@ pub fn op_page_count(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("physical page counts")?;
+     load_insn!(PageCount { db, dest }, insn);
+     let pager = connection.get_pager_from_database_index(db)?;
+     let mv_store = connection.mv_store_for_db(*db);
+@@ -17035,6 +17051,7 @@ pub fn op_integrity_check(
+     connection: &Arc<Connection>,
+     pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("physical integrity check")?;
+     load_insn!(IntegrityCk { data }, insn);
+     let IntegrityCkData {
+         db,
+@@ -19429,6 +19446,7 @@ pub fn op_max_pgcnt(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("physical page limits")?;
+     load_insn!(MaxPgcnt { db, dest, new_max }, insn);
+ 
+     let pager = connection.get_pager_from_database_index(db)?;
+@@ -19553,6 +19571,7 @@ pub fn op_journal_mode(
+     connection: &Arc<Connection>,
+     pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("native journal mode")?;
+     match op_journal_mode_inner(program, state, insn, connection, pager) {
+         Ok(result) => {
+             if !matches!(result, InsnFunctionStepResult::IO) {
+@@ -20045,6 +20064,7 @@ pub fn op_vacuum_into(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("VACUUM INTO")?;
+     match op_vacuum_into_inner(connection, state, insn) {
+         Ok(InsnFunctionStepResult::Step) => {
+             // Instruction complete, reset state
+@@ -20380,6 +20400,7 @@ pub fn op_vacuum(
+     connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
++    connection.require_native_storage("VACUUM")?;
+     load_insn!(Vacuum { db }, insn);
+ 
+     if matches!(state.op_vacuum_state, VacuumOpState::None) {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 115ed89e4..decc78c93 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -678,6 +678,9 @@ fn logical_main_pager_rejects_native_storage() {
+             .to_string(),
+         pager.read_page_into(1, None).err().unwrap().to_string(),
+         pager.with_header(|_| ()).err().unwrap().to_string(),
++        pager.allocate_page().err().unwrap().to_string(),
++        pager.allocate_page1().err().unwrap().to_string(),
++        pager.cacheflush().err().unwrap().to_string(),
+     ] {
+         assert!(error.contains("native page storage is disabled"), "{error}");
+     }
+@@ -892,3 +895,150 @@ fn logical_pending_insert_resumes_without_duplicate_effects() {
+         before + 1
+     );
+ }
++
++#[test]
++fn logical_unmapped_sql_storage_operations_are_rejected() {
++    let model = Model::new();
++    let conn = model.open();
++    let mut accepted = Vec::new();
++    for sql in [
++        "CREATE TEMP TABLE native_only(id INTEGER)",
++        "ATTACH ':memory:' AS native_only",
++        "PRAGMA wal_checkpoint",
++        "PRAGMA journal_mode=WAL",
++        "PRAGMA integrity_check",
++        "PRAGMA page_count",
++        "SELECT * FROM sqlite_dbpage",
++        "VACUUM",
++        "VACUUM INTO ':memory:'",
++        "BEGIN IMMEDIATE",
++        "BEGIN EXCLUSIVE",
++    ] {
++        if conn.execute(sql).is_ok() {
++            accepted.push(sql);
++        }
++    }
++    assert!(
++        accepted.is_empty(),
++        "unmapped storage operations succeeded: {accepted:?}"
++    );
++    assert_eq!(model.store.lock().unwrap().version, 0);
++    conn.execute("CREATE TABLE kept(id INTEGER)").unwrap();
++}
++
++#[test]
++fn logical_schema_changes_and_populated_indexes_use_backend() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT)")
++        .unwrap();
++    conn.execute("INSERT INTO items VALUES(1,'z'),(2,'a'),(3,'m')")
++        .unwrap();
++    conn.execute("CREATE INDEX by_name ON items(name)").unwrap();
++    conn.execute("ALTER TABLE items ADD COLUMN score INTEGER DEFAULT 7")
++        .unwrap();
++    conn.execute("ALTER TABLE items RENAME TO renamed").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &conn,
++            "SELECT id, score FROM renamed INDEXED BY by_name ORDER BY name"
++        ),
++        vec![
++            vec![
++                rusqlite::types::Value::Integer(2),
++                rusqlite::types::Value::Integer(7)
++            ],
++            vec![
++                rusqlite::types::Value::Integer(3),
++                rusqlite::types::Value::Integer(7)
++            ],
++            vec![
++                rusqlite::types::Value::Integer(1),
++                rusqlite::types::Value::Integer(7)
++            ],
++        ]
++    );
++    conn.execute("DROP INDEX by_name").unwrap();
++    conn.execute("DELETE FROM renamed").unwrap();
++    assert_eq!(conn.changes(), 3);
++    conn.execute("DROP TABLE renamed").unwrap();
++    let reopened = model.open();
++    assert!(reopened.execute("SELECT * FROM renamed").is_err());
++    assert_eq!(model.store.lock().unwrap().image.trees.len(), 1);
++}
++
++#[test]
++fn logical_raw_storage_apis_are_rejected_before_native_access() {
++    let model = Model::new();
++    let conn = model.open();
++    let mut attach = turso_core::attach::AttachDatabaseState::default();
++    for error in [
++        conn.attach_database(":memory:", "native", &mut attach)
++            .err()
++            .unwrap()
++            .to_string(),
++        conn.cacheflush().err().unwrap().to_string(),
++        conn.checkpoint(turso_core::CheckpointMode::Passive {
++            upper_bound_inclusive: None,
++        })
++        .err()
++        .unwrap()
++        .to_string(),
++        conn.wal_state().err().unwrap().to_string(),
++        conn.wal_changed_pages_after(0).err().unwrap().to_string(),
++        conn.wal_insert_frame(1, &[]).err().unwrap().to_string(),
++        conn.wal_insert_begin().err().unwrap().to_string(),
++        conn.wal_insert_end(false).err().unwrap().to_string(),
++        conn.reload_wal_after_external_restore()
++            .err()
++            .unwrap()
++            .to_string(),
++        conn.db
++            .reload_wal_after_external_restore()
++            .err()
++            .unwrap()
++            .to_string(),
++        conn.publish_schema_after_external_restore()
++            .err()
++            .unwrap()
++            .to_string(),
++        conn.blob_open("items", "payload", 1, false)
++            .err()
++            .unwrap()
++            .to_string(),
++    ] {
++        assert!(
++            error.contains("not implemented for logical storage"),
++            "{error}"
++        );
++    }
++    conn.execute("CREATE TABLE kept(id INTEGER)").unwrap();
++    conn.close().unwrap();
++    assert!(conn.is_closed());
++    assert!(model.open().execute("SELECT * FROM kept").is_ok());
++}
++
++#[test]
++fn logical_metadata_and_read_only_virtual_tables_remain_usable() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT)")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(
++            &conn,
++            "SELECT name FROM pragma_table_info('items') ORDER BY cid"
++        ),
++        vec![
++            vec![rusqlite::types::Value::Text("id".into())],
++            vec![rusqlite::types::Value::Text("name".into())],
++        ]
++    );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "SELECT value FROM json_each('[1,2]')"),
++        vec![
++            vec![rusqlite::types::Value::Integer(1)],
++            vec![rusqlite::types::Value::Integer(2)],
++        ]
++    );
++}

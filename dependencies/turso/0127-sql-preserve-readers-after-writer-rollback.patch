@@ -1,0 +1,1281 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 2e6a5c8767ee459539365ef66aba9e3988a32453..037bb49c36d16ff15a0e5d71e9c2b7575fd1e3db 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -3835,7 +3835,7 @@ pub unsafe extern "C" fn sqlite3_blob_open(
+     // sqlite3 for the duration of the call.
+     let owner: &sqlite3 = unsafe { &*db };
+     let db_ptr = db;
+-    let mut db = owner.inner.lock().unwrap();
++    let db = owner.inner.lock().unwrap();
+     if db.e_open_state != SQLITE_STATE_OPEN {
+         return SQLITE_MISUSE;
+     }
+@@ -3861,7 +3861,13 @@ pub unsafe extern "C" fn sqlite3_blob_open(
+     let Some(conn) = db.connection() else {
+         return SQLITE_MISUSE;
+     };
+-    match conn.blob_open_with_database(database, table, column, rowid, flags != 0) {
++    // Loading or refreshing the schema creates internal C statement handles.
++    // Those helpers and tracing callbacks need the diagnostic mutex. Keep API
++    // admission and its owner guard while the engine runs, as prepare does.
++    drop(db);
++    let result = conn.blob_open_with_database(database, table, column, rowid, flags != 0);
++    let mut db = owner.inner.lock().unwrap();
++    match result {
+         Ok(blob) => {
+             // SAFETY: blob_out is non-null (checked); we transfer ownership of the box.
+             unsafe {
+diff --git a/bindings/c/tests/sqlite3_writer_completion_transaction_tests.c b/bindings/c/tests/sqlite3_writer_completion_transaction_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e99d5c13000a41f8a93eb9c1ef0b270024aba515
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_writer_completion_transaction_tests.c
+@@ -0,0 +1,91 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++
++static int exec(sqlite3 *db, const char *sql) {
++    return sqlite3_exec(db, sql, NULL, NULL, NULL);
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *stmt = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK);
++    assert(sqlite3_step(stmt) == SQLITE_ROW);
++    sqlite3_int64 value = sqlite3_column_int64(stmt, 0);
++    assert(sqlite3_finalize(stmt) == SQLITE_OK);
++    return value;
++}
++static void observe(sqlite3 *db, sqlite3 *reader,
++                    const char *phase, int generation, int code, int reset,
++                    int finalize, int rows) {
++    sqlite3_int64 visible = scalar(reader, "SELECT count(*) FROM t");
++    sqlite3_int64 child = scalar(reader, "SELECT count(*) FROM child");
++    printf("{\"phase\":\"%s\",\"generation\":%d,\"code\":%d,\"reset\":%d,\"finalize\":%d,\"rows\":%d,\"auto\":%d,\"visible\":%lld,\"child\":%lld}\n",
++           phase, generation, code, reset, finalize, rows,
++           sqlite3_get_autocommit(db), (long long)visible, (long long)child);
++}
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    int scenario, finish, generations;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d-%d%c", &scenario, &finish, &generations, &extra) == 3);
++    assert(scenario >= 0 && scenario < 5 && scenario != 3 && finish >= 0 && finish < 3);
++    assert(generations == 1 || generations == 3);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    sqlite3 *db = NULL, *reader = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    assert(exec(db, "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;"
++                    "CREATE TABLE t(id INTEGER PRIMARY KEY,v);"
++                    "CREATE TABLE child(p REFERENCES t(id) DEFERRABLE INITIALLY DEFERRED);"
++                    "INSERT INTO t VALUES(1,10),(2,20),(3,30)") == SQLITE_OK);
++    assert(sqlite3_open(argv[2], &reader) == SQLITE_OK);
++    sqlite3_stmt *writers[3] = {NULL, NULL, NULL};
++    for (int i = 0; i < generations; ++i) {
++        assert(exec(db, "BEGIN; INSERT INTO t VALUES(99,990)") == SQLITE_OK);
++        assert(sqlite3_prepare_v2(db, "UPDATE t SET v=v+100 RETURNING id,v", -1, &writers[i], NULL) == SQLITE_OK);
++        assert(sqlite3_step(writers[i]) == SQLITE_ROW);
++        assert(exec(db, "ROLLBACK") == SQLITE_OK);
++    }
++    observe(db, reader, "rolled-back", -1, 0, -1, -1, 0);
++    int insert = exec(db, "INSERT INTO t VALUES(9,90)");
++    int additional = -1;
++    if (scenario == 2) additional = exec(db, "INSERT INTO child VALUES(500)");
++    if (scenario == 4) additional = exec(db, "INSERT INTO t VALUES(2,999)");
++    observe(db, reader, "successor", -1, insert, additional, -1, 0);
++    sqlite3_stmt *paused = NULL;
++    if (scenario == 1) {
++        assert(sqlite3_prepare_v2(db, "SELECT id FROM t ORDER BY id", -1, &paused, NULL) == SQLITE_OK);
++        assert(sqlite3_step(paused) == SQLITE_ROW);
++        assert(sqlite3_column_int(paused, 0) == 1);
++    }
++    for (int i = generations - 1; i >= 0; --i) {
++        int code = -1, reset = -1, rows = 0;
++        if (finish == 0) {
++            do {
++                code = sqlite3_step(writers[i]);
++                if (code == SQLITE_ROW) ++rows;
++            } while (code == SQLITE_ROW && rows < 16);
++            reset = sqlite3_reset(writers[i]);
++        } else if (finish == 1) {
++            reset = sqlite3_reset(writers[i]);
++        }
++        int finalized = sqlite3_finalize(writers[i]);
++        observe(db, reader, "finish", i, code, reset, finalized, rows);
++    }
++    int read_code = -1, read_rows = 0, read_final = -1;
++    if (paused) {
++        do {
++            read_code = sqlite3_step(paused);
++            if (read_code == SQLITE_ROW) ++read_rows;
++        } while (read_code == SQLITE_ROW && read_rows < 16);
++        read_final = sqlite3_finalize(paused);
++    }
++    observe(db, reader, "reader-finish", -1, read_code, -1, read_final, read_rows);
++    assert(sqlite3_close(reader) == SQLITE_OK);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    printf("{\"phase\":\"reopen\",\"rows\":%lld,\"sum\":%lld,\"child\":%lld}\n",
++           (long long)scalar(db, "SELECT count(*) FROM t"),
++           (long long)scalar(db, "SELECT sum(v) FROM t"),
++           (long long)scalar(db, "SELECT count(*) FROM child"));
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_writer_cross_database_tests.c b/bindings/c/tests/sqlite3_writer_cross_database_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb6289a14edc3382a740f04987cb3d38fcd36f63
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_writer_cross_database_tests.c
+@@ -0,0 +1,95 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++
++static int exec(sqlite3 *db, const char *sql) {
++    return sqlite3_exec(db, sql, NULL, NULL, NULL);
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK);
++    assert(sqlite3_step(s) == SQLITE_ROW);
++    sqlite3_int64 value = sqlite3_column_int64(s, 0);
++    assert(sqlite3_finalize(s) == SQLITE_OK);
++    return value;
++}
++static void observe(sqlite3 *db, sqlite3 *main_reader, sqlite3 *aux_reader,
++                    const char *phase, int code, int reset, int finalized, int rows) {
++    sqlite3_int64 main_rows = scalar(db, "SELECT count(*) FROM main.t");
++    sqlite3_int64 temp_rows = scalar(db, "SELECT count(*) FROM temp.t");
++    sqlite3_int64 aux_rows = scalar(db, "SELECT count(*) FROM aux.t");
++    sqlite3_int64 main_visible = scalar(main_reader, "SELECT count(*) FROM t");
++    sqlite3_int64 aux_visible = scalar(aux_reader, "SELECT count(*) FROM t");
++    printf("{\"phase\":\"%s\",\"code\":%d,\"reset\":%d,\"finalize\":%d,\"rows\":%d,\"auto\":%d,\"main\":%lld,\"temp\":%lld,\"aux\":%lld,\"main_visible\":%lld,\"aux_visible\":%lld}\n",
++           phase, code, reset, finalized, rows, sqlite3_get_autocommit(db),
++           (long long)main_rows, (long long)temp_rows, (long long)aux_rows,
++           (long long)main_visible, (long long)aux_visible);
++}
++int main(int argc, char **argv) {
++    assert(argc == 4);
++    int old_db, new_db, explicit_tx, finish;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d-%d-%d%c", &old_db, &new_db, &explicit_tx, &finish, &extra) == 4);
++    assert(old_db >= 0 && old_db < 3 && new_db >= 0 && new_db < 3);
++    assert(explicit_tx >= 0 && explicit_tx < 2 && finish >= 0 && finish < 3);
++    const char *schemas[] = {"main", "temp", "aux"};
++    setvbuf(stdout, NULL, _IONBF, 0);
++    sqlite3 *db = NULL, *main_reader = NULL, *aux_reader = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    sqlite3_stmt *attach = NULL;
++    assert(sqlite3_prepare_v2(db, "ATTACH DATABASE ?1 AS aux", -1, &attach, NULL) == SQLITE_OK);
++    assert(sqlite3_bind_text(attach, 1, argv[3], -1, SQLITE_STATIC) == SQLITE_OK);
++    assert(sqlite3_step(attach) == SQLITE_DONE);
++    assert(sqlite3_finalize(attach) == SQLITE_OK);
++    assert(exec(db, "PRAGMA main.journal_mode=WAL; PRAGMA aux.journal_mode=WAL;"
++                    "CREATE TABLE main.t(id INTEGER PRIMARY KEY,v);"
++                    "CREATE TEMP TABLE t(id INTEGER PRIMARY KEY,v);"
++                    "CREATE TABLE aux.t(id INTEGER PRIMARY KEY,v);"
++                    "INSERT INTO main.t VALUES(1,10),(2,20),(3,30);"
++                    "INSERT INTO temp.t VALUES(1,100),(2,200),(3,300);"
++                    "INSERT INTO aux.t VALUES(1,1000),(2,2000),(3,3000)") == SQLITE_OK);
++    assert(sqlite3_open(argv[2], &main_reader) == SQLITE_OK);
++    assert(sqlite3_open(argv[3], &aux_reader) == SQLITE_OK);
++    char sql[256];
++    assert(snprintf(sql, sizeof(sql), "BEGIN; INSERT INTO %s.t VALUES(99,990)", schemas[old_db]) > 0);
++    assert(exec(db, sql) == SQLITE_OK);
++    assert(snprintf(sql, sizeof(sql), "UPDATE %s.t SET v=v+100 RETURNING id,v", schemas[old_db]) > 0);
++    sqlite3_stmt *writer = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &writer, NULL) == SQLITE_OK);
++    assert(sqlite3_step(writer) == SQLITE_ROW);
++    int rollback = exec(db, "ROLLBACK");
++    observe(db, main_reader, aux_reader, "rollback", rollback, -1, -1, 0);
++    if (explicit_tx) assert(exec(db, "BEGIN") == SQLITE_OK);
++    assert(snprintf(sql, sizeof(sql), "INSERT INTO %s.t VALUES(9,90)", schemas[new_db]) > 0);
++    int inserted = exec(db, sql);
++    int committed = explicit_tx ? exec(db, "COMMIT") : -1;
++    observe(db, main_reader, aux_reader, "successor", inserted, committed, -1, 0);
++    int code = -1, reset = -1, rows = 0;
++    if (finish == 0) {
++        do {
++            code = sqlite3_step(writer);
++            if (code == SQLITE_ROW) ++rows;
++        } while (code == SQLITE_ROW && rows < 16);
++        reset = sqlite3_reset(writer);
++    } else if (finish == 1) {
++        reset = sqlite3_reset(writer);
++    }
++    int finalized = sqlite3_finalize(writer);
++    observe(db, main_reader, aux_reader, "finish", code, reset, finalized, rows);
++    committed = explicit_tx ? exec(db, "COMMIT") : -1;
++    observe(db, main_reader, aux_reader, "commit", committed, -1, -1, 0);
++    assert(sqlite3_close(main_reader) == SQLITE_OK);
++    assert(sqlite3_close(aux_reader) == SQLITE_OK);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    assert(sqlite3_open(argv[2], &main_reader) == SQLITE_OK);
++    assert(sqlite3_open(argv[3], &aux_reader) == SQLITE_OK);
++    sqlite3_int64 main_rows = scalar(main_reader, "SELECT count(*) FROM t");
++    sqlite3_int64 main_sum = scalar(main_reader, "SELECT sum(v) FROM t");
++    sqlite3_int64 aux_rows = scalar(aux_reader, "SELECT count(*) FROM t");
++    sqlite3_int64 aux_sum = scalar(aux_reader, "SELECT sum(v) FROM t");
++    printf("{\"phase\":\"reopen\",\"main\":%lld,\"main_sum\":%lld,\"aux\":%lld,\"aux_sum\":%lld}\n",
++           (long long)main_rows, (long long)main_sum, (long long)aux_rows, (long long)aux_sum);
++    assert(sqlite3_close(main_reader) == SQLITE_OK);
++    assert(sqlite3_close(aux_reader) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_writer_generations_tests.c b/bindings/c/tests/sqlite3_writer_generations_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f01d2a9014f5b0c24a7a0c4fc1ec84a0c912dd6d
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_writer_generations_tests.c
+@@ -0,0 +1,80 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++
++static int exec(sqlite3 *db, const char *sql) {
++    return sqlite3_exec(db, sql, NULL, NULL, NULL);
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK);
++    assert(sqlite3_step(s) == SQLITE_ROW);
++    sqlite3_int64 value = sqlite3_column_int64(s, 0);
++    assert(sqlite3_finalize(s) == SQLITE_OK);
++    return value;
++}
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int temporary, finish, order;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d-%d%c", &temporary, &finish, &order, &extra) == 3);
++    assert(temporary >= 0 && temporary < 2);
++    assert(finish >= 0 && finish < 3 && order >= 0 && order < 3);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(exec(db, temporary ? "CREATE TEMP TABLE t(id INTEGER PRIMARY KEY,v UNIQUE)" :
++                              "CREATE TABLE t(id INTEGER PRIMARY KEY,v UNIQUE)") == SQLITE_OK);
++    assert(exec(db, "INSERT INTO t VALUES(1,10),(2,20),(3,30)") == SQLITE_OK);
++    sqlite3_stmt *writers[3] = {NULL, NULL, NULL};
++    for (int generation = 0; generation < 3; ++generation) {
++        char sql[192];
++        snprintf(sql, sizeof(sql), "BEGIN; INSERT INTO t VALUES(%d,%d)", 100+generation, 1000+generation);
++        assert(exec(db, sql) == SQLITE_OK);
++        snprintf(sql, sizeof(sql), "UPDATE t SET v=v+%d RETURNING id,v", 100*(generation+1));
++        assert(sqlite3_prepare_v2(db, sql, -1, &writers[generation], NULL) == SQLITE_OK);
++        assert(sqlite3_step(writers[generation]) == SQLITE_ROW);
++        int rollback = exec(db, "ROLLBACK");
++        printf("{\"phase\":\"rollback\",\"generation\":%d,\"code\":%d,\"auto\":%d,\"rows\":%lld,\"sum\":%lld}\n",
++               generation, rollback, sqlite3_get_autocommit(db),
++               (long long)scalar(db, "SELECT count(*) FROM t"),
++               (long long)scalar(db, "SELECT sum(v) FROM t"));
++    }
++    int begin = exec(db, "BEGIN");
++    int insert = exec(db, "INSERT INTO t VALUES(9,90)");
++    int commit = exec(db, "COMMIT");
++    printf("{\"phase\":\"successor\",\"begin\":%d,\"insert\":%d,\"commit\":%d,\"auto\":%d}\n",
++           begin, insert, commit, sqlite3_get_autocommit(db));
++    const int orders[3][3] = {{0,1,2},{2,1,0},{1,2,0}};
++    for (int index = 0; index < 3; ++index) {
++        int generation = orders[order][index];
++        sqlite3_stmt *writer = writers[generation];
++        int step = -1, reset = -1, rows = 0;
++        sqlite3_int64 sum = 0;
++        if (finish == 0) {
++            do {
++                step = sqlite3_step(writer);
++                if (step == SQLITE_ROW) { ++rows; sum += sqlite3_column_int64(writer, 1); }
++            } while (step == SQLITE_ROW && rows < 32);
++            reset = sqlite3_reset(writer);
++        } else if (finish == 1) {
++            reset = sqlite3_reset(writer);
++        }
++        int finalized = sqlite3_finalize(writer);
++        int changes = sqlite3_changes(db);
++        commit = exec(db, "COMMIT");
++        printf("{\"phase\":\"close\",\"generation\":%d,\"step\":%d,\"reset\":%d,\"finalize\":%d,\"rows\":%d,\"sum\":%lld,\"changes\":%d,\"commit\":%d,\"auto\":%d,\"stored_rows\":%lld,\"stored_sum\":%lld}\n",
++               generation, step, reset, finalized, rows, (long long)sum, changes,
++               commit, sqlite3_get_autocommit(db),
++               (long long)scalar(db, "SELECT count(*) FROM t"),
++               (long long)scalar(db, "SELECT sum(v) FROM t"));
++    }
++    insert = exec(db, "INSERT INTO t VALUES(10,100)");
++    printf("{\"phase\":\"final\",\"insert\":%d,\"auto\":%d,\"rows\":%lld,\"sum\":%lld,\"total\":%d}\n",
++           insert, sqlite3_get_autocommit(db),
++           (long long)scalar(db, "SELECT count(*) FROM t"),
++           (long long)scalar(db, "SELECT sum(v) FROM t"), sqlite3_total_changes(db));
++    if (!sqlite3_get_autocommit(db)) assert(exec(db, "ROLLBACK") == SQLITE_OK);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_writer_rollback_tests.c b/bindings/c/tests/sqlite3_writer_rollback_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..39926408b97f4e73a656220a2989c47882a9d1f5
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_writer_rollback_tests.c
+@@ -0,0 +1,82 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++static int exec(sqlite3 *db, const char *sql) {
++    return sqlite3_exec(db, sql, NULL, NULL, NULL);
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK);
++    assert(sqlite3_step(s) == SQLITE_ROW);
++    sqlite3_int64 v = sqlite3_column_int64(s, 0);
++    assert(sqlite3_finalize(s) == SQLITE_OK);
++    return v;
++}
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int selected_temp, selected_verb, selected_finish, selected_successor;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d-%d-%d%c", &selected_temp, &selected_verb,
++                  &selected_finish, &selected_successor, &extra) == 4);
++    assert(selected_temp >= 0 && selected_temp < 2);
++    assert(selected_verb >= 0 && selected_verb < 3);
++    assert(selected_finish >= 0 && selected_finish < 3);
++    assert(selected_successor >= 0 && selected_successor < 2);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    const char *writes[] = {
++        "INSERT INTO t VALUES(4,40),(5,50),(6,60) RETURNING id,v",
++        "UPDATE t SET v=v+100 RETURNING id,v",
++        "DELETE FROM t RETURNING id,v"
++    };
++    for (int temporary = 0; temporary < 2; ++temporary)
++    for (int verb = 0; verb < 3; ++verb)
++    for (int finish = 0; finish < 3; ++finish)
++    for (int successor = 0; successor < 2; ++successor) {
++        if (temporary != selected_temp || verb != selected_verb ||
++            finish != selected_finish || successor != selected_successor) continue;
++        sqlite3 *db = NULL;
++        assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++        assert(exec(db, temporary ? "CREATE TEMP TABLE t(id INTEGER PRIMARY KEY,v)" :
++                                  "CREATE TABLE t(id INTEGER PRIMARY KEY,v)") == SQLITE_OK);
++        assert(exec(db, "INSERT INTO t VALUES(1,10),(2,20),(3,30); BEGIN; INSERT INTO t VALUES(7,70)") == SQLITE_OK);
++        sqlite3_stmt *writer = NULL;
++        assert(sqlite3_prepare_v2(db, writes[verb], -1, &writer, NULL) == SQLITE_OK);
++        assert(sqlite3_step(writer) == SQLITE_ROW);
++        int before = sqlite3_total_changes(db);
++        int rollback = exec(db, "ROLLBACK");
++        int rollback_detail = sqlite3_extended_errcode(db);
++        int auto_after_rollback = sqlite3_get_autocommit(db);
++        int begin = -1, insert = -1;
++        if (successor) {
++            begin = exec(db, "BEGIN");
++            insert = exec(db, "INSERT INTO t VALUES(8,80)");
++        }
++        int step = -1, reset = -1, finalized = -1, rows = 0;
++        sqlite3_int64 sum = 0;
++        if (finish == 0) {
++            do {
++                step = sqlite3_step(writer);
++                if (step == SQLITE_ROW) { ++rows; sum += sqlite3_column_int64(writer, 1); }
++            } while (step == SQLITE_ROW && rows < 16);
++            reset = sqlite3_reset(writer);
++        } else if (finish == 1) {
++            reset = sqlite3_reset(writer);
++        }
++        finalized = sqlite3_finalize(writer);
++        int finish_auto = sqlite3_get_autocommit(db);
++        int changes = sqlite3_changes(db), total = sqlite3_total_changes(db)-before;
++        int commit = successor ? exec(db, "COMMIT") : -1;
++        sqlite3_int64 stored_rows = scalar(db, "SELECT count(*) FROM t");
++        sqlite3_int64 stored_sum = scalar(db, "SELECT coalesce(sum(v),0) FROM t");
++        printf("{\"temporary\":%d,\"verb\":%d,\"finish\":%d,\"successor\":%d,\"rollback\":%d,\"rollback_detail\":%d,\"auto_after_rollback\":%d,\"begin\":%d,\"insert\":%d,\"step\":%d,\"reset\":%d,\"finalize\":%d,\"rows\":%d,\"sum\":%lld,\"finish_auto\":%d,\"changes\":%d,\"total\":%d,\"commit\":%d,\"stored_rows\":%lld,\"stored_sum\":%lld}\n",
++            temporary, verb, finish, successor, rollback, rollback_detail,
++            auto_after_rollback, begin, insert, step, reset, finalized, rows,
++            (long long)sum, finish_auto, changes, total, commit,
++            (long long)stored_rows, (long long)stored_sum);
++        if (!sqlite3_get_autocommit(db)) assert(exec(db, "ROLLBACK") == SQLITE_OK);
++        assert(sqlite3_close(db) == SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_writer_successor_tests.c b/bindings/c/tests/sqlite3_writer_successor_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..4689188aeadb878dbcef3b8b476c936d8c9f5e16
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_writer_successor_tests.c
+@@ -0,0 +1,87 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++static int exec(sqlite3 *db, const char *sql) {
++    return sqlite3_exec(db, sql, NULL, NULL, NULL);
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK);
++    assert(sqlite3_step(s) == SQLITE_ROW);
++    sqlite3_int64 v = sqlite3_column_int64(s, 0);
++    assert(sqlite3_finalize(s) == SQLITE_OK);
++    return v;
++}
++int main(int argc, char **argv) {
++    assert(argc == 2);
++    int selected_temp, selected_verb, selected_finish, selected_successor;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d-%d-%d%c", &selected_temp, &selected_verb,
++                  &selected_finish, &selected_successor, &extra) == 4);
++    assert(selected_temp >= 0 && selected_temp < 2);
++    assert(selected_verb >= 0 && selected_verb < 3);
++    assert(selected_finish >= 0 && selected_finish < 3);
++    assert(selected_successor >= 0 && selected_successor < 3);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    const char *writes[] = {
++        "INSERT INTO t VALUES(4,40),(5,50),(6,60) RETURNING id,v",
++        "UPDATE t SET v=v+100 RETURNING id,v",
++        "DELETE FROM t RETURNING id,v"
++    };
++    for (int temporary = 0; temporary < 2; ++temporary)
++    for (int verb = 0; verb < 3; ++verb)
++    for (int finish = 0; finish < 3; ++finish)
++    for (int successor = 0; successor < 3; ++successor) {
++        if (temporary != selected_temp || verb != selected_verb ||
++            finish != selected_finish || successor != selected_successor) continue;
++        sqlite3 *db = NULL;
++        assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++        assert(exec(db, temporary ? "CREATE TEMP TABLE t(id INTEGER PRIMARY KEY,v)" :
++                                  "CREATE TABLE t(id INTEGER PRIMARY KEY,v)") == SQLITE_OK);
++        assert(exec(db, "INSERT INTO t VALUES(1,10),(2,20),(3,30); BEGIN; INSERT INTO t VALUES(7,70)") == SQLITE_OK);
++        sqlite3_stmt *writer = NULL;
++        assert(sqlite3_prepare_v2(db, writes[verb], -1, &writer, NULL) == SQLITE_OK);
++        assert(sqlite3_step(writer) == SQLITE_ROW);
++        int before = sqlite3_total_changes(db);
++        int rollback = exec(db, "ROLLBACK");
++        int rollback_detail = sqlite3_extended_errcode(db);
++        int auto_after_rollback = sqlite3_get_autocommit(db);
++        int begin = -1, insert = -1;
++        if (successor) {
++            if (successor == 1) begin = exec(db, "BEGIN");
++            insert = exec(db, "INSERT INTO t VALUES(8,80)");
++        }
++        int early_commit = successor == 1 ? exec(db, "COMMIT") : -1;
++        int early_auto = sqlite3_get_autocommit(db);
++        sqlite3_int64 early_rows = scalar(db, "SELECT count(*) FROM t");
++        sqlite3_int64 early_sum = scalar(db, "SELECT coalesce(sum(v),0) FROM t");
++        int step = -1, reset = -1, finalized = -1, rows = 0;
++        sqlite3_int64 sum = 0;
++        if (finish == 0) {
++            do {
++                step = sqlite3_step(writer);
++                if (step == SQLITE_ROW) { ++rows; sum += sqlite3_column_int64(writer, 1); }
++            } while (step == SQLITE_ROW && rows < 16);
++            reset = sqlite3_reset(writer);
++        } else if (finish == 1) {
++            reset = sqlite3_reset(writer);
++        }
++        finalized = sqlite3_finalize(writer);
++        int finish_auto = sqlite3_get_autocommit(db);
++        int changes = sqlite3_changes(db), total = sqlite3_total_changes(db)-before;
++        int commit = successor ? exec(db, "COMMIT") : -1;
++        sqlite3_int64 stored_rows = scalar(db, "SELECT count(*) FROM t");
++        sqlite3_int64 stored_sum = scalar(db, "SELECT coalesce(sum(v),0) FROM t");
++        printf("{\"temporary\":%d,\"verb\":%d,\"finish\":%d,\"successor\":%d,\"rollback\":%d,\"rollback_detail\":%d,\"auto_after_rollback\":%d,\"begin\":%d,\"insert\":%d,\"early_commit\":%d,\"early_auto\":%d,\"early_rows\":%lld,\"early_sum\":%lld,\"step\":%d,\"reset\":%d,\"finalize\":%d,\"rows\":%d,\"sum\":%lld,\"finish_auto\":%d,\"changes\":%d,\"total\":%d,\"commit\":%d,\"stored_rows\":%lld,\"stored_sum\":%lld}\n",
++            temporary, verb, finish, successor, rollback, rollback_detail,
++            auto_after_rollback, begin, insert, early_commit, early_auto,
++            (long long)early_rows, (long long)early_sum, step, reset, finalized, rows,
++            (long long)sum, finish_auto, changes, total, commit,
++            (long long)stored_rows, (long long)stored_sum);
++        if (!sqlite3_get_autocommit(db)) assert(exec(db, "ROLLBACK") == SQLITE_OK);
++        assert(sqlite3_close(db) == SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_writer_visibility_tests.c b/bindings/c/tests/sqlite3_writer_visibility_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..047218bb47f95a83032ee20eaefa87bbc09abec4
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_writer_visibility_tests.c
+@@ -0,0 +1,78 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++
++static int exec(sqlite3 *db, const char *sql) {
++    return sqlite3_exec(db, sql, NULL, NULL, NULL);
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *s = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &s, NULL) == SQLITE_OK);
++    assert(sqlite3_step(s) == SQLITE_ROW);
++    sqlite3_int64 value = sqlite3_column_int64(s, 0);
++    assert(sqlite3_finalize(s) == SQLITE_OK);
++    return value;
++}
++struct View { sqlite3_int64 rows, sum; };
++static struct View view(sqlite3 *reader) {
++    struct View result;
++    result.rows = scalar(reader, "SELECT count(*) FROM t");
++    result.sum = scalar(reader, "SELECT sum(v) FROM t");
++    return result;
++}
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    int explicit_tx, finish;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d%c", &explicit_tx, &finish, &extra) == 2);
++    assert(explicit_tx >= 0 && explicit_tx < 2 && finish >= 0 && finish < 3);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    sqlite3 *db = NULL, *reader = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    assert(exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE t(id INTEGER PRIMARY KEY,v); INSERT INTO t VALUES(1,10),(2,20),(3,30)") == SQLITE_OK);
++    assert(sqlite3_open(argv[2], &reader) == SQLITE_OK);
++    assert(exec(db, "BEGIN; INSERT INTO t VALUES(99,990)") == SQLITE_OK);
++    sqlite3_stmt *writer = NULL;
++    assert(sqlite3_prepare_v2(db, "UPDATE t SET v=v+100 RETURNING id,v", -1, &writer, NULL) == SQLITE_OK);
++    assert(sqlite3_step(writer) == SQLITE_ROW);
++    int rollback = exec(db, "ROLLBACK");
++    struct View visible = view(reader);
++    printf("{\"phase\":\"rollback\",\"code\":%d,\"auto\":%d,\"reader_rows\":%lld,\"reader_sum\":%lld}\n",
++           rollback, sqlite3_get_autocommit(db), (long long)visible.rows, (long long)visible.sum);
++    int begin = explicit_tx ? exec(db, "BEGIN") : -1;
++    int insert = exec(db, "INSERT INTO t VALUES(9,90)");
++    int commit = explicit_tx ? exec(db, "COMMIT") : -1;
++    visible = view(reader);
++    printf("{\"phase\":\"successor\",\"begin\":%d,\"insert\":%d,\"commit\":%d,\"auto\":%d,\"writer_rows\":%lld,\"writer_sum\":%lld,\"reader_rows\":%lld,\"reader_sum\":%lld}\n",
++           begin, insert, commit, sqlite3_get_autocommit(db),
++           (long long)scalar(db, "SELECT count(*) FROM t"),
++           (long long)scalar(db, "SELECT sum(v) FROM t"),
++           (long long)visible.rows, (long long)visible.sum);
++    int step = -1, reset = -1, rows = 0;
++    if (finish == 0) {
++        do {
++            step = sqlite3_step(writer);
++            if (step == SQLITE_ROW) ++rows;
++        } while (step == SQLITE_ROW && rows < 16);
++        reset = sqlite3_reset(writer);
++    } else if (finish == 1) {
++        reset = sqlite3_reset(writer);
++    }
++    int finalized = sqlite3_finalize(writer);
++    visible = view(reader);
++    printf("{\"phase\":\"finish\",\"step\":%d,\"reset\":%d,\"finalize\":%d,\"rows\":%d,\"auto\":%d,\"reader_rows\":%lld,\"reader_sum\":%lld}\n",
++           step, reset, finalized, rows, sqlite3_get_autocommit(db),
++           (long long)visible.rows, (long long)visible.sum);
++    commit = explicit_tx ? exec(db, "COMMIT") : -1;
++    visible = view(reader);
++    printf("{\"phase\":\"commit\",\"code\":%d,\"auto\":%d,\"reader_rows\":%lld,\"reader_sum\":%lld}\n",
++           commit, sqlite3_get_autocommit(db), (long long)visible.rows, (long long)visible.sum);
++    assert(sqlite3_close(reader) == SQLITE_OK);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    printf("{\"phase\":\"reopen\",\"rows\":%lld,\"sum\":%lld}\n",
++           (long long)scalar(db, "SELECT count(*) FROM t"),
++           (long long)scalar(db, "SELECT sum(v) FROM t"));
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/connection.rs b/core/connection.rs
+index d9b63e9ab018c0d6ce155eabd3cc82f33cbea473..f0f08f5e79dcb61ecd6d5f2ce9923366651c5ca7 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -638,6 +638,10 @@ pub struct Connection {
+     /// Synchronous callbacks may join a writer with their own statement journal.
+     /// Unrelated writers suspended for async I/O still return Busy.
+     pub(crate) n_active_writes: AtomicI32,
++    /// Open SQL writers invalidated by whole rollback. They still block COMMIT,
++    /// but no longer exclude a later write. The lock coordinates this count,
++    /// writer registration/cleanup and the rollback epoch without holding I/O.
++    pub(crate) rolled_back_sql_writes: Mutex<i32>,
+     /// Parked BLOB writers share the transaction without holding a statement
+     /// journal. Ordinary SQL can run while these are its only sibling writers.
+     pub(crate) n_active_blob_writes: AtomicI32,
+@@ -5912,7 +5916,7 @@ impl Connection {
+         if self.logical_session.is_none() {
+             // Persistent write cursors cannot resume after the transaction
+             // that opened them has been undone by a callback.
+-            self.logical_write_epoch.fetch_add(1, Ordering::SeqCst);
++            self.trip_logical_writers();
+         }
+         self.rollback_attached_wal_txns();
+         self.rollback_temp_schema();
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index c47bbce82ce55b6c81a3dc70c9eac26e910c353f..1d91232cded750cb296fac5fcac4f20d3ea3d734 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -378,9 +378,27 @@ impl Connection {
+         Ok(())
+     }
+ 
++    pub(crate) fn has_rolled_back_sql_writers(&self) -> bool {
++        *self.rolled_back_sql_writes.lock() > 0
++    }
++
++    pub(crate) fn live_sql_writers(&self) -> i32 {
++        let rolled_back = self.rolled_back_sql_writes.lock();
++        let live = self.n_active_writes.load(Ordering::SeqCst)
++            - self.n_active_blob_writes.load(Ordering::SeqCst)
++            - *rolled_back;
++        crate::turso_assert!(live >= 0, "negative live SQL writer count");
++        live
++    }
++
+     pub(crate) fn trip_logical_writers(&self) {
+-        let previous = self.logical_write_epoch.fetch_add(1, Ordering::SeqCst);
+-        assert_ne!(previous, u64::MAX, "logical write epoch exhausted");
++        {
++            let mut rolled_back = self.rolled_back_sql_writes.lock();
++            *rolled_back = self.n_active_writes.load(Ordering::SeqCst)
++                - self.n_active_blob_writes.load(Ordering::SeqCst);
++            let previous = self.logical_write_epoch.fetch_add(1, Ordering::SeqCst);
++            assert_ne!(previous, u64::MAX, "logical write epoch exhausted");
++        }
+         for frame in self.logical_statement_marks.lock().drain(..) {
+             frame.mark.invalidate();
+         }
+diff --git a/core/database.rs b/core/database.rs
+index d1b84709e7ff6562db37b8027b4389b70b948336..e710bd2c07e29342210622168ad224b58b90c816 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3161,6 +3161,7 @@ impl Database {
+             triggers_enabled: AtomicBool::new(true),
+             writes_stored_values: AtomicBool::new(false),
+             n_active_writes: AtomicI32::new(0),
++            rolled_back_sql_writes: Mutex::new(0),
+             n_active_blob_writes: AtomicI32::new(0),
+             blob_write_epoch: AtomicU64::new(0),
+             n_active_logical_journals: AtomicI32::new(0),
+diff --git a/core/statement.rs b/core/statement.rs
+index c466d54d49e167394cb0e68d037fe1036d31a53d..518d34e6e46cd7c53cc53d66785099361cde9632 100644
+--- a/core/statement.rs
++++ b/core/statement.rs
+@@ -1082,13 +1082,7 @@ impl Statement {
+                 // connection-level n_active_writes counter needs to be
+                 // decremented first or the retry will see a spurious "writer
+                 // already active" error at Insn::Transaction.
+-                if self.state.is_active_write {
+-                    let prev = self
+-                        .connection
+-                        .n_active_writes
+-                        .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+-                    debug_assert!(prev > 0, "writer count mismatch before statement restart");
+-                }
++                self.state.stop_counting_as_writer(&self.connection);
+                 self.state.stop_counting_as_reader(&self.connection);
+                 self.state.reset(None, None);
+             }
+@@ -2078,17 +2072,7 @@ impl Statement {
+         // Safety net: if end_statement wasn't reached (e.g. statement dropped
+         // mid-execution), ensure n_active_writes is decremented before reset
+         // clears the flag.
+-        if self.state.is_active_write {
+-            let previous = self
+-                .connection
+-                .n_active_writes
+-                .fetch_sub(1, Ordering::SeqCst);
+-            turso_assert!(
+-                previous > 0,
+-                "resetting a writer with {previous} active writer(s)"
+-            );
+-            self.state.is_active_write = false;
+-        }
++        self.state.stop_counting_as_writer(&self.connection);
+         if self.counted_as_active_root && !preserve_active_root_count {
+             self.release_active_root_if_counted(statement_failed);
+         }
+diff --git a/core/storage/pager.rs b/core/storage/pager.rs
+index db2b43eb2be745871238e97746ac75b08774a0ac..f8e40473c79147847f15678853a5993aa866a119 100644
+--- a/core/storage/pager.rs
++++ b/core/storage/pager.rs
+@@ -2448,7 +2448,8 @@ impl Pager {
+         subjournal.try_use()
+     }
+ 
+-    /// Acquire another reference for a synchronous callback's statement journal.
++    /// Acquire a statement journal reference when its existing owners are
++    /// synchronous ancestors or writers invalidated by rollback.
+     pub(crate) fn join_subjournal(&self) {
+         let subjournal = self.subjournal.read();
+         subjournal
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 93c4434d5a41e6ee01a580fb4973f9990cf230cc..dc799b61e5edf6752acc281cd7f356f28d7f71fc 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -1688,6 +1688,12 @@ pub fn op_vupdate(
+     pager: &Arc<Pager>,
+ ) -> InsnResult {
+     connection.require_native_storage("virtual table writes")?;
++    // A callback may have suspended before this mutation. ROLLBACK can
++    // finish while it waits, so an old writer must not call xUpdate in a
++    // successor transaction. Btree cursor guards do not cover virtual tables.
++    if state.writer_invalidated(connection) {
++        return Err(LimboError::AbortRollback.into());
++    }
+     #[cfg(not(feature = "cli_only"))]
+     let _ = pager;
+     load_insn!(
+@@ -4023,14 +4029,36 @@ pub fn halt(
+     if state.writer_invalidated(connection) {
+         // DML has already been undone. RETURNING may only drain its local
+         // result buffer and release this statement's remaining read ownership.
++        let finishes_deferred_write = state.is_active_write
++            && !state.is_blob_handle
++            && connection.get_auto_commit()
++            && state.mv_store(connection).is_none()
++            && (connection.get_tx_state() != TransactionState::None
++                || connection.with_all_attached_pagers_with_index(|pagers| {
++                    pagers.iter().any(|(_, pager)| pager.holds_read_lock())
++                }));
+         index_method_abort_statement_all(state);
+         state.end_statement(connection, pager, EndStatement::ReleaseSavepoint)?;
+-        if connection.get_auto_commit() && state.can_autocommit_now(connection, true) {
+-            let result = program.commit_txn(connection, pager.clone(), state, None, false);
+-            return state.done_or_suspend(result);
++        if finishes_deferred_write {
++            // The old mark is gone, but a newer autocommit writer may have
++            // deferred its commit until this statement closes. Use normal
++            // Halt so FK checks, hooks and commit-error cleanup still run.
++            // Writer/journal counts continue to guard the shared transaction.
++            state.finishes_deferred_write = true;
++            state.auto_txn_cleanup = TxnCleanup::RollbackTxn;
++            state.logical_write_epoch = None;
++            state.blob_write_epoch = None;
++            state
++                .fk_immediate_violations_during_stmt
++                .store(0, Ordering::SeqCst);
++        } else {
++            if connection.get_auto_commit() && state.can_autocommit_now(connection, true) {
++                let result = program.commit_txn(connection, pager.clone(), state, None, false);
++                return state.done_or_suspend(result);
++            }
++            program.publish_change_counts(state, connection);
++            return Ok(InsnFunctionStepResult::Done);
+         }
+-        program.publish_change_counts(state, connection);
+-        return Ok(InsnFunctionStepResult::Done);
+     }
+     state.halt_in_progress = true;
+     let mv_store = state.mv_store(connection).cloned();
+@@ -5066,14 +5094,14 @@ pub fn op_transaction_inner(
+                 if write && conn.is_readonly(*db) {
+                     return Err(LimboError::ReadOnly.into());
+                 }
+-                let active_writers = conn.n_active_writes.load(Ordering::SeqCst);
++                let active_sql_writers = conn.live_sql_writers();
+                 // A callback executes synchronously on the same thread. Give
+                 // its SQL a separate statement journal; do not classify it as
+                 // an internal helper whose errors belong to the parent.
+                 if statement_writes_db
+                     && !conn.is_nested_stmt()
+                     && !state.is_active_write
+-                    && active_writers > conn.n_active_blob_writes.load(Ordering::SeqCst)
++                    && active_sql_writers > 0
+                     && (!conn.is_reentrant_statement() || !conn.transaction_changes.is_empty())
+                 {
+                     return Err(
+@@ -5687,7 +5715,10 @@ pub fn op_transaction_inner(
+                                 pager.with_header(|header| header.database_size.get())
+                             );
+                             pager.open_subjournal()?;
+-                            if joins_writer && connection.is_reentrant_statement() {
++                            if joins_writer
++                                && (connection.is_reentrant_statement()
++                                    || connection.has_rolled_back_sql_writers())
++                            {
+                                 pager.join_subjournal();
+                             } else {
+                                 pager.try_use_subjournal()?;
+@@ -5705,26 +5736,11 @@ pub fn op_transaction_inner(
+                 let is_top_level_statement = !connection.is_nested_stmt();
+                 if statement_writes_db && is_top_level_statement {
+                     if !state.is_active_write {
+-                        let previous = connection.n_active_writes.fetch_add(1, Ordering::SeqCst);
+-                        turso_assert!(
+-                            previous == connection.n_active_blob_writes.load(Ordering::SeqCst)
+-                                || connection.is_reentrant_statement(),
+-                            "starting an unrelated writer while {previous} writer(s) are already active"
+-                        );
++                        state.start_counting_as_writer(connection);
+                         turso_assert!(
+                             connection.transaction_changes.is_empty(),
+                             "write statement started with view changes left by an earlier statement"
+                         );
+-                        state.is_active_write = true;
+-                        if state.is_blob_handle {
+-                            connection
+-                                .n_active_blob_writes
+-                                .fetch_add(1, Ordering::SeqCst);
+-                            state.blob_write_epoch =
+-                                Some(connection.blob_write_epoch.load(Ordering::SeqCst));
+-                        }
+-                        state.logical_write_epoch =
+-                            Some(connection.logical_write_epoch.load(Ordering::SeqCst));
+                         state.tx_read_only_at_start = connection.is_tx_read_only();
+                         if is_main_db {
+                             state.write_baseline =
+@@ -5899,7 +5915,7 @@ pub fn op_auto_commit(
+         // A CDC-enabled COMMIT may be the active writer itself. Only a
+         // sibling writer blocks it; its own journal is released below.
+         if (matches!(tx_op, TxOp::Commit)
+-            || (matches!(tx_op, TxOp::Rollback) && conn.logical_session.is_none()))
++            || (matches!(tx_op, TxOp::Rollback) && mv_store.is_some()))
+             && (blocking_writers > i32::from(state.is_active_write)
+                 || conn.n_active_logical_journals.load(Ordering::SeqCst) > 0)
+         {
+@@ -5925,6 +5941,9 @@ pub fn op_auto_commit(
+                     pager.end_read_tx();
+                     conn.rollback_attached_mvcc_txs(true);
+                 } else {
++                    // Invalidate the old writer before its pager marks are removed.
++                    // Buffered RETURNING rows can still drain without writing.
++                    conn.trip_logical_writers();
+                     pager.rollback_tx(&conn);
+                 }
+                 conn.rollback_attached_wal_txns();
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 95d0e54935da5749ea8f353310f340f94b80e1f1..faf916f34b8ea1a11735b6172c3de3fdd8a10ff5 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1389,6 +1389,9 @@ pub struct ProgramState {
+         crate::connection::LogicalSchemaSnapshot,
+     )>,
+     pub(crate) logical_write_epoch: Option<u64>,
++    /// A rolled-back SQL writer reached Halt while a successor implicit
++    /// transaction may still need completion. It no longer owns a write mark.
++    pub(crate) finishes_deferred_write: bool,
+     pub(crate) blob_write_epoch: Option<u64>,
+     logical_commit_keep_read: Option<bool>,
+     logical_commit_admitted: bool,
+@@ -1514,6 +1517,7 @@ impl ProgramState {
+             has_stmt_transaction: false,
+             logical_statement: None,
+             logical_write_epoch: None,
++            finishes_deferred_write: false,
+             blob_write_epoch: None,
+             logical_commit_keep_read: None,
+             logical_commit_admitted: false,
+@@ -1746,6 +1750,7 @@ impl ProgramState {
+         self.logical_statement = None;
+         self.native_statement_schemas.clear();
+         self.logical_write_epoch = None;
++        self.finishes_deferred_write = false;
+         self.blob_write_epoch = None;
+         self.logical_commit_keep_read = None;
+         self.logical_commit_admitted = false;
+@@ -1833,6 +1838,56 @@ impl ProgramState {
+         }
+     }
+ 
++    pub(crate) fn start_counting_as_writer(&mut self, connection: &Connection) {
++        let rolled_back = connection.rolled_back_sql_writes.lock();
++        let previous = connection.n_active_writes.fetch_add(1, Ordering::SeqCst);
++        let live_sql =
++            previous - connection.n_active_blob_writes.load(Ordering::SeqCst) - *rolled_back;
++        turso_assert!(
++            live_sql == 0 || connection.is_reentrant_statement(),
++            "starting an unrelated writer while {live_sql} SQL writer(s) can still write"
++        );
++        self.is_active_write = true;
++        if self.is_blob_handle {
++            connection
++                .n_active_blob_writes
++                .fetch_add(1, Ordering::SeqCst);
++            self.blob_write_epoch = Some(connection.blob_write_epoch.load(Ordering::SeqCst));
++        }
++        self.logical_write_epoch = Some(connection.logical_write_epoch.load(Ordering::SeqCst));
++    }
++
++    pub(crate) fn stop_counting_as_writer(&mut self, connection: &Connection) {
++        if !self.is_active_write {
++            return;
++        }
++        let mut rolled_back = connection.rolled_back_sql_writes.lock();
++        if self.is_blob_handle {
++            let previous = connection
++                .n_active_blob_writes
++                .fetch_sub(1, Ordering::SeqCst);
++            turso_assert!(
++                previous > 0,
++                "ending a BLOB writer without its active count"
++            );
++        } else if self
++            .logical_write_epoch
++            .is_some_and(|epoch| epoch != connection.logical_write_epoch.load(Ordering::SeqCst))
++        {
++            turso_assert!(
++                *rolled_back > 0,
++                "ending a rolled-back writer without its count"
++            );
++            *rolled_back -= 1;
++        }
++        let previous = connection.n_active_writes.fetch_sub(1, Ordering::SeqCst);
++        turso_assert!(
++            previous > 0,
++            "ending a writer with {previous} active writer(s)"
++        );
++        self.is_active_write = false;
++    }
++
+     pub(crate) fn writer_invalidated(&self, connection: &Connection) -> bool {
+         self.blob_write_epoch
+             .is_some_and(|epoch| epoch != connection.blob_write_epoch.load(Ordering::SeqCst))
+@@ -1905,7 +1960,7 @@ impl ProgramState {
+                     };
+                 // A data writer may outlive the journal query that made it
+                 // use a statement savepoint. It now owns implicit completion.
+-                if finishes_journal || self.is_active_write {
++                if finishes_journal || self.is_active_write || self.finishes_deferred_write {
+                     self.auto_txn_cleanup = TxnCleanup::RollbackTxn;
+                     return true;
+                 }
+@@ -1936,7 +1991,9 @@ impl ProgramState {
+                     == i32::from(self_counted)
+                 && (self.is_active_write || active_writers == 0);
+         }
+-        if self.auto_txn_cleanup == TxnCleanup::RollbackTxn && self.is_active_write {
++        if self.auto_txn_cleanup == TxnCleanup::RollbackTxn
++            && (self.is_active_write || self.finishes_deferred_write)
++        {
+             // Pager/WAL writers can finish while sibling readers remain
+             // active, like SQLite commits when the halting statement is the
+             // only writer (the nVdbeWrite check in sqlite3VdbeHalt). The
+@@ -2215,7 +2272,10 @@ impl ProgramState {
+                 // Non-MVCC mode: use pager savepoints
+                 let db_size = return_if_io!(pager.with_header(|header| header.database_size.get()));
+                 pager.open_subjournal()?;
+-                if joins_writer && connection.is_reentrant_statement() {
++                if joins_writer
++                    && (connection.is_reentrant_statement()
++                        || connection.has_rolled_back_sql_writers())
++                {
+                     pager.join_subjournal();
+                 } else {
+                     pager.try_use_subjournal()?;
+@@ -2259,23 +2319,7 @@ impl ProgramState {
+     ) -> Result<()> {
+         let rolled_back = self.writer_invalidated(connection);
+         let ends_write_statement = self.is_active_write;
+-        if self.is_active_write {
+-            if self.is_blob_handle {
+-                let previous = connection
+-                    .n_active_blob_writes
+-                    .fetch_sub(1, Ordering::SeqCst);
+-                turso_assert!(
+-                    previous > 0,
+-                    "ending a BLOB writer without its active count"
+-                );
+-            }
+-            let previous = connection.n_active_writes.fetch_sub(1, Ordering::SeqCst);
+-            turso_assert!(
+-                previous > 0,
+-                "ending a writer with {previous} active writer(s)"
+-            );
+-            self.is_active_write = false;
+-        }
++        self.stop_counting_as_writer(connection);
+         if rolled_back {
+             // ROLLBACK/ROLLBACK TO removed this mark and restored its FK/schema
+             // state. Releasing or undoing the old mark would touch newer work.
+@@ -3299,6 +3343,9 @@ impl Program {
+                     Ok(InsnFunctionStepResult::Done) => {
+                         // Instruction completed execution
+                         state.auto_txn_cleanup = TxnCleanup::None;
++                        // This old writer has finished the successor transaction.
++                        // Reset/drop must not claim its retained sibling view.
++                        state.finishes_deferred_write = false;
+                         Some(ProgramStep::Done)
+                     }
+                     Ok(InsnFunctionStepResult::Subprogram) => {
+diff --git a/docs/sql-reference/statements/transactions.mdx b/docs/sql-reference/statements/transactions.mdx
+index f92adfacece6a965fca650137d6bab402a6d5c5d..b92a9388d2eb84d1a949d1b573c7fc0ef0d36d03 100644
+--- a/docs/sql-reference/statements/transactions.mdx
++++ b/docs/sql-reference/statements/transactions.mdx
+@@ -109,9 +109,26 @@ other active readers retain their read view until they finish. The rolled-back
+ writes disappear; a concurrent connection's later commits become visible when
+ the reader releases that view and a new transaction starts.
+ 
+-A connection using Turso's local storage still reports `SQLITE_BUSY` for explicit
+-`ROLLBACK` while a write statement is paused at a `RETURNING` row. This differs
+-from SQLite and from the logical-storage rollback path.
++With pager/WAL storage, explicit `ROLLBACK` can undo a transaction while a write
++statement is paused at a `RETURNING` row. The statement can still deliver its
++buffered results. Consuming those rows, resetting the statement or finalizing it
++does not restore the rolled-back writes. An invalidated writer that attempts
++another storage mutation reports `SQLITE_ABORT_ROLLBACK`. This also prevents a
++suspended virtual-table write from invoking its mutation callback after rollback.
++
++A new write can start before the old statement closes. An explicit `COMMIT`
++still reports `SQLITE_BUSY` while any write statement remains open, including a
++rolled-back writer. In autocommit mode, a successor write can defer its commit
++until the last old writer finishes. Closing that writer completes the newer
++transaction and checks its deferred foreign-key constraints. Applications must
++check errors from `sqlite3_step`, `sqlite3_reset` and `sqlite3_finalize`.
++
++A SELECT paused in the successor transaction keeps its read view after the last
++old writer reaches `DONE`. Resetting or finalizing that finished writer leaves
++the SELECT free to finish its scan.
++
++The optional MVCC storage path still reports `SQLITE_BUSY` for explicit
++`ROLLBACK` while a write statement is open.
+ 
+ ## Errors Inside a Transaction
+ 
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index b002817dd70e6b8de230b8085b7c248141b8baec..c1f5ea7a738d7b248173d0763635e26a155617f3 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -9261,3 +9261,75 @@ fn logical_checkpoint_reports_busy_and_propagates_storage_failure() {
+     assert_eq!(model.store.lock().unwrap().version, 0);
+     conn.execute("PRAGMA wal_checkpoint").unwrap();
+ }
++
++
++#[test]
++fn logical_rolled_back_writer_done_reset_keeps_successor_reader() {
++    logical_rolled_back_writer_finish_keeps_successor_reader(0);
++}
++
++#[test]
++fn logical_rolled_back_writer_reset_keeps_successor_reader() {
++    logical_rolled_back_writer_finish_keeps_successor_reader(1);
++}
++
++#[test]
++fn logical_rolled_back_writer_drop_keeps_successor_reader() {
++    logical_rolled_back_writer_finish_keeps_successor_reader(2);
++}
++
++fn logical_rolled_back_writer_finish_keeps_successor_reader(finish: u8) {
++    use turso_core::StepResult;
++    for generations in [1, 3] {
++        for yield_commit in [false, true] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,v); INSERT INTO t VALUES(1,10),(2,20),(3,30)")
++                .unwrap();
++            let mut writers = Vec::new();
++            for _ in 0..generations {
++                conn.execute("BEGIN; INSERT INTO t VALUES(99,990)").unwrap();
++                let mut old = conn
++                    .prepare("UPDATE t SET v=v+100 RETURNING id,v")
++                    .unwrap();
++                assert!(matches!(old.step().unwrap(), StepResult::Row));
++                conn.execute("ROLLBACK").unwrap();
++                writers.push(old);
++            }
++            conn.execute("INSERT INTO t VALUES(9,90)").unwrap();
++            let mut reader = conn.prepare("SELECT id FROM t ORDER BY id").unwrap();
++            assert!(matches!(reader.step().unwrap(), StepResult::Row));
++            assert_eq!(reader.row().unwrap().get::<i64>(0).unwrap(), 1);
++            model.yield_commit.store(yield_commit, AtomicOrdering::SeqCst);
++            while let Some(mut writer) = writers.pop() {
++                match finish {
++                    0 => {
++                        writer.run_ignore_rows().unwrap();
++                        writer.reset().unwrap();
++                    }
++                    1 => writer.reset().unwrap(),
++                    2 => (),
++                    _ => unreachable!(),
++                }
++                drop(writer);
++            }
++            assert!(conn.get_auto_commit());
++            let remaining = reader.run_collect_rows().unwrap_or_else(|error| {
++                panic!("finish={finish}, generations={generations}, yield_commit={yield_commit}: {error}")
++            });
++            assert_eq!(
++                remaining,
++                vec![
++                    vec![Value::from_i64(2)],
++                    vec![Value::from_i64(3)],
++                    vec![Value::from_i64(9)],
++                ]
++            );
++            drop(reader);
++            assert_eq!(
++                super::common::limbo_exec_rows(&model.open(), "SELECT count(*),sum(v) FROM t"),
++                vec![vec![rusqlite::types::Value::Integer(4), rusqlite::types::Value::Integer(150)]]
++            );
++        }
++    }
++}
+diff --git a/tests/integration/native_extension.rs b/tests/integration/native_extension.rs
+index 2703fd3a1317bda3d2e2c3860e5ffc6ee40dbd5e..e8a50016510eb7cf6bb17c42b58d36b53d9ff173 100644
+--- a/tests/integration/native_extension.rs
++++ b/tests/integration/native_extension.rs
+@@ -2030,12 +2030,10 @@ fn c_table_inserts_with_native_arguments_block_other_writes_and_transaction_end(
+         .unwrap();
+     let mut second = conn.prepare("INSERT INTO c_store VALUES(92)").unwrap();
+     assert!(matches!(first.step().unwrap(), StepResult::IO));
+-    for sql in ["COMMIT", "ROLLBACK"] {
+-        assert!(matches!(
+-            conn.execute(sql).unwrap_err(),
+-            LimboError::StatementsInProgress(_)
+-        ));
+-    }
++    assert!(matches!(
++        conn.execute("COMMIT").unwrap_err(),
++        LimboError::StatementsInProgress(_)
++    ));
+     assert!(matches!(
+         second.step().unwrap_err(),
+         LimboError::StatementsInProgress(_)
+@@ -2064,6 +2062,80 @@ fn c_table_inserts_with_native_arguments_block_other_writes_and_transaction_end(
+     );
+ }
+ 
++#[test]
++fn rollback_invalidates_pending_c_table_writer_before_a_successor_transaction() {
++    for abandon in [false, true] {
++        let queue = Arc::new(Mutex::new(Vec::new()));
++        let conn = connection(
++            OpenOptions::new(Arc::new(SqliteDialect)).extension_function(
++                ExternalFunc::new_native_scalar(
++                    "delayed".into(),
++                    FunctionArity::Exact(2),
++                    false,
++                    DelayedScalar {
++                        queue: queue.clone(),
++                        created: Arc::new(AtomicUsize::new(0)),
++                        dropped: Arc::new(AtomicUsize::new(0)),
++                    },
++                )
++                .unwrap(),
++            ),
++        );
++        let api = unsafe { conn._build_turso_ext() };
++        let code = unsafe { CStoreModule::register_CStoreModule(&api) };
++        unsafe {
++            conn._free_extension_ctx(api);
++        }
++        assert_eq!(code, ResultCode::OK);
++        conn.execute("CREATE VIRTUAL TABLE c_store USING c_store_module")
++            .unwrap();
++        conn.execute("BEGIN").unwrap();
++        let mut old = conn
++            .prepare("INSERT INTO c_store VALUES(delayed(4, 3))")
++            .unwrap();
++        assert!(matches!(old.step().unwrap(), StepResult::IO));
++        conn.execute("ROLLBACK").unwrap();
++        conn.execute("BEGIN; INSERT INTO c_store VALUES(92)")
++            .unwrap();
++        assert!(matches!(
++            conn.execute("COMMIT").unwrap_err(),
++            LimboError::StatementsInProgress(_)
++        ));
++        for completion in queue.lock().drain(..) {
++            completion.complete(0);
++        }
++        if abandon {
++            old.reset().unwrap();
++        } else {
++            let mut error = None;
++            for _ in 0..500 {
++                match old.step() {
++                    Err(value) => {
++                        error = Some(value);
++                        break;
++                    }
++                    Ok(StepResult::IO) => {
++                        for completion in queue.lock().drain(..) {
++                            completion.complete(0);
++                        }
++                    }
++                    other => panic!("rolled-back writer resumed: {other:?}"),
++                }
++            }
++            assert!(matches!(error, Some(LimboError::AbortRollback)));
++            old.reset().unwrap();
++        }
++        conn.execute("COMMIT").unwrap();
++        assert_eq!(
++            conn.prepare("SELECT value FROM c_store")
++                .unwrap()
++                .run_collect_rows()
++                .unwrap(),
++            vec![vec![Value::from_i64(92)]]
++        );
++    }
++}
++
+ #[test]
+ fn c_extensions_still_execute_with_native_registration() {
+     let queue = Arc::new(Mutex::new(Vec::new()));
+diff --git a/tests/integration/query_processing/test_write_path.rs b/tests/integration/query_processing/test_write_path.rs
+index da58d4fe084a973ff1daeaaf0775332b9495f2fd..aff06518bb62c65a8d2304f0a1b96820eb4ab7ac 100644
+--- a/tests/integration/query_processing/test_write_path.rs
++++ b/tests/integration/query_processing/test_write_path.rs
+@@ -1202,47 +1202,40 @@ pub fn concurrent_commit_and_insert_over_single_connection(limbo: TempDatabase)
+ 
+ #[turso_macros::test]
+ pub fn concurrent_rollback_and_insert_over_single_connection(limbo: TempDatabase) {
+-    let _ = env_logger::try_init();
+-    let conn1 = limbo
++    let conn = limbo
+         .db
+         .connect(ConnectOpts::new(SessionRole::Superuser))
+         .unwrap();
+-    conn1.execute("CREATE TABLE t (x);").unwrap();
+-
+-    conn1.execute("BEGIN").unwrap();
+-    let mut stmt1 = conn1
++    conn.execute("CREATE TABLE t (x); BEGIN").unwrap();
++    let mut writer = conn
+         .prepare("INSERT INTO t VALUES (1), (2), (3) RETURNING x")
+         .unwrap();
+     loop {
+-        match stmt1.step().unwrap() {
+-            StepResult::Row => {
+-                // ROLLBACK while a write statement is in progress is an
+-                // error-class BUSY rejection: Turso cannot abort the
+-                // suspended writer the way SQLite does, so the rollback is
+-                // refused and the transaction stays open.
+-                let mut stmt2 = conn1.prepare("ROLLBACK").unwrap();
+-                let err = loop {
+-                    match stmt2.step() {
+-                        Ok(StepResult::IO) => stmt2._io().step().unwrap(),
+-                        Err(err) => break err,
+-                        r => panic!("unexpected step result: {r:?}"),
+-                    }
+-                };
+-                assert!(
+-                    matches!(err, LimboError::StatementsInProgress(_)),
+-                    "expected StatementsInProgress, got {err:?}"
+-                );
+-            }
++        match writer.step().unwrap() {
++            StepResult::Row => break,
++            StepResult::IO => writer._io().step().unwrap(),
++            other => panic!("expected first RETURNING row, got {other:?}"),
++        }
++    }
++    conn.execute("ROLLBACK").unwrap();
++    assert!(conn.get_auto_commit());
++    let mut remaining = 0;
++    loop {
++        match writer.step().unwrap() {
++            StepResult::Row => remaining += 1,
+             StepResult::Done => break,
+-            StepResult::IO => stmt1._io().step().unwrap(),
+-            r => panic!("unexpected step result: {r:?}"),
++            StepResult::IO => writer._io().step().unwrap(),
++            other => panic!("unexpected RETURNING result: {other:?}"),
+         }
+     }
+-    let rows: Vec<(i64,)> = conn1.exec_rows("SELECT * FROM t");
+-    assert_eq!(rows, vec![(1,), (2,), (3,)]);
+-    conn1.execute("COMMIT").unwrap();
+-    let rows: Vec<(i64,)> = conn1.exec_rows("SELECT * FROM t");
+-    assert_eq!(rows, vec![(1,), (2,), (3,)]);
++    assert_eq!(remaining, 2);
++    drop(writer);
++    let rows: Vec<(i64,)> = conn.exec_rows("SELECT * FROM t");
++    assert!(rows.is_empty());
++    conn.execute("BEGIN; INSERT INTO t VALUES (4); COMMIT")
++        .unwrap();
++    let rows: Vec<(i64,)> = conn.exec_rows("SELECT * FROM t");
++    assert_eq!(rows, vec![(4,)]);
+ }
+ 
+ #[test]

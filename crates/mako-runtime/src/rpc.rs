@@ -175,7 +175,13 @@ impl Network {
             .try_lock_for(deadline.saturating_duration_since(Instant::now()))
             .ok_or_else(|| Error::new(ErrorCode::Transport, "connection deadline elapsed"))?;
         if let Some(client) = clients.get(endpoint) {
-            return Ok(client.clone());
+            if client.connected() {
+                return Ok(client.clone());
+            }
+            // A peer can close between calls. Replace the closed connection
+            // before sending this request, using the original call deadline.
+            // Failures after send still follow call's conservative handling.
+            clients.remove(endpoint);
         }
         if clients.len() >= self.client_limit {
             return Err(Error::new(
@@ -210,6 +216,7 @@ impl Network {
     }
     pub fn call(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
         let deadline = Instant::now() + timeout;
+        let context = crate::local_call::Context::capture(&message);
         let may_commit = matches!(&message, Message::Participant(r) if matches!(r.action, Action::Install { .. }))
             || matches!(&message, Message::Gateway(_))
             || matches!(&message, Message::Transaction(r) if !matches!(r.action, TransactionAction::Lock))
@@ -255,9 +262,12 @@ impl Network {
             })),
         );
         let result = match sent {
-            Ok(_) => receive
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .unwrap_or_else(|_| Err(Error::new(ErrorCode::Transport, "RPC deadline elapsed"))),
+            Ok(_) => context.receive_remote(
+                &receive,
+                endpoint,
+                timeout,
+                deadline.saturating_duration_since(Instant::now()),
+            ),
             Err(code) => Err(Error::new(
                 ErrorCode::Transport,
                 format!("SRPC send failed: {code}"),
@@ -457,19 +467,157 @@ mod tests {
                 outcome: sto_core::protocol::journal::Outcome::Commit,
             },
         };
-        assert_eq!(
-            network
-                .call(
-                    server.address(),
-                    Message::Transaction(request),
-                    Duration::from_millis(100)
-                )
-                .unwrap_err()
-                .code,
-            ErrorCode::Unknown
+        let error = network
+            .call(
+                server.address(),
+                Message::Transaction(request),
+                Duration::from_millis(100),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unknown);
+        assert!(
+            error.message.contains("action=transaction.decide"),
+            "{error}"
         );
+        assert!(error.message.contains(server.address()), "{error}");
+        assert!(error.message.contains("incarnation: 7"), "{error}");
+        assert!(error.message.contains("timeout_ms=100"), "{error}");
         assert!(network.clients.lock().is_empty());
         pending.lock().clear();
         server.shutdown();
+    }
+
+    #[test]
+    fn a_closed_cached_connection_is_replaced_before_sending_the_next_request() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let network = Network::bounded(1);
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let seen = delivered.clone();
+        let server = RpcServer::start(&network, "127.0.0.1:0", move |_, reply| {
+            let sequence = seen.fetch_add(1, Ordering::SeqCst) + 1;
+            reply(Reply::Migration {
+                status: sequence as u32,
+                payload: Vec::new(),
+            });
+        })
+        .unwrap();
+        let call = || {
+            network.call(
+                server.address(),
+                Message::ReplicaStatus,
+                Duration::from_secs(1),
+            )
+        };
+        assert!(matches!(call(), Ok(Reply::Migration { status: 1, .. })));
+        let old = network.clients.lock()[server.address()].clone();
+        old.close();
+        assert!(!old.connected());
+        // Keep the closed connection cached, as happens when a peer shuts down
+        // between requests. It must not consume the one-entry cache capacity.
+        assert!(matches!(call(), Ok(Reply::Migration { status: 2, .. })));
+        assert_eq!(delivered.load(Ordering::SeqCst), 2);
+        let clients = network.clients.lock();
+        assert_eq!(clients.len(), 1);
+        assert!(!Arc::ptr_eq(&old, &clients[server.address()]));
+        assert!(clients[server.address()].connected());
+    }
+
+    #[test]
+    fn nested_decision_timeout_identifies_the_authority_lookup() {
+        let network = Arc::new(Network::default());
+        let pending = Arc::new(Mutex::new(Vec::new()));
+        let hold = pending.clone();
+        let mut authority = RpcServer::start(&network, "127.0.0.1:0", move |_, reply| {
+            hold.lock().push(reply);
+        })
+        .unwrap();
+        let (send, receive) = mpsc::sync_channel::<(Message, Respond)>(1);
+        let mut participant = RpcServer::start(&network, "127.0.0.1:0", move |request, reply| {
+            send.send((request, reply)).unwrap();
+        })
+        .unwrap();
+        let remote = network.clone();
+        let home = authority.address().to_owned();
+        let worker = std::thread::spawn(move || {
+            let (Message::Transaction(request), respond) = receive.recv().unwrap() else {
+                panic!("expected completion request");
+            };
+            let TransactionAction::Decide { transaction, .. } = request.action else {
+                panic!("expected Decide");
+            };
+            let result = remote
+                .call(
+                    &home,
+                    Message::TransactionOutcome {
+                        transaction,
+                        resolve: false,
+                    },
+                    Duration::from_millis(25),
+                )
+                .map(|_| {
+                    wire::TransactionValue::Completed(sto_core::protocol::journal::Outcome::Commit)
+                });
+            respond(Reply::Transaction(wire::TransactionResponse {
+                id: request.id,
+                owner: 1,
+                result,
+            }));
+        });
+        let id = sto_core::protocol::journal::TransactionId {
+            coordinator: 0,
+            worker: 0,
+            incarnation: 17,
+            attempt: 4,
+        };
+        let transaction = sto_core::protocol::journal::Transaction {
+            version: sto_core::protocol::journal::VERSION,
+            id,
+            commit_time: CommitTime::new(
+                MakoTimestamp::new(10, 0, 1).unwrap(),
+                DistributedTerm::new(0).unwrap(),
+            ),
+            durable: false,
+            members: vec![sto_core::protocol::journal::Member {
+                owner: 0,
+                endpoints: vec![authority.address().into()],
+                lease: 1,
+            }],
+        };
+        let reply = network
+            .call(
+                participant.address(),
+                Message::Transaction(TransactionRequest {
+                    id,
+                    lease: 1,
+                    term: 0,
+                    action: TransactionAction::Decide {
+                        transaction,
+                        outcome: sto_core::protocol::journal::Outcome::Commit,
+                    },
+                }),
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        let Reply::Transaction(response) = reply else {
+            panic!("expected transaction reply")
+        };
+        assert_eq!(response.id, id);
+        let error = response.result.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Transport);
+        for field in [
+            "action=transaction.outcome",
+            "incarnation: 17",
+            "timeout_ms=25",
+            authority.address(),
+        ] {
+            assert!(error.message.contains(field), "{error}");
+        }
+        assert!(!error.message.contains("action=transaction.decide"));
+        worker.join().unwrap();
+        assert_eq!(pending.lock().len(), 1, "the lookup must not replay");
+        assert!(network.clients.lock()[participant.address()].connected());
+        pending.lock().clear();
+        authority.shutdown();
+        participant.shutdown();
     }
 }

@@ -1,0 +1,402 @@
+diff --git a/core/attach.rs b/core/attach.rs
+index 3a21ffdea..706e927b2 100644
+--- a/core/attach.rs
++++ b/core/attach.rs
+@@ -449,7 +449,8 @@ impl Connection {
+         state: &mut AttachDatabaseState,
+     ) -> IOResultOr<()> {
+         self.dialect_ref().validate_attach()?;
+-        if self.logical_session.is_some() {
++        let private = self.logical_session.is_some() && matches!(path, ":memory:" | "");
++        if self.logical_session.is_some() && !private {
+             if !matches!(state, AttachDatabaseState::Start) {
+                 return Err(LimboError::InternalError("logical attachment already completed".into()).into());
+             }
+@@ -493,7 +494,7 @@ impl Connection {
+                         .with_index_method(self.db.experimental_index_method_enabled())
+                         .with_vacuum(self.db.experimental_vacuum_enabled())
+                         .with_without_rowid(self.db.experimental_without_rowid_enabled());
+-                    let is_memory_db = is_memory_like(path);
++                    let is_memory_db = private || is_memory_like(path);
+                     let io: Arc<dyn IO> = if is_memory_db {
+                         Arc::new(MemoryIO::new())
+                     } else if self.db.is_in_memory_db() {
+@@ -501,9 +502,15 @@ impl Connection {
+                     } else {
+                         self.db.io.clone()
+                     };
+-                    let main_db_flags = self.db.open_flags;
++                    let mut main_db_flags = self.db.open_flags;
++                    if private && self.is_readonly(MAIN_DB_ID) {
++                        main_db_flags |= crate::OpenFlags::ReadOnly;
++                    }
++                    // Both forms are connection-private. An empty name has a
++                    // distinct SQL journal policy but needs no durable file.
++                    let native_path = if private { ":memory:" } else { path };
+                     let (db, encryption_key) = Self::from_uri_attached(
+-                        path,
++                        native_path,
+                         db_opts,
+                         main_db_flags,
+                         io,
+@@ -630,6 +637,14 @@ impl Connection {
+                         .attached_databases
+                         .write()
+                         .insert(db.clone(), pager.clone());
++                    if private {
++                        self.attached_databases.write().index_to_data
++                            .get_mut(&database_id).expect("new private attachment")
++                            .private = Some(crate::database::PrivateCatalog {
++                                memory: !path.is_empty(),
++                                journal_mode: if path.is_empty() { "delete" } else { "memory" },
++                            });
++                    }
+                     self.add_qualifier(crate::Qualifier::database(alias, database_id));
+                     *state = AttachDatabaseState::Done;
+                     return Ok(IOResult::Done(()));
+@@ -715,6 +730,7 @@ impl Connection {
+         // Remove from catalog. The write lock must be released before
+         // acquiring database_schemas.write() to maintain consistent lock
+         // ordering (attached_databases before database_schemas).
++        self.forget_logical_catalog_schema(database_id);
+         self.remove_qualifier(alias);
+         self.attached_databases.write().remove(database_id);
+         self.clear_sequence_currvals_of_database(database_id);
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index 937f242fb..74f58db86 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -71,6 +71,24 @@ impl Connection {
+         Ok(false)
+     }
+ 
++    pub(crate) fn private_journal_mode(
++        &self,
++        id: usize,
++        requested: Option<&str>,
++    ) -> Option<&'static str> {
++        let mut catalogs = self.attached_databases.write();
++        let entry = catalogs.index_to_data.get_mut(&id)?;
++        let private = entry.private.as_mut()?;
++        if let Some(next) = requested.and_then(crate::pragma::temp_journal_mode_request) {
++            if !entry.pager.has_modified_transaction()
++                && (!private.memory || matches!(next, "memory" | "off"))
++            {
++                private.journal_mode = next;
++            }
++        }
++        Some(private.journal_mode)
++    }
++
+     pub(crate) fn check_logical_connection(&self) -> Result<()> {
+         self.check_logical_temp_completion()?;
+         if let Some(session) = &self.logical_session {
+diff --git a/core/database.rs b/core/database.rs
+index 09599c9a5..8b0b34afe 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -4214,11 +4214,17 @@ pub(crate) struct LogicalCatalog {
+     pub(crate) cursor_epoch: Arc<AtomicU64>,
+ }
+ 
++pub(crate) struct PrivateCatalog {
++    pub(crate) memory: bool,
++    pub(crate) journal_mode: &'static str,
++}
++
+ pub(crate) struct AttachedDatabase {
+     pub(crate) db: Arc<Database>,
+     pub(crate) pager: Arc<Pager>,
+     pub(crate) sync_mode: SyncMode,
+     pub(crate) logical: Option<LogicalCatalog>,
++    pub(crate) private: Option<PrivateCatalog>,
+ }
+ 
+ /// The databases of a connection other than main and temp, by database id.
+@@ -4255,6 +4261,7 @@ impl DatabaseCatalog {
+                 pager,
+                 sync_mode: SyncMode::Full,
+                 logical: None,
++                private: None,
+             },
+         );
+         idx
+@@ -4294,7 +4301,7 @@ impl DatabaseCatalog {
+     ) -> usize {
+         let idx = self.allocate_index();
+         self.index_to_data.insert(idx, AttachedDatabase {
+-            db, pager, sync_mode: SyncMode::Full, logical: Some(logical),
++            db, pager, sync_mode: SyncMode::Full, logical: Some(logical), private: None,
+         });
+         idx
+     }
+diff --git a/core/pragma.rs b/core/pragma.rs
+index 94fb198c2..be016f2a3 100644
+--- a/core/pragma.rs
++++ b/core/pragma.rs
+@@ -729,7 +729,11 @@ mod tests {
+ /// SQLite accepts case-insensitive prefixes, including an empty prefix.
+ /// TEMP never enters WAL mode; an unrecognized request is a query.
+ pub(crate) fn temp_journal_mode_request(requested: &str) -> Option<&'static str> {
+-    ["delete", "persist", "off", "truncate", "memory"]
++    journal_mode_request(requested).filter(|mode| *mode != "wal")
++}
++
++pub(crate) fn journal_mode_request(requested: &str) -> Option<&'static str> {
++    ["delete", "persist", "off", "truncate", "memory", "wal"]
+         .into_iter()
+         .find(|mode| {
+             mode.get(..requested.len())
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 60f6d53df..32e9a2e52 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -458,6 +458,24 @@ fn update_pragma(
+             };
+ 
+             let result_reg = program.alloc_register();
++            if !schema_was_explicit
++                && connection.logical_session.is_some()
++                && crate::pragma::journal_mode_request(&mode_str).is_some()
++            {
++                // SQLite visits attached catalogs in descending database order,
++                // then TEMP and main. Capture the list at preparation just as
++                // for TEMP; an unknown request queries main alone.
++                let mut ids: Vec<_> = connection.attached_databases.read()
++                    .index_to_data.keys().copied().collect();
++                ids.sort_unstable_by(|a, b| b.cmp(a));
++                for db in ids {
++                    program.emit_insn(Insn::JournalMode {
++                        db,
++                        dest: result_reg,
++                        new_mode: Some(mode_str.clone()),
++                    });
++                }
++            }
+             if !schema_was_explicit
+                 && connection.has_temp_database()
+                 && crate::pragma::temp_journal_mode_request(&mode_str).is_some()
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index 3005f0bb9..203aebd1e 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -2482,20 +2482,15 @@ impl ProgramBuilder {
+         self.read_databases.set(crate::MAIN_DB_ID)
+     }
+ 
+-    /// Native secondary pagers still need main to coordinate autocommit.
+-    /// Logical catalogs already share a connection-wide owner; opening main
+-    /// here would capture an unrelated data view and block its writers.
++    /// Logical connections coordinate private pagers and persistent catalogs
++    /// through the connection-wide owner. Capturing main just for coordination
++    /// would fix an unrelated view and block its writers. Connection health is
++    /// checked separately before preparation and stepping.
+     pub fn begin_main_coordination(
+         &mut self,
+         connection: &Connection,
+     ) -> Result<(), alloc::TryReserveError> {
+-        if connection.logical_session.is_some()
+-            && self
+-                .read_databases
+-                .iter()
+-                .chain(self.write_databases.iter())
+-                .all(|id| connection.logical_catalog(id).is_some())
+-        {
++        if connection.logical_session.is_some() {
+             return Ok(());
+         }
+         self.begin_read_operation()
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 720adf3c1..e12fc97d8 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -19979,12 +19979,33 @@ pub fn op_journal_mode(
+     pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(JournalMode { db, dest, new_mode }, insn);
++    if connection.logical_session.is_some()
++        && state.is_active_logical_journal
++        && state.auto_txn_cleanup == TxnCleanup::RollbackTxn
++        && connection.get_auto_commit()
++    {
++        // An unqualified setting visits several catalogs. SQLite completes
++        // each transition before the next one, so a later busy catalog cannot
++        // undo an earlier success. Only finish this statement's journal-owned
++        // attempt; an existing explicit transaction remains untouched.
++        program.prepare_logical_commit(state, connection)?;
++        return_if_io!(state, connection.finish_logical(false, false));
++        state.logical_commit_admitted = false;
++        state.logical_commit_busy = false;
++        state.logical_commit_keep_read = None;
++        state.auto_txn_cleanup = TxnCleanup::None;
++    }
+     if *db == crate::TEMP_DB_ID {
+         let mode = connection.temp_journal_mode(new_mode.as_deref())?;
+         state.registers[*dest].set_text(Text::new(mode))?;
+         state.pc += 1;
+         return Ok(InsnFunctionStepResult::Step);
+     }
++    if let Some(mode) = connection.private_journal_mode(*db, new_mode.as_deref()) {
++        state.registers[*dest].set_text(Text::new(mode))?;
++        state.pc += 1;
++        return Ok(InsnFunctionStepResult::Step);
++    }
+     if let Some(session) = connection.logical_catalog(*db) {
+         use crate::storage::logical::{JournalContext, JournalTransaction};
+         let context = JournalContext {
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 2d493331f..3ed00c5c0 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -3998,6 +3998,25 @@ impl Program {
+                     continue;
+                 }
+                 if !rollback {
++                    #[cfg(any(test, injected_yields))]
++                    if connection.logical_session.is_some() && db_id >= 2 {
++                        if let Some(error) = crate::mvcc::yield_hooks::maybe_inject_transition_failure(
++                            connection.failure_injector().as_ref(),
++                            0,
++                            db_id as u64,
++                            LogicalTempYieldPoint::BeforeCompletion,
++                        ) {
++                            return Err(error.into());
++                        }
++                        if let Some(result) = crate::mvcc::yield_hooks::maybe_inject_io_yield(
++                            connection.yield_injector().as_ref(),
++                            0,
++                            db_id as u64,
++                            LogicalTempYieldPoint::BeforeCompletion,
++                        ) {
++                            return Ok(result);
++                        }
++                    }
+                     // Commit dirty pages to WAL, then end write+read transactions.
+                     // We disable auto-checkpoint and avoid pager.commit_tx() since
+                     // the checkpoint logic can leave read locks held.
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 66d79311d..51a593f22 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -1225,7 +1225,8 @@ fn logical_unmapped_sql_storage_operations_are_rejected() {
+     let conn = model.open();
+     let mut accepted = Vec::new();
+     for sql in [
+-        "ATTACH ':memory:' AS native_only",
++        "ATTACH 'unconfigured.db' AS native_only",
++        "ATTACH ':memory:ordinary' AS native_only",
+         "PRAGMA wal_checkpoint",
+         "PRAGMA journal_mode=WAL",
+         "PRAGMA locking_mode",
+@@ -1301,7 +1302,7 @@ fn logical_raw_storage_apis_are_rejected_before_native_access() {
+     let conn = model.open();
+     let mut attach = turso_core::attach::AttachDatabaseState::default();
+     for error in [
+-        conn.attach_database(":memory:", "native", &mut attach)
++        conn.attach_database(":memory:ordinary", "native", &mut attach)
+             .err()
+             .unwrap()
+             .to_string(),
+@@ -8006,3 +8007,102 @@ fn logical_temp_page_size_hint_can_differ_from_fixed_main_geometry() {
+         }
+     }
+ }
++
++#[test]
++fn logical_private_attachments_finish_after_known_commit_on_resume_reset_drop_or_interrupt() {
++    use turso_core::mvcc::yield_hooks::YieldPointMarker;
++    use turso_core::mvcc::yield_points::{YieldInjector, YieldPoint};
++    #[derive(Debug)]
++    struct PauseSecond(AtomicUsize);
++    impl YieldInjector for PauseSecond {
++        fn should_yield(&self, _: u64, db: u64, point: YieldPoint) -> bool {
++            db >= 2
++                && point == turso_core::vdbe::LogicalTempYieldPoint::BeforeCompletion.point()
++                && self.0.fetch_add(1, AtomicOrdering::SeqCst) == 1
++        }
++    }
++    for finish in ["resume", "reset", "drop", "interrupt"] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute("CREATE TABLE t(v); ATTACH ':memory:' AS mem; ATTACH '' AS scratch; CREATE TABLE mem.t(v); CREATE TABLE scratch.t(v); BEGIN; INSERT INTO main.t VALUES(7); INSERT INTO mem.t VALUES(8); INSERT INTO scratch.t VALUES(9)").unwrap();
++        let baseline = model.store.lock().unwrap().version;
++        let mut statement = conn.prepare("COMMIT").unwrap();
++        let injector = Arc::new(PauseSecond(AtomicUsize::new(0)));
++        conn.set_yield_injector(Some(injector.clone()));
++        assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Yield));
++        assert_eq!(injector.0.load(AtomicOrdering::SeqCst), 2);
++        assert_eq!(model.store.lock().unwrap().version, baseline + 1);
++        match finish {
++            "resume" => {
++                assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Done));
++                drop(statement);
++            }
++            "interrupt" => {
++                statement.interrupt();
++                assert!(matches!(statement.step().unwrap(), turso_core::StepResult::Done));
++                drop(statement);
++            }
++            "reset" => {
++                statement.reset().unwrap();
++                drop(statement);
++            }
++            "drop" => drop(statement),
++            _ => unreachable!(),
++        }
++        conn.set_yield_injector(None);
++        for (schema, value) in [("main", 7), ("mem", 8), ("scratch", 9)] {
++            assert_eq!(super::common::limbo_exec_rows(&conn, &format!("SELECT v FROM {schema}.t")), vec![vec![rusqlite::types::Value::Integer(value)]], "{finish}: {schema}");
++        }
++        assert_eq!(super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t"), vec![vec![rusqlite::types::Value::Integer(7)]]);
++        assert_eq!(model.store.lock().unwrap().version, baseline + 1);
++        conn.execute("BEGIN; INSERT INTO main.t VALUES(10); INSERT INTO mem.t VALUES(11); INSERT INTO scratch.t VALUES(12); ROLLBACK").unwrap();
++        assert_eq!(super::common::limbo_exec_rows(&conn, "SELECT v FROM mem.t"), vec![vec![rusqlite::types::Value::Integer(8)]]);
++    }
++}
++
++#[test]
++fn logical_private_second_completion_failure_fences_every_catalog_and_preserves_known_main_commit() {
++    use turso_core::mvcc::yield_hooks::YieldPointMarker;
++    use turso_core::mvcc::yield_points::{FailureInjector, YieldPoint};
++    #[derive(Debug)]
++    struct FailSecond(AtomicUsize);
++    impl FailureInjector for FailSecond {
++        fn should_fail(&self, _: u64, db: u64, point: YieldPoint) -> Option<LimboError> {
++            if db >= 2
++                && point == turso_core::vdbe::LogicalTempYieldPoint::BeforeCompletion.point()
++                && self.0.fetch_add(1, AtomicOrdering::SeqCst) == 1
++            {
++                Some(LimboError::CompletionError(turso_core::CompletionError::IOError(
++                    std::io::ErrorKind::Other, "injected second private completion failure",
++                )))
++            } else {
++                None
++            }
++        }
++    }
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(v); ATTACH ':memory:' AS mem; ATTACH '' AS scratch; CREATE TABLE mem.t(v); CREATE TABLE scratch.t(v); BEGIN; INSERT INTO main.t VALUES(7); INSERT INTO mem.t VALUES(8); INSERT INTO scratch.t VALUES(9)").unwrap();
++    let baseline = model.store.lock().unwrap().version;
++    let mut reader = conn.prepare("SELECT * FROM mem.t").unwrap();
++    let mut statement = conn.prepare("COMMIT").unwrap();
++    let injector = Arc::new(FailSecond(AtomicUsize::new(0)));
++    conn.set_failure_injector(Some(injector.clone()));
++    let error = statement.step().unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 10);
++    assert!(error.to_string().contains("injected second private completion failure"));
++    assert_eq!(injector.0.load(AtomicOrdering::SeqCst), 2);
++    conn.set_failure_injector(None);
++    assert_eq!(model.store.lock().unwrap().version, baseline + 1);
++    for sql in ["SELECT 1", "SELECT * FROM main.t", "SELECT * FROM mem.t", "SELECT * FROM scratch.t", "ROLLBACK"] {
++        assert!(conn.execute(sql).is_err(), "{sql}");
++    }
++    assert!(reader.step().is_err());
++    let _ = statement.reset();
++    drop(reader);
++    drop(statement);
++    assert!(conn.execute("INSERT INTO main.t VALUES(10)").is_err());
++    assert_eq!(super::common::limbo_exec_rows(&model.open(), "SELECT v FROM t"), vec![vec![rusqlite::types::Value::Integer(7)]]);
++    assert_eq!(model.store.lock().unwrap().version, baseline + 1);
++    conn.close().unwrap();
++}

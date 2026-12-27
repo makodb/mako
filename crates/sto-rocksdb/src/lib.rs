@@ -3,11 +3,14 @@
 //! values exist only in RocksDB and transaction-local native snapshot leases.
 #![deny(unsafe_code)]
 mod checkpoint;
+mod catalog;
+pub use catalog::{CatalogPin, CatalogReadView};
 mod command;
 mod database;
 mod directory;
 mod disk_usage;
 mod layout;
+mod read_view;
 mod replication;
 pub use directory::control_path;
 pub use layout::META as METADATA_COLUMN_FAMILY;
@@ -24,8 +27,12 @@ pub use database::ApplyFault;
 pub use database::{Database, Table};
 pub use disk_usage::{DiskUsage, FileSystemUsage};
 pub use mako_rocksdb_store::{BlockLayout, FileRetention};
+pub use read_view::{OwnedReadView, MAX_OWNED_READ_VIEWS, MAX_READ_VIEW_ROWS};
 pub use replication::replication_frames;
-pub use transaction::{Prepared, ReadSnapshot, Transaction, Worker};
+pub use transaction::{
+    CatalogAdmission, CatalogAlias, CatalogWriterAdmission, Prepared, ReadSnapshot, ReadViewFacts,
+    Transaction, Worker,
+};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug)]

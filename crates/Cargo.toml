@@ -3,6 +3,7 @@
 resolver = "2"
 members = [
     "mako-history",
+    "mako-kv",
     "mako-mongodb",
     "mako-mongodb-calendar",
     "mako-mongodb-collation",
@@ -11,6 +12,7 @@ members = [
     "mako-runtime",
     "mako-workloads",
     "mako-rocksdb",
+    "mako-sql-storage",
     "mako-storage-api",
     "mako-storage-masstree",
     "mako-storage-rocksdb",

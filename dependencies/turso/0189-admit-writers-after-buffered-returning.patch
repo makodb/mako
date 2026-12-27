@@ -1,0 +1,600 @@
+From 32caf8fb58853fdac8aece3e8a0cc057424e9bc6 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 09:10:18 +0000
+Subject: [PATCH] sqlite: admit a sibling writer once RETURNING has buffered
+ its mutations
+
+---
+ .../sqlite3_live_writer_admission_tests.c     | 76 +++++++++++++++
+ core/connection.rs                            |  9 +-
+ core/connection/logical.rs                    | 12 +--
+ core/database.rs                              |  2 +-
+ core/storage/pager.rs                         |  2 +-
+ core/translate/expr/emission.rs               |  1 +
+ core/vdbe/builder.rs                          | 10 ++
+ core/vdbe/execute.rs                          | 28 +++++-
+ core/vdbe/mod.rs                              | 81 ++++++++++++----
+ tests/integration/logical_storage.rs          | 92 +++++++++++++++++++
+ .../query_processing/test_write_path.rs       | 26 ++++++
+ 11 files changed, 306 insertions(+), 33 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_live_writer_admission_tests.c
+
+diff --git a/bindings/c/tests/sqlite3_live_writer_admission_tests.c b/bindings/c/tests/sqlite3_live_writer_admission_tests.c
+new file mode 100644
+index 000000000..bfde7d9bf
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_live_writer_admission_tests.c
+@@ -0,0 +1,76 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++
++static int exec(sqlite3 *db, const char *sql) {
++    return sqlite3_exec(db, sql, NULL, NULL, NULL);
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *statement = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &statement, NULL) == SQLITE_OK);
++    assert(sqlite3_step(statement) == SQLITE_ROW);
++    sqlite3_int64 result = sqlite3_column_int64(statement, 0);
++    assert(sqlite3_finalize(statement) == SQLITE_OK);
++    return result;
++}
++static void finish(sqlite3_stmt **statement, int method, int first_result, int which) {
++    int step = -1, reset = -1;
++    if (first_result == SQLITE_ROW && method == 0) {
++        step = sqlite3_step(*statement);
++        assert(step != SQLITE_ROW);
++    }
++    if (method < 2) reset = sqlite3_reset(*statement);
++    int finalized = sqlite3_finalize(*statement);
++    *statement = NULL;
++    printf("{\"stage\":\"finish\",\"writer\":%d,\"step\":%d,\"reset\":%d,\"finalize\":%d}\n",
++           which, step, reset, finalized);
++}
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    int explicit_txn, returning, method, younger_first;
++    char extra;
++    assert(sscanf(argv[1], "%d-%d-%d-%d%c", &explicit_txn, &returning, &method,
++                  &younger_first, &extra) == 4);
++    assert(explicit_txn >= 0 && explicit_txn < 2 && returning >= 0 && returning < 2);
++    assert(method >= 0 && method < 3 && younger_first >= 0 && younger_first < 2);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    sqlite3 *db = NULL, *peer = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    assert(exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE t(id INTEGER PRIMARY KEY,v); CREATE INDEX ix ON t(v)") == SQLITE_OK);
++    assert(sqlite3_open(argv[2], &peer) == SQLITE_OK);
++    if (explicit_txn) assert(exec(db, "BEGIN") == SQLITE_OK);
++    sqlite3_stmt *old = NULL, *young = NULL;
++    assert(sqlite3_prepare_v2(db, "INSERT INTO t VALUES(1,10) RETURNING v", -1, &old, NULL) == SQLITE_OK);
++    assert(sqlite3_step(old) == SQLITE_ROW);
++    assert(sqlite3_column_int(old, 0) == 10);
++    assert(sqlite3_prepare_v2(db, returning ? "INSERT INTO t VALUES(2,20) RETURNING v" :
++                                                   "INSERT INTO t VALUES(2,20)", -1, &young, NULL) == SQLITE_OK);
++    int admitted = sqlite3_step(young);
++    printf("{\"stage\":\"admission\",\"rc\":%d,\"detail\":%d,\"autocommit\":%d}\n",
++           admitted, sqlite3_extended_errcode(db), sqlite3_get_autocommit(db));
++    int early = explicit_txn ? exec(db, "COMMIT") : -1;
++    printf("{\"stage\":\"open\",\"commit\":%d,\"rows\":%lld,\"peer_rows\":%lld}\n",
++           early, (long long)scalar(db, "SELECT count(*) FROM t"),
++           (long long)scalar(peer, "SELECT count(*) FROM t"));
++    if (younger_first) {
++        finish(&young, method, admitted, 2);
++        finish(&old, method, SQLITE_ROW, 1);
++    } else {
++        finish(&old, method, SQLITE_ROW, 1);
++        finish(&young, method, admitted, 2);
++    }
++    int committed = explicit_txn ? exec(db, "COMMIT") : -1;
++    printf("{\"stage\":\"stored\",\"commit\":%d,\"rows\":%lld,\"sum\":%lld,\"peer_rows\":%lld,\"indexed\":%lld}\n",
++           committed, (long long)scalar(db, "SELECT count(*) FROM t"),
++           (long long)scalar(db, "SELECT coalesce(sum(v),0) FROM t"),
++           (long long)scalar(peer, "SELECT count(*) FROM t"),
++           (long long)scalar(db, "SELECT count(*) FROM t INDEXED BY ix WHERE v>=0"));
++    assert(sqlite3_close(peer) == SQLITE_OK);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    printf("{\"stage\":\"reopen\",\"rows\":%lld,\"sum\":%lld}\n",
++           (long long)scalar(db, "SELECT count(*) FROM t"),
++           (long long)scalar(db, "SELECT coalesce(sum(v),0) FROM t"));
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/connection.rs b/core/connection.rs
+index 1deb5bf67..d42734556 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -648,10 +648,11 @@ pub struct Connection {
+     /// Synchronous callbacks may join a writer with their own statement journal.
+     /// Unrelated writers suspended for async I/O still return Busy.
+     pub(crate) n_active_writes: AtomicI32,
+-    /// Open SQL writers invalidated by whole rollback. They still block COMMIT,
+-    /// but no longer exclude a later write. The lock coordinates this count,
+-    /// writer registration/cleanup and the rollback epoch without holding I/O.
+-    pub(crate) rolled_back_sql_writes: Mutex<i32>,
++    /// Open SQL writers whose mutations finished or were rolled back. They
++    /// still block COMMIT, but no longer exclude a later write. The lock
++    /// coordinates this count, registration/cleanup and the rollback epoch;
++    /// no I/O or callback runs while it is held.
++    pub(crate) retired_sql_writes: Mutex<i32>,
+     /// Parked BLOB writers share the transaction without holding a statement
+     /// journal. Ordinary SQL can run while these are its only sibling writers.
+     pub(crate) n_active_blob_writes: AtomicI32,
+diff --git a/core/connection/logical.rs b/core/connection/logical.rs
+index 0b2d9f69e..49c88361c 100644
+--- a/core/connection/logical.rs
++++ b/core/connection/logical.rs
+@@ -432,23 +432,23 @@ impl Connection {
+         Ok(())
+     }
+ 
+-    pub(crate) fn has_rolled_back_sql_writers(&self) -> bool {
+-        *self.rolled_back_sql_writes.lock() > 0
++    pub(crate) fn has_retired_sql_writers(&self) -> bool {
++        *self.retired_sql_writes.lock() > 0
+     }
+ 
+     pub(crate) fn live_sql_writers(&self) -> i32 {
+-        let rolled_back = self.rolled_back_sql_writes.lock();
++        let retired = self.retired_sql_writes.lock();
+         let live = self.n_active_writes.load(Ordering::SeqCst)
+             - self.n_active_blob_writes.load(Ordering::SeqCst)
+-            - *rolled_back;
++            - *retired;
+         crate::turso_assert!(live >= 0, "negative live SQL writer count");
+         live
+     }
+ 
+     pub(crate) fn trip_logical_writers(&self) {
+         {
+-            let mut rolled_back = self.rolled_back_sql_writes.lock();
+-            *rolled_back = self.n_active_writes.load(Ordering::SeqCst)
++            let mut retired = self.retired_sql_writes.lock();
++            *retired = self.n_active_writes.load(Ordering::SeqCst)
+                 - self.n_active_blob_writes.load(Ordering::SeqCst);
+             let previous = self.logical_write_epoch.fetch_add(1, Ordering::SeqCst);
+             assert_ne!(previous, u64::MAX, "logical write epoch exhausted");
+diff --git a/core/database.rs b/core/database.rs
+index 9f40947a5..24890c25c 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3218,7 +3218,7 @@ impl Database {
+             triggers_enabled: AtomicBool::new(true),
+             writes_stored_values: AtomicBool::new(false),
+             n_active_writes: AtomicI32::new(0),
+-            rolled_back_sql_writes: Mutex::new(0),
++            retired_sql_writes: Mutex::new(0),
+             n_active_blob_writes: AtomicI32::new(0),
+             blob_write_epoch: AtomicU64::new(0),
+             n_active_logical_journals: AtomicI32::new(0),
+diff --git a/core/storage/pager.rs b/core/storage/pager.rs
+index c6ea49ed2..7c1769b62 100644
+--- a/core/storage/pager.rs
++++ b/core/storage/pager.rs
+@@ -2467,7 +2467,7 @@ impl Pager {
+     }
+ 
+     /// Acquire a statement journal reference when its existing owners are
+-    /// synchronous ancestors or writers invalidated by rollback.
++    /// synchronous ancestors or SQL writers that no longer mutate storage.
+     pub(crate) fn join_subjournal(&self) {
+         let subjournal = self.subjournal.read();
+         subjournal
+diff --git a/core/translate/expr/emission.rs b/core/translate/expr/emission.rs
+index 08772b4c6..67b266223 100644
+--- a/core/translate/expr/emission.rs
++++ b/core/translate/expr/emission.rs
+@@ -266,6 +266,7 @@ impl ReturningBufferCtx {
+ /// Emit the scan-back loop that reads all buffered RETURNING rows from the
+ /// ephemeral table and yields them via ResultRow. Called after all DML is complete.
+ pub(crate) fn emit_returning_scan_back(program: &mut ProgramBuilder, buf: &ReturningBufferCtx) {
++    program.flags.set_buffered_returning();
+     let end_label = program.allocate_label();
+     let scan_start = program.allocate_label();
+ 
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index 4fa1e4639..dcf03ddb7 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -440,6 +440,7 @@ impl ProgramBuilderFlags {
+     const READS_DATABASE_FILE: u16 = 1 << 12;
+     const PARENT_CHANGE_COUNTS: u16 = 1 << 13;
+     const SKIPS_SCHEMA_CHECKS: u16 = 1 << 14;
++    const BUFFERED_RETURNING: u16 = 1 << 15;
+ 
+     const fn new(is_subprogram: bool) -> Self {
+         let mut new = Self(0);
+@@ -524,6 +525,14 @@ impl ProgramBuilderFlags {
+         self.set(Self::READS_DATABASE_FILE, v)
+     }
+ 
++    pub const fn buffered_returning(self) -> bool {
++        self.get(Self::BUFFERED_RETURNING)
++    }
++
++    pub const fn set_buffered_returning(&mut self) {
++        self.set(Self::BUFFERED_RETURNING, true);
++    }
++
+     /// Header and transaction-control programs have no schema dependency.
+     /// Their storage access still uses ordinary transaction admission.
+     pub const fn checks_schema(self) -> bool {
+@@ -2983,6 +2992,7 @@ impl ProgramBuilder {
+             readonly: self.flags.readonly(),
+             reads_database_file: self.flags.reads_database_file(),
+             checks_schema: self.flags.checks_schema(),
++            buffered_returning: self.flags.buffered_returning(),
+             result_columns: self.result_columns,
+             result_column_types: self.result_column_types,
+             table_references: self.table_references,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 4b9703e56..fca9df291 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -3859,13 +3859,33 @@ pub fn op_blob_write(
+ // pointer-identity check.
+ #[cfg_attr(not(test), inline(always))]
+ pub fn op_result_row(
+-    _program: &Program,
++    program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+-    _connection: &Arc<Connection>,
+-    _pager: &Arc<Pager>,
++    connection: &Arc<Connection>,
++    pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(ResultRow { start_reg, count }, insn);
++    if program.buffered_returning
++        && state.is_active_write
++        && !state.is_blob_handle
++        && !state.write_mutations_finished
++        && state.mv_store(connection).is_none()
++    {
++        if !state.writer_invalidated(connection) {
++            // No other writer may enter until derived storage changes have
++            // reached the same statement transaction as the buffered DML.
++            return_if_io!(
++                state,
++                program.maintain_views_for_kept_changes(state, connection, pager)
++            );
++            return_if_io!(state, index_method_stage_statement_all(state));
++        }
++        state.finish_buffered_write(connection, pager)?;
++        if !state.writer_invalidated(connection) {
++            index_method_register_transaction_all(state, connection)?;
++        }
++    }
+     let row = Row {
+         values: &state.registers[*start_reg] as *const Register,
+         count: *count,
+@@ -5751,7 +5771,7 @@ pub fn op_transaction_inner(
+                             pager.open_subjournal()?;
+                             if joins_writer
+                                 && (connection.is_reentrant_statement()
+-                                    || connection.has_rolled_back_sql_writers())
++                                    || connection.has_retired_sql_writers())
+                             {
+                                 pager.join_subjournal();
+                             } else {
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 9a4990f54..53676eaaf 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -1369,6 +1369,9 @@ pub struct ProgramState {
+     native_statement_schemas: HashMap<usize, Option<Arc<crate::schema::Schema>>>,
+     /// Whether this statement is an active write inside an explicit transaction.
+     pub(crate) is_active_write: bool,
++    /// Buffered RETURNING has released its statement journal. This statement
++    /// still counts as an open writer until Halt/reset/finalize.
++    pub(crate) write_mutations_finished: bool,
+     pub(crate) is_blob_handle: bool,
+     /// This root statement has executed a logical JournalMode instruction.
+     pub(crate) is_active_logical_journal: bool,
+@@ -1519,6 +1522,7 @@ impl ProgramState {
+             uses_subjournal: false,
+             native_statement_schemas: HashMap::default(),
+             is_active_write: false,
++            write_mutations_finished: false,
+             is_blob_handle: false,
+             is_active_logical_journal: false,
+             incremental_vacuum_progress: false,
+@@ -1766,6 +1770,7 @@ impl ProgramState {
+         self.native_statement_schemas.clear();
+         self.logical_write_epoch = None;
+         self.finishes_deferred_write = false;
++        self.write_mutations_finished = false;
+         self.blob_write_epoch = None;
+         self.logical_commit_keep_read = None;
+         self.logical_commit_admitted = false;
+@@ -1854,15 +1859,15 @@ impl ProgramState {
+     }
+ 
+     pub(crate) fn start_counting_as_writer(&mut self, connection: &Connection) {
+-        let rolled_back = connection.rolled_back_sql_writes.lock();
++        let retired = connection.retired_sql_writes.lock();
+         let previous = connection.n_active_writes.fetch_add(1, Ordering::SeqCst);
+-        let live_sql =
+-            previous - connection.n_active_blob_writes.load(Ordering::SeqCst) - *rolled_back;
++        let live_sql = previous - connection.n_active_blob_writes.load(Ordering::SeqCst) - *retired;
+         turso_assert!(
+             live_sql == 0 || connection.is_reentrant_statement(),
+             "starting an unrelated writer while {live_sql} SQL writer(s) can still write"
+         );
+         self.is_active_write = true;
++        self.write_mutations_finished = false;
+         if self.is_blob_handle {
+             connection
+                 .n_active_blob_writes
+@@ -1876,7 +1881,7 @@ impl ProgramState {
+         if !self.is_active_write {
+             return;
+         }
+-        let mut rolled_back = connection.rolled_back_sql_writes.lock();
++        let mut retired = connection.retired_sql_writes.lock();
+         if self.is_blob_handle {
+             let previous = connection
+                 .n_active_blob_writes
+@@ -1885,15 +1890,16 @@ impl ProgramState {
+                 previous > 0,
+                 "ending a BLOB writer without its active count"
+             );
+-        } else if self
+-            .logical_write_epoch
+-            .is_some_and(|epoch| epoch != connection.logical_write_epoch.load(Ordering::SeqCst))
++        } else if self.write_mutations_finished
++            || self
++                .logical_write_epoch
++                .is_some_and(|epoch| epoch != connection.logical_write_epoch.load(Ordering::SeqCst))
+         {
+             turso_assert!(
+-                *rolled_back > 0,
+-                "ending a rolled-back writer without its count"
++                *retired > 0,
++                "ending a retired SQL writer without its count"
+             );
+-            *rolled_back -= 1;
++            *retired -= 1;
+         }
+         let previous = connection.n_active_writes.fetch_sub(1, Ordering::SeqCst);
+         turso_assert!(
+@@ -2006,13 +2012,14 @@ impl ProgramState {
+                     == i32::from(self_counted)
+                 && (self.is_active_write || active_writers == 0);
+         }
+-        if self.auto_txn_cleanup == TxnCleanup::RollbackTxn
+-            && (self.is_active_write || self.finishes_deferred_write)
+-        {
++        if connection.get_auto_commit() && (self.is_active_write || self.finishes_deferred_write) {
+             // Pager/WAL writers can finish while sibling readers remain
+             // active, like SQLite commits when the halting statement is the
+             // only writer (the nVdbeWrite check in sqlite3VdbeHalt). The
+             // readers keep their cursors and release them when they finish.
++            // A writer may have joined an earlier writer using a statement
++            // savepoint. If that older statement has closed, this last writer
++            // now owns completion of the shared implicit transaction.
+             return true;
+         }
+         // Non-main pagers keep their transaction state on the pager itself,
+@@ -2288,8 +2295,7 @@ impl ProgramState {
+                 let db_size = return_if_io!(pager.with_header(|header| header.database_size.get()));
+                 pager.open_subjournal()?;
+                 if joins_writer
+-                    && (connection.is_reentrant_statement()
+-                        || connection.has_rolled_back_sql_writers())
++                    && (connection.is_reentrant_statement() || connection.has_retired_sql_writers())
+                 {
+                     pager.join_subjournal();
+                 } else {
+@@ -2332,9 +2338,45 @@ impl ProgramState {
+         pager: &Arc<Pager>,
+         end_statement: EndStatement,
+     ) -> Result<()> {
+-        let rolled_back = self.writer_invalidated(connection);
+         let ends_write_statement = self.is_active_write;
+         self.stop_counting_as_writer(connection);
++        if self.write_mutations_finished {
++            // The journal was released before the first result row. A sibling
++            // can now own both the next savepoint and the view change log.
++            return Ok(());
++        }
++        self.close_statement_journal(connection, pager, end_statement, ends_write_statement)
++    }
++
++    /// All persistent mutations and their constraints precede buffered output.
++    /// Retire its journal now, while keeping the open statement in COMMIT's
++    /// writer count. A later writer then owns a separate statement savepoint.
++    pub(crate) fn finish_buffered_write(
++        &mut self,
++        connection: &Connection,
++        pager: &Arc<Pager>,
++    ) -> Result<()> {
++        turso_assert!(self.is_active_write && !self.is_blob_handle);
++        self.close_statement_journal(connection, pager, EndStatement::ReleaseSavepoint, true)?;
++        let mut retired = connection.retired_sql_writes.lock();
++        let epoch = self.logical_write_epoch.expect("active SQL writer epoch");
++        if !self.write_mutations_finished
++            && epoch == connection.logical_write_epoch.load(Ordering::SeqCst)
++        {
++            *retired += 1;
++        }
++        self.write_mutations_finished = true;
++        Ok(())
++    }
++
++    fn close_statement_journal(
++        &mut self,
++        connection: &Connection,
++        pager: &Arc<Pager>,
++        end_statement: EndStatement,
++        ends_write_statement: bool,
++    ) -> Result<()> {
++        let rolled_back = self.writer_invalidated(connection);
+         if rolled_back {
+             // ROLLBACK/ROLLBACK TO removed this mark and restored its FK/schema
+             // state. Releasing or undoing the old mark would touch newer work.
+@@ -2707,6 +2749,8 @@ pub struct PreparedProgram {
+     /// Whether execution depends on the schema used during compilation.
+     /// Header-only reads and transaction controls still acquire storage views.
+     pub checks_schema: bool,
++    /// The compiler emits result rows only after buffering all DML effects.
++    pub buffered_returning: bool,
+     pub result_columns: Vec<ResultSetColumn>,
+     pub result_column_types: Vec<Option<crate::statement::ColumnTypeInfo>>,
+     pub table_references: TableReferences,
+@@ -3769,7 +3813,10 @@ impl Program {
+         connection: &Arc<Connection>,
+         pager: &Arc<Pager>,
+     ) -> Result<IOResult<()>> {
+-        if !state.is_active_write || connection.transaction_changes.is_empty() {
++        if !state.is_active_write
++            || state.write_mutations_finished
++            || connection.transaction_changes.is_empty()
++        {
+             return Ok(IOResult::Done(()));
+         }
+         self.apply_pending_view_deltas(state, false, connection, pager)
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 0ee20d379..246ecc1d2 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -664,6 +664,98 @@ fn logical_finished_reader_keeps_sibling_cursor_alive() {
+     assert!(matches!(long.step().unwrap(), turso_core::StepResult::Done));
+ }
+ 
++#[test]
++fn logical_buffered_writers_isolate_abort_and_publish_only_at_last_close() {
++    use super::common::limbo_exec_rows;
++    use rusqlite::types::Value::Integer;
++    use turso_core::StepResult;
++    for explicit in [false, true] {
++        for older_first in [false, true] {
++            let model = Model::new();
++            let conn = model.open();
++            conn.execute(
++                "CREATE TABLE t(id INTEGER PRIMARY KEY,v UNIQUE); INSERT INTO t VALUES(0,0)",
++            )
++            .unwrap();
++            if explicit {
++                conn.execute("BEGIN").unwrap();
++            }
++            let mut insert = conn
++                .prepare("INSERT INTO t VALUES(1,10),(2,20) RETURNING v")
++                .unwrap();
++            assert!(matches!(insert.step().unwrap(), StepResult::Row));
++            let mut update = conn
++                .prepare("UPDATE t SET v=v+1 WHERE id>0 RETURNING v")
++                .unwrap();
++            assert!(matches!(update.step().unwrap(), StepResult::Row));
++            let (mut first, mut last) = if older_first {
++                (insert, update)
++            } else {
++                (update, insert)
++            };
++            first.reset().unwrap();
++            // An out-of-order close must not pop a younger statement's mark.
++            // The pinned SQLite release leaks the partial insert in some
++            // explicit transactions. Require atomic ABORT as in 793922f2568b80cc.
++            assert!(conn
++                .execute("INSERT OR ABORT INTO t VALUES(3,30),(4,11)")
++                .is_err());
++            let query = "SELECT count(*),sum(v) FROM t WHERE v>=0";
++            let committed = vec![vec![Integer(3), Integer(32)]];
++            let before = vec![vec![Integer(1), Integer(0)]];
++            assert_eq!(limbo_exec_rows(&conn, query), committed);
++            assert_eq!(limbo_exec_rows(&model.open(), query), before);
++            if explicit {
++                let err = logical_temp_execute_structured(&conn, "COMMIT").unwrap_err();
++                assert_eq!(err.sqlite_result_code(), 5);
++                assert!(!conn.get_auto_commit());
++            }
++            model.yield_commit.store(true, AtomicOrdering::SeqCst);
++            let remaining = last.run_collect_rows().unwrap();
++            // The old INSERT still returns its original image after UPDATE.
++            let expected = if older_first { 21 } else { 20 };
++            assert_eq!(remaining, vec![vec![Value::from_i64(expected)]]);
++            if explicit {
++                assert_eq!(limbo_exec_rows(&model.open(), query), before);
++                conn.execute("COMMIT").unwrap();
++            }
++            assert_eq!(limbo_exec_rows(&model.open(), query), committed);
++        }
++    }
++}
++
++#[test]
++fn logical_buffered_writers_rollback_retires_each_generation_once() {
++    use super::common::limbo_exec_rows;
++    use rusqlite::types::Value::Integer;
++    use turso_core::StepResult;
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY); BEGIN")
++        .unwrap();
++    let mut old = conn
++        .prepare("INSERT INTO t VALUES(1),(2) RETURNING id")
++        .unwrap();
++    assert!(matches!(old.step().unwrap(), StepResult::Row));
++    let mut young = conn.prepare("DELETE FROM t RETURNING id").unwrap();
++    assert!(matches!(young.step().unwrap(), StepResult::Row));
++    conn.execute("ROLLBACK").unwrap();
++    let mut next = conn
++        .prepare("INSERT INTO t VALUES(3) RETURNING id")
++        .unwrap();
++    assert!(matches!(next.step().unwrap(), StepResult::Row));
++    drop(young);
++    conn.execute("INSERT INTO t VALUES(4)").unwrap();
++    next.reset().unwrap();
++    let query = "SELECT id FROM t ORDER BY id";
++    assert!(limbo_exec_rows(&model.open(), query).is_empty());
++    old.run_ignore_rows().unwrap();
++    assert_eq!(
++        limbo_exec_rows(&model.open(), query),
++        vec![vec![Integer(3)], vec![Integer(4)]]
++    );
++}
++
+ #[test]
+ fn logical_dropping_completed_returning_keeps_writes() {
+     let model = Model::new();
+diff --git a/tests/integration/query_processing/test_write_path.rs b/tests/integration/query_processing/test_write_path.rs
+index aff06518b..7091bd319 100644
+--- a/tests/integration/query_processing/test_write_path.rs
++++ b/tests/integration/query_processing/test_write_path.rs
+@@ -1025,6 +1025,32 @@ pub fn insert_returning_qualified_quoted_table(limbo: TempDatabase) {
+     .is_equal_to(vec![row![1, "ret"]]);
+ }
+ 
++#[turso_macros::test(views)]
++fn buffered_returning_stages_views_before_next_writer(tmp_db: TempDatabase) -> anyhow::Result<()> {
++    let conn = tmp_db.connect_limbo();
++    conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY,v INTEGER)")?;
++    conn.execute("CREATE MATERIALIZED VIEW mv AS SELECT id,v FROM t")?;
++    conn.execute("BEGIN")?;
++    let mut older = conn.prepare("INSERT INTO t VALUES(1,10),(2,20) RETURNING v")?;
++    loop {
++        match older.step()? {
++            StepResult::IO => older._io().step()?,
++            StepResult::Row => break,
++            other => panic!("expected first RETURNING row, got {other:?}"),
++        }
++    }
++    let query = "SELECT id,v FROM mv ORDER BY id";
++    let rows: Vec<(i64, i64)> = conn.exec_rows(query);
++    assert_eq!(rows, vec![(1, 10), (2, 20)]);
++    conn.execute("UPDATE t SET v=v+1")?;
++    older.reset()?;
++    assert!(conn.execute("INSERT INTO t VALUES(3,30),(2,20)").is_err());
++    conn.execute("COMMIT")?;
++    let rows: Vec<(i64, i64)> = tmp_db.connect_limbo().exec_rows(query);
++    assert_eq!(rows, vec![(1, 11), (2, 21)]);
++    Ok(())
++}
++
+ #[turso_macros::test]
+ pub fn concurrent_writes_over_single_connection(limbo: TempDatabase) {
+     const COUNT: usize = 16;
+-- 
+2.43.0
+

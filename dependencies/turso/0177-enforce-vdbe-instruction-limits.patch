@@ -1,0 +1,283 @@
+From 457a2763b1688c41110d0d3fd4646800518523c4 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 06:03:46 +0000
+Subject: [PATCH] core: enforce SQLite instruction budgets when preparing
+ programs
+
+Check the initial opcode allocation and the final emitted size at preparation, including schema recompiles and nested programs. Cap speculative reservations and stop long expression lists early. Cover the release heap growth thresholds and statement lifecycle in C.
+---
+ .../c/tests/sqlite3_instruction_limit_tests.c | 105 ++++++++++++++++++
+ core/translate/expr/translator.rs             |   3 +
+ core/translate/fkeys.rs                       |   2 +
+ core/translate/mod.rs                         |   5 +-
+ core/vdbe/builder.rs                          |  57 ++++++++++
+ 5 files changed, 171 insertions(+), 1 deletion(-)
+ create mode 100644 bindings/c/tests/sqlite3_instruction_limit_tests.c
+
+diff --git a/bindings/c/tests/sqlite3_instruction_limit_tests.c b/bindings/c/tests/sqlite3_instruction_limit_tests.c
+new file mode 100644
+index 000000000..e3d8b6cfb
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_instruction_limit_tests.c
+@@ -0,0 +1,105 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++#ifdef INSTRUCTION_LIMIT_STANDALONE
++static void run(sqlite3 *db, int limit, const char *sql) {
++    int old = sqlite3_limit(db, SQLITE_LIMIT_VDBE_OP, limit);
++    sqlite3_stmt *st = NULL;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &st, NULL);
++    int error = sqlite3_errcode(db);
++    int oom = !strcmp(sqlite3_errmsg(db), "out of memory");
++    int step = -1, rows = 0, first = 0;
++    if (st) {
++        while ((step = sqlite3_step(st)) == SQLITE_ROW) {
++            if (!rows++) first = sqlite3_column_int(st, 0);
++        }
++    }
++    int has_stmt = st != NULL;
++    int finish = sqlite3_finalize(st);
++    printf("{\"limit\":%d,\"old\":%d,\"prepare\":%d,\"error\":%d,\"oom\":%d,"
++           "\"stmt\":%d,\"step\":%d,\"rows\":%d,\"first\":%d,\"finalize\":%d}\n",
++           limit, old, rc, error, oom, has_stmt, step, rows, first, finish);
++}
++
++static void wide(sqlite3 *db, int columns, int limit) {
++    char query[2048] = "SELECT 1";
++    for (int i = 2; i <= columns; ++i) {
++        size_t used = strlen(query);
++        int n = snprintf(query + used, sizeof(query) - used, ",%d", i);
++        assert(n > 0 && (size_t)n < sizeof(query) - used);
++    }
++    run(db, limit, query);
++}
++
++static void step_saved(sqlite3 *db, sqlite3_stmt *st, int limit) {
++    sqlite3_limit(db, SQLITE_LIMIT_VDBE_OP, limit);
++    int step = sqlite3_step(st);
++    int error = sqlite3_errcode(db);
++    int first = step == SQLITE_ROW ? sqlite3_column_int(st, 0) : -1;
++    int reset = sqlite3_reset(st);
++    printf("{\"limit\":%d,\"step\":%d,\"error\":%d,\"first\":%d,\"reset\":%d}\n",
++           limit, step, error, first, reset);
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    if (!strcmp(argv[1], "boundary")) {
++        run(db, 0, "; -- empty");
++        run(db, 0, "cre ate");
++        run(db, 0, "SELECT 1");
++        run(db, 41, "SELECT * FROM missing");
++        run(db, 41, "PRAGMA user_version");
++        run(db, 41, "BEGIN");
++        run(db, 42, "SELECT 1");
++        run(db, 42, "SELECT * FROM missing");
++    } else if (!strcmp(argv[1], "growth")) {
++        wide(db, 38, 42);
++        wide(db, 60, 83);
++        wide(db, 60, 84);
++        wide(db, 80, 84);
++        wide(db, 92, 167);
++        wide(db, 92, 168);
++        wide(db, 170, 335);
++        wide(db, 170, 336);
++    } else if (!strcmp(argv[1], "schema")) {
++        run(db, 41, "CREATE TABLE t(x)");
++        run(db, 1000, "CREATE TABLE t(x)");
++        run(db, 41, "INSERT INTO t VALUES (1)");
++        run(db, 1000, "SELECT count(*) FROM t");
++        run(db, 41, "ALTER TABLE t ADD COLUMN y");
++        run(db, 1000, "ALTER TABLE t ADD COLUMN y");
++    } else if (!strcmp(argv[1], "nested")) {
++        run(db, 10000, "CREATE TABLE src(i)");
++        run(db, 10000, "CREATE TABLE sink(i)");
++        char sql[4096] = "CREATE TRIGGER tr AFTER INSERT ON src BEGIN ";
++        for (int i = 0; i < 25; ++i) strcat(sql, "INSERT INTO sink VALUES(new.i);");
++        strcat(sql, " END");
++        run(db, 10000, sql);
++        run(db, 42, "INSERT INTO src VALUES(22)");
++        run(db, 10000, "SELECT count(*) FROM sink");
++        run(db, 10000, "INSERT INTO src VALUES(22)");
++        run(db, 10000, "SELECT count(*) FROM sink");
++        strcpy(sql, "INSERT INTO sink VALUES(1)");
++        for (int i = 0; i < 500; ++i) strcat(sql, ",(1)");
++        run(db, 42, sql);
++        run(db, 10000, "SELECT count(*) FROM sink");
++        run(db, 10000, sql);
++        run(db, 10000, "SELECT count(*) FROM sink");
++    } else if (!strcmp(argv[1], "prepared")) {
++        run(db, 1000, "CREATE TABLE t(x)");
++        sqlite3_stmt *st = NULL;
++        assert(sqlite3_prepare_v2(db, "SELECT count(*) FROM t", -1, &st, NULL) == SQLITE_OK);
++        step_saved(db, st, 1);
++        run(db, 1000, "ALTER TABLE t ADD COLUMN y");
++        step_saved(db, st, 1);
++        step_saved(db, st, 1000);
++        assert(sqlite3_finalize(st) == SQLITE_OK);
++    } else return 1;
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
++#endif
+diff --git a/core/translate/expr/translator.rs b/core/translate/expr/translator.rs
+index 08f18226e..7ebba32cb 100644
+--- a/core/translate/expr/translator.rs
++++ b/core/translate/expr/translator.rs
+@@ -159,6 +159,9 @@ fn translate_expr_inner(
+     resolver: &Resolver,
+     factor_constant: bool,
+ ) -> Result<usize> {
++    // Stop large VALUES lists and similar repeated expressions early. The
++    // builder checks the complete program again after emitting its epilogue.
++    program.check_instruction_budget()?;
+     if resolver
+         .catalog
+         .dialect
+diff --git a/core/translate/fkeys.rs b/core/translate/fkeys.rs
+index 603a4e0c6..c93fc372c 100644
+--- a/core/translate/fkeys.rs
++++ b/core/translate/fkeys.rs
+@@ -1995,6 +1995,7 @@ fn emit_fk_action_subprogram(
+             program.is_mvcc_enabled(),
+             depth,
+         );
++        subprogram_builder.instruction_budget = program.instruction_budget;
+         subprogram_builder
+             .flags
+             .set_writes_stored_values(ctx.new_key_is_stored);
+@@ -2827,6 +2828,7 @@ pub fn emit_fk_drop_table_check(
+         program.is_mvcc_enabled(),
+         depth,
+     );
++    deletion.instruction_budget = program.instruction_budget;
+     deletion.flags.set_parent_change_counts(true);
+     deletion.prologue();
+     drop_resolver.as_superuser(|resolver| {
+diff --git a/core/translate/mod.rs b/core/translate/mod.rs
+index 083b958de..70cd8fb6b 100644
+--- a/core/translate/mod.rs
++++ b/core/translate/mod.rs
+@@ -237,7 +237,10 @@ pub(crate) fn new_program_builder(
+     site: StatementAllocationSite,
+     new: impl FnOnce() -> ProgramBuilder,
+ ) -> Result<DynBox<ProgramBuilder>> {
+-    let builder = new();
++    let budget =
++        ProgramBuilder::instruction_capacity(connection.limit(crate::limits::Limit::VdbeOp))?;
++    let mut builder = new();
++    builder.instruction_budget = budget;
+     let alloc = connection.db.allocators.statement.clone();
+     #[cfg(feature = "allocation_metric")]
+     let _site_guard = crate::alloc::enter_allocation_site(site);
+diff --git a/core/vdbe/builder.rs b/core/vdbe/builder.rs
+index c8e189a12..4fa1e4639 100644
+--- a/core/vdbe/builder.rs
++++ b/core/vdbe/builder.rs
+@@ -321,6 +321,8 @@ pub struct ProgramBuilder {
+     pub result_column_types: Vec<Option<crate::statement::ColumnTypeInfo>>,
+     /// Instruction, the function to execute it with, and its original index in the vector.
+     pub insns: Vec<(Insn, usize)>,
++    /// Per-program budget sampled at prepare time, including subprograms.
++    pub(crate) instruction_budget: usize,
+     /// Registry of materialized CTEs, keyed by cte_id.
+     /// Used to share materialized data across multiple CTE references via OpenDup.
+     materialized_ctes: HashMap<usize, MaterializedCteInfo>,
+@@ -936,6 +938,7 @@ impl ProgramBuilder {
+             free_cursor_ids: Vec::new(),
+             next_hash_table_id: HASH_TABLE_ID_BASE,
+             insns: Vec::with_capacity(opts.approx_num_insns),
++            instruction_budget: usize::MAX,
+             cursor_ref: Vec::with_capacity(opts.num_cursors),
+             constant_spans: Vec::new(),
+             reusable_constants: Vec::new(),
+@@ -1231,6 +1234,25 @@ impl ProgramBuilder {
+             .any(|(insn, _)| matches!(insn, Insn::Program { .. }))
+     }
+ 
++    /// SQLite checks the requested opcode allocation, starting at 1 KiB and
++    /// doubling on each growth. Model ordinary heap allocations for the pinned
++    /// release ABI (24-byte Op), independent of Rust Vec capacity, allocator
++    /// rounding, and SQLite lookaside availability.
++    pub(crate) fn instruction_capacity(limit: usize) -> crate::Result<usize> {
++        const FIRST: usize = 1024 / 24;
++        let growth = (limit / FIRST)
++            .checked_ilog2()
++            .ok_or(crate::LimboError::OutOfMemory)?;
++        Ok(FIRST << growth)
++    }
++
++    pub(crate) fn check_instruction_budget(&self) -> crate::Result<()> {
++        if self.insns.len() > self.instruction_budget {
++            return Err(crate::LimboError::OutOfMemory);
++        }
++        Ok(())
++    }
++
+     pub fn extend(&mut self, opts: &ProgramBuilderOpts) {
+         let needed = self.insns.len() + opts.approx_num_insns;
+         if needed > self.insns.capacity() {
+@@ -1258,6 +1280,12 @@ impl ProgramBuilder {
+     /// statement reserves its estimate, only a few of the 32 instructions that
+     /// the builder starts with are in use.
+     fn move_insns_to_capacity(&mut self, capacity: usize) {
++        // Estimates may exceed the emitted count, so cap speculative
++        // reservations without treating an overestimate as an error.
++        let capacity = capacity.min(self.instruction_budget);
++        if capacity <= self.insns.capacity() {
++            return;
++        }
+         let mut insns = Vec::with_capacity(capacity);
+         insns.append(&mut self.insns);
+         self.insns = insns;
+@@ -2828,6 +2856,7 @@ impl ProgramBuilder {
+         change_cnt_on: bool,
+         sql: &str,
+     ) -> crate::Result<PreparedProgram> {
++        self.check_instruction_budget()?;
+         self.resolve_labels()?;
+         for (insn, _) in &self.insns {
+             insn.for_each_collation(|collation| {
+@@ -3022,6 +3051,34 @@ impl CursorTypeExt for CursorType {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn instruction_budget_counts_emission_instead_of_reservation() {
++        let capacity = ProgramBuilder::instruction_capacity;
++        for limit in [0, 1, 41] {
++            assert!(matches!(
++                capacity(limit),
++                Err(crate::LimboError::OutOfMemory)
++            ));
++        }
++        for (limit, expected) in [(42, 42), (83, 42), (84, 84), (167, 84), (168, 168)] {
++            assert_eq!(capacity(limit).unwrap(), expected);
++        }
++        let mut builder =
++            ProgramBuilder::new(QueryMode::Normal, None, ProgramBuilderOpts::new(0, 0, 0));
++        builder.instruction_budget = capacity(42).unwrap();
++        builder.reserve_insns(10_000);
++        assert_eq!(builder.insns.capacity(), 42);
++        for _ in 0..42 {
++            builder.emit_insn(Insn::Integer { value: 1, dest: 1 });
++        }
++        builder.check_instruction_budget().unwrap();
++        builder.emit_insn(Insn::Integer { value: 2, dest: 1 });
++        assert!(matches!(
++            builder.check_instruction_budget(),
++            Err(crate::LimboError::OutOfMemory)
++        ));
++    }
++
+     #[test]
+     fn cursor_override_scope_restores_prior_mapping_after_error() {
+         let mut builder =
+-- 
+2.43.0
+

@@ -1,0 +1,333 @@
+diff --git a/bindings/c/Cargo.toml b/bindings/c/Cargo.toml
+index fb3e4b309..26e866cda 100644
+--- a/bindings/c/Cargo.toml
++++ b/bindings/c/Cargo.toml
+@@ -10,6 +10,7 @@ repository.workspace = true
+ build = "build.rs"
+ 
+ [features]
++external-storage = []
+ capi = []
+ lfs = []
+ sqlite3 = []
+diff --git a/bindings/c/src/external_storage.rs b/bindings/c/src/external_storage.rs
+new file mode 100644
+index 000000000..aca01eee5
+--- /dev/null
++++ b/bindings/c/src/external_storage.rs
+@@ -0,0 +1,222 @@
++//! An embedding application owns every database open in this build profile.
++//! The provider reuses these C handles and their statement/close lifetimes.
++use super::*;
++use std::any::Any;
++
++/// Open flags and the optional VFS name are passed unchanged to the provider.
++/// A failure must return a nonzero SQLite result code. This initial interface
++/// returns no failed handle; provider-specific open diagnostics remain owned
++/// by the embedding application.
++pub type OpenFactory = fn(&CStr, ffi::c_int, Option<&CStr>) -> Result<sqlite3, ffi::c_int>;
++
++static FACTORY: OnceLock<OpenFactory> = OnceLock::new();
++
++/// Install one process-wide provider before opening a database. The external
++/// profile rejects opens until installation and never falls back to a file.
++pub fn install(factory: OpenFactory) -> Result<(), OpenFactory> {
++    FACTORY.set(factory)
++}
++
++impl sqlite3 {
++    pub fn with_external_context(self, context: Arc<dyn Any + Send + Sync>) -> Self {
++        self.inner.lock().unwrap().external_context = Some(context);
++        self
++    }
++
++    pub fn external_context<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
++        self.inner
++            .lock()
++            .unwrap()
++            .external_context
++            .clone()?
++            .downcast()
++            .ok()
++    }
++}
++
++/// The caller must supply SQLite-compatible live C strings and output storage.
++unsafe fn open(
++    filename: *const ffi::c_char,
++    db_out: *mut *mut sqlite3,
++    flags: ffi::c_int,
++    vfs: *const ffi::c_char,
++) -> ffi::c_int {
++    if db_out.is_null() {
++        return SQLITE_MISUSE;
++    }
++    *db_out = std::ptr::null_mut();
++    if filename.is_null() {
++        return SQLITE_MISUSE;
++    }
++    let rc = sqlite3_initialize();
++    if rc != SQLITE_OK {
++        return rc;
++    }
++    let Some(factory) = FACTORY.get() else {
++        return SQLITE_CANTOPEN;
++    };
++    let name = CStr::from_ptr(filename);
++    let vfs = if vfs.is_null() {
++        None
++    } else {
++        Some(CStr::from_ptr(vfs))
++    };
++    match factory(name, flags, vfs) {
++        Ok(handle) => {
++            *db_out = handle.into_raw();
++            SQLITE_OK
++        }
++        Err(SQLITE_OK) => SQLITE_MISUSE,
++        Err(code) => code,
++    }
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_open(
++    filename: *const ffi::c_char,
++    db_out: *mut *mut sqlite3,
++) -> ffi::c_int {
++    open(
++        filename,
++        db_out,
++        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
++        std::ptr::null(),
++    )
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_open_v2(
++    filename: *const ffi::c_char,
++    db_out: *mut *mut sqlite3,
++    flags: ffi::c_int,
++    vfs: *const ffi::c_char,
++) -> ffi::c_int {
++    open(filename, db_out, flags, vfs)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::sync::atomic::AtomicUsize;
++
++    type Request = (Vec<u8>, i32, Option<Vec<u8>>);
++    static REQUESTS: Mutex<Vec<Request>> = Mutex::new(Vec::new());
++    static DROPS: AtomicUsize = AtomicUsize::new(0);
++    struct Owner;
++    impl Drop for Owner {
++        fn drop(&mut self) {
++            DROPS.fetch_add(1, Ordering::SeqCst);
++        }
++    }
++
++    fn factory(name: &CStr, flags: i32, vfs: Option<&CStr>) -> Result<sqlite3, i32> {
++        REQUESTS.lock().unwrap().push((
++            name.to_bytes().to_vec(),
++            flags,
++            vfs.map(|v| v.to_bytes().to_vec()),
++        ));
++        if name == c"invalid-success" {
++            return Err(SQLITE_OK);
++        }
++        if name != c"registered" {
++            return Err(SQLITE_CANTOPEN);
++        }
++        let io: Arc<dyn turso_core::IO> = Arc::new(turso_core::MemoryIO::new());
++        let db = turso_core::Database::open_file_with_flags(
++            io.clone(),
++            ":memory:",
++            turso_core::OpenFlags::default(),
++            DatabaseOpts::new(),
++            None,
++            Arc::new(SqliteDialect),
++        )
++        .unwrap();
++        let conn = db
++            .connect(ConnectOpts::new(SessionRole::Superuser))
++            .unwrap();
++        Ok(sqlite3::new(io, db, conn, name.into()).with_external_context(Arc::new(Owner)))
++    }
++
++    #[test]
++    fn opens_require_a_provider_and_owner_survives_zombie_close() {
++        // Only this test installs a factory. The provider contract owns every
++        // filename in this build, including private names and URI strings.
++        let temp = tempfile::tempdir().unwrap();
++        let path = temp.path().join("must-not-create.db");
++        let filename = CString::new(path.to_str().unwrap()).unwrap();
++        let mut db = std::ptr::dangling_mut();
++        unsafe {
++            assert_eq!(sqlite3_open(filename.as_ptr(), &mut db), SQLITE_CANTOPEN);
++            assert!(db.is_null());
++            assert!(!path.exists());
++            install(factory).unwrap();
++            assert!(install(factory).is_err());
++            assert_eq!(sqlite3_open(filename.as_ptr(), &mut db), SQLITE_CANTOPEN);
++            assert!(db.is_null());
++            assert!(!path.exists());
++            assert_eq!(sqlite3_open(c":memory:".as_ptr(), &mut db), SQLITE_CANTOPEN);
++            assert_eq!(sqlite3_open(c"".as_ptr(), &mut db), SQLITE_CANTOPEN);
++            assert_eq!(
++                sqlite3_open(c"invalid-success".as_ptr(), &mut db),
++                SQLITE_MISUSE
++            );
++            assert!(db.is_null());
++            assert_eq!(sqlite3_open(std::ptr::null(), &mut db), SQLITE_MISUSE);
++            assert_eq!(
++                sqlite3_open(filename.as_ptr(), std::ptr::null_mut()),
++                SQLITE_MISUSE
++            );
++
++            assert_eq!(sqlite3_open(c"registered".as_ptr(), &mut db), SQLITE_OK);
++            assert!((*db).external_context::<Owner>().is_some());
++            assert!((*db).external_context::<String>().is_none());
++            let mut stmt = std::ptr::null_mut();
++            assert_eq!(
++                sqlite3_prepare_v2(
++                    db,
++                    c"SELECT 42".as_ptr(),
++                    -1,
++                    &mut stmt,
++                    std::ptr::null_mut()
++                ),
++                SQLITE_OK
++            );
++            assert_eq!(sqlite3_close(db), SQLITE_BUSY);
++            assert_eq!(sqlite3_close_v2(db), SQLITE_OK);
++            assert_eq!(DROPS.load(Ordering::SeqCst), 0);
++            assert_eq!(sqlite3_step(stmt), SQLITE_ROW);
++            assert_eq!(sqlite3_column_int(stmt, 0), 42);
++            assert_eq!(sqlite3_finalize(stmt), SQLITE_OK);
++            assert_eq!(DROPS.load(Ordering::SeqCst), 1);
++
++            assert_eq!(
++                sqlite3_open_v2(
++                    c"registered".as_ptr(),
++                    &mut db,
++                    SQLITE_OPEN_READONLY,
++                    c"selected".as_ptr()
++                ),
++                SQLITE_OK
++            );
++            assert_eq!(sqlite3_close(db), SQLITE_OK);
++            assert_eq!(DROPS.load(Ordering::SeqCst), 2);
++            let requests = REQUESTS.lock().unwrap();
++            assert_eq!(
++                requests[requests.len() - 2],
++                (
++                    b"registered".to_vec(),
++                    SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
++                    None
++                )
++            );
++            assert_eq!(
++                requests.last().unwrap(),
++                &(
++                    b"registered".to_vec(),
++                    SQLITE_OPEN_READONLY,
++                    Some(b"selected".to_vec())
++                )
++            );
++        }
++    }
++}
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index d3e7134ad..a9f9f03a1 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -6,12 +6,20 @@ use std::num::NonZeroUsize;
+ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Arc, Mutex, OnceLock};
+ use tracing::trace;
+-use turso_core::{CheckpointMode, ConnectOpts, DatabaseOpts, LimboError, SessionRole, Value};
++use turso_core::{CheckpointMode, LimboError, Value};
++#[cfg(any(not(feature = "external-storage"), test))]
++use turso_core::{ConnectOpts, DatabaseOpts, SessionRole};
+ use turso_ext::ScalarFunction;
+ use turso_ext::Value as ExtValue;
++#[cfg(any(not(feature = "external-storage"), test))]
+ use turso_sqlite::SqliteDialect;
+ use turso_sqlite::{SQLITE_VERSION, SQLITE_VERSION_NUMBER};
+ 
++#[cfg(feature = "external-storage")]
++pub mod external_storage;
++#[cfg(feature = "external-storage")]
++pub use external_storage::{sqlite3_open, sqlite3_open_v2};
++
+ /// Global flag: when set, all subsequently opened databases enable experimental features.
+ static EXPERIMENTAL_ENABLED: AtomicBool = AtomicBool::new(false);
+ static SQLITE_VERSION_C_STRING: OnceLock<CString> = OnceLock::new();
+@@ -55,6 +63,7 @@ pub extern "C" fn turso_enable_experimental() {
+ }
+ 
+ /// Build `DatabaseOpts` respecting the global experimental flag.
++#[cfg(not(feature = "external-storage"))]
+ fn default_db_opts() -> DatabaseOpts {
+     let mut opts = DatabaseOpts::new();
+     if EXPERIMENTAL_ENABLED.load(Ordering::Acquire) {
+@@ -215,6 +224,9 @@ struct sqlite3Inner {
+     /// Set when the caller opened "" and we created a private on-disk
+     /// database for it; the file is removed when the handle goes away.
+     pub(crate) temp_path: Option<std::path::PathBuf>,
++    /// Storage-owner diagnostics must survive close_v2 until the final statement.
++    #[cfg(feature = "external-storage")]
++    external_context: Option<Arc<dyn std::any::Any + Send + Sync>>,
+ }
+ 
+ impl Drop for sqlite3Inner {
+@@ -254,6 +266,8 @@ impl sqlite3 {
+             filename,
+             stmt_list: std::ptr::null_mut(),
+             temp_path: None,
++            #[cfg(feature = "external-storage")]
++            external_context: None,
+         };
+         Self {
+             inner: Mutex::new(inner),
+@@ -507,6 +521,7 @@ pub unsafe extern "C" fn sqlite3_shutdown() -> ffi::c_int {
+ 
+ #[no_mangle]
+ #[allow(clippy::arc_with_non_send_sync)]
++#[cfg(not(feature = "external-storage"))]
+ pub unsafe extern "C" fn sqlite3_open(
+     filename: *const ffi::c_char,
+     db_out: *mut *mut sqlite3,
+@@ -574,6 +589,7 @@ pub const SQLITE_OPEN_NOFOLLOW: ffi::c_int = 0x01000000;
+ 
+ /// Percent-decode a URI component (e.g., `%20` -> ` `, `%2F` -> `/`).
+ /// Returns None if a percent sequence is malformed or the result is not valid UTF-8.
++#[cfg(not(feature = "external-storage"))]
+ fn percent_decode(input: &str) -> Option<String> {
+     let mut bytes = Vec::with_capacity(input.len());
+     let mut iter = input.as_bytes().iter();
+@@ -601,6 +617,7 @@ fn percent_decode(input: &str) -> Option<String> {
+ ///   file:path               -> real file at path
+ ///   file:///path             -> real file at /path (authority form)
+ ///   file://localhost/path    -> real file at /path
++#[cfg(not(feature = "external-storage"))]
+ fn parse_uri_filename(uri: &str) -> Result<(String, bool, bool), ()> {
+     // Must start with "file:"
+     let after_file = &uri[5..];
+@@ -667,6 +684,7 @@ fn parse_uri_filename(uri: &str) -> Result<(String, bool, bool), ()> {
+ }
+ 
+ #[no_mangle]
++#[cfg(not(feature = "external-storage"))]
+ pub unsafe extern "C" fn sqlite3_open_v2(
+     filename: *const ffi::c_char,
+     db_out: *mut *mut sqlite3,
+@@ -793,6 +811,7 @@ pub unsafe extern "C" fn sqlite3_open_v2(
+     }
+ }
+ 
++#[cfg(not(feature = "external-storage"))]
+ fn temp_database_path() -> std::path::PathBuf {
+     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+     let n = COUNTER.fetch_add(1, Ordering::Relaxed);

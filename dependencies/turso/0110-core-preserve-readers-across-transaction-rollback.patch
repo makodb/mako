@@ -1,0 +1,758 @@
+diff --git a/bindings/c/tests/sqlite3_result_error_sibling_temp_tests.c b/bindings/c/tests/sqlite3_result_error_sibling_temp_tests.c
+new file mode 100644
+index 000000000..759997450
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_error_sibling_temp_tests.c
+@@ -0,0 +1,64 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <string.h>
++
++static void (*set_code)(sqlite3_context *, int);
++static int code;
++static void fail(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argc; (void)argv;
++    if (code < 0) sqlite3_result_error_nomem(ctx);
++    else {
++        sqlite3_result_error(ctx, "sibling error", -1);
++        set_code(ctx, code);
++    }
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *s=NULL;
++    assert(sqlite3_prepare_v2(db,sql,-1,&s,NULL)==SQLITE_OK);
++    assert(sqlite3_step(s)==SQLITE_ROW);
++    sqlite3_int64 value=sqlite3_column_int64(s,0);
++    assert(sqlite3_finalize(s)==SQLITE_OK);
++    return value;
++}
++int main(int argc, char **argv) {
++    int first_writer=0,last_writer=2,first_tx=0,last_tx=2;
++    if (argc==2 && strcmp(argv[1], "all")!=0) {
++        char extra;
++        assert(sscanf(argv[1], "%d-%d%c", &first_writer, &first_tx, &extra)==2);
++        assert(first_writer>=0 && first_writer<2 && first_tx>=0 && first_tx<2);
++        last_writer=first_writer+1; last_tx=first_tx+1;
++    } else assert(argc==1 || argc==2);
++    setvbuf(stdout,NULL,_IONBF,0);
++    *(void **)(&set_code)=dlsym(RTLD_DEFAULT,"sqlite3_result_error_code");
++    printf("{\"available\":%d}\n",set_code!=NULL); if (!set_code) return 1;
++    const int codes[]={SQLITE_NOMEM,SQLITE_INTERRUPT,SQLITE_IOERR,SQLITE_FULL,SQLITE_CONSTRAINT,SQLITE_IOERR_NOMEM,-SQLITE_NOMEM,0};
++    for (int writer=first_writer;writer<last_writer;writer++) for (int tx=first_tx;tx<last_tx;tx++)
++    for (int table=0;table<2;table++) for (int index=0;index<8;index++) {
++        if (codes[index]==0 && table) continue;
++        sqlite3 *db=NULL; assert(sqlite3_open(":memory:",&db)==SQLITE_OK);
++        assert(sqlite3_exec(db,"CREATE TEMP TABLE t(id INTEGER PRIMARY KEY,x); INSERT INTO t VALUES(1,1),(2,2),(3,3); CREATE TABLE src(x); INSERT INTO src VALUES(1)",NULL,NULL,NULL)==SQLITE_OK);
++        assert(sqlite3_create_function_v2(db,"f",0,SQLITE_UTF8,NULL,fail,NULL,NULL,NULL)==SQLITE_OK);
++        if (tx) assert(sqlite3_exec(db,"BEGIN; INSERT INTO t VALUES(99,99)",NULL,NULL,NULL)==SQLITE_OK);
++        sqlite3_stmt *sibling=NULL;
++        const char *sql=writer ? "UPDATE t SET x=x+10 RETURNING id,x" : "SELECT id,x FROM t ORDER BY id";
++        assert(sqlite3_prepare_v2(db,sql,-1,&sibling,NULL)==SQLITE_OK);
++        assert(sqlite3_step(sibling)==SQLITE_ROW);
++        int before=sqlite3_total_changes(db);
++        code=codes[index];sqlite3_stmt *stmt=NULL;
++        assert(sqlite3_prepare_v2(db,code==0 ? "ROLLBACK" : (table ? "SELECT f() FROM src" : "SELECT f()"),-1,&stmt,NULL)==SQLITE_OK);
++        int rc=sqlite3_step(stmt),detail=sqlite3_extended_errcode(db),autocommit=sqlite3_get_autocommit(db),changes=sqlite3_changes(db);
++        int reset=sqlite3_reset(stmt),finalize=sqlite3_finalize(stmt);
++        int sibling_rc,rows=0;sqlite3_int64 sum=0;
++        do { sibling_rc=sqlite3_step(sibling);if(sibling_rc==SQLITE_ROW){rows++;sum+=sqlite3_column_int64(sibling,1);} } while(sibling_rc==SQLITE_ROW && rows<10);
++        int sibling_detail=sqlite3_extended_errcode(db);
++        int sibling_reset=sqlite3_reset(sibling),sibling_finalize=sqlite3_finalize(sibling);
++        int final_changes=sqlite3_changes(db),total=sqlite3_total_changes(db)-before,final_auto=sqlite3_get_autocommit(db);
++        sqlite3_int64 stored_rows=scalar(db,"SELECT count(*) FROM t"),stored_sum=scalar(db,"SELECT sum(x) FROM t");
++        printf("{\"writer\":%d,\"tx\":%d,\"table\":%d,\"code\":%d,\"step\":%d,\"detail\":%d,\"autocommit\":%d,\"changes\":%d,\"reset\":%d,\"finalize\":%d,\"sibling_step\":%d,\"sibling_detail\":%d,\"sibling_rows\":%d,\"sibling_sum\":%lld,\"sibling_reset\":%d,\"sibling_finalize\":%d,\"final_changes\":%d,\"total\":%d,\"final_auto\":%d,\"stored_rows\":%lld,\"stored_sum\":%lld}\n",writer,tx,table,code,rc,detail,autocommit,changes,reset,finalize,sibling_rc,sibling_detail,rows,(long long)sum,sibling_reset,sibling_finalize,final_changes,total,final_auto,(long long)stored_rows,(long long)stored_sum);
++        if(!sqlite3_get_autocommit(db)) assert(sqlite3_exec(db,"ROLLBACK",NULL,NULL,NULL)==SQLITE_OK);
++        assert(sqlite3_close(db)==SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_result_error_sibling_tests.c b/bindings/c/tests/sqlite3_result_error_sibling_tests.c
+new file mode 100644
+index 000000000..b4e3b577d
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_result_error_sibling_tests.c
+@@ -0,0 +1,64 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <string.h>
++
++static void (*set_code)(sqlite3_context *, int);
++static int code;
++static void fail(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    (void)argc; (void)argv;
++    if (code < 0) sqlite3_result_error_nomem(ctx);
++    else {
++        sqlite3_result_error(ctx, "sibling error", -1);
++        set_code(ctx, code);
++    }
++}
++static sqlite3_int64 scalar(sqlite3 *db, const char *sql) {
++    sqlite3_stmt *s=NULL;
++    assert(sqlite3_prepare_v2(db,sql,-1,&s,NULL)==SQLITE_OK);
++    assert(sqlite3_step(s)==SQLITE_ROW);
++    sqlite3_int64 value=sqlite3_column_int64(s,0);
++    assert(sqlite3_finalize(s)==SQLITE_OK);
++    return value;
++}
++int main(int argc, char **argv) {
++    int first_writer=0,last_writer=2,first_tx=0,last_tx=2;
++    if (argc==2 && strcmp(argv[1], "all")!=0) {
++        char extra;
++        assert(sscanf(argv[1], "%d-%d%c", &first_writer, &first_tx, &extra)==2);
++        assert(first_writer>=0 && first_writer<2 && first_tx>=0 && first_tx<2);
++        last_writer=first_writer+1; last_tx=first_tx+1;
++    } else assert(argc==1 || argc==2);
++    setvbuf(stdout,NULL,_IONBF,0);
++    *(void **)(&set_code)=dlsym(RTLD_DEFAULT,"sqlite3_result_error_code");
++    printf("{\"available\":%d}\n",set_code!=NULL); if (!set_code) return 1;
++    const int codes[]={SQLITE_NOMEM,SQLITE_INTERRUPT,SQLITE_IOERR,SQLITE_FULL,SQLITE_CONSTRAINT,SQLITE_IOERR_NOMEM,-SQLITE_NOMEM,0};
++    for (int writer=first_writer;writer<last_writer;writer++) for (int tx=first_tx;tx<last_tx;tx++)
++    for (int table=0;table<2;table++) for (int index=0;index<8;index++) {
++        if (codes[index]==0 && table) continue;
++        sqlite3 *db=NULL; assert(sqlite3_open(":memory:",&db)==SQLITE_OK);
++        assert(sqlite3_exec(db,"CREATE TABLE t(id INTEGER PRIMARY KEY,x); INSERT INTO t VALUES(1,1),(2,2),(3,3); CREATE TABLE src(x); INSERT INTO src VALUES(1)",NULL,NULL,NULL)==SQLITE_OK);
++        assert(sqlite3_create_function_v2(db,"f",0,SQLITE_UTF8,NULL,fail,NULL,NULL,NULL)==SQLITE_OK);
++        if (tx) assert(sqlite3_exec(db,"BEGIN; INSERT INTO t VALUES(99,99)",NULL,NULL,NULL)==SQLITE_OK);
++        sqlite3_stmt *sibling=NULL;
++        const char *sql=writer ? "UPDATE t SET x=x+10 RETURNING id,x" : "SELECT id,x FROM t ORDER BY id";
++        assert(sqlite3_prepare_v2(db,sql,-1,&sibling,NULL)==SQLITE_OK);
++        assert(sqlite3_step(sibling)==SQLITE_ROW);
++        int before=sqlite3_total_changes(db);
++        code=codes[index];sqlite3_stmt *stmt=NULL;
++        assert(sqlite3_prepare_v2(db,code==0 ? "ROLLBACK" : (table ? "SELECT f() FROM src" : "SELECT f()"),-1,&stmt,NULL)==SQLITE_OK);
++        int rc=sqlite3_step(stmt),detail=sqlite3_extended_errcode(db),autocommit=sqlite3_get_autocommit(db),changes=sqlite3_changes(db);
++        int reset=sqlite3_reset(stmt),finalize=sqlite3_finalize(stmt);
++        int sibling_rc,rows=0;sqlite3_int64 sum=0;
++        do { sibling_rc=sqlite3_step(sibling);if(sibling_rc==SQLITE_ROW){rows++;sum+=sqlite3_column_int64(sibling,1);} } while(sibling_rc==SQLITE_ROW && rows<10);
++        int sibling_detail=sqlite3_extended_errcode(db);
++        int sibling_reset=sqlite3_reset(sibling),sibling_finalize=sqlite3_finalize(sibling);
++        int final_changes=sqlite3_changes(db),total=sqlite3_total_changes(db)-before,final_auto=sqlite3_get_autocommit(db);
++        sqlite3_int64 stored_rows=scalar(db,"SELECT count(*) FROM t"),stored_sum=scalar(db,"SELECT sum(x) FROM t");
++        printf("{\"writer\":%d,\"tx\":%d,\"table\":%d,\"code\":%d,\"step\":%d,\"detail\":%d,\"autocommit\":%d,\"changes\":%d,\"reset\":%d,\"finalize\":%d,\"sibling_step\":%d,\"sibling_detail\":%d,\"sibling_rows\":%d,\"sibling_sum\":%lld,\"sibling_reset\":%d,\"sibling_finalize\":%d,\"final_changes\":%d,\"total\":%d,\"final_auto\":%d,\"stored_rows\":%lld,\"stored_sum\":%lld}\n",writer,tx,table,code,rc,detail,autocommit,changes,reset,finalize,sibling_rc,sibling_detail,rows,(long long)sum,sibling_reset,sibling_finalize,final_changes,total,final_auto,(long long)stored_rows,(long long)stored_sum);
++        if(!sqlite3_get_autocommit(db)) assert(sqlite3_exec(db,"ROLLBACK",NULL,NULL,NULL)==SQLITE_OK);
++        assert(sqlite3_close(db)==SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_rollback_reader_position_tests.c b/bindings/c/tests/sqlite3_rollback_reader_position_tests.c
+new file mode 100644
+index 000000000..475a9a064
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_rollback_reader_position_tests.c
+@@ -0,0 +1,61 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++static void execute(sqlite3 *db, const char *sql) {
++    int rc=sqlite3_exec(db,sql,NULL,NULL,NULL);
++    if (rc!=SQLITE_OK) fprintf(stderr,"%s: %d %s\n",sql,rc,sqlite3_errmsg(db));
++    assert(rc==SQLITE_OK);
++}
++
++int main(int argc, char **argv) {
++    setvbuf(stdout,NULL,_IONBF,0);
++    int selected=argc>1 ? atoi(argv[1]) : -1;
++    int selected_case=argc>2 ? atoi(argv[2]) : -1;
++    for(int temp=0;temp<2;temp++) for(int scan=0;scan<3;scan++)
++    for(int desc=0;desc<2;desc++) for(int change=0;change<5;change++)
++    for(int savepoint=0;savepoint<2;savepoint++) {
++        int group=(temp*3+scan)*2+desc;
++        if(selected>=0 && group!=selected) continue;
++        if(selected_case>=0 && change*2+savepoint!=selected_case) continue;
++        sqlite3 *db=NULL;assert(sqlite3_open(":memory:",&db)==SQLITE_OK);
++        char sql[1024];
++        snprintf(sql,sizeof(sql),"CREATE %sTABLE t(id INTEGER PRIMARY KEY,k TEXT,v TEXT);"
++            "INSERT INTO t VALUES(1,'1'||hex(zeroblob(3000)),'a'),"
++            "(2,'2'||hex(zeroblob(3000)),'bb'),(3,'3'||hex(zeroblob(3000)),'ccc');"
++            "CREATE INDEX ix ON t(k)",temp?"TEMP ":"");
++        execute(db,sql);execute(db,"BEGIN");
++        if(savepoint) execute(db,"SAVEPOINT s");
++        if(change==1) {
++            snprintf(sql,sizeof(sql),"INSERT INTO t VALUES(%d,'%d'||hex(zeroblob(3000)),'new')",desc?4:0,desc?4:0);
++            execute(db,sql);
++        } else if(change==2) {
++            /* Keep the overflow key but move it past the scan's starting edge. */
++            snprintf(sql,sizeof(sql),"UPDATE t SET k='%d'||hex(zeroblob(3000)) WHERE id=%d",desc?9:0,desc?3:1);
++            execute(db,sql);
++        } else if(change==4) {
++            execute(db,"UPDATE t SET k='5'||hex(zeroblob(3000)),v='changed' WHERE id=2");
++        }
++        snprintf(sql,sizeof(sql),"SELECT id,length(%s) FROM t %s ORDER BY %s %s",
++            scan==1?"k":"v",scan?"INDEXED BY ix":"NOT INDEXED",scan?"k":"id",desc?"DESC":"ASC");
++        sqlite3_stmt *reader=NULL;assert(sqlite3_prepare_v2(db,sql,-1,&reader,NULL)==SQLITE_OK);
++        assert(sqlite3_step(reader)==SQLITE_ROW);
++        int first=sqlite3_column_int(reader,0);
++        if(change==0) execute(db,"INSERT INTO t VALUES(99,'99'||hex(zeroblob(3000)),'later')");
++        if(change==3) {
++            snprintf(sql,sizeof(sql),"DELETE FROM t WHERE id=%d",first);execute(db,sql);
++        }
++        int rollback=sqlite3_exec(db,savepoint?"ROLLBACK TO s":"ROLLBACK",NULL,NULL,NULL);
++        printf("{\"temp\":%d,\"scan\":%d,\"desc\":%d,\"change\":%d,\"savepoint\":%d,\"first\":%d,\"rollback\":%d,\"rows\":[",temp,scan,desc,change,savepoint,first,rollback);
++        int rc,rows=0;
++        while((rc=sqlite3_step(reader))==SQLITE_ROW && rows<12) {
++            printf("%s[%d,%d]",rows?",":"",sqlite3_column_int(reader,0),sqlite3_column_int(reader,1));rows++;
++        }
++        int detail=sqlite3_extended_errcode(db),reset=sqlite3_reset(reader),finalize=sqlite3_finalize(reader);
++        printf("],\"step\":%d,\"detail\":%d,\"reset\":%d,\"finalize\":%d,\"autocommit\":%d}\n",rc,detail,reset,finalize,sqlite3_get_autocommit(db));
++        if(!sqlite3_get_autocommit(db)) execute(db,"ROLLBACK");
++        assert(sqlite3_close(db)==SQLITE_OK);
++    }
++    return 0;
++}
+diff --git a/core/storage/btree.rs b/core/storage/btree.rs
+index 8bf222bdc..27321b65f 100644
+--- a/core/storage/btree.rs
++++ b/core/storage/btree.rs
+@@ -614,6 +614,8 @@ pub enum CursorValidState {
+     RequireSeek,
+     /// Cursor requires an advance after a seek
+     RequireAdvance(IterationDirection),
++    /// Rollback could not preserve this cursor; every access reports its error.
++    Fault,
+ }
+ 
+ #[derive(Debug, Clone, Copy)]
+@@ -871,6 +873,8 @@ pub trait CursorTrait: Any + Send + Sync {
+     /// share a btree (e.g. OpenDup cursors) when the btree structure is
+     /// modified by another cursor (e.g. clear_btree via ResetSorter).
+     fn invalidate_btree_cache(&mut self) {}
++    /// Make a cursor unusable after rollback loses its position.
++    fn trip_on_rollback(&mut self, _error: LimboError) {}
+     /// Opt into the pager's cursor_registry. Default no-op so non-BTreeCursor
+     /// impls (MvccLazyCursor) stay out. Opt-in impls must unregister in Drop.
+     fn register_with_pager(&self) {}
+@@ -937,6 +941,7 @@ pub struct BTreeCursor {
+     context: Option<CursorContext>,
+     /// Store whether the Cursor is in a valid state. Meaning if it is pointing to a valid cell index or not
+     pub valid_state: CursorValidState,
++    rollback_error: Option<LimboError>,
+     seek_state: CursorSeekState,
+     /// Separate state to read a record with overflow pages. This separation from `state` is necessary as
+     /// we can be in a function that relies on `state`, but also needs to process overflow pages
+@@ -1363,6 +1368,7 @@ impl BTreeCursor {
+             count: 0,
+             context: None,
+             valid_state,
++            rollback_error: None,
+             seek_state: CursorSeekState::Start,
+             read_overflow_state: None,
+             is_empty_table_state: EmptyTableState::Start,
+@@ -6649,15 +6655,26 @@ impl BTreeCursor {
+     /// and moveToRoot() resets eState (btree.c:5619), so sqlite3BtreeFirst()
+     /// and sqlite3BtreeLast() always discard it.
+     #[inline]
+-    fn clear_saved_seek(&mut self) {
++    fn clear_saved_seek(&mut self) -> Result<()> {
++        self.check_rollback_error()?;
+         self.context = None;
+         self.valid_state = CursorValidState::Valid;
+         self.skip_advance = false;
++        Ok(())
++    }
++
++    #[inline]
++    fn check_rollback_error(&self) -> Result<()> {
++        match &self.rollback_error {
++            Some(error) => Err(error.clone()),
++            None => Ok(()),
++        }
+     }
+ 
+     #[inline]
+     fn needs_restore(&self) -> bool {
+-        self.context.is_some() && !matches!(self.valid_state, CursorValidState::Valid)
++        self.valid_state == CursorValidState::Fault
++            || (self.context.is_some() && self.valid_state != CursorValidState::Valid)
+     }
+ 
+     /// If context is defined, restore it and set it None on success. Parallels
+@@ -6668,6 +6685,7 @@ impl BTreeCursor {
+     #[cfg_attr(debug_assertions, instrument(skip_all, level = Level::DEBUG))]
+     #[inline(always)]
+     fn restore_context(&mut self) -> IOResultOr<()> {
++        self.check_rollback_error()?;
+         if !self.needs_restore() {
+             return Ok(IOResult::Done(()));
+         }
+@@ -6865,22 +6883,27 @@ impl CursorTrait for BTreeCursor {
+         len: usize,
+         out: &mut crate::ValueBlob,
+     ) -> IOResultOr<()> {
++        self.check_rollback_error()?;
+         self.blob_read_column_inherent(column, off, len, out)
+     }
+     fn blob_write_column(&mut self, column: usize, off: usize, data: &[u8]) -> IOResultOr<()> {
++        self.check_rollback_error()?;
+         self.blob_write_column_inherent(column, off, data)
+     }
+     fn blob_reset(&mut self) -> Result<()> {
++        self.check_rollback_error()?;
+         self.blob_pinned_rowid = None;
+         self.blob_expired = false;
+         self.blob_cache.reset();
+         Ok(())
+     }
+     fn blob_column_len(&mut self, column: usize) -> IOResultOr<usize> {
++        self.check_rollback_error()?;
+         self.blob_column_len_inherent(column)
+     }
+     #[cfg_attr(debug_assertions, instrument(skip_all, level = Level::DEBUG))]
+     fn next(&mut self) -> IOResultOr<()> {
++        self.check_rollback_error()?;
+         if self.can_advance_within_leaf() {
+             self.stack.advance();
+             self.invalidate_record();
+@@ -6933,6 +6956,9 @@ impl CursorTrait for BTreeCursor {
+ 
+     #[inline(always)]
+     fn next_row(&mut self) -> CursorStep {
++        if let Err(error) = self.check_rollback_error() {
++            return CursorStep::Error(error.into());
++        }
+         if self.null_flag {
+             self.null_flag = false;
+             return CursorStep::Empty;
+@@ -6950,6 +6976,9 @@ impl CursorTrait for BTreeCursor {
+     }
+ 
+     fn prev_row(&mut self) -> CursorStep {
++        if let Err(error) = self.check_rollback_error() {
++            return CursorStep::Error(error.into());
++        }
+         if self.null_flag {
+             self.null_flag = false;
+             return CursorStep::Empty;
+@@ -6967,7 +6996,7 @@ impl CursorTrait for BTreeCursor {
+         if self.valid_state == CursorValidState::Invalid {
+             return Ok(IOResult::Done(()));
+         }
+-        self.clear_saved_seek();
++        self.clear_saved_seek()?;
+         let cursor_has_record = return_if_io!(self.move_to_rightmost());
+         self.set_has_record(cursor_has_record);
+         self.invalidate_record();
+@@ -6977,6 +7006,7 @@ impl CursorTrait for BTreeCursor {
+ 
+     #[cfg_attr(debug_assertions, instrument(skip_all, level = Level::DEBUG))]
+     fn prev(&mut self) -> IOResultOr<()> {
++        self.check_rollback_error()?;
+         loop {
+             match self.advance_state {
+                 AdvanceState::Start => {
+@@ -7052,6 +7082,7 @@ impl CursorTrait for BTreeCursor {
+ 
+     #[cfg_attr(debug_assertions, instrument(skip(self, key), level = Level::DEBUG))]
+     fn seek(&mut self, key: SeekKey<'_>, op: SeekOp) -> IOResultOr<SeekResult> {
++        self.check_rollback_error()?;
+         self.skip_advance = false;
+         // Empty trace to capture the span information
+         tracing::trace!("");
+@@ -7070,6 +7101,7 @@ impl CursorTrait for BTreeCursor {
+ 
+     #[cfg_attr(debug_assertions, instrument(skip(self, registers), level = Level::DEBUG))]
+     fn seek_unpacked(&mut self, registers: &[Register], op: SeekOp) -> IOResultOr<SeekResult> {
++        self.check_rollback_error()?;
+         self.skip_advance = false;
+         // Empty trace to capture the span information
+         tracing::trace!("");
+@@ -7136,6 +7168,7 @@ impl CursorTrait for BTreeCursor {
+ 
+     #[cfg_attr(debug_assertions, instrument(skip_all, level = Level::DEBUG))]
+     fn insert(&mut self, key: &BTreeKey) -> IOResultOr<()> {
++        self.check_rollback_error()?;
+         tracing::debug!(valid_state = ?self.valid_state, cursor_state = ?self.state, is_write_in_progress = self.is_write_in_progress());
+         self.noted_payload = NotedPayload::NONE;
+         // invalidateOverflowCache in sqlite3BtreeInsert and sqlite3BtreeDelete:
+@@ -7165,6 +7198,7 @@ impl CursorTrait for BTreeCursor {
+     /// 9. SeekAfterBalancing -> adjust the cursor to a node that is closer to the deleted value. go to Finish
+     /// 10. Finish -> Delete operation is done. Return CursorResult(Ok())
+     fn delete(&mut self) -> IOResultOr<()> {
++        self.check_rollback_error()?;
+         self.noted_payload = NotedPayload::NONE;
+         self.blob_cache.reset();
+         if let CursorState::None = &self.state {
+@@ -7562,6 +7596,7 @@ impl CursorTrait for BTreeCursor {
+ 
+     #[cfg_attr(debug_assertions, instrument(skip_all, level = Level::DEBUG))]
+     fn exists(&mut self, key: &Value) -> IOResultOr<bool> {
++        self.check_rollback_error()?;
+         let int_key = match key {
+             Value::Numeric(Numeric::Integer(i)) => i,
+             _ => unreachable!("btree tables are indexed by integers!"),
+@@ -7579,6 +7614,7 @@ impl CursorTrait for BTreeCursor {
+     /// this method only clears the tree’s contents. The root page remains
+     /// allocated and is reset to an empty leaf page.
+     fn clear_btree(&mut self) -> IOResultOr<u64> {
++        self.check_rollback_error()?;
+         // First entry only — destroy_btree_contents yields IO and resumes
+         // through this method, so guard with the same state==None gate it
+         // uses for its own state machine. Every page in this btree is about
+@@ -7604,6 +7640,7 @@ impl CursorTrait for BTreeCursor {
+     /// For cases where the B-Tree should remain allocated but emptied, see [`btree_clear`].
+     #[cfg_attr(debug_assertions, instrument(skip(self), level = Level::DEBUG))]
+     fn btree_destroy(&mut self) -> IOResultOr<Option<usize>> {
++        self.check_rollback_error()?;
+         // See clear_btree for the state==None gate rationale.
+         if matches!(self.state, CursorState::None) {
+             self.pager.invalidate_peer_cursors(self);
+@@ -7619,6 +7656,7 @@ impl CursorTrait for BTreeCursor {
+     ///
+     /// Only supposed to be used in the context of a simple Count Select Statement
+     fn count(&mut self) -> IOResultOr<usize> {
++        self.check_rollback_error()?;
+         let mut mem_page;
+         let mut contents;
+ 
+@@ -7630,7 +7668,7 @@ impl CursorTrait for BTreeCursor {
+             let state = self.count_state;
+             match state {
+                 CountState::Start => {
+-                    self.clear_saved_seek();
++                    self.clear_saved_seek()?;
+                     let c = return_if_io!(self.move_to_root_nonblock());
+                     self.count_state = CountState::Loop;
+                     if let Some(c) = c {
+@@ -7777,7 +7815,7 @@ impl CursorTrait for BTreeCursor {
+         if self.valid_state == CursorValidState::Invalid {
+             return Ok(IOResult::Done(()));
+         }
+-        self.clear_saved_seek();
++        self.clear_saved_seek()?;
+         loop {
+             match self.rewind_state {
+                 RewindState::Start => {
+@@ -7844,6 +7882,16 @@ impl CursorTrait for BTreeCursor {
+         self.blob_cache.reset();
+     }
+ 
++    fn trip_on_rollback(&mut self, error: LimboError) {
++        self.invalidate_btree_cache();
++        self.invalidate_record();
++        self.context = None;
++        self.null_flag = false;
++        self.skip_advance = false;
++        self.valid_state = CursorValidState::Fault;
++        self.rollback_error = Some(error);
++    }
++
+     fn note_external_row_write(&mut self, rowid: Option<i64>) {
+         // Only cursors that have served incremental blob I/O carry a pin. An unknown
+         // rowid could be the pinned row, so it must expire the handle too — better a
+@@ -8001,13 +8049,14 @@ impl CursorTrait for BTreeCursor {
+     }
+ 
+     fn seek_end(&mut self) -> IOResultOr<()> {
++        self.check_rollback_error()?;
+         if self.valid_state == CursorValidState::Invalid {
+             return Ok(IOResult::Done(()));
+         }
+         loop {
+             match self.seek_end_state {
+                 SeekEndState::Start => {
+-                    self.clear_saved_seek();
++                    self.clear_saved_seek()?;
+                     let c = return_if_io!(self.move_to_root_nonblock());
+                     self.seek_end_state = SeekEndState::ProcessPage;
+                     if let Some(c) = c {
+@@ -8043,13 +8092,14 @@ impl CursorTrait for BTreeCursor {
+ 
+     #[cfg_attr(debug_assertions, instrument(skip_all, level = Level::DEBUG))]
+     fn seek_to_last(&mut self) -> IOResultOr<()> {
++        self.check_rollback_error()?;
+         loop {
+             match self.seek_to_last_state {
+                 SeekToLastState::Start => {
+                     // A write through another cursor may save this cursor's old
+                     // position. We need the current largest rowid, not that old
+                     // position. Otherwise rowid() restores the old position.
+-                    self.clear_saved_seek();
++                    self.clear_saved_seek()?;
+                     let has_record = return_if_io!(self.move_to_rightmost());
+                     self.invalidate_record();
+                     self.set_has_record(has_record);
+@@ -8140,6 +8190,7 @@ impl BTreeCursor {
+         offset: usize,
+         len: usize,
+     ) -> IOResultOr<&[u8]> {
++        self.check_rollback_error()?;
+         self.ensure_payload_layout()?;
+         let mut kept = std::mem::take(self.blob_cache.kept_read_mut(which));
+         if !(kept.valid && kept.offset == offset && kept.len == len) {
+@@ -14930,6 +14981,61 @@ mod tests {
+             );
+         }
+ 
++        #[test]
++        fn rollback_save_failure_trips_readers_and_releases_locks() {
++            let pager = empty_pager(4096, PageCache::default());
++            pager.begin_read_tx().unwrap();
++            run_until_done(
++                || pager.begin_write_tx(WalAutoActions::all_enabled()),
++                &pager,
++            )
++            .unwrap();
++            let page = run_until_done(|| pager.allocate_page(), &pager).unwrap();
++            btree_init_page(&page, PageType::TableLeaf, 0, pager.usable_space());
++            let root = page.get().id() as i64;
++            let mut reader = make_registered_cursor(&pager, root, 1);
++            insert_record(&mut reader, &pager, 1, Value::from_i64(42)).unwrap();
++            run_until_done(|| reader.rewind(), &pager).unwrap();
++            assert_eq!(run_until_done(|| reader.rowid(), &pager).unwrap(), Some(1));
++
++            // Saving this positioned reader must fail while rollback still
++            // owns the write lock. It must release the lock and leave a sticky
++            // error, even if the caller later attempts an explicit re-seek.
++            page.get_contents().write_page_type(0);
++            pager.rollback_attached();
++            assert!(!pager.holds_write_lock());
++            assert!(!pager.holds_read_lock());
++            assert!(
++                matches!(reader.next(), Err(ref error) if matches!(**error, LimboError::Corrupt(_)))
++            );
++            assert!(
++                matches!(reader.prev(), Err(ref error) if matches!(**error, LimboError::Corrupt(_)))
++            );
++            assert!(
++                matches!(reader.rowid(), Err(ref error) if matches!(**error, LimboError::Corrupt(_)))
++            );
++            assert!(
++                matches!(reader.record(), Err(ref error) if matches!(**error, LimboError::Corrupt(_)))
++            );
++            assert!(matches!(
++                reader.record_payload(),
++                Err(ref error) if matches!(**error, LimboError::Corrupt(_))
++            ));
++            assert!(
++                matches!(reader.rewind(), Err(ref error) if matches!(**error, LimboError::Corrupt(_)))
++            );
++            assert!(
++                matches!(reader.last(), Err(ref error) if matches!(**error, LimboError::Corrupt(_)))
++            );
++            assert!(
++                matches!(reader.count(), Err(ref error) if matches!(**error, LimboError::Corrupt(_)))
++            );
++            assert!(matches!(
++                reader.seek(SeekKey::TableRowId(1), SeekOp::GE { eq_only: true }),
++                Err(ref error) if matches!(**error, LimboError::Corrupt(_))
++            ));
++        }
++
+         #[test]
+         fn registry_toggles_has_peers_flag() {
+             let (pager, root_page) = empty_btree();
+diff --git a/core/storage/pager.rs b/core/storage/pager.rs
+index 260e47749..344c2ffa4 100644
+--- a/core/storage/pager.rs
++++ b/core/storage/pager.rs
+@@ -2193,6 +2193,43 @@ impl Pager {
+             .collect()
+     }
+ 
++    /// Save keys before rollback changes the pages they refer to. Overflow
++    /// index keys may need I/O, so finish each save before restoring any page.
++    fn save_all_cursor_positions(&self) -> Result<()> {
++        use crate::storage::btree::SavePositionResult;
++        let snapshot: smallvec::SmallVec<[RegisteredCursor; 8]> = {
++            let registry = self.cursor_registry.lock();
++            registry.values().flat_map(|b| b.iter().copied()).collect()
++        };
++        for peer in snapshot {
++            // SAFETY: see RegisteredCursor's invariant. No registry lock is
++            // held while the pager services an overflow read.
++            let saved = self
++                .io
++                .block(|| unsafe { peer.as_mut().try_save_position_for_external_balance() })?;
++            if saved == SavePositionResult::MustInvalidate {
++                // An unfinished write has no resumable position after rollback.
++                unsafe { peer.as_mut().trip_on_rollback(LimboError::AbortRollback) };
++            }
++        }
++        Ok(())
++    }
++
++    fn save_cursors_before_full_rollback(&self) {
++        if let Err(error) = self.save_all_cursor_positions() {
++            // Rollback must finish even if an index key cannot be saved.
++            // Readers report that failure on reuse instead of silently ending.
++            let snapshot: smallvec::SmallVec<[RegisteredCursor; 8]> = {
++                let registry = self.cursor_registry.lock();
++                registry.values().flat_map(|b| b.iter().copied()).collect()
++            };
++            for peer in snapshot {
++                // SAFETY: see RegisteredCursor's invariant.
++                unsafe { peer.as_mut().trip_on_rollback(error.clone()) };
++            }
++        }
++    }
++
+     /// Invalidate every cursor's page stack. Called from rollback — pinned
+     /// pages may now hold pre-rollback bytes (cf. saveAllCursors in
+     /// sqlite3BtreeRollback, btree.c:4485).
+@@ -2668,6 +2705,7 @@ impl Pager {
+         savepoint: &SavepointSnapshot,
+         journal_end_offset: u64,
+     ) -> Result<()> {
++        self.save_all_cursor_positions()?;
+         self.reset_internal_states();
+ 
+         let subjournal = self.subjournal.read();
+@@ -3759,6 +3797,7 @@ impl Pager {
+         if is_write {
+             self.clear_savepoints()
+                 .expect("clear_savepoints should not fail for attached DB");
++            self.save_cursors_before_full_rollback();
+             wal.rollback(None);
+             self.discard_uncommitted_pages();
+             self.reset_internal_states();
+@@ -6377,6 +6416,7 @@ impl Pager {
+     pub fn rollback(&self, schema_did_change: bool, connection: &Connection, is_write: bool) {
+         tracing::debug!(schema_did_change);
+         if is_write {
++            self.save_cursors_before_full_rollback();
+             if let Some(wal) = self.wal.as_ref() {
+                 wal.rollback(None);
+             }
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index bd240117b..abb9f72bb 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -4591,7 +4591,18 @@ impl Program {
+                 Some(LimboError::CallbackError { .. } | LimboError::OutOfMemory)
+                     if result_error_rolls_back_transaction =>
+                 {
+-                    self.rollback_current_txn(connection, pager, false, &mut abort_error);
++                    // Other readers retain their read view after transaction
++                    // writes are undone, as they do for explicit ROLLBACK.
++                    // The last reader releases that view when it finishes.
++                    let keep_logical_read = connection.logical_session.is_some()
++                        && connection.n_active_read_statements.load(Ordering::SeqCst)
++                            > i32::from(state.is_active_read);
++                    self.rollback_current_txn(
++                        connection,
++                        pager,
++                        keep_logical_read,
++                        &mut abort_error,
++                    );
+                 }
+                 // Transaction errors, e.g. trying to start a nested transaction, do not cause a rollback.
+                 Some(LimboError::TxError(_)) => {}
+diff --git a/docs/sql-reference/statements/transactions.mdx b/docs/sql-reference/statements/transactions.mdx
+index 8e9570a0c..947e68bf1 100644
+--- a/docs/sql-reference/statements/transactions.mdx
++++ b/docs/sql-reference/statements/transactions.mdx
+@@ -98,6 +98,21 @@ DELETE FROM accounts WHERE balance < 0;
+ ROLLBACK;
+ ```
+ 
++A paused SELECT can continue after a data-only `ROLLBACK` or `ROLLBACK TO`,
++including a scan of a TEMP table or an index. Rows already returned remain
++with the caller. The scan resumes from its saved position in the data restored
++by rollback. If the position cannot be saved, further use of that cursor
++reports the error instead of silently ending the scan.
++
++When a callback error forces a whole-transaction rollback on logical storage,
++other active readers retain their read view until they finish. The rolled-back
++writes disappear; a concurrent connection's later commits become visible when
++the reader releases that view and a new transaction starts.
++
++A connection using Turso's local storage still reports `SQLITE_BUSY` for explicit
++`ROLLBACK` while a write statement is paused at a `RETURNING` row. This differs
++from SQLite and from the logical-storage rollback path.
++
+ ## Errors Inside a Transaction
+ 
+ When a statement inside an explicit transaction fails, only that statement is undone: the transaction stays open with all earlier changes intact, and you choose whether to COMMIT the rest or ROLLBACK everything. This matches SQLite.
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 3cb4e564e..f9159bfa3 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -1952,6 +1952,83 @@ fn logical_transaction_state_last_reader_drops_during_writer_commit() {
+     drop(writer);
+ }
+ 
++#[test]
++fn logical_callback_allocation_error_preserves_sibling_reader() {
++    unsafe extern "C" fn fail(
++        _: usize,
++        _: i32,
++        _: *const turso_ext::Value,
++        _: Option<turso_ext::ContextDestructor>,
++        _: Option<turso_ext::ValueDestructor>,
++    ) -> turso_ext::Value {
++        turso_ext::Value::error(turso_ext::ResultCode::OoM)
++    }
++    for explicit in [false, true] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, value); INSERT INTO items VALUES(1,10),(2,20),(3,30)").unwrap();
++        let observer = model.open();
++        unsafe {
++            let api = conn._build_turso_ext();
++            let rc = (api.register_scalar_function)(
++                api.ctx,
++                c"fail".as_ptr(),
++                0,
++                false,
++                0,
++                fail,
++                None,
++                None,
++            );
++            conn._free_extension_ctx(api);
++            assert_eq!(rc, turso_ext::ResultCode::OK);
++        }
++        if explicit {
++            conn.execute("BEGIN; INSERT INTO items VALUES(99,99)")
++                .unwrap();
++        }
++        let mut reader = conn
++            .prepare("SELECT id,value FROM items ORDER BY id")
++            .unwrap();
++        assert!(matches!(
++            reader.step().unwrap(),
++            turso_core::StepResult::Row
++        ));
++        assert!(matches!(
++            conn.execute("SELECT fail() FROM items LIMIT 1"),
++            Err(LimboError::OutOfMemory)
++        ));
++        assert!(conn.get_auto_commit());
++        observer
++            .execute("UPDATE items SET value=21 WHERE id=2")
++            .unwrap();
++        for expected in [(2, 20), (3, 30)] {
++            assert!(matches!(
++                reader.step().unwrap(),
++                turso_core::StepResult::Row
++            ));
++            let row = reader.row().unwrap();
++            assert_eq!(
++                (row.get::<i64>(0).unwrap(), row.get::<i64>(1).unwrap()),
++                expected
++            );
++        }
++        assert!(matches!(
++            reader.step().unwrap(),
++            turso_core::StepResult::Done
++        ));
++        drop(reader);
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT value FROM items WHERE id=2"),
++            vec![vec![rusqlite::types::Value::Integer(21)]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "SELECT count(*) FROM items"),
++            vec![vec![rusqlite::types::Value::Integer(3)]]
++        );
++    }
++}
++
+ #[test]
+ fn logical_transaction_state_explicit_read_only_rollback_keeps_readers() {
+     let model = Model::new();

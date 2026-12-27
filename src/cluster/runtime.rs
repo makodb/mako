@@ -516,6 +516,11 @@ impl Node {
         self.host.reset_ranges()?;
         local.participant = ParticipantState::recover(self.owner,runtime().initial_tables(self.catalog_nodes)?,
             self.host.clone(),recovery.clone(),authority)?;
+        // Bootstrap can fetch routing while metadata authority is unavailable,
+        // so install_snapshot cannot publish it yet. Pair recovered ownership
+        // with that current cache before opening transaction admission. Later
+        // polls of the same routing version do not republish the cache.
+        local.snapshot = runtime().snapshot()?;
         self.publish_admission(&local)?;
         for encoded in local.participant.plans()? {
             let plan = wire::decode_plan(&encoded,self.nodes)?;

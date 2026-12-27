@@ -1,0 +1,206 @@
+From 8599f5942e4c93acd5c7f09c431f037ceca35146 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Fri, 18 Dec 2026 23:57:22 +0000
+Subject: [PATCH] vdbe: roll back transactions on logical commit admission I/O
+ errors
+
+Handle storage failures before autocommit is restored so a failed COMMIT or outer RELEASE cannot leave a writer live. Preserve both errors when cleanup itself fails.
+---
+ core/vdbe/mod.rs                     | 16 ++++++++
+ docs/sql-reference/compatibility.mdx | 10 +++++
+ testing/logical-model/mod.rs         | 25 ++++++++++++
+ tests/integration/logical_storage.rs | 59 ++++++++++++++++++++++++++++
+ 4 files changed, 110 insertions(+)
+
+diff --git a/core/vdbe/mod.rs b/core/vdbe/mod.rs
+index 34062fce5..df4cc7cb9 100644
+--- a/core/vdbe/mod.rs
++++ b/core/vdbe/mod.rs
+@@ -779,6 +779,9 @@ pub struct Row {
+ pub enum TxnCleanup {
+     None,
+     RollbackTxn,
++    /// A storage I/O error before commit admission also ends an explicit
++    /// transaction. No durable commit has been submitted at this point.
++    FailedCommitAdmission,
+     /// begin_statement was called and statement is participating in an interactive transaction.
+     /// If statement is abandoned and/or dropped without an apparent error, we should rollback statement
+     /// to previous savepoint.
+@@ -3709,6 +3712,12 @@ impl Program {
+                 Ok(())
+             }
+             Err(error) => {
++                if matches!(
++                    error,
++                    LimboError::IoBackendUnavailable(_) | LimboError::CompletionError(_)
++                ) {
++                    state.auto_txn_cleanup = TxnCleanup::FailedCommitAdmission;
++                }
+                 state.logical_commit_busy = matches!(error, LimboError::Busy)
+                     && connection.get_auto_commit()
+                     && matches!(connection.get_tx_state(), TransactionState::Write { .. });
+@@ -4889,6 +4898,13 @@ impl Program {
+                     );
+                 }
+                 _ => match state.auto_txn_cleanup {
++                    TxnCleanup::FailedCommitAdmission => {
++                        // COMMIT and outer RELEASE still have autocommit off
++                        // here. A statement savepoint cannot repair an I/O
++                        // failure preparing the whole transaction.
++                        self.rollback_current_txn(connection, pager, false, &mut abort_error);
++                        connection.set_changes(0);
++                    }
+                     TxnCleanup::RollbackTxn => {
+                         if must_rollback_tx_if_needed {
+                             self.rollback_current_txn(
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index ebc8db1ed..84659c57e 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -260,6 +260,16 @@ without a contiguous image, but logical image sizing still allocates temporary
+ storage. Allocation failures, empty-image trace resets, callback reentry, native
+ MVCC and database encodings need further qualification.
+ 
++### Logical commit errors
++
++If the storage provider reports an I/O error while preparing to commit,
++the connection attempts to roll back the entire transaction. This applies
++to explicit COMMIT and to RELEASE of the outermost transaction savepoint.
++A confirmed rollback restores autocommit. If rollback also fails, the
++diagnostic retains both errors. A provider with an unresolved outcome must
++block subsequent SQL and preserve the transaction identity for resolution.
++A busy refusal still allows retry of the original explicit commit.
++
+ ### Connection-local database images
+ 
+ `sqlite3_deserialize` accepts a SQLite rollback-journal image or an empty buffer
+diff --git a/testing/logical-model/mod.rs b/testing/logical-model/mod.rs
+index 4fab2361b..aa304157f 100644
+--- a/testing/logical-model/mod.rs
++++ b/testing/logical-model/mod.rs
+@@ -66,6 +66,7 @@ pub(crate) struct Model {
+     pub(crate) yield_create: Arc<AtomicBool>,
+     pub(crate) yield_commit: Arc<AtomicBool>,
+     pub(crate) lose_commit: Arc<AtomicBool>,
++    pub(crate) fail_precommit: Arc<AtomicBool>,
+     pub(crate) busy_commit: Arc<AtomicBool>,
+     pub(crate) precommits: Arc<AtomicUsize>,
+     pub(crate) pause_begin: Arc<Mutex<Option<Completion>>>,
+@@ -109,6 +110,7 @@ impl Model {
+             yield_create: Arc::new(AtomicBool::new(false)),
+             yield_commit: Arc::new(AtomicBool::new(false)),
+             lose_commit: Arc::new(AtomicBool::new(false)),
++            fail_precommit: Arc::new(AtomicBool::new(false)),
+             busy_commit: Arc::new(AtomicBool::new(false)),
+             precommits: Arc::new(AtomicUsize::new(0)),
+             pause_begin: Arc::new(Mutex::new(None)),
+@@ -637,6 +639,19 @@ impl Catalog for ModelSession {
+ }
+ 
+ impl Session for ModelSession {
++    fn check_connection(&self) -> Result<()> {
++        // Clearing the injected fault permits explicit ROLLBACK again.
++        // Data access still checks failed_cleanup until rollback succeeds.
++        if self.model.fail_rollback.load(AtomicOrdering::SeqCst)
++            && self.local.lock().unwrap().failed_cleanup
++        {
++            return Err(LimboError::IoBackendUnavailable(
++                "logical cleanup unresolved".into(),
++            ));
++        }
++        Ok(())
++    }
++
+     fn reserve(&self, mode: ReservationMode) -> Result<()> {
+         {
+             let mut calls = self.model.reservation_calls.lock().unwrap();
+@@ -705,6 +720,16 @@ impl Session for ModelSession {
+     }
+     fn prepare_commit(&self) -> Result<()> {
+         self.model.precommits.fetch_add(1, AtomicOrdering::SeqCst);
++        if self.local.lock().unwrap().write
++            && self
++                .model
++                .fail_precommit
++                .swap(false, AtomicOrdering::SeqCst)
++        {
++            return Err(LimboError::IoBackendUnavailable(
++                "injected precommit I/O failure".into(),
++            ));
++        }
+         if self.local.lock().unwrap().write && self.model.busy_commit.load(AtomicOrdering::SeqCst) {
+             return Err(LimboError::Busy);
+         }
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index f6a1b4157..e7d624360 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -2176,6 +2176,65 @@ fn logical_explicit_reservation_modes_preserve_nesting_order_and_live_writer() {
+     );
+ }
+ 
++#[test]
++fn logical_precommit_io_error_aborts_explicit_transaction_and_outer_savepoint() {
++    for (begin, end) in [("BEGIN", "COMMIT"), ("SAVEPOINT outer", "RELEASE outer")] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute("CREATE TABLE t(id INTEGER PRIMARY KEY); INSERT INTO t VALUES(1)")
++            .unwrap();
++        let idle = conn.get_tx_state();
++        conn.execute(begin).unwrap();
++        conn.execute(
++            "INSERT INTO t VALUES(2); CREATE TABLE discarded(x); CREATE TEMP TABLE tmp(x)",
++        )
++        .unwrap();
++        model.fail_precommit.store(true, AtomicOrdering::SeqCst);
++        let error = conn.execute(end).unwrap_err();
++        assert_eq!(error.sqlite_result_code(), 10, "{end}: {error}");
++        assert!(conn.get_auto_commit(), "{end} left a transaction open");
++        assert_eq!(conn.get_tx_state(), idle);
++        assert!(conn.execute("ROLLBACK TO outer").is_err());
++        assert!(conn.execute("SELECT * FROM discarded").is_err());
++        assert!(conn.execute("SELECT * FROM tmp").is_err());
++        conn.execute("INSERT INTO t VALUES(3)").unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&model.open(), "SELECT id FROM t ORDER BY id"),
++            vec![
++                vec![rusqlite::types::Value::Integer(1)],
++                vec![rusqlite::types::Value::Integer(3)]
++            ]
++        );
++    }
++}
++
++#[test]
++fn logical_precommit_io_error_preserves_failed_cleanup_diagnostic() {
++    let model = Model::new();
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(x); BEGIN; INSERT INTO t VALUES(1)")
++        .unwrap();
++    model.fail_precommit.store(true, AtomicOrdering::SeqCst);
++    model.fail_rollback.store(true, AtomicOrdering::SeqCst);
++    let error = conn.execute("COMMIT").unwrap_err();
++    assert_eq!(error.sqlite_result_code(), 10);
++    assert!(
++        error.to_string().contains("precommit I/O failure"),
++        "{error}"
++    );
++    assert!(error.to_string().contains("rollback failure"), "{error}");
++    assert!(conn.execute("SELECT 1").is_err());
++    model.fail_rollback.store(false, AtomicOrdering::SeqCst);
++    assert!(conn.execute("SELECT * FROM t").is_err());
++    conn.execute("ROLLBACK").unwrap();
++    assert!(conn.get_auto_commit());
++    drop(conn);
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "SELECT count(*) FROM t"),
++        vec![vec![rusqlite::types::Value::Integer(0)]]
++    );
++}
++
+ #[test]
+ fn logical_precommit_busy_preserves_explicit_transaction_and_retries_original_commit() {
+     let model = Model::new();
+-- 
+2.43.0
+

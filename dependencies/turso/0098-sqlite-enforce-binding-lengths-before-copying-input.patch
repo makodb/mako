@@ -1,0 +1,291 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index e6c59a18b..7194fd7c9 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2381,11 +2381,15 @@ pub unsafe extern "C" fn sqlite3_bind_text(
+     if text.is_null() {
+         return bind_value(stmt, index, Value::Null, None);
+     }
+-    let bytes = if len < 0 {
+-        CStr::from_ptr(text).to_bytes()
++    let byte_count = if len < 0 {
++        CStr::from_ptr(text).to_bytes().len()
+     } else {
+-        std::slice::from_raw_parts(text.cast::<u8>(), len as usize)
++        len as usize
+     };
++    if let Err(rc) = check_binding_length(stmt, index, byte_count, text.cast(), destructor) {
++        return rc;
++    }
++    let bytes = std::slice::from_raw_parts(text.cast::<u8>(), byte_count);
+     let value = Value::Text(turso_core::types::Text::from_bytes(bytes.to_vec()));
+     bind_value(
+         stmt,
+@@ -2421,11 +2425,44 @@ pub unsafe extern "C" fn sqlite3_bind_blob(
+     if len < 0 {
+         return SQLITE_MISUSE;
+     }
++    if let Err(rc) = check_binding_length(stmt, index, len as usize, blob, destructor) {
++        return rc;
++    }
+     let value =
+         Value::from_blob(std::slice::from_raw_parts(blob.cast::<u8>(), len as usize).to_vec());
+     bind_value(stmt, index, value, BindingOwner::new(blob, destructor))
+ }
+ 
++unsafe fn check_binding_length(
++    stmt: *mut sqlite3_stmt,
++    index: NonZeroUsize,
++    byte_count: usize,
++    value: *const ffi::c_void,
++    destructor: Option<unsafe extern "C" fn(*mut ffi::c_void)>,
++) -> Result<(), ffi::c_int> {
++    let db = &(*stmt).db;
++    let connection = db
++        .inner
++        .lock()
++        .unwrap()
++        .connection()
++        .expect("statement keeps its connection alive");
++    if byte_count <= connection.limit(turso_core::limits::Limit::Length) {
++        return Ok(());
++    }
++    // The old binding was released before checking the limit. The rejected
++    // input also belongs to its destructor, including NUL-terminated text.
++    // No database or binding lock may span this callback.
++    if let Some(owner) = BindingOwner::new(value, destructor) {
++        owner.release();
++    }
++    release_binding(stmt, index);
++    Err(set_db_err_code(
++        &mut db.inner.lock().unwrap(),
++        SQLITE_TOOBIG,
++    ))
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_clear_bindings(stmt: *mut sqlite3_stmt) -> ffi::c_int {
+     let _api = unsafe { enter_stmt(stmt) };
+diff --git a/bindings/c/tests/sqlite3_bound_length_callback_tests.c b/bindings/c/tests/sqlite3_bound_length_callback_tests.c
+new file mode 100644
+index 000000000..35310cb0e
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_bound_length_callback_tests.c
+@@ -0,0 +1,57 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++
++static sqlite3 *db;
++static sqlite3_stmt *stmt;
++static int mode, old_releases, new_releases, binding;
++static char old[] = "old";
++static char bytes[34] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
++
++static void release(void *p) {
++    if (p == old) {
++        old_releases++;
++        if (mode == 0) sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 64);
++        if (mode == 1) sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 32);
++    } else {
++        assert(p == bytes);
++        new_releases++;
++        if (mode == 2) {
++            sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 64);
++            assert(sqlite3_exec(db, "SELECT missing", NULL, NULL, NULL) == SQLITE_ERROR);
++        }
++        if (mode == 3 && binding) assert(sqlite3_bind_int(stmt, 1, 9) == SQLITE_OK);
++    }
++}
++
++static void note(const char *phase, int rc) {
++    printf("{\"mode\":%d,\"phase\":\"%s\",\"rc\":%d,\"code\":%d,"
++           "\"old_releases\":%d,\"new_releases\":%d,\"limit\":%d,"
++           "\"type\":%d,\"message\":\"%s\"}\n",
++           mode, phase, rc, sqlite3_extended_errcode(db), old_releases, new_releases,
++           sqlite3_limit(db, SQLITE_LIMIT_LENGTH, -1),
++           rc == SQLITE_ROW ? sqlite3_column_type(stmt, 0) : -1, sqlite3_errmsg(db));
++}
++
++int main(void) {
++    setbuf(stdout, NULL);
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    for (mode = 0; mode < 4; mode++) {
++        sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1024);
++        old_releases = new_releases = 0;
++        assert(sqlite3_prepare_v2(db, "SELECT ?1 AS q", -1, &stmt, NULL) == SQLITE_OK);
++        assert(sqlite3_bind_text(stmt, 1, old, 3, release) == SQLITE_OK);
++        sqlite3_limit(db, SQLITE_LIMIT_LENGTH, mode == 1 ? 64 : 32);
++        binding = 1;
++        int rc = sqlite3_bind_text(stmt, 1, bytes, 33, release);
++        binding = 0;
++        note("bind", rc);
++        rc = sqlite3_step(stmt);
++        note("step", rc);
++        rc = sqlite3_finalize(stmt);
++        note("finalize", rc);
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/bindings/c/tests/sqlite3_bound_length_tests.c b/bindings/c/tests/sqlite3_bound_length_tests.c
+new file mode 100644
+index 000000000..d41d25f31
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_bound_length_tests.c
+@@ -0,0 +1,90 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "sqlite3.h"
++
++static int releases;
++static char bytes[96];
++static void release(void *p) { assert(p); releases++; }
++
++static void quote(const char *s) {
++    putchar('"');
++    for (; *s; s++) {
++        unsigned char c = *s;
++        if (c == '"' || c == '\\') putchar('\\');
++        if (c < 32) printf("\\u%04x", c); else putchar(c);
++    }
++    putchar('"');
++}
++
++static void note(sqlite3 *db, sqlite3_stmt *stmt, int kind, int owner,
++                 int size, const char *phase, int rc) {
++    printf("{\"kind\":%d,\"owner\":%d,\"size\":%d,\"phase\":\"%s\","
++           "\"rc\":%d,\"code\":%d,\"releases\":%d,\"message\":",
++           kind, owner, size, phase, rc, sqlite3_extended_errcode(db), releases);
++    quote(sqlite3_errmsg(db));
++    printf(",\"type\":%d,\"bytes\":%d}\n",
++           rc == SQLITE_ROW ? sqlite3_column_type(stmt, 0) : -1,
++           rc == SQLITE_ROW ? sqlite3_column_bytes(stmt, 0) : -1);
++}
++
++int main(void) {
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    /* One database keeps all ownership histories within the native wrapper's
++       catalog bound. Each history starts from a fresh statement. */
++    for (int kind = 0; kind < 3; kind++) {
++        for (int owner = 0; owner < 3; owner++) {
++            for (int size = 31; size <= 33; size++) {
++                sqlite3_stmt *stmt = NULL;
++                sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1024);
++                assert(sqlite3_prepare_v2(db, "SELECT ?1 AS q", -1, &stmt, NULL) == SQLITE_OK);
++                releases = 0;
++                assert(sqlite3_bind_text(stmt, 1, "old", 3, release) == SQLITE_OK);
++                memset(bytes, 'x', size);
++                bytes[size] = 0;
++                sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 32);
++                sqlite3_destructor_type destroy = owner == 0 ? SQLITE_STATIC :
++                    owner == 1 ? SQLITE_TRANSIENT : release;
++                int rc = kind == 2 ? sqlite3_bind_blob(stmt, 1, bytes, size, destroy) :
++                    sqlite3_bind_text(stmt, 1, bytes, kind == 1 ? -1 : size, destroy);
++                note(db, stmt, kind, owner, size, "bind", rc);
++                rc = sqlite3_step(stmt);
++                note(db, stmt, kind, owner, size, "step", rc);
++                rc = sqlite3_reset(stmt);
++                note(db, stmt, kind, owner, size, "reset", rc);
++                rc = sqlite3_finalize(stmt);
++                note(db, NULL, kind, owner, size, "finalize", rc);
++            }
++        }
++    }
++    for (int kind = 0; kind < 3; kind++) {
++        for (int owner = 0; owner < 3; owner++) {
++            for (int size = 32; size <= 33; size++) {
++                sqlite3_stmt *stmt = NULL;
++                sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1024);
++                assert(sqlite3_prepare_v2(db, "SELECT ?1 AS q", -1, &stmt, NULL) == SQLITE_OK);
++                releases = 0;
++                memset(bytes, 'x', size);
++                bytes[size] = 0;
++                sqlite3_destructor_type destroy = owner == 0 ? SQLITE_STATIC :
++                    owner == 1 ? SQLITE_TRANSIENT : release;
++                int rc = kind == 2 ? sqlite3_bind_blob(stmt, 1, bytes, size, destroy) :
++                    sqlite3_bind_text(stmt, 1, bytes, kind == 1 ? -1 : size, destroy);
++                note(db, stmt, kind, owner, size, "bind-high", rc);
++                sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 32);
++                rc = sqlite3_step(stmt);
++                note(db, stmt, kind, owner, size, "step-lowered", rc);
++                rc = sqlite3_reset(stmt);
++                note(db, stmt, kind, owner, size, "reset-lowered", rc);
++                sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1024);
++                rc = sqlite3_step(stmt);
++                note(db, stmt, kind, owner, size, "step-raised", rc);
++                rc = sqlite3_finalize(stmt);
++                note(db, NULL, kind, owner, size, "finalize-raised", rc);
++            }
++        }
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/statement/access.rs b/core/statement/access.rs
+index 7e71d2967..eaa89c5cc 100644
+--- a/core/statement/access.rs
++++ b/core/statement/access.rs
+@@ -81,6 +81,22 @@ impl Bindings {
+                 .unwrap_or(Value::Null),
+         }
+     }
++
++    /// Reject an oversized parameter before copying it into a VM register.
++    pub(crate) fn get_with_max_length(&self, index: NonZeroUsize, max: usize) -> Result<Value> {
++        let copy = |values: &[Value]| -> Result<Value> {
++            let Some(value) = values.get(index.get() - 1) else {
++                return Ok(Value::Null);
++            };
++            value.check_length_limit_with_max(max)?;
++            Ok(value.clone())
++        };
++        match self {
++            Self::Empty => Ok(Value::Null),
++            Self::Owned(values) => copy(values),
++            Self::Shared(values) => copy(&values.lock().unwrap()),
++        }
++    }
+ }
+ 
+ #[derive(Debug)]
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index f5e564ef6..1191b455a 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -16957,11 +16957,14 @@ pub fn op_variable(
+     _program: &Program,
+     state: &mut ProgramState,
+     insn: &Insn,
+-    _connection: &Arc<Connection>,
++    connection: &Arc<Connection>,
+     _pager: &Arc<Pager>,
+ ) -> InsnResult {
+     load_insn!(Variable { index, dest }, insn);
+-    state.registers[*dest].set_value(state.get_parameter(*index));
++    let value = state
++        .parameters
++        .get_with_max_length(*index, connection.limit(crate::limits::Limit::Length))?;
++    state.registers[*dest].set_value(value);
+     state.pc += 1;
+     Ok(InsnFunctionStepResult::Step)
+ }
+diff --git a/docs/sql-reference/runtime-limits.mdx b/docs/sql-reference/runtime-limits.mdx
+index 3eadc5c25..ac7d7d25e 100644
+--- a/docs/sql-reference/runtime-limits.mdx
++++ b/docs/sql-reference/runtime-limits.mdx
+@@ -151,3 +151,11 @@ Trigger SELECT results that the caller discards do not incur this check.
+ EXPLAIN and EXPLAIN QUERY PLAN columns have no declared table type, matching
+ `sqlite3_column_decltype()`. Their runtime values still have ordinary SQLite
+ types, and normalized type inspection remains available to frontend clients.
++
++Text and blob bindings check the connection length limit before copying input.
++A failed bind releases both the prior binding and rejected owned input, leaves
++the parameter NULL, and clears any stored custom diagnostic. NUL-terminated
++text uses its byte count and retains the same rejected-input destructor behavior.
++Destructors may change the connection limit or run sibling SQL. Parameter
++instructions recheck the current length limit before copying a bound value into
++a VM register, so a limit lowered after binding also applies at execution.

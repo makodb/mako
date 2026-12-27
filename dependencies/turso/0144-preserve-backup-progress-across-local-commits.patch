@@ -1,0 +1,167 @@
+From 528096ef916482b7ba2a01b9b0b58dabf44c41d6 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 20:49:28 +0000
+Subject: [PATCH] preserve backup progress across certified local commits
+
+---
+ core/backup.rs                       | 51 ++++++++++++++++++++++++----
+ core/storage/logical.rs              | 12 +++++++
+ docs/sql-reference/compatibility.mdx | 11 ++++--
+ 3 files changed, 65 insertions(+), 9 deletions(-)
+
+diff --git a/core/backup.rs b/core/backup.rs
+index 720886738..8dfb64d99 100644
+--- a/core/backup.rs
++++ b/core/backup.rs
+@@ -1,7 +1,7 @@
+ //! Ownership and completion of a logical database backup.
+ use crate::storage::logical::{
+-    Catalog, CatalogImport, Cookie, ImportMetadata, JournalContext, RawRecord, RecordStream,
+-    ReservationMode, SnapshotIdentity,
++    Catalog, CatalogChanges, CatalogImport, Cookie, ImportMetadata, JournalContext, RawRecord,
++    RecordStream, ReservationMode, SnapshotIdentity,
+ };
+ use crate::sync::{atomic::Ordering, Arc};
+ use crate::util::IOExt;
+@@ -21,6 +21,7 @@ pub struct Backup {
+     destination_admitted: bool,
+     destination_cookie: Option<i64>,
+     transfer: Option<Transfer>,
++    changes: Option<Box<dyn CatalogChanges>>,
+     copied: bool,
+     done: bool,
+     remaining: u32,
+@@ -58,6 +59,11 @@ impl Backup {
+         }
+         source.check_logical_connection()?;
+         destination.check_logical_connection()?;
++        let changes = source
++            .logical_catalog(source_id)
++            .map(|catalog| catalog.track_changes())
++            .transpose()?
++            .flatten();
+         Ok(Self {
+             source,
+             destination,
+@@ -67,6 +73,7 @@ impl Backup {
+             destination_admitted: false,
+             destination_cookie: None,
+             transfer: None,
++            changes,
+             copied: false,
+             done: false,
+             remaining: 0,
+@@ -186,12 +193,30 @@ impl Backup {
+             return Err(LimboError::ReadOnly);
+         }
+         let snapshot = source_io.block(|| source.snapshot_identity())?;
+-        if self
++        let previous = self
+             .transfer
+             .as_ref()
+-            .is_some_and(|transfer| !transfer.snapshot.same(snapshot.as_ref()))
+-        {
+-            self.restart_destination()?;
++            .map(|transfer| transfer.snapshot.clone())
++            .unwrap_or_else(|| snapshot.clone());
++        let local = self
++            .changes
++            .as_mut()
++            .is_some_and(|changes| changes.advance(previous.as_ref(), snapshot.as_ref()));
++        let mut refresh = 0;
++        if !previous.same(snapshot.as_ref()) {
++            if local {
++                // Rewrite the copied prefix from the new certified image while
++                // retaining destination writer ownership. This performs the
++                // refresh work; it does not merely credit old progress counters.
++                let transfer = self.transfer.as_mut().expect("changed transfer");
++                refresh = u64::from(self.page_count) * u64::from(transfer.metadata.page_size)
++                    - transfer.left;
++                transfer.import.cancel()?;
++                self.transfer = None;
++                self.copied = false;
++            } else {
++                self.restart_destination()?;
++            }
+         }
+         if self.transfer.is_none() {
+             let mut metadata = source_io.block(|| source.export_metadata())?;
+@@ -244,6 +269,20 @@ impl Backup {
+             });
+         }
+         let transfer = self.transfer.as_mut().expect("started import");
++        if refresh != 0 {
++            transfer.copy(
++                &source_io,
++                self.destination.db.io.as_ref(),
++                source.as_ref(),
++                snapshot.as_ref(),
++                refresh.min(transfer.left),
++            )?;
++            self.remaining = transfer
++                .left
++                .div_ceil(u64::from(transfer.metadata.page_size))
++                as u32;
++            self.copied = transfer.finished;
++        }
+         if transfer.finished {
+             return Ok(());
+         }
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 8cc068cb5..8d1791f1c 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -44,6 +44,15 @@ pub trait SnapshotIdentity: std::any::Any + Send + Sync {
+     fn same(&self, other: &dyn SnapshotIdentity) -> bool;
+ }
+ 
++/// Observe commits made by this source connection without retaining read views.
++/// Each call consumes the preceding observation interval. True requires a
++/// continuous certified chain from `previous` to `current` containing only
++/// this connection's known commits. Missing evidence or foreign writes return
++/// false. Counters of SQL statements or affected rows cannot prove this fact.
++pub trait CatalogChanges: Send {
++    fn advance(&mut self, previous: &dyn SnapshotIdentity, current: &dyn SnapshotIdentity) -> bool;
++}
++
+ #[derive(Clone, Copy, Debug)]
+ pub struct ImportTree {
+     pub root: i64,
+@@ -369,6 +378,9 @@ pub trait Catalog: Send + Sync {
+         )
+         .into())
+     }
++    fn track_changes(&self) -> Result<Option<Box<dyn CatalogChanges>>> {
++        Ok(None)
++    }
+     /// Replace the complete catalog in an admitted write transaction. Preserve
+     /// the destination journal policy and old readers. Failure undoes all
+     /// accepted effects; completion remains owned by the caller. The caller
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 63ca68e19..3354a5d2f 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -274,12 +274,17 @@ Positive step budgets advance through records using the provider's allocation
+ units. Zero-budget steps retain progress, and a negative budget copies the
+ remainder. Free allocation units and stored schema records are preserved without
+ calling application collations or SQL functions. External source changes restart
+-the copy. The destination schema cookie advances from its previous value, and
++the copy. Providers can certify a continuous chain of commits made through the
++source connection. Those changes refresh the copied portion and preserve progress
++without releasing the destination writer. Missing proof causes a restart.
++The destination schema cookie advances from its previous value, and
+ old prepared statements refresh after known commit. Attached destinations reserve
+ only the selected catalog.
+ 
+-Compatibility is partial. Updates through the source connection currently also
+-restart the copy. Native and TEMP endpoints remain unsupported. Large records are
++Compatibility is partial. Source views with inherited committed overlays do not
++yet have equivalent-image provenance and can still restart. Native and TEMP
++endpoints remain unsupported. Restart notification after a source WAL rollback
++also remains open. Large records are
+ read and staged as complete records, so a step's copied-byte budget does not yet
+ bound all storage I/O. Allocation failures, asynchronous provider retries and
+ physical SQLite page accounting need further work.
+-- 
+2.43.0
+

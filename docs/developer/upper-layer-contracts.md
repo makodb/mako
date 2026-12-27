@@ -151,6 +151,155 @@ transaction manager tests use synthetic datatypes; each engine runs the shared
 storage conformance scenarios and its own component suite. The outer protocol
 gate links neither native implementation.
 
+## Retained read-view contract
+
+The optional participant capture/check capability supports the SQL work in
+[the Turso plan](../plans/turso-sql.md). A capture retains one immutable view of
+present rows, absence and ranges. Repeating capture cannot refresh it. The
+adapter reports captured/current whole-view generations and storage epochs,
+plus outstanding writers. Generations cannot wrap or decrease within an epoch.
+Read writer reservations before the current generation and epoch, or provide an
+equivalent atomic observation. Reading an old generation before a concurrently
+released writer count can falsely certify a partial distributed installation.
+A stale check returns false without destroying the reader. Own staged writes
+make this initial capture/check operation invalid.
+
+The verified `read_view::Round` requires all captures before any checks and all
+successful checks before publication. It does not establish the native facts,
+transport identity, topology completeness or snapshot lifetime. Native adapters
+remain responsible for those facts; the runtime must bind every reply to the
+same retained attempt and captured routing. The current Rocks implementation
+passes concrete retained-view and forced metadata-race tests. The distributed
+client now uses this capability explicitly through `capture_read_view`, binds
+requests to their expected owner and existing attempt identity, and refuses
+owners outside the captured set. Native KV sessions heartbeat the original
+participants while idle. Runtime point operations and scan-page boundaries
+also refresh all captured participants every five seconds, so continuous work
+on one owner cannot expire another owner. Errors cannot refresh the snapshot.
+
+A captured view with no private writes uses a separate read-only seal before the
+normal durable prepare/decision protocol. Storage checks the no-writes condition
+and freezes access. Prepare exports no row effects, and completion releases only
+read bookkeeping after the saved decision. Current row-version validation would
+incorrectly reject an otherwise valid historical read. Writing attempts retain
+ordinary OCC validation. Clients that do not request capture keep their
+commit-time validation behavior.
+
+Masstree retains physical publication cuts over its native row history. A shared
+Rust registry owns capture, catalog identity, at most 128 retained cuts and
+writer facts. Its mutex covers admission and bookkeeping, not writer execution.
+Native installation advances the shared publication counter once per row,
+independent of the row's OCC version and distributed timestamp. Capture refuses
+an installation until every installed row lock is physically released. A
+pending uninstalled writer permits capture but prevents certification. Unknown
+release fences the publication domain. Counter exhaustion refuses progress
+before wrap.
+
+The native retention floor preserves every version needed by the oldest cut,
+including local writes and initial absence. Snapshot reads retain the original
+OCC versions; a writer still validates those observations. Read-only sealing
+does not validate old rows against later commits. Exported views share their
+original pin and use one lazily attached, bounded worker lane per database.
+The lane preserves native thread affinity after the original worker finishes.
+Views reject foreign or subsequently created physical tables. Routing authority,
+lease expiry and durable outcome ownership remain runtime obligations.
+
+These capture and retention rules are trusted Rust/C++ adapter code, checked by
+model histories and native tests. The source audit records the calls but does
+not prove their semantics. The cut count is bounded; native row/key accounting
+does not bound the bytes of retained value history.
+
+SQL KV sessions carry an immutable physical table and byte-prefix scope. They
+capture before exposing rows, acquire a Shared or Reserved claim before direct
+mutations, and preserve Reserved ownership through ordinary writes and savepoint
+rollback. Whole-table SQL admission uses an empty prefix and overlaps every
+database in that table. Raw KV and Rocks sessions retain their existing policy.
+The staging wrapper checks scope before private overlay access, including empty
+scans. A scoped begin or successor with missing or changed metadata rolls back
+the candidate; cleanup uncertainty keeps that candidate's identity.
+
+Typed writer contention and capacity refusal leave the captured reader healthy.
+They map to TryAgain, while a changed snapshot maps to Busy. Mode-aware successors
+must acquire their final mode and prove equivalence with the completed source
+before exposure. Active Shared writers can instead promote in their original
+attempt, preserving private effects and read dependencies. Native histories
+exercise these contracts and idle renewal; the source audit maps the calls to
+the bounded reservation rules. Prefix checks and the native adapter remain
+trusted Rust code, rather than new verified protocol decisions.
+
+The bounded writer registry also supports provisional Shared-to-Reserved
+promotion. It keeps one capacity slot, replaces the claim serial and preserves
+the original origin and scope. Exact-token confirmation makes reversal invalid;
+reversal restores Shared ownership and cannot release the original claim. A new
+promotion allocates another serial. Provisional ownership cannot prepare or be
+restored as a final durable claim. The verified decisions check mode, promotion
+state, exact lease identity, lifetime and authority. The registry composes these
+decisions with its bounded map and monotonic allocation.
+
+Native promotion visits the original captured owners, reverts every provisional
+success on typed refusal, then confirms all owners before exposing Reserved.
+The participant records its replacement claim ID before replying. Unknown
+promotion, reversal or confirmation poisons the original attempt; cleanup and
+resolution never replay its rows. Pending promotion rejects new mutation and
+locking. The existing admission elapsed-time budget includes confirmation reply
+delivery, and ordinary maintenance renews the current claim ID. Final mode uses
+the existing durable writer-claim record. Public KV staging changes its cached
+mode only after success, preserving overlays and savepoints on typed refusal.
+
+Native scoped captures now register owned readers in the bounded
+reader-exclusion registry. Pending and Granted gates both reject new foreign
+readers in overlapping table/prefix scopes. Existing readers keep their original
+claims until every borrower has finished. The registry never expires a reader
+by elapsed time. A gate can become Granted only when foreign readers have
+drained; Pending cannot prepare. Same-origin readers and an exact completed
+source capability are exempt. Source identities include the owner, registry
+incarnation and a nonreused serial, so a replacement reader is not exempt.
+
+Reader admission and writer reservations use one native mutex. A single shared
+guard owns each reader claim, including repeated capture, exported views and
+borrowed views. Close and lease expiry remove the registry's view reference;
+they cannot release a claim while another borrower holds it. A locked participant
+cannot serve application reads and releases its own guard at that transition.
+Exports retain their guard independently. Native scope checks cover points,
+ranges, scan pages, mutations and writer admission.
+
+The exclusion request binding must supply confirmed completion, healthy authority, exact
+Reserved ownership and physical-release facts; the decision proofs do not
+establish those external facts. A source capability must come from an owned
+completed view, retained while admission runs. Exported views and in-flight reads
+must retain their reader claims. Recovery closes admission and existing reads,
+restores final exclusion, and waits for older reader holders to drain. Restore
+failure permanently closes admission. The native durable binding now restores
+its gate and Reserved writer under one mutex. Pending exclusion cannot lock or
+prepare. A new journal record and checkpoint tag preserve granted exclusion with
+redo; older decoders reject these tags. Only confirmed physical completion
+releases the gate and writer. Format and native binding tests cover these trusted
+effects; the decision proofs do not establish storage persistence or concurrency.
+
+Production exclusion requests now visit every original captured owner, including
+owners after a typed Pending or Capacity reply. The participant checks its exact
+live, final Reserved claim under the common writer/reader mutex. It owns each
+Pending or Granted gate before replying. The client retains partial gates and
+private effects on typed refusal; transport and authority failures poison the
+original attempt. Reply delivery is included in the admission lease budget.
+
+A SQL successor carries the original completed source's per-owner read lease
+IDs and retains its source owner. Initial exclusion borrows the completed native
+view before taking the admission mutex. The gate records that exact source.
+Retries advance the existing gate without reopening a closed source or changing
+its exemption. Public KV staging requests exclusion before consuming its writer,
+so Pending preserves its overlay, savepoints and cursors. These adapter effects
+have native histories and source correspondence checks; the decision proofs do
+not establish the native completion facts supplied by the adapter.
+The Turso frontend supplies pre-commit admission without consuming a retryable
+explicit transaction. SQL now persists a fixed WAL or rollback policy in its
+catalog header. Rollback writes reserve the namespace and request reader
+exclusion before commit. A failed EXCLUSIVE keeps an existing reader's candidate;
+read-only completion can keep Pending until the last reader closes. These SQL
+lifetime bindings are covered by native histories, separately from the protocol
+proofs. Database-wide policy changes still require a connection ownership
+contract and remain disabled.
+
 ## Journal and authority contract
 
 `journal::Journal` provides atomic transitions, authoritative lookup and an

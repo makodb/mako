@@ -19,27 +19,48 @@ use sto_core::{
     TObject, TransactionLock, ValidationContext, WorkerContext,
 };
 
+#[path = "catalog_transaction.rs"]
+mod catalog_transaction;
+use catalog_transaction::AliasState;
+pub use catalog_transaction::{CatalogAdmission, CatalogAlias, CatalogWriterAdmission};
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum Key {
     Range,
     Row(u64, Vec<u8>),
+    CatalogRange(usize),
+    CatalogRow(usize, u64, Vec<u8>),
+    CatalogAdmission(usize),
 }
 pub(crate) struct KeyMeta {
     pub generation: AtomicU64,
     held: AtomicBool,
     identity: u64,
+    table: u64,
+    key: Vec<u8>,
+    catalogs: sto_core::catalog::Registry,
 }
 impl KeyMeta {
-    pub fn new(generation: u64, identity: u64) -> Self {
+    pub fn new(
+        generation: u64,
+        identity: u64,
+        table: u64,
+        key: Vec<u8>,
+        catalogs: sto_core::catalog::Registry,
+    ) -> Self {
         Self {
             generation: AtomicU64::new(generation),
             held: AtomicBool::new(false),
             identity,
+            table,
+            key,
+            catalogs,
         }
     }
 }
 pub(crate) struct KeyGuard {
     before: u64,
+    publication: Option<sto_core::catalog::ExternalWriter>,
 }
 impl TransactionLock for KeyMeta {
     type Guard = KeyGuard;
@@ -48,15 +69,35 @@ impl TransactionLock for KeyMeta {
         _: &LockIdentity,
         _: &AcquireContext<'_>,
     ) -> std::result::Result<KeyGuard, AcquireError> {
+        let publication = self.catalogs.writer(self.table, &self.key)
+            .map_err(crate::catalog::acquire_error)?;
         self.held
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| AcquireError::from(Conflict::LockBusy))?;
+        let publication = match publication.retain_for_atomic_batch() {
+            Ok(publication) => publication,
+            Err(error) => {
+                self.held.store(false, Ordering::Release);
+                return Err(crate::catalog::acquire_error(error));
+            }
+        };
         Ok(KeyGuard {
             before: self.generation.load(Ordering::Acquire),
+            publication: Some(publication),
         })
     }
-    fn release(&self, _: &mut KeyGuard, _: LockDisposition, _: &ReleaseContext<'_>) {
+    fn release(&self, guard: &mut KeyGuard, disposition: LockDisposition, _: &ReleaseContext<'_>) {
         self.held.store(false, Ordering::Release);
+        if let Some(publication) = guard.publication.take() {
+            if matches!(disposition, LockDisposition::Indeterminate { .. }) {
+                self.catalogs.fence();
+                // Drop keeps uncertain metadata owned by the fenced domain.
+            } else if publication.complete().is_err() {
+                self.catalogs.fence();
+            }
+        } else {
+            self.catalogs.fence();
+        }
     }
 }
 const EXCLUSIVE: u64 = 1 << 63;
@@ -70,6 +111,10 @@ impl RangeState {
             generation: AtomicU64::new(generation),
             reservations: AtomicU64::new(0),
         }
+    }
+
+    pub(crate) fn writer_reservations(&self) -> u64 {
+        self.reservations.load(Ordering::Acquire)
     }
 }
 pub(crate) struct RangeLock {
@@ -153,10 +198,12 @@ pub(crate) struct Local {
     scan: bool,
     snapshot_read: bool,
 }
+#[derive(Clone)]
 pub(crate) struct Observation {
     version: u64,
     epoch: u64,
     meta: Option<Arc<KeyMeta>>,
+    catalog: Option<Arc<AliasState>>,
     snapshot_read: bool,
 }
 impl OpacityToken for Observation {
@@ -233,7 +280,7 @@ impl TObject for Adapter {
                     Ok(Held::None)
                 }
             }
-            Key::Row(_, _) if item.intent().is_some() => {
+            Key::Row(_, _) | Key::CatalogRow(_, _, _) if item.intent().is_some() => {
                 let meta = item
                     .local()
                     .meta
@@ -253,33 +300,71 @@ impl TObject for Adapter {
                 }
                 Ok(Held::Key(lock))
             }
+            Key::CatalogRange(_) => {
+                let alias = match item.observation() {
+                    sto_core::ObservationRef::Predicate(observed)
+                    | sto_core::ObservationRef::Read(observed)
+                    | sto_core::ObservationRef::UpgradedPredicate(observed) => {
+                        observed.catalog.as_ref()
+                    }
+                    _ => None,
+                };
+                if alias.is_some_and(|alias| alias.writable()) {
+                    Ok(Held::Range(cx.try_lock(LockRequest::new(
+                        self.identity(1),
+                        Arc::clone(&self.scanner),
+                    ))?))
+                } else {
+                    Ok(Held::None)
+                }
+            }
             _ => Ok(Held::None),
         }
     }
     fn revalidate_read(
         &self,
-        _: &Key,
+        key: &Key,
         observed: &Observation,
         _: &ExecutionCheckContext<'_>,
     ) -> std::result::Result<(), CheckError> {
-        self.validate_unlocked(observed)
+        if matches!(key, Key::CatalogAdmission(_)) {
+            self.validate_catalog_admission(observed, false)
+        } else { self.validate_unlocked(observed) }
     }
     fn revalidate_predicate(
         &self,
-        _: &Key,
+        key: &Key,
         observed: &Observation,
         _: &ExecutionCheckContext<'_>,
     ) -> std::result::Result<ObservationOrder, CheckError> {
-        self.validate_unlocked(observed)?;
+        if matches!(key, Key::CatalogAdmission(_)) {
+            self.validate_catalog_admission(observed, false)?;
+        } else { self.validate_unlocked(observed)?; }
         Ok(ObservationOrder::Unordered)
     }
     fn check_predicate(
         &self,
-        _: &Key,
+        key: &Key,
         observed: &Observation,
         held: &Held,
         cx: &PredicateContext<'_>,
     ) -> std::result::Result<Observation, CheckError> {
+        if matches!(key, Key::CatalogAdmission(_)) {
+            self.validate_catalog_admission(observed, true)?;
+            return Ok(observed.clone());
+        }
+        if observed.catalog.is_some() {
+            if observed.catalog.as_ref().is_some_and(|alias| alias.writable()) {
+                let Held::Range(token) = held else {
+                    return Err(sto_core::AdapterFault::invariant(
+                        sto_core::AdapterPhase::Validation,
+                    ).into());
+                };
+                cx.guard(token)?;
+            }
+            self.validate_catalog_range(observed, true)?;
+            return Ok(observed.clone());
+        }
         if let Held::Range(token) = held {
             cx.guard(token)?;
         }
@@ -293,16 +378,35 @@ impl TObject for Adapter {
             version: observed.version,
             epoch: observed.epoch,
             meta: None,
+            catalog: None,
             snapshot_read: observed.snapshot_read,
         })
     }
     fn check(
         &self,
-        _: &Key,
+        key: &Key,
         observed: &Observation,
         held: &Held,
         cx: &ValidationContext<'_>,
     ) -> std::result::Result<(), CheckError> {
+        if matches!(key, Key::CatalogAdmission(_)) {
+            return self.validate_catalog_admission(observed, true);
+        }
+        if let Some(alias) = &observed.catalog {
+            alias.check_lifetime()?;
+            if !alias.writable() {
+                return Ok(());
+            }
+            if observed.meta.is_none() {
+                let Held::Range(token) = held else {
+                    return Err(sto_core::AdapterFault::invariant(
+                        sto_core::AdapterPhase::Validation,
+                    ).into());
+                };
+                cx.guard(token)?;
+                return self.validate_catalog_range(observed, true);
+            }
+        }
         if observed.epoch != self.epoch.load(Ordering::Acquire) {
             return Err(Conflict::ReadValidation.into());
         }
@@ -358,6 +462,15 @@ impl TObject for Adapter {
 }
 impl Adapter {
     fn validate_unlocked(&self, observed: &Observation) -> std::result::Result<(), CheckError> {
+        if let Some(alias) = &observed.catalog {
+            alias.check_lifetime()?;
+            if !alias.writable() {
+                return Ok(());
+            }
+            if observed.meta.is_none() {
+                return self.validate_catalog_range(observed, false);
+            }
+        }
         let valid = observed.epoch == self.epoch.load(Ordering::Acquire)
             && if observed.snapshot_read {
                 true
@@ -411,8 +524,27 @@ impl Worker {
             failed: false,
             snapshot_read,
             read_snapshot: None,
+            owned_read_view: None,
+            range_dependency: None,
+            catalog_range_dependencies: BTreeMap::new(),
+            catalogs: Vec::new(),
+            #[cfg(test)]
+            range_dependency_scans: 0,
+            #[cfg(test)]
+            scan_intent_visits: 0,
         })
     }
+}
+/// Metadata for certifying this transaction's retained immutable snapshot.
+/// This is evidence for the distributed read-view protocol, not a certificate
+/// that other participants captured the same view.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReadViewFacts {
+    pub captured_generation: u64,
+    pub current_generation: u64,
+    pub captured_epoch: u64,
+    pub current_epoch: u64,
+    pub writers: u64,
 }
 
 /// A committed read view that can outlive its worker and be used by later
@@ -464,10 +596,94 @@ pub struct Transaction<'worker> {
     failed: bool,
     snapshot_read: bool,
     read_snapshot: Option<ReadSnapshot>,
+    owned_read_view: Option<Arc<crate::OwnedReadView>>,
+    range_dependency: Option<RangeDependency>,
+    // Each alias owns a different immutable snapshot, even for the same scope.
+    // Keep at most one timestamp range per bounded catalog binding.
+    catalog_range_dependencies: BTreeMap<usize, RangeDependency>,
+    catalogs: Vec<CatalogAlias>,
+    #[cfg(test)]
+    range_dependency_scans: usize,
+    #[cfg(test)]
+    scan_intent_visits: usize,
+}
+
+// The immutable snapshot fixes every timestamp in this range. Its maximum is
+// conservative evidence for any contained range, including tombstones and rows
+// omitted by a scan limit. Retain only one range to bound transaction memory.
+struct RangeDependency {
+    table: u64,
+    lower: Vec<u8>,
+    upper: Option<Vec<u8>>,
+    timestamp: MakoTimestamp,
+}
+impl RangeDependency {
+    fn covers(&self, table: u64, lower: &[u8], upper: Option<&[u8]>) -> bool {
+        self.table == table
+            && lower >= self.lower.as_slice()
+            && match (&self.upper, upper) {
+                (None, _) => true,
+                (Some(cached), Some(requested)) => requested <= cached.as_slice(),
+                (Some(_), None) => false,
+            }
+    }
 }
 impl<'worker> Transaction<'worker> {
     pub fn position(&self) -> Position {
         self.position
+    }
+    /// Export the original immutable base before staging writes. This retains
+    /// neither STO items nor the worker. It supplies no distributed authority
+    /// and does not include this transaction's later private/committed effects.
+    pub fn export_read_view(&mut self) -> Result<Arc<crate::OwnedReadView>> {
+        self.check_read_view_lifetime()?;
+        if let Some(view) = &self.owned_read_view {
+            return Ok(Arc::clone(view));
+        }
+        let view = crate::OwnedReadView::new(
+            Arc::clone(&self.db),
+            Arc::clone(&self.snapshot),
+            self.position,
+            self.epoch,
+            self.data_generation,
+        )?;
+        self.owned_read_view = Some(Arc::clone(&view));
+        Ok(view)
+    }
+    /// Observe pending writers before the current generation, then check the
+    /// epoch. Reversing the first two loads could accept an old generation
+    /// together with zero writers observed after concurrent installation.
+    /// The configured physical table set must be fixed while the view is used.
+    pub fn read_view_facts(&self) -> Result<ReadViewFacts> {
+        self.read_view_facts_inner(|| {})
+    }
+    #[doc(hidden)]
+    #[cfg(feature = "test-hooks")]
+    pub fn read_view_facts_after_reservations(
+        &self,
+        after_reservations: impl FnOnce(),
+    ) -> Result<ReadViewFacts> {
+        self.read_view_facts_inner(after_reservations)
+    }
+    fn read_view_facts_inner(&self, after_reservations: impl FnOnce()) -> Result<ReadViewFacts> {
+        if self.failed || self.writes {
+            return Err(Error::InvalidState(
+                "read view requires an unmodified live transaction",
+            ));
+        }
+        self.db.ensure_serving()?;
+        let writers = self.db.range.reservations.load(Ordering::Acquire);
+        after_reservations();
+        let current_generation = self.db.range.generation.load(Ordering::Acquire);
+        let current_epoch = self.db.epoch.load(Ordering::Acquire);
+        self.db.ensure_serving()?;
+        Ok(ReadViewFacts {
+            captured_generation: self.data_generation,
+            current_generation,
+            captured_epoch: self.epoch,
+            current_epoch,
+            writers,
+        })
     }
 
     pub fn capture_read_snapshot(&mut self) -> Result<ReadSnapshot> {
@@ -488,6 +704,7 @@ impl<'worker> Transaction<'worker> {
     /// Select the view for get_read_only and visit_read_only. Ordinary get/scan
     /// still observe this transaction's begin position, allowing callers to
     /// validate current metadata while consuming a retained data cursor.
+    /// Each bound catalog alias continues to use its own immutable view.
     /// The returned prior selection supports nested readers and restoration.
     pub fn replace_read_snapshot(
         &mut self,
@@ -504,6 +721,11 @@ impl<'worker> Transaction<'worker> {
                 if !Arc::ptr_eq(&snapshot.db, &self.db)
                     || snapshot.epoch != self.epoch
                     || snapshot.position.index > self.position.index
+                    // Distributed batches without a Raft prefix can publish
+                    // rows without advancing the applied log position.
+                    || (self.db.distributed
+                        && required_u64(snapshot.snapshot.get(GENERATION)?, "snapshot generation")?
+                            > self.data_generation)
                 {
                     return Err(Error::InvalidState(
                         "retained snapshot belongs to a different read history",
@@ -573,6 +795,7 @@ impl<'worker> Transaction<'worker> {
                     version,
                     epoch: self.epoch,
                     meta: Some(Arc::clone(&meta)),
+                    catalog: None,
                     snapshot_read: self.snapshot_read,
                 })?;
                 *item.local_mut() = Local {
@@ -604,11 +827,14 @@ impl<'worker> Transaction<'worker> {
                         snapshot_read: self.snapshot_read,
                     };
                 }
-                if scan && !item.local().scan {
+                // Catalog scans can already require this physical scanner
+                // without observing the legacy global-generation predicate.
+                if scan && matches!(item.observation(), sto_core::ObservationRef::Unobserved) {
                     item.set_predicate(Observation {
                         version: generation,
                         epoch: self.epoch,
                         meta: None,
+                        catalog: None,
                         snapshot_read: self.snapshot_read,
                     })?;
                     item.local_mut().scan = true;
@@ -641,6 +867,8 @@ impl<'worker> Transaction<'worker> {
         )
     }
     /// Conservative predicate dependency includes tombstones and omitted rows.
+    /// A containing range from this same immutable snapshot may supply the
+    /// maximum. The ordinary predicate must still pass commit certification.
     pub fn distributed_range_dependency(
         &mut self,
         table: u64,
@@ -649,6 +877,13 @@ impl<'worker> Transaction<'worker> {
     ) -> Result<MakoTimestamp> {
         self.db.ensure_distributed()?;
         self.range(true, false)?;
+        if let Some(cached) = &self.range_dependency {
+            if cached.covers(table, start, end) {
+                return Ok(cached.timestamp);
+            }
+        }
+        let lower = start.to_vec();
+        let upper = end.map(<[u8]>::to_vec);
         let start = crate::distributed::time_key(table, start);
         let end = end
             .map(|key| crate::distributed::time_key(table, key))
@@ -661,6 +896,10 @@ impl<'worker> Transaction<'worker> {
             });
         let mut dependency = MakoTimestamp::ZERO;
         let mut failure = None;
+        #[cfg(test)]
+        {
+            self.range_dependency_scans += 1;
+        }
         self.snapshot
             .scan(&start, Some(&end), false, usize::MAX, &mut |_, value| {
                 match crate::distributed::decode_time(Some(value.to_vec())) {
@@ -676,6 +915,12 @@ impl<'worker> Transaction<'worker> {
             self.failed = true;
             return Err(error);
         }
+        self.range_dependency = Some(RangeDependency {
+            table,
+            lower,
+            upper,
+            timestamp: dependency,
+        });
         Ok(dependency)
     }
     pub fn exists(&mut self, table: u64, key: &[u8]) -> Result<bool> {
@@ -700,6 +945,7 @@ impl<'worker> Transaction<'worker> {
         self.write(table, key, None)
     }
     pub fn insert(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
+        self.check_legacy_catalog_write(table, key)?;
         if self.exists(table, key)? {
             self.failed = true;
             return Err(Error::AlreadyExists);
@@ -707,10 +953,30 @@ impl<'worker> Transaction<'worker> {
         self.put(table, key, value)
     }
     fn write(&mut self, table: u64, key: &[u8], value: Option<Vec<u8>>) -> Result<()> {
+        self.require_writable()?;
+        self.check_legacy_catalog_write(table, key)?;
+        self.write_authorized(table, key, value)
+    }
+    fn require_writable(&mut self) -> Result<()> {
         if self.snapshot_read {
             self.failed = true;
             return Err(Error::InvalidState("snapshot transaction is read-only"));
         }
+        Ok(())
+    }
+    /// Wrappers must call this before reading a prior value for an ordinary
+    /// mutation. Native writes repeat the check, including no-op insert paths.
+    pub fn check_legacy_catalog_write(&self, table: u64, key: &[u8]) -> Result<()> {
+        if self.catalogs.iter().any(|alias| {
+            alias.0.reserves_scope() && alias.0.contains(table, key)
+        }) {
+            return Err(Error::InvalidState(
+                "legacy write overlaps a catalog writer reservation",
+            ));
+        }
+        Ok(())
+    }
+    fn write_authorized(&mut self, table: u64, key: &[u8], value: Option<Vec<u8>>) -> Result<()> {
         let logical = self.ensure_row(table, key)?;
         if let Err(error) = self.range(false, true) {
             self.failed = true;
@@ -844,7 +1110,9 @@ impl<'worker> Transaction<'worker> {
         if self.failed {
             return Err(Error::InvalidState("poisoned transaction"));
         }
-        if start.len() > MAX_KEY_BYTES || end.is_some_and(|end| end.len() > MAX_KEY_BYTES) {
+        // Inclusive upper and exclusive lower bounds normalize to key + NUL.
+        // That sentinel may be one byte longer than a valid stored key.
+        if start.len() > MAX_KEY_BYTES + 1 || end.is_some_and(|end| end.len() > MAX_KEY_BYTES + 1) {
             return Err(Error::TooLarge);
         }
         if self.snapshot.get(&table_key(table))?.is_none() {
@@ -857,20 +1125,34 @@ impl<'worker> Transaction<'worker> {
         // This is a disposable merge index of core-owned intents, never another
         // transaction write set. Reads and mutations remain solely in STO.
         let mut staged = BTreeMap::new();
-        self.core
-            .visit_items(&self.db.resource, |item| {
-                if let (Key::Row(item_table, key), Some(Intent::Row { value, .. })) =
-                    (item.key, item.intent)
-                {
-                    if *item_table == table
-                        && key.as_slice() >= start
-                        && end.is_none_or(|end| key.as_slice() < end)
+        // Only write() can install a row intent. A read-only scan must not
+        // walk every previously observed point to discover an empty write set.
+        if self.writes {
+            #[cfg(test)]
+            let mut visits = 0;
+            self.core
+                .visit_items(&self.db.resource, |item| {
+                    #[cfg(test)]
                     {
-                        staged.insert(key.clone(), value.clone());
+                        visits += 1;
                     }
-                }
-            })
-            .map_err(core)?;
+                    if let (Key::Row(item_table, key), Some(Intent::Row { value, .. })) =
+                        (item.key, item.intent)
+                    {
+                        if *item_table == table
+                            && key.as_slice() >= start
+                            && end.is_none_or(|end| key.as_slice() < end)
+                        {
+                            staged.insert(key.clone(), value.clone());
+                        }
+                    }
+                })
+                .map_err(core)?;
+            #[cfg(test)]
+            {
+                self.scan_intent_visits += visits;
+            }
+        }
         let from = data_key(table, start);
         let to = end.map(|end| data_key(table, end)).unwrap_or_else(|| {
             if table == u64::MAX {
@@ -921,6 +1203,47 @@ impl<'worker> Transaction<'worker> {
         }
         Ok(rows)
     }
+    /// Check that a retained read can be sealed without consulting later row
+    /// versions. The distributed coordinator already certified the common cut.
+    /// Storage replacement and failed/private-write attempts are still refused.
+    pub fn check_read_view_lifetime(&self) -> Result<()> {
+        let facts = self.read_view_facts()?;
+        if facts.captured_epoch != facts.current_epoch {
+            return Err(Error::Conflict);
+        }
+        if self.db.runtime.health() != sto_core::RuntimeHealth::Healthy {
+            return Err(Error::Fenced);
+        }
+        Ok(())
+    }
+    /// Release only the read bookkeeping after an external read-only decision.
+    /// No physical write or OCC publication occurs. Check the authoritative
+    /// core write set as well as this adapter's mutation flag before discarding
+    /// the items; cleanup failures cannot become successful completion.
+    pub fn release_read_view(self) -> Result<()> {
+        self.check_read_view_sealable()?;
+        let mut retained = self.core.into_local_commit();
+        if retained.has_writes() {
+            return Err(Error::InvalidState("read view has private writes"));
+        }
+        retained.abort().map_err(core)?;
+        self.db.ensure_serving()?;
+        if self.db.runtime.health() != sto_core::RuntimeHealth::Healthy {
+            self.db.fence();
+            return Err(Error::Fenced);
+        }
+        Ok(())
+    }
+    /// Check before a wrapper freezes its collecting phase. A rejected pending
+    /// upgrade must remain available for exact cancellation or confirmation.
+    pub fn check_read_view_sealable(&self) -> Result<()> {
+        self.check_read_view_lifetime()?;
+        if self.catalogs.iter().any(CatalogAlias::is_writer_pending) {
+            return Err(Error::InvalidState("catalog writer admission is pending"));
+        }
+        Ok(())
+    }
+
     pub fn rollback(self) {
         self.core.abort();
     }
@@ -977,8 +1300,10 @@ impl Prepared<'_> {
             let mut mutations = Vec::new();
             self.core
                 .visit_sealed(&self.db.resource, |item| {
-                    if let (Key::Row(table, key), Some(Intent::Row { value, generation })) =
-                        (item.key, item.intent)
+                    if let (
+                        Key::Row(table, key) | Key::CatalogRow(_, table, key),
+                        Some(Intent::Row { value, generation }),
+                    ) = (item.key, item.intent)
                     {
                         mutations.push(MutationRef {
                             table: *table,
@@ -1054,8 +1379,10 @@ impl Prepared<'_> {
             let mut failure = None;
             self.core
                 .visit_sealed(&self.db.resource, |item| {
-                    if let (Key::Row(table, key), Some(Intent::Row { value, generation })) =
-                        (item.key, item.intent)
+                    if let (
+                        Key::Row(table, key) | Key::CatalogRow(_, table, key),
+                        Some(Intent::Row { value, generation }),
+                    ) = (item.key, item.intent)
                     {
                         let check = (|| {
                             if rocks.get(&data_key(*table, key))? != *value
@@ -1124,3 +1451,7 @@ fn commit_error(error: sto_core::LocalCommitError) -> Error {
         _ => core(error),
     }
 }
+
+#[cfg(test)]
+#[path = "range_dependency_tests.rs"]
+mod range_dependency_tests;

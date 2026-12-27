@@ -1,0 +1,268 @@
+From 7625edf41af747276bcd0b3b148486b0dab2e68e Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 12:51:28 +0000
+Subject: [PATCH] sqlite: enforce defensive mode on logical connections
+
+Keep write admission for ignored schema assignments, reject direct page writes in defensive mode and turn journal OFF requests into queries.
+---
+ bindings/c/src/lib.rs                |  3 +-
+ bindings/c/tests/sqlite3_tests.c     | 32 ++++-------------
+ core/connection.rs                   | 11 ++++++
+ core/database.rs                     |  1 +
+ core/translate/pragma.rs             | 40 ++++++++++++++++-----
+ core/vdbe/execute.rs                 |  1 +
+ tests/integration/logical_storage.rs | 54 ++++++++++++++++++++++++++++
+ 7 files changed, 107 insertions(+), 35 deletions(-)
+
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 97d260434..62c8d7d5d 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2331,7 +2331,8 @@ pub unsafe extern "C" fn turso_db_config_int(
+             Connection::set_trusted_schema,
+             Connection::get_trusted_schema,
+         ),
+-        // An unsupported setting, including DEFENSIVE, must not report success.
++        SQLITE_DBCONFIG_DEFENSIVE => (Connection::set_defensive, Connection::defensive),
++        // An unsupported setting must not report success.
+         _ => return SQLITE_ERROR,
+     };
+     let inner = unsafe { &*db }.inner.lock().unwrap();
+diff --git a/bindings/c/tests/sqlite3_tests.c b/bindings/c/tests/sqlite3_tests.c
+index bd25589e8..03ffd3867 100644
+--- a/bindings/c/tests/sqlite3_tests.c
++++ b/bindings/c/tests/sqlite3_tests.c
+@@ -1068,37 +1068,19 @@ void test_sqlite3_db_config()
+     rc = sqlite3_open(":memory:", &db);
+     assert(rc == SQLITE_OK);
+ 
+-    /* SQLite accepts DEFENSIVE and reports state through the out-pointer.
+-    ** Turso refuses it (SQLITE_ERROR, out-pointer untouched): its engine is
+-    ** unconditionally defensive, so there is nothing to toggle — see
+-    ** turso_db_config_int. Either way the out-pointer must never hold
+-    ** garbage. */
+     value = -99;
+     rc = sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, &value);
+-    assert(rc == SQLITE_OK || rc == SQLITE_ERROR);
+-    if (rc == SQLITE_OK) {
+-        assert(value == 1);
++    assert(rc == SQLITE_OK && value == 1);
+ 
+-        /* A negative value queries the current state without changing it. */
+-        value = -99;
+-        rc = sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, -1, &value);
+-        assert(rc == SQLITE_OK);
+-        assert(value == 1);
++    value = -99;
++    rc = sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, -1, &value);
++    assert(rc == SQLITE_OK && value == 1);
+ 
+-        /* Turning it back off. */
+-        value = -99;
+-        rc = sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 0, &value);
+-        assert(rc == SQLITE_OK);
+-        assert(value == 0);
+-    } else {
+-        assert(value == -99);
+-    }
++    rc = sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 0, &value);
++    assert(rc == SQLITE_OK && value == 0);
+ 
+-    /* A NULL out-pointer must be tolerated whatever the answer; this is the
+-    ** exact call PHP's ext/sqlite3 makes at open when sqlite3.defensive=1,
+-    ** and PHP ignores the return value. */
+     rc = sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, (int *)0);
+-    assert(rc == SQLITE_OK || rc == SQLITE_ERROR);
++    assert(rc == SQLITE_OK);
+ 
+     /* Unknown ops are rejected. */
+     rc = sqlite3_db_config(db, 9999, 0, (int *)0);
+diff --git a/core/connection.rs b/core/connection.rs
+index 591f25410..7417168da 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -716,6 +716,7 @@ pub struct Connection {
+     pub(crate) implicit_locale_collations: AtomicBool,
+     pub(crate) index_query_state: Mutex<index_collations::IndexQueryState>,
+     pub(crate) trusted_schema: AtomicBool,
++    pub(crate) defensive: AtomicBool,
+     /// A failed schema load must be retried before the next preparation
+     /// that uses that catalog. Constant statements do not read its schema.
+     pub(crate) schema_load_failed: Mutex<HashSet<usize>>,
+@@ -5442,6 +5443,16 @@ impl Connection {
+         names
+     }
+ 
++    pub fn defensive(&self) -> bool {
++        self.defensive.load(Ordering::Acquire)
++    }
++
++    pub fn set_defensive(&self, enabled: bool) {
++        if self.defensive.swap(enabled, Ordering::AcqRel) != enabled {
++            self.bump_prepare_context_generation();
++        }
++    }
++
+     pub fn get_trusted_schema(&self) -> bool {
+         self.trusted_schema.load(Ordering::Acquire)
+     }
+diff --git a/core/database.rs b/core/database.rs
+index 4125f6aec..05c76498f 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3246,6 +3246,7 @@ impl Database {
+             implicit_locale_collations: AtomicBool::new(true),
+             index_query_state: Mutex::new(Default::default()),
+             trusted_schema: AtomicBool::new(true),
++            defensive: AtomicBool::new(false),
+             schema_load_failed: Mutex::new(HashSet::default()),
+             prepare_context_generation: AtomicU64::new(0),
+             session_role: role,
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 0999cd3f0..1dd497cd4 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -495,6 +495,22 @@ fn update_pragma(
+                 _ => parse_string(&value)?,
+             };
+ 
++            // SQLite treats OFF (including accepted prefixes) as a mode
++            // query in defensive mode. Do not visit attached databases.
++            if connection.defensive()
++                && crate::pragma::journal_mode_request(&mode_str) == Some("off")
++            {
++                return query_pragma(
++                    pragma,
++                    resolver,
++                    None,
++                    pager,
++                    connection,
++                    namespace,
++                    schema_was_explicit,
++                    program,
++                );
++            }
+             let result_reg = program.alloc_register();
+             if !schema_was_explicit
+                 && connection.logical_session.is_some()
+@@ -665,18 +681,24 @@ fn update_pragma(
+             Ok(TransactionMode::Write)
+         }
+         PragmaName::SchemaVersion if connection.logical_session.is_some() => {
+-            let version = schema_pragma_integer(&value)?;
+-            program.emit_insn(Insn::SetCookie {
+-                db: database_id,
+-                cookie: Cookie::SchemaVersion,
+-                value: version,
+-                p5: 1,
+-            });
++            // SQLite still opens a write transaction in defensive mode.
++            // Only the cookie write is suppressed, so query_only and
++            // read-only handles continue to reject the assignment.
++            if connection.defensive() {
++                program.emit_insn(Insn::Noop {});
++            } else {
++                let version = schema_pragma_integer(&value)?;
++                program.emit_insn(Insn::SetCookie {
++                    db: database_id,
++                    cookie: Cookie::SchemaVersion,
++                    value: version,
++                    p5: 1,
++                });
++            }
+             Ok(TransactionMode::Write)
+         }
+         PragmaName::SchemaVersion => {
+-            // SQLite allowing this to be set is an incredibly stupid idea in my view.
+-            // In "defensive mode", this is a silent nop. So let's emulate that always.
++            // The page backend keeps its existing read-only schema cookie.
+             program.emit_insn(Insn::Noop {});
+             Ok(TransactionMode::None)
+         }
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 1686669e8..5627dd19d 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -1718,6 +1718,7 @@ pub fn op_vupdate(
+         {
+             virtual_table.name == crate::dbpage::DBPAGE_TABLE_NAME
+                 && connection.db.opts.unsafe_testing
++                && !connection.defensive()
+         }
+         #[cfg(not(feature = "cli_only"))]
+         {
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 1c24306ad..2c9ecdeca 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -3710,6 +3710,54 @@ fn logical_readonly_reserved_begin_captures_read_view_and_remains_read() {
+     );
+ }
+ 
++#[test]
++fn logical_defensive_mode_reprepares_pragma_writes_and_keeps_ddl() {
++    let model = Model::new();
++    *model.journal_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    conn.execute("CREATE TABLE t(x); PRAGMA schema_version=10")
++        .unwrap();
++    let peer = model.open();
++    let mut set_cookie = conn.prepare("PRAGMA schema_version=90").unwrap();
++    let mut off = conn.prepare("PRAGMA journal_mode=OFF").unwrap();
++    let mode = super::common::limbo_exec_rows(&conn, "PRAGMA journal_mode");
++    conn.set_defensive(true);
++    assert!(!peer.defensive());
++    assert!(matches!(
++        set_cookie.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    assert!(matches!(off.step().unwrap(), turso_core::StepResult::Row));
++    drop(off);
++    schema_cookie_rows(&conn, 10);
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA journal_mode"),
++        mode
++    );
++    assert_eq!(
++        model.journal_calls.lock().unwrap().as_deref().unwrap(),
++        &[None, None, None]
++    );
++    conn.execute("PRAGMA query_only=ON").unwrap();
++    assert!(matches!(
++        conn.execute("PRAGMA schema_version=77"),
++        Err(LimboError::ReadOnly)
++    ));
++    conn.execute("PRAGMA query_only=OFF").unwrap();
++    conn.execute("BEGIN; INSERT INTO t VALUES(1); PRAGMA schema_version=92; COMMIT")
++        .unwrap();
++    schema_cookie_rows(&conn, 10);
++    conn.execute("ALTER TABLE t ADD COLUMN y").unwrap();
++    schema_cookie_rows(&conn, 11);
++    conn.set_defensive(false);
++    set_cookie.reset().unwrap();
++    assert!(matches!(
++        set_cookie.step().unwrap(),
++        turso_core::StepResult::Done
++    ));
++    schema_cookie_rows(&model.open(), 90);
++}
++
+ #[test]
+ fn logical_schema_cookie_assignments_preserve_private_rows_and_rollback() {
+     let model = Model::new();
+@@ -3840,6 +3888,12 @@ fn logical_schema_cookie_readonly_and_prepared_query_only_return_readonly() {
+         Err(LimboError::ReadOnly)
+     ));
+     schema_cookie_rows(&ro, 7);
++    ro.set_defensive(true);
++    assert!(matches!(
++        ro.execute("PRAGMA schema_version=8"),
++        Err(LimboError::ReadOnly)
++    ));
++    schema_cookie_rows(&ro, 7);
+     ro.execute("ROLLBACK TO s; RELEASE s; COMMIT").unwrap();
+ }
+ 
+-- 
+2.43.0
+

@@ -94,8 +94,13 @@ pub struct Store {
     pub(crate) endpoint: RwLock<Option<String>>,
     fault: Arc<RwLock<Option<Error>>>,
     tables: RwLock<BTreeMap<TableKey, Table>>,
-    quarantine: parking_lot::Mutex<Vec<Protection>>,
+    quarantine: parking_lot::Mutex<BTreeMap<Option<TransactionId>, Vec<Protection>>>,
     materializer: RwLock<Option<Arc<Materializer>>>,
+    pub(crate) read_views: crate::read_view::Views,
+    // Storage epochs/generations may restart at the same values after reopen.
+    pub(crate) snapshot_incarnation: u64,
+    pub(crate) connections: crate::connection_lease::Connections,
+    pub(crate) writer_claims: Arc<crate::writer_claims::Claims>,
 }
 type Materializer = dyn Fn(TableKey) -> Result<Table> + Send + Sync;
 impl Store {
@@ -143,8 +148,12 @@ impl Store {
             fault: Arc::new(RwLock::new(None)),
             log,
             tables: RwLock::new(BTreeMap::new()),
-            quarantine: parking_lot::Mutex::new(Vec::new()),
+            quarantine: parking_lot::Mutex::new(BTreeMap::new()),
             materializer: RwLock::new(None),
+            read_views: crate::read_view::Views::new(owner)?,
+            snapshot_incarnation: crate::receiver::fresh_lease()?,
+            connections: crate::connection_lease::Connections::new(owner)?,
+            writer_claims: Arc::new(crate::writer_claims::Claims::new(owner)?),
         }))
     }
     pub fn open(&self, worker: &mut sto::Worker, key: TableKey, log_id: u16) -> Result<Table> {
@@ -203,7 +212,16 @@ impl Store {
         Ok(())
     }
     pub(crate) fn quarantine(&self, pin: Protection) {
-        self.quarantine.lock().push(pin);
+        self.quarantine.lock().entry(None).or_default().push(pin);
+    }
+    pub(crate) fn quarantine_transaction(&self, id: TransactionId, pin: Protection) {
+        self.quarantine.lock().entry(Some(id)).or_default().push(pin);
+    }
+    /// Only after every frozen member confirms the saved terminal outcome.
+    /// Panic/fault quarantines without an identity remain fenced separately.
+    pub(crate) fn release_quarantine(&self, id: TransactionId) {
+        let pins = self.quarantine.lock().remove(&Some(id));
+        drop(pins);
     }
     pub fn tables(&self) -> Vec<(TableKey, Table)> {
         self.tables
@@ -246,14 +264,14 @@ impl Store {
         } else {
             None
         };
-        Ok(Protection {
+        Ok(Protection { shared: Arc::new(ProtectionState {
             fault: self.fault.clone(),
             permit,
             _pin: pin,
             ranges: self.ranges.clone(),
             snapshot,
             owner: self.owner,
-        })
+        }) })
     }
     pub(crate) fn health(&self) -> Result<()> {
         self.fault
@@ -263,6 +281,8 @@ impl Store {
     }
     pub fn shutdown(&self) {
         self.fence(Error::new(ErrorCode::Closed, "shard shutdown"));
+        self.read_views.clear();
+        self.connections.clear();
         if let Some(Ok(service)) = self.participants.get() {
             service.shutdown();
         }
@@ -272,6 +292,37 @@ impl Store {
             ErrorCode::Unknown,
             format!("shard requires recovery: {error}"),
         ));
+    }
+
+    /// Retain the original log authority without its admission counter, routing
+    /// view or epoch pin. A connection has no right to read rows through this.
+    pub(crate) fn connection_authority(&self, protection: &Protection) -> Result<ConnectionAuthority> {
+        protection.check()?;
+        self.health()?;
+        if protection.shared.owner != self.owner || !Arc::ptr_eq(&protection.shared.fault, &self.fault) {
+            return Err(Error::new(ErrorCode::Invalid, "connection protection belongs to another store"));
+        }
+        let status = self.log.replica_status(self.owner);
+        let term = protection.shared.permit.authority();
+        if status.owner != self.owner || !status.leader
+            || match term {
+                // LocalLog also binds a term, without a replicated group.
+                Some(term) => term != status.term,
+                None => status.group.is_some() || status.term != 0,
+            }
+        {
+            return Err(Error::new(ErrorCode::RouteChanged, "connection source authority changed"));
+        }
+        let authority = ConnectionAuthority {
+            fault: self.fault.clone(),
+            log: self.log.clone(),
+            owner: self.owner,
+            group: status.group,
+            term,
+        };
+        authority.check()?;
+        protection.check()?;
+        Ok(authority)
     }
     pub(crate) fn table_for_log(&self, id: u16) -> Result<Table> {
         self.tables
@@ -332,7 +383,37 @@ impl Drop for Store {
     }
 }
 
+/// Clones retain the original permit, routing view and epoch pin. They do not
+/// perform fresh admission, including when cloned after an epoch cut.
+#[derive(Clone)]
 pub struct Protection {
+    shared: Arc<ProtectionState>,
+}
+pub(crate) struct ConnectionAuthority {
+    fault: Arc<RwLock<Option<Error>>>,
+    log: Arc<dyn CommitLog>,
+    owner: u32,
+    group: Option<u64>,
+    term: Option<u64>,
+}
+impl ConnectionAuthority {
+    pub(crate) fn check(&self) -> Result<()> {
+        if let Some(error) = self.fault.read().as_ref() {
+            return Err(error.clone());
+        }
+        // replica_status.healthy is a nonblocking discovery hint and can be
+        // false while the apply mutex is occupied. Use authoritative health.
+        self.log.health()?;
+        let status = self.log.replica_status(self.owner);
+        if status.owner != self.owner || !status.leader || status.group != self.group
+            || status.term != self.term.unwrap_or(0)
+        {
+            return Err(Error::new(ErrorCode::RouteChanged, "connection authority changed"));
+        }
+        Ok(())
+    }
+}
+struct ProtectionState {
     fault: Arc<RwLock<Option<Error>>>,
     permit: Box<dyn CommitPermit>,
     _pin: Pin,
@@ -347,20 +428,20 @@ pub(crate) struct ScanSegment {
 }
 impl Protection {
     pub(crate) fn authority(&self) -> Option<u64> {
-        self.permit.authority()
+        self.shared.permit.authority()
     }
     pub(crate) fn routing_version(&self) -> Option<u64> {
-        self.snapshot.as_ref().map(|s| s.routing().version)
+        self.shared.snapshot.as_ref().map(|s| s.routing().version)
     }
 
     pub(crate) fn check(&self) -> Result<()> {
-        if let Some(error) = self.fault.read().as_ref() {
+        if let Some(error) = self.shared.fault.read().as_ref() {
             return Err(error.clone());
         }
-        self.permit.check()
+        self.shared.permit.check()
     }
     pub(crate) fn captured_route(&self, table: u64, coordinate: &[u8]) -> Result<Route> {
-        let snapshot = self
+        let snapshot = self.shared
             .snapshot
             .as_ref()
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "no routing admission captured"))?;
@@ -378,7 +459,7 @@ impl Protection {
         upper: Option<&[u8]>,
         reverse: bool,
     ) -> Result<Vec<ScanSegment>> {
-        let snapshot = self
+        let snapshot = self.shared
             .snapshot
             .as_ref()
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "no routing admission captured"))?
@@ -417,7 +498,7 @@ impl Protection {
         if access.table.table == crate::migration::CONTROL_TABLE.table {
             return Err(Error::new(ErrorCode::Invalid, "reserved control table"));
         }
-        let governed = if self.snapshot.is_some() {
+        let governed = if self.shared.snapshot.is_some() {
             self.coordinates(access)?;
             runtime()
                 .catalog
@@ -428,7 +509,7 @@ impl Protection {
             false
         };
         if let Some(route) = access.route {
-            if route.owner != self.owner {
+            if route.owner != self.shared.owner {
                 return Err(Error::new(
                     ErrorCode::RouteChanged,
                     "request belongs to another shard",
@@ -468,20 +549,19 @@ impl Protection {
     }
     pub fn point(&self, access: &Access, key: &[u8]) -> Result<()> {
         let route = self.route(access)?;
-        if let (Some(snapshot), Some(route)) = (&self.snapshot, route) {
+        if let (Some(snapshot), Some(route)) = (&self.shared.snapshot, route) {
             let coordinate = match self.coordinates(access)? {
                 Coordinates::Raw => key.to_vec(),
                 Coordinates::Warehouse => warehouse_coordinate(access.table.warehouse).to_vec(),
             };
             check(snapshot.point(access.table.table, &coordinate, route))?;
-            self.ranges
-                .point(&self._pin, access.table.table, &coordinate)?;
+            self.shared.ranges.point(&self.shared._pin, access.table.table, &coordinate)?;
         }
         Ok(())
     }
     pub fn range(&self, access: &Access, lower: &Bound, upper: &Bound) -> Result<()> {
         let route = self.route(access)?;
-        if let (Some(snapshot), Some(route)) = (&self.snapshot, route) {
+        if let (Some(snapshot), Some(route)) = (&self.shared.snapshot, route) {
             if self.coordinates(access)? == Coordinates::Warehouse {
                 return self.point(access, &[]);
             }
@@ -495,19 +575,51 @@ impl Protection {
                 Bound::Unbounded => None,
                 Bound::Included(key) => {
                     check(snapshot.point(access.table.table, key, route))?;
-                    self.ranges.point(&self._pin, access.table.table, key)?;
+                    self.shared.ranges.point(&self.shared._pin, access.table.table, key)?;
                     Some(key.as_slice())
                 }
                 Bound::Excluded(key) => Some(key.as_slice()),
             };
             if hi != Some(lo) {
                 check(snapshot.range(access.table.table, lo, hi, route))?;
-                self.ranges.range(&self._pin, access.table.table, lo, hi)?;
+                self.shared.ranges.range(&self.shared._pin, access.table.table, lo, hi)?;
             } else {
                 check(snapshot.point(access.table.table, lo, route))?;
-                self.ranges.point(&self._pin, access.table.table, lo)?;
+                self.shared.ranges.point(&self.shared._pin, access.table.table, lo)?;
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "rocksdb-engine"))]
+mod protection_tests {
+    use super::*;
+
+    #[test]
+    fn cloned_reader_retains_the_original_epoch_after_transaction_quarantine_releases() {
+        let path = tempfile::tempdir().unwrap().keep();
+        eprintln!("shared protection fixture: {}", path.display());
+        let store = Store::with_engine(
+            0, false, Arc::new(MemoryLog::new(0)),
+            mako_storage_rocksdb::database(&path, 0, true).unwrap(),
+        ).unwrap();
+        let transaction = store.protect().unwrap();
+        let cut = store.epochs.cut().unwrap();
+        let reader = transaction.clone();
+        let after_cut = store.protect().unwrap();
+        assert!(Arc::ptr_eq(&reader.shared, &transaction.shared));
+        let id = TransactionId { coordinator: 0, worker: 0, incarnation: 1, attempt: 1 };
+        store.quarantine_transaction(id, transaction);
+        store.release_quarantine(id);
+        assert!(!store.epochs.drained(cut).unwrap(), "the surviving reader must hold the old epoch");
+        reader.check().unwrap();
+        store.fence(Error::new(ErrorCode::Fatal, "test owner failure"));
+        assert_eq!(reader.check().unwrap_err().code, ErrorCode::Unknown);
+        drop(reader);
+        assert!(store.epochs.drained(cut).unwrap(), "a post-cut admission cannot prolong the old epoch");
+        drop(after_cut);
+        drop(store);
+        std::fs::remove_dir_all(path).unwrap();
     }
 }

@@ -1,0 +1,1074 @@
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 235f589f2f41f24ea7c66533c8844d24727b656b..bbec43418aaab13507ef9329eca43ff1d6598c8e 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -433,6 +433,15 @@ int sqlite3_stricmp(const char *_a, const char *_b);
+ 
+ int sqlite3_strnicmp(const char *_a, const char *_b, int _n);
+ 
++int sqlite3_create_collation(sqlite3 *, const char *, int, void *,
++                             int (*)(void *, int, const void *, int, const void *));
++int sqlite3_create_collation16(sqlite3 *, const void *, int, void *,
++                               int (*)(void *, int, const void *, int, const void *));
++int sqlite3_collation_needed(sqlite3 *, void *,
++                             void (*)(void *, sqlite3 *, int, const char *));
++int sqlite3_collation_needed16(sqlite3 *, void *,
++                               void (*)(void *, sqlite3 *, int, const void *));
++
+ int sqlite3_create_collation_v2(sqlite3 *_db,
+                                 const char *_name,
+                                 int _enc,
+diff --git a/bindings/c/src/collation.rs b/bindings/c/src/collation.rs
+index 3558b0247af17218bc67508851b9dd50572f6f06..efbffd2e861affecb36153517f3e6964241a5653 100644
+--- a/bindings/c/src/collation.rs
++++ b/bindings/c/src/collation.rs
+@@ -30,9 +30,13 @@ pub unsafe extern "C" fn sqlite3_create_collation_v2(
+         };
+         (conn, inner.collation_callbacks.get(&key).cloned())
+     };
+-    let family = registered
+-        .clone()
+-        .unwrap_or_else(|| Arc::new(Family::new(&key)));
++    let family = registered.clone().unwrap_or_else(|| {
++        Arc::new(Family::new(
++            &key,
++            &conn,
++            unsafe { &*db }.collation_factory.state.clone(),
++        ))
++    });
+     let slot = usize::from((encoding & !8) - 1);
+     let previous = family.active(slot);
+     if previous.is_some() && conn.has_active_root_statement() {
+@@ -77,7 +81,7 @@ pub unsafe extern "C" fn sqlite3_create_collation_v2(
+     set_db_err_code(&mut unsafe { &*db }.inner.lock().unwrap(), SQLITE_OK)
+ }
+ 
+-type Compare = unsafe extern "C" fn(
++pub(super) type Compare = unsafe extern "C" fn(
+     *mut ffi::c_void,
+     ffi::c_int,
+     *const ffi::c_void,
+@@ -86,6 +90,8 @@ type Compare = unsafe extern "C" fn(
+ ) -> ffi::c_int;
+ 
+ pub(super) struct Family {
++    connection: std::sync::Weak<turso_core::Connection>,
++    factory: Arc<collation_factory::Factory>,
+     slots: Mutex<[Slot; 3]>,
+ }
+ 
+@@ -106,7 +112,11 @@ struct Registration {
+ }
+ 
+ impl Family {
+-    fn new(name: &str) -> Self {
++    fn new(
++        name: &str,
++        connection: &Arc<turso_core::Connection>,
++        factory: Arc<collation_factory::Factory>,
++    ) -> Self {
+         let mut slots: [Slot; 3] = Default::default();
+         let builtin: Option<(Compare, TextCollation)> = match name {
+             "binary" => Some((binary, TextCollation::Binary)),
+@@ -131,6 +141,8 @@ impl Family {
+             }
+         }
+         Self {
++            connection: Arc::downgrade(connection),
++            factory,
+             slots: Mutex::new(slots),
+         }
+     }
+@@ -262,23 +274,37 @@ unsafe fn prepare_family(
+     context: usize,
+     registered: TextCollation,
+     use_comparison: bool,
+-) -> Option<TextCollation> {
++    requested_name: &str,
++) -> turso_core::Result<Option<TextCollation>> {
+     let family = unsafe { &*(context as *const Family) };
+-    if use_comparison && !family.prepare() {
+-        return None;
++    if use_comparison {
++        if family.active(0).is_none()
++            && family.factory.is_registered()
++            && family
++                .connection
++                .upgrade()
++                .is_some_and(|c| c.can_request_collation(requested_name))
++        {
++            return Err(LimboError::MissingCollation(requested_name.to_string()));
++        }
++        if !family.prepare() {
++            return Ok(None);
++        }
+     }
+     // Inspecting a schema must not synthesize UTF8 from a UTF16 registration.
+-    // SQLite chooses and caches that fallback only when comparison is needed.
+-    let selected = family
++    let Some(selected) = family
+         .active(0)
+         .or_else(|| family.active(2))
+-        .or_else(|| family.active(1))?;
++        .or_else(|| family.active(1))
++    else {
++        return Ok(None);
++    };
+     if selected.encoding == 1 {
+         if let Some(builtin) = selected.builtin {
+-            return Some(builtin);
++            return Ok(Some(builtin));
+         }
+     }
+-    Some(registered)
++    Ok(Some(registered))
+ }
+ 
+ unsafe fn compare_family(
+diff --git a/bindings/c/src/collation_factory.rs b/bindings/c/src/collation_factory.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..94a67b40507eef7d2d9c2b1936f36c425aa1ce12
+--- /dev/null
++++ b/bindings/c/src/collation_factory.rs
+@@ -0,0 +1,155 @@
++//! Collation factories are installed in the engine only during C API admission.
++use super::*;
++use std::cell::OnceCell;
++
++type Needed8 = unsafe extern "C" fn(*mut ffi::c_void, *mut sqlite3, ffi::c_int, *const ffi::c_char);
++type Needed16 =
++    unsafe extern "C" fn(*mut ffi::c_void, *mut sqlite3, ffi::c_int, *const ffi::c_void);
++
++#[derive(Clone, Copy)]
++enum Registration {
++    Utf8 { context: usize, callback: Needed8 },
++    Utf16 { context: usize, callback: Needed16 },
++}
++
++#[derive(Default)]
++pub(super) struct Factory {
++    registration: Mutex<Option<Registration>>,
++}
++
++#[derive(Default)]
++pub(super) struct ConnectionFactory {
++    pub(super) state: Arc<Factory>,
++    handler: OnceCell<Arc<turso_core::CollationNeededHandler>>,
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_create_collation(
++    db: *mut sqlite3,
++    name: *const ffi::c_char,
++    encoding: ffi::c_int,
++    context: *mut ffi::c_void,
++    compare: Option<collation::Compare>,
++) -> ffi::c_int {
++    collation::sqlite3_create_collation_v2(db, name, encoding, context, compare, None)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_create_collation16(
++    db: *mut sqlite3,
++    name: *const ffi::c_void,
++    encoding: ffi::c_int,
++    context: *mut ffi::c_void,
++    compare: Option<collation::Compare>,
++) -> ffi::c_int {
++    let _api = enter_db(db);
++    if db.is_null() || name.is_null() {
++        return SQLITE_MISUSE;
++    }
++    let bytes = name.cast::<u8>();
++    let mut length = 0;
++    while *bytes.add(length) != 0 || *bytes.add(length + 1) != 0 {
++        length += 2;
++    }
++    let native = if cfg!(target_endian = "little") { 2 } else { 3 };
++    let converted = text64::text_bytes(std::slice::from_raw_parts(bytes, length), native).and_then(
++        |mut bytes| {
++            bytes.try_reserve(1)?;
++            bytes.push(0);
++            Ok(bytes)
++        },
++    );
++    let name = match converted {
++        Ok(name) => name,
++        Err(error) => return set_db_err(&mut (*db).inner.lock().unwrap(), error),
++    };
++    sqlite3_create_collation(db, name.as_ptr().cast(), encoding, context, compare)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_collation_needed(
++    db: *mut sqlite3,
++    context: *mut ffi::c_void,
++    callback: Option<Needed8>,
++) -> ffi::c_int {
++    let _api = enter_db(db);
++    if db.is_null() {
++        return SQLITE_MISUSE;
++    }
++    *(&*db).collation_factory.state.registration.lock().unwrap() =
++        callback.map(|callback| Registration::Utf8 {
++            context: context as usize,
++            callback,
++        });
++    // Registering a factory does not replace the connection's diagnostic.
++    SQLITE_OK
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_collation_needed16(
++    db: *mut sqlite3,
++    context: *mut ffi::c_void,
++    callback: Option<Needed16>,
++) -> ffi::c_int {
++    let _api = enter_db(db);
++    if db.is_null() {
++        return SQLITE_MISUSE;
++    }
++    *(&*db).collation_factory.state.registration.lock().unwrap() =
++        callback.map(|callback| Registration::Utf16 {
++            context: context as usize,
++            callback,
++        });
++    SQLITE_OK
++}
++
++impl ConnectionFactory {
++    pub(super) fn handler(
++        &self,
++        address: usize,
++    ) -> Option<Arc<turso_core::CollationNeededHandler>> {
++        if !self.state.is_registered() {
++            return None;
++        }
++        Some(
++            self.handler
++                .get_or_init(|| {
++                    let factory = self.state.clone();
++                    Arc::new(move |name| {
++                        // SchemaExecution retains the C owner and admission until this
++                        // temporary engine hook is restored, including nested calls.
++                        unsafe { factory.invoke(address as *mut sqlite3, name) }
++                    })
++                })
++                .clone(),
++        )
++    }
++}
++
++impl Factory {
++    pub(super) fn is_registered(&self) -> bool {
++        self.registration.lock().unwrap().is_some()
++    }
++
++    unsafe fn invoke(&self, db: *mut sqlite3, name: &str) -> turso_core::Result<()> {
++        let first = *self.registration.lock().unwrap();
++        if let Some(Registration::Utf8 { context, callback }) = first {
++            let mut bytes = Vec::new();
++            bytes.try_reserve_exact(name.len().saturating_add(1))?;
++            bytes.extend_from_slice(name.as_bytes());
++            bytes.push(0);
++            callback(context as *mut ffi::c_void, db, 1, bytes.as_ptr().cast());
++        }
++        // SQLite reads the UTF16 handler after the UTF8 callback returns.
++        // That callback may have replaced itself with a UTF16 factory.
++        let second = *self.registration.lock().unwrap();
++        if let Some(Registration::Utf16 { context, callback }) = second {
++            let mut units =
++                collation_encoding::utf16(name.as_bytes(), cfg!(target_endian = "little"))?;
++            units.try_reserve(1)?;
++            units.push(0);
++            callback(context as *mut ffi::c_void, db, 1, units.as_ptr().cast());
++        }
++        Ok(())
++    }
++}
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 5cd1391b8eb3531c8dfdf2e503ae58dc851d756c..cc521012d22c29c72acc35c3344c419752364ca7 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -17,6 +17,11 @@ mod api_lock;
+ mod collation;
+ mod collation_encoding;
+ pub use collation::sqlite3_create_collation_v2;
++mod collation_factory;
++pub use collation_factory::{
++    sqlite3_collation_needed, sqlite3_collation_needed16, sqlite3_create_collation,
++    sqlite3_create_collation16,
++};
+ mod scalar;
+ mod text64;
+ pub use text64::{
+@@ -231,6 +236,7 @@ pub const SQLITE_DBCONFIG_LEGACY_FILE_FORMAT: ffi::c_int = 1016;
+ pub const SQLITE_DBCONFIG_TRUSTED_SCHEMA: ffi::c_int = 1017;
+ 
+ pub struct sqlite3 {
++    collation_factory: collation_factory::ConnectionFactory,
+     trace: trace_callback::ConnectionTrace,
+     pub(crate) inner: Mutex<sqlite3Inner>,
+     // Declared after inner so callback destruction retains the admission lock.
+@@ -339,6 +345,7 @@ impl sqlite3 {
+             api_lock: Arc::new(ApiLock::default()),
+             reprepare_pending: Arc::new(Mutex::new(None)),
+             trace: trace_callback::ConnectionTrace::default(),
++            collation_factory: collation_factory::ConnectionFactory::default(),
+         }
+     }
+ 
+@@ -371,6 +378,7 @@ impl sqlite3 {
+             api_lock: Arc::new(ApiLock::default()),
+             reprepare_pending: Arc::new(Mutex::new(None)),
+             trace: trace_callback::ConnectionTrace::default(),
++            collation_factory: collation_factory::ConnectionFactory::default(),
+         }
+     }
+ 
+diff --git a/bindings/c/src/text64.rs b/bindings/c/src/text64.rs
+index 324b6d96b23ca67b18c89db72d5e4fad254a2d0c..fb6d87f49d72080606e80bc9a40ca4f4cdd224c2 100644
+--- a/bindings/c/src/text64.rs
++++ b/bindings/c/src/text64.rs
+@@ -324,7 +324,7 @@ fn normalize_encoding(encoding: u8) -> Option<u8> {
+     }
+ }
+ 
+-fn text_bytes(mut input: &[u8], mut encoding: u8) -> Result<Vec<u8>, LimboError> {
++pub(super) fn text_bytes(mut input: &[u8], mut encoding: u8) -> Result<Vec<u8>, LimboError> {
+     let mut bytes = Vec::new();
+     if encoding == UTF8 {
+         bytes.try_reserve_exact(input.len())?;
+diff --git a/bindings/c/src/trace_callback.rs b/bindings/c/src/trace_callback.rs
+index 714397d4139172be9fccbfe2924dc46828d1d00c..aa735b98e45aad542cb26c7c71ea8bc990c4c0cf 100644
+--- a/bindings/c/src/trace_callback.rs
++++ b/bindings/c/src/trace_callback.rs
+@@ -60,6 +60,7 @@ impl ConnectionTrace {
+ pub(super) struct SchemaExecution {
+     connection: Option<Arc<turso_core::Connection>>,
+     previous: Option<Arc<turso_core::InternalStatementFactory>>,
++    previous_collation: Option<Arc<turso_core::CollationNeededHandler>>,
+     _owner: Arc<sqlite3>,
+ }
+ 
+@@ -78,9 +79,17 @@ impl SchemaExecution {
+             });
+             connection.replace_internal_statement_factory(Some(factory.clone()))
+         });
++        let previous_collation = connection.as_ref().and_then(|connection| {
++            connection.replace_collation_needed_handler(
++                owner
++                    .collation_factory
++                    .handler(Arc::as_ptr(&owner) as usize),
++            )
++        });
+         Self {
+             connection,
+             previous,
++            previous_collation,
+             _owner: owner,
+         }
+     }
+@@ -90,6 +99,7 @@ impl Drop for SchemaExecution {
+     fn drop(&mut self) {
+         if let Some(connection) = &self.connection {
+             connection.replace_internal_statement_factory(self.previous.take());
++            connection.replace_collation_needed_handler(self.previous_collation.take());
+         }
+     }
+ }
+diff --git a/bindings/c/tests/sqlite3_collation_factory_header_tests.c b/bindings/c/tests/sqlite3_collation_factory_header_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..277edeec5d2f2e2142246757987a437fad975207
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_collation_factory_header_tests.c
+@@ -0,0 +1,13 @@
++#include <sqlite3.h>
++typedef int (*Compare)(void *, int, const void *, int, const void *);
++typedef int (*Create8)(sqlite3 *, const char *, int, void *, Compare);
++typedef int (*Create16)(sqlite3 *, const void *, int, void *, Compare);
++typedef int (*Needed8)(sqlite3 *, void *, void (*)(void *, sqlite3 *, int, const char *));
++typedef int (*Needed16)(sqlite3 *, void *, void (*)(void *, sqlite3 *, int, const void *));
++void collation_declarations(void) {
++    Create8 a = sqlite3_create_collation;
++    Create16 b = sqlite3_create_collation16;
++    Needed8 c = sqlite3_collation_needed;
++    Needed16 d = sqlite3_collation_needed16;
++    (void)a; (void)b; (void)c; (void)d;
++}
+diff --git a/bindings/c/tests/sqlite3_collation_factory_tests.c b/bindings/c/tests/sqlite3_collation_factory_tests.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..708071853f69756c0ed8e555515a1eb2795d2f0b
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_collation_factory_tests.c
+@@ -0,0 +1,160 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++typedef int (*Compare)(void *, int, const void *, int, const void *);
++typedef int (*Create8)(sqlite3 *, const char *, int, void *, Compare);
++typedef int (*Create16)(sqlite3 *, const void *, int, void *, Compare);
++typedef int (*Needed8)(sqlite3 *, void *, void (*)(void *, sqlite3 *, int, const char *));
++typedef int (*Needed16)(sqlite3 *, void *, void (*)(void *, sqlite3 *, int, const void *));
++static Create8 create8;
++static Create16 create16;
++static Needed8 needed8;
++static Needed16 needed16;
++static struct { int calls8, calls16, encoding, registration, nested, action; unsigned name; } state;
++static unsigned hash_text(const unsigned char *text) {
++    unsigned h = 0;
++    if (text) while (*text) h = (h * 31 + *text++) % 100000;
++    return h;
++}
++static int compare(void *context, int na, const void *a, int nb, const void *b) {
++    int c = memcmp(a, b, (size_t)(na < nb ? na : nb));
++    if (!c) c = (na > nb) - (na < nb);
++    return context ? -c : c;
++}
++static void factory8(void *, sqlite3 *, int, const char *);
++static void factory16(void *, sqlite3 *, int, const void *);
++static void factory(sqlite3 *db, int encoding, const char *name, int wide) {
++    if (wide) ++state.calls16; else ++state.calls8;
++    state.encoding = encoding;
++    state.name = hash_text((const unsigned char *)name);
++    if (state.action == 1 || state.action == 8) return;
++    if (state.action == 9 || state.action == 12) state.nested = sqlite3_exec(db, "CREATE TABLE factory_marker(x)", NULL, NULL, NULL);
++    if (state.action == 4 && strcmp(name, "Inner_Order") != 0) {
++        state.nested = sqlite3_exec(db, "SELECT 'a'<'b' COLLATE Inner_Order", NULL, NULL, NULL);
++    }
++    if (state.action == 5) {
++        if (wide) assert(needed8(db, NULL, factory8) == SQLITE_OK);
++        else assert(needed16(db, NULL, factory16) == SQLITE_OK);
++    }
++    state.registration = create8(db, name, state.action == 2 ? SQLITE_UTF16BE : encoding,
++        state.action == 3 ? (void *)(uintptr_t)1 : NULL, compare);
++}
++static void factory8(void *context, sqlite3 *db, int encoding, const char *name) {
++    (void)context;
++    factory(db, encoding, name, 0);
++}
++static void factory16(void *context, sqlite3 *db, int encoding, const void *name) {
++    (void)context;
++    char ascii[128];
++    const uint16_t *units = name;
++    size_t i = 0;
++    for (size_t u = 0; units[u]; ++u) {
++        unsigned c = units[u]; assert(i + 4 < sizeof(ascii));
++        if (c < 128) ascii[i++] = (char)c;
++        else if (c < 2048) { ascii[i++] = (char)(0xc0 | (c >> 6)); ascii[i++] = (char)(0x80 | (c & 63)); }
++        else { ascii[i++] = (char)(0xe0 | (c >> 12)); ascii[i++] = (char)(0x80 | ((c >> 6) & 63)); ascii[i++] = (char)(0x80 | (c & 63)); }
++    }
++    ascii[i] = 0;
++    factory(db, encoding, ascii, 1);
++}
++static void record(sqlite3 *db, const char *stage, int rc, int step, int rows, unsigned hash) {
++    printf("{\"stage\":\"%s\",\"rc\":%d,\"step\":%d,\"rows\":%d,\"hash\":%u,\"error\":%d,\"calls8\":%d,\"calls16\":%d,\"encoding\":%d,\"name\":%u,\"registration\":%d,\"nested\":%d}\n",
++        stage, rc, step, rows, hash, sqlite3_errcode(db), state.calls8, state.calls16,
++        state.encoding, state.name, state.registration, state.nested);
++}
++static void query(sqlite3 *db, const char *stage, const char *sql) {
++    sqlite3_stmt *stmt = NULL;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL), step = rc, rows = 0;
++    unsigned hash = 0;
++    if (!rc) while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
++        assert(++rows < 20);
++        hash = (hash * 31 + hash_text(sqlite3_column_text(stmt, 0))) % 100000;
++    }
++    record(db, stage, rc, step, rows, hash);
++    sqlite3_finalize(stmt);
++}
++static void execute(sqlite3 *db, const char *sql) {
++    int rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
++    if (rc) fprintf(stderr, "%s: %d %s\n", sql, rc, sqlite3_errmsg(db));
++    assert(rc == SQLITE_OK);
++}
++int main(int argc, char **argv) {
++    assert(argc == 4);
++    setvbuf(stdout, NULL, _IONBF, 0);
++    create8 = (Create8)dlsym(RTLD_DEFAULT, "sqlite3_create_collation");
++    create16 = (Create16)dlsym(RTLD_DEFAULT, "sqlite3_create_collation16");
++    needed8 = (Needed8)dlsym(RTLD_DEFAULT, "sqlite3_collation_needed");
++    needed16 = (Needed16)dlsym(RTLD_DEFAULT, "sqlite3_collation_needed16");
++    if (!create8 || !create16 || !needed8 || !needed16) { puts("{\"apis\":false}"); return 0; }
++    int kind, mode, value; char extra;
++    assert(sscanf(argv[1], "%d-%d-%d%c", &kind, &mode, &value, &extra) == 3);
++    sqlite3 *db = NULL;
++    assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++    if (kind == 0) {
++        const uint16_t name[] = {'A','p','p','_','O','r','d','e','r',0};
++        const uint16_t unicode[] = {'A','p','p','_',0xe9,'_','O','r','d','e','r',0};
++        unsigned char buffer[64] = {0};
++        const void *name16 = mode >= 2 ? (const void *)unicode : (const void *)name;
++        if (mode == 3 || mode == 4) {
++            int big = mode == 4;
++            buffer[0] = big ? 0xfe : 0xff; buffer[1] = big ? 0xff : 0xfe;
++            for (size_t i = 0; i < sizeof(unicode)/sizeof(*unicode); ++i) {
++                buffer[2 + 2*i] = (unsigned char)(big ? unicode[i] >> 8 : unicode[i]);
++                buffer[3 + 2*i] = (unsigned char)(big ? unicode[i] : unicode[i] >> 8);
++            }
++            name16 = buffer;
++        } else if (mode == 5) { memcpy(buffer + 1, unicode, sizeof(unicode)); name16 = buffer + 1; }
++        const char *comparison = mode >= 2 ? "SELECT 'a'<'b' COLLATE \"App_é_Order\"" : "SELECT 'a'<'b' COLLATE App_Order";
++        int rc = mode ? create16(db, name16, value, NULL, compare) : create8(db, "App_Order", value, NULL, compare);
++        record(db, "register", rc, -1, 0, 0);
++        query(db, "compare", comparison);
++        rc = mode ? create16(db, name16, value, NULL, NULL) : create8(db, "App_Order", value, NULL, NULL);
++        record(db, "delete", rc, -1, 0, 0);
++        query(db, "deleted", comparison);
++    } else if (kind == 1) {
++        state.action = value;
++        if (value == 3) assert(create8(db, "App_Order", SQLITE_UTF16BE, NULL, compare) == SQLITE_OK);
++        assert(sqlite3_exec(db, "SELECT * FROM no_such_table", NULL, NULL, NULL) == SQLITE_ERROR);
++        if (value == 10) assert(create8(db, "binary", SQLITE_UTF8, NULL, NULL) == SQLITE_OK);
++        const char *comparison = value == 11 || value == 12 ? "CREATE TABLE created(k TEXT COLLATE App_Order)"
++            : value == 6 || value == 8 ? "SELECT 'a'<'b' COLLATE en"
++            : value == 3 ? "SELECT 'a'<'b' COLLATE APP_ORDER"
++            : value == 7 ? "SELECT 'a'<'b' COLLATE \"App_é_Order\""
++            : value == 10 ? "SELECT 'a'<'b' COLLATE binary" : "SELECT 'a'<'b' COLLATE App_Order";
++        int rc = mode ? needed16(db, NULL, factory16) : needed8(db, NULL, factory8);
++        record(db, "factory", rc, -1, 0, 0);
++        query(db, "first", comparison);
++        query(db, "second", value == 5 ? "SELECT 'a'<'b' COLLATE Later_Order" : comparison);
++        rc = mode ? needed16(db, NULL, NULL) : needed8(db, NULL, NULL);
++        record(db, "remove_factory", rc, -1, 0, 0);
++        query(db, "missing", "SELECT 'a'<'b' COLLATE Missing_Order");
++    } else {
++        assert(kind == 2 && mode >= 0 && mode < 4 && value >= 0 && value < 6);
++        char sql[2048];
++        const char *schema = mode & 1 ? "aux" : "main";
++        if (mode & 1) { snprintf(sql, sizeof(sql), "ATTACH '%s' AS aux", argv[3]); execute(db, sql); }
++        const char *collation = value >= 2 && value < 4 ? "en" : "App_Order";
++        assert(create8(db, collation, SQLITE_UTF8, NULL, compare) == SQLITE_OK);
++        snprintf(sql, sizeof(sql), mode < 2 ? "CREATE TABLE %s.t(k TEXT COLLATE %s PRIMARY KEY) WITHOUT ROWID" : "CREATE TABLE %s.t(k TEXT)", schema, collation); execute(db, sql);
++        if (mode >= 2) { snprintf(sql, sizeof(sql), "CREATE INDEX %s.ix ON t(k COLLATE %s)", schema, collation); execute(db, sql); }
++        snprintf(sql, sizeof(sql), "INSERT INTO %s.t VALUES('b'),('a'),('c')", schema); execute(db, sql);
++        sqlite3 *other = NULL; assert(sqlite3_open(argv[2], &other) == SQLITE_OK);
++        if (mode & 1) { snprintf(sql, sizeof(sql), "ATTACH '%s' AS aux", argv[3]); execute(other, sql); }
++        if (value >= 4) state.action = 1;
++        int rc = value & 1 ? needed16(other, NULL, factory16) : needed8(other, NULL, factory8);
++        record(other, "factory", rc, -1, 0, 0);
++        snprintf(sql, sizeof(sql), "SELECT name FROM %s.sqlite_schema WHERE name='t'", schema); query(other, "metadata", sql);
++        snprintf(sql, sizeof(sql), "SELECT k FROM %s.t INDEXED BY %s", schema, mode < 2 ? "sqlite_autoindex_t_1" : "ix");
++        query(other, "first", sql); query(other, "second", sql);
++        snprintf(sql, sizeof(sql), "SELECT count(*) FROM %s.t INDEXED BY %s", schema, mode < 2 ? "sqlite_autoindex_t_1" : "ix");
++        query(other, "count", sql);
++        assert(sqlite3_close(other) == SQLITE_OK);
++    }
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/core/connection.rs b/core/connection.rs
+index edf32622e1966710b8b81784affd8b78f4cbc9f4..48e3ea694cb11b759f2cbe2eb52583ce104ab5dd 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -411,7 +411,10 @@ impl StorageStatsRead {
+     }
+ }
+ 
++mod collation_needed;
+ mod index_collations;
++
++pub type CollationNeededHandler = dyn Fn(&str) -> Result<()> + Send + Sync;
+ mod logical;
+ mod logical_attach;
+ mod logical_schemas;
+@@ -700,6 +703,7 @@ pub struct Connection {
+     /// Schemas this connection has checked against its application functions.
+     /// Registering a new function does not reload an already checked schema.
+     pub(crate) schema_function_checks: Mutex<HashSet<usize>>,
++    pub(crate) collation_needed_handler: RwLock<Option<Arc<CollationNeededHandler>>>,
+     pub(crate) index_query_state: Mutex<index_collations::IndexQueryState>,
+     pub(crate) trusted_schema: AtomicBool,
+     /// A failed schema load must be retried before the next preparation
+@@ -1247,6 +1251,7 @@ impl Connection {
+         // and reloads the schema; its planning error is not a schema probe.
+         if msg.starts_with("Expression tree is too large (maximum depth ")
+             || msg == "no query solution"
++            || msg.starts_with("no such collation sequence: ")
+         {
+             return Ok(false);
+         }
+@@ -1287,37 +1292,56 @@ impl Connection {
+         input: &str,
+         origin: StatementOrigin,
+     ) -> Result<(Program, Arc<Pager>, QueryMode)> {
+-        // Match SQLite's bound on retries after disabling an unusable index.
+-        for attempt in 0..=25 {
+-            match self.compile_cmd_once(cmd, input, origin) {
+-                Err(LimboError::IndexCollationUnavailable {
++        let _collations = self.begin_collation_prepare()?;
++        let mut index_retries = 0;
++        loop {
++            let error = match self.compile_cmd_once(cmd, input, origin) {
++                Err(error) => error,
++                result => return result,
++            };
++            match &error {
++                LimboError::IndexCollationUnavailable {
+                     database_id,
+                     root,
+                     name,
+-                }) => {
+-                    let added = self.disable_index_query(database_id, root)?;
+-                    if !added {
+-                        return Err(LimboError::MissingCollation(name.into_string()));
++                } => {
++                    if !self.request_collation(name)? {
++                        if !self.disable_index_query(*database_id, *root)? {
++                            return Err(LimboError::MissingCollation(name.to_string()));
++                        }
++                        if index_retries == 25 {
++                            return Err(error);
++                        }
++                        index_retries += 1;
++                        // SQLite starts a fresh parse when it drops an index
++                        // from consideration. Another index may ask again.
++                        self.reset_collation_requests();
+                     }
+-                    if attempt == 25 {
+-                        return Err(LimboError::IndexCollationUnavailable {
+-                            database_id,
+-                            root,
+-                            name,
+-                        });
++                }
++                LimboError::MissingCollation(name) => {
++                    if !self.request_collation(name)? {
++                        return Err(error);
+                     }
+-                    // Reparse instead of cloning an arbitrarily deep AST.
+-                    let (parsed, _) = if matches!(origin, StatementOrigin::EngineSchemaWrite) {
+-                        self.dialect().parse_internal(input)?
+-                    } else {
+-                        self.parse_sql(input)?
++                }
++                LimboError::ParseError(message) => {
++                    let Some(name) = message.strip_prefix("no such collation sequence: ") else {
++                        return Err(error);
+                     };
+-                    cmd = parsed.ok_or_else(|| LimboError::MissingCollation(name.into_string()))?;
++                    if !self.request_collation(name)? {
++                        return Err(LimboError::MissingCollation(name.to_string()));
++                    }
+                 }
+-                result => return result,
++                _ => return Err(error),
+             }
++            // Reparse instead of cloning an arbitrarily deep AST. A factory
++            // may register functions and collations while compilation is idle.
++            let (parsed, _) = if matches!(origin, StatementOrigin::EngineSchemaWrite) {
++                self.dialect().parse_internal(input)?
++            } else {
++                self.parse_sql(input)?
++            };
++            cmd = parsed.ok_or(error)?;
+         }
+-        unreachable!("the final attempt returns its result")
+     }
+ 
+     #[turso_macros::trace_stack]
+@@ -6292,13 +6316,21 @@ impl SymbolTable {
+ 
+     /// Resolve schema metadata without selecting an encoding fallback. An
+     /// unavailable registration stays a name until a comparison requires it.
+-    pub(crate) fn schema_collation(&self, collation: TextCollation) -> Result<TextCollation> {
++    pub(crate) fn schema_collation(
++        &self,
++        collation: TextCollation,
++        prefer_factory: bool,
++    ) -> Result<TextCollation> {
+         let name = collation.name();
+         let Some(external) = self.collations.get(&crate::util::normalize_ident(&name)) else {
+-            return Ok(collation);
++            return if prefer_factory && matches!(collation, TextCollation::Locale(_)) {
++                TextCollation::unresolved_name(&name)
++            } else {
++                Ok(collation)
++            };
+         };
+         if let Some(prepare) = external.prepare {
+-            return match unsafe { prepare(external.context, external.collation, false) } {
++            return match unsafe { prepare(external.context, external.collation, false, &name) }? {
+                 Some(selected) => Ok(selected),
+                 None => TextCollation::unresolved_name(&name),
+             };
+@@ -6311,7 +6343,8 @@ impl SymbolTable {
+             return Ok(None);
+         };
+         let collation = if let Some(prepare) = external.prepare {
+-            let Some(collation) = (unsafe { prepare(external.context, external.collation, true) })
++            let Some(collation) =
++                unsafe { prepare(external.context, external.collation, true, name) }?
+             else {
+                 crate::bail_parse_error!("no such collation sequence: {name}");
+             };
+diff --git a/core/connection/collation_needed.rs b/core/connection/collation_needed.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8979631ce881bac10b1ae0ad6a46d10f4945e1dd
+--- /dev/null
++++ b/core/connection/collation_needed.rs
+@@ -0,0 +1,108 @@
++//! Invoke application collation factories outside the symbol-table read lock.
++use super::{CollationNeededHandler, Connection};
++use crate::{sync::Arc, Result};
++use std::{cell::RefCell, marker::PhantomData, rc::Rc};
++
++std::thread_local! {
++    static PREPARATIONS: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
++}
++
++struct Frame {
++    connection: usize,
++    requested: Vec<String>,
++}
++
++pub(super) struct PrepareScope {
++    connection: usize,
++    _same_thread: PhantomData<Rc<()>>,
++}
++
++impl Connection {
++    /// The embedding retains the callback's context until it restores the old
++    /// handler. Application callbacks run after compilation releases its locks.
++    pub fn replace_collation_needed_handler(
++        &self,
++        handler: Option<Arc<CollationNeededHandler>>,
++    ) -> Option<Arc<CollationNeededHandler>> {
++        std::mem::replace(&mut *self.collation_needed_handler.write(), handler)
++    }
++
++    pub fn can_request_collation(&self, name: &str) -> bool {
++        if self.collation_needed_handler.read().is_none() {
++            return false;
++        }
++        PREPARATIONS.with(|stack| {
++            stack
++                .borrow()
++                .iter()
++                .rev()
++                .find(|f| f.connection == self as *const Self as usize)
++                .is_some_and(|f| !f.requested.iter().any(|n| n.eq_ignore_ascii_case(name)))
++        })
++    }
++
++    pub(super) fn begin_collation_prepare(&self) -> Result<PrepareScope> {
++        let connection = self as *const Self as usize;
++        PREPARATIONS.with(|stack| -> Result<()> {
++            let mut stack = stack.borrow_mut();
++            stack.try_reserve(1)?;
++            stack.push(Frame {
++                connection,
++                requested: Vec::new(),
++            });
++            Ok(())
++        })?;
++        Ok(PrepareScope {
++            connection,
++            _same_thread: PhantomData,
++        })
++    }
++
++    pub(super) fn request_collation(&self, name: &str) -> Result<bool> {
++        let Some(handler) = self.collation_needed_handler.read().clone() else {
++            return Ok(false);
++        };
++        let requested = PREPARATIONS.with(|stack| -> Result<bool> {
++            let mut stack = stack.borrow_mut();
++            let frame = stack
++                .iter_mut()
++                .rev()
++                .find(|f| f.connection == self as *const Self as usize)
++                .expect("compilation owns a preparation scope");
++            if frame.requested.iter().any(|n| n.eq_ignore_ascii_case(name)) {
++                return Ok(false);
++            }
++            let mut owned = String::new();
++            owned.try_reserve_exact(name.len())?;
++            owned.push_str(name);
++            frame.requested.try_reserve(1)?;
++            frame.requested.push(owned);
++            Ok(true)
++        })?;
++        if requested {
++            handler(name)?;
++        }
++        Ok(requested)
++    }
++
++    pub(super) fn reset_collation_requests(&self) {
++        PREPARATIONS.with(|stack| {
++            let mut stack = stack.borrow_mut();
++            let frame = stack
++                .iter_mut()
++                .rev()
++                .find(|f| f.connection == self as *const Self as usize)
++                .expect("compilation owns a preparation scope");
++            frame.requested.clear();
++        });
++    }
++}
++
++impl Drop for PrepareScope {
++    fn drop(&mut self) {
++        PREPARATIONS.with(|stack| {
++            let frame = stack.borrow_mut().pop().expect("active preparation scope");
++            assert_eq!(frame.connection, self.connection);
++        });
++    }
++}
+diff --git a/core/database.rs b/core/database.rs
+index 7e1c478ad9edd757667836b9655bc6da0b871ecc..58e442e43aa1dd0413fc2424faba82521a895759 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -3181,6 +3181,7 @@ impl Database {
+             named_savepoints: RwLock::new(Vec::new()),
+             schema_reparse_in_progress: AtomicBool::new(false),
+             schema_function_checks: Mutex::new(HashSet::default()),
++            collation_needed_handler: RwLock::new(None),
+             index_query_state: Mutex::new(Default::default()),
+             trusted_schema: AtomicBool::new(true),
+             schema_load_failed: Mutex::new(HashSet::default()),
+diff --git a/core/function.rs b/core/function.rs
+index 0e4707e809458cb04975ffee322ea4991d0c2ded..80d15c48178fe74c3525c856116b06294738cec9 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -28,7 +28,8 @@ pub type CollationPrepareFunction = unsafe fn(
+     context: usize,
+     registered: TextCollation,
+     use_comparison: bool,
+-) -> Option<TextCollation>;
++    requested_name: &str,
++) -> crate::Result<Option<TextCollation>>;
+ 
+ pub enum CollationCallback {
+     External(ContextCollationFunction),
+diff --git a/core/lib.rs b/core/lib.rs
+index 24a6ab20f00e0ad8ab2460296b5098dff8c1e420..e9bb086fb3568f164f44ef800f2838017636eabe 100644
+--- a/core/lib.rs
++++ b/core/lib.rs
+@@ -61,8 +61,8 @@ mod database;
+ pub mod dialect;
+ mod error;
+ mod ext;
+-mod fast_lock;
+ mod fallible_compare;
++mod fast_lock;
+ pub mod function;
+ #[cfg(not(any(feature = "fuzz", feature = "bench")))]
+ mod functions;
+@@ -136,8 +136,8 @@ pub use cdc::{
+ #[cfg(feature = "simulator")]
+ pub use connection::SubqueryUnnestingMode;
+ pub use connection::{
+-    resolve_ext_path, Connection, ReparseSchemaState, Row, StepResult, StorageStats,
+-    StorageStatsRead, SymbolTable, TableColumnMetadata,
++    resolve_ext_path, CollationNeededHandler, Connection, ReparseSchemaState, Row, StepResult,
++    StorageStats, StorageStatsRead, SymbolTable, TableColumnMetadata,
+ };
+ pub(crate) use connection::{AtomicTransactionState, TransactionState};
+ pub use connection_hooks::{ConnectionHooks, SavepointMemo};
+diff --git a/core/schema.rs b/core/schema.rs
+index f6a9b953eca1e29ab4614a7c91b28cc313573888..39facb15604647ba2d37ddca8c5e74239d0ca6bc 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -5511,20 +5511,24 @@ impl TryClone for Index {
+ impl Schema {
+     /// A statement owns these copies. Shared catalog entries retain names and
+     /// never retain the callbacks of the connection that last loaded them.
+-    pub(crate) fn bind_collations(&self, symbols: &SymbolTable) -> Result<Self> {
++    pub(crate) fn bind_collations(
++        &self,
++        symbols: &SymbolTable,
++        prefer_factory: bool,
++    ) -> Result<Self> {
+         let mut schema = self.try_clone()?;
+         for namespace in schema.namespaces.values_mut() {
+             for entry in namespace.tables.values_mut() {
+                 if let Table::BTree(table) = entry.as_ref() {
+                     let mut table = table.as_ref().try_clone()?;
+-                    table.bind_collations(symbols)?;
++                    table.bind_collations(symbols, prefer_factory)?;
+                     *entry = Arc::new(Table::BTree(Arc::new(table)));
+                 }
+             }
+             for indexes in namespace.indexes.values_mut() {
+                 for entry in indexes {
+                     let mut index = entry.as_ref().try_clone()?;
+-                    index.bind_collations(symbols)?;
++                    index.bind_collations(symbols, prefer_factory)?;
+                     *entry = Arc::new(index);
+                 }
+             }
+@@ -5534,10 +5538,14 @@ impl Schema {
+ }
+ 
+ impl BTreeTable {
+-    pub(crate) fn bind_collations(&mut self, symbols: &SymbolTable) -> Result<()> {
++    pub(crate) fn bind_collations(
++        &mut self,
++        symbols: &SymbolTable,
++        prefer_factory: bool,
++    ) -> Result<()> {
+         for column in &mut self.columns {
+             let collation = column.collation.unwrap_or(TextCollation::Binary);
+-            let bound = symbols.schema_collation(collation)?;
++            let bound = symbols.schema_collation(collation, prefer_factory)?;
+             if bound != collation {
+                 column.collation = Some(bound);
+             }
+@@ -5545,7 +5553,7 @@ impl BTreeTable {
+         for set in &mut self.unique_sets {
+             for column in &mut set.columns {
+                 if let Some(collation) = column.collation {
+-                    column.collation = Some(symbols.schema_collation(collation)?);
++                    column.collation = Some(symbols.schema_collation(collation, prefer_factory)?);
+                 }
+             }
+         }
+@@ -5554,17 +5562,23 @@ impl BTreeTable {
+ }
+ 
+ impl Index {
+-    pub(crate) fn bind_collations(&mut self, symbols: &SymbolTable) -> Result<()> {
++    pub(crate) fn bind_collations(
++        &mut self,
++        symbols: &SymbolTable,
++        prefer_factory: bool,
++    ) -> Result<()> {
+         for column in self.columns.iter_mut().chain(
+             self.primary_key
+                 .iter_mut()
+                 .flat_map(|key| key.auxiliary.iter_mut()),
+         ) {
+             if let CollationSeq::Text(collation) = column.collation {
+-                column.collation = CollationSeq::Text(symbols.schema_collation(collation)?);
++                column.collation =
++                    CollationSeq::Text(symbols.schema_collation(collation, prefer_factory)?);
+             }
+             if let Some(collation) = column.explicit_collation {
+-                column.explicit_collation = Some(symbols.schema_collation(collation)?);
++                column.explicit_collation =
++                    Some(symbols.schema_collation(collation, prefer_factory)?);
+             }
+         }
+         Ok(())
+diff --git a/core/translate/catalog.rs b/core/translate/catalog.rs
+index a15e906026bf9474ce9b8db251da823dbdbcc1ac..67f1b006caaf1b8d88453e4b7ddf6e70a0078a39 100644
+--- a/core/translate/catalog.rs
++++ b/core/translate/catalog.rs
+@@ -171,11 +171,16 @@ impl<'a> CatalogContext<'a> {
+     }
+ 
+     pub(crate) fn bind_schema_collations(&mut self) -> Result<()> {
+-        // With no registrations the shared names are already the right metadata.
+-        if self.symbol_table.collations.is_empty() {
++        let prefer_factory = self.has_collation_factory();
++        // SQLite asks its factory for locale-like names too. Keep those names
++        // unresolved until a comparison actually needs an implementation.
++        if self.symbol_table.collations.is_empty() && !prefer_factory {
+             return Ok(());
+         }
+-        self.bound_schema = Some(Arc::new(self.schema.bind_collations(self.symbol_table)?));
++        self.bound_schema = Some(Arc::new(
++            self.schema
++                .bind_collations(self.symbol_table, prefer_factory)?,
++        ));
+         let mut ids: Vec<_> = self
+             .attached_databases
+             .read()
+@@ -188,7 +193,7 @@ impl<'a> CatalogContext<'a> {
+         }
+         for id in ids {
+             let schema = self.cached_non_main_schema(id);
+-            let bound = schema.bind_collations(self.symbol_table)?;
++            let bound = schema.bind_collations(self.symbol_table, prefer_factory)?;
+             self.non_main_schema_cache
+                 .borrow_mut()
+                 .insert(id, Arc::new(bound));
+@@ -415,7 +420,16 @@ impl<'a> CatalogContext<'a> {
+         if let Some(collation) = self.symbol_table.resolve_collation(name)? {
+             return Ok(collation);
+         }
+-        TextCollation::new(name)
++        let collation = TextCollation::new(name)?;
++        if matches!(collation, TextCollation::Locale(_)) && self.has_collation_factory() {
++            return Err(crate::LimboError::MissingCollation(name.to_string()));
++        }
++        Ok(collation)
++    }
++
++    pub(crate) fn has_collation_factory(&self) -> bool {
++        self.connection
++            .is_some_and(|connection| connection.collation_needed_handler.read().is_some())
+     }
+ 
+     /// Access schema for a database using a closure pattern to avoid cloning
+diff --git a/core/translate/collate.rs b/core/translate/collate.rs
+index d544524f166718394286564a17fe02929abb346e..8385a8c155d55cae2d65226917fdf4b1276e3bc5 100644
+--- a/core/translate/collate.rs
++++ b/core/translate/collate.rs
+@@ -261,7 +261,7 @@ impl TextCollation {
+     }
+ 
+     pub(crate) fn unresolved_name(name: &str) -> Result<Self> {
+-        let name = crate::util::normalize_ident(name);
++        let name = name.to_string();
+         let mut names = SCHEMA_COLLATION_NAMES.write();
+         if let Some(number) = names.iter().position(|entry| entry == &name) {
+             return Ok(Self::Named(number as u32));
+@@ -281,7 +281,7 @@ impl TextCollation {
+             Self::Custom(number) => {
+                 let external = custom_collation(number);
+                 if let Some(prepare) = external.prepare {
+-                    if unsafe { prepare(external.context, self, true) }.is_none() {
++                    if unsafe { prepare(external.context, self, true, &external.name) }?.is_none() {
+                         crate::bail_parse_error!("no such collation sequence: {}", external.name);
+                     }
+                 }
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index 6d6669bfdaa6f25bec5a44c6cfafae090f068294..b9af1c4bc22a71427f26ce954460847e02275c99 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -1483,7 +1483,10 @@ pub fn translate_create_table(
+         0,
+         resolver.catalog.dialect.supports_namespaces(),
+     )?;
+-    table.bind_collations(resolver.catalog.symbol_table)?;
++    table.bind_collations(
++        resolver.catalog.symbol_table,
++        resolver.catalog.has_collation_factory(),
++    )?;
+     // FIXME(pg-catalog): HACK. See refuse_timestamp_timestamptz_comparison_in_schema_expr.
+     for column in table.columns() {
+         if let crate::schema::GeneratedType::Virtual { expr, .. }
+diff --git a/docs/sql-reference/expressions.mdx b/docs/sql-reference/expressions.mdx
+index 329050d8583ea5938eacd61c8406188b9626d74f..8a6005dfc43430798f5d1141e56c3c1c0528c901 100644
+--- a/docs/sql-reference/expressions.mdx
++++ b/docs/sql-reference/expressions.mdx
+@@ -249,6 +249,21 @@ binds them to that connection's registrations. Replacing a callback expires idle
+ statements, and closing the connection that created a table does not leave its
+ callback in the shared schema.
+ 
++The C API also provides `sqlite3_create_collation` and
++`sqlite3_create_collation16`. The latter reads a zero-terminated name in native
++UTF-16, including a byte-order mark. Its comparator encoding is independent of
++the encoding of the name.
++
++`sqlite3_collation_needed` and `sqlite3_collation_needed16` install one factory
++per connection; registering either replaces the other. A factory can register
++the requested collation, replace itself, or execute nested SQL on that connection.
++The UTF-16 variant receives its name in native UTF-16. Requests use the connection's
++UTF-8 comparison encoding. The factory runs before an available UTF-16 comparator
++is selected as a fallback, and also resolves locale-like names such as `en`.
++Callback argument spelling follows the SQL lookup or stored schema name.
++Compilation releases its symbol-table lock before invoking the factory and retries
++with the resulting registrations. Schema metadata reads alone do not invoke it.
++
+ A rowid-table scan that does not compare text can read a column without its
+ custom collation. A comparison requires the registration. If preparation finds
+ an index whose collation is missing, that connection disables the index for

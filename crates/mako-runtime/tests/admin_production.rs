@@ -23,6 +23,7 @@ fn manifest() -> manager::Manifest {
         workers: 1,
         nodes: 2,
         tables: vec![TableSpec {
+            access: Default::default(),
             id: 1,
             name: "default".into(),
             kind: Kind::Governed,

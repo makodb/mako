@@ -1,0 +1,736 @@
+From 63d525d04109782d5e011cf2aa3343d0412e4a57 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sat, 19 Dec 2026 08:03:37 +0000
+Subject: [PATCH] sqlite: visit unresolved key collations in comparison order
+
+---
+ .../c/tests/sqlite3_key_collation_tests.c     | 179 ++++++++++++++++++
+ core/connection.rs                            |   3 +
+ core/connection/collation_needed.rs           |  41 +++-
+ core/error.rs                                 |  16 +-
+ core/translate/collate.rs                     |  93 ++++++++-
+ core/translate/compound_select.rs             |  10 +-
+ core/translate/compound_select/merge.rs       |  47 +++--
+ core/translate/optimizer/mod.rs               |   1 +
+ core/translate/select.rs                      | 127 ++++++++++---
+ 9 files changed, 470 insertions(+), 47 deletions(-)
+ create mode 100644 bindings/c/tests/sqlite3_key_collation_tests.c
+
+diff --git a/bindings/c/tests/sqlite3_key_collation_tests.c b/bindings/c/tests/sqlite3_key_collation_tests.c
+new file mode 100644
+index 000000000..4ed34aaad
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_key_collation_tests.c
+@@ -0,0 +1,179 @@
++#include <assert.h>
++#include <sqlite3.h>
++#include <stdio.h>
++#include <string.h>
++
++#ifdef KEY_COLLATION_STANDALONE
++static const char *const queries[] = {
++    "SELECT 1 COLLATE aa UNION SELECT 2 COLLATE bb",
++    "SELECT x COLLATE aa FROM t UNION SELECT x COLLATE bb FROM u ORDER BY 1",
++    "SELECT x COLLATE aa FROM t UNION ALL SELECT x COLLATE bb FROM u ORDER BY 1",
++    "SELECT x COLLATE aa FROM t UNION ALL SELECT x COLLATE aa FROM u ORDER BY 1",
++    "SELECT x COLLATE aa FROM t EXCEPT SELECT x COLLATE aa FROM u ORDER BY 1",
++    "SELECT x COLLATE aa FROM t UNION ALL SELECT x COLLATE bb FROM u UNION ALL SELECT x COLLATE cc FROM t ORDER BY 1",
++    "SELECT x COLLATE aa FROM t UNION ALL SELECT x COLLATE BINARY FROM u UNION ALL SELECT x COLLATE cc FROM t ORDER BY 1",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t UNION SELECT x COLLATE cc,x COLLATE dd FROM u",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t UNION SELECT x COLLATE cc,x COLLATE dd FROM u ORDER BY 2,1",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t UNION ALL SELECT x COLLATE cc,x COLLATE dd FROM u ORDER BY 2,1",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t UNION ALL SELECT x COLLATE cc,x COLLATE dd FROM u ORDER BY 2,2",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t UNION SELECT x COLLATE cc,x COLLATE dd FROM u ORDER BY 1 COLLATE BINARY",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t UNION SELECT x COLLATE cc,x COLLATE dd FROM u ORDER BY 2 COLLATE NOCASE",
++    "SELECT x COLLATE aa FROM t UNION SELECT x FROM u ORDER BY 1",
++    "SELECT x COLLATE aa FROM t UNION ALL SELECT x FROM u ORDER BY 1",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t ORDER BY 2,1",
++    "SELECT DISTINCT x COLLATE aa,x COLLATE bb FROM t",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t GROUP BY 1,2",
++    "SELECT x COLLATE aa FROM t UNION ALL SELECT x COLLATE bb FROM u ORDER BY 1 COLLATE cc",
++    "SELECT x COLLATE aa FROM t UNION SELECT x COLLATE bb FROM u ORDER BY 1 COLLATE cc",
++    "SELECT x FROM t UNION SELECT x COLLATE bb FROM u ORDER BY 1 COLLATE BINARY",
++    "SELECT 1 UNION SELECT 2 COLLATE bb ORDER BY 1 COLLATE BINARY",
++    "SELECT 1 UNION SELECT 2 COLLATE bb ORDER BY 1 COLLATE cc",
++    "SELECT x COLLATE aa FROM t UNION SELECT x COLLATE bb FROM u ORDER BY 1 COLLATE BINARY",
++    "SELECT x FROM t UNION SELECT x COLLATE bb FROM u ORDER BY 1 COLLATE cc",
++    "SELECT 1 COLLATE aa, 2 COLLATE bb UNION SELECT 3,4 ORDER BY 2 COLLATE cc",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t UNION ALL SELECT x,x FROM u ORDER BY 1 COLLATE cc,2 COLLATE dd",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t UNION SELECT x,x FROM u ORDER BY 1 COLLATE cc,2 COLLATE dd",
++    "SELECT 1 COLLATE aa AS a, 2 COLLATE bb AS b UNION SELECT 3,4 ORDER BY a COLLATE cc,b COLLATE dd",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t UNION SELECT x,x FROM u ORDER BY 2,1 COLLATE cc",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t UNION ALL SELECT x,x FROM u ORDER BY 2,1 COLLATE cc",
++    "SELECT x COLLATE aa FROM t UNION SELECT x FROM u ORDER BY 1 COLLATE cc COLLATE BINARY",
++    "SELECT x COLLATE aa FROM t UNION ALL SELECT x FROM u ORDER BY 1 COLLATE cc COLLATE BINARY",
++    "SELECT DISTINCT x COLLATE aa, x COLLATE bb FROM t ORDER BY 1,2",
++    "SELECT DISTINCT x COLLATE aa, x COLLATE bb FROM t ORDER BY 2,1",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t GROUP BY 2,1 ORDER BY 1,2",
++    "SELECT DISTINCT x COLLATE aa FROM t ORDER BY 1",
++    "SELECT DISTINCT x COLLATE aa FROM t ORDER BY x",
++    "SELECT DISTINCT x COLLATE aa FROM t ORDER BY x COLLATE bb",
++    "SELECT DISTINCT x COLLATE aa FROM t ORDER BY 1 COLLATE bb",
++    "SELECT DISTINCT x COLLATE aa FROM t ORDER BY x COLLATE BINARY",
++    "SELECT DISTINCT 1 COLLATE aa ORDER BY 1",
++    "SELECT DISTINCT x COLLATE aa, x COLLATE bb FROM t ORDER BY 1",
++    "SELECT DISTINCT x COLLATE aa, x COLLATE bb FROM t ORDER BY 2",
++    "SELECT x COLLATE aa FROM t GROUP BY 1 ORDER BY 1",
++    "SELECT x COLLATE aa FROM t GROUP BY 1 ORDER BY 1 COLLATE bb",
++    "SELECT x COLLATE aa FROM t GROUP BY x ORDER BY 1",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t GROUP BY 1,2 ORDER BY 2",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t GROUP BY 1,2 ORDER BY 1",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t GROUP BY 1,2 ORDER BY 1,2",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t GROUP BY 1,2 ORDER BY 2,1",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t GROUP BY 1,2 ORDER BY 2 COLLATE cc",
++    "SELECT x COLLATE aa, x COLLATE bb FROM t GROUP BY 2,1 ORDER BY 2 COLLATE cc,1",
++    "SELECT DISTINCT x COLLATE aa, x COLLATE bb FROM t GROUP BY 2,1 ORDER BY 1",
++    "SELECT DISTINCT x COLLATE aa, x COLLATE bb FROM t GROUP BY 2,1",
++    "SELECT DISTINCT x COLLATE aa, x COLLATE bb FROM t WHERE 0 ORDER BY 2,1",
++    "SELECT x COLLATE aa,2 FROM t UNION ALL SELECT x COLLATE bb,1 FROM u",
++    "SELECT x COLLATE aa,2 FROM t UNION ALL SELECT x COLLATE bb,1 FROM u ORDER BY 1",
++    "SELECT x COLLATE aa,2 FROM t UNION ALL SELECT x COLLATE bb,1 FROM u ORDER BY 2",
++    "SELECT x COLLATE aa,2 FROM t UNION ALL SELECT x COLLATE bb,1 FROM u ORDER BY 1 COLLATE BINARY",
++    "SELECT x COLLATE aa,2 FROM t UNION SELECT x COLLATE bb,1 FROM u",
++    "SELECT x COLLATE aa,2 FROM t UNION SELECT x COLLATE bb,1 FROM u ORDER BY 1",
++    "SELECT x COLLATE aa,2 FROM t UNION SELECT x COLLATE bb,1 FROM u ORDER BY 2",
++    "SELECT x COLLATE aa,2 FROM t UNION SELECT x COLLATE bb,1 FROM u ORDER BY 1 COLLATE BINARY",
++    "SELECT x COLLATE aa,2 FROM t EXCEPT SELECT x COLLATE bb,1 FROM u",
++    "SELECT x COLLATE aa,2 FROM t EXCEPT SELECT x COLLATE bb,1 FROM u ORDER BY 1",
++    "SELECT x COLLATE aa,2 FROM t EXCEPT SELECT x COLLATE bb,1 FROM u ORDER BY 2",
++    "SELECT x COLLATE aa,2 FROM t EXCEPT SELECT x COLLATE bb,1 FROM u ORDER BY 1 COLLATE BINARY",
++    "SELECT x COLLATE aa,2 FROM t INTERSECT SELECT x COLLATE bb,1 FROM u",
++    "SELECT x COLLATE aa,2 FROM t INTERSECT SELECT x COLLATE bb,1 FROM u ORDER BY 1",
++    "SELECT x COLLATE aa,2 FROM t INTERSECT SELECT x COLLATE bb,1 FROM u ORDER BY 2",
++    "SELECT x COLLATE aa,2 FROM t INTERSECT SELECT x COLLATE bb,1 FROM u ORDER BY 1 COLLATE BINARY",
++    "SELECT x COLLATE aa FROM t UNION ALL SELECT 1 COLLATE BINARY UNION ALL SELECT 2 COLLATE bb ORDER BY 1",
++    "SELECT x COLLATE aa FROM t UNION ALL SELECT 1 COLLATE bb UNION ALL SELECT 2 COLLATE cc ORDER BY 1",
++};
++static const char *const rows[] = {
++    "SELECT x COLLATE aa AS k FROM t UNION ALL SELECT x COLLATE bb FROM u ORDER BY 1",
++    "SELECT x COLLATE aa AS k FROM t UNION SELECT x COLLATE bb FROM u ORDER BY 1",
++    "SELECT x COLLATE aa AS k FROM t INTERSECT SELECT x COLLATE bb FROM u ORDER BY 1",
++    "SELECT x COLLATE aa AS k FROM t EXCEPT SELECT x COLLATE bb FROM u ORDER BY 1",
++    "SELECT x COLLATE aa AS k FROM t UNION ALL SELECT x COLLATE bb FROM u ORDER BY 1 COLLATE bb",
++    "SELECT x COLLATE aa AS k FROM t UNION SELECT x COLLATE bb FROM u ORDER BY 1 COLLATE bb",
++    "SELECT x COLLATE aa AS k, x COLLATE bb AS v FROM t UNION ALL SELECT x COLLATE cc,x COLLATE dd FROM u ORDER BY 2,1",
++    "SELECT x COLLATE aa AS k, x COLLATE bb AS v FROM t UNION SELECT x COLLATE cc,x COLLATE dd FROM u ORDER BY 2,1",
++    "SELECT x COLLATE aa AS k, x COLLATE bb AS v FROM t ORDER BY v,k",
++    "SELECT x COLLATE aa AS k, x COLLATE bb AS v FROM t GROUP BY k,v",
++    "SELECT DISTINCT x COLLATE aa AS k,x COLLATE bb AS v FROM t ORDER BY 2,1",
++    "SELECT x COLLATE aa AS k FROM t UNION ALL SELECT x COLLATE bb FROM u ORDER BY 1 COLLATE cc COLLATE BINARY",
++};
++
++static char trace[256];
++static int requests;
++static int install_on;
++
++static int compare(void *reverse, int n, const void *left, int m, const void *right) {
++    int cmp = memcmp(left, right, (size_t)(n < m ? n : m));
++    if (cmp == 0) cmp = n - m;
++    return reverse ? (cmp < 0) - (cmp > 0) : cmp;
++}
++
++static void request(void *user, sqlite3 *db, int enc, const char *name) {
++    (void)user;
++    assert(enc == SQLITE_UTF8);
++    assert(strlen(trace) + strlen(name) + 2 <= sizeof trace);
++    strcat(trace, "/");
++    strcat(trace, name);
++    ++requests;
++    if (install_on == 0 || install_on == requests) {
++        void *reverse = name[0] == 'b' ? &requests : NULL;
++        assert(sqlite3_create_collation(db, name, enc, reverse, compare) == SQLITE_OK);
++    }
++}
++
++static void hex(const char *p) {
++    while (*p) printf("%02x", (unsigned)(unsigned char)*p++);
++}
++
++static void check(sqlite3 *db, int id, const char *sql, int execute) {
++    sqlite3_stmt *s = NULL;
++    const char *tail = NULL;
++    requests = 0;
++    trace[0] = 0;
++    int rc = sqlite3_prepare_v2(db, sql, -1, &s, &tail);
++    printf("{\"id\":%d,\"rc\":%d,\"at\":%d,\"tail\":%d,\"text\":\"",
++           id, rc, sqlite3_error_offset(db), tail ? (int)(tail - sql) : -1);
++    hex(sqlite3_errmsg(db));
++    printf("\",\"requested\":%d,\"trace\":\"", requests);
++    hex(trace);
++    printf("\",\"result\":\"");
++    if (execute && rc == SQLITE_OK) {
++        int n = sqlite3_column_count(s);
++        for (int j = 0; j < n; ++j) {
++            putchar('/');
++            hex(sqlite3_column_name(s, j));
++        }
++        while ((rc = sqlite3_step(s)) == SQLITE_ROW) {
++            putchar('|');
++            for (int j = 0; j < n; ++j) {
++                int type = sqlite3_column_type(s, j);
++                printf("/%d.", type);
++                if (type != SQLITE_NULL) hex((const char *)sqlite3_column_text(s, j));
++            }
++        }
++    }
++    printf("\",\"end\":%d,\"finalize\":%d}\n", rc, sqlite3_finalize(s));
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 3);
++    int execute = !strcmp(argv[1], "rows");
++    int plain = !strcmp(argv[1], "plain");
++    if (!strcmp(argv[1], "decline") || plain) install_on = -1;
++    else if (!strcmp(argv[1], "second")) install_on = 2;
++    else assert(!strcmp(argv[1], "register") || execute);
++
++    size_t count = execute ? sizeof rows / sizeof rows[0] : sizeof queries / sizeof queries[0];
++    for (size_t i = 0; i < count; ++i) {
++        /* Registrations must not leak from a previous prepare. */
++        sqlite3 *db = NULL;
++        assert(sqlite3_open(argv[2], &db) == SQLITE_OK);
++        if (i == 0) {
++            assert(!sqlite3_exec(db, "CREATE TABLE t(x); CREATE TABLE u(x);"
++                "INSERT INTO t VALUES('d'),('a'),('a'); INSERT INTO u VALUES('a'),('c')",
++                NULL, NULL, NULL));
++        }
++        if (!plain) assert(!sqlite3_collation_needed(db, NULL, request));
++        check(db, (int)i, execute ? rows[i] : queries[i], execute);
++        assert(!sqlite3_close(db));
++    }
++    return 0;
++}
++#endif
+diff --git a/core/connection.rs b/core/connection.rs
+index fa588e67f..1deb5bf67 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -1373,6 +1373,9 @@ impl Connection {
+                         self.reset_collation_requests();
+                     }
+                 }
++                LimboError::MissingKeyCollations { requests, .. } => {
++                    self.request_key_collations(&requests.columns, &requests.order)?;
++                }
+                 LimboError::MissingCollation(name) => {
+                     if !self.request_collation(name)? {
+                         return Err(error);
+diff --git a/core/connection/collation_needed.rs b/core/connection/collation_needed.rs
+index 8979631ce..013179094 100644
+--- a/core/connection/collation_needed.rs
++++ b/core/connection/collation_needed.rs
+@@ -59,6 +59,10 @@ impl Connection {
+     }
+ 
+     pub(super) fn request_collation(&self, name: &str) -> Result<bool> {
++        self.invoke_collation_factory(name, false)
++    }
++
++    fn invoke_collation_factory(&self, name: &str, repeat: bool) -> Result<bool> {
+         let Some(handler) = self.collation_needed_handler.read().clone() else {
+             return Ok(false);
+         };
+@@ -79,12 +83,47 @@ impl Connection {
+             frame.requested.push(owned);
+             Ok(true)
+         })?;
+-        if requested {
++        if requested || repeat {
+             handler(name)?;
+         }
+         Ok(requested)
+     }
+ 
++    /// Within one key SQLite stops at the first usable comparator. An
++    /// unsuccessful lookup still fails preparation, even if a later use
++    /// installs the same name. Preserve the last error across all keys.
++    pub(super) fn request_key_collations(
++        &self,
++        columns: &[Vec<String>],
++        order: &[usize],
++    ) -> Result<()> {
++        let mut failed = None;
++        for &column in order {
++            for name in &columns[column] {
++                let registered = || match self.syms.read().resolve_collation(name) {
++                    Ok(value) => Ok(value.is_some()),
++                    Err(crate::LimboError::MissingCollation(_)) => Ok(false),
++                    Err(e) => Err(e),
++                };
++                if registered()? {
++                    break;
++                }
++                // Only repeat after a failure makes a restart impossible.
++                // The key list bounds these callbacks, even for a factory
++                // that leaves every requested name unregistered.
++                self.invoke_collation_factory(name, failed.is_some())?;
++                if registered()? {
++                    break;
++                }
++                failed = Some(name);
++            }
++        }
++        match failed {
++            Some(name) => Err(crate::LimboError::MissingCollation(name.clone())),
++            None => Ok(()),
++        }
++    }
++
+     pub(super) fn reset_collation_requests(&self) {
+         PREPARATIONS.with(|stack| {
+             let mut stack = stack.borrow_mut();
+diff --git a/core/error.rs b/core/error.rs
+index 9fa84da2d..11bc3d4d3 100644
+--- a/core/error.rs
++++ b/core/error.rs
+@@ -87,6 +87,13 @@ pub struct DependentObjects {
+     pub dependents: Vec<String>,
+ }
+ 
++/// Alternatives in each key column and the order in which keys use them.
++#[derive(Debug, Clone)]
++pub struct CollationRequests {
++    pub(crate) columns: Vec<Vec<String>>,
++    pub(crate) order: Vec<usize>,
++}
++
+ #[derive(Debug, Clone, Error, miette::Diagnostic)]
+ pub enum LimboError {
+     #[error("Corrupt database: {0}")]
+@@ -223,6 +230,13 @@ pub enum LimboError {
+     Conflict(String),
+     #[error("no such collation sequence: {0}")]
+     MissingCollation(String),
++    /// A key may search several SELECT arms. Run the factory only after
++    /// compilation releases the symbol table, in the order of the key uses.
++    #[error("no such collation sequence: {name}")]
++    MissingKeyCollations {
++        name: String,
++        requests: Box<CollationRequests>,
++    },
+     /// Compilation asks the connection to disable this index and try again.
+     #[error("no such collation sequence: {name}")]
+     IndexCollationUnavailable {
+@@ -429,7 +443,7 @@ impl LimboError {
+             Self::Raise(_, error) => return error.sqlite_extended_result_code(),
+             Self::AbortRollback => return 516,
+             Self::BusySnapshot => return 517,
+-            Self::MissingCollation(_) => return 257,
++            Self::MissingCollation(_) | Self::MissingKeyCollations { .. } => return 257,
+             Self::IndexCollationUnavailable { .. } => return 513,
+             _ => return self.sqlite_result_code(),
+         };
+diff --git a/core/translate/collate.rs b/core/translate/collate.rs
+index e59f282f4..70ee50c59 100644
+--- a/core/translate/collate.rs
++++ b/core/translate/collate.rs
+@@ -798,7 +798,7 @@ fn compound_column_exprs<'a, 's>(
+ /// its columns refer to. The result columns of a VALUES list hold placeholders
+ /// that have no collation, so a COLLATE in a row of a VALUES list does not
+ /// decide the collation of a compound SELECT.
+-fn compound_result_column_exprs<'a, 's>(
++pub(crate) fn compound_result_column_exprs<'a, 's>(
+     arms: &'a [&'a SelectPlan],
+     column: usize,
+     resolver: &'a Resolver<'s>,
+@@ -811,6 +811,97 @@ fn compound_result_column_exprs<'a, 's>(
+     })
+ }
+ 
++/// SQLite builds sort, DISTINCT and grouping keys in this order. Check
++/// explicit names before the optimizer merges equivalent sorters or
++/// rearranges the GROUP BY terms to match ORDER BY.
++#[inline(never)]
++pub(crate) fn check_select_key_collations(plan: &SelectPlan, resolver: &Resolver) -> Result<()> {
++    if resolver.catalog.dialect.name() != "sqlite"
++        || !resolver.catalog.requires_collation_registration()
++    {
++        return Ok(());
++    }
++    let sort = plan.order_by.iter().map(|(expr, _, _)| expr.as_ref());
++    let distinct = plan
++        .result_columns
++        .iter()
++        .take(if plan.distinctness.is_distinct() {
++            plan.result_columns.len()
++        } else {
++            0
++        })
++        .map(|column| &column.expr);
++    let group = plan.group_by.iter().flat_map(|group| &group.exprs);
++    let keys = sort
++        .chain(distinct)
++        .chain(group)
++        .filter(|expr| has_collate_operator(expr));
++    let context = ExprContext::new(Some(&plan.table_references), resolver);
++    for expr in keys.clone() {
++        if let Err(error) = expr_collation_if_any(expr, &context, context.catalog()) {
++            return Err(key_collation_error(
++                error,
++                keys.clone().map(|expr| [(expr, context)]),
++                0..keys.count(),
++            ));
++        }
++    }
++    Ok(())
++}
++
++/// Reconstruct a failed key lookup while the SELECT contexts are live.
++/// Keep each column once, even if a long ORDER BY repeats it. The compiler
++/// must not call application code while borrowing the symbol table.
++#[cold]
++pub(crate) fn key_collation_error<'a, 'c, 's: 'c, I>(
++    error: LimboError,
++    keys: impl IntoIterator<Item = I>,
++    order: impl Iterator<Item = usize>,
++) -> LimboError
++where
++    I: IntoIterator<Item = (&'a Expr, ExprContext<'c, 's>)>,
++{
++    let LimboError::MissingCollation(name) = error else {
++        return error;
++    };
++    let order: Vec<_> = order.collect();
++    let mut columns = Vec::new();
++    for (index, key) in keys.into_iter().enumerate() {
++        let mut names = Vec::new();
++        if order.contains(&index) {
++            for (expr, context) in key {
++                match expr_collation_if_any(expr, &context, context.catalog()) {
++                    Ok(None) => continue,
++                    Ok(Some(_)) => break,
++                    Err(LimboError::MissingCollation(missing)) => names.push(missing),
++                    Err(_) => break,
++                }
++            }
++        }
++        columns.push(names);
++    }
++    if !columns.iter().any(|names| !names.is_empty())
++        || (order.len() == 1 && columns[order[0]].len() == 1)
++    {
++        return LimboError::MissingCollation(name);
++    }
++    LimboError::MissingKeyCollations {
++        name,
++        requests: Box::new(crate::error::CollationRequests { columns, order }),
++    }
++}
++
++pub(crate) fn compound_key_error(
++    error: LimboError,
++    arms: &[&SelectPlan],
++    order: impl Iterator<Item = usize>,
++    resolver: &Resolver,
++) -> LimboError {
++    let keys = (0..arms[0].result_columns.len())
++        .map(|column| compound_result_column_exprs(arms, column, resolver));
++    key_collation_error(error, keys, order)
++}
++
+ /// The text collation of the first expression that has one, BINARY when none
+ /// has.
+ pub(crate) fn first_text_collation<'a, 'c, 's: 'c>(
+diff --git a/core/translate/compound_select.rs b/core/translate/compound_select.rs
+index 9813c7f9f..6661704ac 100644
+--- a/core/translate/compound_select.rs
++++ b/core/translate/compound_select.rs
+@@ -1106,7 +1106,15 @@ fn compound_collations(
+         .collect();
+     (0..right_most.result_columns.len())
+         .map(|column| compound_column_collation(&arms, column, resolver))
+-        .collect()
++        .collect::<crate::Result<Vec<_>>>()
++        .map_err(|error| {
++            crate::translate::collate::compound_key_error(
++                error,
++                &arms,
++                0..right_most.result_columns.len(),
++                resolver,
++            )
++        })
+ }
+ 
+ /// Emits bytecode for sorting compound select results and outputting them.
+diff --git a/core/translate/compound_select/merge.rs b/core/translate/compound_select/merge.rs
+index a72cd8054..3f1712cfb 100644
+--- a/core/translate/compound_select/merge.rs
++++ b/core/translate/compound_select/merge.rs
+@@ -120,27 +120,42 @@ fn build_nodes(
+         }
+         let operator = operators[last - 1];
+         let arms = &plans[leaves[first].arm..=leaves[last].arm];
+-        let collations = if operator == CompoundOperator::UnionAll {
+-            Vec::new()
+-        } else {
+-            (0..right.result_columns.len())
+-                .map(|column| compound_column_collation(arms, column, resolver))
+-                .collect::<crate::Result<Vec<_>>>()?
+-        };
+-        if operator != CompoundOperator::UnionAll {
+-            for column in 0..collations.len() {
++        let dedupe = operator != CompoundOperator::UnionAll;
++        let columns = right.result_columns.len();
++        if dedupe {
++            for column in 0..columns {
+                 if !order.iter().any(|key| key.0 == column) {
+                     order.try_push((column, SortOrder::Asc, None, None))?;
+                 }
+             }
+         }
+-        for key in &mut order {
+-            if key.3.is_none() {
+-                key.3 = Some(if operator == CompoundOperator::UnionAll {
+-                    compound_column_collation(arms, key.0, resolver)?
+-                } else {
+-                    collations[key.0]
+-                });
++        // Resolve merge keys in ORDER BY order, then the duplicate key
++        // in result order. Reuse successful lookups for the latter.
++        let mut collations = if dedupe {
++            vec![CollationSeq::BINARY; columns]
++        } else {
++            Vec::new()
++        };
++        for index in 0..order.len() {
++            let column = order[index].0;
++            if order[index].3.is_none() {
++                let collation =
++                    compound_column_collation(arms, column, resolver).map_err(|error| {
++                        let merge = order.iter().map(|key| key.0);
++                        let duplicate = 0..if dedupe { columns } else { 0 };
++                        crate::translate::collate::compound_key_error(
++                            error,
++                            arms,
++                            merge.chain(duplicate),
++                            resolver,
++                        )
++                    })?;
++                order[index].3 = Some(collation);
++                if dedupe {
++                    collations[column] = collation;
++                }
++            } else if dedupe {
++                collations[column] = compound_column_collation(arms, column, resolver)?;
+             }
+         }
+         let mut count = 1;
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index bfbf86484..52112e0d6 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -1057,6 +1057,7 @@ fn optimize_select_plan_with_cache(
+     resolver: &Resolver,
+     cache: &mut SubqueryPlanCache,
+ ) -> Result<()> {
++    super::collate::check_select_key_collations(plan, resolver)?;
+     if !plan
+         .non_from_clause_subqueries
+         .iter()
+diff --git a/core/translate/select.rs b/core/translate/select.rs
+index 248e92ab2..efe192313 100644
+--- a/core/translate/select.rs
++++ b/core/translate/select.rs
+@@ -598,7 +598,13 @@ fn finish_compound_select_plan(
+         .map(|(plan, _)| plan)
+         .chain(std::iter::once(&*last))
+         .collect();
+-    let order_by = resolve_compound_order_by(&order_by, &all_plans, resolver)?;
++    let order_by = resolve_compound_order_by(
++        &order_by,
++        &all_plans,
++        resolver,
++        left.iter()
++            .any(|(_, op)| *op != ast::CompoundOperator::UnionAll),
++    )?;
+     if let Some(order) = &order_by {
+         super::compound_select::prepare_arm_orders(&mut left, &mut last, order, resolver)?;
+     }
+@@ -2105,22 +2111,11 @@ fn resolve_compound_order_by_expr(
+     all_plans: &[&SelectPlan],
+     resolver: &Resolver,
+     term_number: usize,
+-) -> Result<(usize, Option<CollationSeq>)> {
++) -> Result<usize> {
+     let num_result_columns = all_plans[0].result_columns.len();
+     match expr {
+-        // An explicit COLLATE wraps the column reference. Resolve the inner
+-        // reference and carry the collation so it overrides the referenced
+-        // column's own collation when the compound result is sorted.
+-        ast::Expr::Collate(inner, collation_name) => {
+-            let (col_idx, _) =
+-                resolve_compound_order_by_expr(inner, all_plans, resolver, term_number)?;
+-            let collation = compound_order_by_collation(
+-                all_plans,
+-                col_idx,
+-                resolver.resolve_collation(collation_name.as_str())?,
+-                resolver,
+-            )?;
+-            return Ok((col_idx, Some(collation)));
++        ast::Expr::Collate(inner, _) => {
++            return resolve_compound_order_by_expr(inner, all_plans, resolver, term_number);
+         }
+         // Case 1: Numeric column reference (e.g., ORDER BY 1). As in SQLite's
+         // sqlite3ExprIsInteger, only literals that fit a 32-bit int count as
+@@ -2130,11 +2125,11 @@ fn resolve_compound_order_by_expr(
+                 if column_number <= 0 || column_number as usize > num_result_columns {
+                     crate::bail_parse_error!(
+                         "{} ORDER BY term out of range - should be between 1 and {}",
+-                        column_number,
++                        ordinal(term_number),
+                         num_result_columns
+                     );
+                 }
+-                return Ok((column_number as usize - 1, None));
++                return Ok(column_number as usize - 1);
+             }
+         }
+         _ => {}
+@@ -2146,14 +2141,14 @@ fn resolve_compound_order_by_expr(
+             for (index, result_column) in plan.result_columns.iter().enumerate() {
+                 if let Some(alias) = &result_column.alias {
+                     if normalize_ident(alias) == normalized_name {
+-                        return Ok((index, None));
++                        return Ok(index);
+                     }
+                 }
+             }
+             for (index, result_column) in plan.result_columns.iter().enumerate() {
+                 if let Some(column_name) = result_column.name(&plan.table_references) {
+                     if normalize_ident(column_name) == normalized_name {
+-                        return Ok((index, None));
++                        return Ok(index);
+                     }
+                 }
+             }
+@@ -2177,7 +2172,7 @@ fn resolve_compound_order_by_expr(
+             .iter()
+             .position(|result_column| exprs_are_equivalent(&bound_expr, &result_column.expr))
+         {
+-            return Ok((index, None));
++            return Ok(index);
+         }
+     }
+ 
+@@ -2191,25 +2186,103 @@ fn resolve_compound_order_by(
+     order_by: &[ast::SortedColumn],
+     plans: &[&SelectPlan],
+     resolver: &Resolver,
++    dedupe: bool,
+ ) -> Result<Option<Vec<super::plan::CompoundOrderByKey>>> {
+     if order_by.is_empty() {
+         return Ok(None);
+     }
+-    order_by
++    let mut keys = order_by
+         .iter()
+         .enumerate()
+         .map(|(index, term)| {
+-            let (column, collation) =
+-                resolve_compound_order_by_expr(&term.expr, plans, resolver, index + 1)?;
++            let column = resolve_compound_order_by_expr(&term.expr, plans, resolver, index + 1)?;
+             Ok((
+                 column,
+                 term.order.unwrap_or(ast::SortOrder::Asc),
+                 term.nulls,
+-                collation,
++                None,
+             ))
+         })
+-        .collect::<Result<Vec<_>>>()
+-        .map(Some)
++        .collect::<Result<Vec<_>>>()?;
++    if order_by
++        .iter()
++        .any(|term| matches!(*term.expr, Expr::Collate(..)))
++    {
++        resolve_explicit_compound_order(order_by, &mut keys, plans, resolver, dedupe)?;
++    }
++    Ok(Some(keys))
++}
++
++fn resolve_explicit_compound_order(
++    order_by: &[ast::SortedColumn],
++    keys: &mut [super::plan::CompoundOrderByKey],
++    plans: &[&SelectPlan],
++    resolver: &Resolver,
++    dedupe: bool,
++) -> Result<()> {
++    use super::collate::{
++        compound_column_collation, compound_result_column_exprs, key_collation_error,
++    };
++    let first = plans[0];
++    let context = ExprContext::new(Some(&first.table_references), resolver);
++    let columns = first.result_columns.len();
++    // An explicit order on a set operation sorts a materialized result.
++    // SQLite derives its output metadata from the leftmost arm before
++    // building the duplicate key and the outer sort key.
++    let materialized = dedupe && resolver.catalog.dialect.name() == "sqlite";
++    if materialized {
++        for result in &first.result_columns {
++            context.expr_collation(&result.expr).map_err(|error| {
++                key_collation_error(
++                    error,
++                    first
++                        .result_columns
++                        .iter()
++                        .map(|col| [(&col.expr, context)]),
++                    0..columns,
++                )
++            })?;
++        }
++    }
++    let resolve = |keys: &mut [super::plan::CompoundOrderByKey]| -> Result<()> {
++        if materialized {
++            for column in 0..columns {
++                compound_column_collation(plans, column, resolver)?;
++            }
++        }
++        for (term, key) in order_by.iter().zip(keys) {
++            if let Expr::Collate(_, name) = term.expr.as_ref() {
++                let text = resolver.resolve_collation(name.as_str())?;
++                key.3 = Some(compound_order_by_collation(plans, key.0, text, resolver)?);
++            } else if !materialized {
++                compound_column_collation(plans, key.0, resolver)?;
++            }
++        }
++        Ok(())
++    };
++    resolve(keys).map_err(|error| {
++        // Explicit terms use only their own name. Other merge terms use
++        // the first applicable result expression across the arms.
++        let groups = (0..columns + keys.len()).map(|index| {
++            let term = index
++                .checked_sub(columns)
++                .map(|i| order_by[i].expr.as_ref());
++            let arms = if term.is_some() { &plans[..0] } else { plans };
++            compound_result_column_exprs(arms, index, resolver)
++                .chain(term.map(|expr| (expr, context)))
++        });
++        let duplicate = 0..if materialized { columns } else { 0 };
++        let sort = order_by.iter().enumerate().filter_map(|(i, term)| {
++            if matches!(*term.expr, Expr::Collate(..)) {
++                Some(columns + i)
++            } else if !materialized {
++                Some(keys[i].0)
++            } else {
++                None
++            }
++        });
++        key_collation_error(error, groups, duplicate.chain(sort))
++    })
+ }
+ 
+ pub(crate) fn resolve_recursive_cte_queue_order(
+@@ -2236,7 +2309,7 @@ pub(crate) fn resolve_recursive_cte_queue_order(
+     let mut plans = Vec::new();
+     collect_selects(initial_query, &mut plans);
+     collect_selects(recursive_query, &mut plans);
+-    resolve_compound_order_by(order_by, &plans, resolver)
++    resolve_compound_order_by(order_by, &plans, resolver, false)
+ }
+ 
+ fn ordinal(n: usize) -> String {
+-- 
+2.43.0
+

@@ -156,6 +156,12 @@ The plans below are the `@safe`/`@unsafe` borrow-checker and smart-pointer track
 
 ## Development Plans
 
+### Turso SQL processing over Mako
+
+- [Implementation plan](plans/turso-sql.md): adapt Turso's SQL processor to
+  Mako's distributed transactional KV interface, with phased compatibility,
+  recovery, and performance checks.
+
 ### Rust transaction cache
 
 - **[Silo-to-Mako transaction-cache roadmap](plans/rust-mako-transaction-cache.md)** — keep C++ Silo behind a C ABI first, add local transactional durability, port distributed Mako, then replace the local engine with native Rust.

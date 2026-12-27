@@ -15,6 +15,9 @@ use sto_core::clock::MakoTimestamp;
 
 const _: () = assert!(core::PAGE_CAPACITY >= MAX_VALUE + MAX_KEY + 40);
 const _: () = assert!(core::PAGE_CAPACITY + 256 < MAX_BYTES);
+// Included upper/excluded lower normalization can add one byte each. The
+// request has an 84-byte envelope and at most 64 coordinate bytes.
+const _: () = assert!(core::REQUEST_CAPACITY >= 3 * MAX_KEY + 2 + 84 + 64);
 
 /// Normalize bounds only. Continuation cursors always retain the exact last
 /// binary key and exclude it; appending a byte to a cursor would skip keys.
@@ -149,6 +152,43 @@ pub fn produce(
     bytes: &[u8],
     at: Option<MakoTimestamp>,
 ) -> Result<Value> {
+    produce_with(store, protection, transaction, access, bytes, |lower, upper, reverse| {
+        let table = store.table(access.table)?;
+        if let Some(at) = at {
+            Ok(sto::VersionedScan {
+                rows: store.log.snapshot_scan(table.log_id, lower, upper, reverse, 1, at)?
+                    .into_iter().map(|row| sto::VersionedRow {
+                        key: row.key, value: row.value, commit_time: row.commit_time,
+                    }).collect(),
+                read_dependency: MakoTimestamp::ZERO,
+            })
+        } else {
+            participant.scan(&table.tree, lower.as_ref(), upper.as_ref(), reverse, 1).map_err(engine)
+        }
+    })
+}
+
+pub(crate) fn produce_catalog_alias(
+    store: &Store,
+    protection: &Protection,
+    binding: (&mut sto::Participant<'_>, &sto::CatalogAlias),
+    transaction: Identity,
+    access: &Access,
+    bytes: &[u8],
+) -> Result<Value> {
+    produce_with(store, protection, transaction, access, bytes, |lower, upper, reverse| {
+        binding.0.catalog_scan(binding.1, lower.as_ref(), upper.as_ref(), reverse, 1).map_err(engine)
+    })
+}
+
+fn produce_with(
+    store: &Store,
+    protection: &Protection,
+    transaction: Identity,
+    access: &Access,
+    bytes: &[u8],
+    mut read: impl FnMut(Bound, Bound, bool) -> Result<sto::VersionedScan>,
+) -> Result<Value> {
     let request = BoundRequest::decode(bytes).map_err(shard_error)?;
     let expected = identity(
         &Target {
@@ -198,32 +238,13 @@ pub fn produce(
     } else {
         range_upper
     };
-    let table = store.table(access.table)?;
     let reverse = request.bounds.reverse;
     let mut page = Page::new(request).map_err(shard_error)?;
     let mut dependency = MakoTimestamp::ZERO;
     // One lookahead row bounds memory even if every row is 16 MiB. Preserve
     // the same range dependencies and exclusive binary continuation keys.
     loop {
-        let rows = if let Some(at) = at {
-            sto::VersionedScan {
-                rows: store
-                    .log
-                    .snapshot_scan(table.log_id, lower.clone(), upper.clone(), reverse, 1, at)?
-                    .into_iter()
-                    .map(|row| sto::VersionedRow {
-                        key: row.key,
-                        value: row.value,
-                        commit_time: row.commit_time,
-                    })
-                    .collect(),
-                read_dependency: MakoTimestamp::ZERO,
-            }
-        } else {
-            participant
-                .scan(&table.tree, lower.as_ref(), upper.as_ref(), reverse, 1)
-                .map_err(engine)?
-        };
+        let rows = read(lower.clone(), upper.clone(), reverse)?;
         dependency = dependency.max(rows.read_dependency);
         let Some(row) = rows.rows.into_iter().next() else {
             break;

@@ -1,0 +1,780 @@
+area	feature	upstream_status	upstream_notes	mako_status	evidence
+Statements	ALTER TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; legacy-alter.md; alter-dqs.md
+Statements	ANALYZE	✅ Yes		unqualified	
+Statements	ATTACH DATABASE	✅ Yes		partial	catalog-aliases.md
+Statements	BEGIN TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; successor-writers.md; immediate.md; wal-policy.md
+Statements	COMMIT TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; sql-differential.md; successor-writers.md
+Statements	CHECK	✅ Yes		partial	sql-differential.md; dqs.md
+Statements	CREATE INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; dqs.md
+Statements	CREATE TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; dqs.md
+Statements	CREATE TABLE ... STRICT	✅ Yes		unqualified	
+Statements	CREATE TRIGGER	✅ Yes		partial	sql-cli.md; sql-differential.md; legacy-alter.md; object-config.md; alter-dqs.md
+Statements	CREATE VIEW	✅ Yes		partial	legacy-alter.md; object-config.md; alter-dqs.md
+Statements	CREATE VIRTUAL TABLE	✅ Yes		unqualified	
+Statements	DELETE	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md
+Statements	DETACH DATABASE	✅ Yes		partial	catalog-aliases.md
+Statements	DROP INDEX	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	DROP TABLE	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md
+Statements	DROP TRIGGER	✅ Yes		partial	sql-differential.md
+Statements	DROP VIEW	✅ Yes		unqualified	
+Statements	END TRANSACTION	✅ Yes		unqualified	
+Statements	EXPLAIN	✅ Yes		unqualified	
+Statements	INDEXED BY	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	INSERT	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; writer-rollback.md
+Statements	INSERT ... ON CONFLICT (UPSERT)	✅ Yes		unqualified	
+Statements	ON CONFLICT clause	✅ Yes		partial	sql-differential.md
+Statements	REINDEX	✅ Yes		unqualified	
+Statements	RELEASE SAVEPOINT	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md
+Statements	REPLACE	✅ Yes		partial	sql-differential.md
+Statements	RETURNING clause	✅ Yes		partial	sql-differential.md; writer-rollback.md
+Statements	ROLLBACK TRANSACTION	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; schema-rollback.md; writer-rollback.md; successor-writers.md
+Statements	SAVEPOINT	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; schema-rollback.md; writer-rollback.md; successor-writers.md
+Statements	SELECT	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-races.md; schema-rollback.md
+Statements	SELECT ... WHERE	✅ Yes		partial	native-sql.md; sql-ownership.md
+Statements	SELECT ... WHERE ... LIKE	✅ Yes		unqualified	
+Statements	SELECT ... LIMIT	✅ Yes		unqualified	
+Statements	SELECT ... ORDER BY	✅ Yes		partial	native-sql.md; sql-ownership.md; schema-rollback.md
+Statements	SELECT ... GROUP BY	✅ Yes		unqualified	
+Statements	SELECT ... HAVING	✅ Yes		unqualified	
+Statements	SELECT ... JOIN	✅ Yes		unqualified	
+Statements	SELECT ... CROSS JOIN	✅ Yes		unqualified	
+Statements	SELECT ... INNER JOIN	✅ Yes		unqualified	
+Statements	SELECT ... OUTER JOIN	✅ Yes		unqualified	
+Statements	SELECT ... JOIN USING	✅ Yes		unqualified	
+Statements	SELECT ... NATURAL JOIN	✅ Yes		unqualified	
+Statements	UPDATE	✅ Yes		partial	native-sql.md; sql-ownership.md; sql-differential.md; writer-rollback.md
+Statements	VACUUM	🚧 Partial	VACUUM INTO supported; plain in-place VACUUM is experimental	unqualified	
+Statements	WITH clause	✅ Yes	Includes WITH RECURSIVE.	unqualified	
+Statements	WINDOW functions	🚧 Partial	Aggregate functions, `row_number`, `rank`, `dense_rank`, `first_value`, `last_value`, and `nth_value` work with the default frame. Missing: `percent_rank`, `cume_dist`, `ntile`, `lag`, and `lead`. Custom frame specs (`ROWS`/`RANGE`/`GROUPS BETWEEN`, `EXCLUDE`) are not yet supported.	unqualified	
+Statements	GENERATED	🚧 Partial	virtual columns only (partial affinity support).	unqualified	
+Statements	WITHOUT ROWID	🚧 Partial	Requires `--experimental-without-rowid`. Effectively **insert-only**: CREATE / INSERT / SELECT work (incl. composite PK), but UPDATE, DELETE, UPSERT, `INSERT OR REPLACE`, secondary UNIQUE constraints, secondary `CREATE INDEX`, `FOREIGN KEY`, CDC, and materialized views are all rejected. AUTOINCREMENT and missing PK rejection are parity with SQLite.	unqualified	
+Statements	CREATE TRIGGER ... INSTEAD OF	❌ No	"Triggers on views are not supported. Currently errors with misleading ""no such table"" message."	partial	object-config.md
+Statements	CREATE VIEW IF NOT EXISTS	🚧 Partial	Not idempotent — second create on an existing view errors instead of no-op.	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA analysis_limit	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA application_id	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA auto_vacuum	🚧 Partial	Read works; write requires `--experimental-autovacuum`	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA automatic_index	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA busy_timeout	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA cache_size	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA cache_spill	🚧 Partial	Enabled/Disabled only	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA cell_size_check	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA checkpoint_fullfsync	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA collation_list	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA compile_options	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA count_changes	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA data_version	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA database_list	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA defer_foreign_keys	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA encoding	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA foreign_key_check	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA foreign_key_list	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA foreign_keys	✅ Yes		partial	foreign-config.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA freelist_count	✅ Yes		partial	capacity.md; catalog-aliases.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA full_column_names	✅ Yes	deprecated in SQLite	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA fullfsync	🚧 Partial	Apple platforms only; ignored elsewhere	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA function_list	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA hard_heap_limit	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA ignore_check_constraints	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA incremental_vacuum	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_info	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_list	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA index_xinfo	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA integrity_check	✅ Yes		partial	integrity.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_mode	✅ Yes		partial	journal-options.md; journal-busy.md; defensive.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA journal_size_limit	❌ No		partial	journal-size-limit.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_alter_table	❌ No		partial	legacy-alter.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA legacy_file_format	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA locking_mode	🚧 Partial	`EXCLUSIVE` only	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA max_page_count	✅ Yes		partial	capacity.md; catalog-aliases.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA mmap_size	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA module_list	🚧 Partial	Works, but only `completion` and `generate_series` are registered modules	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA optimize	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA page_count	✅ Yes		partial	capacity.md; catalog-aliases.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA page_size	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA parser_trace	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA pragma_list	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA query_only	✅ Yes		partial	query-only.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA quick_check	✅ Yes		partial	integrity.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA read_uncommitted	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA recursive_triggers	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA reverse_unordered_selects	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA schema_version	✅ Yes	For writes, emulate defensive mode (always noop)	partial	schema-version.md; defensive.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA secure_delete	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA short_column_names	✅ Yes	deprecated in SQLite	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA shrink_memory	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA soft_heap_limit	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA stats	❌ No	Used for testing in SQLite	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA synchronous	🚧 Partial	`OFF`, `NORMAL`, `FULL` supported; no `EXTRA`	partial	synchronous.md; journal-size-limit.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA table_info	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA table_list	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA table_xinfo	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA temp_store	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA threads	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA trusted_schema	❌ No		partial	trusted-schema.md
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA user_version	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA vdbe_addoptrace	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA vdbe_debug	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA vdbe_listing	❌ No		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA vdbe_trace	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA wal_autocheckpoint	✅ Yes		unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA wal_checkpoint	🚧 Partial	Not Needed calling with param (pragma-value)	unqualified	
+[PRAGMA](https://www.sqlite.org/pragma.html)	PRAGMA writable_schema	❌ No		partial	writable-schema.md
+Expressions	literals	✅ Yes		unqualified	
+Expressions	schema.table.column	🚧 Partial	Schemas aren't supported	unqualified	
+Expressions	unary operator	✅ Yes		unqualified	
+Expressions	binary operator	🚧 Partial	Only `%`, `!<`, and `!>` are unsupported	unqualified	
+Expressions	agg() FILTER (WHERE ...)	❌ No		unqualified	
+Expressions	... OVER (...)	🚧 Partial	Supported for aggregate functions and ROW_NUMBER()	unqualified	
+Expressions	(expr)	✅ Yes		unqualified	
+Expressions	CAST (expr AS type)	✅ Yes		unqualified	
+Expressions	COLLATE	🚧 Partial	"Custom collations not supported. **Bug:** unknown collation names are silently treated as the default instead of erroring (SQLite errors with ""no such collation sequence"")."	unqualified	
+Expressions	(NOT) LIKE	✅ Yes		unqualified	
+Expressions	(NOT) GLOB	✅ Yes		unqualified	
+Expressions	(NOT) REGEXP	✅ Yes		unqualified	
+Expressions	(NOT) MATCH	❌ No		unqualified	
+Expressions	IS (NOT)	✅ Yes		unqualified	
+Expressions	IS (NOT) DISTINCT FROM	✅ Yes		unqualified	
+Expressions	(NOT) BETWEEN ... AND ...	✅ Yes	Expression is rewritten in the optimizer	unqualified	
+Expressions	(NOT) IN (SELECT...)	✅ Yes		unqualified	
+Expressions	(NOT) EXISTS (SELECT...)	✅ Yes		unqualified	
+Expressions	x <operator> (SELECT...))	🚧 Partial	Only scalar subqueries supported, i.e. not (x,y) = (SELECT...)	unqualified	
+Expressions	CASE WHEN THEN ELSE END	✅ Yes		unqualified	
+Expressions	RAISE	✅ Yes	`RAISE('msg')` and `RAISE(ABORT, 'msg')` also work outside triggers.	unqualified	
+Scalar functions	abs(X)	✅ Yes		unqualified	
+Scalar functions	changes()	🚧 Partial	Still need to support update statements and triggers	unqualified	
+Scalar functions	char(X1,X2,...,XN)	✅ Yes		unqualified	
+Scalar functions	coalesce(X,Y,...)	✅ Yes		unqualified	
+Scalar functions	concat(X,...)	✅ Yes		unqualified	
+Scalar functions	concat_ws(SEP,X,...)	✅ Yes		unqualified	
+Scalar functions	format(FORMAT,...)	✅ Yes		unqualified	
+Scalar functions	glob(X,Y)	✅ Yes		unqualified	
+Scalar functions	hex(X)	✅ Yes		unqualified	
+Scalar functions	ifnull(X,Y)	✅ Yes		unqualified	
+Scalar functions	if(X,Y,Z)	✅ Yes	Alias of iif	unqualified	
+Scalar functions	iif(X,Y,Z)	✅ Yes		unqualified	
+Scalar functions	instr(X,Y)	✅ Yes		unqualified	
+Scalar functions	last_insert_rowid()	✅ Yes		unqualified	
+Scalar functions	length(X)	✅ Yes		unqualified	
+Scalar functions	like(X,Y)	✅ Yes		unqualified	
+Scalar functions	like(X,Y,Z)	✅ Yes		unqualified	
+Scalar functions	likelihood(X,Y)	✅ Yes		unqualified	
+Scalar functions	likely(X)	✅ Yes		unqualified	
+Scalar functions	load_extension(X)	🚧 Partial	Only Turso-native extensions, not SQLite .so/.dll	unqualified	
+Scalar functions	load_extension(X,Y)	❌ No		unqualified	
+Scalar functions	lower(X)	✅ Yes		unqualified	
+Scalar functions	ltrim(X)	✅ Yes		unqualified	
+Scalar functions	ltrim(X,Y)	✅ Yes		unqualified	
+Scalar functions	max(X,Y,...)	✅ Yes		unqualified	
+Scalar functions	min(X,Y,...)	✅ Yes		unqualified	
+Scalar functions	nullif(X,Y)	✅ Yes		unqualified	
+Scalar functions	octet_length(X)	✅ Yes		unqualified	
+Scalar functions	printf(FORMAT,...)	✅ Yes		unqualified	
+Scalar functions	quote(X)	✅ Yes		unqualified	
+Scalar functions	random()	✅ Yes		unqualified	
+Scalar functions	randomblob(N)	✅ Yes		unqualified	
+Scalar functions	replace(X,Y,Z)	✅ Yes		unqualified	
+Scalar functions	round(X)	✅ Yes		unqualified	
+Scalar functions	round(X,Y)	✅ Yes		unqualified	
+Scalar functions	rtrim(X)	✅ Yes		unqualified	
+Scalar functions	rtrim(X,Y)	✅ Yes		unqualified	
+Scalar functions	sign(X)	✅ Yes		unqualified	
+Scalar functions	soundex(X)	✅ Yes		unqualified	
+Scalar functions	sqlite_compileoption_get(N)	❌ No		unqualified	
+Scalar functions	sqlite_compileoption_used(X)	❌ No		unqualified	
+Scalar functions	sqlite_offset(X)	❌ No		unqualified	
+Scalar functions	sqlite_source_id()	✅ Yes		unqualified	
+Scalar functions	sqlite_version()	✅ Yes		unqualified	
+Scalar functions	substr(X,Y,Z)	✅ Yes		unqualified	
+Scalar functions	substr(X,Y)	✅ Yes		unqualified	
+Scalar functions	substring(X,Y,Z)	✅ Yes		unqualified	
+Scalar functions	substring(X,Y)	✅ Yes		unqualified	
+Scalar functions	total_changes()	🚧 Partial	Still need to support update statements and triggers	unqualified	
+Scalar functions	trim(X)	✅ Yes		unqualified	
+Scalar functions	trim(X,Y)	✅ Yes		unqualified	
+Scalar functions	typeof(X)	✅ Yes		unqualified	
+Scalar functions	unhex(X)	✅ Yes		unqualified	
+Scalar functions	unhex(X,Y)	✅ Yes		unqualified	
+Scalar functions	unicode(X)	✅ Yes		unqualified	
+Scalar functions	unlikely(X)	✅ Yes		unqualified	
+Scalar functions	upper(X)	✅ Yes		unqualified	
+Scalar functions	unistr(X)	✅ Yes		unqualified	
+Scalar functions	unistr_quote(X)	✅ Yes		unqualified	
+Scalar functions	zeroblob(N)	✅ Yes		unqualified	
+Mathematical functions	acos(X)	✅ Yes		unqualified	
+Mathematical functions	acosh(X)	✅ Yes		unqualified	
+Mathematical functions	asin(X)	✅ Yes		unqualified	
+Mathematical functions	asinh(X)	✅ Yes		unqualified	
+Mathematical functions	atan(X)	✅ Yes		unqualified	
+Mathematical functions	atan2(Y,X)	✅ Yes		unqualified	
+Mathematical functions	atanh(X)	✅ Yes		unqualified	
+Mathematical functions	ceil(X)	✅ Yes		unqualified	
+Mathematical functions	ceiling(X)	✅ Yes		unqualified	
+Mathematical functions	cos(X)	✅ Yes		unqualified	
+Mathematical functions	cosh(X)	✅ Yes		unqualified	
+Mathematical functions	degrees(X)	✅ Yes		unqualified	
+Mathematical functions	exp(X)	✅ Yes		unqualified	
+Mathematical functions	floor(X)	✅ Yes		unqualified	
+Mathematical functions	ln(X)	✅ Yes		unqualified	
+Mathematical functions	log(B,X)	✅ Yes		unqualified	
+Mathematical functions	log(X)	✅ Yes		unqualified	
+Mathematical functions	log10(X)	✅ Yes		unqualified	
+Mathematical functions	log2(X)	✅ Yes		unqualified	
+Mathematical functions	mod(X,Y)	✅ Yes		unqualified	
+Mathematical functions	pi()	✅ Yes		unqualified	
+Mathematical functions	pow(X,Y)	✅ Yes		unqualified	
+Mathematical functions	power(X,Y)	✅ Yes		unqualified	
+Mathematical functions	radians(X)	✅ Yes		unqualified	
+Mathematical functions	sin(X)	✅ Yes		unqualified	
+Mathematical functions	sinh(X)	✅ Yes		unqualified	
+Mathematical functions	sqrt(X)	✅ Yes		unqualified	
+Mathematical functions	tan(X)	✅ Yes		unqualified	
+Mathematical functions	tanh(X)	✅ Yes		unqualified	
+Mathematical functions	trunc(X)	✅ Yes		unqualified	
+Aggregate functions	avg(X)	✅ Yes		unqualified	
+Aggregate functions	count(X)	✅ Yes		unqualified	
+Aggregate functions	count(*)	✅ Yes		unqualified	
+Aggregate functions	group_concat(X)	✅ Yes		unqualified	
+Aggregate functions	group_concat(X,Y)	✅ Yes		unqualified	
+Aggregate functions	string_agg(X,Y)	✅ Yes		unqualified	
+Aggregate functions	max(X)	✅ Yes		unqualified	
+Aggregate functions	min(X)	✅ Yes		unqualified	
+Aggregate functions	sum(X)	✅ Yes		unqualified	
+Aggregate functions	total(X)	✅ Yes		unqualified	
+Aggregate functions	median(X)	✅ Yes	Requires percentile extension	unqualified	
+Aggregate functions	percentile(Y,P)	✅ Yes	Requires percentile extension	unqualified	
+Aggregate functions	percentile_cont(Y,P)	✅ Yes	Requires percentile extension	unqualified	
+Aggregate functions	percentile_disc(Y,P)	✅ Yes	Requires percentile extension	unqualified	
+Aggregate functions	stddev(X)	✅ Yes	Turso extension	unqualified	
+Date and time functions	date()	✅ Yes		unqualified	
+Date and time functions	time()	✅ Yes		unqualified	
+Date and time functions	datetime()	✅ Yes		unqualified	
+Date and time functions	julianday()	✅ Yes		unqualified	
+Date and time functions	unixepoch()	✅ Yes		unqualified	
+Date and time functions	strftime()	✅ Yes		unqualified	
+Date and time functions	timediff()	✅ Yes		unqualified	
+Date and time functions	Days	✅ Yes		unqualified	
+Date and time functions	Hours	✅ Yes		unqualified	
+Date and time functions	Minutes	✅ Yes		unqualified	
+Date and time functions	Seconds	✅ Yes		unqualified	
+Date and time functions	Months	✅ Yes		unqualified	
+Date and time functions	Years	✅ Yes		unqualified	
+Date and time functions	TimeOffset	✅ Yes		unqualified	
+Date and time functions	DateOffset	✅ Yes		unqualified	
+Date and time functions	DateTimeOffset	✅ Yes		unqualified	
+Date and time functions	Ceiling	✅ Yes		unqualified	
+Date and time functions	Floor	✅ Yes		unqualified	
+Date and time functions	StartOfMonth	✅ Yes		unqualified	
+Date and time functions	StartOfYear	✅ Yes		unqualified	
+Date and time functions	StartOfDay	✅ Yes		unqualified	
+Date and time functions	Weekday(N)	✅ Yes		unqualified	
+Date and time functions	Auto	✅ Yes		unqualified	
+Date and time functions	UnixEpoch	✅ Yes		unqualified	
+Date and time functions	JulianDay	✅ Yes		unqualified	
+Date and time functions	Localtime	✅ Yes		unqualified	
+Date and time functions	Utc	✅ Yes		unqualified	
+Date and time functions	Subsec	✅ Yes		unqualified	
+JSON functions	json(json)	✅ Yes		unqualified	
+JSON functions	jsonb(json)	✅ Yes		unqualified	
+JSON functions	json_array(value1,value2,...)	✅ Yes		unqualified	
+JSON functions	jsonb_array(value1,value2,...)	✅ Yes		unqualified	
+JSON functions	json_array_length(json)	✅ Yes		unqualified	
+JSON functions	json_array_length(json,path)	✅ Yes		unqualified	
+JSON functions	json_error_position(json)	✅ Yes		unqualified	
+JSON functions	json_extract(json,path,...)	✅ Yes		unqualified	
+JSON functions	jsonb_extract(json,path,...)	✅ Yes		unqualified	
+JSON functions	json -> path	✅ Yes		unqualified	
+JSON functions	json ->> path	✅ Yes		unqualified	
+JSON functions	json_insert(json,path,value,...)	✅ Yes		unqualified	
+JSON functions	jsonb_insert(json,path,value,...)	✅ Yes		unqualified	
+JSON functions	json_object(label1,value1,...)	✅ Yes		unqualified	
+JSON functions	jsonb_object(label1,value1,...)	✅ Yes		unqualified	
+JSON functions	json_patch(json1,json2)	✅ Yes		unqualified	
+JSON functions	jsonb_patch(json1,json2)	✅ Yes		unqualified	
+JSON functions	json_pretty(json)	✅ Yes		unqualified	
+JSON functions	json_remove(json,path,...)	✅ Yes		unqualified	
+JSON functions	jsonb_remove(json,path,...)	✅ Yes		unqualified	
+JSON functions	json_replace(json,path,value,...)	✅ Yes		unqualified	
+JSON functions	jsonb_replace(json,path,value,...)	✅ Yes		unqualified	
+JSON functions	json_set(json,path,value,...)	✅ Yes		unqualified	
+JSON functions	jsonb_set(json,path,value,...)	✅ Yes		unqualified	
+JSON functions	json_type(json)	✅ Yes		unqualified	
+JSON functions	json_type(json,path)	✅ Yes		unqualified	
+JSON functions	json_valid(json)	✅ Yes		unqualified	
+JSON functions	json_valid(json,flags)	✅ Yes		unqualified	
+JSON functions	json_quote(value)	✅ Yes		unqualified	
+JSON functions	json_group_array(value)	✅ Yes		unqualified	
+JSON functions	jsonb_group_array(value)	✅ Yes		unqualified	
+JSON functions	json_group_object(label,value)	✅ Yes		unqualified	
+JSON functions	jsonb_group_object(name,value)	✅ Yes		unqualified	
+JSON functions	json_each(json)	✅ Yes		unqualified	
+JSON functions	json_each(json,path)	✅ Yes		unqualified	
+JSON functions	json_tree(json)	🚧 Partial	see commented-out tests in json.test	unqualified	
+JSON functions	json_tree(json,path)	🚧 Partial	see commented-out tests in json.test	unqualified	
+Database Connection	sqlite3_open	✅ Yes		unqualified	
+Database Connection	sqlite3_open_v2	🚧 Partial	URI filenames parsed; VFS parameter ignored	unqualified	
+Database Connection	sqlite3_open16	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+Database Connection	sqlite3_close	✅ Yes		unqualified	
+Database Connection	sqlite3_close_v2	✅ Yes	Same as sqlite3_close	unqualified	
+Database Connection	sqlite3_db_filename	✅ Yes		unqualified	
+Database Connection	sqlite3_db_config	❌ No	Stub	partial	legacy-alter.md; foreign-config.md; object-config.md; trusted-schema.md; dqs.md; alter-dqs.md; defensive.md; writable-schema.md
+Database Connection	sqlite3_db_handle	✅ Yes		unqualified	
+Database Connection	sqlite3_db_readonly	❌ No		unqualified	
+Database Connection	sqlite3_db_status	❌ No		unqualified	
+Database Connection	sqlite3_db_cacheflush	❌ No		unqualified	
+Database Connection	sqlite3_db_release_memory	❌ No		unqualified	
+Database Connection	sqlite3_db_name	❌ No		unqualified	
+Database Connection	sqlite3_db_mutex	❌ No		unqualified	
+Database Connection	sqlite3_get_autocommit	✅ Yes		unqualified	
+Database Connection	sqlite3_limit	❌ No	Stub	unqualified	
+Database Connection	sqlite3_initialize	✅ Yes		unqualified	
+Database Connection	sqlite3_shutdown	✅ Yes		unqualified	
+Database Connection	sqlite3_config	❌ No		unqualified	
+Prepared Statements	sqlite3_prepare	❌ No		unqualified	
+Prepared Statements	sqlite3_prepare_v2	✅ Yes		unqualified	
+Prepared Statements	sqlite3_prepare_v3	✅ Yes	Delegates to prepare_v2, prepFlags ignored	unqualified	
+Prepared Statements	sqlite3_prepare16	❌ No		unqualified	
+Prepared Statements	sqlite3_prepare16_v2	❌ No		unqualified	
+Prepared Statements	sqlite3_finalize	✅ Yes		unqualified	
+Prepared Statements	sqlite3_step	✅ Yes		unqualified	
+Prepared Statements	sqlite3_reset	✅ Yes		unqualified	
+Prepared Statements	sqlite3_exec	✅ Yes		unqualified	
+Prepared Statements	sqlite3_stmt_readonly	✅ Yes		unqualified	
+Prepared Statements	sqlite3_stmt_busy	❌ No	Stub	unqualified	
+Prepared Statements	sqlite3_stmt_status	🚧 Partial	Supports `FULLSCAN_STEP`, `SORT`, `VM_STEP`, `REPREPARE`, `LIBSQL_STMTSTATUS_ROWS_READ`, and `LIBSQL_STMTSTATUS_ROWS_WRITTEN`. Returns `0` for `AUTOINDEX`, `RUN`, `FILTER_MISS`, `FILTER_HIT`, and `MEMUSED`.	unqualified	
+Prepared Statements	sqlite3_sql	❌ No		unqualified	
+Prepared Statements	sqlite3_expanded_sql	❌ No	Stub	unqualified	
+Prepared Statements	sqlite3_normalized_sql	❌ No		unqualified	
+Prepared Statements	sqlite3_next_stmt	✅ Yes		unqualified	
+Binding Parameters	sqlite3_bind_parameter_count	✅ Yes		unqualified	
+Binding Parameters	sqlite3_bind_parameter_name	✅ Yes		unqualified	
+Binding Parameters	sqlite3_bind_parameter_index	✅ Yes		unqualified	
+Binding Parameters	sqlite3_bind_null	✅ Yes		unqualified	
+Binding Parameters	sqlite3_bind_int	✅ Yes		unqualified	
+Binding Parameters	sqlite3_bind_int64	✅ Yes		unqualified	
+Binding Parameters	sqlite3_bind_double	✅ Yes		unqualified	
+Binding Parameters	sqlite3_bind_text	✅ Yes		unqualified	
+Binding Parameters	sqlite3_bind_text16	❌ No		unqualified	
+Binding Parameters	sqlite3_bind_text64	❌ No		unqualified	
+Binding Parameters	sqlite3_bind_blob	✅ Yes		unqualified	
+Binding Parameters	sqlite3_bind_blob64	❌ No		unqualified	
+Binding Parameters	sqlite3_bind_value	❌ No		unqualified	
+Binding Parameters	sqlite3_bind_pointer	❌ No		unqualified	
+Binding Parameters	sqlite3_bind_zeroblob	❌ No		unqualified	
+Binding Parameters	sqlite3_bind_zeroblob64	❌ No		unqualified	
+Binding Parameters	sqlite3_clear_bindings	✅ Yes		unqualified	
+Result Columns	sqlite3_column_count	✅ Yes		unqualified	
+Result Columns	sqlite3_column_name	✅ Yes		unqualified	
+Result Columns	sqlite3_column_name16	❌ No		unqualified	
+Result Columns	sqlite3_column_decltype	✅ Yes		unqualified	
+Result Columns	sqlite3_column_decltype16	❌ No		unqualified	
+Result Columns	sqlite3_column_type	✅ Yes		unqualified	
+Result Columns	sqlite3_column_int	✅ Yes		unqualified	
+Result Columns	sqlite3_column_int64	✅ Yes		unqualified	
+Result Columns	sqlite3_column_double	✅ Yes		unqualified	
+Result Columns	sqlite3_column_text	✅ Yes		unqualified	
+Result Columns	sqlite3_column_text16	❌ No		unqualified	
+Result Columns	sqlite3_column_blob	✅ Yes		unqualified	
+Result Columns	sqlite3_column_bytes	✅ Yes		unqualified	
+Result Columns	sqlite3_column_bytes16	❌ No		unqualified	
+Result Columns	sqlite3_column_value	✅ Yes		unqualified	
+Result Columns	sqlite3_column_table_name	✅ Yes		unqualified	
+Result Columns	sqlite3_column_database_name	❌ No		unqualified	
+Result Columns	sqlite3_column_origin_name	❌ No		unqualified	
+Result Columns	sqlite3_data_count	✅ Yes		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_type	✅ Yes		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_int	✅ Yes		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_int64	✅ Yes		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_double	✅ Yes		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_text	✅ Yes		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_text16	❌ No		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_blob	✅ Yes		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_bytes	✅ Yes		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_bytes16	❌ No		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_dup	✅ Yes		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_free	✅ Yes		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_nochange	❌ No		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_frombind	❌ No		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_subtype	❌ No		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_pointer	❌ No		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_encoding	❌ No		unqualified	
+Result Values (sqlite3_value)	sqlite3_value_numeric_type	❌ No		unqualified	
+Error Handling	sqlite3_errcode	✅ Yes		unqualified	
+Error Handling	sqlite3_errmsg	✅ Yes		unqualified	
+Error Handling	sqlite3_errmsg16	❌ No		unqualified	
+Error Handling	sqlite3_errstr	✅ Yes		unqualified	
+Error Handling	sqlite3_extended_errcode	✅ Yes		unqualified	constraint-codes.md (selected Rust/CLI codes; C API remains unqualified)
+Error Handling	sqlite3_extended_result_codes	❌ No		unqualified	
+Error Handling	sqlite3_error_offset	❌ No		unqualified	
+Error Handling	sqlite3_system_errno	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+Changes and Row IDs	sqlite3_changes	✅ Yes		unqualified	
+Changes and Row IDs	sqlite3_changes64	✅ Yes		unqualified	
+Changes and Row IDs	sqlite3_total_changes	✅ Yes		unqualified	
+Changes and Row IDs	sqlite3_total_changes64	✅ Yes		unqualified	
+Changes and Row IDs	sqlite3_last_insert_rowid	✅ Yes		unqualified	
+Changes and Row IDs	sqlite3_set_last_insert_rowid	❌ No		unqualified	
+Memory Management	sqlite3_malloc	✅ Yes		unqualified	
+Memory Management	sqlite3_malloc64	✅ Yes		unqualified	
+Memory Management	sqlite3_free	✅ Yes		unqualified	
+Memory Management	sqlite3_realloc	❌ No		unqualified	
+Memory Management	sqlite3_realloc64	❌ No		unqualified	
+Memory Management	sqlite3_msize	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+Memory Management	sqlite3_memory_used	❌ No		unqualified	
+Memory Management	sqlite3_memory_highwater	❌ No		unqualified	
+Memory Management	sqlite3_soft_heap_limit64	❌ No		unqualified	
+Memory Management	sqlite3_hard_heap_limit64	❌ No		unqualified	
+Memory Management	sqlite3_release_memory	❌ No		unqualified	
+Callback Functions	sqlite3_busy_handler	✅ Yes		unqualified	
+Callback Functions	sqlite3_busy_timeout	✅ Yes		unqualified	
+Callback Functions	sqlite3_trace_v2	❌ No	Stub	unqualified	
+Callback Functions	sqlite3_progress_handler	✅ Yes	Step-time callbacks only	unqualified	
+Callback Functions	sqlite3_set_authorizer	❌ No	Stub	unqualified	
+Callback Functions	sqlite3_commit_hook	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+Callback Functions	sqlite3_rollback_hook	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+Callback Functions	sqlite3_update_hook	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+Callback Functions	sqlite3_preupdate_hook	❌ No		unqualified	
+Callback Functions	sqlite3_unlock_notify	❌ No		unqualified	
+Callback Functions	sqlite3_wal_hook	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+User-Defined Functions	sqlite3_create_function	❌ No		unqualified	
+User-Defined Functions	sqlite3_create_function_v2	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_create_function16	❌ No		unqualified	
+User-Defined Functions	sqlite3_create_window_function	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_aggregate_context	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_user_data	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_context_db_handle	✅ Yes		unqualified	
+User-Defined Functions	sqlite3_get_auxdata	❌ No		unqualified	
+User-Defined Functions	sqlite3_set_auxdata	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_null	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_result_int	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_int64	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_result_double	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_result_text	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_result_text16	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_text64	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_blob	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_result_blob64	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_value	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_pointer	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_zeroblob	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_zeroblob64	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_error	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_result_error16	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_error_code	❌ No		unqualified	
+User-Defined Functions	sqlite3_result_error_nomem	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_result_error_toobig	❌ No	Stub	unqualified	
+User-Defined Functions	sqlite3_result_subtype	❌ No		unqualified	
+Collation Functions	sqlite3_create_collation	❌ No		unqualified	
+Collation Functions	sqlite3_create_collation_v2	❌ No	Stub	unqualified	
+Collation Functions	sqlite3_create_collation16	❌ No		unqualified	
+Collation Functions	sqlite3_collation_needed	❌ No		unqualified	
+Collation Functions	sqlite3_collation_needed16	❌ No		unqualified	
+Collation Functions	sqlite3_stricmp	✅ Yes		unqualified	
+Collation Functions	sqlite3_strnicmp	✅ Yes		unqualified	
+Backup API	sqlite3_backup_init	❌ No	Stub	unqualified	
+Backup API	sqlite3_backup_step	❌ No	Stub	unqualified	
+Backup API	sqlite3_backup_finish	❌ No	Stub	unqualified	
+Backup API	sqlite3_backup_remaining	❌ No	Stub	unqualified	
+Backup API	sqlite3_backup_pagecount	❌ No	Stub	unqualified	
+BLOB I/O	sqlite3_blob_open	❌ No	Stub	unqualified	
+BLOB I/O	sqlite3_blob_close	❌ No	Stub	unqualified	
+BLOB I/O	sqlite3_blob_bytes	❌ No	Stub	unqualified	
+BLOB I/O	sqlite3_blob_read	❌ No	Stub	unqualified	
+BLOB I/O	sqlite3_blob_write	❌ No	Stub	unqualified	
+BLOB I/O	sqlite3_blob_reopen	❌ No		unqualified	
+WAL Functions	sqlite3_wal_checkpoint	✅ Yes		unqualified	
+WAL Functions	sqlite3_wal_checkpoint_v2	✅ Yes		unqualified	
+WAL Functions	sqlite3_wal_autocheckpoint	❌ No		unqualified	
+WAL Functions	sqlite3_wal_hook	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+Utility Functions	sqlite3_libversion	✅ Yes	"Returns ""3.50.4"""	unqualified	
+Utility Functions	sqlite3_libversion_number	✅ Yes	Returns 3050004	unqualified	
+Utility Functions	sqlite3_sourceid	❌ No		unqualified	
+Utility Functions	sqlite3_threadsafe	✅ Yes	Returns 1	unqualified	
+Utility Functions	sqlite3_complete	✅ Yes		unqualified	
+Utility Functions	sqlite3_interrupt	✅ Yes		unqualified	
+Utility Functions	sqlite3_sleep	❌ No	Stub	unqualified	
+Utility Functions	sqlite3_randomness	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+Utility Functions	sqlite3_get_table	✅ Yes		unqualified	
+Utility Functions	sqlite3_free_table	✅ Yes		unqualified	
+Utility Functions	sqlite3_mprintf	❌ No		unqualified	
+Utility Functions	sqlite3_vmprintf	❌ No		unqualified	
+Utility Functions	sqlite3_snprintf	❌ No		unqualified	
+Utility Functions	sqlite3_vsnprintf	❌ No		unqualified	
+Utility Functions	sqlite3_strglob	❌ No		unqualified	
+Utility Functions	sqlite3_strlike	❌ No		unqualified	
+Table Metadata	sqlite3_table_column_metadata	✅ Yes		unqualified	
+Virtual Tables	sqlite3_create_module	❌ No		unqualified	
+Virtual Tables	sqlite3_create_module_v2	❌ No		unqualified	
+Virtual Tables	sqlite3_drop_modules	❌ No		unqualified	
+Virtual Tables	sqlite3_declare_vtab	❌ No		unqualified	
+Virtual Tables	sqlite3_overload_function	❌ No		unqualified	
+Virtual Tables	sqlite3_vtab_config	❌ No		unqualified	
+Virtual Tables	sqlite3_vtab_on_conflict	❌ No		unqualified	
+Virtual Tables	sqlite3_vtab_nochange	❌ No		unqualified	
+Virtual Tables	sqlite3_vtab_collation	❌ No		unqualified	
+Virtual Tables	sqlite3_vtab_distinct	❌ No		unqualified	
+Virtual Tables	sqlite3_vtab_in	❌ No		unqualified	
+Virtual Tables	sqlite3_vtab_in_first	❌ No		unqualified	
+Virtual Tables	sqlite3_vtab_in_next	❌ No		unqualified	
+Virtual Tables	sqlite3_vtab_rhs_value	❌ No		unqualified	
+Loadable Extensions	sqlite3_load_extension	❌ No		unqualified	
+Loadable Extensions	sqlite3_enable_load_extension	❌ No		unqualified	
+Loadable Extensions	sqlite3_auto_extension	❌ No		unqualified	
+Loadable Extensions	sqlite3_cancel_auto_extension	❌ No		unqualified	
+Loadable Extensions	sqlite3_reset_auto_extension	❌ No		unqualified	
+Serialization	sqlite3_serialize	❌ No	Stub	unqualified	
+Serialization	sqlite3_deserialize	❌ No	Stub	unqualified	
+Miscellaneous	sqlite3_keyword_count	❌ No		unqualified	
+Miscellaneous	sqlite3_keyword_name	❌ No		unqualified	
+Miscellaneous	sqlite3_keyword_check	❌ No		unqualified	
+Miscellaneous	sqlite3_txn_state	❌ No		unqualified	
+Miscellaneous	sqlite3_file_control	❌ No		unqualified	
+Miscellaneous	sqlite3_status	❌ No		unqualified	
+Miscellaneous	sqlite3_status64	❌ No		unqualified	
+Miscellaneous	sqlite3_test_control	❌ No	Testing only	unqualified	
+Miscellaneous	sqlite3_log	❌ No		unqualified	
+Turso-specific Extensions	libsql_wal_frame_count	✅ Yes	Get WAL frame count	unqualified	
+Turso-specific Extensions	libsql_wal_get_frame	✅ Yes	Extract frame from WAL	unqualified	
+Turso-specific Extensions	libsql_wal_insert_frame	✅ Yes	Insert frame into WAL	unqualified	
+Turso-specific Extensions	libsql_wal_disable_checkpoint	✅ Yes	Disable checkpointing	unqualified	
+SQLite VDBE opcodes	Add	✅ Yes		unqualified	
+SQLite VDBE opcodes	AddImm	✅ Yes		unqualified	
+SQLite VDBE opcodes	Affinity	✅ Yes		unqualified	
+SQLite VDBE opcodes	AggFinal	✅ Yes		unqualified	
+SQLite VDBE opcodes	AggStep	✅ Yes		unqualified	
+SQLite VDBE opcodes	AggValue	✅ Yes		unqualified	
+SQLite VDBE opcodes	And	✅ Yes		unqualified	
+SQLite VDBE opcodes	AutoCommit	✅ Yes		unqualified	
+SQLite VDBE opcodes	BitAnd	✅ Yes		unqualified	
+SQLite VDBE opcodes	BitNot	✅ Yes		unqualified	
+SQLite VDBE opcodes	BitOr	✅ Yes		unqualified	
+SQLite VDBE opcodes	Blob	✅ Yes		unqualified	
+SQLite VDBE opcodes	BeginSubrtn	✅ Yes		unqualified	
+SQLite VDBE opcodes	Cast	✅ Yes		unqualified	
+SQLite VDBE opcodes	Checkpoint	✅ Yes		unqualified	
+SQLite VDBE opcodes	Clear	❌ No		unqualified	
+SQLite VDBE opcodes	Close	✅ Yes		unqualified	
+SQLite VDBE opcodes	CollSeq	✅ Yes		unqualified	
+SQLite VDBE opcodes	Column	✅ Yes		unqualified	
+SQLite VDBE opcodes	Compare	✅ Yes		unqualified	
+SQLite VDBE opcodes	Concat	✅ Yes		unqualified	
+SQLite VDBE opcodes	Copy	✅ Yes		unqualified	
+SQLite VDBE opcodes	Count	✅ Yes		unqualified	
+SQLite VDBE opcodes	CreateBTree	✅ Yes		unqualified	
+SQLite VDBE opcodes	DecrJumpZero	✅ Yes		unqualified	
+SQLite VDBE opcodes	Delete	✅ Yes		unqualified	
+SQLite VDBE opcodes	Destroy	✅ Yes		unqualified	
+SQLite VDBE opcodes	Divide	✅ Yes		unqualified	
+SQLite VDBE opcodes	DropIndex	✅ Yes		unqualified	
+SQLite VDBE opcodes	DropTable	✅ Yes		unqualified	
+SQLite VDBE opcodes	DropTrigger	✅ Yes		unqualified	
+SQLite VDBE opcodes	EndCoroutine	✅ Yes		unqualified	
+SQLite VDBE opcodes	Eq	✅ Yes		unqualified	
+SQLite VDBE opcodes	Expire	❌ No		unqualified	
+SQLite VDBE opcodes	Explain	❌ No		unqualified	
+SQLite VDBE opcodes	FkCheck	✅ Yes		unqualified	
+SQLite VDBE opcodes	FkCounter	✅ Yes		unqualified	
+SQLite VDBE opcodes	FkIfZero	✅ Yes		unqualified	
+SQLite VDBE opcodes	Found	✅ Yes		unqualified	
+SQLite VDBE opcodes	Filter	✅ Yes		unqualified	
+SQLite VDBE opcodes	FilterAdd	✅ Yes		unqualified	
+SQLite VDBE opcodes	Function	✅ Yes		unqualified	
+SQLite VDBE opcodes	Ge	✅ Yes		unqualified	
+SQLite VDBE opcodes	Gosub	✅ Yes		unqualified	
+SQLite VDBE opcodes	Goto	✅ Yes		unqualified	
+SQLite VDBE opcodes	Gt	✅ Yes		unqualified	
+SQLite VDBE opcodes	Halt	✅ Yes		unqualified	
+SQLite VDBE opcodes	HaltIfNull	✅ Yes		unqualified	
+SQLite VDBE opcodes	IdxDelete	✅ Yes		unqualified	
+SQLite VDBE opcodes	IdxGE	✅ Yes		unqualified	
+SQLite VDBE opcodes	IdxInsert	✅ Yes		unqualified	
+SQLite VDBE opcodes	IdxLE	✅ Yes		unqualified	
+SQLite VDBE opcodes	IdxLT	✅ Yes		unqualified	
+SQLite VDBE opcodes	IdxRowid	✅ Yes		unqualified	
+SQLite VDBE opcodes	If	✅ Yes		unqualified	
+SQLite VDBE opcodes	IfNeg	✅ Yes		unqualified	
+SQLite VDBE opcodes	IfNot	✅ Yes		unqualified	
+SQLite VDBE opcodes	IfNullRow	✅ Yes		unqualified	
+SQLite VDBE opcodes	IfPos	✅ Yes		unqualified	
+SQLite VDBE opcodes	IfZero	❌ No		unqualified	
+SQLite VDBE opcodes	IncrVacuum	❌ No		unqualified	
+SQLite VDBE opcodes	Init	✅ Yes		unqualified	
+SQLite VDBE opcodes	InitCoroutine	✅ Yes		unqualified	
+SQLite VDBE opcodes	Insert	✅ Yes		unqualified	
+SQLite VDBE opcodes	Int64	✅ Yes		unqualified	
+SQLite VDBE opcodes	Integer	✅ Yes		unqualified	
+SQLite VDBE opcodes	IntegrityCk	✅ Yes		unqualified	
+SQLite VDBE opcodes	IsNull	✅ Yes		unqualified	
+SQLite VDBE opcodes	IsType	✅ Yes		unqualified	
+SQLite VDBE opcodes	IsUnique	❌ No		unqualified	
+SQLite VDBE opcodes	JournalMode	✅ Yes		unqualified	
+SQLite VDBE opcodes	Jump	✅ Yes		unqualified	
+SQLite VDBE opcodes	Last	✅ Yes		unqualified	
+SQLite VDBE opcodes	Le	✅ Yes		unqualified	
+SQLite VDBE opcodes	LoadAnalysis	❌ No		unqualified	
+SQLite VDBE opcodes	Lt	✅ Yes		unqualified	
+SQLite VDBE opcodes	MakeRecord	✅ Yes		unqualified	
+SQLite VDBE opcodes	MaxPgcnt	✅ Yes		unqualified	
+SQLite VDBE opcodes	MemMax	✅ Yes		unqualified	
+SQLite VDBE opcodes	Move	✅ Yes		unqualified	
+SQLite VDBE opcodes	Multiply	✅ Yes		unqualified	
+SQLite VDBE opcodes	MustBeInt	✅ Yes		unqualified	
+SQLite VDBE opcodes	Ne	✅ Yes		unqualified	
+SQLite VDBE opcodes	NewRowid	✅ Yes		unqualified	
+SQLite VDBE opcodes	Next	✅ Yes		unqualified	
+SQLite VDBE opcodes	Noop	✅ Yes		unqualified	
+SQLite VDBE opcodes	Not	✅ Yes		unqualified	
+SQLite VDBE opcodes	NotExists	✅ Yes		unqualified	
+SQLite VDBE opcodes	NotFound	✅ Yes		unqualified	
+SQLite VDBE opcodes	NotNull	✅ Yes		unqualified	
+SQLite VDBE opcodes	Null	✅ Yes		unqualified	
+SQLite VDBE opcodes	NullRow	✅ Yes		unqualified	
+SQLite VDBE opcodes	Once	✅ Yes		unqualified	
+SQLite VDBE opcodes	OpenAutoindex	✅ Yes		unqualified	
+SQLite VDBE opcodes	OpenDup	✅ Yes		unqualified	
+SQLite VDBE opcodes	OpenEphemeral	✅ Yes		unqualified	
+SQLite VDBE opcodes	OpenPseudo	✅ Yes		unqualified	
+SQLite VDBE opcodes	OpenRead	✅ Yes		unqualified	
+SQLite VDBE opcodes	OpenWrite	✅ Yes		unqualified	
+SQLite VDBE opcodes	Or	✅ Yes		unqualified	
+SQLite VDBE opcodes	Pagecount	✅ Yes		unqualified	
+SQLite VDBE opcodes	Param	❌ No		unqualified	
+SQLite VDBE opcodes	ParseSchema	✅ Yes		unqualified	
+SQLite VDBE opcodes	Permutation	❌ No		unqualified	
+SQLite VDBE opcodes	Prev	✅ Yes		unqualified	
+SQLite VDBE opcodes	Program	✅ Yes		unqualified	
+SQLite VDBE opcodes	ReadCookie	🚧 Partial	IncrementalVacuum cookie not supported	unqualified	
+SQLite VDBE opcodes	Real	✅ Yes		unqualified	
+SQLite VDBE opcodes	RealAffinity	✅ Yes		unqualified	
+SQLite VDBE opcodes	Remainder	✅ Yes		unqualified	
+SQLite VDBE opcodes	ResetCount	❌ No		unqualified	
+SQLite VDBE opcodes	ResetSorter	🚧 Partial	sorter cursors are not supported yet; only ephemeral tables are	unqualified	
+SQLite VDBE opcodes	ResultRow	✅ Yes		unqualified	
+SQLite VDBE opcodes	Return	✅ Yes		unqualified	
+SQLite VDBE opcodes	Rewind	✅ Yes		unqualified	
+SQLite VDBE opcodes	RowData	✅ Yes		unqualified	
+SQLite VDBE opcodes	RowId	✅ Yes		unqualified	
+SQLite VDBE opcodes	RowKey	❌ No		unqualified	
+SQLite VDBE opcodes	RowSetAdd	✅ Yes		unqualified	
+SQLite VDBE opcodes	RowSetRead	✅ Yes		unqualified	
+SQLite VDBE opcodes	RowSetTest	✅ Yes		unqualified	
+SQLite VDBE opcodes	Rowid	✅ Yes		unqualified	
+SQLite VDBE opcodes	SCopy	❌ No		unqualified	
+SQLite VDBE opcodes	Savepoint	✅ Yes		unqualified	
+SQLite VDBE opcodes	Seek	❌ No		unqualified	
+SQLite VDBE opcodes	SeekGe	✅ Yes		unqualified	
+SQLite VDBE opcodes	SeekGt	✅ Yes		unqualified	
+SQLite VDBE opcodes	SeekLe	✅ Yes		unqualified	
+SQLite VDBE opcodes	SeekLt	✅ Yes		unqualified	
+SQLite VDBE opcodes	SeekRowid	✅ Yes		unqualified	
+SQLite VDBE opcodes	SeekEnd	✅ Yes		unqualified	
+SQLite VDBE opcodes	Sequence	✅ Yes		unqualified	
+SQLite VDBE opcodes	SequenceTest	✅ Yes		unqualified	
+SQLite VDBE opcodes	SetCookie	✅ Yes		unqualified	
+SQLite VDBE opcodes	ShiftLeft	✅ Yes		unqualified	
+SQLite VDBE opcodes	ShiftRight	✅ Yes		unqualified	
+SQLite VDBE opcodes	SoftNull	✅ Yes		unqualified	
+SQLite VDBE opcodes	Sort	❌ No		unqualified	
+SQLite VDBE opcodes	SorterCompare	✅ Yes		unqualified	
+SQLite VDBE opcodes	SorterData	✅ Yes		unqualified	
+SQLite VDBE opcodes	SorterInsert	✅ Yes		unqualified	
+SQLite VDBE opcodes	SorterNext	✅ Yes		unqualified	
+SQLite VDBE opcodes	SorterOpen	✅ Yes		unqualified	
+SQLite VDBE opcodes	SorterSort	✅ Yes		unqualified	
+SQLite VDBE opcodes	String8	✅ Yes		unqualified	
+SQLite VDBE opcodes	Subtract	✅ Yes		unqualified	
+SQLite VDBE opcodes	TableLock	❌ No		unqualified	
+SQLite VDBE opcodes	Trace	❌ No		unqualified	
+SQLite VDBE opcodes	Transaction	✅ Yes		unqualified	
+SQLite VDBE opcodes	VBegin	✅ Yes		unqualified	
+SQLite VDBE opcodes	VColumn	✅ Yes		unqualified	
+SQLite VDBE opcodes	VCreate	✅ Yes		unqualified	
+SQLite VDBE opcodes	VDestroy	✅ Yes		unqualified	
+SQLite VDBE opcodes	VFilter	✅ Yes		unqualified	
+SQLite VDBE opcodes	VNext	✅ Yes		unqualified	
+SQLite VDBE opcodes	VOpen	✅ Yes		unqualified	
+SQLite VDBE opcodes	VRename	✅ Yes		unqualified	
+SQLite VDBE opcodes	VUpdate	✅ Yes		unqualified	
+SQLite VDBE opcodes	Vacuum	🚧 Partial		unqualified	
+SQLite VDBE opcodes	Variable	✅ Yes		unqualified	
+SQLite VDBE opcodes	Yield	✅ Yes		unqualified	
+SQLite VDBE opcodes	ZeroOrNull	✅ Yes		unqualified	
+[SQLite journaling modes](https://www.sqlite.org/pragma.html#pragma_journal_mode)	wal	✅ Yes		partial	journal-options.md; journal-busy.md
+[SQLite journaling modes](https://www.sqlite.org/pragma.html#pragma_journal_mode)	wal2	❌ No	experimental feature in sqlite	unqualified	
+UUID	uuid4()	✅ Yes	UUID version 4	unqualified	
+UUID	uuid4_str()	✅ Yes	UUID v4 string alias `gen_random_uuid()` for PG compatibility	unqualified	
+UUID	uuid7(X?)	✅ Yes	UUID version 7 (optional parameter for seconds since epoch)	unqualified	
+UUID	uuid7_timestamp_ms(X)	✅ Yes	Convert a UUID v7 to milliseconds since epoch	unqualified	
+UUID	uuid_str(X)	✅ Yes	Convert a valid UUID to string	unqualified	
+UUID	uuid_blob(X)	✅ Yes	Convert a valid UUID to blob	unqualified	
+regexp	regexp(pattern, source)	✅ Yes		unqualified	
+regexp	regexp_like(source, pattern)	✅ Yes		unqualified	
+regexp	regexp_substr(source, pattern)	✅ Yes		unqualified	
+regexp	regexp_capture(source, pattern[, n])	✅ Yes		unqualified	
+regexp	regexp_replace(source, pattern, replacement)	✅ Yes		unqualified	
+Vector	vector(x)	✅ Yes		unqualified	
+Vector	vector32(x)	✅ Yes		unqualified	
+Vector	vector64(x)	✅ Yes		unqualified	
+Vector	vector_extract(x)	✅ Yes		unqualified	
+Vector	vector_distance_cos(x, y)	✅ Yes		unqualified	
+Vector	vector_distance_l2(x, y)	✅ Yes	Euclidean distance	unqualified	
+Vector	vector_concat(x, y)	✅ Yes		unqualified	
+Vector	vector_slice(x, start_index, end_index)	✅ Yes		unqualified	
+Time	time_now()	✅ Yes		unqualified	
+Time	time_date(year, month, day[, hour, min, sec[, nsec[, offset_sec]]])	✅ Yes		unqualified	
+Time	time_get_year(t)	✅ Yes		unqualified	
+Time	time_get_month(t)	✅ Yes		unqualified	
+Time	time_get_day(t)	✅ Yes		unqualified	
+Time	time_get_hour(t)	✅ Yes		unqualified	
+Time	time_get_minute(t)	✅ Yes		unqualified	
+Time	time_get_second(t)	✅ Yes		unqualified	
+Time	time_get_nano(t)	✅ Yes		unqualified	
+Time	time_get_weekday(t)	✅ Yes		unqualified	
+Time	time_get_yearday(t)	✅ Yes		unqualified	
+Time	time_get_isoyear(t)	✅ Yes		unqualified	
+Time	time_get_isoweek(t)	✅ Yes		unqualified	
+Time	time_get(t, field)	✅ Yes		unqualified	
+Time	time_unix(sec[, nsec])	✅ Yes		unqualified	
+Time	time_milli(msec)	✅ Yes		unqualified	
+Time	time_micro(usec)	✅ Yes		unqualified	
+Time	time_nano(nsec)	✅ Yes		unqualified	
+Time	time_to_unix(t)	✅ Yes		unqualified	
+Time	time_to_milli(t)	✅ Yes		unqualified	
+Time	time_to_micro(t)	✅ Yes		unqualified	
+Time	time_to_nano(t)	✅ Yes		unqualified	
+Time	time_after(t, u)	✅ Yes		unqualified	
+Time	time_before(t, u)	✅ Yes		unqualified	
+Time	time_compare(t, u)	✅ Yes		unqualified	
+Time	time_equal(t, u)	✅ Yes		unqualified	
+Time	time_add(t, d)	✅ Yes		unqualified	
+Time	time_add_date(t, years[, months[, days]])	✅ Yes		unqualified	
+Time	time_sub(t, u)	✅ Yes		unqualified	
+Time	time_since(t)	✅ Yes		unqualified	
+Time	time_until(t)	✅ Yes		unqualified	
+Time	time_trunc(t, field)	✅ Yes		unqualified	
+Time	time_trunc(t, d)	✅ Yes		unqualified	
+Time	time_round(t, d)	✅ Yes		unqualified	
+Time	time_fmt_iso(t[, offset_sec])	✅ Yes		unqualified	
+Time	time_fmt_datetime(t[, offset_sec])	✅ Yes		unqualified	
+Time	time_fmt_date(t[, offset_sec])	✅ Yes		unqualified	
+Time	time_fmt_time(t[, offset_sec])	✅ Yes		unqualified	
+Time	time_parse(s)	✅ Yes		unqualified	
+Time	dur_ns()	✅ Yes		unqualified	
+Time	dur_us()	✅ Yes		unqualified	
+Time	dur_ms()	✅ Yes		unqualified	
+Time	dur_s()	✅ Yes		unqualified	
+Time	dur_m()	✅ Yes		unqualified	
+Time	dur_h()	✅ Yes		unqualified	
+Full-Text Search (FTS)	CREATE INDEX ... USING fts	✅ Yes	Turso-specific syntax	unqualified	
+Full-Text Search (FTS)	fts_match()	✅ Yes		unqualified	
+Full-Text Search (FTS)	fts_score()	✅ Yes	BM25 relevance scoring	unqualified	
+Full-Text Search (FTS)	fts_highlight()	✅ Yes		unqualified	
+Full-Text Search (FTS)	MATCH operator	✅ Yes		unqualified	
+Full-Text Search (FTS)	SQLite FTS3/FTS4/FTS5	❌ No	Use Turso FTS instead	unqualified	
+Full-Text Search (FTS)	snippet()	❌ No		unqualified	
+CSV	CSV virtual table	✅ Yes	`CREATE VIRTUAL TABLE ... USING csv(...)`	unqualified	
+Percentile	median(X)	✅ Yes		unqualified	
+Percentile	percentile(Y,P)	✅ Yes		unqualified	
+Percentile	percentile_cont(Y,P)	✅ Yes		unqualified	
+Percentile	percentile_disc(Y,P)	✅ Yes		unqualified	
+Table-Valued Functions	generate_series(start, stop[, step])	✅ Yes	All parameters supported	unqualified	
+Table-Valued Functions	carray()	❌ No	C-API specific	unqualified	
+Internal Virtual Tables	sqlite_dbpage	🚧 Partial	readonly, no attach support	unqualified	

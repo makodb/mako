@@ -1,0 +1,275 @@
+diff --git a/COMPAT.md b/COMPAT.md
+index 2dd296364..60157594a 100644
+--- a/COMPAT.md
++++ b/COMPAT.md
+@@ -601,7 +601,7 @@ Modifiers:
+ | sqlite3_bind_text64          | ❌ No      |         |
+ | sqlite3_bind_blob            | ✅ Yes     |         |
+ | sqlite3_bind_blob64          | ✅ Yes     | Checks the unsigned length before reading the buffer. |
+-| sqlite3_bind_value           | ❌ No      |         |
++| sqlite3_bind_value           | ✅ Yes     | Copies the current value without transferring its destructor or subtype. |
+ | sqlite3_bind_pointer         | ❌ No      |         |
+ | sqlite3_bind_zeroblob        | ❌ No      |         |
+ | sqlite3_bind_zeroblob64      | ❌ No      |         |
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 0500b8249..7b132ac7d 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -312,6 +312,8 @@ int sqlite3_bind_blob(sqlite3_stmt *_stmt, int _idx, const void *_blob, int _len
+ int sqlite3_bind_blob64(sqlite3_stmt *stmt, int index, const void *blob,
+                         sqlite3_uint64 length, void (*destroy)(void *));
+ 
++int sqlite3_bind_value(sqlite3_stmt *stmt, int index, const sqlite3_value *value);
++
+ int sqlite3_column_type(sqlite3_stmt *_stmt, int _idx);
+ 
+ int sqlite3_column_count(sqlite3_stmt *_stmt);
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 3e604cda2..76b2791f6 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -2532,6 +2532,61 @@ unsafe fn bind_blob_bytes(
+     bind_value(stmt, index, value, BindingOwner::new(blob, destructor))
+ }
+ 
++#[no_mangle]
++pub unsafe extern "C" fn sqlite3_bind_value(
++    stmt: *mut sqlite3_stmt,
++    idx: ffi::c_int,
++    value: *const ffi::c_void,
++) -> ffi::c_int {
++    let _api = unsafe { enter_stmt(stmt) };
++    if stmt.is_null() || value.is_null() {
++        return SQLITE_MISUSE;
++    }
++    let value_type = sqlite3_value_type(value.cast_mut());
++    match value_type {
++        SQLITE_NULL => return sqlite3_bind_null(stmt, idx),
++        SQLITE_INTEGER => {
++            return sqlite3_bind_int64(stmt, idx, sqlite3_value_int64(value.cast_mut()))
++        }
++        SQLITE_FLOAT => {
++            return sqlite3_bind_double(stmt, idx, sqlite3_value_double(value.cast_mut()))
++        }
++        SQLITE_TEXT | SQLITE_BLOB => {}
++        _ => unreachable!("SQLite values have one of the five storage classes"),
++    }
++    // Snapshot the input address before releasing the old binding. That release
++    // can call application code, so no Rust borrow of the input spans it.
++    let (data, len) = {
++        let input = &*(value as *const sqlite3_value);
++        let bytes = match &input.value {
++            Value::Text(text) => text.as_bytes(),
++            Value::Blob(_) if value_type == SQLITE_TEXT => {
++                let text = input.text.as_ref().expect("converted BLOB has text bytes");
++                &text[..text.len() - 1]
++            }
++            Value::Blob(bytes) => bytes.as_slice(),
++            _ => unreachable!("numeric and NULL values were bound above"),
++        };
++        (bytes.as_ptr(), bytes.len())
++    };
++    let index = match prepare_binding(stmt, idx) {
++        Ok(index) => index,
++        Err(rc) => return rc,
++    };
++    if let Err(rc) = check_binding_length(stmt, index, len, data.cast(), None) {
++        return rc;
++    }
++    let bytes = std::slice::from_raw_parts(data, len).to_vec();
++    // A binding owns its copy but does not inherit the source's destructor or
++    // JSON subtype. The source can be finalized or freed after this call.
++    let copied = if value_type == SQLITE_TEXT {
++        Value::Text(turso_core::types::Text::from_bytes(bytes))
++    } else {
++        Value::from_blob(bytes)
++    };
++    bind_value(stmt, index, copied, None)
++}
++
+ unsafe fn check_binding_length(
+     stmt: *mut sqlite3_stmt,
+     index: NonZeroUsize,
+diff --git a/bindings/c/tests/sqlite3_bind_value_tests.c b/bindings/c/tests/sqlite3_bind_value_tests.c
+new file mode 100644
+index 000000000..c2b157aea
+--- /dev/null
++++ b/bindings/c/tests/sqlite3_bind_value_tests.c
+@@ -0,0 +1,157 @@
++#include <sqlite3.h>
++#include <assert.h>
++#include <dlfcn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static int (*bind_value)(sqlite3_stmt *, int, const sqlite3_value *);
++static sqlite3 *db;
++static sqlite3_stmt *target;
++static int kind, state, input, conversion, limit;
++static int old_frees, input_frees, bound_rc, bound_error;
++static char bound_message[256];
++static const char old_value[] = "old";
++static const char *inputs[] = {
++    "NULL", "0", "-9223372036854775808", "9223372036854775807",
++    "1.25", "1e300", "''", "'hello'", "CAST(x'610062' AS TEXT)",
++    "CAST(x'61ff62' AS TEXT)", "x'610062'", "x''", "json('[1,2]')",
++    "'abcdefghijklmnopqrstuvwxyzABCDEFG'"
++};
++static const char *kinds[] = {"column", "copy", "callback", "owned", "stored"};
++static const char *states[] = {"ready", "range", "active", "null-stmt"};
++
++static void release_old(void *p) { assert(p == old_value); old_frees++; }
++static void release_input(void *p) { assert(p); input_frees++; free(p); }
++static void owned(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    int type = sqlite3_value_type(argv[0]);
++    if (type != SQLITE_TEXT && type != SQLITE_BLOB) {
++        sqlite3_result_value(ctx, argv[0]);
++        return;
++    }
++    const void *bytes = sqlite3_value_blob(argv[0]);
++    int len = sqlite3_value_bytes(argv[0]);
++    char *copy = malloc((size_t)len + 1); assert(copy);
++    if (len) memcpy(copy, bytes, (size_t)len);
++    copy[len] = 0;
++    if (type == SQLITE_TEXT) sqlite3_result_text(ctx, copy, len, release_input);
++    else sqlite3_result_blob(ctx, copy, len, release_input);
++}
++static void convert(sqlite3_value *value) {
++    switch (conversion) {
++        case 0: break;
++        case 1: (void)sqlite3_value_text(value); break;
++        case 2: (void)sqlite3_value_blob(value); break;
++        case 3: (void)sqlite3_value_int64(value); break;
++        case 4: (void)sqlite3_value_double(value); break;
++        case 5: (void)sqlite3_value_bytes(value); break;
++        default: assert(0);
++    }
++}
++static void apply(const sqlite3_value *value) {
++    int previous = sqlite3_limit(db, SQLITE_LIMIT_LENGTH, limit);
++    bound_rc = bind_value(state == 3 ? NULL : target, state == 1 ? 2 : 1, value);
++    bound_error = sqlite3_extended_errcode(db);
++    snprintf(bound_message, sizeof(bound_message), "%s", sqlite3_errmsg(db));
++    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, previous);
++}
++static void callback(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
++    assert(argc == 1);
++    convert(argv[0]); apply(argv[0]);
++    sqlite3_result_int(ctx, bound_rc);
++}
++static void hex(const void *data, int len) {
++    const unsigned char *p = data;
++    for (int i = 0; i < len; i++) printf("%02x", p[i]);
++}
++static void prefix(const char *phase) {
++    printf("{\"kind\":%d,\"state\":%d,\"input\":%d,\"conversion\":%d,"
++           "\"limit\":%d,\"phase\":\"%s\",\"old_frees\":%d,\"input_frees\":%d",
++           kind, state, input, conversion, limit, phase, old_frees, input_frees);
++}
++static void history(void) {
++    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 1024);
++    old_frees = input_frees = 0;
++    const char *query = kind == 4 ?
++        "INSERT INTO saved(v) VALUES(?1) RETURNING v, CASE WHEN typeof(v)='blob' THEN NULL ELSE json_array(v) END" :
++        "SELECT ?1, CASE WHEN typeof(?1)='blob' THEN NULL ELSE json_array(?1) END";
++    assert(sqlite3_prepare_v2(db, query, -1, &target, NULL) == SQLITE_OK);
++    assert(sqlite3_bind_text(target, 1, old_value, 3, release_old) == SQLITE_OK);
++    if (state == 2) assert(sqlite3_step(target) == SQLITE_ROW);
++    char sql[256];
++    const char *form = kind == 0 ? "SELECT %s" : (kind == 1 || kind == 4) ? "SELECT owned(%s)" :
++        kind == 2 ? "SELECT copy_bind(%s)" : "SELECT copy_bind(owned(%s))";
++    snprintf(sql, sizeof(sql), form, inputs[input]);
++    sqlite3_stmt *source = NULL;
++    assert(sqlite3_prepare_v2(db, sql, -1, &source, NULL) == SQLITE_OK);
++    assert(sqlite3_step(source) == SQLITE_ROW);
++    if (kind < 2 || kind == 4) {
++        sqlite3_value *value = sqlite3_column_value(source, 0);
++        assert(value);
++        if (kind == 1 || kind == 4) {
++            value = sqlite3_value_dup(value); assert(value);
++            convert(value);
++        }
++        /* An unprotected column value may be passed to bind_value directly;
++           conversions are restricted to a protected duplicate or callback input. */
++        apply(value);
++        if (kind == 1 || kind == 4) sqlite3_value_free(value);
++    } else assert(sqlite3_column_int(source, 0) == bound_rc);
++    prefix("bind");
++    printf(",\"rc\":%d,\"error\":%d,\"message\":\"", bound_rc, bound_error);
++    hex(bound_message, (int)strlen(bound_message)); puts("\"}");
++    assert(sqlite3_finalize(source) == SQLITE_OK);
++    int reset = sqlite3_reset(target);
++    int rc = sqlite3_step(target);
++    prefix("step"); printf(",\"reset\":%d,\"rc\":%d", reset, rc);
++    for (int col = 0; col < 2; col++) {
++        int type = rc == SQLITE_ROW ? sqlite3_column_type(target, col) : -1;
++        const void *data = rc == SQLITE_ROW ? sqlite3_column_blob(target, col) : NULL;
++        int len = rc == SQLITE_ROW ? sqlite3_column_bytes(target, col) : 0;
++        printf(",\"type%d\":%d,\"data%d\":\"", col, type, col); hex(data, len); putchar('"');
++    }
++    printf(",\"error\":%d}\n", sqlite3_extended_errcode(db));
++    int clear = sqlite3_clear_bindings(target);
++    int finalize = sqlite3_finalize(target); target = NULL;
++    prefix("cleanup"); printf(",\"clear\":%d,\"finalize\":%d,\"error\":%d}\n",
++                              clear, finalize, sqlite3_extended_errcode(db));
++    if (kind == 4) {
++        sqlite3_stmt *stored = NULL;
++        assert(sqlite3_prepare_v2(db, "SELECT v, CASE WHEN typeof(v)='blob' THEN NULL ELSE json_array(v) END FROM saved WHERE rowid=last_insert_rowid()", -1, &stored, NULL) == SQLITE_OK);
++        rc = sqlite3_step(stored); assert(rc == SQLITE_ROW);
++        prefix("stored");
++        for (int col = 0; col < 2; col++) {
++            int type = sqlite3_column_type(stored, col);
++            const void *data = sqlite3_column_blob(stored, col);
++            int len = sqlite3_column_bytes(stored, col);
++            printf(",\"type%d\":%d,\"data%d\":\"", col, type, col); hex(data, len); putchar('"');
++        }
++        puts("}");
++        assert(sqlite3_finalize(stored) == SQLITE_OK);
++    }
++}
++
++int main(int argc, char **argv) {
++    assert(argc == 2); setvbuf(stdout, NULL, _IONBF, 0);
++    *(void **)(&bind_value) = dlsym(RTLD_DEFAULT, "sqlite3_bind_value");
++    printf("{\"available\":%d}\n", bind_value != NULL);
++    if (!bind_value) return 0;
++    assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "owned", 1, SQLITE_UTF8, NULL, owned, NULL, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_create_function_v2(db, "copy_bind", 1, SQLITE_UTF8, NULL, callback, NULL, NULL, NULL) == SQLITE_OK);
++    assert(sqlite3_exec(db, "CREATE TABLE saved(v)", NULL, NULL, NULL) == SQLITE_OK);
++    const int limits[] = {0, 4, 32};
++    int groups = 0;
++    for (kind = 0; kind < 5; kind++) for (state = 0; state < 4; state++) {
++        char mode[64]; snprintf(mode, sizeof(mode), "%s-%s", kinds[kind], states[state]);
++        if (strcmp(argv[1], "all") && strcmp(argv[1], mode)) continue;
++        groups++;
++        for (input = 0; input < (int)(sizeof(inputs) / sizeof(inputs[0])); input++)
++        for (conversion = 0; conversion < (kind == 0 ? 1 : 6); conversion++)
++        for (int li = 0; li < 3; li++) { limit = limits[li]; history(); }
++    }
++    assert(groups);
++    assert(sqlite3_close(db) == SQLITE_OK);
++    return 0;
++}
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 12177573a..0a2244991 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -159,6 +159,15 @@ active statement can still retain those writes. Closing an invalidated handle
+ releases it. Subsequent read/write/reopen calls fail with `SQLITE_ABORT`, except
+ that invalid byte ranges continue to return `SQLITE_ERROR` first.
+ 
++## Value parameter bindings
++
++`sqlite3_bind_value` copies a protected value or an unprotected value returned
++by `sqlite3_column_value`. The bound value survives finalization of the source
++statement or release of a duplicated value. It preserves the current storage
++class, numeric value and text/BLOB bytes. JSON subtypes and source destructors
++are not transferred to the binding. The connection's value-length limit also
++applies to copied text and BLOB values.
++
+ ## BLOB parameter bindings
+ 
+ `sqlite3_bind_blob64` accepts an unsigned 64-bit byte count and checks it against

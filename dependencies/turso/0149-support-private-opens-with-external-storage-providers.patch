@@ -1,0 +1,628 @@
+From 5539be5322a17c2ff9e1feb904c49489846ae711 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 22:58:54 +0000
+Subject: [PATCH] capi: support private opens with external storage providers
+
+Decode SQLite URI modes without bypassing the persistent provider. Retain private and named memory handles, per-connection read-only access and temporary-file ownership through deferred close. Prevent native persistent attachments from private embedding connections.
+---
+ bindings/c/src/external_storage.rs   |  51 ++++--
+ bindings/c/src/lib.rs                |   4 -
+ bindings/c/src/open_options.rs       | 243 +++++++++++++++++++++++++++
+ core/attach.rs                       |  10 +-
+ core/connection.rs                   |  13 +-
+ core/database.rs                     |  56 +++++-
+ docs/sql-reference/compatibility.mdx |  27 +++
+ 7 files changed, 381 insertions(+), 23 deletions(-)
+ create mode 100644 bindings/c/src/open_options.rs
+
+diff --git a/bindings/c/src/external_storage.rs b/bindings/c/src/external_storage.rs
+index 270c709ba..926594233 100644
+--- a/bindings/c/src/external_storage.rs
++++ b/bindings/c/src/external_storage.rs
+@@ -1,8 +1,12 @@
+-//! An embedding application owns every database open in this build profile.
++//! An embedding application resolves persistent database names in this profile.
+ //! The provider reuses these C handles and their statement/close lifetimes.
+ use super::*;
+ use std::any::Any;
+ 
++#[path = "open_options.rs"]
++mod options;
++pub use options::OpenOptions;
++
+ /// Open flags and the optional VFS name are passed unchanged to the provider.
+ /// Failed opens retain their diagnostics and optional storage owner in a
+ /// closable C handle. They never construct a SQL engine connection.
+@@ -23,6 +27,14 @@ impl OpenError {
+         }
+     }
+ 
++    pub fn code(&self) -> i32 {
++        self.code
++    }
++
++    pub fn message(&self) -> &str {
++        &self.message
++    }
++
+     pub fn with_context(mut self, context: Arc<dyn Any + Send + Sync>) -> Self {
+         self.context = Some(context);
+         self
+@@ -42,8 +54,10 @@ impl OpenError {
+ 
+ static FACTORY: OnceLock<OpenFactory> = OnceLock::new();
+ 
+-/// Install one process-wide provider before opening a database. The external
+-/// profile rejects opens until installation and never falls back to a file.
++/// Install one process-wide provider before opening a persistent database.
++/// Before installation, only private opens are available. After installation,
++/// the provider controls all opens and may delegate private names to OpenOptions.
++/// Unknown persistent names never fall back to local database files.
+ pub fn install(factory: OpenFactory) -> Result<(), OpenFactory> {
+     FACTORY.set(factory)
+ }
+@@ -76,24 +90,30 @@ unsafe fn open(
+         return SQLITE_MISUSE;
+     }
+     *db_out = std::ptr::null_mut();
+-    if filename.is_null() {
+-        return SQLITE_MISUSE;
+-    }
+     let rc = sqlite3_initialize();
+     if rc != SQLITE_OK {
+         return rc;
+     }
+-    let Some(factory) = FACTORY.get() else {
+-        return OpenError::new(SQLITE_CANTOPEN, "no external storage provider installed")
+-            .publish(db_out);
++    let name = if filename.is_null() {
++        c":memory:"
++    } else {
++        CStr::from_ptr(filename)
+     };
+-    let name = CStr::from_ptr(filename);
+     let vfs = if vfs.is_null() {
+         None
+     } else {
+         Some(CStr::from_ptr(vfs))
+     };
+-    match factory(name, flags, vfs) {
++    let result = if let Some(factory) = FACTORY.get() {
++        factory(name, flags, vfs)
++    } else {
++        OpenOptions::parse(name, flags, vfs).and_then(|options| {
++            options.open_private()?.ok_or_else(|| {
++                OpenError::new(SQLITE_CANTOPEN, "no external storage provider installed")
++            })
++        })
++    };
++    match result {
+         Ok(handle) => {
+             *db_out = handle.into_raw();
+             SQLITE_OK
+@@ -172,9 +192,9 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn opens_require_a_provider_and_owner_survives_zombie_close() {
+-        // Only this test installs a factory. The provider contract owns every
+-        // filename in this build, including private names and URI strings.
++    fn persistent_opens_require_a_provider_and_owner_survives_zombie_close() {
++        // Only this test installs a factory. Once installed it controls every
++        // name, including private names and URI strings.
+         let temp = tempfile::tempdir().unwrap();
+         let path = temp.path().join("must-not-create.db");
+         let filename = CString::new(path.to_str().unwrap()).unwrap();
+@@ -197,7 +217,8 @@ mod tests {
+                 SQLITE_MISUSE
+             );
+             check_failed_handle(db, SQLITE_MISUSE);
+-            assert_eq!(sqlite3_open(std::ptr::null(), &mut db), SQLITE_MISUSE);
++            assert_eq!(sqlite3_open(std::ptr::null(), &mut db), SQLITE_CANTOPEN);
++            check_failed_handle(db, SQLITE_CANTOPEN);
+             assert_eq!(
+                 sqlite3_open(filename.as_ptr(), std::ptr::null_mut()),
+                 SQLITE_MISUSE
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 38ca2f9f8..91ccf6158 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+ use std::sync::{Arc, Mutex, OnceLock};
+ use tracing::trace;
+ use turso_core::{CheckpointMode, LimboError, Value};
+-#[cfg(any(not(feature = "external-storage"), test))]
+ use turso_core::{ConnectOpts, DatabaseOpts, SessionRole};
+ use turso_ext::Value as ExtValue;
+ 
+@@ -37,7 +36,6 @@ pub use text64::{
+ };
+ mod trace_callback;
+ use api_lock::{ApiGuard, ApiLock};
+-#[cfg(any(not(feature = "external-storage"), test))]
+ use turso_sqlite::SqliteDialect;
+ use turso_sqlite::{SQLITE_VERSION, SQLITE_VERSION_NUMBER};
+ 
+@@ -91,7 +89,6 @@ pub extern "C" fn turso_enable_experimental() {
+ }
+ 
+ /// Build `DatabaseOpts` respecting the global experimental flag.
+-#[cfg(not(feature = "external-storage"))]
+ fn default_db_opts() -> DatabaseOpts {
+     // Ordinary SQLite tables and attached databases are part of this binding's
+     // default SQL contract. Other experimental options keep their opt-in.
+@@ -1127,7 +1124,6 @@ pub unsafe extern "C" fn sqlite3_open_v2(
+     }
+ }
+ 
+-#[cfg(not(feature = "external-storage"))]
+ fn temp_database_path() -> std::path::PathBuf {
+     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+diff --git a/bindings/c/src/open_options.rs b/bindings/c/src/open_options.rs
+new file mode 100644
+index 000000000..f34e74a1c
+--- /dev/null
++++ b/bindings/c/src/open_options.rs
+@@ -0,0 +1,243 @@
++//! SQLite open-name decoding shared with embedding storage providers.
++use super::OpenError;
++use crate::*;
++
++pub struct OpenOptions {
++    pub filename: CString,
++    pub flags: i32,
++    pub vfs: Option<CString>,
++    uri: bool,
++}
++
++impl OpenOptions {
++    pub fn parse(name: &CStr, mut flags: i32, vfs: Option<&CStr>) -> Result<Self, OpenError> {
++        if !matches!(flags & 7, SQLITE_OPEN_READONLY | SQLITE_OPEN_READWRITE | 6) {
++            return Err(OpenError::new(SQLITE_MISUSE, "invalid SQLite access flags"));
++        }
++        if flags & SQLITE_OPEN_PRIVATECACHE != 0 {
++            flags &= !SQLITE_OPEN_SHAREDCACHE;
++        }
++        let mut vfs = vfs.map(CStr::to_owned);
++        let uri = flags & SQLITE_OPEN_URI != 0 && name.to_bytes().starts_with(b"file:");
++        let filename = if uri {
++            let mut path = &name.to_bytes()[5..];
++            if let Some(authority) = path.strip_prefix(b"//") {
++                let end = authority
++                    .iter()
++                    .position(|&b| b == b'/')
++                    .unwrap_or(authority.len());
++                if end != 0 && &authority[..end] != b"localhost" {
++                    return Err(OpenError::new(
++                        SQLITE_ERROR,
++                        format!(
++                            "invalid uri authority: {}",
++                            String::from_utf8_lossy(&authority[..end])
++                        ),
++                    ));
++                }
++                path = &authority[end..];
++            }
++            let end = path.iter().position(|&b| b == b'#').unwrap_or(path.len());
++            path = &path[..end];
++            let (path, query) = match path.iter().position(|&b| b == b'?') {
++                Some(pos) => (&path[..pos], &path[pos + 1..]),
++                None => (path, &b""[..]),
++            };
++            for option in query.split(|&b| b == b'&') {
++                let (key, value) = match option.iter().position(|&b| b == b'=') {
++                    Some(pos) => (&option[..pos], &option[pos + 1..]),
++                    None => (option, &b""[..]),
++                };
++                let key = decode(key);
++                let value = decode(value);
++                let (kind, mask, mode) = match key.as_slice() {
++                    b"vfs" => {
++                        vfs = Some(CString::new(value).expect("decoded URI has no NUL"));
++                        continue;
++                    }
++                    b"mode" => (
++                        "access",
++                        SQLITE_OPEN_READONLY
++                            | SQLITE_OPEN_READWRITE
++                            | SQLITE_OPEN_CREATE
++                            | SQLITE_OPEN_MEMORY,
++                        match value.as_slice() {
++                            b"ro" => 1,
++                            b"rw" => 2,
++                            b"rwc" => 6,
++                            b"memory" => SQLITE_OPEN_MEMORY,
++                            _ => 0,
++                        },
++                    ),
++                    b"cache" => (
++                        "cache",
++                        SQLITE_OPEN_SHAREDCACHE | SQLITE_OPEN_PRIVATECACHE,
++                        match value.as_slice() {
++                            b"shared" => SQLITE_OPEN_SHAREDCACHE,
++                            b"private" => SQLITE_OPEN_PRIVATECACHE,
++                            _ => 0,
++                        },
++                    ),
++                    _ => continue,
++                };
++                if mode == 0 {
++                    return Err(OpenError::new(
++                        SQLITE_ERROR,
++                        format!("no such {kind} mode: {}", String::from_utf8_lossy(&value)),
++                    ));
++                }
++                let limit = if kind == "cache" { mask } else { flags & mask };
++                if mode & !SQLITE_OPEN_MEMORY > limit {
++                    return Err(OpenError::new(
++                        SQLITE_PERM,
++                        format!(
++                            "{kind} mode not allowed: {}",
++                            String::from_utf8_lossy(&value)
++                        ),
++                    ));
++                }
++                flags = (flags & !mask) | mode;
++            }
++            CString::new(decode(path)).expect("decoded URI has no NUL")
++        } else {
++            flags &= !SQLITE_OPEN_URI;
++            name.to_owned()
++        };
++        Ok(Self {
++            filename,
++            flags,
++            vfs,
++            uri,
++        })
++    }
++
++    /// Returns None for persistent names. The caller must resolve those names
++    /// through its own storage provider; this never opens a caller-named file.
++    pub fn open_private(&self) -> Result<Option<sqlite3>, OpenError> {
++        let memory =
++            self.flags & SQLITE_OPEN_MEMORY != 0 || self.filename.as_bytes() == b":memory:";
++        let temporary = self.filename.as_bytes().is_empty();
++        if !memory && !temporary {
++            return Ok(None);
++        }
++        if let Some(vfs) = &self.vfs {
++            return Err(OpenError::new(
++                SQLITE_ERROR,
++                format!("no such vfs: {}", vfs.to_string_lossy()),
++            ));
++        }
++        let readonly = self.flags & SQLITE_OPEN_READONLY != 0;
++        let shared = memory && self.uri && !temporary && self.flags & SQLITE_OPEN_SHAREDCACHE != 0;
++        let mut temp_path = None;
++        let result = (|| -> turso_core::Result<sqlite3> {
++            let db = if shared {
++                // Encode arbitrary C filename bytes without merging distinct
++                // non-UTF-8 names in the core's string-keyed memory registry.
++                let mut name = String::from("sqlite-c-memory:");
++                for byte in self.filename.as_bytes() {
++                    use std::fmt::Write;
++                    write!(name, "{byte:02x}").expect("write to string");
++                }
++                turso_core::Database::open_shared_memory_with_opts(
++                    &name,
++                    Arc::new(SqliteDialect),
++                    default_db_opts(),
++                )?
++            } else if memory {
++                turso_core::Database::open_file_with_flags(
++                    Arc::new(turso_core::MemoryIO::new()),
++                    ":memory:",
++                    turso_core::OpenFlags::default(),
++                    default_db_opts(),
++                    None,
++                    Arc::new(SqliteDialect),
++                )?
++            } else {
++                // Reserve the generated path before the pager opens it. A
++                // collision must not overwrite a file left by another process.
++                let path = loop {
++                    let path = temp_database_path();
++                    match std::fs::OpenOptions::new()
++                        .write(true)
++                        .create_new(true)
++                        .open(&path)
++                    {
++                        Ok(_) => break path,
++                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
++                        Err(error) => return Err(turso_core::io_error(error, "open")),
++                    }
++                };
++                temp_path = Some(path.clone());
++                turso_core::Database::open_file_with_flags(
++                    Arc::new(turso_core::PlatformIO::new()?),
++                    path.to_str().ok_or_else(|| {
++                        turso_core::LimboError::InvalidArgument("invalid temporary path".into())
++                    })?,
++                    turso_core::OpenFlags::default(),
++                    default_db_opts(),
++                    None,
++                    Arc::new(SqliteDialect),
++                )?
++            };
++            let connection = db.connect(
++                ConnectOpts::new(SessionRole::Superuser)
++                    .with_readonly(readonly)
++                    .with_temporary_main(temporary && !memory)
++                    .with_private_attachments_only(true),
++            )?;
++            Ok(sqlite3::new(
++                db.io.clone(),
++                db,
++                connection,
++                CString::default(),
++            ))
++        })();
++        match result {
++            Ok(handle) => {
++                handle.inner.lock().unwrap().temp_path = temp_path;
++                Ok(Some(handle))
++            }
++            Err(error) => {
++                if let Some(path) = temp_path {
++                    for suffix in ["", "-wal", "-shm"] {
++                        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
++                    }
++                }
++                Err(OpenError::new(
++                    error.sqlite_result_code(),
++                    error.to_string(),
++                ))
++            }
++        }
++    }
++}
++
++fn decode(input: &[u8]) -> Vec<u8> {
++    let mut output = Vec::with_capacity(input.len());
++    let mut index = 0;
++    while index < input.len() {
++        if input[index] == b'%' && index + 2 < input.len() {
++            if let (Some(hi), Some(lo)) = (hex(input[index + 1]), hex(input[index + 2])) {
++                let byte = hi * 16 + lo;
++                if byte == 0 {
++                    break;
++                }
++                output.push(byte);
++                index += 3;
++                continue;
++            }
++        }
++        output.push(input[index]);
++        index += 1;
++    }
++    output
++}
++
++fn hex(byte: u8) -> Option<u8> {
++    match byte {
++        b'0'..=b'9' => Some(byte - b'0'),
++        b'a'..=b'f' => Some(byte - b'a' + 10),
++        b'A'..=b'F' => Some(byte - b'A' + 10),
++        _ => None,
++    }
++}
+diff --git a/core/attach.rs b/core/attach.rs
+index 032ec2a8a..cd91df549 100644
+--- a/core/attach.rs
++++ b/core/attach.rs
+@@ -458,7 +458,15 @@ impl Connection {
+                 .into());
+             }
+         }
+-        let private = self.logical_session.is_some() && matches!(path, ":memory:" | "");
++        let restricted = self.private_attachments_only.load(Ordering::Relaxed);
++        if restricted && !matches!(path, ":memory:" | "") {
++            return Err(LimboError::InvalidArgument(
++                "persistent attachments require an external catalog connection".into(),
++            )
++            .into());
++        }
++        let private =
++            (restricted || self.logical_session.is_some()) && matches!(path, ":memory:" | "");
+         if self.logical_session.is_some() && !private {
+             if !matches!(state, AttachDatabaseState::Start) {
+                 return Err(LimboError::InternalError("logical attachment already completed".into()).into());
+diff --git a/core/connection.rs b/core/connection.rs
+index 95577275e..4f600a4f3 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -478,6 +478,9 @@ pub struct Connection {
+     pub(crate) total_changes: AtomicI64,
+     pub syms: parking_lot::RwLock<SymbolTable>,
+     pub(super) _shared_cache: bool,
++    pub(super) main_readonly: AtomicBool,
++    pub(super) main_temporary: AtomicBool,
++    pub(super) private_attachments_only: AtomicBool,
+     pub(super) cache_size: AtomicI32,
+     /// Page size from the last `PRAGMA page_size` on any database of this connection, or 0.
+     /// Like SQLite's `db->nextPagesize`, `VACUUM INTO` uses it for the output database.
+@@ -3266,7 +3269,9 @@ impl Connection {
+     /// Check if a specific attached database is read only or not, by its index
+     pub fn is_readonly(&self, index: usize) -> bool {
+         match index {
+-            crate::MAIN_DB_ID => self.db.is_readonly(),
++            crate::MAIN_DB_ID => {
++                self.main_readonly.load(Ordering::Relaxed) || self.db.is_readonly()
++            }
+             crate::TEMP_DB_ID => self
+                 .temp
+                 .database
+@@ -4354,7 +4359,11 @@ impl Connection {
+         let mut databases = Vec::new();
+ 
+         // Add main database (always seq=0, name="main")
+-        let main_path = Self::get_canonical_path_for_database(&self.db);
++        let main_path = if self.main_temporary.load(Ordering::Relaxed) {
++            String::new()
++        } else {
++            Self::get_canonical_path_for_database(&self.db)
++        };
+         databases.push((MAIN_DB_ID, "main".to_string(), main_path));
+ 
+         // SQLite only exposes the temp schema in database_list after it has
+diff --git a/core/database.rs b/core/database.rs
+index 3510c8b6f..2f4b9a6ec 100644
+--- a/core/database.rs
++++ b/core/database.rs
+@@ -591,6 +591,9 @@ enum StatsRefresh {
+ #[derive(Clone)]
+ pub struct ConnectOpts {
+     role: SessionRole,
++    readonly: bool,
++    temporary_main: bool,
++    private_attachments_only: bool,
+     encryption_key: Option<EncryptionKey>,
+     page_codec: Option<Arc<dyn PageCodec>>,
+ }
+@@ -601,11 +604,35 @@ impl ConnectOpts {
+     pub fn new(role: SessionRole) -> Self {
+         Self {
+             role,
++            readonly: false,
++            temporary_main: false,
++            private_attachments_only: false,
+             encryption_key: None,
+             page_codec: None,
+         }
+     }
+ 
++    /// Restricts writes to main for this connection. TEMP and attached
++    /// databases retain their own access policy.
++    pub fn with_readonly(mut self, readonly: bool) -> Self {
++        self.readonly = readonly;
++        self
++    }
++
++    /// Reports an empty main filename for a temporary database. The caller
++    /// owns removal of its backing files after the final connection owner closes.
++    pub fn with_temporary_main(mut self, temporary: bool) -> Self {
++        self.temporary_main = temporary;
++        self
++    }
++
++    /// Prevents an embedding's private connection from bypassing its persistent
++    /// storage provider through native file attachments.
++    pub fn with_private_attachments_only(mut self, restricted: bool) -> Self {
++        self.private_attachments_only = restricted;
++        self
++    }
++
+     /// Sets the key used to open an encrypted database. Use this when the key
+     /// is known at connect time.
+     pub fn with_encryption_key(mut self, encryption_key: Option<EncryptionKey>) -> Self {
+@@ -1067,6 +1094,15 @@ impl Database {
+     /// matching SQLite's `file:name?mode=memory&cache=shared` semantics.
+     #[cfg(feature = "fs")]
+     pub fn open_shared_memory(name: &str, dialect: Arc<dyn Dialect>) -> Result<Arc<Database>> {
++        Self::open_shared_memory_with_opts(name, dialect, DatabaseOpts::new())
++    }
++
++    #[cfg(feature = "fs")]
++    pub fn open_shared_memory_with_opts(
++        name: &str,
++        dialect: Arc<dyn Dialect>,
++        opts: DatabaseOpts,
++    ) -> Result<Arc<Database>> {
+         let key = DatabaseKey::SharedMemory(name.to_string());
+ 
+         {
+@@ -1081,7 +1117,11 @@ impl Database {
+         }
+         // `:memory:` paths bypass DATABASE_MANAGER internally, so no deadlock.
+         let io: Arc<dyn IO> = Arc::new(MemoryIO::new());
+-        let db = Self::open_file(io, ":memory:", dialect.clone())?;
++        let db = Self::open(
++            io,
++            ":memory:",
++            OpenOptions::new(dialect.clone()).db_opts(opts),
++        )?;
+ 
+         let mut registry = DATABASE_MANAGER.lock();
+         if let Some(RegistryEntry::Ready(weak)) = registry.get(&key) {
+@@ -1852,6 +1892,9 @@ impl Database {
+                     let conn = db._connect(
+                         ConnectOpts {
+                             role: SessionRole::Superuser,
++                            readonly: false,
++                            temporary_main: false,
++                            private_attachments_only: false,
+                             encryption_key: state.encryption_key.clone(),
+                             page_codec: page_codec.clone(),
+                         },
+@@ -1982,6 +2025,9 @@ impl Database {
+                             state.mvcc_bootstrap_conn = Some(db._connect(
+                                 ConnectOpts {
+                                     role: SessionRole::Superuser,
++                                    readonly: false,
++                                    temporary_main: false,
++                                    private_attachments_only: false,
+                                     encryption_key: state.encryption_key.clone(),
+                                     page_codec: page_codec.clone(),
+                                 },
+@@ -2994,6 +3040,11 @@ impl Database {
+             default_cache_size,
+             context,
+         )?;
++        conn.main_readonly.store(opts.readonly, Ordering::Relaxed);
++        conn.main_temporary
++            .store(opts.temporary_main, Ordering::Relaxed);
++        conn.private_attachments_only
++            .store(opts.private_attachments_only, Ordering::Relaxed);
+         if stats == StatsRefresh::Blocking {
+             refresh_analyze_stats(&conn);
+             conn.pager.load().finish_connection_setup();
+@@ -3096,6 +3147,9 @@ impl Database {
+             total_changes: AtomicI64::new(0),
+             syms: parking_lot::RwLock::new(SymbolTable::new()),
+             _shared_cache: false,
++            main_readonly: AtomicBool::new(false),
++            main_temporary: AtomicBool::new(false),
++            private_attachments_only: AtomicBool::new(false),
+             cache_size: AtomicI32::new(default_cache_size),
+             next_page_size: AtomicU32::new(0),
+             wal_auto_actions: AtomicU8::new(WalAutoActions::all_enabled().bits()),
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index 1177af5e2..1662e22eb 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -319,3 +319,30 @@ comparisons; resuming can reread earlier records. Large records are
+ read and staged as complete records, so a step's copied-byte budget does not yet
+ bound all storage I/O. Allocation failures, asynchronous provider retries and
+ physical SQLite page accounting need further work.
++
++## External storage opens
++
++The external-storage C build supports private opens before a persistent storage
++provider is installed. After installation the provider receives every open and
++can use `external_storage::OpenOptions` to decode SQLite names and flags and
++construct private handles. Persistent names always remain the provider's
++responsibility; an unknown name does not create a local database file.
++
++Private opens include `:memory:`, a null filename, `SQLITE_OPEN_MEMORY`, URI
++`mode=memory`, and the empty filename. An empty filename owns a temporary file
++until its final handle, statement, BLOB or backup owner closes. Public filename
++queries report an empty string. URI parsing handles percent escapes, local
++URI authorities, fragments, access modes and cache selection. Invalid options
++and access escalation return SQLite error codes and closable diagnostic handles.
++
++URI memory databases with `cache=shared` share their contents by decoded name
++and disappear after their final owner closes. Other private opens are independent.
++Read-only access applies to main on the selected connection and still permits
++TEMP writes. Private connections can attach private memory databases. Persistent
++attachments from those connections require an external catalog integration and
++currently fail rather than opening a local persistent file.
++
++Compatibility remains partial. Native shared-cache table locking, journal-mode
++parity, URI options interpreted by a VFS, custom VFS selection and allocation
++failures require further work. These private endpoints do not use a distributed
++storage provider or establish its durability and recovery guarantees.
+-- 
+2.43.0
+

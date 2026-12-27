@@ -18,6 +18,8 @@ use std::{
     time::Duration,
 };
 
+use crate::local_call;
+
 enum WorkKind {
     Participant(Request),
     Transaction(TransactionRequest),
@@ -95,6 +97,10 @@ impl ParticipantService {
             .spawn(move || {
                 let mut recovered_term = None;
                 while !stopped.load(Ordering::Acquire) {
+                    if let Some(store) = weak.upgrade().and_then(|service| service.store.upgrade()) {
+                        if let Err(error) = store.read_views.sweep() { store.fence(error); }
+                        if let Err(error) = store.connections.sweep() { store.fence(error); }
+                    }
                     let work = match receive.recv_timeout(Duration::from_millis(100)) {
                         Ok(work) => work,
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -106,6 +112,19 @@ impl ParticipantService {
                     let Some(store) = service.store.upgrade() else {
                         break;
                     };
+                    // These handles retain their original authority. Closing
+                    // one is safe even after that authority has been lost;
+                    // reads and renewal validate the retained permit themselves.
+                    if matches!(&work.message, Some(Message::ReadView(_))) {
+                        let Some(Message::ReadView(request)) = work.message else { unreachable!() };
+                        (work.respond)(Reply::ReadView(crate::read_view::process(&store, request)));
+                        continue;
+                    }
+                    if matches!(&work.message, Some(Message::ConnectionLease(_))) {
+                        let Some(Message::ConnectionLease(request)) = work.message else { unreachable!() };
+                        (work.respond)(Reply::ConnectionLease(crate::connection_lease::process(&store, request)));
+                        continue;
+                    }
                     let result = (|| {
                         store.health()?;
                         let status = store.log.replica_status(store.owner);
@@ -295,6 +314,10 @@ impl ParticipantService {
         Ok(sender)
     }
     fn restore(&self, store: &Store) -> Result<()> {
+        store.writer_claims.begin_recovery()?;
+        // Never hold the Claims mutex while clearing leases. A last payload
+        // reference releases its membership under that same admission mutex.
+        store.connections.clear();
         let entries = store.journal.entries()?;
         let mut streams = BTreeMap::new();
         // Restore every unresolved write lock before any foreground request.
@@ -336,6 +359,7 @@ impl ParticipantService {
         {
             prepared::local_decision(store, &entry.transaction, true)?;
         }
+        store.writer_claims.finish_recovery()?;
         Ok(())
     }
     fn enqueue(&self, stream: Stream, work: Work) {
@@ -464,6 +488,7 @@ impl Transport for LocalTransport {
         if endpoint != self.endpoint {
             return self.network.call(endpoint, message, timeout);
         }
+        let context = local_call::Context::capture(&message);
         let (send, receive) = mpsc::sync_channel(1);
         self.service.dispatch(
             message,
@@ -471,12 +496,10 @@ impl Transport for LocalTransport {
                 let _ = send.send(reply);
             }),
         );
-        receive
-            .recv_timeout(timeout)
-            .map_err(|_| Error::new(ErrorCode::Transport, "local participant deadline elapsed"))
+        context.receive(&receive, timeout)
     }
 }
-fn fresh_lease() -> Result<u64> {
+pub(crate) fn fresh_lease() -> Result<u64> {
     use std::io::Read;
     let mut bytes = [0; 8];
     std::fs::File::open("/dev/urandom")
@@ -663,7 +686,7 @@ impl RunningShard {
                                 "wrong migration owner",
                             )));
                         } else {
-                            crate::migration::dispatch(owner, operation, payload, respond);
+                            crate::migration::dispatch(&store, operation, payload, respond);
                         }
                     }
                     message @ (Message::ShardRegistry {..} | Message::ShardReplication {..}) => {

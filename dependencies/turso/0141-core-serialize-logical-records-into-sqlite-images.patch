@@ -1,0 +1,617 @@
+From 9fc8f19bcdf28109d9b40585271901289e7934e3 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Sun, 13 Dec 2026 18:25:09 +0000
+Subject: [PATCH] core: serialize logical records into sqlite images
+
+Implement the SQLite serialization ABI using stored logical record order and an isolated output pager. Keep source transactions and application callbacks intact. Qualify the shared Mako adapter tests over its KV model and both native engines. Document remaining allocation, callback and API compatibility work.
+---
+ COMPAT.md                            |   2 +-
+ bindings/c/include/sqlite3.h         |   3 +-
+ bindings/c/src/lib.rs                |  61 +++++-
+ core/lib.rs                          |   1 +
+ core/serialization.rs                | 272 +++++++++++++++++++++++++++
+ core/storage/btree.rs                |  31 ++-
+ core/storage/logical.rs              |  19 ++
+ core/vdbe/vacuum.rs                  |   2 +-
+ core/vdbe/vacuum/ptrmap.rs           |  33 ++--
+ docs/sql-reference/compatibility.mdx |  14 ++
+ 10 files changed, 412 insertions(+), 26 deletions(-)
+ create mode 100644 core/serialization.rs
+
+diff --git a/COMPAT.md b/COMPAT.md
+index bd01ceffd..00551f9d9 100644
+--- a/COMPAT.md
++++ b/COMPAT.md
+@@ -844,7 +844,7 @@ Modifiers:
+ 
+ | Interface              | Status  | Comment |
+ |------------------------|---------|---------|
+-| sqlite3_serialize      | ❌ No      | Stub    |
++| sqlite3_serialize      | 🟡 Partial | Logical record export and native page images; see the serialization compatibility notes |
+ | sqlite3_deserialize    | ❌ No      | Stub    |
+ 
+ ### Miscellaneous
+diff --git a/bindings/c/include/sqlite3.h b/bindings/c/include/sqlite3.h
+index 97978e112..6c65431be 100644
+--- a/bindings/c/include/sqlite3.h
++++ b/bindings/c/include/sqlite3.h
+@@ -212,7 +212,8 @@ int sqlite3_stmt_status(sqlite3_stmt *stmt, int op, int resetFlg);
+ 
+ sqlite3_stmt *sqlite3_next_stmt(sqlite3 *db, sqlite3_stmt *stmt);
+ 
+-int sqlite3_serialize(sqlite3 *_db, const char *_schema, void **_out, int *_out_bytes, unsigned int _flags);
++#define SQLITE_SERIALIZE_NOCOPY 1
++unsigned char *sqlite3_serialize(sqlite3 *db, const char *schema, int64_t *size, unsigned int flags);
+ 
+ int sqlite3_deserialize(sqlite3 *_db, const char *_schema, const void *_in_, int _in_bytes, unsigned int _flags);
+ 
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index ef404ab37..d94945149 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -22,8 +22,8 @@ pub use collation_factory::{
+     sqlite3_collation_needed, sqlite3_collation_needed16, sqlite3_create_collation,
+     sqlite3_create_collation16,
+ };
+-mod scalar;
+ mod prepare16;
++mod scalar;
+ pub use prepare16::{sqlite3_prepare16_v2, sqlite3_prepare16_v3};
+ mod text64;
+ pub use text64::{
+@@ -1886,15 +1886,60 @@ pub unsafe extern "C" fn sqlite3_next_stmt(
+ 
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_serialize(
+-    _db: *mut sqlite3,
+-    _schema: *const ffi::c_char,
+-    _out: *mut *mut ffi::c_void,
+-    _out_bytes: *mut ffi::c_int,
+-    _flags: ffi::c_uint,
+-) -> ffi::c_int {
+-    stub!();
++    db: *mut sqlite3,
++    schema: *const ffi::c_char,
++    size: *mut i64,
++    flags: ffi::c_uint,
++) -> *mut u8 {
++    let _api = enter_db(db);
++    if !size.is_null() {
++        *size = -1;
++    }
++    if db.is_null() {
++        return std::ptr::null_mut();
++    }
++    let connection = (*db).inner.lock().unwrap().connection();
++    let Some(connection) = connection else {
++        return std::ptr::null_mut();
++    };
++    let schema = if schema.is_null() {
++        "main"
++    } else {
++        match CStr::from_ptr(schema).to_str() {
++            Ok(name) => name,
++            Err(_) => return std::ptr::null_mut(),
++        }
++    };
++    let Ok(database) = connection.get_database_id_by_name(schema) else {
++        return std::ptr::null_mut();
++    };
++    if database == turso_core::TEMP_DB_ID && !connection.has_temp_database() {
++        return std::ptr::null_mut();
++    }
++    match connection.serialize(schema) {
++        Ok(image) => {
++            set_db_err_code(&mut (*db).inner.lock().unwrap(), SQLITE_OK);
++            if !size.is_null() {
++                *size = image.len() as i64;
++            }
++            if flags & SQLITE_SERIALIZE_NOCOPY != 0 {
++                return std::ptr::null_mut();
++            }
++            let result = sqlite3_malloc64(image.len() as u64).cast::<u8>();
++            if !result.is_null() {
++                std::ptr::copy_nonoverlapping(image.as_ptr(), result, image.len());
++            }
++            result
++        }
++        Err(error) => {
++            set_db_err(&mut (*db).inner.lock().unwrap(), error);
++            std::ptr::null_mut()
++        }
++    }
+ }
+ 
++pub const SQLITE_SERIALIZE_NOCOPY: ffi::c_uint = 1;
++
+ #[no_mangle]
+ pub unsafe extern "C" fn sqlite3_deserialize(
+     _db: *mut sqlite3,
+diff --git a/core/lib.rs b/core/lib.rs
+index e9bb086fb..c52fce65d 100644
+--- a/core/lib.rs
++++ b/core/lib.rs
+@@ -68,6 +68,7 @@ pub mod function;
+ mod functions;
+ mod incremental;
+ mod incremental_blob;
++mod serialization;
+ pub use incremental_blob::Blob;
+ mod info;
+ #[cfg(all(feature = "json", not(any(feature = "fuzz", feature = "bench"))))]
+diff --git a/core/serialization.rs b/core/serialization.rs
+new file mode 100644
+index 000000000..df6e426f4
+--- /dev/null
++++ b/core/serialization.rs
+@@ -0,0 +1,272 @@
++//! SQLite file images from the connection's current read view.
++use std::{collections::BTreeMap, sync::Arc};
++
++use crate::storage::btree::{BTreeCursor, BTreeKey};
++use crate::storage::logical::{Cookie, Tree};
++use crate::storage::pager::{CreateBTreeFlags, Pager};
++use crate::storage::sqlite3_ondisk::{PageSize, RawVersion, TextEncoding};
++use crate::translate::integrity_check::{logical_roots, IntegrityCheckOptions};
++use crate::types::ImmutableRecord;
++use crate::util::IOExt;
++use crate::{
++    Connection, Database, InternalStatementDriver, InternalStatementKind, LimboError, Numeric,
++    Result, StepResult, Value, IO,
++};
++
++impl Connection {
++    /// Return an owned SQLite image of this connection's view, including its
++    /// uncommitted changes. Logical records are copied without evaluating SQL
++    /// expressions, generated columns, constraints or triggers again.
++    pub fn serialize(self: &Arc<Self>, schema: &str) -> Result<Vec<u8>> {
++        self.check_logical_connection()?;
++        let database = self.get_database_id_by_name(schema)?;
++        let quoted = schema.replace('"', "\"\"");
++        // Keep one reader active while the cursor copy runs. The ordinary
++        // statement owner preserves existing transactions and releases only
++        // the read that this operation acquired.
++        // Match SQLite's helper so application function overrides cannot alter
++        // serialization. The embedding owns its trace-visible statement handle.
++        let mut reader =
++            self.serialization_statement(&format!("PRAGMA \"{quoted}\".page_count"))?;
++        loop {
++            match reader.step()? {
++                StepResult::Row => break,
++                StepResult::Done => {
++                    return Err(LimboError::InternalError("missing image reader".into()))
++                }
++                StepResult::Busy => return Err(LimboError::Busy),
++                StepResult::Interrupt => return Err(LimboError::Interrupt),
++                _ => self.db.io.step()?,
++            }
++        }
++        if self.logical_catalog(database).is_none()
++            && reader
++                .statement()
++                .row()
++                .is_some_and(|row| matches!(row.get_value(0), Value::Numeric(Numeric::Integer(0))))
++        {
++            reader.statement_mut().reset()?;
++            // SQLite materializes an empty database through a short write
++            // transaction. A refused BEGIN leaves its zero-page image intact.
++            if self.serialization_run("BEGIN IMMEDIATE").is_ok() {
++                let pager = self.get_pager_from_database_index(&database)?;
++                if let Err(error) = self.db.io.block(|| pager.maybe_allocate_page1()) {
++                    let _ = self.serialization_run("ROLLBACK");
++                    return Err(error);
++                }
++                self.serialization_run("COMMIT")?;
++            }
++            loop {
++                match reader.step()? {
++                    StepResult::Row => break,
++                    StepResult::Done => {
++                        return Err(LimboError::InternalError("missing image reader".into()))
++                    }
++                    StepResult::Busy => return Err(LimboError::Busy),
++                    StepResult::Interrupt => return Err(LimboError::Interrupt),
++                    _ => self.db.io.step()?,
++                }
++            }
++        }
++        let result = if self.logical_catalog(database).is_some() {
++            self.logical_image(database)
++        } else {
++            pager_image(&self.get_pager_from_database_index(&database)?)
++        };
++        let cleanup = loop {
++            match reader.step() {
++                Ok(StepResult::Done) => break Ok(()),
++                Ok(StepResult::Busy) => break Err(LimboError::Busy),
++                Ok(StepResult::Interrupt) => break Err(LimboError::Interrupt),
++                Err(error) => break Err(error),
++                Ok(StepResult::Row) => (),
++                _ => {
++                    if let Err(error) = self.db.io.step() {
++                        break Err(error);
++                    }
++                }
++            }
++        };
++        match (result, cleanup) {
++            (Err(error), _) => Err(error),
++            (_, Err(error)) => Err(error),
++            (result, Ok(())) => result,
++        }
++    }
++
++    fn serialization_statement(
++        self: &Arc<Self>,
++        sql: &str,
++    ) -> Result<Box<dyn InternalStatementDriver>> {
++        let statement = self.prepare_sqlite(sql)?;
++        let factory = self.internal_statement_factory.read().clone();
++        Ok(match factory {
++            Some(factory) => factory(statement, InternalStatementKind::Pragma),
++            None => Box::new(statement),
++        })
++    }
++
++    fn serialization_run(self: &Arc<Self>, sql: &str) -> Result<()> {
++        let mut statement = self.serialization_statement(sql)?;
++        loop {
++            match statement.step()? {
++                StepResult::Done => return Ok(()),
++                StepResult::Row => (),
++                StepResult::Busy => return Err(LimboError::Busy),
++                StepResult::Interrupt => return Err(LimboError::Interrupt),
++                _ => self.db.io.step()?,
++            }
++        }
++    }
++
++    fn logical_image(self: &Arc<Self>, database: usize) -> Result<Vec<u8>> {
++        let catalog = self
++            .logical_catalog(database)
++            .expect("logical image source");
++        let io = &self.db.io;
++        let page_size = catalog.page_size(None)?;
++        let mut roots = self.with_schema(database, |schema| {
++            logical_roots(
++                schema,
++                &IntegrityCheckOptions {
++                    max_errors: 1,
++                    table: None,
++                },
++            )
++        })?;
++        let mut seen = std::collections::BTreeSet::new();
++        roots.retain(|(root, _)| seen.insert(*root));
++        let target_io: Arc<dyn IO> = Arc::new(crate::MemoryIO::new());
++        let target_db = Database::open_file(target_io.clone(), ":memory:", self.db.dialect())?;
++        let target = target_db.connect(crate::ConnectOpts::new(crate::SessionRole::Superuser))?;
++        let pager = target.get_pager();
++        pager.set_initial_page_size(
++            PageSize::new(page_size)
++                .ok_or_else(|| LimboError::Corrupt("invalid image page size".into()))?,
++        )?;
++        let auto_vacuum = if io.block(|| catalog.read_cookie(Cookie::LargestRootPageNumber))? == 0 {
++            crate::storage::logical::AutoVacuumMode::None
++        } else if io.block(|| catalog.read_cookie(Cookie::IncrementalVacuum))? != 0 {
++            crate::storage::logical::AutoVacuumMode::Incremental
++        } else {
++            crate::storage::logical::AutoVacuumMode::Full
++        };
++        #[cfg(not(feature = "autovacuum"))]
++        if !matches!(auto_vacuum, crate::storage::logical::AutoVacuumMode::None) {
++            return Err(LimboError::InvalidArgument(
++                "auto-vacuum serialization requires the autovacuum build feature".into(),
++            ));
++        }
++        pager.persist_auto_vacuum_mode(match auto_vacuum {
++            crate::storage::logical::AutoVacuumMode::Incremental => {
++                crate::storage::logical::AutoVacuumMode::Full
++            }
++            mode => mode,
++        })?;
++        target.execute("BEGIN IMMEDIATE")?;
++        target_io.block(|| pager.maybe_allocate_page1())?;
++        let mut translated = BTreeMap::new();
++        translated.insert(1, 1);
++        for (root, kind) in &roots {
++            if translated.contains_key(root) {
++                continue;
++            }
++            let flags = match kind {
++                Tree::Table { .. } => CreateBTreeFlags::new_table(),
++                _ => CreateBTreeFlags::new_index(),
++            };
++            let destination = target_io.block(|| pager.btree_create(&flags))?;
++            translated.insert(*root, i64::from(destination));
++        }
++        // Copy the schema last so its root references use the allocated image
++        // addresses. The catalog's own rowids remain unchanged.
++        for (root, kind) in roots
++            .iter()
++            .filter(|(root, _)| *root != 1)
++            .chain(std::iter::once(&(1, Tree::Table { columns: 5 })))
++        {
++            let mut source = io.block(|| catalog.open_record_stream(*root, kind.clone()))?;
++            let info = match kind {
++                Tree::Table { .. } => None,
++                Tree::Index { info } | Tree::WithoutRowid { info, .. } => Some(info.clone()),
++            };
++            let mut destination =
++                BTreeCursor::new_with_index_info(pager.clone(), translated[root], 0, info);
++            while let Some(crate::storage::logical::RawRecord { rowid, mut record }) =
++                io.block(|| source.next_record())?
++            {
++                if *root == 1 {
++                    let mut values = record.get_values_owned()?;
++                    if let Some(Value::Numeric(Numeric::Integer(old))) = values.get_mut(3) {
++                        if *old > 0 {
++                            *old = *translated
++                                .get(old)
++                                .ok_or_else(|| LimboError::Corrupt("unknown image root".into()))?;
++                        }
++                    }
++                    record = ImmutableRecord::from_values(&values, values.len())?;
++                }
++                let key = if matches!(kind, Tree::Table { .. }) {
++                    BTreeKey::new_table_rowid(
++                        rowid.ok_or_else(|| LimboError::Corrupt("missing image rowid".into()))?,
++                        Some(&record),
++                    )
++                } else {
++                    BTreeKey::new_index_key(record.as_record_ref())
++                };
++                // Records already have their storage order. Append directly;
++                // this also avoids invoking application collations to sort them.
++                target_io.block(|| destination.append_raw_record(&key))?;
++            }
++        }
++        #[cfg(feature = "autovacuum")]
++        if !matches!(auto_vacuum, crate::storage::logical::AutoVacuumMode::None) {
++            let mut maps = crate::vdbe::vacuum::ptrmap::PointerMapBuild::from_roots(
++                translated.values().copied().collect(),
++            );
++            target_io.block(|| maps.step(self, &target))?;
++        }
++        let cookie = |which| io.block(|| catalog.read_cookie(which));
++        let schema_version = cookie(Cookie::SchemaVersion)? as u32;
++        let user_version = cookie(Cookie::UserVersion)? as i32;
++        let application_id = cookie(Cookie::ApplicationId)? as i32;
++        target_io.block(|| {
++            pager.with_header_mut(|header| {
++                header.schema_cookie = schema_version.into();
++                header.user_version = user_version.into();
++                header.application_id = application_id.into();
++                header.incremental_vacuum_enabled = u32::from(matches!(
++                    auto_vacuum,
++                    crate::storage::logical::AutoVacuumMode::Incremental
++                ))
++                .into();
++                header.text_encoding = TextEncoding::Utf8;
++                header.read_version = RawVersion(1);
++                header.write_version = RawVersion(1);
++            })
++        })?;
++        // Read the private dirty pages directly. Publishing a target SQL
++        // transaction would unnecessarily parse and execute the copied schema.
++        pager_image(&pager)
++    }
++}
++
++fn pager_image(pager: &Arc<Pager>) -> Result<Vec<u8>> {
++    let (pages, page_size) = pager
++        .io
++        .block(|| pager.with_header(|h| (h.database_size.get(), h.page_size.get())))?;
++    let length = (pages as usize)
++        .checked_mul(page_size as usize)
++        .ok_or(LimboError::TooBig)?;
++    let mut image = Vec::new();
++    image.try_reserve_exact(length)?;
++    for id in 1..=pages {
++        let (page, completion) = pager.io.block(|| pager.read_page(i64::from(id)))?;
++        if let Some(completion) = completion {
++            crate::types::IOCompletions(completion).wait(pager.io.as_ref())?;
++        }
++        let buffer = page.get_contents().buffer().expect("loaded image page");
++        image.extend_from_slice(buffer.as_slice());
++    }
++    Ok(image)
++}
+diff --git a/core/storage/btree.rs b/core/storage/btree.rs
+index 27321b65f..15a7fa604 100644
+--- a/core/storage/btree.rs
++++ b/core/storage/btree.rs
+@@ -1334,7 +1334,23 @@ impl BTreeCursor {
+         Self::new_with_index_info(pager, root_page, num_columns, None)
+     }
+ 
+-    fn new_with_index_info(
++    /// Append a record already ordered by the source storage. Used only while
++    /// constructing a private image, with no peer cursors or concurrent writes.
++    /// Do not seek back by key after balancing: that would invoke application
++    /// collations even though the input already has its stored order.
++    pub(crate) fn append_raw_record(&mut self, key: &BTreeKey) -> IOResultOr<()> {
++        self.check_rollback_error()?;
++        if !self.is_write_in_progress() {
++            return_if_io!(self.seek_end());
++        }
++        self.noted_payload = NotedPayload::NONE;
++        self.blob_cache.reset();
++        return_if_io!(self.insert_into_page(key, false));
++        self.invalidate_count_cache();
++        Ok(IOResult::Done(()))
++    }
++
++    pub(crate) fn new_with_index_info(
+         pager: Arc<Pager>,
+         root_page: i64,
+         _num_columns: usize,
+@@ -3251,7 +3267,7 @@ impl BTreeCursor {
+     /// Insert a record into the btree.
+     /// If the insert operation overflows the page, it will be split and the btree will be balanced.
+     #[cfg_attr(debug_assertions, instrument(skip_all, level = Level::DEBUG))]
+-    fn insert_into_page(&mut self, bkey: &BTreeKey) -> IOResultOr<()> {
++    fn insert_into_page(&mut self, bkey: &BTreeKey, restore_position: bool) -> IOResultOr<()> {
+         let record = bkey
+             .get_record()
+             .expect("expected record present on insert");
+@@ -3469,7 +3485,14 @@ impl BTreeCursor {
+             // if there was a balance triggered, the cursor position is invalid.
+             // it's probably not the greatest idea in the world to do this eagerly here,
+             // but at least it works.
+-            return_if_io!(self.restore_context());
++            if restore_position {
++                return_if_io!(self.restore_context());
++            } else {
++                self.clear_saved_seek()?;
++                self.set_has_record(false);
++                self.invalidate_record();
++                self.stack.clear();
++            }
+             // WriteState::Finish owns nothing: std::mem::forget it to skip the drop glue
+             std::mem::forget(std::mem::replace(&mut self.state, CursorState::None));
+         } else {
+@@ -7176,7 +7199,7 @@ impl CursorTrait for BTreeCursor {
+         self.blob_cache.reset();
+         // saveAllCursors at the head of sqlite3BtreeInsert (btree.c:9348).
+         return_if_io!(self.drive_pending_peer_save(key.maybe_rowid()));
+-        return_if_io!(self.insert_into_page(key));
++        return_if_io!(self.insert_into_page(key, true));
+         self.invalidate_count_cache();
+         if key.maybe_rowid().is_some() {
+             self.set_has_record(true);
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index 5c90cd660..0a3f11bde 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -16,6 +16,19 @@ pub use crate::types::{
+ };
+ pub use crate::vdbe::insn::Cookie;
+ 
++/// A stored record in tree order. Export must not reevaluate expressions or
++/// invoke application comparisons while traversing this stream.
++pub struct RawRecord {
++    pub rowid: Option<i64>,
++    pub record: ImmutableRecord,
++}
++
++pub trait RecordStream: Send {
++    /// The catalog's existing read view owns the stream. A failed or changed
++    /// transaction must fail this operation rather than restart its position.
++    fn next_record(&mut self) -> IOResultOr<Option<RawRecord>>;
++}
++
+ #[derive(Clone, Debug)]
+ pub enum Tree {
+     Table {
+@@ -272,6 +285,12 @@ pub trait Catalog: Send + Sync {
+         .into())
+     }
+     fn open_cursor(&self, tree: i64, kind: Tree) -> IOResultOr<Box<dyn CursorTrait>>;
++    fn open_record_stream(&self, _tree: i64, _kind: Tree) -> IOResultOr<Box<dyn RecordStream>> {
++        Err(crate::LimboError::InvalidArgument(
++            "raw record export is not implemented by this provider".into(),
++        )
++        .into())
++    }
+     fn create_tree(&self, index: bool) -> IOResultOr<i64>;
+     fn destroy_tree(&self, tree: i64) -> IOResultOr<()>;
+     fn clear_tree(&self, tree: i64) -> IOResultOr<u64>;
+diff --git a/core/vdbe/vacuum.rs b/core/vdbe/vacuum.rs
+index 043a0f6a3..e9abe4d87 100644
+--- a/core/vdbe/vacuum.rs
++++ b/core/vdbe/vacuum.rs
+@@ -1,5 +1,5 @@
+ #[cfg(feature = "autovacuum")]
+-mod ptrmap;
++pub(crate) mod ptrmap;
+ 
+ use crate::namespace::NamespaceId;
+ use crate::types::IOResultOr;
+diff --git a/core/vdbe/vacuum/ptrmap.rs b/core/vdbe/vacuum/ptrmap.rs
+index 322e69b67..ebe62d555 100644
+--- a/core/vdbe/vacuum/ptrmap.rs
++++ b/core/vdbe/vacuum/ptrmap.rs
+@@ -36,7 +36,7 @@ impl Kind {
+ }
+ 
+ #[derive(Default)]
+-pub(super) struct PointerMapBuild {
++pub(crate) struct PointerMapBuild {
+     initialized: bool,
+     page_count: u32,
+     page_size: usize,
+@@ -46,10 +46,18 @@ pub(super) struct PointerMapBuild {
+     map_written: bool,
+     page: Option<PageRef>,
+     progress_steps: u64,
++    supplied_roots: Option<Vec<i64>>,
+ }
+ 
+ impl PointerMapBuild {
+-    pub(super) fn step(&mut self, source: &Connection, target: &Connection) -> IOResultOr<()> {
++    pub(crate) fn from_roots(roots: Vec<i64>) -> Self {
++        Self {
++            supplied_roots: Some(roots),
++            ..Self::default()
++        }
++    }
++
++    pub(crate) fn step(&mut self, source: &Connection, target: &Connection) -> IOResultOr<()> {
+         let pager = target.pager.load();
+         if !self.initialized {
+             let (size, page_size, free) = crate::return_if_io!(pager.with_header(|h| (
+@@ -62,16 +70,19 @@ impl PointerMapBuild {
+             self.pending_byte_page = pager.pending_byte_page_id();
+             // A WITHOUT ROWID primary index can name the same root as its table.
+             // Deduplicate roots, but reject multiple owners discovered below them.
+-            let schema = target.schema.read();
+             self.push(1, Kind::Root, 0)?;
+-            for root in schema
+-                .all_tables()
+-                .filter_map(|table| match table.as_ref() {
+-                    Table::BTree(table) => Some(table.root_page),
+-                    _ => None,
+-                })
+-                .chain(schema.all_indexes().map(|index| index.root_page))
+-            {
++            let roots = self.supplied_roots.take().unwrap_or_else(|| {
++                let schema = target.schema.read();
++                schema
++                    .all_tables()
++                    .filter_map(|table| match table.as_ref() {
++                        Table::BTree(table) => Some(table.root_page),
++                        _ => None,
++                    })
++                    .chain(schema.all_indexes().map(|index| index.root_page))
++                    .collect()
++            });
++            for root in roots {
+                 if root > 0 {
+                     let root = u32::try_from(root).map_err(|_| {
+                         LimboError::Corrupt("VACUUM target root is out of range".into())
+diff --git a/docs/sql-reference/compatibility.mdx b/docs/sql-reference/compatibility.mdx
+index cccf9a384..baf98c069 100644
+--- a/docs/sql-reference/compatibility.mdx
++++ b/docs/sql-reference/compatibility.mdx
+@@ -235,3 +235,17 @@ Commit publication and savepoint snapshots use the surviving schema.
+ 
+ Tracing remains partial for direct refreshes of logical catalogs outside DDL.
+ Logical statement rollback still restores its schema cache earlier than SQLite.
++
++## Database serialization
++
++`sqlite3_serialize` can export the current connection view as an owned SQLite
++image, including uncommitted changes, ordinary tables, indexes and schema.
++Logical storage providers must implement the raw record stream contract. The
++copy preserves stored record order without running application collations or
++SQL functions. TEMP uses the connection's native pager.
++
++This support is partial. NOCOPY reports the size and returns NULL for storage
++without a contiguous image, but logical image sizing still allocates temporary
++storage. Allocation failures, empty-image trace resets, callback reentry, native
++MVCC and database encodings need further qualification. Deserialization and the
++online backup API remain unimplemented.
+-- 
+2.43.0
+

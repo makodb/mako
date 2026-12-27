@@ -1,0 +1,753 @@
+diff --git a/bindings/c/src/lib.rs b/bindings/c/src/lib.rs
+index 8a0969ba7..8debc49a8 100644
+--- a/bindings/c/src/lib.rs
++++ b/bindings/c/src/lib.rs
+@@ -3204,15 +3204,21 @@ pub unsafe extern "C" fn sqlite3_create_function_v2(
+         return SQLITE_ERROR;
+     }
+     let replacing = conn
+-        .get_syms_functions()
+-        .iter()
+-        .any(|(name, _, argc, _)| name.eq_ignore_ascii_case(func_name) && *argc == n_args);
++        .external_function_arity_matches(func_name, n_args)
++        .unwrap_or_else(|| {
++            turso_core::function::Func::builtin_registration_has_arity(func_name, n_args)
++        });
+     if replacing && conn.has_active_root_statement() {
+         let mut inner = (*db).inner.lock().unwrap();
+         return set_db_err_code(&mut inner, SQLITE_BUSY);
+     }
+     let key = (func_name.to_ascii_lowercase(), n_args);
+     let Some(func) = func else {
++        // Removing an absent arity must not reserve it or shadow a variadic
++        // callback. SQLite treats this deletion as a no-op.
++        if !replacing {
++            return SQLITE_OK;
++        }
+         conn.unregister_external_function(func_name, n_args);
+         let old = (*db).inner.lock().unwrap().scalar_callbacks.remove(&key);
+         if let Some(old) = old {
+diff --git a/core/connection.rs b/core/connection.rs
+index e1f563ae9..7eb1bea61 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -4602,6 +4602,19 @@ impl Connection {
+             .collect()
+     }
+ 
++    /// Whether the selected application registration has exactly this arity.
++    /// `None` permits builtin lookup. A deleted registration or a variadic
++    /// fallback returns `Some(false)` and still prevents builtin lookup.
++    pub fn external_function_arity_matches(&self, name: &str, argc: i32) -> Option<bool> {
++        let name = crate::util::normalize_ident(name);
++        let syms = self.syms.read();
++        let selected = syms
++            .functions
++            .get_key_value(&(name.clone(), argc))
++            .or_else(|| syms.functions.get_key_value(&(name, -1)))?;
++        Some(selected.0 .1 == argc && selected.1.is_some())
++    }
++
+     pub fn register_external_collation(
+         &self,
+         name: String,
+@@ -5417,12 +5430,35 @@ impl SymbolTable {
+         name: &str,
+         arg_count: usize,
+     ) -> Option<Arc<function::ExternalFunc>> {
++        self.function_registration(name, arg_count)
++            .cloned()
++            .flatten()
++    }
++
++    fn function_registration(
++        &self,
++        name: &str,
++        arg_count: usize,
++    ) -> Option<&Option<Arc<function::ExternalFunc>>> {
+         let name = crate::util::normalize_ident(name);
+         let argc = i32::try_from(arg_count).ok()?;
+         self.functions
+             .get(&(name.clone(), argc))
+             .or_else(|| self.functions.get(&(name, -1)))
+-            .and_then(Clone::clone)
++    }
++
++    /// A matching application registration, including a deleted arity, takes
++    /// precedence over builtins. Only an absent registration consults fallback.
++    pub(crate) fn resolve_sql_function_with(
++        &self,
++        name: &str,
++        arg_count: usize,
++        fallback: impl FnOnce() -> Result<Option<function::Func>>,
++    ) -> Result<Option<function::Func>> {
++        match self.function_registration(name, arg_count) {
++            Some(function) => Ok(function.clone().map(function::Func::External)),
++            None => fallback(),
++        }
+     }
+ 
+     pub fn resolve_collation(&self, name: &str) -> Option<TextCollation> {
+diff --git a/core/dialect/mod.rs b/core/dialect/mod.rs
+index 7211dec65..6f622de3f 100644
+--- a/core/dialect/mod.rs
++++ b/core/dialect/mod.rs
+@@ -331,12 +331,19 @@ pub trait Dialect: Send + Sync + 'static {
+     /// by composing with [`resolve_builtin_function`]) and onto
+     /// [`Func::Dialect`] for functions it executes
+     /// itself via [`Dialect::exec_scalar_function`]. Consulted
+-    /// before extension functions; engine-generated helper statements
++    /// before extension functions unless `application_functions_override_builtins`
++    /// selects application precedence. Engine-generated helper statements
+     /// always resolve with SQLite semantics instead.
+     fn resolve_function(&self, name: &str, arg_count: usize) -> Result<Option<Func>> {
+         resolve_builtin_function(name, arg_count)
+     }
+ 
++    /// Whether an application registration shadows this dialect's builtins.
++    /// SQLite permits replacement; other dialects retain their own precedence.
++    fn application_functions_override_builtins(&self) -> bool {
++        false
++    }
++
+     /// Run built-in scalar function `func` on the registers that hold its
+     /// arguments.
+     ///
+diff --git a/core/function.rs b/core/function.rs
+index a719f5ef4..e766e015b 100644
+--- a/core/function.rs
++++ b/core/function.rs
+@@ -1693,7 +1693,7 @@ impl ScalarFunc {
+ 
+     /// Returns the valid arities for this function.
+     /// Each value becomes a separate row in PRAGMA function_list.
+-    /// -1 means truly variable arguments (e.g. coalesce, printf).
++    /// SQLite uses -1 for any count, -3 for at least one, and -4 for at least two.
+     pub fn arities(&self) -> &'static [i32] {
+         match self {
+             // 0-arg
+@@ -1742,10 +1742,6 @@ impl ScalarFunc {
+             Self::Substr | Self::Substring => &[2, 3],
+             // Truly variable-arg
+             Self::Char
+-            | Self::Coalesce
+-            | Self::Iif
+-            | Self::Concat
+-            | Self::ConcatWs
+             | Self::Date
+             | Self::Time
+             | Self::DateTime
+@@ -1753,6 +1749,8 @@ impl ScalarFunc {
+             | Self::JulianDay
+             | Self::StrfTime
+             | Self::Printf => &[-1],
++            Self::Concat => &[-3],
++            Self::Coalesce | Self::Iif | Self::ConcatWs => &[-4],
+             #[cfg(feature = "fs")]
+             #[cfg(not(target_family = "wasm"))]
+             Self::LoadExtension => &[-1],
+@@ -1768,7 +1766,7 @@ impl ScalarFunc {
+             Self::TableColumnsJsonArray | Self::ConnTxnId => &[1],
+             Self::BinRecordJsonObject => &[2],
+             // Scalar max/min (multi-arg)
+-            Self::Max | Self::Min => &[-1],
++            Self::Max | Self::Min => &[-3],
+             // SQL-standard string and math extensions
+             Self::Gcd | Self::Lcm | Self::Repeat => &[2],
+             Self::Lpad | Self::Rpad => &[2, 3],
+@@ -2237,6 +2235,8 @@ impl Func {
+             Self::Math(math_func) => {
+                 matches!(math_func.arity(), MathFuncArity::Nullary)
+             }
++            // Resolution already checked that this registration accepts zero arguments.
++            Self::External(f) => !f.func.is_aggregate(),
+             // Aggregate functions with (*) syntax are handled separately in the planner
+             Self::Agg(_) => false,
+             Self::Window(_) => false,
+@@ -2282,6 +2282,28 @@ impl Func {
+         crate::functions::builtin::resolve_builtin_function_name(name, arg_count)
+     }
+ 
++    /// Whether this exact registration already exists in SQLite's builtin set.
++    /// A minimum-arity builtin such as coalesce (-4) is distinct from an
++    /// application's unrestricted variadic registration (-1).
++    pub fn builtin_registration_has_arity(name: &str, argc: i32) -> bool {
++        let Ok(Some(function)) = Self::resolve_function(name, argc.max(0) as usize) else {
++            return false;
++        };
++        let arities = match function {
++            Self::Scalar(f) => f.arities(),
++            Self::Agg(f) => f.arities(),
++            Self::Window(f) => f.arities(),
++            Self::Math(f) => f.arities(),
++            Self::Vector(f) => f.arities(),
++            #[cfg(feature = "json")]
++            Self::Json(f) => f.arities(),
++            #[cfg(all(feature = "fts", not(target_family = "wasm")))]
++            Self::Fts(f) => f.arities(),
++            _ => return false,
++        };
++        arities.contains(&argc)
++    }
++
+     /// Returns a list of all built-in functions for PRAGMA function_list.
+     /// Derives the list from enum iteration so it stays in sync automatically.
+     /// Functions with multiple valid arities get one row per arity.
+@@ -2360,7 +2382,7 @@ impl Func {
+         funcs.push(FunctionListEntry {
+             name: "if".into(),
+             func_type: "s",
+-            narg: -1,
++            narg: -4,
+             deterministic: true,
+         });
+ 
+diff --git a/core/functions/builtin.rs b/core/functions/builtin.rs
+index b1fc13bdd..b036c9068 100644
+--- a/core/functions/builtin.rs
++++ b/core/functions/builtin.rs
+@@ -56,17 +56,18 @@ use crate::function::{AggFunc, Func, MathFunc, ScalarFunc, VectorFunc, WindowFun
+ ///
+ /// This table is the SQLite dialect's scalar/aggregate/window name surface,
+ /// and doubles as the shared helper other dialects compose with when they
+-/// want a built-in under the same name. Engine mechanics that classify
+-/// already-translated AST (aggregate/window detection in the planner,
+-/// determinism checks on schema expressions) also resolve against it
+-/// directly, because the translated AST always references the engine
+-/// surface regardless of the frontend dialect.
++/// want a built-in under the same name. Per-connection planning consults the
++/// catalog resolver first so application registrations can replace builtins.
+ pub fn resolve_builtin_function(name: &str, arg_count: usize) -> crate::Result<Option<Func>> {
+     let func = resolve_builtin_function_name(name, arg_count)?;
+     // Reject scalar calls whose argument count is not in `arities()`.
+     if let Some(Func::Scalar(srf)) = &func {
+         let arities = srf.arities();
+-        if !arities.contains(&-1) && !arities.contains(&(arg_count as i32)) {
++        if !arities.iter().any(|&arity| {
++            arity == -1
++                || (arity < -2 && arg_count >= (-2 - arity) as usize)
++                || arity == arg_count as i32
++        }) {
+             crate::bail_parse_error!("wrong number of arguments to function {}()", name)
+         }
+     }
+diff --git a/core/schema.rs b/core/schema.rs
+index 4c038a053..727de8445 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -9663,7 +9663,7 @@ impl Index {
+ 
+     /// Walk the where_clause Expr of a partial index and validate that it doesn't reference any other
+     /// tables or use any disallowed constructs.
+-    pub fn validate_where_expr(&self, table: &Table, _resolver: &Resolver) -> bool {
++    pub fn validate_where_expr(&self, table: &Table, resolver: &Resolver) -> bool {
+         let Some(where_clause) = &self.where_clause else {
+             return true;
+         };
+@@ -9679,7 +9679,9 @@ impl Index {
+         let is_tbl = |ns: &str| normalize_ident(ns) == tbl_norm;
+         let is_deterministic_fn = |name: &str, argc: usize| {
+             let n = normalize_ident(name);
+-            Func::resolve_function(&n, argc).is_ok_and(|f| f.is_some_and(|f| f.is_deterministic()))
++            resolver
++                .resolve_function(&n, argc)
++                .is_ok_and(|f| f.is_some_and(|f| f.is_deterministic()))
+         };
+ 
+         let mut ok = true;
+diff --git a/core/translate/catalog.rs b/core/translate/catalog.rs
+index 87c71f7fd..fa4c766e4 100644
+--- a/core/translate/catalog.rs
++++ b/core/translate/catalog.rs
+@@ -175,8 +175,14 @@ impl<'a> CatalogContext<'a> {
+         func_name: &str,
+         arg_count: usize,
+     ) -> Result<Option<Func>, LimboError> {
+-        // The dialect owns the function name surface of user SQL; extension
+-        // functions resolve after it.
++        if self.dialect.application_functions_override_builtins() {
++            return self
++                .symbol_table
++                .resolve_sql_function_with(func_name, arg_count, || {
++                    self.dialect.resolve_function(func_name, arg_count)
++                });
++        }
++        // Other dialects keep their builtin precedence.
+         match self.dialect.resolve_function(func_name, arg_count)? {
+             Some(func) => Ok(Some(func)),
+             None => Ok(self
+diff --git a/core/translate/expr/binding.rs b/core/translate/expr/binding.rs
+index 6824fbeb7..cd0e4991d 100644
+--- a/core/translate/expr/binding.rs
++++ b/core/translate/expr/binding.rs
+@@ -544,7 +544,7 @@ pub fn bind_and_rewrite_expr_except<'a>(
+                     // expand the * to all columns from the referenced tables as key-value pairs
+                     // This needs to happen during bind/rewrite so WHERE clauses can use these functions
+                     if let Some(referenced_tables) = &mut referenced_tables {
+-                        if let Ok(Some(func)) = Func::resolve_function(name.as_str(), 0) {
++                        if let Ok(Some(func)) = resolver.resolve_function(name.as_str(), 0) {
+                             if func.needs_star_expansion() {
+                                 // Only expand if there are actual tables - otherwise leave as
+                                 // FunctionCallStar so translate_expr can generate the error
+diff --git a/core/translate/expr/expr_type.rs b/core/translate/expr/expr_type.rs
+index 0b1c58f2f..316e24102 100644
+--- a/core/translate/expr/expr_type.rs
++++ b/core/translate/expr/expr_type.rs
+@@ -256,12 +256,10 @@ impl<'a> TypeEnv<'a> {
+             Self::Statement { resolver, .. } => resolver.resolve_function(name, arg_count),
+             // The schema is read without the connection's dialect. Both
+             // dialects resolve built-in functions the same way.
+-            Self::Table { syms, .. } | Self::TypeBody { syms, .. } => {
+-                match crate::dialect::resolve_builtin_function(name, arg_count)? {
+-                    Some(func) => Ok(Some(func)),
+-                    None => Ok(syms.resolve_function(name, arg_count).map(Func::External)),
+-                }
+-            }
++            Self::Table { syms, .. } | Self::TypeBody { syms, .. } => syms
++                .resolve_sql_function_with(name, arg_count, || {
++                    crate::dialect::resolve_builtin_function(name, arg_count)
++                }),
+         }
+     }
+ 
+diff --git a/core/translate/expr/functions.rs b/core/translate/expr/functions.rs
+index 9e43f0a6f..b70d93476 100644
+--- a/core/translate/expr/functions.rs
++++ b/core/translate/expr/functions.rs
+@@ -53,17 +53,20 @@ pub(super) fn translate_like_base(
+                 program.mark_last_insn_constant();
+                 constant_mask = 1;
+             }
+-            let func = match op {
+-                ast::LikeOperator::Like => ScalarFunc::Like,
+-                ast::LikeOperator::Glob => ScalarFunc::Glob,
++            let name = match op {
++                ast::LikeOperator::Like => "like",
++                ast::LikeOperator::Glob => "glob",
+                 _ => unreachable!(),
+             };
++            let Some(func) = resolver.resolve_function(name, arg_count)? else {
++                crate::bail_parse_error!("no such function: {}", name);
++            };
+             program.emit_insn(Insn::Function {
+                 constant_mask,
+                 start_reg,
+                 dest: target_register,
+                 func: FuncCtx {
+-                    func: Func::Scalar(func),
++                    func,
+                     arg_count,
+                     collation: CollationSeq::BINARY,
+                 },
+diff --git a/core/translate/expr/walk.rs b/core/translate/expr/walk.rs
+index a7c329807..0e3727eee 100644
+--- a/core/translate/expr/walk.rs
++++ b/core/translate/expr/walk.rs
+@@ -351,6 +351,15 @@ pub(super) fn expr_contains_function(
+             ast::Expr::FunctionCallStar { name, .. } => {
+                 resolver.resolve_function(name.as_str(), 0)?
+             }
++            ast::Expr::Like { op, escape, .. } => {
++                let name = match op {
++                    ast::LikeOperator::Like => "like",
++                    ast::LikeOperator::Glob => "glob",
++                    ast::LikeOperator::Regexp => "regexp",
++                    ast::LikeOperator::Match => "match",
++                };
++                resolver.resolve_function(name, if escape.is_some() { 3 } else { 2 })?
++            }
+             _ => None,
+         };
+ 
+diff --git a/core/translate/group_by.rs b/core/translate/group_by.rs
+index 15b103096..b17a25adc 100644
+--- a/core/translate/group_by.rs
++++ b/core/translate/group_by.rs
+@@ -111,6 +111,7 @@ impl EmitGroupBy {
+             plan,
+             result_columns,
+             order_by,
++            &t_ctx.resolver,
+         )?;
+ 
+         let label_subrtn_acc_output = program.allocate_label();
+@@ -407,6 +408,7 @@ fn collect_non_aggregate_expressions<'a>(
+         ast::SortOrder,
+         Option<crate::ast::NullsOrder>,
+     )],
++    resolver: &Resolver,
+ ) -> Result<()> {
+     let mut result_columns = Vec::new();
+     for expr in root_result_columns
+@@ -415,7 +417,7 @@ fn collect_non_aggregate_expressions<'a>(
+         .chain(order_by.iter().map(|(e, _, _)| e.as_ref()))
+         .chain(group_by.having.iter().flatten())
+     {
+-        collect_result_columns(expr, plan, &mut result_columns)?;
++        collect_result_columns(expr, plan, &mut result_columns, resolver)?;
+     }
+     result_columns.extend(&group_by.columns_read_by_group_subqueries);
+ 
+@@ -430,7 +432,7 @@ fn collect_non_aggregate_expressions<'a>(
+             || distinct_on_keys
+                 .iter()
+                 .any(|key| expr_contains(key, group_expr))
+-            || (!can_return_json_subtype(group_expr)
++            || (!can_return_json_subtype(group_expr, resolver)
+                 && root_result_columns
+                     .iter()
+                     .any(|rc| exprs_are_equivalent(&rc.expr, group_expr)));
+@@ -464,6 +466,7 @@ fn collect_result_columns<'a>(
+     root_expr: &'a ast::Expr,
+     plan: &SelectPlan,
+     result_columns: &mut Vec<&'a ast::Expr>,
++    resolver: &Resolver,
+ ) -> Result<()> {
+     fn is_deferred_grouped_output_subquery(
+         plan: &SelectPlan,
+@@ -535,7 +538,7 @@ fn collect_result_columns<'a>(
+                 // its children because we reuse the expression's computed value.
+                 // A value read back from the GROUP BY sorter has lost its JSON subtype,
+                 // so like SQLite we compute such an expression again from its columns.
+-                if !can_return_json_subtype(expr)
++                if !can_return_json_subtype(expr, resolver)
+                     && plan
+                         .group_by
+                         .as_ref()
+@@ -551,13 +554,13 @@ fn collect_result_columns<'a>(
+     Ok(())
+ }
+ 
+-fn can_return_json_subtype(expr: &ast::Expr) -> bool {
++fn can_return_json_subtype(expr: &ast::Expr, resolver: &Resolver) -> bool {
+     let mut can_return_subtype = false;
+     walk_expr(expr, &mut |expr: &ast::Expr| -> Result<WalkControl> {
+         can_return_subtype |= match expr {
+             #[cfg(feature = "json")]
+             ast::Expr::FunctionCall { name, args, .. } => matches!(
+-                crate::function::Func::resolve_function(name.as_str(), args.len()),
++                resolver.resolve_function(name.as_str(), args.len()),
+                 Ok(Some(crate::function::Func::Json(_)))
+             ),
+             ast::Expr::Binary(_, ast::Operator::ArrowRight, _) => true,
+diff --git a/core/translate/index.rs b/core/translate/index.rs
+index 5448dab6a..d8ab7340a 100644
+--- a/core/translate/index.rs
++++ b/core/translate/index.rs
+@@ -1100,7 +1100,7 @@ fn resolve_sorted_columns_with_catalog(
+                 expr,
+             }
+         } else {
+-            if !validate_index_expression(unwrapped_expr, table) {
++            if !validate_index_expression(unwrapped_expr, table, resolver, syms) {
+                 crate::bail_parse_error!("Error: invalid expression in CREATE INDEX: {}", sc.expr);
+             }
+             let ty = expression_type(unwrapped_expr, table, schema, syms)?;
+@@ -1251,7 +1251,12 @@ fn resolve_index_column<'a>(
+ /// Expressions in CREATE INDEX statements may not use subqueries.
+ /// Additionally, a standalone string literal is interpreted as a column name (for backwards
+ /// compatibility with SQLite), not as a string literal. It is rejected if no such column exists.
+-fn validate_index_expression(expr: &Expr, table: &BTreeTable) -> bool {
++fn validate_index_expression(
++    expr: &Expr,
++    table: &BTreeTable,
++    resolver: Option<&CatalogContext>,
++    syms: &SymbolTable,
++) -> bool {
+     // A top-level string literal would have been handled by resolve_index_column().
+     // If we get here with a string literal, it means the column doesn't exist.
+     // (SQLite interprets standalone string literals as column names for backwards compat.)
+@@ -1271,8 +1276,13 @@ fn validate_index_expression(expr: &Expr, table: &BTreeTable) -> bool {
+     let is_tbl = |ns: &str| normalize_ident(ns).eq_ignore_ascii_case(&tbl_norm);
+     let is_deterministic_fn = |name: &str, args: &[Box<Expr>]| {
+         let n = normalize_ident(name);
+-        Func::resolve_function(&n, args.len())
+-            .is_ok_and(|f| f.is_some_and(|f| is_deterministic_schema_function_call(&f, args)))
++        let resolved = match resolver {
++            Some(resolver) => resolver.resolve_function(&n, args.len()),
++            None => syms.resolve_sql_function_with(&n, args.len(), || {
++                Func::resolve_function(&n, args.len())
++            }),
++        };
++        resolved.is_ok_and(|f| f.is_some_and(|f| is_deterministic_schema_function_call(&f, args)))
+     };
+ 
+     let mut ok = true;
+diff --git a/core/translate/optimizer/mod.rs b/core/translate/optimizer/mod.rs
+index 69a04fd09..30cc7e8e1 100644
+--- a/core/translate/optimizer/mod.rs
++++ b/core/translate/optimizer/mod.rs
+@@ -4332,19 +4332,8 @@ impl Optimizable for ast::Expr {
+             Expr::InSelect { .. } => false,
+             Expr::InTable { .. } => false,
+             Expr::IsNull(..) => true,
+-            Expr::Like {
+-                op: ast::LikeOperator::Regexp,
+-                ..
+-            } => false,
+-            Expr::Like {
+-                lhs, rhs, escape, ..
+-            } => {
+-                lhs.is_nonnull(properties, types)
+-                    && rhs.is_nonnull(properties, types)
+-                    && escape
+-                        .as_ref()
+-                        .is_none_or(|escape| escape.is_nonnull(properties, types))
+-            }
++            // An application LIKE/GLOB callback may return NULL for non-NULL inputs.
++            Expr::Like { .. } => false,
+             Expr::Literal(literal) => match literal {
+                 ast::Literal::Numeric(_) => true,
+                 ast::Literal::String(_) => true,
+@@ -4452,9 +4441,24 @@ impl Optimizable for ast::Expr {
+             Expr::InTable { .. } => false,
+             Expr::IsNull(expr) => expr.is_constant(resolver),
+             Expr::Like {
+-                lhs, rhs, escape, ..
++                lhs,
++                op,
++                rhs,
++                escape,
++                ..
+             } => {
+-                lhs.is_constant(resolver)
++                let name = match op {
++                    ast::LikeOperator::Like => "like",
++                    ast::LikeOperator::Glob => "glob",
++                    ast::LikeOperator::Regexp => "regexp",
++                    ast::LikeOperator::Match => "match",
++                };
++                resolver
++                    .resolve_function(name, if escape.is_some() { 3 } else { 2 })
++                    .ok()
++                    .flatten()
++                    .is_some_and(|function| function.is_deterministic())
++                    && lhs.is_constant(resolver)
+                     && rhs.is_constant(resolver)
+                     && escape
+                         .as_ref()
+diff --git a/core/translate/planner.rs b/core/translate/planner.rs
+index 9fe00fdfd..960335b92 100644
+--- a/core/translate/planner.rs
++++ b/core/translate/planner.rs
+@@ -543,6 +543,19 @@ pub fn collect_subquery_table_refs_in_expr(expr: &Expr, out: &mut Vec<String>) {
+ /// Valid ways to refer to the rowid of a btree table.
+ pub const ROWID_STRS: [&str; 3] = ["rowid", "_rowid_", "oid"];
+ 
++fn resolve_aggregate_function(
++    resolver: &Resolver,
++    name: &str,
++    argc: usize,
++) -> Result<Option<Func>> {
++    Ok(match resolver.resolve_function(name, argc)? {
++        Some(Func::External(f)) if f.func.is_aggregate() => {
++            Some(Func::Agg(AggFunc::External(f.func.clone().into())))
++        }
++        other => other,
++    })
++}
++
+ /// This function walks the expression tree and identifies aggregate
+ /// and window functions.
+ ///
+@@ -619,7 +632,7 @@ pub fn resolve_window_and_aggregate_functions(
+                 let args_count = args.len();
+                 let distinctness = Distinctness::from_ast(distinctness.as_ref());
+ 
+-                match Func::resolve_function(name.as_str(), args_count)? {
++                match resolve_aggregate_function(resolver, name.as_str(), args_count)? {
+                     Some(Func::Agg(f)) => {
+                         if let Some(over_clause) = filter_over.over_clause.as_ref() {
+                             link_with_window(
+@@ -662,40 +675,6 @@ pub fn resolve_window_and_aggregate_functions(
+                         }
+                         return Ok(WalkControl::SkipChildren);
+                     }
+-                    None => {
+-                        if let Some(f) = resolver
+-                            .catalog
+-                            .symbol_table
+-                            .resolve_function(name.as_str(), args_count)
+-                        {
+-                            let func = AggFunc::External(f.func.clone().into());
+-                            if f.func.is_aggregate() {
+-                                if let Some(over_clause) = filter_over.over_clause.as_ref() {
+-                                    link_with_window(
+-                                        windows.as_deref_mut(),
+-                                        named_windows,
+-                                        resolver,
+-                                        expr,
+-                                        AccumulatorFunc::Agg(func),
+-                                        over_clause,
+-                                        filter_over.filter_clause.as_deref(),
+-                                        distinctness,
+-                                    )?;
+-                                } else {
+-                                    add_aggregate_if_not_exists(
+-                                        aggs,
+-                                        expr,
+-                                        args,
+-                                        distinctness,
+-                                        func,
+-                                        filter_over.filter_clause.as_deref().cloned(),
+-                                    )?;
+-                                    contains_aggregates = true;
+-                                }
+-                                return Ok(WalkControl::SkipChildren);
+-                            }
+-                        }
+-                    }
+                     _ => {}
+                 }
+                 if !order_by.is_empty() {
+@@ -706,7 +685,7 @@ pub fn resolve_window_and_aggregate_functions(
+                 }
+             }
+             Expr::FunctionCallStar { name, filter_over } => {
+-                match Func::resolve_function(name.as_str(), 0)? {
++                match resolve_aggregate_function(resolver, name.as_str(), 0)? {
+                     Some(Func::Agg(f)) => {
+                         if let Some(over_clause) = filter_over.over_clause.as_ref() {
+                             link_with_window(
+@@ -761,40 +740,7 @@ pub fn resolve_window_and_aggregate_functions(
+                         }
+                     }
+                     None => {
+-                        if let Some(f) = resolver
+-                            .catalog
+-                            .symbol_table
+-                            .resolve_function(name.as_str(), 0)
+-                        {
+-                            let func = AggFunc::External(f.func.clone().into());
+-                            if f.func.is_aggregate() {
+-                                if let Some(over_clause) = filter_over.over_clause.as_ref() {
+-                                    link_with_window(
+-                                        windows.as_deref_mut(),
+-                                        named_windows,
+-                                        resolver,
+-                                        expr,
+-                                        AccumulatorFunc::Agg(func),
+-                                        over_clause,
+-                                        filter_over.filter_clause.as_deref(),
+-                                        Distinctness::NonDistinct,
+-                                    )?;
+-                                } else {
+-                                    add_aggregate_if_not_exists(
+-                                        aggs,
+-                                        expr,
+-                                        &[],
+-                                        Distinctness::NonDistinct,
+-                                        func,
+-                                        filter_over.filter_clause.as_deref().cloned(),
+-                                    )?;
+-                                    contains_aggregates = true;
+-                                }
+-                                return Ok(WalkControl::SkipChildren);
+-                            }
+-                        } else {
+-                            crate::bail_parse_error!("no such function: {}", name.as_str());
+-                        }
++                        crate::bail_parse_error!("no such function: {}", name.as_str());
+                     }
+                 }
+             }
+diff --git a/core/translate/schema/mod.rs b/core/translate/schema/mod.rs
+index d010af7b5..e7593e86d 100644
+--- a/core/translate/schema/mod.rs
++++ b/core/translate/schema/mod.rs
+@@ -897,16 +897,26 @@ pub(crate) fn check_column_type(
+     Ok(())
+ }
+ 
+-/// Rejects a function call in a generated column expression whose argument
+-/// count the function does not take. `validate_generated_expr` does not check
+-/// counts because it also runs when the schema loads.
++/// Check the function selected for a new generated column: argument count,
++/// presence, and callback determinism. Stored-schema parsing separately checks
++/// expression structure without capturing a connection's callback registry.
+ pub(crate) fn validate_generated_function_calls(
+     expr: &ast::Expr,
+     resolver: &CatalogContext,
+ ) -> Result<()> {
+     walk_expr(expr, &mut |e: &ast::Expr| -> Result<WalkControl> {
+-        if let ast::Expr::FunctionCall { name, args, .. } = e {
+-            resolver.resolve_function(name.as_str(), args.len())?;
++        let (name, argc) = match e {
++            ast::Expr::FunctionCall { name, args, .. } => (name, args.len()),
++            ast::Expr::FunctionCallStar { name, .. } => (name, 0),
++            _ => return Ok(WalkControl::Continue),
++        };
++        let Some(function) = resolver.resolve_function(name.as_str(), argc)? else {
++            bail_parse_error!("no such function: {}", name.as_str());
++        };
++        // Stored-schema parsing checks builtin expression structure separately.
++        // New DDL must also check the callback actually selected by this connection.
++        if matches!(function, Func::External(_)) && !function.is_deterministic() {
++            bail_parse_error!("non-deterministic functions prohibited in generated columns");
+         }
+         Ok(WalkControl::Continue)
+     })?;
+diff --git a/core/translate/select.rs b/core/translate/select.rs
+index 9ee100d53..14e899d50 100644
+--- a/core/translate/select.rs
++++ b/core/translate/select.rs
+@@ -2279,7 +2279,7 @@ fn process_having_clause(
+     // inside an aggregate function's arguments resolves to an alias whose original expression
+     // has EP_Agg, SQLite reports "misuse of aliased aggregate X".
+     for expr in predicates.iter() {
+-        check_aliased_aggregate_misuse(expr, result_columns)?;
++        check_aliased_aggregate_misuse(expr, result_columns, resolver)?;
+     }
+ 
+     for expr in predicates.iter_mut() {
+@@ -2307,16 +2307,16 @@ fn process_having_clause(
+ fn check_aliased_aggregate_misuse(
+     expr: &ast::Expr,
+     result_columns: &[ResultSetColumn],
++    resolver: &Resolver,
+ ) -> Result<()> {
+     use crate::translate::expr::{walk_expr, WalkControl};
+ 
+     walk_expr(expr, &mut |e| {
+         match e {
+             Expr::FunctionCall { name, args, .. } => {
+-                let is_agg = matches!(
+-                    crate::function::Func::resolve_function(name.as_str(), args.len()),
+-                    Ok(Some(crate::function::Func::Agg(_)))
+-                );
++                let is_agg = resolver
++                    .resolve_function(name.as_str(), args.len())?
++                    .is_some_and(|function| function.is_aggregate());
+                 if is_agg {
+                     for arg in args.iter() {
+                         find_aliased_aggregate_ref(arg, result_columns)?;
+@@ -2325,10 +2325,10 @@ fn check_aliased_aggregate_misuse(
+                 }
+             }
+             Expr::FunctionCallStar { name, .. } => {
+-                if matches!(
+-                    crate::function::Func::resolve_function(name.as_str(), 0),
+-                    Ok(Some(crate::function::Func::Agg(_)))
+-                ) {
++                if resolver
++                    .resolve_function(name.as_str(), 0)?
++                    .is_some_and(|function| function.is_aggregate())
++                {
+                     return Ok(WalkControl::SkipChildren);
+                 }
+             }
+diff --git a/sqlite/frontend/lib.rs b/sqlite/frontend/lib.rs
+index 4e3aaa00c..a2f5f3ac5 100644
+--- a/sqlite/frontend/lib.rs
++++ b/sqlite/frontend/lib.rs
+@@ -16,6 +16,10 @@ pub use turso_core::dialect::{SQLITE_VERSION, SQLITE_VERSION_NUMBER};
+ pub struct SqliteDialect;
+ 
+ impl Dialect for SqliteDialect {
++    fn application_functions_override_builtins(&self) -> bool {
++        true
++    }
++
+     fn name(&self) -> &'static str {
+         "sqlite"
+     }

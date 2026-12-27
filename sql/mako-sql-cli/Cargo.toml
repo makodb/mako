@@ -1,0 +1,25 @@
+[package]
+name = "mako-sql-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+masstree-engine = ["mako-sql/masstree-engine"]
+test-hooks = ["mako-sql/test-hooks"]
+
+[dependencies]
+mako-sql = { path = "../mako-sql", features = ["native"] }
+mako-kv = { path = "../../crates/mako-kv", features = ["rocksdb-engine"] }
+mako-runtime = { path = "../../crates/mako-runtime", features = ["logging", "rocksdb-engine"] }
+serde_json = "1"
+# Only logging configuration; SQL operations use mako-sql's shared KV boundary.
+srpc = { path = "../../src/srpc" }
+turso_parser = { path = "../../build_sql/turso/sqlite/parser" }
+
+[[bin]]
+name = "mako_sql"
+path = "src/main.rs"

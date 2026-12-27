@@ -1,0 +1,537 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 006a6942d..22eaf8b0e 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -769,7 +769,7 @@ impl Connection {
+     fn create_temp_database(&self) -> Result<TempDatabase> {
+         let temp_store = self.effective_temp_store();
+         let db_opts = self.make_temp_database_opts();
+-        let page_size = self.get_page_size();
++        let page_size = self.get_sql_page_size()?;
+ 
+         if matches!(temp_store, crate::TempStore::Memory) {
+             let io: Arc<dyn IO> = Arc::new(MemoryIO::new());
+@@ -864,7 +864,7 @@ impl Connection {
+             self.db.dialect(),
+         )?;
+         let pager = Arc::new(db._init(None, None)?);
+-        pager.set_initial_page_size(self.get_page_size())?;
++        pager.set_initial_page_size(self.get_sql_page_size()?)?;
+         Ok(TempDatabase {
+             journal_mode: RwLock::new(if db.is_in_memory_db() {
+                 "memory"
+@@ -2700,10 +2700,23 @@ impl Connection {
+     pub fn set_cdc_transaction_id(&self, id: i64) {
+         self.cdc_transaction_id.store(id, Ordering::SeqCst);
+     }
++    /// Geometry of the native execution pager. Logical database format
++    /// metadata is available through get_sql_page_size instead.
+     pub fn get_page_size(&self) -> PageSize {
+         self.pager.load().get_page_size_unchecked()
+     }
+ 
++    /// SQL-visible main database format geometry, supplied by the logical
++    /// provider when user data does not use native pages.
++    pub fn get_sql_page_size(&self) -> Result<PageSize> {
++        if let Some(session) = &self.logical_session {
++            return PageSize::new(session.page_size(None)?).ok_or_else(|| {
++                crate::LimboError::Corrupt("invalid logical page-size metadata".into())
++            });
++        }
++        Ok(self.get_page_size())
++    }
++
+     /// Starts reading the page size, page count and freelist count of the
+     /// main database, and the size of its MVCC logical log. An embedder uses
+     /// it to measure the database on a user's connection, whatever role the
+@@ -2754,6 +2767,24 @@ impl Connection {
+     /// or at the next VACUUM command that is run on the same database connection while not in WAL mode.
+     /// `VACUUM INTO` uses it for the output database even in WAL mode.
+     pub fn reset_page_size(&self, database_id: usize, size: u32) -> Result<()> {
++        if database_id == crate::MAIN_DB_ID {
++            if let Some(session) = &self.logical_session {
++                let before = self.get_sql_page_size()?;
++                let after = session.page_size(Some(size))?;
++                if PageSize::new(after).is_none() {
++                    return Err(crate::LimboError::Corrupt(
++                        "invalid logical page-size metadata".into(),
++                    ));
++                }
++                // Keep the existing connection hint for a later VACUUM or
++                // export. It is independent of the currently stored format.
++                self.next_page_size.store(size, Ordering::SeqCst);
++                if before.get() != after {
++                    self.bump_prepare_context_generation();
++                }
++                return Ok(());
++            }
++        }
+         if self
+             .get_pager_from_database_index(&database_id)?
+             .encryption_cipher()
+diff --git a/core/storage/logical.rs b/core/storage/logical.rs
+index eeb8937bc..752b40fe7 100644
+--- a/core/storage/logical.rs
++++ b/core/storage/logical.rs
+@@ -121,6 +121,23 @@ pub trait Session: Send + Sync {
+             "journal policy is not implemented for logical storage".into(),
+         ))
+     }
++    /// Return the connection's cached SQLite format page size, in bytes.
++    /// A request changes that cache only before this connection has opened a
++    /// materialized database or begun its first write. Valid sizes are powers
++    /// of two from 512 through 65536; other requests leave the cache unchanged.
++    /// This is format metadata for SQL and SQLite export, not a KV node size.
++    /// It never begins a SQL transaction or refreshes its read view. Providers
++    /// initialize the cache on connect and refresh it on real database access,
++    /// excluding frontend-only schema probes. First-write materialization is
++    /// part of the same backend transaction, survives rollback-to, and is
++    /// discarded by full rollback; the connection's cached choice stays fixed.
++    /// Check connection fencing even when serving this cached value.
++    fn page_size(&self, _requested: Option<u32>) -> Result<u32> {
++        Err(crate::LimboError::InvalidArgument(
++            "page-size metadata is not implemented for logical storage".into(),
++        ))
++    }
++
+     /// Check structural ownership, record encoding and total key order against
+     /// these catalog roots in the active transaction, including private writes.
+     /// None means clean; Some contains the first structural defect. Execution,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 254c48490..c7f3e4f38 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -16295,7 +16295,13 @@ pub fn op_read_cookie(
+     load_insn!(ReadCookie { db, dest, cookie }, insn);
+     if *db == crate::MAIN_DB_ID {
+         if let Some(session) = &connection.logical_session {
+-            let value = return_if_io!(state, session.read_cookie(*cookie));
++            let value = if matches!(cookie, Cookie::PageSize) {
++                // SQLite reads this connection cache without opening a data
++                // transaction. Other header cookies remain transactional.
++                connection.get_sql_page_size()?.get() as i64
++            } else {
++                return_if_io!(state, session.read_cookie(*cookie))
++            };
+             state.registers[*dest].set_int(value);
+             state.pc += 1;
+             return Ok(InsnFunctionStepResult::Step);
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index e75014700..bc4002a99 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -76,6 +76,20 @@ PRAGMA page_size = 8192;
+ 
+ Encrypted databases reject page-size assignments, including before their first write. Select the page size in core `OpenOptions::page_size` when opening a new encrypted database.
+ 
++For a logical storage provider, this value describes the database's SQLite
++format metadata. It does not describe the provider's KV nodes. Reading it uses
++the connection's cached value without opening a data transaction. A connection
++refreshes that value when it accesses a materialized database. Frontend schema
++checks performed during statement preparation do not refresh it.
++
++Before its first write or access to a materialized database, a connection can
++select a power of two from 512 through 65536. Other values leave it unchanged.
++The first write records that choice in the provider's transaction. Savepoint
++rollback preserves materialization; full rollback discards the durable change
++but retains the connection's fixed choice until reopen. A later assignment is
++only a hint for a supported VACUUM or export operation. A new TEMP database
++inherits the main connection's current size unless TEMP has its own assignment.
++
+ ### max_page_count
+ 
+ Returns or sets the maximum number of pages allowed in the database file.
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index d3c024805..825a348f1 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -99,12 +99,30 @@ impl Backend for Model {
+     fn connect(&self) -> Result<Arc<dyn Session>> {
+         Ok(Arc::new(ModelSession {
+             model: self.clone(),
+-            local: Arc::new(Mutex::new(Local::default())),
++            local: Arc::new(Mutex::new({
++                let persisted = self
++                    .store
++                    .lock()
++                    .unwrap()
++                    .image
++                    .cookies
++                    .get(&(Cookie::PageSize as u8))
++                    .copied();
++                Local {
++                    page_size: persisted.unwrap_or(4096) as u32,
++                    page_size_fixed: persisted.is_some(),
++                    ..Local::default()
++                }
++            })),
+         }))
+     }
+ }
+ #[derive(Default)]
+ struct Local {
++    page_size: u32,
++    page_size_fixed: bool,
++    format_materialized: bool,
++    schema_probe: bool,
+     active: bool,
+     failed_cleanup: bool,
+     image: Option<Image>,
+@@ -137,6 +155,12 @@ impl ModelSession {
+         }
+         if local.image.is_none() {
+             let store = self.model.store.lock().unwrap();
++            if !local.schema_probe {
++                if let Some(size) = store.image.cookies.get(&(Cookie::PageSize as u8)) {
++                    local.page_size = *size as u32;
++                    local.page_size_fixed = true;
++                }
++            }
+             local.image = Some(store.image.clone());
+             local.version = store.version;
+             for (_, image) in &mut local.marks {
+@@ -170,6 +194,30 @@ impl ModelSession {
+     }
+ }
+ impl Session for ModelSession {
++    fn page_size(&self, requested: Option<u32>) -> Result<u32> {
++        let mut local = self.local.lock().unwrap();
++        if local.failed_cleanup {
++            return Err(LimboError::IoBackendUnavailable(
++                "logical cleanup unresolved".into(),
++            ));
++        }
++        if local.pending_commit.is_some() {
++            return Err(LimboError::Busy);
++        }
++        if !local.page_size_fixed {
++            if let Some(size) =
++                requested.filter(|size| size.is_power_of_two() && (512..=65536).contains(size))
++            {
++                local.page_size = size;
++            }
++        }
++        Ok(local.page_size)
++    }
++    fn begin_schema_probe(&self) -> IOResultOr<()> {
++        assert!(matches!(self.begin(false)?, IOResult::Done(())));
++        self.local.lock().unwrap().schema_probe = true;
++        Ok(IOResult::Done(()))
++    }
+     fn integrity_check(&self, roots: &[(i64, Tree)]) -> IOResultOr<Option<String>> {
+         if !self.model.integrity_enabled.load(AtomicOrdering::SeqCst) {
+             return Err(
+@@ -278,6 +326,23 @@ impl Session for ModelSession {
+             self.capture(&mut local)?;
+             if !local.write {
+                 local.write_base = local.image.clone();
++                if !local
++                    .image
++                    .as_ref()
++                    .unwrap()
++                    .cookies
++                    .contains_key(&(Cookie::PageSize as u8))
++                {
++                    let size = local.page_size;
++                    local
++                        .image
++                        .as_mut()
++                        .unwrap()
++                        .cookies
++                        .insert(Cookie::PageSize as u8, size.into());
++                    local.format_materialized = true;
++                }
++                local.page_size_fixed = true;
+             }
+         }
+         local.write |= write;
+@@ -392,6 +457,15 @@ impl Session for ModelSession {
+         let mut local = self.local.lock().unwrap();
+         let i = local.marks.iter().position(|(id, _)| *id == mark).unwrap();
+         local.image = local.marks[i].1.clone();
++        if local.format_materialized {
++            let size = local.page_size;
++            local
++                .image
++                .as_mut()
++                .expect("a writer has an image")
++                .cookies
++                .insert(Cookie::PageSize as u8, size.into());
++        }
+         local.marks.truncate(i + 1);
+         local.pending_create = None;
+         Ok(())
+@@ -439,6 +513,8 @@ impl Session for ModelSession {
+         }
+         local.write = false;
+         local.write_base = None;
++        local.format_materialized = false;
++        local.schema_probe = false;
+         local.marks.clear();
+         if write && self.model.lose_commit.swap(false, AtomicOrdering::SeqCst) {
+             local.pending_commit = Some(keep_read_view);
+@@ -480,6 +556,8 @@ impl Session for ModelSession {
+             local.write_base = None;
+         }
+         local.write = false;
++        local.format_materialized = false;
++        local.schema_probe = false;
+         local.marks.clear();
+         local.pending_create = None;
+         Ok(())
+@@ -7349,3 +7427,255 @@ fn logical_alter_column_invalid_splice_undo_keeps_prior_work_and_original_rows()
+         }
+     }
+ }
++
++#[test]
++fn logical_page_size_queries_and_temp_inheritance_match_sqlite() {
++    for steps in [
++        vec![
++            "PRAGMA main.page_size",
++            "PRAGMA temp.page_size=1024",
++            "CREATE TEMP TABLE t(a)",
++            "PRAGMA temp.page_size",
++            "PRAGMA main.page_size",
++        ],
++        vec![
++            "PRAGMA main.page_size=8192",
++            "PRAGMA main.page_size",
++            "CREATE TABLE t(a)",
++            "CREATE TEMP TABLE t(a)",
++            "PRAGMA temp.page_size",
++            "PRAGMA main.page_size",
++        ],
++        vec![
++            "PRAGMA query_only=ON",
++            "PRAGMA main.page_size=8192",
++            "PRAGMA main.page_size",
++        ],
++        vec![
++            "PRAGMA main.page_size=1000",
++            "PRAGMA main.page_size",
++            "PRAGMA main.page_size=-1",
++            "PRAGMA main.page_size",
++            "PRAGMA main.page_size=65536",
++            "PRAGMA main.page_size",
++        ],
++        vec![
++            "CREATE TABLE t(a)",
++            "PRAGMA main.page_size=8192",
++            "PRAGMA main.page_size",
++            "BEGIN",
++            "SELECT * FROM t",
++            "PRAGMA main.page_size",
++            "ROLLBACK",
++        ],
++    ] {
++        let model = Model::new();
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        for sql in steps {
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, sql),
++                super::common::sqlite_exec_rows(&sqlite, sql),
++                "{sql}"
++            );
++            assert_eq!(conn.get_auto_commit(), sqlite.is_autocommit(), "{sql}");
++        }
++    }
++}
++
++#[test]
++fn logical_page_size_cached_peer_refresh_and_reopen_match_sqlite() {
++    let directory = tempfile::tempdir().unwrap();
++    let path = directory.path().join("page-size.db");
++    let sqlite = rusqlite::Connection::open(&path).unwrap();
++    let peer_sqlite = rusqlite::Connection::open(&path).unwrap();
++    let model = Model::new();
++    let conn = model.open();
++    let peer = model.open();
++    for (other, sql) in [
++        (false, "PRAGMA page_size=8192"),
++        (false, "PRAGMA page_size"),
++        (true, "PRAGMA page_size"),
++        (false, "CREATE TABLE t(a)"),
++        (false, "INSERT INTO t VALUES(7)"),
++        (true, "PRAGMA page_size"),
++        (true, "SELECT * FROM t"),
++        (true, "PRAGMA page_size"),
++        (true, "PRAGMA page_size=16384"),
++        (true, "PRAGMA page_size"),
++    ] {
++        let (m, s) = if other {
++            (&peer, &peer_sqlite)
++        } else {
++            (&conn, &sqlite)
++        };
++        assert_eq!(
++            super::common::limbo_exec_rows(m, sql),
++            super::common::sqlite_exec_rows(s, sql),
++            "peer={other}: {sql}"
++        );
++    }
++    drop(conn);
++    drop(sqlite);
++    let reopened = model.open();
++    let sqlite = rusqlite::Connection::open(&path).unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "PRAGMA page_size"),
++        super::common::sqlite_exec_rows(&sqlite, "PRAGMA page_size")
++    );
++    reopened.execute("BEGIN").unwrap();
++    sqlite.execute_batch("BEGIN").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "PRAGMA page_size"),
++        super::common::sqlite_exec_rows(&sqlite, "PRAGMA page_size")
++    );
++    peer.execute("INSERT INTO t VALUES(8)").unwrap();
++    peer_sqlite
++        .execute_batch("INSERT INTO t VALUES(8)")
++        .unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&reopened, "SELECT * FROM t ORDER BY a"),
++        super::common::sqlite_exec_rows(&sqlite, "SELECT * FROM t ORDER BY a")
++    );
++    reopened.execute("ROLLBACK").unwrap();
++    sqlite.execute_batch("ROLLBACK").unwrap();
++}
++
++#[test]
++fn logical_page_size_first_writer_survives_savepoint_undo_and_local_rollback() {
++    for finish in ["COMMIT", "ROLLBACK", "ROLLBACK TO s; RELEASE s; COMMIT"] {
++        let directory = tempfile::tempdir().unwrap();
++        let path = directory.path().join("page-size.db");
++        let sqlite = rusqlite::Connection::open(&path).unwrap();
++        let model = Model::new();
++        *model.reservation_calls.lock().unwrap() = Some(Vec::new());
++        let conn = model.open();
++        for sql in [
++            "PRAGMA page_size=8192",
++            "BEGIN IMMEDIATE",
++            "SAVEPOINT s",
++            "CREATE TABLE t(a)",
++            finish,
++            "PRAGMA page_size=16384",
++            "PRAGMA page_size",
++        ] {
++            if sql == "PRAGMA page_size" {
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, sql),
++                    super::common::sqlite_exec_rows(&sqlite, sql),
++                    "{finish}"
++                );
++            } else {
++                conn.execute(sql).unwrap();
++                sqlite.execute_batch(sql).unwrap();
++            }
++        }
++        drop(conn);
++        drop(sqlite);
++        let reopened = model.open();
++        let sqlite = rusqlite::Connection::open(&path).unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&reopened, "PRAGMA page_size"),
++            super::common::sqlite_exec_rows(&sqlite, "PRAGMA page_size"),
++            "reopen {finish}"
++        );
++    }
++}
++
++#[test]
++fn logical_page_size_empty_savepoint_and_readonly_refresh_match_sqlite() {
++    let directory = tempfile::tempdir().unwrap();
++    let path = directory.path().join("page-size.db");
++    let sqlite = rusqlite::Connection::open(&path).unwrap();
++    let readonly_sqlite =
++        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
++            .unwrap();
++    let model = Model::new();
++    let conn = model.open();
++    let readonly = Model {
++        readonly: true,
++        ..model.clone()
++    }
++    .open();
++    for (read_only, sql) in [
++        (true, "PRAGMA page_size=16384"),
++        (true, "PRAGMA page_size"),
++        (false, "PRAGMA page_size=8192"),
++        (false, "SELECT count(*) FROM sqlite_schema"),
++        (false, "PRAGMA page_size"),
++        (false, "SAVEPOINT s"),
++        (false, "CREATE TABLE discarded(a)"),
++        (false, "ROLLBACK TO s"),
++        (false, "RELEASE s"),
++        (false, "PRAGMA page_size=32768"),
++        (false, "PRAGMA page_size"),
++        (true, "PRAGMA page_size"),
++        (true, "SELECT count(*) FROM sqlite_schema"),
++        (true, "PRAGMA page_size"),
++    ] {
++        let (m, s) = if read_only {
++            (&readonly, &readonly_sqlite)
++        } else {
++            (&conn, &sqlite)
++        };
++        assert_eq!(
++            super::common::limbo_exec_rows(m, sql),
++            super::common::sqlite_exec_rows(s, sql),
++            "readonly={read_only}: {sql}"
++        );
++        assert_eq!(m.get_auto_commit(), s.is_autocommit(), "{sql}");
++    }
++    assert_eq!(
++        super::common::limbo_exec_rows(&model.open(), "PRAGMA page_size"),
++        vec![vec![rusqlite::types::Value::Integer(8192)]]
++    );
++}
++
++#[test]
++fn logical_page_size_prepared_getter_checks_failed_completion() {
++    for unknown in [false, true] {
++        let model = Model::new();
++        let conn = model.open();
++        conn.execute(
++            "PRAGMA page_size=8192; CREATE TABLE t(a PRIMARY KEY); INSERT INTO t VALUES(1)",
++        )
++        .unwrap();
++        let mut getter = conn.prepare("PRAGMA page_size").unwrap();
++        if unknown {
++            model.lose_commit.store(true, AtomicOrdering::SeqCst);
++            assert!(conn
++                .execute("INSERT INTO t VALUES(2)")
++                .unwrap_err()
++                .to_string()
++                .contains("test-51"));
++        } else {
++            model.fail_rollback.store(true, AtomicOrdering::SeqCst);
++            assert!(conn
++                .execute("INSERT INTO t VALUES(2),(1)")
++                .unwrap_err()
++                .to_string()
++                .contains("rollback failure"));
++        }
++        let result = getter.step();
++        assert!(
++            matches!(result, Err(_) | Ok(turso_core::StepResult::Busy)),
++            "cached getter must honor failed completion, unknown={unknown}: {result:?}"
++        );
++        model.fail_rollback.store(false, AtomicOrdering::SeqCst);
++        drop(getter);
++        drop(conn);
++        let reopened = model.open();
++        assert_eq!(
++            super::common::limbo_exec_rows(&reopened, "PRAGMA page_size"),
++            vec![vec![rusqlite::types::Value::Integer(8192)]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&reopened, "SELECT count(*) FROM t"),
++            vec![vec![rusqlite::types::Value::Integer(if unknown {
++                2
++            } else {
++                1
++            })]]
++        );
++    }
++}

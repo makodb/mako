@@ -2,6 +2,9 @@
 //! test the trusted storage contract separately from distributed protocol proofs.
 use super::*;
 use std::ops::Bound::Unbounded;
+mod catalog_views;
+pub mod catalog_aliases;
+pub use catalog_views::{bounded_catalog_views, catalog_view_capacity};
 
 fn table(db: &Database) -> Table {
     Session::new(db)
@@ -240,6 +243,121 @@ pub fn checkpoint_keeps_committed_state_behind_prepare(db: &Database) {
     owner.resume_participant().unwrap().finish(false).unwrap();
 }
 
+/// Optional retained-view capability. Call only for an adapter that implements
+/// capture/check; the base conformance suite does not assume this capability.
+pub fn retained_read_view_survives_later_writes(db: &Database) {
+    let first = table(db);
+    let second = table(db);
+    let mut owner = Session::new(db);
+    let mut other = Session::new(db);
+    let mut reader = owner.begin_participant(0).unwrap();
+    assert!(reader.check_read_view().is_err());
+    assert!(reader.seal_read_view().is_err());
+    reader.capture_read_view().unwrap();
+    assert!(reader.check_read_view().unwrap().is_current());
+    assert!(reader.get(&first, b"absent").unwrap().value.is_none());
+
+    let mut writer = other.begin_participant(0).unwrap();
+    writer
+        .mutate(&second, 2, Mutation::Put, b"unread", b"new", false)
+        .unwrap();
+    writer.lock().unwrap();
+    let pending = reader.check_read_view().unwrap();
+    assert!(pending.writers > 0);
+    assert!(!pending.is_current());
+    let timestamp = writer.timestamp().unwrap();
+    writer.validate().unwrap();
+    writer.install(timestamp).unwrap();
+    writer.finish(true).unwrap();
+
+    let changed = reader.check_read_view().unwrap();
+    assert_eq!(changed.writers, 0);
+    assert_ne!(changed.captured_generation, changed.current_generation);
+    assert!(!changed.is_current());
+    // Repeated capture cannot silently replace this attempt's old snapshot.
+    reader.capture_read_view().unwrap();
+    assert!(!reader.check_read_view().unwrap().is_current());
+    assert!(reader.get(&second, b"unread").unwrap().value.is_none());
+    assert!(reader
+        .scan(&second, Unbounded, Unbounded, false, 2)
+        .unwrap()
+        .rows
+        .is_empty());
+    reader.seal_read_view().unwrap();
+    assert!(
+        reader.get(&first, b"absent").is_err(),
+        "sealed views cannot execute"
+    );
+    reader.lock().unwrap();
+    let timestamp = reader.timestamp().unwrap();
+    reader.validate().unwrap();
+    assert!(reader
+        .prepared_rows(sto_core::clock::distributed::CommitTime::new(
+            timestamp,
+            sto_core::clock::distributed::DistributedTerm::new(0).unwrap(),
+        ))
+        .unwrap()
+        .is_empty());
+    reader.install(timestamp).unwrap();
+    assert_eq!(reader.finish(true).unwrap().disposition, 1);
+
+    let mut fresh = owner.begin_participant(0).unwrap();
+    fresh.capture_read_view().unwrap();
+    assert!(fresh.check_read_view().unwrap().is_current());
+    assert_eq!(
+        fresh.get(&second, b"unread").unwrap().value,
+        Some(b"new".to_vec())
+    );
+    fresh
+        .mutate(&first, 1, Mutation::Put, b"private", b"value", false)
+        .unwrap();
+    assert!(fresh.check_read_view().is_err());
+    assert!(
+        fresh.seal_read_view().is_err(),
+        "private writes cannot finish read-only"
+    );
+    fresh.finish(false).unwrap();
+    assert!(read(db, &first, b"private").value.is_none());
+}
+
+/// Separate physical captures retain their own bases and never replace an
+/// existing participant or expose its private mutations.
+pub fn independent_read_views_preserve_active_participants(db: &Database) {
+    let t = table(db);
+    let mut writer_owner = Session::new(db);
+    let mut seed = writer_owner.begin_participant(0).unwrap();
+    seed.mutate(&t, 1, Mutation::Put, b"key", b"old", false).unwrap();
+    commit(seed);
+    let mut owner = Session::new(db);
+    let mut participant = owner.begin_participant(0).unwrap();
+    participant.capture_read_view().unwrap();
+    let first = db.capture_read_view().unwrap();
+    assert!(first.read_view_facts().unwrap().is_current());
+    let mut writer = writer_owner.begin_participant(0).unwrap();
+    writer.mutate(&t, 1, Mutation::Put, b"key", b"new", false).unwrap();
+    commit(writer);
+    let second = db.capture_read_view().unwrap();
+    assert!(!first.read_view_facts().unwrap().is_current());
+    assert!(second.read_view_facts().unwrap().is_current());
+    assert_eq!(first.get(&t, b"key").unwrap().value.as_deref(), Some(b"old".as_slice()));
+    assert_eq!(second.get(&t, b"key").unwrap().value.as_deref(), Some(b"new".as_slice()));
+    assert_eq!(participant.get(&t, b"key").unwrap().value.as_deref(), Some(b"old".as_slice()));
+    participant.mutate(&t, 1, Mutation::Put, b"private", b"hidden", false).unwrap();
+    let third = db.capture_read_view().unwrap();
+    assert_eq!(third.get(&t, b"private").unwrap().value, None);
+    assert_eq!(participant.get(&t, b"private").unwrap().value.as_deref(), Some(b"hidden".as_slice()));
+    participant.finish(false).unwrap();
+    drop(owner);
+    drop(writer_owner);
+    for (view, expected) in [(first, b"old".as_slice()), (second, b"new"), (third, b"new")] {
+        view.check_lifetime().unwrap();
+        let rows = view.scan(&t, Unbounded, Unbounded, false, 8).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].key, b"key");
+        assert_eq!(rows[0].value, expected);
+    }
+}
+
 // Each worker is created and destroyed on its own OS thread. Masstree permits
 // only one worker attachment per thread, including across database handles.
 // Commands carry owned values; transaction borrows never cross a channel.
@@ -312,6 +430,15 @@ struct SessionParticipant<'a> {
     done: bool,
 }
 impl SessionParticipant<'_> {
+    fn seal_read_view(&mut self) -> Result<()> {
+        self.step(|p| p.seal_read_view())
+    }
+    fn capture_read_view(&mut self) -> Result<()> {
+        self.step(|p| p.capture_read_view())
+    }
+    fn check_read_view(&mut self) -> Result<ReadViewCheck> {
+        self.step(|p| p.check_read_view())
+    }
     fn step<R: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Participant<'_>) -> R + Send + 'static,
@@ -423,9 +550,9 @@ pub fn replay_orders_all_hlc_fields_independently_of_epoch(db: &Database) {
         assert_eq!(row.commit_time, time);
         assert_eq!(row.value.as_deref(), value);
     }
-    worker
-        .replay(&table, b"key", Some(b"stale"), older)
-        .unwrap();
+    // Replay the actual earlier version. Engines retaining HLC history reject
+    // a different payload at that same timestamp as corruption.
+    worker.replay(&table, b"key", Some(b"one"), older).unwrap();
     assert_eq!(read(db, &table, b"key").commit_time, by_logical);
     assert_eq!(read(db, &table, b"key").value, None);
     let mut p = worker.begin_participant(500).unwrap();

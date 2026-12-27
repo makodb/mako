@@ -1,0 +1,1279 @@
+diff --git a/core/connection.rs b/core/connection.rs
+index 509e6a409..006a6942d 100644
+--- a/core/connection.rs
++++ b/core/connection.rs
+@@ -104,6 +104,7 @@ impl TransactionState {
+ }
+ 
+ pub(crate) struct TempDatabase {
++    journal_mode: RwLock<&'static str>,
+     pub(crate) db: Arc<Database>,
+     pub(crate) pager: Arc<Pager>,
+     #[cfg(not(target_family = "wasm"))]
+@@ -783,6 +784,11 @@ impl Connection {
+             let pager = Arc::new(db._init(None, None)?);
+             pager.set_initial_page_size(page_size)?;
+             return Ok(TempDatabase {
++                journal_mode: RwLock::new(if db.is_in_memory_db() {
++                    "memory"
++                } else {
++                    "delete"
++                }),
+                 db,
+                 pager,
+                 #[cfg(not(target_family = "wasm"))]
+@@ -814,6 +820,11 @@ impl Connection {
+             let pager = Arc::new(db._init(None, None)?);
+             pager.set_initial_page_size(page_size)?;
+             Ok(TempDatabase {
++                journal_mode: RwLock::new(if db.is_in_memory_db() {
++                    "memory"
++                } else {
++                    "delete"
++                }),
+                 db,
+                 pager,
+                 _temp_dir: Some(temp_dir),
+@@ -833,7 +844,11 @@ impl Connection {
+             )?;
+             let pager = Arc::new(db._init(None, None)?);
+             pager.set_initial_page_size(page_size)?;
+-            Ok(TempDatabase { db, pager })
++            Ok(TempDatabase {
++                journal_mode: RwLock::new("memory"),
++                db,
++                pager,
++            })
+         }
+     }
+ 
+@@ -851,6 +866,11 @@ impl Connection {
+         let pager = Arc::new(db._init(None, None)?);
+         pager.set_initial_page_size(self.get_page_size())?;
+         Ok(TempDatabase {
++            journal_mode: RwLock::new(if db.is_in_memory_db() {
++                "memory"
++            } else {
++                "delete"
++            }),
+             db,
+             pager,
+             #[cfg(not(target_family = "wasm"))]
+@@ -877,6 +897,21 @@ impl Connection {
+         Ok(())
+     }
+ 
++    pub(crate) fn temp_journal_mode(&self, requested: Option<&str>) -> Result<&'static str> {
++        self.ensure_temp_database()?;
++        let guard = self.temp.database.read();
++        let temp = guard.as_ref().expect("TEMP was initialized");
++        let mut mode = temp.journal_mode.write();
++        if let Some(next) = requested.and_then(crate::pragma::temp_journal_mode_request) {
++            if !temp.pager.has_modified_transaction()
++                && (!temp.db.is_in_memory_db() || matches!(next, "memory" | "off"))
++            {
++                *mode = next;
++            }
++        }
++        Ok(*mode)
++    }
++
+     /// Tear down the per-connection temp database.
+     ///
+     /// Drops the temp pager, clears the committed schema snapshot and
+diff --git a/core/pragma.rs b/core/pragma.rs
+index e9a62aabd..94fb198c2 100644
+--- a/core/pragma.rs
++++ b/core/pragma.rs
+@@ -725,3 +725,14 @@ mod tests {
+         }
+     }
+ }
++
++/// SQLite accepts case-insensitive prefixes, including an empty prefix.
++/// TEMP never enters WAL mode; an unrecognized request is a query.
++pub(crate) fn temp_journal_mode_request(requested: &str) -> Option<&'static str> {
++    ["delete", "persist", "off", "truncate", "memory"]
++        .into_iter()
++        .find(|mode| {
++            mode.get(..requested.len())
++                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(requested))
++        })
++}
+diff --git a/core/storage/pager.rs b/core/storage/pager.rs
+index 3adb99aee..d1471dc10 100644
+--- a/core/storage/pager.rs
++++ b/core/storage/pager.rs
+@@ -1721,6 +1721,10 @@ pub struct Pager {
+     spill_yield: SpillYieldHook,
+     /// Dirty pages as a bitmap, naturally sorted by page number.
+     dirty_pages: Arc<RwLock<RoaringBitmap>>,
++    /// Remains set through spills and savepoint rollback, even when rollback
++    /// removes every dirty page. Journal-mode changes need the transaction
++    /// modification history, not the pages that are still in the cache.
++    transaction_modified: AtomicBool,
+     /// Counts every `add_dirty` call, monotonically: the dirty-page set
+     /// itself cannot tell whether a page was dirtied in a time window,
+     /// because spills shrink it.
+@@ -2035,6 +2039,7 @@ impl Pager {
+             #[cfg(any(test, feature = "test_helper"))]
+             spill_yield: SpillYieldHook::new(),
+             dirty_pages: Arc::new(RwLock::new(RoaringBitmap::new())),
++            transaction_modified: AtomicBool::new(false),
+             pages_dirtied_count: AtomicU64::new(0),
+             subjournal: RwLock::new(None),
+             savepoints: Arc::new(RwLock::new(Vec::new())),
+@@ -2822,6 +2827,7 @@ impl Pager {
+             // Clear dirty pages since this is pre-initialization setup, not a real write transaction.
+             // with_header_mut marks page 1 dirty as a side effect, but no transaction is active.
+             self.dirty_pages.write().clear();
++            self.transaction_modified.store(false, Ordering::Relaxed);
+         }
+ 
+         self.set_auto_vacuum_mode(mode);
+@@ -3264,6 +3270,7 @@ impl Pager {
+         // Clear dirty pages since this is pre-initialization setup, not a real write transaction.
+         // Rebuilding init_page_1 must not leak any stale 4 KiB page-1 image into the first write.
+         self.dirty_pages.write().clear();
++        self.transaction_modified.store(false, Ordering::Relaxed);
+ 
+         // Encryption can be configured before a fresh database chooses its page
+         // size, so keep the IO context aligned with the pager before the first
+@@ -3299,6 +3306,7 @@ impl Pager {
+         // Clear dirty pages since this is pre-initialization setup, not a real write transaction.
+         // with_header_mut marks page 1 dirty as a side effect, but no transaction is active.
+         self.dirty_pages.write().clear();
++        self.transaction_modified.store(false, Ordering::Relaxed);
+         Ok(())
+     }
+ 
+@@ -3573,6 +3581,7 @@ impl Pager {
+         let Some(wal) = self.wal.as_ref() else {
+             // TODO: Unsure what the semantics of "end_tx" is for in-memory databases, ephemeral tables and ephemeral indexes.
+             self.clear_savepoints()?;
++            self.transaction_modified.store(false, Ordering::Relaxed);
+             return Ok(IOResult::Done(()));
+         };
+ 
+@@ -4070,6 +4079,7 @@ impl Pager {
+         );
+         self.subjournal_page_if_required(page)?;
+         self.pages_dirtied_count.fetch_add(1, Ordering::Relaxed);
++        self.transaction_modified.store(true, Ordering::Relaxed);
+         let mut dirty_pages = self.dirty_pages.write();
+         dirty_pages.insert(page.get().id() as u32);
+         // Notify cache before marking dirty (page was evictable, now it won't be)
+@@ -4086,6 +4096,10 @@ impl Pager {
+         Ok(())
+     }
+ 
++    pub(crate) fn has_modified_transaction(&self) -> bool {
++        self.transaction_modified.load(Ordering::Relaxed)
++    }
++
+     pub(crate) fn pages_dirtied_count(&self) -> u64 {
+         self.pages_dirtied_count.load(Ordering::Relaxed)
+     }
+@@ -4704,6 +4718,7 @@ impl Pager {
+ 
+     pub fn commit_wal_end(&self) {
+         self.commit_info.write().reset();
++        self.transaction_modified.store(false, Ordering::Relaxed);
+     }
+ 
+     #[instrument(skip_all, level = Level::DEBUG)]
+@@ -6389,6 +6404,7 @@ impl Pager {
+             .write()
+             .discard_uncommitted_pages(&dirty_pages, committed_max_frame);
+         dirty_pages.clear();
++        self.transaction_modified.store(false, Ordering::Relaxed);
+     }
+ 
+     fn reset_internal_states(&self) {
+diff --git a/core/translate/pragma.rs b/core/translate/pragma.rs
+index 5109cf6f6..8638c09b4 100644
+--- a/core/translate/pragma.rs
++++ b/core/translate/pragma.rs
+@@ -455,6 +455,19 @@ fn update_pragma(
+             };
+ 
+             let result_reg = program.alloc_register();
++            if !schema_was_explicit
++                && connection.has_temp_database()
++                && crate::pragma::temp_journal_mode_request(&mode_str).is_some()
++            {
++                // SQLite captures the existing database list at preparation.
++                // PRAGMAs expire themselves after execution, so reuse compiles
++                // this list again. The final main result remains the output.
++                program.emit_insn(Insn::JournalMode {
++                    db: crate::TEMP_DB_ID,
++                    dest: result_reg,
++                    new_mode: Some(mode_str.clone()),
++                });
++            }
+             program.emit_insn(Insn::JournalMode {
+                 db: database_id,
+                 dest: result_reg,
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index 527dd6aa2..bceea89ed 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -16446,6 +16446,13 @@ pub fn op_set_cookie(
+         IOResult::IO(io) => return Ok(state.suspend_on_io(io)),
+     }
+ 
++    if *db == crate::TEMP_DB_ID {
++        // SQLite SetCookie expires other prepared statements for every TEMP
++        // header write, including user_version and application_id. A global
++        // journal setter may have been prepared before TEMP existed.
++        connection.bump_prepare_context_generation();
++    }
++
+     state.pc += 1;
+     Ok(InsnFunctionStepResult::Step)
+ }
+@@ -19876,8 +19883,14 @@ pub fn op_journal_mode(
+     connection: &Arc<Connection>,
+     pager: &Arc<Pager>,
+ ) -> InsnResult {
++    load_insn!(JournalMode { db, dest, new_mode }, insn);
++    if *db == crate::TEMP_DB_ID {
++        let mode = connection.temp_journal_mode(new_mode.as_deref())?;
++        state.registers[*dest].set_text(Text::new(mode))?;
++        state.pc += 1;
++        return Ok(InsnFunctionStepResult::Step);
++    }
+     if let Some(session) = &connection.logical_session {
+-        load_insn!(JournalMode { db, dest, new_mode }, insn);
+         if *db != crate::MAIN_DB_ID {
+             return Err(LimboError::InvalidArgument(
+                 "logical journal policy is only implemented for main".into(),
+diff --git a/docs/sql-reference/pragmas.mdx b/docs/sql-reference/pragmas.mdx
+index dd3e4ab0d..e75014700 100644
+--- a/docs/sql-reference/pragmas.mdx
++++ b/docs/sql-reference/pragmas.mdx
+@@ -141,6 +141,31 @@ PRAGMA user_version;
+ PRAGMA user_version = 3;
+ ```
+ 
++## TEMP journal policy
++
++`PRAGMA temp.journal_mode` creates the private TEMP database if needed. FILE
++storage starts in `delete` mode and accepts `delete`, `persist`, `off`,
++`truncate` and `memory`. MEMORY storage starts in `memory` mode and accepts
++`memory` or `off`. WAL and unknown names leave the current TEMP mode unchanged.
++Mode names accept SQLite's case-insensitive prefix spelling.
++
++TEMP policy changes are allowed in read transactions and write transactions
++that have not modified TEMP. A modified TEMP transaction keeps its current
++mode, including after savepoint rollback. Full transaction rollback does not
++undo an earlier mode change. Read-only main connections and `query_only` can
++change TEMP policy. Changing `temp_store` replaces TEMP and its policy.
++
++An unqualified journal setter also visits existing TEMP. It does not create
++TEMP, and the returned row still describes main. An explicitly qualified main
++setter leaves TEMP alone. SQLite captures that database list at preparation;
++reused PRAGMAs recompile after their previous execution. TEMP header writes,
++including `user_version` and `application_id`, also expire older prepared
++statements so their next execution sees the current database list.
++
++These modes describe connection-private execution storage. Turso continues to
++use its local undo machinery for TEMP, including in `off` mode; this setting
++does not select a SQLite file format or change Mako's persistent journal.
++
+ ## Stored CREATE statements
+ 
+ For ordinary tables, indexes, views and triggers, the SQLite frontend preserves
+diff --git a/sqlite/conformance/sqlite-sqltests/temp-journal-policy.sqltest b/sqlite/conformance/sqlite-sqltests/temp-journal-policy.sqltest
+new file mode 100644
+index 000000000..ff8fe1abe
+--- /dev/null
++++ b/sqlite/conformance/sqlite-sqltests/temp-journal-policy.sqltest
+@@ -0,0 +1,715 @@
++@database :memory:
++
++test temp-journal-file-lazy {
++    PRAGMA temp_store=FILE;
++    SELECT count(*) FROM pragma_database_list WHERE name='temp';
++    PRAGMA temp.journal_mode;
++    SELECT name,file FROM pragma_database_list WHERE name='temp';
++}
++expect {
++    0
++    delete
++    temp|
++}
++
++test temp-journal-file-mode-delete {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=DELETE;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    delete
++    delete
++    delete
++}
++
++test temp-journal-file-mode-truncate {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=TRUNCATE;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    delete
++    truncate
++    truncate
++}
++
++test temp-journal-file-mode-persist {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=PERSIST;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    delete
++    persist
++    persist
++}
++
++test temp-journal-file-mode-memory {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=MEMORY;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    delete
++    memory
++    memory
++}
++
++test temp-journal-file-mode-off {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    delete
++    off
++    off
++}
++
++test temp-journal-file-mode-wal {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=WAL;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    delete
++    delete
++    delete
++}
++
++test temp-journal-file-mode-mvcc {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=mvcc;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    delete
++    delete
++    delete
++}
++
++test temp-journal-file-mode-unknown {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=unknown;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    delete
++    delete
++    delete
++}
++
++test temp-journal-file-read {
++    PRAGMA temp_store=FILE;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    SELECT * FROM s;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++    ROLLBACK;
++    PRAGMA temp.journal_mode;
++    SELECT * FROM s;
++}
++expect {
++    1
++    off
++    off
++    off
++    1
++}
++
++test temp-journal-file-noop {
++    PRAGMA temp_store=FILE;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    UPDATE s SET k=k WHERE 0;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++    ROLLBACK;
++    PRAGMA temp.journal_mode;
++    SELECT * FROM s;
++}
++expect {
++    off
++    off
++    off
++    1
++}
++
++test temp-journal-file-write {
++    PRAGMA temp_store=FILE;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    UPDATE s SET k=k+1;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++    ROLLBACK;
++    PRAGMA temp.journal_mode;
++    SELECT * FROM s;
++}
++expect {
++    delete
++    delete
++    delete
++    1
++}
++
++test temp-journal-file-savepoint-undo {
++    PRAGMA temp_store=FILE;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    SAVEPOINT sp;
++    UPDATE s SET k=k+1;
++    ROLLBACK TO sp;
++    RELEASE sp;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++    ROLLBACK;
++    PRAGMA temp.journal_mode;
++    SELECT * FROM s;
++}
++expect {
++    delete
++    delete
++    delete
++    1
++}
++
++test temp-journal-file-query-only {
++    PRAGMA temp_store=FILE;
++    CREATE TEMP TABLE s(k);
++    PRAGMA query_only=ON;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++    PRAGMA query_only=OFF;
++    PRAGMA temp.journal_mode=MEMORY;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    memory
++    memory
++}
++
++test temp-journal-file-reset {
++    PRAGMA temp_store=FILE;
++    CREATE TEMP TABLE s(k);
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode;
++    SELECT count(*) FROM temp.sqlite_schema WHERE name='s';
++}
++expect {
++    off
++    memory
++    0
++}
++
++test temp-journal-memory-lazy {
++    PRAGMA temp_store=MEMORY;
++    SELECT count(*) FROM pragma_database_list WHERE name='temp';
++    PRAGMA temp.journal_mode;
++    SELECT name,file FROM pragma_database_list WHERE name='temp';
++}
++expect {
++    0
++    memory
++    temp|
++}
++
++test temp-journal-memory-mode-delete {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=DELETE;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    memory
++    memory
++    memory
++}
++
++test temp-journal-memory-mode-truncate {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=TRUNCATE;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    memory
++    memory
++    memory
++}
++
++test temp-journal-memory-mode-persist {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=PERSIST;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    memory
++    memory
++    memory
++}
++
++test temp-journal-memory-mode-memory {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=MEMORY;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    memory
++    memory
++    memory
++}
++
++test temp-journal-memory-mode-off {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    memory
++    off
++    off
++}
++
++test temp-journal-memory-mode-wal {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=WAL;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    memory
++    memory
++    memory
++}
++
++test temp-journal-memory-mode-mvcc {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=mvcc;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    memory
++    memory
++    memory
++}
++
++test temp-journal-memory-mode-unknown {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode;
++    PRAGMA temp.journal_mode=unknown;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    memory
++    memory
++    memory
++}
++
++test temp-journal-memory-read {
++    PRAGMA temp_store=MEMORY;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    SELECT * FROM s;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++    ROLLBACK;
++    PRAGMA temp.journal_mode;
++    SELECT * FROM s;
++}
++expect {
++    1
++    off
++    off
++    off
++    1
++}
++
++test temp-journal-memory-noop {
++    PRAGMA temp_store=MEMORY;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    UPDATE s SET k=k WHERE 0;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++    ROLLBACK;
++    PRAGMA temp.journal_mode;
++    SELECT * FROM s;
++}
++expect {
++    off
++    off
++    off
++    1
++}
++
++test temp-journal-memory-write {
++    PRAGMA temp_store=MEMORY;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    UPDATE s SET k=k+1;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++    ROLLBACK;
++    PRAGMA temp.journal_mode;
++    SELECT * FROM s;
++}
++expect {
++    memory
++    memory
++    memory
++    1
++}
++
++test temp-journal-memory-savepoint-undo {
++    PRAGMA temp_store=MEMORY;
++    CREATE TEMP TABLE s(k);
++    INSERT INTO s VALUES(1);
++    BEGIN;
++    SAVEPOINT sp;
++    UPDATE s SET k=k+1;
++    ROLLBACK TO sp;
++    RELEASE sp;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++    ROLLBACK;
++    PRAGMA temp.journal_mode;
++    SELECT * FROM s;
++}
++expect {
++    memory
++    memory
++    memory
++    1
++}
++
++test temp-journal-memory-query-only {
++    PRAGMA temp_store=MEMORY;
++    CREATE TEMP TABLE s(k);
++    PRAGMA query_only=ON;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode;
++    PRAGMA query_only=OFF;
++    PRAGMA temp.journal_mode=MEMORY;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    memory
++    memory
++}
++
++test temp-journal-memory-reset {
++    PRAGMA temp_store=MEMORY;
++    CREATE TEMP TABLE s(k);
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode;
++    SELECT count(*) FROM temp.sqlite_schema WHERE name='s';
++}
++expect {
++    off
++    delete
++    0
++}
++
++test temp-journal-file-delete-prefix {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='d';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    delete
++    delete
++}
++
++test temp-journal-file-persist-prefix {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode="p";
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    persist
++    persist
++}
++
++test temp-journal-file-off-prefix {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='o';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-file-truncate-prefix {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='TrUn';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    truncate
++    truncate
++}
++
++test temp-journal-file-memory-prefix {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='m';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    memory
++    memory
++}
++
++test temp-journal-file-empty-prefix {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    delete
++    delete
++}
++
++test temp-journal-file-space-prefix {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode=' ';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-file-wal-prefix {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='w';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-file-long-name {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='memoryx';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-file-numeric {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode=12;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-file-empty-schema-undo {
++    PRAGMA temp_store=FILE;
++    PRAGMA temp.journal_mode;
++    BEGIN;
++    SAVEPOINT sp;
++    CREATE TEMP TABLE discarded(k);
++    ROLLBACK TO sp;
++    RELEASE sp;
++    PRAGMA temp.journal_mode=OFF;
++    ROLLBACK;
++    PRAGMA temp.journal_mode=OFF;
++}
++expect {
++    delete
++    delete
++    off
++}
++
++test temp-journal-memory-delete-prefix {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='d';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-memory-persist-prefix {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode="p";
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-memory-off-prefix {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='o';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-memory-truncate-prefix {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='TrUn';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-memory-memory-prefix {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='m';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    memory
++    memory
++}
++
++test temp-journal-memory-empty-prefix {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-memory-space-prefix {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode=' ';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-memory-wal-prefix {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='w';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-memory-long-name {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode='memoryx';
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-memory-numeric {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode=OFF;
++    PRAGMA temp.journal_mode=12;
++    PRAGMA temp.journal_mode;
++}
++expect {
++    off
++    off
++    off
++}
++
++test temp-journal-memory-empty-schema-undo {
++    PRAGMA temp_store=MEMORY;
++    PRAGMA temp.journal_mode;
++    BEGIN;
++    SAVEPOINT sp;
++    CREATE TEMP TABLE discarded(k);
++    ROLLBACK TO sp;
++    RELEASE sp;
++    PRAGMA temp.journal_mode=OFF;
++    ROLLBACK;
++    PRAGMA temp.journal_mode=OFF;
++}
++expect {
++    memory
++    memory
++    off
++}
+diff --git a/sqlite/conformance/sqlite-sqltests/temp_tables_mvcc.sqltest b/sqlite/conformance/sqlite-sqltests/temp_tables_mvcc.sqltest
+index d49559ef3..2c6d6073c 100644
+--- a/sqlite/conformance/sqlite-sqltests/temp_tables_mvcc.sqltest
++++ b/sqlite/conformance/sqlite-sqltests/temp_tables_mvcc.sqltest
+@@ -9,7 +9,7 @@ test pragma-temp-journal-mode-mvcc-is-ignored {
+     SELECT x FROM m;
+ }
+ expect {
+-    wal
++    delete
+     1
+ }
+ 
+diff --git a/tests/integration/logical_storage.rs b/tests/integration/logical_storage.rs
+index 810b24644..918040eb1 100644
+--- a/tests/integration/logical_storage.rs
++++ b/tests/integration/logical_storage.rs
+@@ -2357,8 +2357,11 @@ fn logical_journal_policy_runs_at_step_and_keeps_transaction_effects() {
+         model.journal_calls.lock().unwrap().as_ref().unwrap(),
+         &[None, Some("WAL".into()), Some("backend_mode".into())]
+     );
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode"),
++        vec![vec![rusqlite::types::Value::Text("delete".into())]]
++    );
+     for sql in [
+-        "PRAGMA temp.journal_mode",
+         "PRAGMA locking_mode",
+         "PRAGMA synchronous=OFF",
+         "PRAGMA wal_autocheckpoint=1",
+@@ -6944,3 +6947,241 @@ fn logical_stored_create_text_survives_schema_rollback_and_reopen() {
+         vec![vec![Integer(2), Integer(20)], vec![Integer(1), Integer(10)]]
+     );
+ }
++
++#[test]
++fn logical_temp_journal_policy_tracks_changes_and_transaction_modifications() {
++    for store in ["FILE", "MEMORY"] {
++        for action in [
++            "SELECT * FROM s",
++            "UPDATE s SET k=k WHERE 0",
++            "UPDATE s SET k=k+1",
++            "SAVEPOINT sp; UPDATE s SET k=k+1; ROLLBACK TO sp; RELEASE sp",
++        ] {
++            let model = Model::new();
++            let conn = model.open();
++            let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++            let setup = format!("PRAGMA temp_store={store}; CREATE TEMP TABLE s(k); INSERT INTO s VALUES(1); BEGIN; {action}");
++            conn.execute(&setup).unwrap();
++            sqlite.execute_batch(&setup).unwrap();
++            for mode in [
++                "OFF", "MEMORY", "DELETE", "PERSIST", "TRUNCATE", "WAL", "unknown",
++            ] {
++                let sql = format!("PRAGMA temp.journal_mode={mode}");
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, &sql),
++                    super::common::sqlite_exec_rows(&sqlite, &sql),
++                    "{store} {action} {mode}"
++                );
++            }
++            conn.execute("ROLLBACK").unwrap();
++            sqlite.execute_batch("ROLLBACK").unwrap();
++            for sql in ["PRAGMA temp.journal_mode", "SELECT * FROM s"] {
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, sql),
++                    super::common::sqlite_exec_rows(&sqlite, sql),
++                    "{store} {action} {sql}"
++                );
++            }
++            // TEMP never invokes the main logical journal-policy callback.
++            assert!(model.journal_calls.lock().unwrap().is_none());
++        }
++    }
++}
++
++#[test]
++fn logical_temp_journal_policy_is_private_on_readonly_main_and_query_only() {
++    use rusqlite::types::Value::Text;
++    for store in ["FILE", "MEMORY"] {
++        let mut model = Model::new();
++        model.readonly = true;
++        let conn = model.open();
++        conn.execute(format!("PRAGMA temp_store={store}; CREATE TEMP TABLE s(k); INSERT INTO s VALUES(7); PRAGMA query_only=ON")).unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode=OFF"),
++            vec![vec![Text("off".into())]]
++        );
++        assert_eq!(
++            conn.execute("INSERT INTO s VALUES(8)")
++                .unwrap_err()
++                .sqlite_result_code(),
++            8
++        );
++        conn.execute("PRAGMA query_only=OFF; INSERT INTO s VALUES(8)")
++            .unwrap();
++        let peer = model.open();
++        peer.execute(format!("PRAGMA temp_store={store}")).unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&peer, "PRAGMA temp.journal_mode"),
++            vec![vec![Text(
++                if store == "FILE" { "delete" } else { "memory" }.into()
++            )]]
++        );
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode"),
++            vec![vec![Text("off".into())]]
++        );
++        conn.execute(format!(
++            "PRAGMA temp_store={}",
++            if store == "FILE" { "MEMORY" } else { "FILE" }
++        ))
++        .unwrap();
++        assert_eq!(
++            super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode"),
++            vec![vec![Text(
++                if store == "FILE" { "memory" } else { "delete" }.into()
++            )]]
++        );
++        assert!(conn.prepare("SELECT * FROM s").is_err());
++    }
++}
++
++#[test]
++fn logical_global_journal_setters_visit_existing_temp_at_execution() {
++    use rusqlite::types::Value::Text;
++    let model = Model::new();
++    *model.journal_calls.lock().unwrap() = Some(Vec::new());
++    let conn = model.open();
++    conn.execute("PRAGMA temp_store=FILE").unwrap();
++    let mut cached = conn.prepare("PRAGMA journal_mode=OFF").unwrap();
++    cached.run_ignore_rows().unwrap();
++    cached.reset().unwrap();
++    assert!(!conn.has_temp_database());
++    conn.execute("CREATE TEMP TABLE s(k)").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode"),
++        vec![vec![Text("delete".into())]]
++    );
++    cached.run_ignore_rows().unwrap();
++    cached.reset().unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode"),
++        vec![vec![Text("off".into())]]
++    );
++    conn.execute("PRAGMA main.journal_mode=MEMORY").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode"),
++        vec![vec![Text("off".into())]]
++    );
++    conn.execute("PRAGMA journal_mode=PERSIST").unwrap();
++    assert_eq!(
++        super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode"),
++        vec![vec![Text("persist".into())]]
++    );
++    assert_eq!(
++        model.journal_calls.lock().unwrap().as_ref().unwrap(),
++        &vec![
++            Some("OFF".into()),
++            Some("OFF".into()),
++            Some("MEMORY".into()),
++            Some("PERSIST".into())
++        ]
++    );
++}
++
++#[test]
++fn logical_temp_journal_policy_matches_failed_statements_and_savepoint_undo() {
++    for store in ["FILE", "MEMORY"] {
++        for statement in [
++            "INSERT INTO s VALUES(1,'duplicate')",
++            "INSERT INTO s VALUES(3,'first'),(1,'duplicate')",
++            "UPDATE s SET k=1 WHERE k=2",
++            "CREATE TEMP TABLE failed AS SELECT abs(-9223372036854775808) AS k",
++        ] {
++            let model = Model::new();
++            let conn = model.open();
++            let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++            let setup = format!("PRAGMA temp_store={store}; CREATE TEMP TABLE s(k INTEGER PRIMARY KEY,v); INSERT INTO s VALUES(1,'a'),(2,'b'); BEGIN; SAVEPOINT before_statement");
++            conn.execute(&setup).unwrap();
++            sqlite.execute_batch(&setup).unwrap();
++            assert!(conn.execute(statement).is_err(), "{statement}");
++            assert!(sqlite.execute_batch(statement).is_err(), "{statement}");
++            for sql in ["PRAGMA temp.journal_mode=OFF", "SELECT * FROM s ORDER BY k"] {
++                assert_eq!(
++                    super::common::limbo_exec_rows(&conn, sql),
++                    super::common::sqlite_exec_rows(&sqlite, sql),
++                    "{store}: {statement}: {sql}"
++                );
++            }
++            conn.execute("ROLLBACK TO before_statement; RELEASE before_statement")
++                .unwrap();
++            sqlite
++                .execute_batch("ROLLBACK TO before_statement; RELEASE before_statement")
++                .unwrap();
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode=MEMORY"),
++                super::common::sqlite_exec_rows(&sqlite, "PRAGMA temp.journal_mode=MEMORY"),
++                "{store}: {statement}: after rollback-to"
++            );
++            conn.execute("ROLLBACK").unwrap();
++            sqlite.execute_batch("ROLLBACK").unwrap();
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode=OFF"),
++                super::common::sqlite_exec_rows(&sqlite, "PRAGMA temp.journal_mode=OFF"),
++                "{store}: {statement}: after full rollback"
++            );
++        }
++    }
++}
++
++#[test]
++fn logical_temp_journal_policy_keeps_modified_state_after_spill_and_new_schema_undo() {
++    for action in [
++        "WITH RECURSIVE n(k) AS (VALUES(1) UNION ALL SELECT k+1 FROM n WHERE k<256) INSERT INTO s SELECT k,zeroblob(8000) FROM n",
++        "CREATE TEMP TABLE discarded(k)",
++    ] {
++        let model = Model::new();
++        let conn = model.open();
++        let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++        let setup = "PRAGMA temp_store=FILE; CREATE TEMP TABLE s(k INTEGER PRIMARY KEY,v); PRAGMA temp.cache_size=2; BEGIN; SAVEPOINT sp";
++        conn.execute(setup).unwrap();
++        sqlite.execute_batch(setup).unwrap();
++        conn.execute(action).unwrap();
++        sqlite.execute_batch(action).unwrap();
++        conn.execute("ROLLBACK TO sp; RELEASE sp").unwrap();
++        sqlite.execute_batch("ROLLBACK TO sp; RELEASE sp").unwrap();
++        for sql in ["PRAGMA temp.journal_mode=OFF", "SELECT count(*) FROM s", "SELECT name FROM temp.sqlite_schema ORDER BY name"] {
++            assert_eq!(super::common::limbo_exec_rows(&conn, sql), super::common::sqlite_exec_rows(&sqlite, sql), "{action}: {sql}");
++        }
++        conn.execute("ROLLBACK").unwrap();
++        sqlite.execute_batch("ROLLBACK").unwrap();
++        assert_eq!(super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode=OFF"), super::common::sqlite_exec_rows(&sqlite, "PRAGMA temp.journal_mode=OFF"));
++    }
++}
++
++#[test]
++fn logical_temp_journal_policy_prepared_global_setter_matches_sqlite_database_list() {
++    for already_run in [false, true] {
++        for action in [
++            "PRAGMA temp.journal_mode",
++            "CREATE TEMP TABLE s(k)",
++            "PRAGMA temp.user_version=7",
++        ] {
++            let model = Model::new();
++            *model.journal_calls.lock().unwrap() = Some(Vec::new());
++            let conn = model.open();
++            let sqlite = rusqlite::Connection::open_in_memory().unwrap();
++            conn.execute("PRAGMA temp_store=FILE").unwrap();
++            sqlite.execute_batch("PRAGMA temp_store=FILE").unwrap();
++            let mut cached = conn.prepare("PRAGMA journal_mode=OFF").unwrap();
++            let mut reference = sqlite.prepare("PRAGMA journal_mode=OFF").unwrap();
++            if already_run {
++                cached.run_ignore_rows().unwrap();
++                cached.reset().unwrap();
++                let mut rows = reference.query([]).unwrap();
++                while rows.next().unwrap().is_some() {}
++            }
++            conn.execute(action).unwrap();
++            sqlite.execute_batch(action).unwrap();
++            cached.run_ignore_rows().unwrap();
++            cached.reset().unwrap();
++            let mut rows = reference.query([]).unwrap();
++            while rows.next().unwrap().is_some() {}
++            drop(rows);
++            assert_eq!(
++                super::common::limbo_exec_rows(&conn, "PRAGMA temp.journal_mode"),
++                super::common::sqlite_exec_rows(&sqlite, "PRAGMA temp.journal_mode"),
++                "already_run={already_run}: {action}"
++            );
++        }
++    }
++}
