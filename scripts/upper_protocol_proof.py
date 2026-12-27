@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""Source correspondence audit and semantic controls for the production core.
+
+The native adapters remain trusted. This checks their entry points, not their
+semantics. See docs/developer/upper-layer-contracts.md for that boundary.
+"""
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import re
+import shutil
+import tempfile
+import tomllib
+import shard_host_core_proof as host
+
+ROOT = host.ROOT
+CORE = ROOT / 'crates/sto-core/src/protocol/verified'
+LEGACY = ROOT / 'crates/sto-core/verification'
+RETENTION = ROOT / 'src/deptran/raft/core/src/retention.rs'
+ENTRY = 'crates/sto-core/src/protocol/verified/mod.rs'
+LEGACY_ENTRY = 'crates/sto-core/verification/legacy.rs'
+RETENTION_ENTRY = str(RETENTION.relative_to(ROOT))
+HISTORY_ROOT = ROOT / 'crates/sto-rocksdb'
+HISTORY_ENTRY = 'crates/sto-rocksdb/verification/history.rs'
+ADAPTERS = {
+    'crates/mako-runtime/src/replication.rs': ['host.change_membership_at(', 'host.read_barrier(', 'registry.receipts.get(', 'membership.snapshot()'],
+    'crates/mako-runtime/src/membership.rs': ['core::accept_version(', 'core::can_coordinate(', 'core::can_participate(', 'store.epochs.cut()', 'store.epochs.drained(', 'e.unresolved()', 'crate::client::resolve_transaction('],
+    'crates/mako-runtime/src/manager/registry.rs': ['core::allocate(', 'core::activate(', 'core::drain(', 'core::seal(', 'core::cancel(', 'core::retire(', 'self.log.save_registry(', 'actor.retirement_status(', 'core::can_reconfigure(', 'core::replica_complete('],
+    'src/cluster/manager.rs': ['CoordinatorState::from_metadata(', 'self.metadata_gate()?', 'Operation::Receive', 'Request::Finish', 'wire::PUBLISH', 'self.host.can_migrate('],
+    'crates/mako-runtime/src/manager/log.rs': ['impl StateMachine for Machine', 'batch.revision == state.revision', 'host.read_barrier(', 'ProposalStatus::Applied', 'file.sync_all()'],
+    'crates/mako-runtime/src/gateway_protocol.rs': ['core::Request', 'core::COMMITTED'],
+    'crates/mako-runtime/src/migration_ranges.rs': ['impl contract::RangeLocks for Provider', 'impl contract::RangeGuard for Guard', 'self.inner.enter()', 'active.io.point(', 'active.io.range('],
+    'crates/mako-runtime/src/migration_storage.rs': ['crate::migration_ranges::scan(', 'crate::migration_ranges::point(', 'commit::coordinate(&mut effects)'],
+    'src/cluster/runtime.rs': ['self.host.acquire_range(plan)', 'self.host.reset_ranges()', 'guard.drained()', 'guard.finish()'],
+    'crates/mako-rocksdb/src/lib.rs': ['self.db.check_admission(session)?', 'self.db.check_admission(&**session).err()', 'check(session.authority())'],
+    'crates/mako-rocksdb/src/snapshot.rs': ['self.check_admission(&*session)', 'session.rollback()'],
+    'crates/mako-rocksdb/src/runtime.rs': ['tx.authority()', 'authority: Option<u64>', 'client.begin(', 'tx.get_routed(', 'tx.mutate_routed(', 'tx.scan_routed(', 'tx.commit()', 'client::resolve_transaction('],
+    'crates/sto-masstree-api/src/native.rs': [
+        'self.worker.phase(ParticipantPhase::Collecting)',
+        'p.lock_writes()', 'p.validate()', 'p.install(time)',
+        'self.worker.phase(ParticipantPhase::Validated)', 'self.worker.protocol.uncertain = true'],
+    'crates/sto-masstree/src/lib.rs': ['impl TObject for Adapter', 'cx.try_lock(', 'self.check_native(',
+        '.install(', 'fn intents(', 'txn.visit_items('],
+    'src/mako/storage/mtree_rows.cc': ['mako_row_read(', 'mako_row_check(', 'mako_row_lock(',
+        'mako_write_prepare(', 'mako_row_install(', 'mako_row_unlock('],
+    'crates/sto-masstree/src/rows.rs': ['mako_rows_abi()', 'mako_rows_lookup_read(', 'mako_rows_lookup_copy(', 'mako_row_read(',
+        'mako_row_lock(', 'mako_write_prepare(', 'mako_row_install(', 'mako_row_unlock('],
+    'crates/sto-core/src/protocol/admission.rs': [
+        'core::admit(', 'core::claim(', 'core::completed(',
+        'self.last.as_ref() == Some(request) && self.response.is_some()'],
+    'crates/sto-core/src/protocol/participant.rs': ['crate::protocol::verified::admission::release_protection(', 'self.engine.execute(', 'self.engine.retain_uncertain()'],
+    'crates/sto-core/src/protocol/journal.rs': ['policy::transition(', 'p.rows.as_ref() == Some(rows) && p.receipt == *receipt', 'if change.publish {', 'debug_assert_eq!(entry.policy_state(), change.next)'],
+    'crates/sto-core/src/protocol/epoch.rs': ['Epochs::new(1)', 'state.enter()', '.cut()', '.drained(cut)', 'state.release(self.epoch)'],
+    'crates/sto-core/src/protocol/range_lock.rs': ['policy::ordinary_access(', 'policy::current(', 'policy::enter_io(', 'policy::exit_io(', 'policy::finishable(', 'policy::reset('],
+    'crates/mako-runtime/src/receiver.rs': ['Lane::new(', 'prepared::transaction(&mut lane, request)', 'entry.unresolved()'],
+    'crates/mako-runtime/src/prepared.rs': ['impl ParticipantEngine for NativeEngine', 'admission::historical_prepare(', 'admission::historical_operation(', 'core::begin_prepare(', 'core::prepared(', 'core::finish(', 'Record::Prepare', 'Record::Complete', 'participant.prepared_rows('],
+    'crates/mako-storage-masstree/src/lib.rs': ['impl api::ParticipantBackend for Participant', 'self.0.prepared_rows(', 'self.0.validate()', 'self.0.install('],
+    'crates/sto-core/src/protocol/commit.rs': ['driver::coordinate(&mut adapter, count)', 'impl<E: Effects> driver::Effects for Adapter', 'self.effects.lock(', 'self.effects.register()', 'self.effects.prepare(', 'self.effects.decide(', 'self.effects.complete(', 'self.effects.abort_unprepared('],
+    'crates/mako-runtime/src/rpc.rs': ['impl sto_core::protocol::contracts::Transport for Network'],
+    'crates/mako-runtime/src/client.rs': ['remote::Remotes', 'admission::historical_attempt(', 'admission::historical_route(', 'impl Effects for NativeEffects', 'commit::coordinate(&mut effects)', 'TransactionAction::Lock', 'TransactionAction::Prepare', 'Record::Begin', 'Record::Decide'],
+    'crates/mako-runtime/src/gateway.rs': ['client.run(', 'transaction.gateway_receipt('],
+    'crates/mako-runtime/src/log.rs': ['impl<C: Into<Mode>> Journal for Log<C>', 'Mode::Local', 'Mode::Raft', 'journal::transition(', 'binding.host.propose(', 'ProposalStatus::Applied', 'journal::acknowledge(', 'recovery::materialized_replay(', 'recovery::materialized_checkpoint(', 'self.flush_locked('],
+    'crates/mako-runtime/src/log/materialization.rs': ['recovery::materialization_batch(', 'application.apply_batches(', 'gate.materialization.clear()'],
+    'crates/mako-runtime/src/application.rs': ['result.validate(owner, durable)?', 'journal::transition('],
+    'crates/sto-rocksdb/src/checkpoint.rs': ['rocks.checkpoint(', 'sync_tree(', 'crate::directory::publish(', 'file.sync_all()', 'fs::rename('],
+    'crates/sto-rocksdb/src/history.rs': ['crate::history_core::compatible_version(', 'crate::history_core::at_or_before(', 'snapshot.scan(&start, Some(&end), true, 1,', 'encoded_key != key(table, raw, time.timestamp())'],
+    'crates/sto-rocksdb/src/distributed.rs': ['crate::history::stage(', 'crate::history_core::install(', 'crate::history_core::Install::HistoryOnly => continue', 'shadow.insert('],
+    'crates/sto-rocksdb/src/directory.rs': ['file.sync_all()', 'fs::rename(', 'publish_link('],
+    'crates/raft-host/src/durable.rs': ['self.log.journal.persist(raw)?'],
+    'crates/raft-host/src/local.rs': ['disk.journal.persist(', 'ProposalStatus::Applied', 'self.0.machine.apply(', 'raft_core::retention::may_trim('],
+    'crates/mako-runtime/src/gateway_client.rs': ['crate::gateway_protocol::GatewayClient'],
+}
+
+def audit_file(path, source):
+    code = host.core_code(source)
+    host.audit_core_tokens(path.with_name('lib.rs') if path.name == 'mod.rs' else path, code)
+    checked = code.replace('#![forbid(unsafe_code)]', '')
+    if re.search(r'verifier::|\bassume\s*\(|(?<!fn )\badmit\s*\(|\bassume_specification\b|\bexternal|\brlimit\b|\bunsafe', checked):
+        raise SystemExit(f'{path}: verifier escape')
+    if path.name == 'mod.rs':
+        if re.sub(r'pub mod \w+;', '', checked).strip():
+            raise SystemExit(f'{path}: executable code outside verus!')
+        return
+    start = checked.find('verus! {')
+    if start < 0 or re.sub(r'use [^;]+;', '', checked[:start]).strip():
+        raise SystemExit(f'{path}: executable code before verus!')
+    depth = 0
+    for index in range(checked.index('{', start), len(checked)):
+        depth += {'{':1, '}':-1}.get(checked[index], 0)
+        if depth == 0:
+            if checked[index+1:].strip():
+                raise SystemExit(f'{path}: executable code after verus!')
+            break
+    else:
+        raise SystemExit(f'{path}: unmatched verus! block')
+
+def audit_configuration():
+    crate = ROOT/'crates/sto-core'
+    manifest = tomllib.loads((crate/'Cargo.toml').read_text())
+    if manifest.get('lib') != {'path':'src/lib.rs'} or (crate/'build.rs').exists() or 'build' in manifest['package'] or 'target' in manifest:
+        raise SystemExit('STO canonical source/build configuration changed')
+    for name in ('vstd','verus_builtin','verus_builtin_macros'):
+        if manifest['dependencies'][name] != {'version':'='+host.CRATES_VERSION, 'optional':True}:
+            raise SystemExit(f'{name}: STO Verus pin/configuration drift')
+        if 'dep:'+name not in manifest['features']['protocol']:
+            raise SystemExit('STO protocol must use pinned Verus dependencies')
+    root = host.core_code((crate/'src/lib.rs').read_text())
+    parent = host.core_code((crate/'src/protocol/mod.rs').read_text())
+    if not re.search(r'#\[cfg\(feature = ""\)\]\s*pub mod protocol;', root):
+        raise SystemExit('STO production protocol module mapping changed')
+    if '#[cfg(feature = "protocol")]\npub mod protocol;' not in (crate/'src/lib.rs').read_text():
+        raise SystemExit('STO protocol feature mapping changed')
+    declaration = re.search(r'((?:#\[[^\]]*\]\s*)*)pub mod protocol;', root)
+    if not declaration or re.sub(r'\s+', '', declaration[1]) != '#[cfg(feature="")]':
+        raise SystemExit('STO protocol declaration has alternate attributes')
+    if root.count('mod protocol') != 1 or parent.count('pub mod verified;') != 1:
+        raise SystemExit('STO verified module mapping changed')
+    # Module declarations cannot replace the canonical files via cfg/path/include.
+    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','redo','remote','wire','verified'}
+    stripped = parent.replace('#![forbid(unsafe_code)]','')
+    stripped = stripped.replace('#[allow(clippy::too_many_arguments)]\npub mod verified;', 'pub mod verified;')
+    if set(re.findall(r'pub mod (\w+);',stripped)) != expected or re.sub(r'pub mod \w+;', '', stripped).strip():
+        raise SystemExit('STO protocol module declarations changed')
+    if 'mod coordinator' in parent or 'legacy_coordinator' in root:
+        raise SystemExit('Historical coordinator reentered production')
+
+
+def audit():
+    audit_configuration()
+    if tomllib.loads((HISTORY_ROOT/'Cargo.toml').read_text())['dependencies']['vstd'] != '='+host.CRATES_VERSION:
+        raise SystemExit('Historical version policy pin drift')
+    if (ROOT/HISTORY_ENTRY).read_text() != '#[path = "../src/history_core.rs"]\npub mod history_core;\npub mod history_proofs;\n':
+        raise SystemExit('Historical version policy mapping changed')
+    if 'mod history_core;' not in (HISTORY_ROOT/'src/lib.rs').read_text():
+        raise SystemExit('Production omits historical version policy')
+    for name in ('src/history_core.rs', 'verification/history_proofs.rs'):
+        path = HISTORY_ROOT/name
+        audit_file(path, path.read_text())
+    files = sorted(CORE.glob('*.rs'))
+    declared = set(re.findall(r'pub mod (\w+);', (CORE/'mod.rs').read_text()))
+    if declared != {p.stem for p in files if p.name != 'mod.rs'}:
+        raise SystemExit('Core module graph mismatch')
+    for path in files:
+        audit_file(path, path.read_text())
+    audit_file(LEGACY/'legacy_coordinator.rs', (LEGACY/'legacy_coordinator.rs').read_text())
+    audit_file(RETENTION, RETENTION.read_text())
+    legacy_root = host.core_code((LEGACY/'legacy.rs').read_text()).strip()
+    if legacy_root != '#[path = ""]\npub mod coordinator;' or '#[path = "legacy_coordinator.rs"]' not in (LEGACY/'legacy.rs').read_text():
+        raise SystemExit('Historical proof target mapping changed')
+    raft_root = host.core_code((RETENTION.parent/'lib.rs').read_text())
+    if not re.search(r'(?:^|;)\s*pub mod retention;', raft_root) or raft_root.count('mod retention') != 1:
+        raise SystemExit('Raft production retention mapping changed')
+    # Audit controls use the same parser as the unchanged crate.
+    path = CORE/'admission.rs'
+    for bad in ('#[cfg(verus_keep_ghost)]\n', '#[verifier::external_body]\n'):
+        try:
+            audit_file(path, path.read_text().replace('pub fn active(', bad+'pub fn active(', 1))
+        except SystemExit:
+            pass
+        else:
+            raise SystemExit('Core source audit accepted a proof bypass')
+    for name, sites in ADAPTERS.items():
+        source = (ROOT/name).read_text()
+        for site in sites:
+            if re.sub(r'\s+', '', site) not in re.sub(r'\s+', '', source):
+                raise SystemExit(f'Trusted adapter mapping changed: {name}: {site}')
+    for crate in ('shard-host-core',):
+        deps = tomllib.loads((ROOT/'crates'/crate/'Cargo.toml').read_text())['dependencies']
+        if deps['vstd'] != '='+host.CRATES_VERSION:
+            raise SystemExit(f'{crate}: Verus pin drift')
+    print('Protocol source audit: canonical verified modules, historical coordinator and Raft retention; explicit trusted adapter mappings; bypass controls rejected', flush=True)
+
+# name, source, unique executable mutation, replacement, module, function.
+CONTROLS = [
+    ('replica admits a newly captured unrecovered term', 'replica.rs',
+     '(Some(term), None) => term != 0 && self.prepared == term,',
+     '(Some(term), None) => term != 0,', 'replica', 'Gate::allows'),
+    ('replica recovery view admits another term', 'replica.rs',
+     'term != 0 && term == target && self.recovering == Some(target),',
+     'term != 0 && self.recovering == Some(target),', 'replica', 'Gate::allows'),
+    ('replica ignores shutdown at admission', 'replica.rs',
+     'if self.stopped { return false; }', 'if false { return false; }', 'replica', 'Gate::allows'),
+    ('replica publishes a failed recovery', 'replica.rs',
+     'let ready = !self.stopped && self.recovering == Some(term) && term != 0 && recovered;',
+     'let ready = !self.stopped && self.recovering == Some(term) && term != 0;', 'replica', 'Gate::finish'),
+    ('replica recovery accepts a different final authority', 'replica.rs',
+     'matches!(effects.authority(), Some(current) if current == term)',
+     'matches!(effects.authority(), Some(current) if current != 0)', 'replica', 'recover'),
+    ('replica recovery skips sequencer repair', 'replica.rs',
+     '|| !effects.sequencers() { return false; }\n    matches!(effects.authority(), Some(current) if current == term)',
+     '{ return false; }\n    true', 'replica', 'recover'),
+    ('progress removes successful delivery fairness', 'progress.rs',
+     'forall|task: A, from: nat| tasks.contains(task) ==>\n            #[trigger] eventually_done(done, task, from),',
+     'true,', 'progress', 'finite_obligations_eventually_complete'),
+    ('progress only counts Commit completion', 'progress.rs',
+     's.journals[p].outcome != super::two_phase::Decision::Pending)', 's.journals[p].outcome == super::two_phase::Decision::Commit)',
+     'progress', 'saved_decision_eventually_finishes_every_member'),
+    ('progress admits new pins into the captured epoch', 'range_history.rs',
+     'Pin { epoch: s.current,', 'Pin { epoch: s.cut,',
+     'range_progress', 'no_new_pin_enters_an_old_cut'),
+    ('progress omits one retained pin from release fairness', 'range_progress.rs',
+     'forall|id: u64, from: nat| old_pins(states(0), cut).contains(id) ==>',
+     'forall|id: u64, from: nat| old_pins(states(0), cut).contains(id) && id != 0 ==>',
+     'range_progress', 'captured_epoch_eventually_drains'),
+    ('historical handle survives a routing generation change', 'admission.rs',
+     '{ match (saved, current) { (Some(a), Some(b)) => a == b, (None, None) => true, _ => false } }', '{ true }', 'admission', 'historical_route'),
+    ('historical attempt may already contain writes', 'admission.rs',
+     '{ !wrote && valid_time && same_handle }', '{ valid_time && same_handle }', 'admission', 'historical_attempt'),
+    ('historical participant accepts mutations', 'admission.rs',
+     '{ (!historical || (!wrote && executing)) && (!snapshot_only || !mutating) }',
+     '{ !historical || (!wrote && executing) }', 'admission', 'historical_operation'),
+    ('historical participant votes Prepare', 'admission.rs',
+     '{ !snapshot_only }', '{ true }', 'admission', 'historical_prepare'),
+    ('OCC validates before the global barrier', 'occ.rs',
+     '(o.read_at)(key) < h[t].barrier < (o.validated_at)(key)',
+     '(o.read_at)(key) < h[t].barrier && (o.read_at)(key) < (o.validated_at)(key)',
+     'occ', 'earlier_barrier_installed_before_read'),
+    ('OCC ignores a conflicting retained lock', 'occ.rs',
+     '&&& !held(h[w].writes[key], (o.validated_at)(key))', '&&& true',
+     'occ', 'earlier_barrier_installed_before_read'),
+    ('OCC ignores intervening installed versions', 'occ.rs',
+     '&&& !(h[w].writes[key].installed is Some\n            && (o.read_at)(key) <= h[w].writes[key].installed->Some_0 <= (o.validated_at)(key))',
+     '&&& true', 'occ', 'earlier_barrier_installed_before_read'),
+    ('OCC permits overlapping conflicting write locks', 'occ.rs',
+     'disjoint(#[trigger] h[a].writes[key], #[trigger] h[b].writes[key])',
+     'h[a].writes.contains_key(key) && h[b].writes.contains_key(key)',
+     'occ', 'conflicting_writes_follow_barriers'),
+    ('OCC reads an older installed version', 'occ.rs',
+     '&&& h[w].writes[key].installed->Some_0 <=\n            h[(o.observed)(key)->Some_0].writes[key].installed->Some_0',
+     '&&& true', 'occ', 'observed_version_is_serial'),
+    ('OCC only validates the present keys of a predicate', 'occ.rs',
+     '&& #[trigger] h[t].reads[r].region.contains(key) ==>\n        read_contract(h, t, h[t].reads[r], key)',
+     '&& #[trigger] h[t].reads[r].region.contains(key) && (h[t].reads[r].observed)(key) is Some ==>\n        read_contract(h, t, h[t].reads[r], key)',
+     'occ', 'earlier_barrier_installed_before_read'),
+    ('driver skips a write-lock effect', 'driver.rs', 'if !effects.lock(member) {', 'if false {', 'driver', 'coordinate'),
+    ('driver skips prepare effects', 'driver.rs', 'let prepared = effects.prepare(member);', 'let prepared = true;', 'driver', 'coordinate'),
+    ('driver proposes Commit after a No vote', 'driver.rs', 'let proposed = if all_yes { Decision::Commit } else { Decision::Abort };', 'let proposed = Decision::Commit;', 'driver', 'coordinate'),
+    ('driver aborts after an unknown decision', 'driver.rs', 'if matches!(saved, Decision::Pending) { return RunResult::DecisionUnknown; }', 'if matches!(saved, Decision::Pending) { cleanup(effects, count); return RunResult::DecisionUnknown; }', 'driver', 'coordinate'),
+    ('driver abandons later completion after one failure', 'driver.rs', 'acknowledged = acknowledged && ok;', 'if !ok { return RunResult::Completed { decision: saved, acknowledged: false }; }', 'driver', 'coordinate'),
+    ('driver withholds successful acknowledgement', 'driver.rs', 'let mut acknowledged = true;', 'let mut acknowledged = false;', 'driver', 'coordinate'),
+    ('range admits overlap after its epoch cut', 'ranges.rs', '{ !overlaps || epoch <= cut }', '{ true }', 'ranges', 'ordinary_access'),
+    ('range enters migration I/O before drain', 'ranges.rs', 'if *io || !drained { return false; }', 'if *io { return false; }', 'ranges', 'enter_io'),
+    ('range resets while migration I/O is live', 'ranges.rs', 'incarnation == u64::MAX || live_io { None }', 'incarnation == u64::MAX { None }', 'ranges', 'reset'),
+    ('range history permits migration before pins drain', 'range_history.rs', '&& !s.io && drained(s) {', '&& !s.io {', 'range_history', 'preserves_invariant'),
+    ('range history releases prepared pins', 'range_history.rs', '&& (s.pins[id].phase == Phase::Committed || s.pins[id].phase == Phase::Aborted) {', '&& true {', 'range_history', 'prepared_pin_cannot_be_released'),
+    ('range guard drop releases reservation', 'range_history.rs', 'Event::DropGuard => Some(s),', 'Event::DropGuard => Some(State { active: false, ..s }),', 'range_history', 'dropping_guard_retains_reservation'),
+    ('epoch cut forgets retained pins', 'epochs.rs', 'self.current += 1;', 'self.current += 1; self.active.clear();', 'epochs', 'Epochs::cut'),
+    ('epoch release discards another pin in the same epoch', 'epochs.rs', 'if count == 1 { self.active.remove(&epoch); }', 'if count > 0 { self.active.remove(&epoch); }', 'epochs', 'Epochs::release'),
+    ('epoch drain overlooks the cut itself', 'epochs.rs', 'if *first <= cut {', 'if *first < cut {', 'epochs', 'Epochs::drained'),
+    ('durable 2PC commits without every prepare', 'commit_history.rs', '&&& (command == j::Command::Decide(super::two_phase::Decision::Commit) ==> all_prepared(s))', '&&& true', 'commit_history', 'preserves_invariant'),
+    ('durable 2PC completes without authoritative decision', 'commit_history.rs', 'j::Command::Complete(d) => s.journals[0].decision == d,', 'j::Command::Complete(d) => true,', 'commit_history', 'preserves_invariant'),
+    ('durable 2PC acknowledges before participant completion', 'commit_history.rs', 'Event::Acknowledge => all_finished(s)', 'Event::Acknowledge => true', 'commit_history', 'preserves_invariant'),
+    ('journal repeats committed effects', 'journal.rs', 'publish = matches!(d, Decision::Commit) && matches!(s.outcome, Decision::Pending);', 'publish = matches!(d, Decision::Commit);', 'journal', 'transition'),
+    ('journal accepts changed prepared intent', 'journal.rs', 'if !exact_intent || matches!(s.outcome, Decision::Abort)', 'if matches!(s.outcome, Decision::Abort)', 'journal', 'transition'),
+    ('journal overwrites a saved decision', 'journal.rs', '|| !agrees(s.decision, d) || !agrees(s.outcome, d) { return None; }', '|| !agrees(s.outcome, d) { return None; }', 'journal', 'transition'),
+    ('journal rejects all valid operations', 'journal.rs', 'if !valid(s) { return None; }', 'if true { return None; }', 'journal', 'transition'),
+    ('journal completes before coordinator decision', 'journal.rs', 'matches!(d, Decision::Pending) || (coordinator && !same_decision(s.decision, d))', 'matches!(d, Decision::Pending)', 'journal', 'transition'),
+    ('materialization skips a log position', 'recovery.rs', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last && last <= applied\n}', '    materialized < u64::MAX\n        && first <= last && last <= applied\n}', 'recovery', 'materialization_batch'),
+    ('materialization publishes unapplied effects', 'recovery.rs', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last && last <= applied\n}', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last\n}', 'recovery', 'materialization_batch'),
+    ('checkpoint accepts a lagging RocksDB image', 'recovery.rs', '    validated && materialized == applied\n}', '    validated && materialized <= applied\n}', 'recovery', 'materialized_checkpoint'),
+    ('recovery accepts materialization beyond commitment', 'recovery.rs', '    if materialized <= committed { Some(materialized) } else { None }\n}', '    Some(materialized)\n}', 'recovery', 'materialized_replay'),
+    ('checkpoint ignores row cut', 'recovery.rs', '    paused && row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', '    paused && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', 'recovery', 'checkpoint_ready'),
+    ('checkpoint forgets prepared obligations', 'recovery.rs', '    paused && row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', '    paused && row_cut == applied && metadata_cut == applied\n}', 'recovery', 'checkpoint_ready'),
+    ('checkpoint runs across publication', 'recovery.rs', '    paused && row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', '    row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', 'recovery', 'checkpoint_ready'),
+    ('trim precedes checkpoint publication', 'recovery.rs', '    files_validated && files_published && requested <= checkpoint\n}', '    files_validated && requested <= checkpoint\n}', 'recovery', 'may_trim'),
+    ('recovery trusts lost RAM progress', 'recovery.rs', '    checkpoint\n}', '    previous_ram\n}', 'recovery', 'replay_start'),
+    ('stale sequence executes', 'admission.rs', 'request.sequence <= prior.sequence', 'request.sequence < prior.sequence', 'admission', 'admit'),
+    ('install bypasses validation', 'admission.rs', 'if matches!(operation, Operation::Install) && !matches!(phase, Phase::Sealed)', 'if false && matches!(operation, Operation::Install) && !matches!(phase, Phase::Sealed)', 'admission', 'admit'),
+    ('unknown releases migration protection', 'admission.rs', 'matches!(phase, Phase::Committed | Phase::Aborted) }', 'matches!(phase, Phase::Committed | Phase::Aborted | Phase::Unknown) }', 'admission', 'release_protection'),
+    ('failed install becomes aborted', 'admission.rs', 'Operation::Install => if success { Phase::Committed } else { Phase::Unknown }', 'Operation::Install => if success { Phase::Committed } else { Phase::Aborted }', 'admission', 'completed'),
+    ('timestamp equals dependency', 'coordinator.rs', 'if proposal <= dependency {', 'if proposal < dependency {', 'coordinator', 'prepare'),
+    ('local install failure permits retry', 'coordinator.rs', 'if effects.install_local() != OK {\n        effects.quarantine();\n        return UNKNOWN;', 'if effects.install_local() != OK {\n        effects.quarantine();\n        return RETRY;', 'coordinator', 'coordinate'),
+    ('remote validation omitted', 'coordinator.rs', '    effects.validate_remote()\n}', '    OK\n}', 'coordinator', 'prepare'),
+    ('coordinator rejects all available attempts', 'coordinator.rs', '    let prepared = prepare(effects);', '    return RETRY;\n    let prepared = prepare(effects);', 'coordinator', 'coordinate'),
+    ('2PC skips global lock barrier', 'two_phase.rs', '|| !self.all_locked() { return false; }', '|| false { return false; }', 'two_phase', 'Coordinator::record_prepared'),
+    ('2PC commits without every Yes vote', 'two_phase.rs', 'if matches!(decision, Decision::Commit) && (self.refused || !self.all_prepared()) { return false; }', 'if false { return false; }', 'two_phase', 'Coordinator::record_decision'),
+    ('2PC treats unsaved decision as authoritative', 'two_phase.rs', 'if !saved || matches!(decision, Decision::Pending) { return false; }', 'if matches!(decision, Decision::Pending) { return false; }', 'two_phase', 'Coordinator::record_decision'),
+    ('2PC changes a saved decision', 'two_phase.rs', 'if !matches!(self.decision, Decision::Pending) { return same_decision(self.decision, decision); }', 'if false { return same_decision(self.decision, decision); }', 'two_phase', 'Coordinator::record_decision'),
+    ('2PC releases prepared protection', 'two_phase.rs', '{ !matches!(phase, Phase::Committed) && !matches!(phase, Phase::Aborted) }', '{ !matches!(phase, Phase::Committed | Phase::Prepared) && !matches!(phase, Phase::Aborted) }', 'two_phase', 'retains_protection'),
+    ('2PC permits autonomous prepared abort', 'two_phase.rs', '{ matches!(phase, Phase::Executing) || matches!(phase, Phase::Locked) }', '{ matches!(phase, Phase::Executing | Phase::Prepared) || matches!(phase, Phase::Locked) }', 'two_phase', 'may_abort_locally'),
+    ('2PC acknowledges unsaved prepare', 'two_phase.rs', '{ if matches!(phase, Phase::Preparing) && saved { Phase::Prepared } else { phase } }', '{ if matches!(phase, Phase::Preparing) { Phase::Prepared } else { phase } }', 'two_phase', 'prepared'),
+    ('2PC rejects every prepared transaction', 'two_phase.rs', 'if !self.refused && self.all_prepared() { Decision::Commit } else { Decision::Abort }', 'Decision::Abort', 'two_phase', 'Coordinator::proposed'),
+]
+
+def controls(run_proof, workers=1):
+    def run_control(control):
+        name, filename, before, after, module, function = control
+        with tempfile.TemporaryDirectory(prefix='mako-upper-control-') as tmp:
+            dest = Path(tmp)
+            if filename == 'coordinator.rs':
+                (dest/'src').mkdir()
+                shutil.copy2(LEGACY/'legacy_coordinator.rs', dest/'src/coordinator.rs')
+                (dest/'src/mod.rs').write_text('pub mod coordinator;\n')
+            elif function == 'may_trim':
+                (dest/'src').mkdir()
+                shutil.copy2(RETENTION, dest/'src/recovery.rs')
+                (dest/'src/mod.rs').write_text('pub mod recovery;\n')
+            else:
+                shutil.copytree(CORE, dest/'src')
+            path = dest/'src'/filename
+            source = path.read_text()
+            if source.count(before) != 1:
+                raise SystemExit(f'{name}: mutation site changed')
+            path.write_text(source.replace(before,after))
+            run_proof(name, 'src/mod.rs', cwd=dest, reject=True, module=module, function=function)
+    # Each mutant has its own tree and verifier process. Await every submitted
+    # result; parallel execution changes scheduling, never the required coverage.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(run_control, CONTROLS))
+
+
+REGISTRY_CONTROLS = [
+    ('replica intent completes without matching membership', '{ actual > expected && desired }', '{ actual > expected }', 'replica_complete'),
+    ('replica intent ignores stale configuration', '{ (phase == ACTIVE || phase == DRAINING) && !pending && expected == actual }', '{ (phase == ACTIVE || phase == DRAINING) && !pending }', 'can_reconfigure'),
+    ('registry retires with outstanding participants', '&& participants_complete && coordinators_complete }', '&& coordinators_complete }', 'retire'),
+    ('registry admits new coordinators while draining', '{ phase == ACTIVE }\npub fn can_participate', '{ phase == ACTIVE || phase == DRAINING }\npub fn can_participate', 'can_coordinate'),
+    ('registry removes owned ranges', '{ phase == DRAINING && !owns_ranges && !migration_active }', '{ phase == DRAINING && !migration_active }', 'seal'),
+    ('registry accepts conflicting equal versions', '{ new > old || (new == old && same) }', '{ new >= old }', 'accept_version'),
+]
+
+RANGE_BRIDGE_CONTROLS = [
+    ('range bridge forgets a selected transaction hold', 'src/cluster/transaction_range_bridge.rs',
+     'pins.contains_key(t) && range.pins.contains_key(pins[t]) && range.pins[pins[t]].holding',
+     'pins.contains_key(t)', ('transaction_range_bridge', 'selected_hold_has_pin')),
+    ('range bridge ignores absent-key registrations', 'src/cluster/transaction_range_bridge.rs',
+     '&& #[trigger] s.sessions[t].held.contains_key(key) ==>',
+     '&& #[trigger] s.sessions[t].held.contains_key(key) && s.logical[key].value is Some ==>',
+     ('transaction_range_bridge', 'selected_hold_has_pin')),
+]
+
+def registry_controls(run_proof):
+    path=ROOT/'src/cluster/registry.rs'
+    audit_file(path,path.read_text())
+    for name,before,after,function in REGISTRY_CONTROLS:
+        with tempfile.TemporaryDirectory(prefix='mako-registry-control-') as tmp:
+            dest=Path(tmp)
+            source=path.read_text()
+            if source.count(before)!=1: raise SystemExit(f'{name}: mutation site changed')
+            (dest/'registry.rs').write_text(source.replace(before,after))
+            (dest/'lib.rs').write_text('pub mod registry;\n')
+            run_proof(name,'lib.rs',cwd=dest,reject=True,module='registry',function=function)
+
+# The upper gate verifies the production policy source without compiling or
+# linking RocksDB. Concrete iterator/codec obligations have component tests.
+HISTORY_CONTROLS = [
+    ('history accepts conflicting replay', 'src/history_core.rs',
+     '{ !present || exact_payload }', '{ true }', 'history_core', 'compatible_version'),
+    ('history replaces current with a late older version', 'src/history_core.rs',
+     'if old_exists && at_or_before(new, old) {', 'if false {', 'history_core', 'install'),
+    ('history permits equal-time payload changes', 'src/history_core.rs',
+     'if new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && !exact_payload {',
+     'if false {', 'history_core', 'install'),
+    ('history rejects every new version', 'src/history_core.rs',
+     '} else { Install::Current }', '} else { Install::Conflict }', 'history_core', 'install'),
+    ('history current fast path lacks a maximum invariant', 'verification/history_proofs.rs',
+     '&& forall|t: Hlc| #[trigger] s.versions.contains_key(t) ==> le(t, c)',
+     '&& true', 'history_proofs', 'visible_current_is_latest'),
+    ('history overwrites an existing version payload', 'verification/history_proofs.rs',
+     '!s.versions.contains_key(time) || s.versions[time] == payload',
+     'true', 'history_proofs', 'insert_preserves_current_maximum'),
+    ('history skips tombstones before selecting a version', 'verification/history_proofs.rs',
+     '&& other != t ==> !le(t, other)',
+     '&& other != t && s.versions[other].value is Some ==> !le(t, other)',
+     'history_proofs', 'reverse_scan_is_latest'),
+]
+
+def history_controls(run_proof, workers=1):
+    def check(control):
+        name, filename, before, after, module, function = control
+        with tempfile.TemporaryDirectory(prefix='mako-history-control-') as tmp:
+            dest = Path(tmp)
+            (dest/'src').mkdir()
+            shutil.copy2(HISTORY_ROOT/'src/history_core.rs', dest/'src/history_core.rs')
+            shutil.copytree(HISTORY_ROOT/'verification', dest/'verification')
+            path = dest/filename
+            source = path.read_text()
+            if source.count(before) != 1:
+                raise SystemExit(f'{name}: mutation site changed')
+            path.write_text(source.replace(before,after))
+            run_proof(name, 'verification/history.rs', cwd=dest, reject=True,
+                      module=module, function=function)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(check, HISTORY_CONTROLS))

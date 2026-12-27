@@ -1,0 +1,71 @@
+[package]
+name = "mako-runtime"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+test-hooks = ["raft-host?/test-hooks", "mako-sharding/test-hooks", "sto-rocksdb?/test-hooks"]
+default = []
+runtime-storage = ["dep:serde-saphyr"]
+masstree-engine = ["runtime-storage", "dep:mako-storage-masstree"]
+rocksdb-engine = ["runtime-storage", "dep:mako-storage-rocksdb", "dep:sto-rocksdb"]
+native-storage = ["masstree-engine"]
+logging = ["runtime-storage", "dep:sto-rocksdb", "dep:sha2", "dep:raft-host", "dep:mako-storage-rocksdb"]
+# Compatibility profile for existing Masstree build commands.
+replication = ["native-storage", "logging"]
+
+[dependencies]
+sto-core = { path = "../sto-core", features = ["protocol"] }
+shard-host-core = { path = "../shard-host-core" }
+mako-storage-rocksdb = { path = "../mako-storage-rocksdb", optional = true }
+mako-storage-api = { path = "../mako-storage-api" }
+mako-storage-masstree = { path = "../mako-storage-masstree", optional = true }
+mako-sharding = { path = "../../src/cluster" }
+srpc = { path = "../../src/srpc" }
+serde = { version = "1", features = ["derive"] }
+bincode = "1.3"
+parking_lot = "0.12"
+serde_json = "1"
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"], optional = true }
+libc = "0.2"
+clap = { version = "4.6", features = ["derive", "env"] }
+clap_complete = "4.6"
+rustyline = "19"
+shlex = "2"
+sto-rocksdb = { path = "../sto-rocksdb", optional = true }
+sha2 = { version = "0.10", optional = true }
+raft-host = { path = "../raft-host", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "mako_admin"
+path = "src/bin/admin.rs"
+required-features = ["runtime-storage"]
+
+[[bin]]
+name = "mako_redis"
+path = "src/bin/redis.rs"
+required-features = ["runtime-storage"]
+
+[[bin]]
+name = "mako_client"
+path = "src/bin/client.rs"
+
+[[bin]]
+name = "mako_node"
+path = "src/bin/node.rs"
+required-features = ["runtime-storage"]
+
+[[bin]]
+name = "mako_transactions"
+path = "src/bin/transactions.rs"
+required-features = ["runtime-storage"]
+
+[[bin]]
+name = "mako_manager"
+path = "src/bin/manager.rs"
+required-features = ["logging"]

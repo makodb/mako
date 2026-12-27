@@ -2,11 +2,21 @@
 
 //! Safe ownership and threading policy over Mako's Masstree C ABI.
 //!
-//! Masstree is exposed only as an append-only binary-key directory from keys
-//! to immutable, nonzero [`RecordId`] values. Native cursors, node/value
-//! pointers, and RCU guards never cross this crate's private FFI boundary.
+//! The scalar index maps binary keys to immutable, nonzero [`RecordId`] values.
+//! Transactional byte rows belong to `sto-masstree`. Its native extension uses
+//! the checked handle contract in [`ffi`]. Native cursors stay inside native calls.
 
 mod native;
+/// Raw extension interface for native adapters. It does not implement transactions.
+pub mod ffi {
+    pub use crate::native::{scan_bound, tree_handle, worker_handle};
+    pub use mtree_sys::{ScanBound, Thread, Tree};
+    /// Decode the engine ABI status without duplicating its error mapping.
+    #[inline]
+    pub fn status_result(status: i32) -> Result<(), super::Error> {
+        super::status_result(status)
+    }
+}
 
 use std::{
     collections::HashSet,

@@ -22,7 +22,7 @@ fn elect(mut core: RaftCore<Cmd>) -> RaftCore<Cmd> {
 
 fn contact(core: &mut RaftCore<Cmd>, term: u64, leader: u16, index: u64, snap_term: u64)
     -> ((u64, bool, bool), Option<PersistNote>) {
-    let (r, n) = step::<Batch>(core, Event::RecvInstallSnapshot {
+    let (r, n) = step::<Batch>(core, Event::RecvInstallSnapshot { membership_override: None,
         term, leader_site_id: leader, last_included_index: index, last_included_term: snap_term,
         applied: 0, stopped: false, failover: true });
     (r.into_install_contact(), n)

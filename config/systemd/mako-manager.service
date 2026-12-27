@@ -1,0 +1,32 @@
+[Unit]
+Description=Mako cluster manager
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=mako
+Group=mako
+StateDirectory=mako-manager
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/mako-manager
+# Bootstrap once outside the supervisor, then set create:false in this file.
+ExecStart=/usr/local/bin/mako_manager --config /etc/mako/manager.json
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=45
+UMask=0077
+LimitNOFILE=4096
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/mako-manager
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

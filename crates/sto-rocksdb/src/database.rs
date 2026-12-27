@@ -1,12 +1,12 @@
 use crate::command::{digest, put_u64, Decoder};
+use crate::layout::{Snapshot, Store as RocksBlobs};
 use crate::replication::{Part, Segment, STAGING};
 use crate::transaction::{Adapter, Key, KeyMeta, RangeState};
 use crate::{
     core, mutex, ApplyOutcome, Command, CommandBody, Error, Outcome, OutcomeKind, Position,
     RequestId, Result, Worker,
 };
-use mrx_core::{BlobOp, Blobs};
-use mrx_rocks::{BlockLayout, Durability, RocksBlobs, Snapshot};
+use mako_rocksdb_store::{BlobOp, Blobs, BlockLayout, Durability};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,9 +39,11 @@ pub enum ApplyFault {
 }
 pub struct Database {
     pub(crate) root: PathBuf,
+    pub(crate) public: PathBuf,
     pub(crate) group: u64,
     pub(crate) sync_writes: bool,
     pub(crate) block_layout: BlockLayout,
+    pub(crate) distributed: bool,
     pub(crate) generation: RwLock<Generation>,
     pub(crate) retired: Mutex<Vec<Generation>>,
     pub(crate) apply_gate: Mutex<()>,
@@ -53,11 +55,18 @@ pub struct Database {
     pub(crate) next_lock: AtomicU64,
     pub(crate) range: Arc<RangeState>,
     #[cfg(feature = "test-hooks")]
-    apply_fault: std::sync::atomic::AtomicU8,
+    pub(crate) apply_fault: std::sync::atomic::AtomicU8,
     // The logical DB root, not a replaceable native generation, owns the lease.
     _root_lock: std::fs::File,
 }
 impl Database {
+    pub fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
+        self.ensure_serving()?;
+        self.rocks()
+            .native
+            .property_int_value(name)
+            .map_err(Into::into)
+    }
     /// Open a WAL-enabled database with a persistent durability identity.
     /// `false` skips foreground write synchronization and can lose acknowledged
     /// writes on power/machine crash; reopening or installing the opposite mode
@@ -74,81 +83,84 @@ impl Database {
         sync_writes: bool,
         block_layout: BlockLayout,
     ) -> Result<Arc<Self>> {
-        let root = std::path::absolute(path)?;
-        std::fs::create_dir_all(&root)?;
-        let root_lock = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(root.join("LOCK"))?;
-        root_lock
-            .try_lock()
-            .map_err(|error| Error::Storage(format!("database root lock: {error}")))?;
-        let current = root.join("CURRENT");
-        let name = if current.exists() {
-            let name = std::fs::read_to_string(&current)?;
-            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-                return Err(Error::Corruption("invalid generation manifest".into()));
+        Self::open_mode(path.as_ref(), group, sync_writes, false, None, block_layout)
+    }
+    /// Separate format profile for externally decided distributed STO effects.
+    pub fn open_distributed(
+        path: impl AsRef<Path>,
+        group: u64,
+        sync_writes: bool,
+    ) -> Result<Arc<Self>> {
+        Self::open_mode(
+            path.as_ref(),
+            group,
+            sync_writes,
+            true,
+            None,
+            BlockLayout::Default,
+        )
+    }
+    /// Open or adopt native families with stable application table identities.
+    /// Adoption scans existing rows and initializes metadata without changing
+    /// user keys/values. The prior RocksDB writer must be stopped.
+    pub fn open_distributed_with_tables(
+        path: impl AsRef<Path>,
+        group: u64,
+        sync_writes: bool,
+        tables: &[Table],
+    ) -> Result<Arc<Self>> {
+        let mut tables = tables.to_vec();
+        tables.sort_by_key(|t| t.id);
+        let db = Self::open_mode(
+            path.as_ref(),
+            group,
+            sync_writes,
+            true,
+            Some(&tables),
+            BlockLayout::Default,
+        )?;
+        for table in &tables {
+            if db.lookup_table(&table.name)?.as_ref() != Some(table) {
+                return Err(Error::Corruption("column-family schema mismatch".into()));
             }
-            name
-        } else {
-            let name = "generation-0".to_owned();
-            std::fs::create_dir_all(root.join(&name))?;
-            name
-        };
-        let rocks = Arc::new(if current.exists() {
-            RocksBlobs::open_existing_strict_with_layout(
-                &root.join(&name),
-                durability(sync_writes),
-                block_layout,
-            )?
-        } else {
-            RocksBlobs::open_strict_with_layout(
-                &root.join(&name),
-                durability(sync_writes),
-                block_layout,
-            )?
-        });
-        if let Some(format) = rocks.get(FORMAT)? {
-            if format == format_bytes(group, !sync_writes) {
-                return Err(Error::Corruption(
-                    "database durability mode mismatch".into(),
-                ));
-            }
-            if format != format_bytes(group, sync_writes) {
-                return Err(Error::WrongGroup);
-            }
-        } else {
-            if current.exists() {
-                return Err(Error::Corruption(
-                    "selected generation has no format metadata".into(),
-                ));
-            }
-            let mut nonempty = false;
-            rocks.for_each_entry_from(b"", 1, &mut |_, _| {
-                nonempty = true;
-                Ok(false)
-            })?;
-            if nonempty {
-                return Err(Error::Corruption("unidentified nonempty database".into()));
-            }
-            let format = format_bytes(group, sync_writes);
-            let position = position_bytes(Position::default());
-            rocks.write_batch(&[
-                BlobOp::Put {
-                    key: FORMAT,
-                    val: &format,
-                },
-                BlobOp::Put {
-                    key: APPLIED,
-                    val: &position,
-                },
-                BlobOp::Put {
-                    key: GENERATION,
-                    val: &0u64.to_be_bytes(),
-                },
-            ])?;
+        }
+        Ok(db)
+    }
+
+    fn open_mode(
+        path: &Path,
+        group: u64,
+        sync_writes: bool,
+        distributed: bool,
+        tables: Option<&[Table]>,
+        block_layout: BlockLayout,
+    ) -> Result<Arc<Self>> {
+        let crate::directory::Opened {
+            root,
+            public,
+            name,
+            rocks,
+            lock: root_lock,
+        } = crate::directory::open(path, group, sync_writes, distributed, tables, block_layout)?;
+        let expected = format_bytes(group, sync_writes);
+        let opposite = format_bytes(group, !sync_writes);
+        let format = rocks.get(FORMAT)?.ok_or_else(|| {
+            Error::Corruption("selected generation has no format metadata".into())
+        })?;
+        if rocks.get(crate::distributed::PROFILE)?.as_deref()
+            != distributed.then_some(crate::distributed::PROFILE_VALUE)
+        {
+            return Err(Error::Corruption(
+                "storage application profile mismatch".into(),
+            ));
+        }
+        if format == opposite {
+            return Err(Error::Corruption(
+                "database durability mode mismatch".into(),
+            ));
+        }
+        if format != expected {
+            return Err(Error::WrongGroup);
         }
         let position = read_position(&rocks)?;
         if (position.index == 0) != (position.term == 0) {
@@ -163,9 +175,6 @@ impl Database {
             }
         }
         let data_generation = required_u64(rocks.get(GENERATION)?, "data generation")?;
-        if !current.exists() {
-            crate::checkpoint::publish_manifest(&root, &name)?;
-        }
         let runtime = Runtime::new(
             RuntimeConfig::new()
                 .with_max_items_per_transaction(crate::MAX_OPERATIONS + 1)
@@ -192,9 +201,11 @@ impl Database {
             .map_err(core)?;
         Ok(Arc::new(Self {
             root,
+            public,
             group,
             sync_writes,
             block_layout,
+            distributed,
             generation: RwLock::new(Generation { name, rocks }),
             retired: Mutex::new(Vec::new()),
             apply_gate: Mutex::new(()),
@@ -221,8 +232,10 @@ impl Database {
         let _gate = mutex(&self.apply_gate);
         self.ensure_serving()?;
         let rocks = self.rocks();
-        rocks.flush()?;
-        Ok(retain_files.then(|| rocks.retain_files()).transpose()?)
+        rocks.native.flush()?;
+        Ok(retain_files
+            .then(|| rocks.native.retain_files())
+            .transpose()?)
     }
     pub fn attach_worker(self: &Arc<Self>) -> Result<Worker> {
         self.ensure_serving()?;
@@ -295,6 +308,37 @@ impl Database {
     }
     pub fn applied(&self) -> Result<Position> {
         read_position(&self.rocks())
+    }
+    /// Exact retained replay identities, including no-ops. Conversion uses this
+    /// under the exclusive database lease, never inferring terms from the head.
+    pub fn entry_history(&self) -> Result<Vec<crate::distributed::Prefix>> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_serving()?;
+        let rocks = self.rocks();
+        let head = read_position(&rocks)?;
+        let mut history = Vec::new();
+        let mut term = 0;
+        for index in 1..=head.index {
+            let bytes = rocks
+                .get(&entry_key(index))?
+                .ok_or_else(|| Error::Corruption("missing replay identity".into()))?;
+            if bytes.len() != 40 {
+                return Err(Error::Corruption("invalid replay identity length".into()));
+            }
+            let next = u64::from_be_bytes(bytes[..8].try_into().unwrap());
+            if next == 0 || next < term || next > head.term {
+                return Err(Error::Corruption("invalid replay identity term".into()));
+            }
+            term = next;
+            history.push(crate::distributed::Prefix {
+                position: Position { index, term },
+                fingerprint: bytes[8..].try_into().unwrap(),
+            });
+        }
+        if term != head.term {
+            return Err(Error::Corruption("replay identity head mismatch".into()));
+        }
+        Ok(history)
     }
     pub fn lookup_table(&self, name: &str) -> Result<Option<Table>> {
         self.ensure_serving()?;
@@ -371,7 +415,16 @@ impl Database {
             })
             .transpose()
     }
+    fn ensure_local_apply(&self) -> Result<()> {
+        if self.distributed {
+            return Err(Error::InvalidState(
+                "distributed profile requires external apply",
+            ));
+        }
+        Ok(())
+    }
     pub fn apply(&self, position: Position, bytes: &[u8]) -> Result<ApplyOutcome> {
+        self.ensure_local_apply()?;
         self.apply_command(position, bytes, crate::MAX_COMMAND_BYTES)
     }
     fn apply_command(
@@ -401,6 +454,7 @@ impl Database {
         position: Position,
         bytes: &[u8],
     ) -> Result<ApplyOutcome> {
+        self.ensure_local_apply()?;
         match Segment::parse(self.group, bytes) {
             Ok(None) => self.apply_command(position, bytes, crate::MAX_REPLICATED_BYTES),
             Ok(Some(frame)) => self.apply_record(position, None, Some(frame)),
@@ -411,6 +465,7 @@ impl Database {
         }
     }
     pub fn advance_applied(&self, position: Position) -> Result<ApplyOutcome> {
+        self.ensure_local_apply()?;
         self.apply_record(position, None, None)
     }
     fn apply_record(
@@ -658,12 +713,12 @@ pub(crate) fn table_key(table: u64) -> Vec<u8> {
     put_u64(&mut bytes, table);
     bytes
 }
-fn count_key(table: u64) -> Vec<u8> {
+pub(crate) fn count_key(table: u64) -> Vec<u8> {
     let mut bytes = vec![0, 5];
     put_u64(&mut bytes, table);
     bytes
 }
-fn catalog_key(name: &str) -> Vec<u8> {
+pub(crate) fn catalog_key(name: &str) -> Vec<u8> {
     let mut bytes = vec![0, 2];
     bytes.extend_from_slice(name.as_bytes());
     bytes
@@ -674,7 +729,7 @@ fn outcome_key(request: RequestId) -> Vec<u8> {
     put_u64(&mut bytes, request.sequence);
     bytes
 }
-fn entry_key(index: u64) -> Vec<u8> {
+pub(crate) fn entry_key(index: u64) -> Vec<u8> {
     let mut bytes = vec![0, 8];
     put_u64(&mut bytes, index);
     bytes
@@ -687,15 +742,16 @@ pub(crate) fn durability(sync_writes: bool) -> Durability {
     }
 }
 pub(crate) fn format_bytes(group: u64, sync_writes: bool) -> Vec<u8> {
-    // Keep the sync identity unchanged; async is a distinct, incompatible format.
+    // Async is a distinct, incompatible durability identity.
     let mut bytes = if sync_writes {
-        b"STORDB01".to_vec()
+        b"STORDB03".to_vec()
     } else {
-        b"STORDBA1".to_vec()
+        b"STORDBA3".to_vec()
     };
     put_u64(&mut bytes, group);
     bytes
 }
+
 pub(crate) fn position_bytes(position: Position) -> Vec<u8> {
     let mut bytes = position.index.to_be_bytes().to_vec();
     put_u64(&mut bytes, position.term);

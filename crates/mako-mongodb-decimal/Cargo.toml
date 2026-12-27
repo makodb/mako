@@ -8,7 +8,7 @@ publish.workspace = true
 description = "Fixed-size decimal arithmetic through a pinned native math library"
 
 [build-dependencies]
-cc = { version = "=1.4.4", features = ["parallel"] }
+cc = { version = "1.4.4", features = ["parallel"] }
 sha2 = "0.10"
 
 [lints.rust]

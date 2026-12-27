@@ -1,0 +1,9 @@
+# shard-host-core trusted production adapter.
+# All core algorithms and E1-E7 contract proofs remain verified with --no-cheating.
+# The retired C migration ABI no longer implements the E1-E7 effect traits.
+# Production migration uses the runtime storage contract and OCC+2PC, audited
+# separately by upper_protocol_proof.py. Only the two scan bound rules below
+# are called directly from this adapter. Enumeration, engine ordering, row
+# decoding, range guards and log publication remain trusted, not proved here.
+# The gate checks this exact caller list against the production source.
+migration_storage.rs:scan       calls scan_arguments and fixed_scan after validating table and worker; applies the returned lower/upper bounds to the storage scan

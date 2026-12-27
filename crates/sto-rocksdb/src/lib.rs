@@ -5,8 +5,13 @@
 mod checkpoint;
 mod command;
 mod database;
+mod directory;
 mod disk_usage;
+mod layout;
 mod replication;
+pub use directory::control_path;
+pub use layout::META as METADATA_COLUMN_FAMILY;
+pub mod distributed;
 mod transaction;
 
 pub use checkpoint::Checkpoint;
@@ -18,7 +23,7 @@ pub use command::{
 pub use database::ApplyFault;
 pub use database::{Database, Table};
 pub use disk_usage::{DiskUsage, FileSystemUsage};
-pub use mrx_rocks::{BlockLayout, FileRetention};
+pub use mako_rocksdb_store::{BlockLayout, FileRetention};
 pub use replication::replication_frames;
 pub use transaction::{Prepared, ReadSnapshot, Transaction, Worker};
 
@@ -46,9 +51,13 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
-impl From<mrx_core::BlobError> for Error {
-    fn from(error: mrx_core::BlobError) -> Self {
-        Self::Storage(error.0)
+impl From<mako_rocksdb_store::BlobError> for Error {
+    fn from(error: mako_rocksdb_store::BlobError) -> Self {
+        if error.is_corruption() {
+            Self::Corruption(error.0)
+        } else {
+            Self::Storage(error.0)
+        }
     }
 }
 impl From<std::io::Error> for Error {
@@ -62,3 +71,6 @@ pub(crate) fn core(error: impl std::fmt::Display) -> Error {
 pub(crate) fn mutex<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+mod history;
+mod history_core;

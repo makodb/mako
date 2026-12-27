@@ -115,14 +115,8 @@ pub fn copy_bytes(a: &[u8]) -> (r: Vec<u8>)
     ensures r@ == a@,
 {
     let mut r = Vec::with_capacity(a.len());
-    let mut i = 0usize;
-    while i < a.len()
-        invariant i <= a.len(), r@ == a@.take(i as int),
-        decreases a.len() - i,
-    {
-        r.push(a[i]); i += 1;
-        proof { assert(r@ =~= a@.take(i as int)); }
-    }
+    r.extend_from_slice(a);
+    proof { assert(r@ =~= a@); }
     r
 }
 pub open spec fn contains_spec(r: KeyRange, table: u64, key: Seq<u8>) -> bool {

@@ -7,13 +7,16 @@ publish = false
 
 [lib]
 path = "lib.rs"
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib"]
 
 [features]
+test-hooks = []
 default = ["engine-host"]
-engine-host = ["dep:parking_lot"]
+protocol = []
+engine-host = ["protocol", "dep:parking_lot", "dep:rocksdb"]
 
 [dependencies]
+rocksdb = { version = "=0.25.0", optional = true }
 vstd = { git = "https://github.com/verus-lang/verus", rev = "b677dd5a766f25f56e9aa1e32621aa4e53304b47" }
 parking_lot = { version = "0.12", optional = true }
 
@@ -27,3 +30,7 @@ panic = "abort"
 [[example]]
 name = "durable_recovery"
 required-features = ["engine-host"]
+
+# Upstream 0.25.0 plus the list_cf error-path allocation fix.
+[patch.crates-io]
+rocksdb = { path = "../../third-party/rocksdb-rust" }

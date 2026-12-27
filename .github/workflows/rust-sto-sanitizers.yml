@@ -38,11 +38,30 @@ permissions:
   packages: read
 
 jobs:
+  gates:
+    runs-on: ubuntu-24.04
+    outputs:
+      components: ${{ steps.select.outputs.components }}
+      integration: ${{ steps.select.outputs.integration }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: python3 scripts/ci/select_gates.py --event "$EVENT" --base "$BASE" --head "$HEAD"
   native-sanitizer:
+    needs: gates
+    if: needs.gates.outputs.components == 'true' || needs.gates.outputs.integration == 'true'
     name: ${{ matrix.sanitizer }} Rust/native boundary
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24@sha256:3bf4d101ad119672560a28c0c7eb5fbf5e36c1695437382f8393aa5e26644628
+      # TSan may re-exec with ADDR_NO_RANDOMIZE on high-entropy ASLR hosts.
+      options: --security-opt seccomp=unconfined --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -61,9 +80,10 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
+      - name: Prepare container checkout and test inventory
+        run: bash scripts/ci/prepare_checkout.sh
 
-      # Every lane builds `mako`, whose srpc source gate runs ripgrep; the
-      # pinned image predates apt_packages.sh installing it.
+      # The pinned image predates the source-audit ripgrep dependency.
       - name: Container prerequisites
         shell: bash
         run: |
@@ -80,7 +100,7 @@ jobs:
           rg --version | head -1
 
       # Stable must be the release mainline's native sharding crate requires
-      # (src/cluster/Cargo.toml rust-version = 1.97.1); `mako` links it.
+      # (src/cluster/Cargo.toml rust-version = 1.97.1).
       - name: Install Rust workspace toolchain
         if: matrix.sanitizer == 'undefined'
         shell: bash
@@ -106,22 +126,11 @@ jobs:
           set -euo pipefail
           toolchain="$(bash scripts/ci/run_rust_sto_sanitizer.sh --print-nightly-toolchain)"
           bash ./scripts/ci/install_pinned_rustup.sh
-          # mako-local-sys's build script runs bindgen, which formats its
-          # output with the rustfmt of the active (RUSTUP_TOOLCHAIN) toolchain.
           "${CARGO_HOME}/bin/rustup" toolchain install "${toolchain}" \
             --profile minimal --component clippy --component rustfmt \
             --component rust-src
-          # The Raft and native-sharding archives that reach dbtest are built
-          # with the selected sanitizer toolchain, against the one
-          # instrumented std the gate builds from its rust-src, like every
-          # other Cargo archive and test executable of the job
-          # (MAKO_CARGO_EXECUTABLE, MAKO_RUST_STO_RUSTUP_TOOLCHAIN and
-          # MAKO_RUST_STO_SYSROOT in CMakeLists.txt). Mainline's
-          # other Cargo edges, SRPC's crate mode and the source gates, go
-          # through the rustup proxy and so use the workspace-default
-          # toolchain (rust-toolchain.toml). Install that one once here so
-          # parallel build edges cannot race to auto-install it in the shared
-          # RUSTUP_HOME.
+          # All target crates, including Raft and native SRPC, use one
+          # instrumented std. Install the workspace pin for host-side tooling.
           workspace_toolchain="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
           test -n "${workspace_toolchain}"
           "${CARGO_HOME}/bin/rustup" toolchain install "${workspace_toolchain}" \
@@ -143,3 +152,7 @@ jobs:
           path: |
             build-rust-sto-*/rust-sto-sanitizer-manifest.txt
             build-rust-sto-*/sanitizer-logs/**
+            build-rust-sto-*/tsan-rocksdb/instrumentation.json
+            build-rust-sto-*/tsan-rocksdb/library.sha256
+            build-rust-sto-*/tsan-rocksdb/build/compile_commands.json
+            build-rust-sto-*/tsan-rocksdb/build/CMakeCache.txt

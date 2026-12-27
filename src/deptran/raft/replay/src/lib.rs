@@ -275,8 +275,9 @@ pub fn write_event<C: Clone, W: InboundBatch<C>>(s: &mut String, ev: &Event<'_, 
             put(s, "compact");
             put_u(s, *up_to);
         }
-        Event::RecvInstallSnapshot { term, leader_site_id, last_included_index,  // [fix, F27]
+        Event::RecvInstallSnapshot { membership_override, term, leader_site_id, last_included_index,  // [fix, F27]
                                      last_included_term, applied, stopped, failover } => {
+            assert!(membership_override.is_none(), "fixed-membership replay cannot encode dynamic admission");
             put(s, "install_contact");
             put_u(s, *term);
             put_u(s, *leader_site_id as u64);
@@ -714,6 +715,7 @@ impl OwnedEvent {
             OwnedEvent::RecvInstallSnapshot { term, leader_site_id, last_included_index,  // [fix, F27]
                                               last_included_term, applied, stopped, failover } => {
                 Event::RecvInstallSnapshot {
+                    membership_override: None,
                     term: *term, leader_site_id: *leader_site_id,
                     last_included_index: *last_included_index,
                     last_included_term: *last_included_term, applied: *applied,

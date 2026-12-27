@@ -1,0 +1,85 @@
+//! Adapter contract. The facade tests use an in-memory implementation; production
+//! delegates to the existing distributed coordinator, never a local engine txn.
+use crate::{Outcome, Result, TransactionId, WriteOptions};
+use sto_core::protocol::wire::{Bound, Row};
+
+pub trait Backend: Send + Sync {
+    fn replica_status(&self) -> Result<crate::ReplicaStatus> {
+        Err(crate::Error::unsupported("replica status unavailable"))
+    }
+    fn check_authority(&self, _: std::time::Duration) -> Result<crate::ReplicaStatus> {
+        Err(crate::Error::unsupported("replica authority unavailable"))
+    }
+    fn change_membership(
+        &self,
+        _: u64,
+        _: u64,
+        _: crate::MembershipChange,
+        _: std::time::Duration,
+    ) -> Result<crate::ReplicaStatus> {
+        Err(crate::Error::unsupported("replica membership unavailable"))
+    }
+    /// Authority and recovery are ready. Occupied transaction lanes may still
+    /// return Busy. A replicated follower can stay open while this is false.
+    fn ready(&self) -> bool {
+        true
+    }
+    /// Capture a relaxed HLC and routing generation without retaining a lane.
+    /// A later read must recheck authority and reject a changed generation.
+    fn snapshot(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
+        Err(crate::Error::unsupported("snapshots unavailable"))
+    }
+    fn property_int_value(&self, _name: &str) -> Result<Option<u64>> {
+        Err(crate::Error::unsupported("storage properties unavailable"))
+    }
+    fn column_families(&self) -> Vec<(String, u64)>;
+    fn validate_write(&self, options: &WriteOptions) -> Result<()>;
+    /// Either return one exclusively owned attempt or fail without starting work.
+    fn begin(&self) -> Result<Box<dyn Session>>;
+    /// Resolve the saved decision and finish every participant before success.
+    fn resolve(&self, id: TransactionId) -> Result<Outcome>;
+}
+
+/// Methods record read/range dependencies and see their own writes. Commit must
+/// use global write-lock acquisition followed by read validation and durable 2PC.
+/// A failed/uncertain cleanup retains protection and prevents stream reuse.
+pub trait Session: Send {
+    /// Immutable term of the log permit captured at begin. Each effect and
+    /// proposal must retain that fence. Backends without term fencing return None;
+    /// the persistent local log uses its fixed term.
+    fn authority(&self) -> Option<u64> {
+        None
+    }
+    /// Select committed versions at or below this HLC. This mode rejects writes
+    /// and finishes only through rollback. It does not record OCC dependencies.
+    fn set_read_snapshot(&mut self, _: sto_core::protocol::wire::ReadSnapshot) -> Result<()> {
+        Err(crate::Error::unsupported("snapshots unavailable"))
+    }
+    fn id(&self) -> TransactionId;
+    fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>>;
+    fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()>;
+    fn delete(&mut self, table: u64, key: &[u8]) -> Result<()>;
+    /// Return at most limit rows, in the requested order. The facade asks for
+    /// one extra row so truncation becomes an explicit error.
+    fn scan(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>>;
+    /// Return a bounded page in traversal order, or empty only at EOF. A
+    /// nonempty short page is not EOF. Only used in read-only snapshot sessions.
+    fn scan_page(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+    ) -> Result<Vec<Row>> {
+        self.scan(table, lower, upper, reverse, 64)
+    }
+    fn commit(self: Box<Self>) -> Result<()>;
+    fn rollback(self: Box<Self>) -> Result<()>;
+}

@@ -3,9 +3,9 @@
 use crate::database::{
     durability, format_bytes, read_position, required_u64, Generation, FORMAT, GENERATION,
 };
+use crate::layout::Store as RocksBlobs;
 use crate::{mutex, Database, Error, Position, Result};
-use mrx_core::Blobs;
-use mrx_rocks::RocksBlobs;
+use mako_rocksdb_store::Blobs;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,13 @@ impl Database {
         let rocks = self.rocks();
         let position = read_position(&rocks)?;
         rocks.checkpoint(destination)?;
-        write_identity(destination, self.group, position, self.sync_writes)?;
+        write_identity(
+            destination,
+            self.group,
+            position,
+            self.sync_writes,
+            self.distributed,
+        )?;
         sync_tree(destination)?;
         self.reclaim_generations_locked()?;
         Ok(Checkpoint {
@@ -41,7 +47,13 @@ impl Database {
             return Err(Error::InvalidState("checkpoint position changed"));
         }
         rocks.checkpoint(destination)?;
-        write_identity(destination, self.group, expected, self.sync_writes)?;
+        write_identity(
+            destination,
+            self.group,
+            expected,
+            self.sync_writes,
+            self.distributed,
+        )?;
         sync_tree(destination)?;
         self.reclaim_generations_locked().map(|_| ())
     }
@@ -52,7 +64,13 @@ impl Database {
         self.stage_checkpoint_locked(source, expected).map(|_| ())
     }
     fn stage_checkpoint_locked(&self, source: &Path, expected: Position) -> Result<String> {
-        validate_identity(source, self.group, expected, self.sync_writes)?;
+        validate_identity(
+            source,
+            self.group,
+            expected,
+            self.sync_writes,
+            self.distributed,
+        )?;
         let name = format!("install-{}-{}", expected.index, expected.term);
         let target = self.root.join(&name);
         if target.exists() {
@@ -72,7 +90,13 @@ impl Database {
                 ));
             }
             drop(current);
-            validate_native(&target, self.group, expected, self.sync_writes)?;
+            validate_native(
+                &target,
+                self.group,
+                expected,
+                self.sync_writes,
+                self.distributed,
+            )?;
             return Ok(name);
         }
         let temporary = self
@@ -84,18 +108,61 @@ impl Database {
             fs::remove_dir_all(&temporary)?;
         }
         copy_tree(source, &temporary)?;
-        validate_native(&temporary, self.group, expected, self.sync_writes)?;
+        validate_native(
+            &temporary,
+            self.group,
+            expected,
+            self.sync_writes,
+            self.distributed,
+        )?;
         sync_tree(&temporary)?;
         fs::rename(&temporary, &target)?;
         sync_directory(&self.root)?;
         Ok(name)
+    }
+    /// Inspect the validated private generation, including schema and protocol
+    /// metadata. Repeated installation may refer to an already advanced CURRENT.
+    pub fn distributed_checkpoint_state(
+        &self,
+        source: &Path,
+        expected: Position,
+        identity: &[u8],
+    ) -> Result<(Position, crate::distributed::Metadata)> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        let name = self.stage_checkpoint_locked(source, expected)?;
+        let current = self.generation.read().unwrap_or_else(|e| e.into_inner());
+        let rocks = if current.name == name {
+            current.rocks.clone()
+        } else {
+            Arc::new(open_image(
+                &self.root.join(&name),
+                self.sync_writes,
+                self.block_layout,
+            )?)
+        };
+        if rocks.get(crate::distributed::IDENTITY)?.as_deref() != Some(identity) {
+            return Err(Error::Corruption(
+                "checkpoint distributed schema mismatch".into(),
+            ));
+        }
+        Ok((
+            read_position(&rocks)?,
+            crate::distributed::read_metadata(&rocks)?,
+        ))
     }
     /// Called after Raft snapshot authority is recorded. Only sync mode promises
     /// power-crash durability; async remains weak even after checkpoint work.
     pub fn publish_checkpoint(&self, source: &Path, expected: Position) -> Result<()> {
         let _gate = mutex(&self.apply_gate);
         let result = (|| {
-            validate_identity(source, self.group, expected, self.sync_writes)?;
+            validate_identity(
+                source,
+                self.group,
+                expected,
+                self.sync_writes,
+                self.distributed,
+            )?;
             let current = self.applied()?;
             if current.index > expected.index {
                 return Ok(());
@@ -107,9 +174,9 @@ impl Database {
                 return Err(Error::Corruption("checkpoint term mismatch".into()));
             }
             let name = self.stage_checkpoint_locked(source, expected)?;
-            let rocks = Arc::new(RocksBlobs::open_existing_strict_with_layout(
+            let rocks = Arc::new(open_image(
                 &self.root.join(&name),
-                durability(self.sync_writes),
+                self.sync_writes,
                 self.block_layout,
             )?);
             if read_position(&rocks)? != expected {
@@ -123,7 +190,7 @@ impl Database {
                 .ok_or(Error::VersionExhausted)?;
             // Host authority already exists. Persist the selected DB before
             // making it visible to any worker; restart uses this same selector.
-            publish_manifest(&self.root, &name)?;
+            crate::directory::publish(&self.root, &self.public, &name)?;
             let old = std::mem::replace(
                 &mut *self
                     .generation
@@ -159,7 +226,9 @@ impl Database {
         let mut retired = mutex(&self.retired);
         // Closing RocksDB precedes unlinking its files. A sole owner here
         // proves that no transaction snapshot or native read handle remains.
-        retired.retain(|generation| Arc::strong_count(&generation.rocks) > 1);
+        retired.retain(|generation| {
+            Arc::strong_count(&generation.rocks) > 1 || generation.rocks.has_snapshot_leases()
+        });
         let mut removed = 0;
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
@@ -195,55 +264,68 @@ fn owned_generation(name: &str) -> bool {
             })
     })
 }
-pub(crate) fn publish_manifest(root: &Path, name: &str) -> Result<()> {
-    let temporary = root.join("CURRENT-next");
-    let mut file = OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(&temporary)?;
-    file.write_all(name.as_bytes())?;
-    file.sync_all()?;
-    fs::rename(&temporary, root.join("CURRENT"))?;
-    sync_directory(root)
-}
-fn identity(group: u64, position: Position, sync_writes: bool) -> Vec<u8> {
+fn identity(group: u64, position: Position, sync_writes: bool, distributed: bool) -> Vec<u8> {
     let mut bytes = if sync_writes {
         b"STO-CHECKPOINT-01".to_vec()
     } else {
         b"STO-CHECKPOINT-A1".to_vec()
     };
+    if distributed {
+        bytes.extend_from_slice(b"DISTRIBUTED-01");
+    }
     bytes.extend_from_slice(&group.to_be_bytes());
     bytes.extend_from_slice(&position.index.to_be_bytes());
     bytes.extend_from_slice(&position.term.to_be_bytes());
     bytes
 }
-fn write_identity(path: &Path, group: u64, position: Position, sync_writes: bool) -> Result<()> {
+fn write_identity(
+    path: &Path,
+    group: u64,
+    position: Position,
+    sync_writes: bool,
+    distributed: bool,
+) -> Result<()> {
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
         .open(path.join("STO-CHECKPOINT"))?;
-    file.write_all(&identity(group, position, sync_writes))?;
+    file.write_all(&identity(group, position, sync_writes, distributed))?;
     file.sync_all()?;
     Ok(())
 }
-fn validate_identity(path: &Path, group: u64, position: Position, sync_writes: bool) -> Result<()> {
-    if fs::read(path.join("STO-CHECKPOINT"))? != identity(group, position, sync_writes) {
+fn validate_identity(
+    path: &Path,
+    group: u64,
+    position: Position,
+    sync_writes: bool,
+    distributed: bool,
+) -> Result<()> {
+    if fs::read(path.join("STO-CHECKPOINT"))? != identity(group, position, sync_writes, distributed)
+    {
         return Err(Error::Corruption(
             "checkpoint identity or durability mode mismatch".into(),
         ));
     }
     Ok(())
 }
-fn validate_native(path: &Path, group: u64, position: Position, sync_writes: bool) -> Result<()> {
-    validate_identity(path, group, position, sync_writes)?;
+fn validate_native(
+    path: &Path,
+    group: u64,
+    position: Position,
+    sync_writes: bool,
+    distributed: bool,
+) -> Result<()> {
+    validate_identity(path, group, position, sync_writes, distributed)?;
     if !path.join("CURRENT").is_file() {
         return Err(Error::Corruption(
             "missing native checkpoint CURRENT".into(),
         ));
     }
-    let rocks = RocksBlobs::open_strict(path, durability(sync_writes))?;
-    if rocks.get(FORMAT)?.as_deref() != Some(format_bytes(group, sync_writes).as_slice())
+    let rocks = open_image(path, sync_writes, crate::BlockLayout::Default)?;
+    let expected_format = format_bytes(group, sync_writes);
+    if rocks.get(FORMAT)?.as_deref() != Some(expected_format.as_slice())
+        || rocks.get(crate::distributed::PROFILE)?.as_deref()
+            != distributed.then_some(crate::distributed::PROFILE_VALUE)
         || read_position(&rocks)? != position
     {
         return Err(Error::Corruption(
@@ -290,4 +372,16 @@ fn sync_tree(path: &Path) -> Result<()> {
 fn sync_directory(path: &Path) -> Result<()> {
     File::open(path)?.sync_all()?;
     Ok(())
+}
+
+fn open_image(
+    path: &Path,
+    sync_writes: bool,
+    block_layout: crate::BlockLayout,
+) -> Result<RocksBlobs> {
+    Ok(RocksBlobs::open_existing_strict(
+        path,
+        durability(sync_writes),
+        block_layout,
+    )?)
 }

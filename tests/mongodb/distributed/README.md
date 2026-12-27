@@ -6,6 +6,19 @@ The voters communicate over loopback inside one build container. This
 checks process loss, election and recovery on one host. Multi-host faults
 and data partitioning across shards are outside this test.
 
+The [CI workflow](../../../.github/workflows/ci.yml) runs this gate with
+the process integration checks. The job uses two independent three-voter
+groups for the Rust sweep and uploads `mongodb-distributed` with the
+case-level report.
+
+The gate always creates fresh databases. With the current STO generation
+layout, `--dbpath` contains the document database and its generation
+directory. On a voter, the Raft log and member-local database stay
+separate from replicated document generations. A legacy development
+database with a RocksDB `CURRENT` file directly under `--dbpath` cannot
+be opened in place. Preserve its original directory and use a fresh path
+for this version.
+
 ## Rust driver specification gate
 
 The [combined report](run-rust.json) is from `e227141ed5955dbe100891f6781295623ec29a69`.

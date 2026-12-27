@@ -1,22 +1,19 @@
-//! Native orchestration. Immutable admission and the host's existing STO epoch
+//! Native orchestration. Immutable admission and transactional range guards
 //! protect production readers; checked actors retain control/transfer metadata.
 //! Optional metadata persistence permits inspection, never data serving, on restart.
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, mpsc};
 use parking_lot::{Mutex, RwLock};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use crate::catalog::{Catalog, Coordinates, TableKind, warehouse_coordinate};
 use crate::directory::RouteTable;
 use crate::host::{Completion, Host, Opener};
 use crate::epoch_admission::AdmissionSnapshot;
-use crate::migration::Request;
-use crate::durable_coordinator::{Operation, Response};
-use crate::coordinator_publication::encode_publication;
 use crate::metadata::{Configuration as MetadataConfiguration, Event as MetadataEvent, ParticipantLog};
-use crate::metadata_coordinator::CoordinatorState;
-use crate::participant::{Cleanup, ControlResult, Participant};
+use crate::participant::{Cleanup, ControlResult};
+use crate::runtime_participant::ParticipantState;
 use crate::routing::{RoutingCache, Snapshot};
 use crate::routing_codec::{self, Writer};
 use crate::storage::Source;
@@ -26,33 +23,29 @@ use crate::warehouse::{HandleKey, WarehouseDirectory};
 use crate::wire::{self, checked};
 
 type RawHandle = (u64,u32,bool);
-struct Master { actor: CoordinatorState }
 struct Local {
-    participant: Participant,
+    participant: ParticipantState,
     // Controller-owned routing provenance, separate from immutable reader views.
     snapshot: Arc<Snapshot>,
     store: EngineStore,
     plans: HashMap<u64,Vec<u8>>,
-    cuts: HashMap<u64,SourceCut>,
+    guards: HashMap<u64,Arc<dyn crate::range_lock::RangeGuard>>,
     ready: HashSet<u64>,
     metadata: ParticipantLog,
 }
 struct Job { operation: u32, payload: Vec<u8>, completion: Completion }
-// A cut is created only after publishing this generation's Frozen metadata.
-// The full encoded plan lives in Local::plans; current Frozen state is rechecked
-// before completion/capture. No lease-book emptiness implies engine completion.
-struct SourceCut { epoch: u64, completed: bool }
 pub struct Node {
-    owner: u32, nodes: u32, migration: bool, host: Host, hello: Vec<u8>,
-    local: Mutex<Local>, master: Option<Mutex<Master>>,
+    owner: u32, nodes: u32, catalog_nodes:u32, migration: bool, host: Host, hello: Vec<u8>,
+    local: Mutex<Local>,
     admission: RwLock<Arc<AdmissionSnapshot>>,
-    queue: Mutex<Option<mpsc::Sender<Job>>>, migrations: Mutex<Option<mpsc::Sender<u64>>>,
+    queue: Mutex<Option<mpsc::Sender<Job>>>,
     threads: Mutex<Vec<JoinHandle<()>>>, stopping: AtomicBool,
     data_ready: std::sync::atomic::AtomicU32,
-    shutdown: Mutex<Option<(std::path::PathBuf,String)>>,
     quiescing: AtomicBool,
     metadata_recovered: bool,
     metadata_fenced: AtomicBool,
+    recovery: Option<crate::runtime_durability::Recovery>,
+    authority: AtomicU64,
 }
 pub struct Runtime {
     pub catalog: RwLock<Catalog>,
@@ -147,7 +140,7 @@ impl Runtime {
     fn materialize(&self, d: &mut WarehouseDirectory, key: HandleKey) -> Result<usize,Status> {
         let handle = d.cached(key)?;
         if handle != 0 { return Ok(handle); }
-        let opener = *self.openers.lock().get(&key.owner).ok_or(Status::NotFound)?;
+        let opener = self.openers.lock().get(&key.owner).ok_or(Status::NotFound)?.clone();
         let _opening = self.engine_open.lock();
         let handle = opener.open(key.table,key.warehouse,key.owner,key.proxy)?;
         checked(d.register(key,handle))?;
@@ -208,6 +201,21 @@ impl Runtime {
         raw.insert(key,handle);
         Ok(())
     }
+    // The caller has joined its ordinary workers. Serialize with startup so it
+    // cannot start using a borrowed index while its owner is detaching it.
+    pub fn raw_unregister(&self, table: u64, owner: u32, proxy: bool, handle: usize) -> Result<(),Status> {
+        let _lifecycle = self.lifecycle.lock();
+        if self.nodes.read().get(&owner).is_some_and(|node| !node.stopping.load(Ordering::Acquire)) {
+            return Err(Status::Invalid);
+        }
+        let mut raw = self.raw.lock();
+        let key = (table,owner,proxy);
+        if *raw.get(&key).ok_or(Status::NotFound)? != handle {
+            return Err(Status::Invalid);
+        }
+        raw.remove(&key);
+        Ok(())
+    }
     fn raw_handle(&self, table: u64, owner: u32, proxy: bool, host: Host) -> Result<usize,Status> {
         self.handle_live(owner)?;
         let kind = self.catalog.read().by_id(table).ok_or(Status::NotFound)?.kind as u32;
@@ -231,7 +239,7 @@ impl Runtime {
             (Coordinates::Raw,false) => {
                 self.handle_live(owner)?;
                 if let Some(handle) = self.raw.lock().get(&(table,owner,false)) { return Ok(*handle); }
-                self.raw_handle(table,owner,false,self.node(owner)?.host)
+                self.raw_handle(table,owner,false,self.node(owner)?.host.clone())
             },
             _ => Err(Status::Invalid),
         }
@@ -240,7 +248,7 @@ impl Runtime {
         if self.catalog.read().by_id(table).ok_or(Status::NotFound)?.coordinates != Coordinates::Raw {
             return Err(Status::Invalid);
         }
-        self.raw_handle(table,origin,true,self.node(origin)?.host)
+        self.raw_handle(table,origin,true,self.node(origin)?.host.clone())
     }
     pub fn route(&self, table: u64, coordinate: &[u8]) -> Result<RoutedGrant,Status> {
         if let Some(cache) = &*self.cache.read() {
@@ -283,7 +291,7 @@ impl Runtime {
         }
         Ok(())
     }
-    fn initial_tables(&self, nodes: u32) -> Result<Vec<RouteTable>,Status> {
+    pub fn initial_tables(&self, nodes: u32) -> Result<Vec<RouteTable>,Status> {
         let catalog = self.catalog.read();
         let directory = self.warehouses.read();
         let mut tables = Vec::with_capacity(catalog.len());
@@ -303,7 +311,7 @@ impl Runtime {
         }
         Ok(tables)
     }
-    fn deployment_identity(&self, nodes: u32, migration: bool, metadata: bool) -> Result<Vec<u8>,Status> {
+    pub fn deployment_identity(&self, nodes: u32, migration: bool, metadata: bool) -> Result<Vec<u8>,Status> {
         let catalog = self.catalog.read();
         let dimensions = self.warehouses.read().as_ref().map_or((0,0),WarehouseDirectory::dimensions);
         let mut w = Writer::new();
@@ -320,9 +328,12 @@ impl Runtime {
         Ok(w.into_bytes())
     }
     pub fn start(&self, owner: u32, count: u32, migration: bool, host: Host) -> Result<(),Status> {
+        if migration { host.range_locks()?; }
         let _lifecycle = self.lifecycle.lock();
+        let catalog_nodes=count;
+        let count=if host.managed() {crate::registry::ID_LIMIT} else {count};
         if count == 0 || owner >= count || !self.configured.load(Ordering::Acquire) { return Err(Status::Invalid); }
-        if migration && self.replication_replay.load(Ordering::Acquire) { return Err(Status::Invalid); }
+        if migration && host.recovery().is_none() && self.replication_replay.load(Ordering::Acquire) { return Err(Status::Invalid); }
         {
             let nodes = self.nodes.read();
             if nodes.contains_key(&owner) || nodes.values().any(|n|n.nodes != count || n.migration != migration) {
@@ -349,38 +360,36 @@ impl Runtime {
             if cache.is_none() {
                 *self.members.write() = members.clone();
                 let mut initial = RoutingCache::new(members.clone())?;
-                checked(initial.install(Snapshot { version: 0, tables: self.initial_tables(count)? }))?;
+                checked(initial.install(Snapshot { version: 0, tables: self.initial_tables(catalog_nodes)? }))?;
                 *cache = Some(initial);
             }
         }
         let metadata = MetadataConfiguration::load(owner)?;
-        let identity = self.deployment_identity(count,migration,metadata.directory.is_some())?;
-        let participant = Participant::new(owner,self.initial_tables(count)?)?;
+        let recovery = host.recovery().cloned();
+        if recovery.is_some() && metadata.directory.is_some() {return Err(Status::Invalid);}
+        let identity = self.deployment_identity(catalog_nodes,migration,metadata.directory.is_some() || recovery.is_some())?;
+        let participant = ParticipantState::live(owner,self.initial_tables(catalog_nodes)?)?;
         let participant_log = ParticipantLog::new(owner,count,&identity,
             metadata.path("participant").as_deref(),metadata.initialize)?;
-        let master = if owner == 0 && count > 1 {
-            Some(Mutex::new(Master { actor: CoordinatorState::new(members,self.initial_tables(count)?,
-                metadata.path("coordinator").as_deref(),metadata.initialize,&identity)? }))
-        } else { None };
-        let metadata_recovered = participant_log.recovered()
-            || master.as_ref().is_some_and(|master|master.lock().actor.recovered());
+        let metadata_recovered = participant_log.recovered();
         // Persistent identity format stays unchanged. The live handshake also
         // binds the new paired-routing request ABI, rejecting mixed old peers.
         let mut hello = identity;
-        hello.extend_from_slice(&4u32.to_le_bytes());
+        hello.extend_from_slice(&7u32.to_le_bytes());
+        hello.push(u8::from(recovery.is_some()));
         let (tx,rx) = mpsc::channel();
-        let (migration_tx,migration_rx) = mpsc::channel();
         let snapshot = self.snapshot()?;
-        let admission = Arc::new(AdmissionSnapshot::capture(&participant,Arc::clone(&snapshot)));
-        let node = Arc::new(Node { owner, nodes: count, migration, host, hello,
+        let admission = Arc::new(AdmissionSnapshot::capture(participant.actor()?,Arc::clone(&snapshot)));
+        let node = Arc::new(Node { owner, nodes: count, catalog_nodes, migration, host: host.clone(), hello,
             local: Mutex::new(Local { participant,snapshot,
-                store: EngineStore {owner,host},plans: HashMap::new(),cuts: HashMap::new(),
+                store: EngineStore {owner,host},plans: HashMap::new(),guards: HashMap::new(),
                 ready: HashSet::new(),metadata: participant_log }),
             admission: RwLock::new(admission),
-            master, queue: Mutex::new(Some(tx)), migrations: Mutex::new(Some(migration_tx)),
+            queue: Mutex::new(Some(tx)),
             threads: Mutex::new(Vec::new()), stopping: AtomicBool::new(false),
-            shutdown: Mutex::new(None), quiescing: AtomicBool::new(false),
+            quiescing: AtomicBool::new(false),
             metadata_recovered, metadata_fenced: AtomicBool::new(false),
+            recovery, authority: AtomicU64::new(u64::MAX),
             data_ready: std::sync::atomic::AtomicU32::new(Status::Retry as u32) });
         let (ready_tx,ready_rx) = mpsc::sync_channel(1);
         let worker = Arc::clone(&node);
@@ -392,6 +401,14 @@ impl Runtime {
             while let Ok(job) = rx.recv() {
                 let result = if worker.stopping.load(Ordering::Acquire) { Err(Status::Retry) }
                     else { worker.handle(job.operation,job.payload) };
+                if let Err(error) = &result {
+                    if !matches!(error, Status::Retry | Status::Busy) {
+                        eprintln!("Native sharding owner {owner}: operation {} failed: {error:?}", job.operation);
+                    }
+                }
+                if worker.recovery.is_some() && worker.local.lock().participant.actor().is_err() {
+                    worker.fence_metadata();
+                }
                 job.completion.complete(result);
             }
             worker.host.leave();
@@ -410,24 +427,23 @@ impl Runtime {
                 running.data_ready.store(status as u32,Ordering::Release);
                 return;
             }
-            if running.metadata_fenced.load(Ordering::Acquire) { return; }
-            {
+            if running.recovery.is_none() {
                 let local = running.local.lock();
-                if running.metadata_gate().is_err() { return; }
-                running.publish_admission(&local);
+                if running.metadata_gate().is_err() {return;}
+                if running.publish_admission(&local).is_err() {running.fence_metadata(); return;}
+                running.data_ready.store(Status::Ok as u32,Ordering::Release);
             }
-            running.data_ready.store(Status::Ok as u32,Ordering::Release);
-            if running.master.is_some() {
-                while let Ok(generation) = migration_rx.recv() {
-                    if !running.stopping.load(Ordering::Acquire) { running.drive(generation); }
-                }
-            } else {
-                while !running.stopping.load(Ordering::Acquire) {
-                    if !runtime().nodes.read().contains_key(&0) {
-                        if let Ok(bytes) = running.host.peer(0,wire::SNAPSHOT,&[]) { let _ = runtime().install(&bytes); }
+            while !running.stopping.load(Ordering::Acquire) {
+                if running.recovery.is_some() {
+                    match running.refresh_authority() {
+                        Ok(()) => {},
+                        Err(_) => {thread::sleep(Duration::from_millis(100)); continue;},
                     }
-                    thread::sleep(Duration::from_millis(100));
                 }
+                if running.migration {
+                    if let Ok(bytes)=running.host.manager(wire::SNAPSHOT,&[]) {let _=runtime().install(&bytes);}
+                }
+                thread::sleep(Duration::from_millis(100));
             }
         });
         match background { Ok(thread) => node.threads.lock().push(thread), Err(_) => {node.stop();return Err(Status::Io);} }
@@ -458,30 +474,76 @@ impl Node {
         self.metadata_gate()?;
         checked(wire::status(self.data_ready.load(Ordering::Acquire)))
     }
-    pub(crate) fn admission_view(&self) -> Result<Arc<AdmissionSnapshot>,Status> {
+    /// Capture after entering the host admission epoch. The host retains that
+    /// epoch through every engine effect and cleanup performed under this view.
+    /// Migration freezes this view before acquiring its transactional range guard.
+    pub fn admission_view(&self) -> Result<Arc<AdmissionSnapshot>,Status> {
         self.admission_ready()?;
         let view = Arc::clone(&self.admission.read());
         self.admission_ready()?;
         Ok(view)
     }
-    fn publish_admission(&self, local: &Local) {
-        let view = AdmissionSnapshot::capture(&local.participant,Arc::clone(&local.snapshot));
+    fn publish_admission(&self, local: &Local) -> Result<(),Status> {
+        let view = AdmissionSnapshot::capture(local.participant.actor()?,Arc::clone(&local.snapshot));
         *self.admission.write() = Arc::new(view);
+        Ok(())
     }
     fn install_snapshot(&self, snapshot: &Arc<Snapshot>) {
         let mut local = self.local.lock();
         if self.metadata_gate().is_err() || snapshot.version < local.snapshot.version { return; }
         local.snapshot = Arc::clone(snapshot);
-        self.publish_admission(&local);
+        if self.publish_admission(&local).is_err() {self.fence_metadata();}
+    }
+    fn refresh_authority(&self) -> Result<(),Status> {
+        let recovery = self.recovery.as_ref().ok_or(Status::Invalid)?;
+        let authority = match recovery.authority() {
+            Ok(authority) => authority,
+            Err(error) => {
+                self.authority.store(u64::MAX,Ordering::Release);
+                self.data_ready.store(Status::Retry as u32,Ordering::Release);
+                return Err(error);
+            },
+        };
+        if self.authority.load(Ordering::Acquire) == authority && !self.metadata_fenced.load(Ordering::Acquire) {return Ok(());}
+        self.authority.store(u64::MAX,Ordering::Release);
+        self.data_ready.store(Status::Retry as u32,Ordering::Release);
+        // No old actor can mutate while replacement owns these two mutexes.
+        // Drop its namespace handle before asking for a new incarnation.
+        let mut local = self.local.lock();
+        local.participant = ParticipantState::live(self.owner,runtime().initial_tables(self.catalog_nodes)?)?;
+        local.plans.clear(); local.guards.clear(); local.ready.clear();
+        recovery.row_barrier(authority)?;
+        self.host.reset_ranges()?;
+        local.participant = ParticipantState::recover(self.owner,runtime().initial_tables(self.catalog_nodes)?,
+            self.host.clone(),recovery.clone(),authority)?;
+        self.publish_admission(&local)?;
+        for encoded in local.participant.plans()? {
+            let plan = wire::decode_plan(&encoded,self.nodes)?;
+            if local.participant.actor()?.frozen_source(&plan) {
+                self.range_guard(&mut local,&plan)?;
+            }
+            local.plans.insert(plan.generation,encoded);
+        }
+        // Recovery pins precede every reconstructed guard and serving admission.
+        if !recovery.transactions_restored()? || recovery.authority()? != authority {return Err(Status::Retry);}
+        drop(local);
+        self.metadata_fenced.store(false,Ordering::Release);
+        self.authority.store(authority,Ordering::Release);
+        self.data_ready.store(Status::Ok as u32,Ordering::Release);
+        Ok(())
     }
     fn metadata_gate(&self) -> Result<(),Status> {
-        if self.metadata_fenced.load(Ordering::Acquire) { return Err(Status::Io); }
+        if self.metadata_fenced.load(Ordering::Acquire) {return Err(if self.recovery.is_some() {Status::Retry} else {Status::Io});}
+        if let Some(recovery) = &self.recovery {
+            if self.authority.load(Ordering::Acquire) != recovery.authority()? {return Err(Status::Retry);}
+        }
         if self.metadata_recovered { return Err(Status::Retry); }
         Ok(())
     }
     fn fence_metadata(&self) {
         self.metadata_fenced.store(true,Ordering::Release);
         self.data_ready.store(Status::Io as u32,Ordering::Release);
+        if self.recovery.is_some() {self.authority.store(u64::MAX,Ordering::Release);}
     }
     fn record(&self, local: &mut Local, event: MetadataEvent<'_>) -> Result<(),Status> {
         let result = local.metadata.record(event);
@@ -490,28 +552,21 @@ impl Node {
         }
         result
     }
-    fn execute_master(&self, master: &mut Master, operation: Operation) -> Result<Response,Status> {
-        let result = master.actor.execute(operation);
-        if master.actor.failed() { self.fence_metadata(); }
-        result
-    }
-    fn request(&self, request: Request) -> Result<(),Status> {
-        self.metadata_gate()?;
-        let mut master = self.master.as_ref().ok_or(Status::Invalid)?.lock();
-        self.execute_master(&mut master,Operation::Request(request)).map(|_|())
-    }
     fn stop(&self) {
         self.stopping.store(true,Ordering::Release);
-        self.queue.lock().take(); self.migrations.lock().take();
+        self.queue.lock().take();
         let threads = std::mem::take(&mut *self.threads.lock());
         for thread in threads { let _ = thread.join(); }
+        self.local.lock().participant.close();
     }
     pub fn ready(&self) -> bool {
         self.metadata_gate().is_ok() && self.data_ready.load(Ordering::Acquire) == Status::Ok as u32
     }
     pub fn wait_ready(&self) -> Result<(),Status> {
         loop {
-            self.metadata_gate()?;
+            if let Err(error) = self.metadata_gate() {
+                if self.recovery.is_none() || error != Status::Retry {return Err(error);}
+            }
             if self.stopping.load(Ordering::Acquire) {return Err(Status::Retry);}
             let status = wire::status(self.data_ready.load(Ordering::Acquire));
             if status != Status::Retry {return checked(status);}
@@ -522,7 +577,8 @@ impl Node {
         loop {
             if self.stopping.load(Ordering::Acquire) {return Err(Status::Retry);}
             let mut loaded = true;
-            for owner in 0..self.nodes {
+            let members=if self.host.managed() {self.host.members()?} else {(0..self.nodes).collect()};
+            for owner in members {
                 if owner == self.owner {continue;}
                 match self.host.peer(owner,wire::HELLO,&[]) {
                     Ok(hello) => if hello != self.hello {return Err(Status::Invalid);},
@@ -530,110 +586,82 @@ impl Node {
                     Err(_) => {loaded=false;break;},
                 }
             }
+            if loaded && self.migration {
+                match self.host.manager(wire::HELLO,&self.hello) {
+                    Ok(hello) if hello==self.hello => {
+                        match self.host.manager(wire::SNAPSHOT,&[]).and_then(|bytes|runtime().install(&bytes)) {
+                            Ok(()) => {self.install_snapshot(&runtime().snapshot()?);return Ok(());},
+                            Err(Status::Invalid) => return Err(Status::Invalid),
+                            Err(_) => loaded=false,
+                        }
+                    },
+                    Ok(_) | Err(Status::Invalid) => return Err(Status::Invalid),
+                    Err(_) => loaded=false,
+                }
+            }
             if loaded {return Ok(());}
             thread::sleep(Duration::from_millis(20));
         }
     }
-    /// Called only after this owner's ordinary coordinators joined, with their
-    /// terminal RPCs acknowledged. The existing benchmark shared filesystem
-    /// retains receipts after a peer closes its control service. These files
-    /// are lifecycle evidence, never ownership or migration authorization.
-    pub fn quiesce(&self, directory: &str) -> Result<(),Status> {
-        self.metadata_gate()?;
-        let root = std::path::Path::new(directory);
-        if directory.is_empty() {return Err(Status::Invalid);}
+    /// Called after transaction workers drain. The separate manager closes new
+    /// migration admission and waits for the current control operation to finish.
+    pub fn quiesce(&self, _directory: &str) -> Result<(),Status> {
         self.quiescing.store(true,Ordering::Release);
-        // No remote owner or migration actor exists in a one-owner deployment.
-        if self.nodes == 1 {return Ok(());}
-        let token = if self.owner == 0 {
-            let mut shutdown = self.shutdown.lock();
-            if let Some((previous,token)) = &*shutdown {
-                if previous != root {return Err(Status::Invalid);}
-                token.clone()
-            } else {
-                let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                    .map_err(|_|Status::Io)?.as_nanos();
-                let mut attempt = 0u64;
-                let token = loop {
-                    let token = format!("nfs_sync_native_shutdown_{}_{stamp}_{attempt}",std::process::id());
-                    match std::fs::create_dir(root.join(&token)) {
-                        Ok(()) => break token,
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                            attempt = attempt.checked_add(1).ok_or(Status::Exhausted)?;
-                        },
-                        Err(_) => return Err(Status::Io),
-                    }
-                };
-                *shutdown = Some((root.to_path_buf(),token.clone()));
-                token
+        if !self.migration {return Ok(());}
+        loop {
+            self.check_live()?;
+            match self.host.manager(wire::QUIESCE,&[]) {
+                Ok(_) => return Ok(()),
+                Err(Status::Retry | Status::Busy) => thread::sleep(Duration::from_millis(20)),
+                Err(error) => return Err(error),
             }
-        } else {
-            loop {
-                match self.host.peer(0,wire::SHUTDOWN_TOKEN,&[]) {
-                    Ok(bytes) => {
-                        let token = String::from_utf8(bytes).map_err(|_|Status::Invalid)?;
-                        if !token.starts_with("nfs_sync_native_shutdown_")
-                            || !token.bytes().all(|byte|byte.is_ascii_alphanumeric() || byte == b'_') {
-                            return Err(Status::Invalid);
-                        }
-                        break token;
-                    },
-                    Err(Status::Retry | Status::Io) => thread::sleep(Duration::from_millis(20)),
-                    Err(error) => return Err(error),
-                }
-            }
-        };
-        let run = root.join(token);
-        // Atomic, retained publication; only this owner creates its marker.
-        match std::fs::OpenOptions::new().write(true).create_new(true)
-            .open(run.join(format!("owner-{}",self.owner))) {
-            Ok(_) => {},
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {},
-            Err(_) => return Err(Status::Io),
         }
-        for owner in 0..self.nodes {
-            wait_for_shutdown_marker(&run.join(format!("owner-{owner}")))?;
-        }
-        let control_done = run.join("control-done");
-        if self.owner == 0 {
-            // Native transfer jobs may still hold physical engine/peer borrows.
-            // Close new admin admission, then let existing terminal decisions
-            // collect both receipts while every data/control service is alive.
-            while self.master.as_ref().is_some_and(|master|
-                master.lock().actor.actor().is_ok_and(|actor|actor.active_plan().is_some())) {
-                self.metadata_gate()?;
-                thread::sleep(Duration::from_millis(20));
-            }
-            self.metadata_gate()?;
-            std::fs::File::create(&control_done).map_err(|_|Status::Io)?;
-        }
-        wait_for_shutdown_marker(&control_done)
     }
-    fn complete_source_cut(&self, local: &mut Local, plan: &MigrationPlan) -> Result<(),Status> {
-        if !local.participant.frozen_source(plan) { return Err(Status::Retry); }
-        let cut = local.cuts.get_mut(&plan.generation).ok_or(Status::Retry)?;
-        if !cut.completed {
-            if !self.host.epoch_drained(cut.epoch)? { return Err(Status::Busy); }
-            cut.completed = true;
-        }
-        Ok(())
+    fn range_guard(&self, local: &mut Local, plan: &MigrationPlan) -> Result<Arc<dyn crate::range_lock::RangeGuard>,Status> {
+        if let Some(guard) = local.guards.get(&plan.generation) { return Ok(guard.clone()); }
+        let guard = self.host.acquire_range(plan)?;
+        local.guards.insert(plan.generation,guard.clone());
+        Ok(guard)
+    }
+    fn source_range(&self, local: &mut Local, plan: &MigrationPlan) -> Result<Arc<dyn crate::range_lock::RangeGuard>,Status> {
+        if !local.participant.actor()?.frozen_source(plan) { return Err(Status::Retry); }
+        let guard = self.range_guard(local,plan)?;
+        if !guard.drained()? { return Err(Status::Busy); }
+        Ok(guard)
     }
     // One synchronous round-0 job owns every accepted destination effect until
     // its reply. The same worker/metadata borrow serializes Final and Abort;
     // duplicate late jobs must pass the current generation + Stage/round-0 gate.
     // This source is deliberately NOT storage::Source: observations may differ.
     fn precopy(&self, local: &mut Local, plan: &MigrationPlan, encoded: &[u8]) -> Result<(),Status> {
-        if !local.participant.background_destination(plan) { return Err(Status::Retry); }
+        // Advisory precopy may legally do no work. Crash fixtures use that
+        // case to force physical effects in the final reconciliation pass.
+        #[cfg(feature = "test-hooks")]
+        if std::env::var_os("MAKO_TEST_SKIP_PRECOPY").is_some() {return Ok(());}
+        if !local.participant.actor()?.background_destination(plan) { return Err(Status::Retry); }
+        let _range = self.range_guard(local,plan)?.enter()?;
         local.store.materialize(plan.range.table)?;
         let mut after = None;
         loop {
             self.check_live()?;
             self.metadata_gate()?;
-            let bytes = self.host.peer(plan.source,wire::LIVE_CAPTURE,
-                &wire::capture_request(encoded,after.as_ref())?)?;
+            let bytes = match self.host.peer(plan.source,wire::LIVE_CAPTURE,
+                &wire::capture_request(encoded,after.as_ref())?) {
+                Ok(bytes) => bytes,
+                // Precopy creates no completeness certificate. A live writer
+                // may invalidate its observation indefinitely; proceed to the
+                // frozen, drained exact reconciliation instead of aborting the
+                // migration or spinning against ordinary transactions.
+                Err(Status::Retry | Status::Busy) => return Ok(()),
+                Err(error) => return Err(error),
+            };
             let (rows,eof) = wire::decode_rows(&bytes,plan,after.as_ref())?;
             for row in rows {
-                checked(transfer::precopy_put(&local.participant,&mut local.store,plan,&row))?;
+                match transfer::precopy_put(local.participant.actor()?,&mut local.store,plan,&row) {
+                    Status::Ok => {},
+                    Status::Retry | Status::Busy => return Ok(()),
+                    error => return Err(error),
+                }
                 after = Some(row);
             }
             if eof { return Ok(()); }
@@ -641,38 +669,34 @@ impl Node {
     }
     fn handle(&self, operation: u32, payload: Vec<u8>) -> Result<Vec<u8>,Status> {
         if operation == wire::HELLO {
-            self.metadata_gate()?;
+            // A loading handshake must not wait on recovered data admission.
+            self.check_live()?;
+            if self.recovery.is_none() {self.metadata_gate()?;}
             return if payload.is_empty() {Ok(self.hello.clone())} else {Err(Status::Invalid)};
         }
-        if operation == wire::SHUTDOWN_TOKEN {
-            if self.owner != 0 || !payload.is_empty() {return Err(Status::Invalid);}
-            return self.shutdown.lock().as_ref().map(|(_,token)|token.as_bytes().to_vec())
-                .ok_or(Status::Retry);
-        }
-        if operation == wire::SNAPSHOT {
-            self.metadata_gate()?;
-            if !payload.is_empty() || self.owner != 0 { return Err(Status::Invalid); }
-            return if let Some(master) = &self.master { encode_publication(master.lock().actor.actor()?) }
-                else { routing_codec::encode(&*runtime().snapshot()?) };
-        }
-        if matches!(operation,wire::ADMIN_BEGIN | wire::ADMIN_POLL | wire::ADMIN_ABORT) { return self.admin(operation,payload); }
         self.metadata_gate()?;
+        let _rows = match &self.recovery {
+            Some(recovery) => Some(recovery.rows(self.authority.load(Ordering::Acquire))?),
+            None => None,
+        };
         if !self.migration { return Err(Status::Invalid); }
+        if operation==wire::PUBLISH {runtime().install(&payload)?;return Ok(Vec::new());}
         if matches!(operation,wire::CAPTURE | wire::LIVE_CAPTURE) {
             let (plan,after,encoded) = wire::decode_capture(&payload,self.nodes)?;
             let mut local = self.local.lock();
             if local.plans.get(&plan.generation).is_some_and(|old|old.as_slice() != encoded) {
                 return Err(Status::Invalid);
             }
-            if operation == wire::LIVE_CAPTURE {
-                if !local.participant.background_source(&plan) { return Err(Status::Retry); }
+            let _range = if operation == wire::LIVE_CAPTURE {
+                if !local.participant.actor()?.background_source(&plan) { return Err(Status::Retry); }
                 local.plans.entry(plan.generation).or_insert_with(||encoded.to_vec());
+                None
             } else {
                 if local.plans.get(&plan.generation).map(Vec::as_slice) != Some(encoded) {
                     return Err(Status::Retry);
                 }
-                self.complete_source_cut(&mut local,&plan)?;
-            }
+                Some(self.source_range(&mut local,&plan)?.enter()?)
+            };
             let mut rows = Vec::new();
             let mut bytes = 20usize;
             let mut eof = false;
@@ -682,9 +706,9 @@ impl Node {
                     // Each committed lookahead is only an advisory observation.
                     local.store.scan(&plan.range,after)?
                 } else {
-                    // The real generation-bound STO cut completed above, with
+                    // The generation-bound range guard is held above, with
                     // Frozen metadata held unchanged through this exact scan.
-                    transfer::capture_frozen(&local.participant,&local.store,&plan,after)?
+                    local.participant.capture(&local.store,&plan,after)?
                 };
                 match row {
                     None => {eof=true;break;},
@@ -698,26 +722,38 @@ impl Node {
         let plan = wire::decode_plan(&payload,self.nodes)?;
         let mut local = self.local.lock();
         if local.plans.get(&plan.generation).is_some_and(|old|old != &payload) { return Err(Status::Invalid); }
+        local.participant.bind(wire::decode_plan(&payload,self.nodes)?)?;
         if operation == wire::PRECOPY {
             self.precopy(&mut local,&plan,&payload)?;
             return wire::encode_control(plan.generation,&wire::failure(Status::Ok));
         }
         let mut result = if let Some(command) = wire::command(operation) {
-            if command == Command::Retire && !local.cuts.get(&plan.generation).is_some_and(|cut|cut.completed) {
-                return Err(Status::Retry);
+            if command == Command::Retire && local.participant.actor()?.frozen_source(&plan) {
+                self.source_range(&mut local,&plan)?;
             }
-            local.participant.deliver(&plan,command)
+            local.participant.deliver(&plan,command)?
         } else if operation == wire::DRAIN {
-            self.complete_source_cut(&mut local,&plan)?;
+            self.source_range(&mut local,&plan)?;
             ControlResult { status: Status::Ok, certificate: Some(Certificate::Drained),cleanup: Cleanup::None }
         } else if operation == wire::FINAL_COPY {
             if local.ready.contains(&plan.generation) {
                 ControlResult { status: Status::Ok, certificate: Some(Certificate::Ready),cleanup: Cleanup::None }
             } else {
+                // A recovered durable Ready receipt may replay without I/O.
+                // Only an authorized transfer may reserve a new range; invalid
+                // or stale controls cannot freeze unrelated serving data.
+                let _range = if local.participant.actor()?.authorize_transfer(&plan,false) == Status::Ok {
+                    let access = self.range_guard(&mut local,&plan)?.enter();
+                    #[cfg(feature = "test-hooks")]
+                    if matches!(&access,Err(Status::Busy | Status::Retry)) {
+                        crate::runtime_durability::record_range_wait();
+                    }
+                    Some(access?)
+                } else { None };
                 self.record(&mut local,MetadataEvent::Transfer {plan:&payload,cleanup:false,result:None})?;
-                let source = RemoteSource::new(self.host,&payload);
+                let source = RemoteSource::new(self.host.clone(),&payload);
                 let Local {participant,store,..} = &mut *local;
-                let result = transfer::execute_final(participant,store,&plan,&source);
+                let result = participant.final_copy(store,&plan,&source)?;
                 self.record(&mut local,MetadataEvent::Transfer {plan:&payload,cleanup:false,result:Some(&result)})?;
                 result
             }
@@ -728,22 +764,35 @@ impl Node {
             }
             if result.certificate == Some(Certificate::Ready) {local.ready.insert(plan.generation);}
             if operation != wire::DRAIN {
-                self.publish_admission(&local);
+                self.publish_admission(&local)?;
             }
             if wire::command(operation) == Some(Command::Freeze)
-                && local.participant.frozen_source(&plan)
-                && !local.cuts.contains_key(&plan.generation) {
-                // Publication above is ordered before this SAME engine clock cut.
-                let epoch = self.host.epoch_cut()?;
-                local.cuts.insert(plan.generation,SourceCut {epoch,completed:false});
+                && local.participant.actor()?.frozen_source(&plan) {
+                #[cfg(feature = "test-hooks")]
+                crate::runtime_durability::test_pause("freeze-published");
+                // Non-serving publication precedes reservation/drain.
+                self.range_guard(&mut local,&plan)?;
+            }
+            if wire::command(operation) == Some(Command::Start)
+                && local.participant.actor()?.background_destination(&plan) {
+                self.range_guard(&mut local,&plan)?;
             }
             if result.cleanup != Cleanup::None {
                 // Delivery already changed metadata. An I/O failure here is NOT
                 // a whole-handler stutter; its retained cleanup is resumed later.
+                checked(local.participant.actor()?.authorize_transfer(&plan,true))?;
+                let _range = self.range_guard(&mut local,&plan)?.enter()?;
                 self.record(&mut local,MetadataEvent::Transfer {plan:&payload,cleanup:true,result:None})?;
                 let Local {participant,store,..} = &mut *local;
-                result = transfer::execute_cleanup(participant,store,&plan);
+                result = participant.cleanup(store,&plan)?;
                 self.record(&mut local,MetadataEvent::Transfer {plan:&payload,cleanup:true,result:Some(&result)})?;
+            }
+            if matches!(wire::command(operation),Some(Command::Commit | Command::Abort))
+                && result.status == Status::Ok && result.certificate.is_some() {
+                // Publication and cleanup precede explicit release. Ordinary
+                // admission still rejects retired owners and stale route grants.
+                if let Some(guard) = local.guards.get(&plan.generation) { guard.finish()?; }
+                local.guards.remove(&plan.generation);
             }
             local.plans.entry(plan.generation).or_insert(payload);
         }
@@ -751,178 +800,12 @@ impl Node {
         checked(result.status)?;
         wire::encode_control(plan.generation,&result)
     }
-    fn admin_result(&self, master: &mut Master, generation: u64, nonce: TxnId) -> Result<Vec<u8>,Status> {
-        // Terminal replies still require both live cleanup/activation receipts.
-        // On restart this is metadata inspection, not availability of those rows.
-        let active = master.actor.actor()?.active_plan().is_some_and(|p|p.generation == generation);
-        let outcome = if active {None} else {
-            match self.execute_master(master,Operation::Reply(nonce)) {
-                Ok(Response::Replied(outcome)) => Some(outcome),
-                Err(Status::Retry) => None,
-                Err(error) => return Err(error),
-                _ => return Err(Status::Invalid),
-            }
-        };
-        wire::encode_outcome(generation,outcome)
-    }
-    fn admin(&self, operation: u32, payload: Vec<u8>) -> Result<Vec<u8>,Status> {
-        let master = self.master.as_ref().ok_or(Status::Invalid)?;
-        if operation == wire::ADMIN_BEGIN {
-            if !self.migration { return Err(Status::Invalid); }
-            let request = wire::decode_begin(&payload)?;
-            let table = {
-                let catalog = runtime().catalog.read();
-                catalog.by_name(&request.table_name).map(|table|(table.id,table.kind == TableKind::Governed))
-            };
-            {
-                let mut master = master.lock();
-                if let Some(plan) = master.actor.actor()?.plan_for_nonce(request.nonce) {
-                    if plan.source != request.source || plan.destination != request.destination
-                        || table != Some((plan.range.table,true)) || plan.range.lo != request.lo || plan.range.hi != request.hi {
-                        return Err(Status::Invalid);
-                    }
-                    let generation = plan.generation;
-                    return self.admin_result(&mut master,generation,request.nonce);
-                }
-                self.metadata_gate()?;
-                if master.actor.actor()?.active_plan().is_some() {return Err(Status::Busy);}
-            }
-            let (table,governed) = table.ok_or(Status::NotFound)?;
-            if !governed { return Err(Status::Invalid); }
-            // Every other fixed peer must have completed its real load and
-            // agreed on the catalog and metadata mode. Recovery is not HELLO-ready.
-            for owner in 1..self.nodes {
-                if self.host.peer(owner,wire::HELLO,&[])? != self.hello {return Err(Status::Invalid);}
-            }
-            let mut master = master.lock();
-            self.metadata_gate()?;
-            if self.quiescing.load(Ordering::Acquire) {return Err(Status::Retry);}
-            let generation = match self.execute_master(&mut master,Operation::Begin {
-                nonce:request.nonce,source:request.source,destination:request.destination,
-                range:KeyRange {table,lo:request.lo,hi:request.hi},
-            })? {
-                Response::Begun(generation) => generation,
-                _ => return Err(Status::Invalid),
-            };
-            self.migrations.lock().as_ref().ok_or(Status::Retry)?.send(generation).map_err(|_|Status::Retry)?;
-            self.admin_result(&mut master,generation,request.nonce)
-        } else {
-            let nonce = wire::decode_nonce(&payload)?;
-            let mut master = master.lock();
-            let generation = master.actor.actor()?.plan_for_nonce(nonce).ok_or(Status::NotFound)?.generation;
-            if operation == wire::ADMIN_ABORT {
-                self.metadata_gate()?;
-                let actor = master.actor.actor()?;
-                if actor.active_plan().is_some_and(|p|p.generation == generation)
-                    && !matches!(actor.current_phase(),Some(Phase::Committed | Phase::Aborted)) {
-                    self.execute_master(&mut master,Operation::Request(Request::Abort))?;
-                }
-            }
-            self.admin_result(&mut master,generation,nonce)
-        }
-    }
-    fn abort_requested(&self) -> bool {
-        self.stopping.load(Ordering::Acquire) || self.metadata_gate().is_err()
-            || self.master.as_ref().is_some_and(|m|
-                m.lock().actor.actor().map_or(true,|actor|matches!(actor.current_phase(),Some(Phase::Aborted))))
-    }
-    fn control(&self, generation: u64, owner: u32, command: Command, operation: u32,
-               encoded: &[u8], expected: Option<Certificate>) -> Result<(),Status> {
-        self.metadata_gate()?;
-        if !self.master.as_ref().ok_or(Status::Invalid)?.lock().actor.actor()?.command_issued(generation,command) {
-            return Err(Status::Invalid);
-        }
-        let reply = self.host.peer(owner,operation,encoded)?;
-        let certificate = wire::decode_certificate(&reply,generation)?;
-        if certificate != expected {return Err(Status::Invalid);}
-        if let Some(certificate) = certificate {
-            let mut master = self.master.as_ref().ok_or(Status::Invalid)?.lock();
-            self.execute_master(&mut master,Operation::Receive {generation,owner,certificate})?;
-        }
-        Ok(())
-    }
-    fn drive_before_commit(&self, generation: u64, source: u32, destination: u32, encoded: &[u8]) -> Result<(),Status> {
-        let master = self.master.as_ref().ok_or(Status::Invalid)?;
-        if self.abort_requested() {return Err(Status::Retry);}
-        self.control(generation,destination,Command::Start,wire::command_operation(Command::Start),encoded,None)?;
-        match self.control(generation,destination,Command::Start,wire::PRECOPY,encoded,None) {
-            Ok(()) => {},
-            // Concurrent source OCC can end this advisory pass early. Its reply
-            // still joins every accepted effect; final reconciliation is exact.
-            Err(Status::Retry | Status::Busy) => {},
-            Err(error) => return Err(error),
-        }
-        if self.abort_requested() { return Err(Status::Retry); }
-        self.request(Request::Freeze)?;
-        self.control(generation,source,Command::Freeze,wire::command_operation(Command::Freeze),encoded,None)?;
-        loop {
-            if self.abort_requested() {return Err(Status::Retry);}
-            match self.control(generation,source,Command::Freeze,wire::DRAIN,encoded,Some(Certificate::Drained)) {
-                Ok(()) => break,
-                Err(Status::Busy | Status::Retry) => thread::sleep(Duration::from_millis(10)),
-                Err(error) => return Err(error),
-            }
-        }
-        self.request(Request::Final)?;
-        self.control(generation,destination,Command::Final,wire::command_operation(Command::Final),encoded,None)?;
-        self.control(generation,destination,Command::Final,wire::FINAL_COPY,encoded,Some(Certificate::Ready))?;
-        self.request(Request::Retire)?;
-        self.control(generation,source,Command::Retire,wire::command_operation(Command::Retire),encoded,Some(Certificate::Retired))?;
-        let mut master = master.lock();
-        self.execute_master(&mut master,Operation::Request(Request::Commit))?;
-        runtime().install(&encode_publication(master.actor.actor()?)?)
-    }
-    fn drive(&self, generation: u64) {
-        let Some(master) = &self.master else {return;};
-        let prepared = (|| {
-            let master = master.lock();
-            let plan = master.actor.actor()?.plan(generation).ok_or(Status::NotFound)?;
-            Ok::<_,Status>((plan.source,plan.destination,wire::encode_plan(plan)?))
-        })();
-        let Ok((source,destination,encoded)) = prepared else {return;};
-        let result = self.drive_before_commit(generation,source,destination,&encoded);
-        // An uncertain metadata append is never converted into an Abort.
-        if self.metadata_gate().is_err() { return; }
-        let command = {
-            let mut master = master.lock();
-            let Ok(actor) = master.actor.actor() else { return; };
-            if matches!(actor.current_phase(),Some(Phase::Committed)) {Command::Commit}
-            else {
-                if result.is_err() && !matches!(actor.current_phase(),Some(Phase::Aborted))
-                    && self.execute_master(&mut master,Operation::Request(Request::Abort)).is_err() {
-                    return;
-                }
-                Command::Abort
-            }
-        };
-        // Both decisions are retained. Abort source first to invalidate frozen
-        // capture, then destination; commit never rolls back after publication.
-        for (owner,certificate) in [(source,Certificate::SourceDone),(destination,Certificate::DestinationDone)] {
-            while !self.stopping.load(Ordering::Acquire) && self.metadata_gate().is_ok() {
-                if self.control(generation,owner,command,wire::command_operation(command),&encoded,Some(certificate)).is_ok() {break;}
-                thread::sleep(Duration::from_millis(20));
-            }
-            if self.stopping.load(Ordering::Acquire) || self.metadata_gate().is_err() {return;}
-        }
-        let _ = self.request(Request::Finish);
-    }
-}
-fn wait_for_shutdown_marker(path: &std::path::Path) -> Result<(),Status> {
-    loop {
-        match std::fs::metadata(path) {
-            Ok(metadata) => return if metadata.is_file() {Ok(())} else {Err(Status::Invalid)},
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                thread::sleep(Duration::from_millis(20));
-            },
-            Err(_) => return Err(Status::Io),
-        }
-    }
 }
 struct EngineStore { owner: u32, host: Host }
 impl EngineStore {
     fn materialize(&self, table: u64) -> Result<(),Status> {
         let coordinates = runtime().catalog.read().by_id(table).ok_or(Status::NotFound)?.coordinates;
-        if coordinates == Coordinates::Raw {runtime().raw_handle(table,self.owner,false,self.host)?;}
+        if coordinates == Coordinates::Raw {runtime().raw_handle(table,self.owner,false,self.host.clone())?;}
         Ok(())
     }
 }

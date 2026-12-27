@@ -437,7 +437,7 @@ pub struct InstallContext<'a> {
     plan: &'a mut LockPlan,
     occ_commit_id: Option<OccCommitId>,
     #[cfg(feature = "distributed")]
-    distributed_time_term: Option<mako_clock::distributed::DistributedTimeTerm>,
+    commit_time: Option<crate::clock::distributed::CommitTime>,
     retain_locks: bool,
     not_send_or_sync: PhantomData<Rc<()>>,
 }
@@ -523,8 +523,8 @@ impl InstallContext<'_> {
 
     #[cfg(feature = "distributed")]
     /// The external distributed decision, independent of the local OCC ID.
-    pub fn distributed_time_term(&self) -> Option<mako_clock::distributed::DistributedTimeTerm> {
-        self.distributed_time_term
+    pub fn commit_time(&self) -> Option<crate::clock::distributed::CommitTime> {
+        self.commit_time
     }
 }
 
@@ -1036,9 +1036,7 @@ impl LockPlan {
     pub(crate) fn install_context_with_decision(
         &mut self,
         occ_commit_id: Option<OccCommitId>,
-        #[cfg(feature = "distributed")] distributed_time_term: Option<
-            mako_clock::distributed::DistributedTimeTerm,
-        >,
+        #[cfg(feature = "distributed")] commit_time: Option<crate::clock::distributed::CommitTime>,
         retain_locks: bool,
     ) -> Result<InstallContext<'_>, AdapterFault> {
         self.ensure_held(AdapterPhase::Install)?;
@@ -1046,7 +1044,7 @@ impl LockPlan {
             plan: self,
             occ_commit_id,
             #[cfg(feature = "distributed")]
-            distributed_time_term,
+            commit_time,
             retain_locks,
             not_send_or_sync: PhantomData,
         })

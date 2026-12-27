@@ -1,2135 +1,2562 @@
-# The Mako Book
+# The Mako book
 
-A comprehensive developer guide for the Mako distributed transactional datastore.
+Mako's application runtime is Rust. The outer protocol combines distributed
+transactions, sharding and range migration. The distributed transaction protocol
+uses optimistic concurrency control and two-phase commit. It acquires every
+participant's write locks before final read validation, saves one coordinator
+decision, and then completes that decision at each participant.
 
----
+C++ remains in Masstree, RocksDB and their storage ABI/runtime dependencies.
+SRPC builds as Rust with its platform C and assembly bindings. Paxos and the C++
+application backend are retired. Historical performance reports describe their
+recorded revisions and do not measure this protocol.
 
-## Table of Contents
+The [OCC + 2PC plan](plans/occ-2pc.md) records implementation and qualification
+status. The [upper-layer contracts](developer/upper-layer-contracts.md) distinguish
+verified decisions from assumptions about storage, RPC and replication.
 
-1. [Introduction](#1-introduction)
-2. [Architecture Overview](#2-architecture-overview)
-3. [Configuration Manager (Master Shard)](#3-configuration-manager-master-shard)
-4. [Core Protocol: Speculative Two-Phase Commit](#4-core-protocol-speculative-two-phase-commit)
-5. [Replication and Consensus](#5-replication-and-consensus)
-6. [Storage Engines](#6-storage-engines)
-7. [Networking and RPC](#7-networking-and-rpc)
-8. [Concurrency Model: Fibers and the Reactor Pattern](#8-concurrency-model-fibers-and-the-reactor-pattern)
-9. [Configuration Reference](#9-configuration-reference)
-10. [Build System](#10-build-system)
-11. [Testing](#11-testing)
-12. [Memory Safety: RustyCpp](#12-memory-safety-rustycpp)
-13. [Performance Optimization Techniques](#13-performance-optimization-techniques)
-14. [Design Principles](#14-design-principles)
-15. [Anti-Patterns to Avoid](#15-anti-patterns-to-avoid)
-16. [Troubleshooting](#16-troubleshooting)
-17. [Glossary](#17-glossary)
+## Code map
 
----
+The transaction manager uses the same OCC + 2PC driver for application
+transactions with one participant and transactions with several participants.
+Distributed STO owns OCC, clocks, verified decisions and the generic coordinator.
+The node runtime supplies concrete effects and services.
+The Masstree transaction adapter forms a separate component above
+the index. The rows below locate implementation responsibilities; not every
+crate is a separate logical component.
 
-## 1. Introduction
+| Responsibility area | Code | Responsibility |
+| --- | --- | --- |
+| Distributed protocol decisions | `crates/sto-core/src/protocol/verified` | Verus-checked admission, write-lock barrier, prepare votes and immutable decisions |
+| Protocol composition | `crates/sto-core/src/protocol` | Coordinator driver, journal transitions, identities, wire encoding and transport contracts |
+| Rust RocksDB API | `crates/mako-rocksdb` | Compatible transaction API subset, column families, atomic batches, bounded iterators and saved-result resolution |
+| Runtime | `crates/mako-runtime` | Native adapters, service-owned participant workers, client, gateway, process ownership and recovery |
+| Sharding and migration | `src/cluster` | Immutable routing snapshots, admission, range transfer, receipts and publication |
+| Storage-host decisions | `crates/shard-host-core` | Checked translation between migration effects and physical storage |
+| Transaction manager: shared OCC machinery | `crates/sto-core` | Read/write sets, locking, validation and terminal cleanup shared by participant execution |
+| Masstree transaction adapter | `crates/sto-masstree`, `crates/sto-masstree-api` | Masstree adapter, versioned rows, scans, retained affine workers and owned redo |
+| Log persistence | `src/deptran/raft/store/src/journal.rs` | Shared RocksDB entries, commit prefix, identity and snapshot format for local and Raft ordering |
+| Applied storage | `crates/mako-storage-rocksdb`, `crates/sto-rocksdb`, runtime `log/materialization.rs` | Common RocksDB rows and protocol state, direct or batched from the optional Masstree layer |
+| Replication | `crates/raft-host`, `src/deptran/raft` | Raft authority, committed prefixes, read barriers, snapshots and recovery |
+| RPC | `src/srpc`, runtime `rpc.rs` | Rust transport, reactor, bounded owned requests and pending-reply cancellation |
+| Rust workloads | `crates/mako-workloads` | TPC-C, micro workload, benchmark CLI/configuration and executable; no incoming production dependency |
 
-**Mako** is a high-performance distributed transactional key-value store with geo-replication support. Published at OSDI'25, it introduces a novel **speculative two-phase commit (S2PC) protocol** that decouples transaction execution from replication, achieving unprecedented performance while maintaining ACID guarantees.
+The outer protocol's development gate does not build Masstree, RocksDB, SRPC or
+Raft. Their contracts have small test implementations. Component and native
+integration tests run separately.
 
-### Key Performance Numbers
+## Component size and interfaces
 
-- **3.66M TPC-C transactions/second** with 10 geo-replicated shards
-- **8.6x higher throughput** than state-of-the-art geo-replicated systems
-- **960K TPS** on a single shard (22.5x faster than Calvin)
-- **Median latency of 121ms** for geo-replicated transactions
-- **~2ms client-visible latency** for speculative commits (vs ~150ms traditional)
+This census is the baseline for deciding where to split components and where to
+reduce their dependencies. A Cargo package is an enforced Rust boundary. Native
+storage, platform bindings, models and repository tooling have separate accounting
+buckets. These are accounting units within the logical components. In
+particular, distributed STO and node orchestration have distinct
+build/test boundaries. Single- and multi-participant execution use the same
+protocol. A
+directory inside a crate is only a possible extraction boundary.
 
-### Research Background
+For the logical component list, independent development and testing are the
+criterion: a component must compile and run its own tests through defined
+interfaces to its dependencies. Record its owned code, provided and required
+contracts, and local build/test entry points. Package counts and LOC groupings
+alone do not establish this property. Integration tests check composition in
+addition to component tests. The shared tests/models/tooling group is an
+accounting category rather than an implementation component.
 
-**Paper**: *Mako: Speculative Distributed Transactions with Geo-Replication* (OSDI'25)
+### Sharding and migration boundary
 
-**Authors**: Weihai Shen, Yang Cui, Siddhartha Sen, Sebastian Angel, Shuai Mu
+The sharding component owns `mako-sharding` and `shard-host-core`. Neither has a
+Cargo dependency on the transaction manager or application runtime. The runtime consumes public
+routing, admission and migration-control APIs. Storage and transport effects
+cross explicit contracts:
 
-Mako descends from the **Janus** codebase associated with the OSDI'16 paper *Consolidating Concurrency Control and Consensus for Commits under Conflicts*. The standalone Janus protocol implementation has since been retired.
+| Contract | Required behavior |
+|---|---|
+| `storage::Source` and `storage::Store`, `transfer::RawStore` | Ordered range scans, exact EOF and scoped row effects under migration authorization |
+| `durable_kv::DurableKv` | Atomic metadata batches, explicit uncertain outcomes and settlement before recovery admission |
+| `host::HostAbi` | Thread lifetime, table access, row scans/mutations and peer calls |
+| `range_lock::RangeLocks` and `RangeGuard` | Reserve a migration range, drain prior transactions, authorize bounded migration I/O and explicitly finish after terminal publication/cleanup |
 
-### When to Use Mako
+`HostAbi` currently uses a C-compatible callback layout supplied by Rust runtime
+adapters. This is a defined interface, though its unsafe lifetime requirements
+and broad operation set remain candidates for improvement. The sharding library
+does not import the implementations behind those callbacks.
 
-**Ideal for:**
-- Key-value workloads requiring ACID transactions
-- Geo-replicated deployments needing low latency (<10ms)
-- High-throughput scenarios (100K+ TPS)
-- Data that fits in memory (<1TB per shard)
+Sharding still depends on transaction concurrency guarantees through this
+interfaces. Publishing frozen admission and reserving the range prevent new
+access to the migrating range. A range guard waits for earlier admitted work
+before final transfer; prepared or unresolved work must retain protection until
+safely resolved. Physical migration writes require a guard scope and use the
+runtime's ordinary participant locking, validation and commit path. Isolated
+sharding proofs assume these contracts. The shared range-lock tests check the
+implementation without native engines; adapter/integration tests check wiring.
 
-**Not recommended for:**
-- Complex SQL queries, joins, or aggregations
-- Datasets that exceed available RAM
-- High-contention workloads (e.g., global counters)
-- Eventual consistency is sufficient (simpler systems may be better)
+Compile and test its protocol profile independently inside the container:
 
-### System Requirements
-
-| | Minimum | Recommended |
-|---|---------|-------------|
-| **OS** | Debian 12 / Ubuntu 22.04 | Debian 12 / Ubuntu 22.04 |
-| **CPU** | 4 cores | 16+ cores (24 optimal) |
-| **RAM** | 8 GB | 64+ GB |
-| **Disk** | 20 GB | SSD, 100+ GB |
-| **Network** | 1 Gbps | 10 Gbps or InfiniBand/RDMA |
-
----
-
-## 2. Architecture Overview
-
-Mako has a layered architecture:
-
-```
-+--------------------------------------------------------------+
-|                    Client Applications                        |
-|           (Native C++ API / Benchmark Harness)                |
-+------------------------------+-------------------------------+
-                               |
-+------------------------------v-------------------------------+
-|                 Transaction Coordinators                       |
-|  +----------+----------+--------------+-----------+          |
-|  | Mako 2PC | Paxos Mgr| Dependency   | Watermark |          |
-|  | Protocol |          | Tracker      | Manager   |          |
-|  +----------+----------+--------------+-----------+          |
-+------------------------------+-------------------------------+
-                               |
-+------------------------------v-------------------------------+
-|           Replication Layer (Pluggable)                        |
-|         +----------------+----------------+                   |
-|         |    Paxos        |     Raft       |                   |
-|         +----------------+----------------+                   |
-+------------------------------+-------------------------------+
-                               |
-+------------------------------v-------------------------------+
-|            RPC Communication Layer (SRPC)                       |
-|  +----------+----------+----------+----------+               |
-|  | TCP/IP   | Fibers    | Reactor  | Event    |               |
-|  | Sockets  |           | Pattern  | Loop     |               |
-|  +----------+----------+----------+----------+               |
-|         (Optional: DPDK / RDMA)                               |
-+------------------------------+-------------------------------+
-                               |
-+------------------------------v-------------------------------+
-|              Sharded Data Partitions                           |
-|  +------------------+------------------+------------------+  |
-|  |    Shard 0       |     Shard 1      |     Shard N      |  |
-|  |  Leader + N      |  Leader + N      |  Leader + N      |  |
-|  |  Followers       |  Followers       |  Followers       |  |
-|  +------------------+------------------+------------------+  |
-+------------------------------+-------------------------------+
-                               |
-+------------------------------v-------------------------------+
-|                   Storage Engines                              |
-|  +-------------------------+------------------------------+  |
-|  |  Masstree (In-Memory)   |    RocksDB (Persistent)      |  |
-|  |  - Concurrent B+tree    |    - LSM-tree on disk         |  |
-|  |  - Lock-free reads      |    - Write-ahead log (WAL)    |  |
-|  |  - Cache-friendly       |    - Async writes             |  |
-|  +-------------------------+------------------------------+  |
-+--------------------------------------------------------------+
+```sh
+cargo build --locked --manifest-path src/cluster/Cargo.toml --no-default-features --features protocol
+cargo test --locked --manifest-path src/cluster/Cargo.toml --no-default-features --features protocol
+cargo build --locked --manifest-path crates/Cargo.toml -p shard-host-core
 ```
 
-### Key Components
-
-**Transaction Coordinator** (`src/deptran/`, `src/mako/`):
-- Orchestrates distributed transactions across shards
-- Manages speculative execution and dependency tracking
-- Key classes: `Coordinator`, `Transaction`
-
-**Shard Server**:
-- Stores and retrieves key-value pairs via Masstree
-- Participates in consensus (Paxos or Raft)
-- Key classes: `Scheduler`, `TxnRegistry`, `MultiPaxos`
-
-**SRPC Communication Layer** (`src/srpc/`):
-- Custom RPC framework with asynchronous, fiber-based I/O
-- Reactor pattern for event-driven networking
-- Supports TCP/IP, DPDK, RDMA
-
-**Storage Engines** (`src/mako/masstree/`):
-- Masstree: in-memory concurrent B+tree for primary storage
-- RocksDB: optional background persistence for durability
-
-### Directory Structure
-
-```
-mako/
-  src/
-    deptran/          # Transaction protocol implementations
-      paxos/          # Paxos consensus
-      raft/           # Raft consensus
-      occ/            # Optimistic concurrency control
-    mako/             # Mako core
-      masstree/       # Masstree storage engine
-      lib/            # Transport backends, configuration
-      benchmarks/     # Benchmark harness (TPC-C, TPC-A, RW)
-    srpc/              # RPC framework and fibers
-    bench/            # Benchmark workload implementations
-  config/             # YAML configuration files
-  ci/                 # CI test scripts
-  examples/           # Example scripts and tests
-  tests/              # Unit and integration tests
-  third-party/        # Dependencies (rusty-cpp, yaml-cpp, googletest, etc.)
-  rust-lib/           # Rust components
-```
-
----
-
-## 3. Configuration Manager (Master Shard)
-
-Mako uses **shard 0** as a dedicated **master shard** that stores system-wide configuration — cluster membership, shard topology, routing metadata — as regular replicated key-value entries. Config changes are ACID transactions with the same durability guarantees as application data.
-
-### Why a Master Shard?
-
-YAML config files define the initial cluster topology at first boot. Once the cluster is running, shard 0 becomes the **primary source of truth** for configuration. This separation allows:
-- The initial YAML to bootstrap the cluster (both development and production).
-- Runtime config changes (adding shards, updating replicas) without editing files on every node and restarting.
-- A single, replicated source of truth that cannot drift between nodes.
-
-By storing config in shard 0 (replicated via Raft), config changes are:
-- **Replicated** automatically — no separate replication path.
-- **Transactional** — atomic updates to membership and topology.
-- **Discoverable** — other shards bootstrap by reading from shard 0.
-- **Versioned** — automatic via Raft log index, enabling cache invalidation.
-
-### Architecture
-
-```
-              +------------------------------------------+
-              |        Shard 0 (Master Shard)             |
-              |                                          |
-              |  Config Table: "__mako_config__"         |
-              |  +--------------------+------------+    |
-              |  | Key                | Value      |    |
-              |  +--------------------+------------+    |
-              |  | __version__        | 42         |    |
-              |  | shard_count        | 3          |    |
-              |  | shard/0/replicas   | [s1,s2,s3] |    |
-              |  | shard/1/replicas   | [s4,s5,s6] |    |
-              |  | shard/1/leader     | "s4"       |    |
-              |  | epoch              | 7          |    |
-              |  | sharding/policy    | {"hash"}   |    |
-              |  | node/s1/addr       | 10.0.1.1   |    |
-              |  +--------------------+------------+    |
-              |                                          |
-              |  Replicated via Raft (3+ replicas)       |
-              +------------------------------------------+
-                    |              |              |
-              Shard 1         Shard 2        Clients
-              (bootstrap      (bootstrap     (discover
-               from shard 0)   from shard 0)  topology)
-```
-
-### Config Table Schema
-
-`ConfigManager` retains a metadata persistence interface over the reserved
-`__mako_config__` table. These keys are metadata utilities, not the authority
-for native Rust routing; writing them does not publish a native ownership change.
-
-| Key Pattern | Value | Description |
-|-------------|-------|-------------|
-| `__version__` | uint64 | Monotonically increasing config version |
-| `shard_count` | uint32 | Number of live shards |
-| `next_shard_id` | uint32 | Monotonic id allocator — the master hands out `next_shard_id` on `register_shard` and increments it; ids are never reused |
-| `shard/<id>/replicas` | JSON array | Ordered replica list (first = preferred leader) |
-| `shard/<id>/leader` | string | Current leader site name |
-| `shard/<id>/status` | string | `active`, `draining`, `adding`, `removing` |
-| `epoch` | uint64 | Global speculative epoch number (all shards converge to this) |
-| `shard/<id>/replacement` | uint32 | Recorded replacement for a dead shard; metadata only |
-| `sharding/mode` | string | Stored mode label; does not select a native routing implementation |
-| `sharding/policy/<table>` | bytes | Opaque bytes persisted without parsing or installing a routing policy |
-| `node/<site>/addr` | string | Node address (`ip:port`) |
-| `node/<site>/status` | string | `alive`, `dead`, `decommissioning` |
-
-### Key Components
-
-**ConfigManager**: Typed configuration over a `KvStore` port (`get`/`put`/`remove`), not a bespoke store. Provides methods like `get_shard_replicas()`, `add_shard()`, `set_shard_leader()`, `advance_epoch()`. Every write increments `__version__` (written last). On shard 0's leader the port binds to the unified `FullOrderedIndex` — the `__mako_config__` system table — via the `OrderedIndexKvStore` adapter; other nodes bind a `RemoteKvStore` that reads shard 0 over RPC; unit tests bind an in-memory fake. The port keeps `cluster/` standalone-testable with no storage-engine dependency (see [The Storage Interface](storage-interface.md#cluster-metadata-port-srcclusterkv_storeh)).
-
-**Native sharding runtime**: Owns governed routing and migration decisions in
-Rust. The former C++ `ClusterConfig`, `ConfigWatcher`, policy builder/cache,
-and stub shard manager have been retired; there is no C++ routing fallback.
-`RemoteKvStore` and `ConfigKvService` remain metadata read boundaries, not
-alternate ownership authorities.
-
-### Bootstrap Protocol
-
-The native sharding runtime is enabled with `MAKO_CLUSTER_CONFIG=1`.
-TPC-C registers its canonical catalog and warehouse opener **before loading**.
-`bench_runner::run()` calls `BootstrapClusterConfig(db)` after all loaders join;
-the bootstrap creates a separate native Rust participant/work queue and srpc
-service for each actual owner, including multiple owners in one process.
-After loader synchronization, `mako_sharding_wait_ready(owner)` waits for the
-native catalog/peer handshake before ordinary workers are launched. A filesystem
-load marker alone does not establish native admission readiness.
-
-The `NativeSharding::Invoke` service uses the shared benchmark transport
-configuration's shard address with port delta `20000`, not DepTran's partition-0
-address. A listener is permanently bound to its actual owner. Its poll-thread
-handler only enqueues owned request bytes and a deferred reply into Rust;
-blocking peer RPC and physical storage work run on owner-bound native workers.
-The callback contract is in `src/mako/native_sharding_host.h`.
-
-Normal shutdown joins ordinary workers while their client transports and every
-owner's helper/control service remain available for terminal RPC cleanup.
-The Rust runtime coordinates the fixed owners through the existing shared
-`getNfsSyncDir()` directory: owner 0 creates a fresh exclusive rendezvous,
-distributes its token, waits for every owner, fences new admin work and drains
-retained migration receipts. Services stay live until its completion marker.
-Rendezvous markers are retained until external run-directory cleanup; they are
-not a restart/recovery protocol. Native service acceptance then stops, Rust jobs
-join while srpc remains live, and RPC resources are released before indexes.
-`ShutdownClusterConfig(owner)` precedes slow-exit index deletion; `db_close()`
-provides process-wide teardown.
-
-Live migration is explicitly non-replicated: the bootstrap passes
-`allow_migration=0` when replication is enabled. This does not disable ordinary
-replicated workloads, and does not claim crash recovery or Raft/migration
-composition. With native configuration disabled, the existing static workload
-path is unchanged.
-Replication replay uses a separate scoped engine-lifetime guard, never ordinary
-workload admission. It is accepted only for replicated configuration with no
-migration-enabled native node, and latches against later migration activation.
-It retains the engine's committed/stale-write behavior without granting normal
-workloads permission to access a foreign ownership incarnation.
-
-The `mako_admin` client uses the real native service and the Rust wire codec:
-
-```bash
-mako_admin begin HOST:CONTROL_PORT CLIENT SEQUENCE TABLE LO_HEX HI_HEX SOURCE DESTINATION
-mako_admin poll HOST:CONTROL_PORT CLIENT SEQUENCE
-mako_admin abort HOST:CONTROL_PORT CLIENT SEQUENCE
-```
-
-`CONTROL_PORT` is the configured coordinator shard port plus `20000`. Preserve
-the same caller-owned `(CLIENT, SEQUENCE)` nonce and identical intent when a
-begin reply is lost; poll returns the retained outcome without consuming it.
-The table must already exist in the canonical catalog. Bounds are hexadecimal
-bytes: `''` is an empty bound, while the literal `inf` in place of `HI_HEX` is an
-unbounded upper endpoint. Warehouse IDs use four-byte big-endian coordinates.
-The client prints `pending`, `committed`, or `aborted`; a transport error does
-not imply that begin was rejected. There is no demo table or synthetic copy path.
-
-### Config Persistence and Routing
-
-`ConfigManager` preserves topology CRUD, monotonic ID allocation, epoch and
-version updates, node addressing, and opaque policy-byte persistence. Its
-`register_shard`, `kill_shard`, and `remove_shard` methods update metadata;
-they do not themselves move data, recover replicas, or change native routing.
-Likewise, `set_sharding_policy` and `set_sharding_mode` persist values rather
-than install a policy. `RemoteKvStore` reads those values through a caller-supplied
-read function; `ConfigKvService` supplies the RPC metadata-read boundary.
-
-Use the native service and `mako_admin begin`/`poll` described above for live
-range movement. Table identity and key coordinates come from the canonical
-catalog registered by the workload. Governed operations reach the Rust runtime
-through the native host bridge; C++ does not compute a second ownership answer.
-With native configuration disabled, `src/cluster/shard_router.cc` retains only
-static physical table-slot geometry. That helper is not a fallback for a
-native route failure.
-
-
-For expected cross-shard ratios under TPC-C (the canonical benchmark), see `docs/reference/tpcc-sharding.md` — warehouse-based sharding yields ~5% remote NewOrder and ~8% remote Payment with 2 shards.
-
-### Data Migration Protocol (Live Native Sharding)
-
-For the reviewable end-to-end design, including the separate conditional durable
-path and its exact transaction/storage dependencies, start with
-[Sharding and range migration](architecture/sharding-migration.md).
-
-`src/cluster/` owns the protocol in native Rust; C++ supplies narrow storage,
-RPC and lifetime callbacks. Owner 0 coordinates one active range move among
-fixed, live, non-replicated owners. The service retains caller nonces, plans,
-issued controls, receipts and outcomes. Repeating an identical request returns
-its existing generation/outcome; it does not allocate another attempt.
-
-1. **Stage and privately pre-copy.** The destination stages under the new
-   generation while the source continues serving. Concurrent source reads use
-   actual STO transactions, not unsynchronized raw storage scans.
-2. **Publish Frozen, cut, and drain.** Publish immutable non-serving metadata
-   before advancing the existing STO global epoch. Retain that same-clock cut
-   and wait for every worker slot to be zero or at least the cut. Old readers,
-   absent reads, scans and writers retain their oldest pin through effects,
-   unlocks, engine cleanup and terminal peer cleanup, including OCC retries.
-3. **Join, fence, and exactly reconcile.** Join background copy and fence its
-   generation/round before final reconciliation. With the source range stable,
-   merge complete ordered `(coordinate, row key)` scans, copy actual values and
-   delete destination-only rows. EOF is explicit; an error or short nonempty
-   page is not EOF. Readiness requires exact coverage, not a checksum or a
-   dirty-only final delta.
-4. **Retire and publish.** Fence the old source incarnation before publishing
-   an immutable complete `(owner, ownership_version)` directory snapshot. Unrelated
-   intervals retain their routes. A returned owner receives a new ownership version, so an old grant
-   cannot become valid merely because its owner number matches again.
-5. **Finish both participants.** Report a terminal outcome only after the
-   required source/destination completion receipts. A storage cleanup failure
-   retains its real partial state and is retried; changing metadata alone is
-   not a cleanup acknowledgement.
-
-Pre-copy reduces work that may remain but does not bound the final scan or freeze
-duration. Final/Abort/new-move fences reject delayed pre-copy packets.
-Abort before the irrevocable cutover restores source service and cleans staging;
-after the decision, retries complete that decision. Generation, copy-round and
-terminal fences reject delayed authentic controls from older attempts. No timeout
-is interpreted as proof that an effect did not happen.
-
-Ordinary native requests use epoch-cached immutable admission. The bridge is
-`src/mako/lib/sharding_admission.{h,cc}` (`sharding_admission_enabled`).
-After safely announcing the existing STO epoch with sample/announce/recheck,
-`mako_sharding_read_begin(owner, epoch, out)` activates a reusable TLS
-`MakoShardRead`. Owner/epoch cache hits compare integers rather than full metadata,
-without per-transaction allocation, Arc clone or participant mutex. Cache misses
-take an Arc to the already-published complete local metadata and routing view;
-they do not recopy or recertify all metadata on each worker refresh.
-
-The `mako_sharding_read_route`, `mako_sharding_read_point` and
-`mako_sharding_read_range` APIs use captured Serving state and exact local
-owner/ownership version, including whole-range coverage and absence.
-Readiness, stop and metadata-failure checks belong to `mako_sharding_read_begin`,
-including cache hits, not each access. An admitted context retains its view
-through cleanup even if native service acceptance stops; host/index owners must
-finish that work before destroying storage. `mako_sharding_read_end` follows
-actual cleanup before the logical pin leaves. There is no epoch-at-commit
-equality. Actual storage/transport failures follow their normal error paths.
-Foreign snapshot numbers alone are not authorization: received requests still
-validate provenance, coordinates and captured local metadata. Local resolution
-authorizes before dispatch; no API accepts a returned point for revalidation.
-Retries retain their exact request identity. No production per-access lease
-registry, scope hint or participant mutex is used for admission.
-
-Local points are thin routing results: selected index plus a captured-route
-reference. They do not construct or copy full RPC envelopes. Remote dispatch
-materializes an envelope directly into its destination, retaining the captured
-grant and using the current transaction identity. Deferred batches use each
-row's own capture from that transaction; control messages do not inherit a
-previous row's scope. See the [storage contract](storage-interface.md#tpc-c-warehouse-handles).
-Point, scan and receiver paths also share view-scoped indexed binding and
-physical-handle caches. Warm lookup avoids registry locking and ownership
-reference-count updates. A physical mapping is not authorization: incoming
-requests still establish their own admission, and a changed native view clears
-the mappings and borrowed binding references.
-
-This is not zero overhead: fixed epoch entry/lifetime work and ordinary STO
-synchronization/OCC remain. The engine guard and logical guard conservatively
-retain the oldest nested epoch; no second authority clock, transaction registry
-or per-key reader counter replaces true drain. Volatile pin state is not crash
-recovery. The conditional durable lease/recovery library remains a separate
-supported contract with its existing transaction and storage assumptions.
-
-Native peer handshakes use version 4 for the epoch/pre-copy control contract;
-gateway requests remain version 2 and bound scans version 3.
-Upgrade communicating binaries together.
-The persistent metadata deployment identity and journal encodings are unchanged;
-opening retained metadata still does not restore rows or permit serving.
-
-TPC-C routes its first eleven canonical tables by four-byte big-endian global
-warehouse coordinates; row keys keep their existing encoding. The immutable
-`item` table is explicitly replicated/static, not assigned a fictitious mutable
-warehouse owner. Adopted local indexes are materialized before publication and
-identified by physical owner as well as canonical table/coordinate. Same-process
-cross-owner access still uses the real participant RPC and immutable admission path.
-
-The old C++ policy/cache/migration graph, checksum cutover and write-only drain
-are removed. There is no replicated `reshard/*` journal, live membership
-change, automatic rebalance or primary-row/TP crash recovery. Configuration CRUD
-does not perform migration.
-
-The executable Rust actors and source histories construct a refinement of the
-independent placement specification in
-[`tla/mako`](../tla/mako/README.md#native-rust-correspondence). The native proofs
-also cover injective byte values, full scan identity and forward/reverse range
-coverage under transactional ordered-scan semantics. This is not a native
-distributed transaction-history or combined Raft/migration theorem. Native
-threading, wire/FFI dispatch, engine atomicity, canonical index binding and
-callback lifetimes remain explicit trusted boundaries.
-
-Separate sharding protocols establish per-authority crash reconstruction,
-admission/membership fencing, conditional progress from primitive fairness,
-and safe administrative compaction. The native production integration provides
-the metadata-only mode below, not durable primary-row/TP recovery. Administrative
-compaction does not collect participant journals, receipt dictionaries or
-outstanding copy work.
-See [the trusted interface contract](../tla/mako/README.md#trusted-recovery-and-progress-interfaces).
-Run `./docker_build.sh ci nativeShardingProof` and
-`./docker_build.sh ci nativeShardingSmoke` for the separate proof and real-engine
-gates. Fresh Docker smoke covers retained guards through OCC retry/cleanup,
-old-view first access after Frozen, idle helpers, colocated owners, source
-mutation after private pre-copy, exact final absence, delayed-job fencing, and
-metadata SIGKILL/reopen. Engine/RCU tests cover nested guards and retirement
-behind newer readers. See the [checked results](../tla/mako/README.md#checked-results)
-for proof scopes and commands; native weak-memory ordering and distributed OCC
-remain explicit foreign boundaries.
-
-#### Optional durable migration metadata
-
-Enable metadata persistence on every native owner using a stable storage root.
-For the **first initialization only**, set:
-
-```bash
-export MAKO_SHARD_METADATA_DIR=/var/lib/mako/sharding-metadata
-export MAKO_SHARD_METADATA_INIT=1
-```
-
-Then start the owners using their normal native-sharding configuration
-(`MAKO_CLUSTER_CONFIG=1`). Each owner uses `owner-N/participant`; owner 0 also
-uses `owner-0/coordinator` in a multi-owner deployment. Initializing an existing
-or partially initialized role directory is rejected rather than replacing it.
-Without `MAKO_SHARD_METADATA_DIR`, the existing live-only mode remains available.
-Peers must agree on metadata mode and catalog identity.
-
-For a retained startup, keep the same directory and **unset**
-`MAKO_SHARD_METADATA_INIT` (or set it to `0`). Missing/corrupt state, a different
-catalog, or a competing writer causes failure; there is no genesis fallback.
-The backend uses WAL-enabled synchronous RocksDB batches and retains an
-exclusive writer lock across settlement/reopen. Uncertain persistence fences
-the running candidate rather than acknowledging success.
-
-**Retained startup is inspection-only.** The native admin service can return
-historical nonce outcomes through Poll or an identical Begin retry, but readiness
-and read admission return Retry. New Begin, Abort, capture,
-control, copy, and cleanup are rejected. A retained pending migration stays
-pending. The normal workload readiness wait also fails closed; a successful
-historical admin reply does not mean the data is available.
-
-Primary MBTA rows, ordinary TP outcomes, and transaction IDs have not acquired
-restart recovery. Workload loaders are not a recovered post-migration image.
-There is no force-resume, automatic wipe, or recovered-lease release operation.
-Metadata histories remain append-only. The same restriction applies after a
-clean shutdown. Each metadata-changing acknowledgement incurs synchronous
-persistence; this mode adds write latency and storage growth.
-
-The Docker smoke covers committed and held-lease-pending SIGKILL/reopen in both
-process layouts, plus rejection of authentic old Start/Final/Commit controls at
-a restarted destination. It does not establish power-loss durability; that
-depends on RocksDB and the filesystem/device honoring synchronization.
-
-
-### Speculation Recovery (Epoch-Based)
-
-The CM orchestrates recovery when a shard leader fails mid-speculation (Section 5.2 of the Mako paper).
-
-**Replication as a blind log layer.** The paper uses Paxos for replication, but our implementation uses Raft. This distinction does not matter for speculation recovery — both Paxos and Raft are treated as a **blind replicated log**. The speculative execution layer sits above the log layer, and epochs are managed independently of the consensus protocol.
-
-**Epochs.** Mako groups replicated log entries into **epochs**. An epoch is a **global** number — all shards converge to the same epoch during normal operation. The CM maintains the current epoch in the config table (`epoch`). A lagging shard may temporarily be on an older epoch, but it will catch up. When an epoch advances, the CM writes an **AdvanceSpecEpoch entry** to the Raft replicated log on shard 0. This entry is replicated to all shard 0 followers, and ConfigWatchers on other shards detect the version change.
-
-**Explicit epoch advance in the Raft log.** When the CM decides to advance the epoch (e.g., on leader failure), it does not just update a config key — it explicitly inserts an `AdvanceSpecEpoch(new_epoch)` entry into the Raft log. This ensures:
-- The epoch advance is **ordered** relative to other config changes in the log.
-- The epoch advance is **durable** — it survives CM crashes.
-- All replicas of shard 0 see the epoch advance in the same position in the log.
-- On recovery, the CM replays the log and reconstructs the correct epoch state.
-
-**Recovery protocol.** When the CM detects a shard leader failure:
-
-1. **Advance epoch**: CM inserts `AdvanceSpecEpoch(epoch+1)` into the Raft log. Once committed, the new epoch is broadcast to all shards via ConfigWatcher polling.
-
-2. **Close old epoch on failed shard**: New leader retrieves replicated entries from peers, re-commits them, and issues no-ops for unrecoverable entries. Replicates an **INF shard clock** to signal epoch closure.
-
-3. **Close old epoch on healthy shards**: Healthy shards finish old-epoch work and replicate their own INF entries.
-
-4. **Global finalized watermark**: Each shard computes its finalized shard watermark (min clock across its Raft streams). The CM collects these and computes the global watermark = min across all shards — a single scalar timestamp providing a consistent global cutoff.
-
-5. **Rollback**: Speculative transactions above the global watermark that depended on lost transactions are rolled back. Unaffected transactions on healthy shards proceed normally.
-
-**Scalar timestamp watermark.** We use a single scalar watermark (not a vector) for simplicity and scalability:
-
-```
-global_watermark = min(shard_0_watermark, shard_1_watermark, ..., shard_N_watermark)
-shard_i_watermark = min(stream_0_clock, stream_1_clock, ..., stream_K_clock)
-```
-
-This is conservative (may slightly delay visibility) but correct and scales to thousands of shards. The trade-off: a transaction that depends only on shard 1 must wait for all shards to catch up. In practice, shards replicate at similar rates, so the lag is bounded by the slowest shard.
-
-### Consistency Guarantees
-
-- **Config writes**: Serializable (regular transactions on shard 0, replicated via Raft).
-- **Config reads**: Linearizable from shard 0 leader, or eventually-consistent from watchers (bounded by poll interval).
-- **Version monotonicity**: Watchers only apply configs with strictly higher versions.
-- **Epoch ordering**: Epoch advances are ordered in the Raft log, ensuring all replicas agree on epoch transitions. The epoch is global — all shards converge to the same number.
-
----
-
-## 4. Core Protocol: Speculative Two-Phase Commit
-
-### The Problem
-
-Traditional 2PC in geo-replicated settings suffers from high latency because each phase must wait for cross-datacenter round trips:
-
-```
-Traditional 2PC:
-  Execute -> Wait Paxos (50ms RTT) -> Wait Disk (10ms) -> Return
-  Total: ~150-200ms per transaction
-```
-
-### Mako's Key Insight
-
-> In most workloads, 99%+ of transactions commit successfully. Why penalize every transaction with replication latency for a rare failure case?
-
-### Speculative 2PC Protocol
-
-Mako executes transactions speculatively, returning success to clients before replication completes:
-
-```
-Mako Speculative 2PC:
-  Execute -> Return to Client (~2ms)
-             |
-             +-> (background) Paxos Replication -> Disk Persistence
-```
-
-The protocol operates in three phases:
-
-**Phase 1: Speculative Execution (immediate)**
-1. Client sends COMMIT to coordinator
-2. Coordinator assigns a logical timestamp
-3. Transaction executes on the leader shard (writes applied to Masstree)
-4. Client receives SUCCESS response (~2ms)
-
-**Phase 2: Background Replication (asynchronous)**
-1. Transaction is serialized to a binary log
-2. Log entry submitted to Paxos for consensus
-3. Paxos replicates to follower replicas
-4. No client blocking
-
-**Phase 3: Watermark Advancement (background)**
-1. Each shard tracks its replication progress as a `local_timestamp`
-2. Global watermark = minimum of all `local_timestamp` values
-3. Transactions become visible to readers when their timestamp <= watermark
-4. Watermark is monotonically increasing and bounded in lag
-
-### Watermark Mechanism
-
-The watermark is the central safety mechanism that ensures consistency:
-
-```
-Timeline:
-  T=90   T=95   T=100   T=105   T=110
-   |       |       |       |       |
-   +-------+-------+-------+-------+
-   | VISIBLE       | SPECULATIVE
-   | (replicated)  | (not yet replicated)
-                   |
-             Watermark=100
-```
-
-**Properties:**
-- Monotonically increasing (never goes backwards)
-- Bounded lag (at most replication time behind latest transaction)
-- All replicas see consistent ordering below watermark
-- Transactions below watermark are durable
-
-**Implementation:**
-```cpp
-// Per-partition replication progress
-static vector<std::atomic<uint32_t>> local_timestamp_;
-
-// Global watermark = min across all partitions
-uint32_t computeGlobalWatermark() {
-    uint32_t min_ts = UINT32_MAX;
-    for (int i = 0; i < num_partitions; i++) {
-        uint32_t local_ts = local_timestamp_[i].load(memory_order_acquire);
-        min_ts = min(min_ts, local_ts);
-    }
-    single_watermark_.store(min_ts, memory_order_release);
-    return min_ts;
-}
-```
-
-### Failure Handling
-
-**Leader failure before replication:**
-- Transaction was never replicated, so it is lost
-- Watermark never advances past the lost transaction
-- Client received "success" but the transaction is speculative
-- In practice, extremely rare (~0.01%)
-- Mitigation: clients can wait for watermark to consider a transaction "final"
-
-**Follower failure:**
-- Paxos only requires majority; transaction commits normally
-- Failed follower catches up asynchronously when it recovers
-
-**Network partition:**
-- Majority partition continues operating
-- Minority partition blocks (cannot reach quorum)
-- Automatic reconciliation when partition heals
-
-**Cascading abort prevention:**
-- Dependency tracking records conflicts between concurrent transactions
-- Bounded speculation window limits how far ahead speculation can go
-- Watermark acts as a barrier: transactions above watermark don't affect below-watermark reads
-
-### Comparison with Other Protocols
-
-| | Mako S2PC | Traditional 2PC | Calvin | Spanner |
-|---|-----------|-----------------|--------|---------|
-| Client Latency | ~2ms (speculative) | ~150ms | 1 RTT + sequencer | ~10ms (TrueTime) |
-| Consistency | Serializable (watermarks) | Strong | Deterministic | External |
-| Speculation | Yes | No | No | No |
-| Hardware Req. | None | None | None | GPS/atomic clocks |
-
----
-
-## 5. Replication and Consensus
-
-Mako contains two replication backends. Raft is the supported, tested one, and
-the default. Paxos is **deprecated**: still built, but no longer tested, and run
-only when selected explicitly (`src/deptran/paxos/DEPRECATED.md`).
-
-| Replication | Build Command | Binary | Use Case |
-|-------------|---------------|--------|----------|
-| **Raft** | `make mako-raft -j64` | `dbtest` | Mako with Raft replication (supported) |
-| **Paxos** (deprecated) | `make -j32` | `dbtest` | Deprecated and untested; kept buildable |
-
-### Multi-Paxos (deprecated)
-
-The original replication engine, described here because the code is still in
-the tree. It is deprecated and no test runs it. Multi-Paxos replicates as
-follows:
-- Stable leader proposes all values (skips PREPARE after first proposal)
-- Majority agreement (N/2 + 1) before commit
-- Each shard has its own independent Paxos group
-
-**Replication flow:**
-1. Leader receives transaction commit
-2. Leader proposes to followers
-3. Majority responds with ACCEPT
-4. Leader commits locally
-5. Followers apply committed value
-
-### Raft
-
-Raft is the supported replication engine, with clearer leader election semantics. Build and test with:
-
-```bash
-make mako-raft -j64
-./ci/ci_mako_raft.sh all
-```
-
-### Fault Tolerance
-
-With N replicas, Mako tolerates floor(N/2) failures:
-- 3 replicas: tolerates 1 failure
-- 5 replicas: tolerates 2 failures
-
-### Replicated RocksDB (Raft State Machine)
-
-The Configuration Manager (Section 3) needs a **durable, replicated key-value store**. Rather than building a bespoke solution, Mako layers RocksDB on top of the Raft consensus module as a generic **replicated state machine**. This same pattern can serve any component that needs strongly-consistent replicated storage.
-
-#### Architecture
-
-```
-  Client
-    |
-    v
-+-------------------+
-| ReplicatedDB      |  <-- Application-facing API (Get/Put/Delete)
-|   (leader only    |
-|    for writes)    |
-+-------------------+
-    |  writes go through Raft
-    v
-+-------------------+
-| RaftServer        |  <-- Consensus: replicates log entries across nodes
-|   app_next_()     |  <-- Callback on commit: applies entry to RocksDB
-+-------------------+
-    |
-    v
-+-------------------+
-| RocksDB           |  <-- Local durable state machine on each replica
-+-------------------+
-```
-
-**Write path**: Client calls `ReplicatedDB::Put(key, value)` on the leader. The leader serializes the operation into a Raft log entry and proposes it. Once Raft commits the entry (majority ack), the `app_next_` callback fires on each replica, applying the Put to the local RocksDB instance. The leader returns success to the client.
-
-**Read path**: Reads can be served from any replica's local RocksDB (stale reads), or only from the leader (linearizable reads). For the Configuration Manager, leader reads are sufficient since config changes are infrequent.
-
-**Snapshot integration**: `ReplicatedDB` registers callback hooks on `RaftServer` (`create_sm_snapshot_cb_` / `load_sm_snapshot_cb_`). When `CreateSnapshot()` fires, it calls `rocksdb_checkpoint_create()` to produce a consistent checkpoint, serializes all checkpoint files into a binary blob (format: `num_files(4) + [name_len(4) + name + file_size(8) + file_data]*`), and returns the blob as snapshot data. When `OnInstallSnapshot()` fires on a follower, it deserializes the blob, closes the current RocksDB instance, replaces it with the checkpoint files, and reopens the database. This replaces the previous minimal state marker (16-byte executeIndex + term) with a real state machine snapshot.
-
-#### Operation Encoding
-
-Each Raft log entry encodes a key-value operation:
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `op` | uint8 | `PUT=1`, `DELETE=2`, `BATCH=3` |
-| `key` | string | Key bytes |
-| `value` | string | Value bytes (empty for DELETE) |
-
-For `BATCH`, the entry contains a sequence of (op, key, value) tuples applied atomically via `RocksDB::WriteBatch`.
-
-#### ReplicatedDB Class
-
-```cpp
-class ReplicatedDB {
-  RaftServer* raft_;           // Consensus layer
-  rocksdb::DB* db_;            // Local state machine
-  
-  // Write (leader only) — proposes to Raft, applied on commit
-  Status Put(const std::string& key, const std::string& value);
-  Status Delete(const std::string& key);
-  
-  // Read (local) — reads directly from RocksDB
-  Status Get(const std::string& key, std::string* value);
-  
-  // Raft callback — called on each replica when entry is committed
-  void ApplyEntry(slotid_t index, shared_ptr<Marshallable> cmd);
-  
-  // Snapshot — creates RocksDB checkpoint and serializes into binary blob
-  std::string CreateStateMachineSnapshot();
-  // Snapshot — deserializes binary blob, replaces DB with checkpoint, reopens
-  void LoadStateMachineSnapshot(const std::string& data);
-};
-```
-
-#### Configuration Manager Integration
-
-The Config Manager (Section 3) uses `ReplicatedDB` as its storage backend on shard 0:
-
-- `ConfigManager::Put/Get` delegate to `ReplicatedDB::Put/Get`
-- Config keys (`__version__`, `shard/<id>/replicas`, etc.) are regular RocksDB keys
-- Config changes are Raft-replicated writes — no separate replication path
-- On leader failure, the new leader's RocksDB has the same committed state
-- Snapshot/recovery uses RocksDB checkpoints instead of log replay
-
-This means the `__mako_config__` table from Section 3 is physically stored in a RocksDB instance that is replicated via Raft.
-
----
-
-## 6. Storage Engines
-
-### Masstree (Primary - In-Memory)
-
-A high-performance concurrent B+tree from MIT, optimized for multi-core CPUs:
-- **Lock-free reads**: no locks for read operations
-- **Multi-version**: supports concurrent readers/writers
-- **Cache-friendly**: optimized memory layout for modern CPUs
-- **Sub-microsecond** read latency, millions of ops/sec per core
-
-### RocksDB (Optional - Persistent)
-
-LSM-tree based persistent storage for durability:
-- **Write-ahead log (WAL)** for crash recovery
-- **Asynchronous writes** (don't block transactions)
-- **Background compaction** maintains read performance
-
-**Data flow:**
-```
-READ PATH:  Client -> Masstree (in-memory) -> Response  [no disk I/O]
-WRITE PATH: Client -> Masstree -> [async] -> Paxos -> [async] -> RocksDB
-```
-
-**Persistence callback mechanism:**
-```cpp
-persistence.persistAsync(log_data, size, shard_id, partition_id,
-    [](bool success) {
-        // Called asynchronously when persistence completes
-    });
-```
-
-RocksDB databases are created at `/tmp/mako_rocksdb_{shard_id}`.
-
-### Transaction timestamp design
-
-The single-machine transaction cache uses a hybrid logical clock, or HLC, to
-name the serialization point of each committed write transaction represented
-by a cache record. The target distributed design will use the same timestamp.
-The clock combines approximate Unix time with a logical counter. Unix time
-makes versions useful across processes and future machines. The logical counter
-preserves order when the physical clock repeats, moves backward, or trails an
-observed timestamp.
-
-The physical part is a hint about when a commit happened. Correctness comes
-from the HLC update rules and the transaction protocol, not from assuming that
-two machine clocks agree perfectly.
-
-#### Contract status and rollout boundary
-
-This section specifies the target timestamp contract for all of Mako. The
-implementation is landing in two stages. The current stage covers only the
-single-machine transaction cache. The later stage converts the existing C++
-distributed path.
-
-The current single-machine stage implements:
-
-- The 16-byte timestamp in the public local C ABI and the safe Rust API, with
-  the complete operation and ownership rules in the
-  [revision-1 ABI contract](reference/mako-local-abi-v1.md).
-- A process-wide 63-bit HLC stamp, with the validation gate in the remaining
-  bit of the same atomic word.
-- Post-validation timestamp allocation and cache-record binding while Silo's
-  write locks remain held.
-- Cache record formats v5 and v6, Rust replay comparison, last-writer-wins
-  filtering, and recovery flooring with the full timestamp.
-- RDTSCP-based physical-time sampling when runtime checks accept the TSC, with
-  a permanent `clock_gettime` fallback when they do not.
-- A fixed origin of 1. That is valid only because this stage admits one local
-  timestamp allocator and one recovered cache namespace per process.
-
-Release candidate `e282a44b2` completed revision-1 verification. The
-hook-enabled native suite passed 123 of 123 tests; the production-default
-profile passed 93 of 94 and intentionally skipped its one hook-only test.
-`mako-cache` passed 165 unit tests, 23 integration tests, and three doctests;
-and `mako-history` passed 25 application tests plus 12 base transaction-oracle
-tests. The native-backed and fake-ABI
-`mako-local` suites, release Cargo check, strict fingerprint, symbol, C11, and
-C++ conformance gates, canonical hook gate, ASan/LSan, strict TSan, UBSan, and
-pinned Miri also passed. The combined timestamp mutation campaign killed all
-12 mutants with zero survivors and zero harness errors. Its `85495f8dd`
-ancestor passed the final health-hardening sweep's incremental cycle limits;
-the release follow-up finalizes capability negotiation and contract wording
-without changing the measured production write path. The separately failed
-HLC-introduction performance result is preserved under an explicit
-owner/date/scope waiver in the
-[Milestone 1 acceptance record](mako-cache-milestone1-acceptance.md).
-
-That record accepts the single-machine library, not a complete production
-service. Volatile acknowledgement, `sync=false`, resident-value and retained-log
-limits, one cache namespace per process, and the missing distributed and
-network-service integrations remain explicit boundaries.
-
-The current stage does not change distributed Mako's `uint32_t tid_unique_`,
-its timestamp-allocation RPC, its replicated value and log trailers, or its
-watermarks. That code still uses the legacy `timestamp * 10 + term` encoding.
-Those values must not enter a v5 or v6 cache record, and a new HLC timestamp
-must not be truncated for a legacy distributed call.
-
-The distributed cutover is a later milestone with one coordinated format and
-protocol break:
-
-1. Each participant validates its local transaction and returns its greatest
-   full HLC bound. The reply reports a bound; it does not allocate a commit
-   timestamp.
-2. After all validations succeed, the coordinator allocates exactly one
-   timestamp strictly greater than every returned and locally observed bound.
-   It sends that exact timestamp to every participant.
-3. Distributed value metadata, replication records, replay records, failure
-   history, and transaction watermarks move to the 16-byte timestamp. Failure
-   epochs remain separate fields.
-4. The replication callback returns status separately. Raft and Paxos stop
-   decoding `timestamp * 10 + status`, and Mako removes every remaining
-   `timestamp * 10 + term` commit representation.
-
-Until that milestone lands, the global HLC rules below are the required target
-for distributed work, not a claim about the old C++ wire format.
-
-#### Keep the order domains separate
-
-Several counters appear on the commit path. They have different jobs and must
-not be converted into one another.
-
-| Name | Scope | Purpose | Mako serialization order? |
-|------|-------|---------|---------------------------|
-| Silo/STO TID | In-memory record | OCC validation, lock state, and record-version checks | No |
-| Mako commit timestamp | Cache commit record | Commit serialization, replay ordering, cache last-writer-wins filtering, and greatest-applied timestamp | Yes |
-| `CacheSeq` | Cache log lane | Physical record identity, ingestion progress, and hole detection | No |
-| Raft term and log index | Consensus group | Leader generation and replicated-log position | No |
-
-A transaction ID is separate too. The future distributed format will use it to
-identify retries and support message deduplication. It is not a commit
-timestamp. Current local v5 and v6 cache records do not persist a transaction
-ID; their retry rule is tied to the same physical log key and batch.
-
-In particular:
-
-- The Silo TID can contain lock and OCC flag bits. It never leaves the
-  concurrency-control implementation.
-- A `CacheSeq` increases densely within one lane. Across lanes, its numeric
-  order has no commit meaning and can differ from Mako timestamp order because
-  workers publish and replay asynchronously.
-- RocksDB's internal sequence number describes RocksDB apply order. It does not
-  describe Mako serialization order.
-- Raft metadata remains in explicit `uint64_t term` and `uint64_t index`
-  fields. Mako must not encode a term as `timestamp * 10 + term`.
-
-#### Durable and C ABI representation
-
-The target public C ABI, Rust type, cache log, replication record, and
-persisted value metadata use the same 16-byte logical representation:
-
-```c
-typedef struct mako_timestamp_v1 {
-    uint64_t physical_us;
-    uint32_t logical;
-    uint32_t origin;
-} mako_timestamp_v1;
-```
-
-The fields have these meanings:
-
-- `physical_us` is approximate Unix time in microseconds. The first allocator
-  emits millisecond readings, so this value is initially a multiple of 1,000.
-  Keeping microseconds in the format allows a finer synchronized clock later
-  without another ABI or disk-format change.
-- `logical` orders commits that share a physical reading or need to advance
-  beyond an observed timestamp.
-- `origin` is the nonzero ID of the timestamp allocator. The cluster manager
-  leases origins. No two active allocators may hold the same origin, and an
-  origin may not be reused while records bearing that origin remain live.
-
-Compare timestamps as unsigned tuples in this exact order:
+This profile uses no RocksDB, Masstree, SRPC, Raft or transaction-manager/runtime
+implementation. `ci/upper.sh` separately runs the same sharding scenarios and
+production Verus proofs with dependency audits. `shard-host-core` uses Verus
+proofs for correctness checks; plain Cargo test has no executable cases.
+Testing the default
+`mako-sharding` profile also exercises its host and RocksDB metadata code without
+the transaction manager/runtime. An earlier 69-test qualification is recorded
+in [the metadata log](testing/maintained-rocksdb/metadata.log); the suite has
+62 tests since the crate's C export layer was removed.
+
+Application integration remains in `mako-runtime/src/migration.rs`,
+`migration_storage.rs` and `migration_metadata.rs`. Those modules bind the
+contracts to transaction workers, durable decisions and SRPC. Their code stays
+in the transaction manager/runtime count and needs integration coverage. The
+16,897 Source LOC sharding subtotal includes the library's own host/metadata
+code as well as the protocol and shared decision core.
+
+### Measurement rules
+
+The tables count tracked files in this checkout. **NLOC means nonblank physical
+source lines, including comments.** Source includes inline tests and inline Verus
+specifications and proofs. Tests counts separately identified test files; Proofs
+counts separately identified proof and model files. Neither column is a measure
+of coverage. Aux includes executable entry points, examples, benchmark harnesses, build
+scripts and automation. The Rust workload library counts as Source in its own
+component; moving it out of the runtime changes that classification. Gen counts files whose first line marks them as generated.
+These categories partition the counted files, so their sum has no duplicates.
+
+This conservative size measure includes the contracts and explanations a reader
+must understand. It does not estimate compiled instructions or executable-only
+LOC. In particular, moving an inline test into a test file changes the category
+without reducing the total. Review both Source and the total before claiming a
+size reduction. The classification rules are in
+[`component_inventory.py`](../scripts/component_inventory.py); the
+[JSON ledger](architecture/component-inventory.json) records every counted file,
+its owner, category, physical lines and nonblank lines.
+
+The census includes Rust, C/C++, headers, assembly, Python, JavaScript,
+Java, shell, TLA and build source. It excludes build outputs, data, logs, lockfiles, configuration and prose.
+Documentation source copies and `third-party` source are explicitly excluded in
+the ledger. The vendored `scripts/pprof` utility is outside the owned-source
+census. Submodule contents are not traversed. RocksDB, Lion, rusty-cpp storage
+utilities, GoogleTest, Verus and registry dependencies have their own upstream
+size budgets; their code is not counted as maintained in this checkout. Cargo manifests
+supply dependency edges but are not included in source LOC.
+
+Out / in counts distinct owned Cargo packages directly depended on / directly
+depending on this package through normal dependencies. It takes the union of
+optional features and target-specific dependencies, not one executable's link
+closure. Development and build dependencies are separate entries in the ledger.
+Native linkage, callbacks, wire messages and shared source imports need the
+additional contract map below. A zero here does not mean an isolated component.
+
+Pub hits is a source-level count of unrestricted Rust `pub` declaration lines in
+Source files. It includes methods, types, constants, modules and reexports, and
+excludes `pub(crate)`. It is a trend indicator, not an exact exported-symbol
+count. Private enclosing modules, cfg gates, macros, trait methods, public fields
+and proof code prevent that interpretation. Contract operation counts provide a
+more useful measure for selected adapter interfaces.
+
+### Component dependencies
+
+`A --> B` means A uses B. Optional engines/logs are shown together. The
+component ownership graph and the Cargo graph are acyclic. `sto-core` is the
+distributed transaction engine. `mako-runtime` connects it to node services and
+concrete effects. `sto_core::Runtime` is the OCC owner inside that engine.
+
+![The node runtime uses Distributed STO, sharding, SRPC, Raft and the two storage transaction components](figures/mako-component-dependencies.svg)
+
+The figure covers the eleven components in the node and workload graph.
+The tree also shows the MongoDB server's direct dependencies on the
+RocksDB transaction component and the Raft host. A dashed arrow in the figure
+and an `[optional: ...]` tag in the tree both mark an edge that exists only when
+the named Cargo feature of the consumer is enabled. `logging` brings in Raft
+even for one unreplicated node, because the local log and the replicated log
+both run on the Raft host.
 
 ```text
-(physical_us, logical, origin)
+Rust workloads (TPC-C / micro / mako_bench) [leaf application]
+ +--> Mako node runtime
+ |     +--> Distributed STO [sto-core]
+ |     +--> Sharding and migration
+ |     |     `--> upstream rocksdb crate [metadata, engine-host profile]
+ |     +--> SRPC
+ |     +--> Raft and durable log [optional: logging]
+ |     |     +--> SRPC
+ |     |     `--> upstream rocksdb crate --> RocksDB
+ |     +--> RocksDB transaction support [optional: rocksdb-engine or logging]
+ |     |     +--> Distributed STO
+ |     |     `--> RocksDB storage contracts
+ |     |           `--> upstream rocksdb crate --> RocksDB
+ |     `--> Masstree transaction adapter [optional: masstree-engine]
+ |           +--> Distributed STO
+ |           `--> Masstree engine [index + ABI/RCU/allocator]
+ `--> SRPC [workload process helpers]
+
+RocksDB-compatible Rust API --> Mako node runtime [optional: rocksdb-engine]
+                           `--> Distributed STO [wire/journal contracts]
+
+MongoDB compatibility --> RocksDB transaction support [sto-rocksdb]
+                      `--> Raft and durable log [raft-host]
 ```
 
-The wire and disk encoding is 16 bytes in big-endian field order. That makes a
-bytewise comparison agree with the tuple comparison. Code must encode each
-field explicitly. It must not copy the native C structure directly because
-native padding and byte order are platform properties.
-
-`{0, 0, 0}` is invalid, and a live timestamp must have a nonzero `origin`.
-Every operation in one cache commit record carries the same timestamp. A
-timestamp is immutable once its commit record becomes visible.
-
-This format deliberately has no backward-compatibility path. The local cutover
-uses cache record versions v5 and v6 and rejects v3, v4, and other legacy cache
-records. Log GC also moves the private RocksDB keyspace from version 1 to
-version 2, with a checksummed namespace marker, row envelopes, and lane metadata.
-The native v5/v6 transaction bytes do not change. Opening an old or mixed
-keyspace fails; deployment must rebuild it in a fresh database directory. The later
-distributed cutover will likewise bump its replication-record and persisted
-value formats and reject their old 32-bit timestamp layouts. There is no
-legacy sentinel, decoder, or mixed-version comparison rule inside either new
-format.
-
-#### Hot clock representation
-
-The first implementation keeps the local HLC and the general validation gate
-in one 64-bit atomic word:
-
-```text
-63                         20 19                       1 0
-+----------------------------+--------------------------+-+
-| Unix milliseconds, 44 bits | logical counter, 19 bits |G|
-+----------------------------+--------------------------+-+
-```
-
-The packed value is:
-
-```text
-(unix_ms << 20) | (logical << 1) | validation_gate
-```
-
-The bit budget provides:
-
-- Unix-millisecond coverage until approximately year 2527.
-- 524,288 logical values in one millisecond.
-- A nominal capacity of 524 million timestamps per second before synthetic
-  clock advancement.
-
-The 19-bit counter is ample for the measured peak of about 35.8 million local
-transactions per second. If it fills, the allocator increments the physical
-millisecond and resets the counter. The HLC can therefore move ahead of wall
-time, but it never wraps or waits for the wall clock to catch up.
-
-`G` is not part of a timestamp. It is a short process-local certification lock
-used by general transactions during final validation and timestamp binding.
-Code masks it before unpacking or comparing clock values. No other status or
-format flags belong in this word.
-
-A general transaction sets `G` with compare-and-exchange and clears it with a
-release `fetch_and` on the same atomic word. It advances the physical and
-logical fields while preserving the set gate bit. Restricted allocators that
-observe `G` wait or retry instead of allocating around the general transaction.
-The release operation lets a later allocator observe the completed timestamp
-and log binding. The gate is never serialized to a cache record.
-
-The 16-byte timestamp does not need a 128-bit atomic operation. `origin` is
-constant for the allocator's lifetime, and the hot physical and logical state
-fits in the 63 timestamp bits of the existing 64-bit atomic.
-
-#### Clock update rule
-
-Each allocation starts with two inputs:
-
-1. A physical candidate from the fast Unix clock.
-2. The greatest timestamp that the transaction must follow, called its
-   observed bound.
-
-The observed bound includes commit timestamps attached to relevant data and
-predicate observations, participant bounds for a distributed transaction, and
-the allocator's last published timestamp. Silo TIDs are validated separately
-and never compared with this bound. The allocator chooses the least
-representable timestamp that is greater than the bound and no earlier than
-physical time.
-
-In the current local implementation, the allocator's prior HLC value is the
-runtime bound. Recovery sets the allocator floor so the next timestamp is
-strictly greater than the greatest surviving cache record before it admits
-workers. The validation gate orders local dependencies. The local path does not
-fetch a Mako timestamp from every Masstree row. Explicit participant and row
-bounds belong to the later distributed protocol.
-
-Conceptually, allocation performs this loop:
-
-```text
-wall_ms = fast_unix_time_ms()
-
-repeat:
-    old = atomic_clock.load()
-    local = unpack_timestamp_bits(old)
-    floor = max(local_timestamp(local, origin), observed_bound)
-
-    next = first_local_tuple_at_or_after(wall_ms, floor)
-    if next <= floor:
-        next = next_representable_local_tuple_after(floor)
-
-until atomic_clock.compare_exchange(old, pack(next, old.G)) succeeds
-```
-
-`next_representable_local_tuple_after` compares the full
-`(physical_us, logical, origin)` tuple. It increments the logical field when
-possible, carries to the next millisecond when the logical field cannot
-represent the bound, and accounts for origin when the other fields are equal.
-The real implementation checks arithmetic before every addition and
-conversion. If the 44-bit physical field overflows, it stops admitting writes
-instead of wrapping. CAS failure only means another transaction advanced the
-clock. The allocator reloads and tries again.
-
-Timestamp sequences are strictly increasing, but they need not be contiguous.
-A reservation or bind rejection after allocation may leave an HLC gap.
-Recovery and replay must never interpret that gap as a missing transaction.
-
-#### Commit protocol
-
-Timestamp order must agree with the order established by Silo locks and STO
-validation. Some hot paths reserve capacity and preselect a reusable lane
-generation or `CacheSeq` candidate before native commit. That candidate remains
-invisible and reusable until native code accepts it into the commit order. A
-local commit then follows this sequence:
-
-1. Acquire the complete write set in STO's configured order. A failed try-lock
-   aborts the transaction.
-2. Enter the general validation gate if the transaction class requires it.
-3. Validate the read set and all range predicates while the write locks remain
-   held.
-4. Use the process HLC as the current local bound. The future distributed path
-   also collects participant and row timestamp bounds.
-5. Allocate one HLC timestamp after validation succeeds.
-6. Irrevocably bind or advance the physical `CacheSeq` only after timestamp
-   allocation, then attach the timestamp and sequence to an exact cache-log
-   obligation. General paths still hold the gate. A restricted path instead
-   uses an atomic timestamp operation that refuses to cross a held gate.
-   Depending on the hot path, binding transfers ownership of a reserved lane
-   slot, arena extent, or holder whose final record bytes are fixed by the
-   native write set.
-7. Release the validation gate and finish the remaining preinstall ownership
-   checks. Keep every record lock held.
-8. Cross the native commit seam. From here, failure to finish the bound log
-   obligation is a fail-stop condition, not an ordinary transaction abort.
-9. Install every write in Masstree and release the record locks.
-10. After native commit returns, seal any deferred record fields and publish
-    the bound slot as ready before acknowledging the transaction.
-
-Validation failure happens before allocation and does not create a log
-obligation. The gate covers certification, timestamp allocation, and ordered
-binding. It does not cover record-byte serialization, Masstree installation,
-or ready publication. This keeps the serial section short. A rejection before
-irrevocable `CacheSeq` binding can unwind and leave only an unused HLC gap. Once
-a nonzero sequence is accepted or advanced, any ownership, installation, or
-publication uncertainty pins that exact obligation and makes the cache
-unhealthy. The sequence must not be cancelled or reused. Out-of-order ready
-publication is safe because replay compares Mako timestamps.
-
-The validation gate closes a race that record locks alone cannot close. For
-example, one transaction can read `A` and write `B` while another writes `A`.
-Final validation and timestamp binding must act as one certification step or
-the timestamp-ordered replay history can disagree with the accepted Silo
-history. Restricted transactions may avoid owning the gate only when their
-record locks and validation rules establish the same ordering guarantee. They
-must still observe the gate according to the STO fast-path protocol.
-
-The cache log owns the transaction's normalized write set. C++ code that owns
-the Silo locks also constructs this write set, including same-key overwrite and
-delete semantics. Rust accepts and replays that record. It must not reconstruct
-transaction semantics by making another round of C ABI calls after commit.
-
-#### Multi-shard allocation
-
-A multi-shard transaction uses one commit timestamp on every participant. Each
-participant locks and validates its local work, then returns the greatest
-timestamp it observed. The coordinator computes:
-
-```text
-commit_timestamp = next_after(max(participant_bounds))
-```
-
-`next_after` applies the same HLC carry rule as the local allocator. It always
-returns a timestamp strictly greater than the maximum, even when the
-coordinator's physical clock is behind it. The coordinator sends that exact
-timestamp to every participant.
-
-Participants keep conflicting locks until the outcome is fixed. Before making
-the commit visible, each participant merges the chosen timestamp into its
-local HLC. Later local commits therefore sort after the distributed commit.
-An abort publishes no commit record. Coordinator identity, Raft term, prepare
-position, and retry identity remain separate fields.
-
-#### RDTSCP as the physical clock source
-
-RDTSCP makes the physical read cheap. It is an input to the HLC, not the source
-of uniqueness or serialization correctness.
-
-At startup, the clock code brackets a Unix-time anchor with `CLOCK_REALTIME`
-samples and measures TSC progress against `CLOCK_MONOTONIC_RAW` for 5
-milliseconds. It records the Unix-time base, TSC base, and a fixed-point
-conversion from cycles to nanoseconds. The fast path then computes:
-
-```text
-unix_ns = base_unix_ns + scale(rdtscp() - base_tsc)
-```
-
-It rounds this result down to milliseconds for the initial allocator. Each
-thread periodically compares the estimate with `CLOCK_REALTIME`. If any worker
-measures drift beyond the accepted limit, it atomically disables RDTSCP for
-the process. Every subsequent read uses the fallback clock. The current
-implementation does not promise live recalibration. NTP or PTP can improve
-the Unix-time base in a future distributed deployment.
-
-The RDTSCP path is enabled only when CPUID reports RDTSCP and an invariant TSC,
-and does not report that the process is running under a hypervisor. A worker
-tracks `TSC_AUX`. When it changes, the worker takes an immediate second RDTSCP
-sample. Another change during that retry disables RDTSCP. A stable new value is
-accepted only after the estimated time passes a realtime drift check.
-`TSC_AUX` is an opaque migration indicator, not a portable CPU ID. It is never
-encoded into a Mako timestamp. Unsupported hardware, excessive measured drift,
-TSC discontinuity, or an untrusted virtual-machine clock switches the process
-permanently to `clock_gettime(CLOCK_REALTIME)`.
-
-Neither RDTSCP nor `CLOCK_REALTIME` has to be monotonic. The HLC CAS clamps a
-backward reading to the last published value and advances `logical`. Locks and
-atomics provide memory ordering for the commit protocol, so correctness does
-not depend on treating RDTSCP as a full memory fence.
-
-Clock synchronization alone does not provide external consistency. If Mako
-later promises that timestamp order follows real-time order across machines,
-the clock service must also publish a maximum error bound, reject excessive
-skew, and perform a commit wait when necessary. The timestamp format already
-has enough physical precision for that protocol.
-
-#### Failure rules
-
-The allocator fails closed. These cases have explicit outcomes:
-
-| Condition | Required response |
-|-----------|-------------------|
-| Wall clock moves backward | Keep the current physical field and increment `logical` |
-| Logical counter fills | Advance one synthetic millisecond and reset `logical` |
-| TSC is unavailable or untrusted | Read Unix time with `clock_gettime` |
-| TSC calibration or drift check fails | Reject the sample, retain the HLC floor, and permanently fall back |
-| CAS loses to another allocator | Reload the word and retry |
-| Origin lease is lost | Stop admitting new writes |
-| Physical field is exhausted | Return a clock-exhausted error and stop admitting writes |
-| Reservation or hook rejection before irrevocable `CacheSeq` binding | Abort and allow a harmless HLC gap |
-| Failure after a nonzero `CacheSeq` is accepted or advanced | Pin that exact obligation and mark the cache unhealthy |
-| Timestamp or record encoding is malformed | Stop recovery with a corruption error |
-
-No fallback may reset the clock, reuse zero, truncate a field, or silently
-reuse an origin.
-
-#### Recovery and origin management
-
-The current local stage recovers each lane's permanent maximum HLC from its
-checkpoint metadata and validates the surviving rows and retained logs against
-it. It sets the process clock floor above the greatest lane maximum before
-accepting writes, even if every log has been reclaimed and every key deleted.
-The local stage uses fixed origin 1 and has no origin lease service.
-
-The target distributed recovery protocol first obtains a nonzero origin lease,
-then initializes the hot HLC so its first result is greater than both the
-recovered maximum and the current physical candidate. It must not reset the
-HLC to wall time when the wall clock is behind recovered data.
-
-An origin lease is an exclusive writer credential. Losing it stops new
-timestamp allocation. Startup also refuses to write if another live process
-holds the same origin or if the lease service cannot prove exclusivity. A new
-process incarnation normally receives a new origin, but recovery still floors
-the HLC because physical clocks can move backward.
-
-Only records covered by the configured durability contract take part in
-recovery. The timestamp scheme does not make an asynchronous, unflushed record
-durable. If the current mode acknowledges before disk synchronization, a crash
-can lose those acknowledged records until a stronger durability mode is added.
-
-Recovery treats these conditions as corruption or configuration errors:
-
-- A timestamp whose `origin` is zero. The physical and logical fields may
-  independently be zero.
-- A malformed 16-byte encoding.
-- Two distinct commit records with the same full timestamp.
-- A non-increasing timestamp within one tagged, single-producer worker lane.
-- A legacy record format.
-
-#### RocksDB replay rules
-
-The asynchronous replay path may receive records in a different order from
-their Mako timestamps. In the current single-machine cache, every commit-log
-record present in RocksDB carries the full timestamp. A process-wide apply
-coordinator keeps an in-memory per-key winner index and writes a materialized
-mutation only when the incoming timestamp is newer than the indexed winner.
-Versioned rows and tombstones preserve that index across restart. Recovery
-streams those entries and validates the retained suffix of each lane before
-loading current values into a private Silo table. It rejects conflicting
-timestamp/source identities among surviving rows and logs. Repeating the exact
-same physical RocksDB batch is idempotent.
-
-A returned RocksDB error cannot prove whether the atomic batch took effect.
-The coordinator therefore treats every `write_batch` error as an ambiguous
-outcome. It retains the exact operation bytes and target lane metadata and
-requires that batch to retry before another apply or GC batch. Only a
-successful return updates the in-memory winner index, retires queue records,
-or advances the applied watermark. Repeating the same log keys and
-timestamp-filtered row operations makes both the “not applied” and “already
-applied” outcomes safe. In panic-unwind builds the same rule covers a caught
-backend panic; the workspace release profile uses `panic = "abort"` and relies
-on process recovery instead.
-
-Each materialized RocksDB row now contains its winning full HLC, source lane
-and local sequence, and either user bytes or a tombstone. CRC32C protects these
-envelopes regardless of the chosen native log-checksum policy. The backend is private to the cache: ordinary
-callers open it with `Db::open` and cannot obtain a backend handle or inject a
-shared backend. External fault tests use the explicitly enabled `test-support`
-feature. Production applications must leave that feature disabled.
-
-The exclusive apply coordinator serializes the timestamp comparison and atomic
-row/metadata batch without a RocksDB merge operator. A
-second backend writer would require a separate conditional-update protocol.
-
-One transaction's operations enter RocksDB in one atomic write batch. A higher
-`CacheSeq` or RocksDB sequence number does not make a value newer. Those
-sequences only report physical ingestion and backend application progress.
-
-RocksDB user-defined timestamps are not a drop-in replacement for this check.
-They impose ordering constraints between an application timestamp and
-RocksDB's sequence order for each key. Mako intentionally permits out-of-order
-background application. It therefore keeps explicit timestamp metadata in its
-materialized row envelopes and retained transaction records.
-
-The system also keeps its ordering and progress values distinct:
-
-- Each cache lane uses `CacheSeq` and explicit hole tracking for ingestion.
-  In concurrent mode the public acknowledged and applied sequence values are
-  aggregate record counts, not physical `CacheSeq` values.
-- `AppliedWatermark` also carries the greatest applied Mako timestamp. Mako
-  timestamps order commit records and resolve asynchronous cache
-  materialization winners.
-- Current live Masstree visibility and conflicts still use Silo row versions.
-  The later distributed design will use Mako timestamps for its transaction
-  watermarks.
-
-Code must never cast one watermark into the other. A historical snapshot at a
-Mako timestamp requires retained versions or a proven materialization
-watermark. RocksDB's latest internal sequence number alone is insufficient.
-
-#### Application-log reclamation
-
-The [log-GC design and implementation plan](plans/mako-cache-log-gc.md) is now
-implemented and undergoing release validation. It reclaims Mako transaction
-records stored under private RocksDB keys. In-memory queue records still remain
-until successful application; RocksDB manages its own WAL and SST file lifetime.
-
-Each atomic apply batch stores the winning row/tombstone envelopes, full
-transaction records, and permanent lane metadata together:
-
-| Lane field | Meaning |
+STO has no production dependency on the node runtime, sharding, Raft, SRPC,
+Masstree or RocksDB. Its storage contracts and the protocol's `Effects`,
+`Transport` and `Journal` interfaces let tests substitute small implementations.
+The runtime implements these effects and supplies sharding range guards and
+migration I/O. Raft owns checkpoint-based log retention and does not import STO.
+
+The generic Masstree wrapper supplies owned handles, row operations and retained
+participant phases. `mako-storage-masstree` binds that API to the node's storage
+contracts. Its transaction protocol dependency is Distributed STO. The RocksDB wrapper follows the
+same direction. Neither wrapper imports node services or workload code.
+
+The RocksDB facade uses `mako-runtime`, `mako-storage-api` and STO's protocol
+contracts. Routed reads/writes/scans use the transaction interface. Its migration
+integration test alone imports sharding control request types. Tests, models and
+tooling are outside this production graph.
+
+### Distributed STO and node runtime
+
+`sto-core` combines the former clock, verified decision and protocol packages
+with the transaction engine. There are no compatibility crates under the old
+names. The engine owns the reusable OCC+2PC driver, global lock barrier,
+admission and completion decisions, range exclusion, clocks, journal state
+transitions, transport records and object-level locking/validation/installation.
+The same driver handles one participant and many participants.
+
+`mako-runtime` owns workers and process lifetimes, RPC servers and clients,
+gateway routing policy, migration integration, concrete storage adapters,
+LocalLog/ReplicatedLog effects and checkpoint/recovery I/O. For example, STO
+asks `Effects::prepare` for a vote; the runtime sends the RPC, invokes a storage
+participant and persists its prepare record. The runtime does not define a
+second generic transaction coordinator.
+
+The `distributed` feature provides retained participant and timestamp support.
+The `protocol` feature adds coordinator, journal and wire modules and enables
+`distributed`. Storage component builds use the former without pulling in
+serialization or node services. `clock-test-hooks` and `test-install-observer`
+are test-only features. `scripts/check_sto_boundary.py` rejects forbidden
+production dependencies and is part of the upper gate.
+
+Verus checks canonical production files under
+`sto-core/src/protocol/verified`; Cargo compiles those same files. This verifies
+specified decision functions, not the entire Rust engine or runtime. The
+obsolete scalar coordinator is retained under `sto-core/verification` as a
+historical test/proof target, with its four semantic controls. It is absent from
+production module exports. Raft's canonical retention rule has its own proof
+target and publication-order mutation control. The gateway's engine-free test
+harness includes the canonical runtime source and shares the runtime's test
+cases, so moving ownership does not replace it with a model.
+
+The [protocol composition proof plan](plans/protocol-composition-proofs.md)
+extends that coverage. The production journal calls the verified transition
+policy in `verified/journal.rs`. Its history proof prevents terminal decisions
+from changing and prevents a repeated completion from emitting effects again.
+`verified/commit_history.rs` composes named participants under the journal and
+coordinator-effect contracts. It proves terminal agreement, exact-intent effects,
+acknowledgement only after completion, and restoration from a complete checkpoint
+plus the contiguous committed suffix. Crashes and lost replies preserve the
+durable projection; they do not certify restored physical locks or serving
+authority. Payload decoding, atomic persistence and the ordinary Rust effect
+adapters remain explicit obligations. The complete coordinator loop now executes
+from `verified/driver.rs`; it verifies the lock barrier, votes, decision handling
+and completion delivery. `verified/occ.rs` constructs a serial ordering of all
+committed transactions under the storage contract, including absent-key/range
+predicates and partial physical installation. `transaction_range_bridge.rs`
+connects transaction pins and range guards to sharding's selected-range drain
+predicate and proves that certified migration preserves logical values and
+writer identity. These are component composition results under documented
+contracts; they do not verify RocksDB, Masstree or RPC implementations.
+The RocksDB wrapper's separate history-policy proof covers the newest available
+committed version at/below an HLC, including tombstones and late completion.
+Conditional progress connects fair completion and old-pin release to manager
+reconciliation. `verified/replica.rs` supplies the linked application's actual
+recovery sequence and readiness gate. The RocksDB facade checks that gate using
+the immutable log authority captured by each transaction, including historical
+reads. A previous readiness observation cannot authorize an attempt in a new
+term.
+
+Dynamic Raft membership now has an arbitrary-history safety theorem connected to
+physical core effects and message production. It proves at most one leader per
+term and agreement on interpreted committed entries across serialized one-voter
+changes, learner promotion, delayed/repeated messages, snapshots and restart.
+The bridges use permanent server identities, preserve configuration payloads and
+bind acknowledgements to earlier sends. Learner/outgoing-peer batches are captured
+by executable verified code. Term-only replies confer no log-prefix credit.
+Membership-history recovery preserves a durable vote after the candidate leaves
+the voter set. The original fixed-membership theorem remains verified.
+
+These guarantees depend on explicit serialized-host, atomic-persistence,
+identity-preserving-transport and command/codec/snapshot contracts. They do not
+prove the ordinary Rust host queue, RocksDB, SRPC, physical row application,
+dynamic read-index linearizability or unconditional progress. The detailed
+[production-to-proof mapping and assumptions](developer/upper-layer-contracts.md#dynamic-raft-histories-and-production-correspondence)
+separate checked physical effects from the remaining adapter obligations.
+
+The isolated gate is `python3 scripts/raft_membership_proof.py --cpus 32` after
+`--bootstrap`, inside the container. It reconstructs a checksummed MIT-licensed
+source baseline plus reviewed patches and verifies the pure specification before
+importing it. No unverified export cache or access to a private repository is
+required. CI selects this gate on Raft changes, independently of the five-minute
+upper check. Qualification on four CPUs took 157.134 seconds: 617 specification,
+543 concrete-core and 18 host obligations, plus 33 semantic negative controls.
+The controls include fabricated delivery, wrong routing, false no-op histories,
+incorrect learner copies and a reject-all capture. No new trusted body was added.
+The
+[qualification record](testing/protocol-composition-2026-11-30/README.md) identifies
+the source snapshot and checks for each completed proof batch.
+
+Final upper qualification passed in 197.118 seconds on 32 CPUs and 291.855
+seconds on four CPUs, under the unchanged 300-second limit. Both runs passed all
+87 upper semantic controls and 231 isolated scenarios. The four-CPU run has about
+eight seconds of margin on this machine. The separate final Raft run passed in
+132.379 seconds on 32 CPUs. Full timings and source fingerprints are retained in
+the qualification record.
+
+Run the fast protocol checks in the container with
+`python3 scripts/upper_check.py --cpus 32`. Run full STO component tests with
+`cargo test --locked --manifest-path crates/Cargo.toml -p sto-core --all-features`.
+Backend tests remain separate. The clock mutation runner is now
+`crates/sto-core/clock-mutations/run.py`; it records three retired cache-sequence
+controls separately from active HLC controls.
+
+<!-- component-inventory:start -->
+
+Counted 41 accounting units across 4,727 owned source files:
+**816,111 nonblank lines**
+and 884,364 physical lines including blanks. Excluded
+595 tracked source files under documentation or third-party paths.
+
+| Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
+| `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
+| `mako-mongodb` | 194,833 | 178,039 | 16,554 | 0 | 240 | 0 | 6 / 0 | 1,131 |
+| `mako-mongodb-calendar` | 1,417 | 1,369 | 0 | 0 | 48 | 0 | 0 / 1 | 29 |
+| `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
+| `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
+| `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
+| `mako-rocksdb` | 4,740 | 2,385 | 2,326 | 0 | 29 | 0 | 3 / 0 | 161 |
+| `mako-rocksdb-store` | 1,781 | 802 | 979 | 0 | 0 | 0 | 0 / 1 | 39 |
+| `mako-runtime` | 25,707 | 15,534 | 9,732 | 0 | 441 | 0 | 9 / 2 | 305 |
+| `mako-sharding` | 31,737 | 16,003 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,020 |
+| `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
+| `mako-storage-api` | 1,421 | 411 | 1,010 | 0 | 0 | 0 | 1 / 5 | 51 |
+| `mako-storage-masstree` | 254 | 254 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
+| `mako-storage-rocksdb` | 1,017 | 1,017 | 0 | 0 | 0 | 0 | 3 / 1 | 5 |
+| `mako-workloads` | 4,247 | 2,924 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
+| `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
+| `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
+| `mongodb-tests` | 215,706 | 0 | 215,706 | 0 | 0 | 0 | 0 / 0 | 0 |
+| `mtree-sys` | 495 | 495 | 0 | 0 | 0 | 0 | 0 / 1 | 133 |
+| `native-masstree` | 33,943 | 24,931 | 7,989 | 0 | 1,023 | 0 | 0 / 0 | 0 |
+| `native-masstree-rows` | 783 | 783 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
+| `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
+| `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
+| `raft-core` | 16,902 | 10,004 | 1,110 | 5,788 | 0 | 0 | 0 / 2 | 496 |
+| `raft-host` | 7,486 | 5,390 | 1,846 | 250 | 0 | 0 | 3 / 2 | 78 |
+| `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
+| `raft-store` | 4,637 | 3,420 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
+| `repository-tooling` | 21,298 | 0 | 1,423 | 0 | 19,875 | 0 | 0 / 0 | 0 |
+| `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
+| `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
+| `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
+| `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
+| `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
+| `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
+| `sto-core` | 37,075 | 22,812 | 12,174 | 1,184 | 905 | 0 | 0 / 9 | 794 |
+| `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
+| `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
+| `sto-rocksdb` | 6,696 | 4,514 | 2,066 | 116 | 0 | 0 | 2 / 3 | 146 |
+| `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
+| `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
+| **Total** | **816,111** | **335,924** | **310,179** | **49,910** | **119,982** | **116** | | |
+
+#### Declared local production dependencies
+
+These are direct normal Cargo dependencies across all declared features and targets.
+The JSON also lists external, build and development dependencies, with optional flags.
+
+| Consumer | Owned dependencies |
 | --- | --- |
-| `A` | Largest contiguous local sequence applied to RocksDB |
-| `G` | Largest contiguous local sequence whose log has been reclaimed |
-| `H` | Maximum applied HLC, including records whose mutations were superseded |
-| Retained bytes | Sum of the remaining log key and value lengths |
+| `mako-history` | None |
+| `mako-mongodb` | `mako-mongodb-calendar`, `mako-mongodb-collation`, `mako-mongodb-compression`, `mako-mongodb-decimal`, `raft-host`, `sto-rocksdb` |
+| `mako-mongodb-calendar` | None |
+| `mako-mongodb-collation` | None |
+| `mako-mongodb-compression` | None |
+| `mako-mongodb-decimal` | None |
+| `mako-rocksdb` | `mako-runtime`, `mako-storage-api`, `sto-core` |
+| `mako-rocksdb-store` | None |
+| `mako-runtime` | `mako-sharding`, `mako-storage-api`, `mako-storage-masstree`, `mako-storage-rocksdb`, `raft-host`, `shard-host-core`, `srpc`, `sto-core`, `sto-rocksdb` |
+| `mako-sharding` | None |
+| `mako-spec-observer` | None |
+| `mako-storage-api` | `sto-core` |
+| `mako-storage-masstree` | `mako-storage-api`, `sto-core`, `sto-masstree-api` |
+| `mako-storage-rocksdb` | `mako-storage-api`, `sto-core`, `sto-rocksdb` |
+| `mako-workloads` | `mako-runtime`, `mako-storage-api`, `srpc` |
+| `masstree` | `mtree-sys` |
+| `mtree-sys` | None |
+| `raft-core` | None |
+| `raft-host` | `raft-core`, `raft-store`, `srpc` |
+| `raft-replay` | `raft-core` |
+| `raft-store` | None |
+| `shard-host-core` | None |
+| `srpc` | None |
+| `srpc-bench` | `srpc` |
+| `srpc-rust-source-audit` | None |
+| `srpc-verify` | None |
+| `sto-core` | None |
+| `sto-masstree` | `masstree`, `sto-core` |
+| `sto-masstree-api` | `masstree`, `sto-core`, `sto-masstree` |
+| `sto-rocksdb` | `mako-rocksdb-store`, `sto-core` |
+| `sto-test-datatypes` | `sto-core` |
 
-Exactly the log suffix `(G, A]` remains. Recovery resumes the lane after `A`,
-recovers the applied count as `sum(A)`, and establishes the HLC floor from
-`max(H)`. These values remain valid when `G = A` and no log keys remain.
-Recovery validates format checksums, coverage, source identities, and retained
-mutations, then loads current Put values in bounded native transactions. It
-does not replay lifetime transaction history or claim to audit deleted history.
+#### Contract operation counts
 
-`CacheOptions::log_retention` defaults to 300 seconds and `gc_interval` defaults
-to 10 seconds. Both settings remain fixed while the cache is open. Zero
-retention is supported; zero interval and unrepresentable durations are rejected.
-A monotonic timer schedules sweeps, which sample Unix time once and delete only
-records with `physical_us < now_us.saturating_sub(retention_us)`. Records exactly
-at the boundary remain. A backward clock jump delays collection; a forward jump
-makes more applied records eligible.
+Counts include provided executable methods and exclude inherited and erased spec/proof methods. Names are recorded
+in the JSON. These are selected cross-component traits, not every public trait.
 
-The background writer visits each persisted lane, including idle lanes, and
-reclaims its consecutive expired prefix in atomic batches of at most 1,024 log
-deletes and 1 MiB of delete-key bytes. It updates `G` and retained bytes in the
-same batch, preserves `A` and `H`, and interleaves batches with application until
-the sweep has no eligible prefixes left. It stops at the first unexpired log
-even in the untagged stream, whose historical timestamps may run backward.
-RocksDB reads each bounded prefix with one iterator seek followed by sequential
-steps, rather than a separate point lookup for every expired record. The
-iterator stops at the batch limit or the first unexpired record and is released
-before the atomic deletion batch.
-An expired transaction still waiting in memory remains untouched until its own
-row/log/metadata batch succeeds.
+| Contract source | Trait | Methods |
+| --- | --- | ---: |
+| [`src/cluster/manager.rs`](../src/cluster/manager.rs) | `Host` | 6 |
+| [`src/cluster/host.rs`](../src/cluster/host.rs) | `ManagerClient` | 2 |
+| [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeLocks` | 2 |
+| [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeGuard` | 3 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 10 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 10 |
+| [`crates/sto-core/src/protocol/commit.rs`](../crates/sto-core/src/protocol/commit.rs) | `Effects` | 7 |
+| [`crates/sto-core/src/protocol/verified/driver.rs`](../crates/sto-core/src/protocol/verified/driver.rs) | `Effects` | 7 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 16 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 2 |
+| [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 4 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 18 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 3 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `WorkerBackend` | 7 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `LocalTransaction` | 7 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `ParticipantBackend` | 10 |
+| [`crates/sto-core/src/object.rs`](../crates/sto-core/src/object.rs) | `TObject` | 12 |
+| [`crates/mako-rocksdb-store/src/bytes.rs`](../crates/mako-rocksdb-store/src/bytes.rs) | `Blobs` | 6 |
+| [`src/srpc/rpc/server.rs`](../src/srpc/rpc/server.rs) | `Service` | 2 |
+| [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelConnectionBase` | 9 |
+| [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelListenerBase` | 6 |
+| [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelFactoryBase` | 3 |
+| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 5 |
+| [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Source` | 1 |
+| [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Store` | 4 |
+| [`src/cluster/transfer.rs`](../src/cluster/transfer.rs) | `RawStore` | 3 |
+| [`src/cluster/durable_kv.rs`](../src/cluster/durable_kv.rs) | `DurableKv` | 3 |
 
-Uncertain GC errors retain identical retry bytes and block later backend
-updates. The ordinary writeback retry rules and bounded queue backpressure
-still apply. The adapter explicitly selects ordered writes and point-in-time
-WAL recovery. GC-enabled `Db::open` rejects WAL-disabled durability. ACK remains
-volatile with WAL enabled and `sync=false`; GC adds no WAL sync, memtable flush,
-or foreground compaction.
+#### Largest source files
 
-`CacheStatus::log_gc` reports retained/reclaimed counts and bytes, the observed
-lane-head timestamp, GC errors, and pending or stalled attempts. Its oldest timestamp is a best
-known lane-head minimum, so unscanned lanes or reversed untagged timestamps
-limit that observation. `disk_usage_bytes()` separately reads database file
-sizes and may perform filesystem I/O; it is not part of the nonblocking health
-snapshot. File sizes include WAL, SST, and metadata files, and do not measure
-allocated disk blocks. Compaction determines when deleted bytes leave SST files.
+This table uses the Source category, so inline tests and proofs remain included.
 
-Five-minute retention is not a fixed byte bound. Write rate, payload size,
-backlog, and compaction lag determine storage use. Tombstones and their winner
-timestamps remain so delayed old writes cannot resurrect deleted keys. Live
-values still reside in Silo. Value eviction and tombstone reclamation remain
-separate work. Release acceptance, including sustained runs with boost disabled,
-is tracked in the linked plan.
+| File | Nonblank lines |
+| --- | ---: |
+| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,735 |
+| [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
+| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,816 |
+| [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
+| [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
+| [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,004 |
+| [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
+| [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
+| [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
+| [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
+| [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
+| [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
+| [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,202 |
+| [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
+| [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,930 |
+| [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
+| [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,835 |
+| [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
+| [`crates/masstree/src/native.rs`](../crates/masstree/src/native.rs) | 1,572 |
 
-#### Single-machine service lifecycle
+<!-- component-inventory:end -->
 
-The cache is a library component, not yet a production network server. A host
-must complete `Db::open` and recovery before it opens a listener or reports
-ready. Startup failure leaves the service unready. The legacy distributed C++
-server cannot host this cache unchanged: it owns a different native table
-facade and uses transient request threads, while the local ABI requires one
-fixed set of long-lived STO workers. A standalone Rust host is the next
-integration step. Connecting this cache to distributed routing, 2PC, and
-replication remains a later milestone.
+### Why the transaction group is large
 
-While serving, the host polls `Db::status()`. A returned error is itself an
-unhealthy host condition; the host must not treat a failed status read as
-`Healthy`. Cache status is only one readiness input. The host must combine it
-with `pool.metrics()` and require `healthy_workers > 0`:
-`quarantined_workers` is a process-wide informational count, may include
-workers outside this cache, and does not affect `CacheHealth`. A successful
-snapshot is interpreted as follows:
+The logical table separates reusable cores, node orchestration, storage-specific
+transaction support and application workloads. These have independent compile/test
+entry points; they are not separate local and distributed transaction engines.
+The same protocol handles one participant and many participants.
 
-- `Healthy` is a necessary cache-local admission signal, not proof that the
-  surrounding service, network, dependencies, or durability policy is ready.
-- `Degraded` means that the writer is retrying a record or backend batch, or
-  that a backend call exceeded `backend_stall_threshold` (30 seconds by
-  default). The host should
-  alert and shed or stop admission before the bounded writeback queue fills.
-- `Unhealthy` means that the writer stopped or the cache latched a fail-stop
-  error. The host must stop write admission immediately.
+| Component | What it contains | Source LOC | Total LOC |
+|---|---|---:|---:|
+| Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,812 | 37,075 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 17,216 | 28,399 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 4,514 | 6,696 |
+| Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,440 | 8,661 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,385 | 4,740 |
+| MongoDB compatibility | Wire protocol, document operations, sessions, transactions and native helpers | 180,234 | 197,159 |
+| Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 16,897 | 32,631 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,814 | 29,025 |
+| SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
+| Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,995 |
+| RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 802 | 1,781 |
+| Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 379,006 |
+| **Total** | | 335,924 | 816,111 |
 
-The status counters are cumulative diagnostics. An active retry or stalled
-backend call determines current degradation. Operators should inspect
-`pending_backend_retry`, `active_retryable_failures`, and
-`backend_write_in_progress`; a pure backend stall may have no `last_failure`,
-while `last_failure` intentionally remains populated after recovery and may be
-historical. Operators should also track the difference between
-`acknowledged_transactions` and `applied_watermark.sequence()` together with
-`queued_transactions`. Those values show volatile writeback backlog, not
-disk-sync progress. A live RocksDB `write_batch` call cannot safely be
-cancelled in process. If it hangs, status remains readable and exposes its
-monotonic age, but an external supervisor must enforce a shutdown deadline and
-terminate the process if the call never returns. Such termination can lose the
-acknowledged, unapplied tail under this milestone's durability contract.
+Distributed STO owns the generic coordinator and transaction rules as well as
+frames, object contracts, terminal cleanup and clocks. The node runtime owns
+concrete storage/RPC/log effects, services and recovery I/O. `sto-rocksdb` owns
+the separate RocksDB transaction component. Both integration adapters,
+`mako-storage-rocksdb` and `mako-storage-masstree`, remain with the runtime.
+The separation follows backend-independent engine behavior versus node wiring.
 
-In panic-unwind builds, the cache converts a backend panic into an ambiguous
-batch failure and retains the exact batch for retry; it also records a caught
-outer runtime panic. The workspace release profile deliberately uses
-`panic = "abort"` for the Rust/static-library boundary. A production panic
-therefore terminates the process before those counters can update, and the
-same supervisor/recovery policy applies. Normal RocksDB error returns retain
-and retry the exact batch in every profile.
+The inventory excludes the imported Raft specification archive, as it excludes
+external RocksDB. Its baseline, license and file checksums are recorded separately
+in `src/deptran/raft/verus/spec`. Separate proof files count as Proofs; executable
+Verus files containing inline proofs remain Source.
 
-Clean shutdown has a strict order:
+The inventory counts inline tests as Source. Distributed STO still contains
+large inline test modules. Moving tests would change classification without
+reducing Total LOC. The Masstree reduction removes the Rust committed-row
+registry, alternate layouts and redundant C-style facade. Its native row code
+and safe FFI handles count with the transaction component, so moving work into
+C++ does not hide those lines. See the [native row plan](plans/native-masstree-rows.md)
+and [test-port record](testing/native-masstree-rows/README.md).
 
-1. Stop admission and close the listener.
-2. Join all request workers and release every shared `Arc<Db>` clone.
-3. Call the owning `Db::close()` and treat an error as a failed shutdown.
+### MongoDB compatibility component
 
-A successful `close()` drains every acknowledged lane snapshot and joins the
-writer. It does not add a RocksDB flush or WAL sync. The default `Wal` mode
-still uses `sync=false`. If the synchronous retry budget is exhausted, close
-returns an error after consuming the instance; a RocksDB call that never
-returns can block close. An error or supervisor timeout is a failed shutdown
-and requires restart/recovery under the volatile-tail contract. `Drop` is
-best-effort cleanup and is not the service lifecycle protocol. Deployments
-must use a bounded pool of long-lived workers because native worker
-registrations are process-lifetime and capped. They must also keep exactly one
-cache namespace and one exclusive backend/keyspace in each process.
+The [MongoDB server](../crates/mako-mongodb/README.md) accepts BSON wire
+messages and implements document operations, sessions and transactions.
+It uses `sto-rocksdb` for transactional rows and snapshots. Its replicated
+deployment implements the `raft-host` state machine interface. The four
+native helper packages handle calendar operations, Unicode collation,
+wire compression and decimal arithmetic.
 
-#### Required invariants
+The [executable specification](../spec/mongodb/8.0/README.md) counts as
+`mongodb-spec` under Aux. The `mongodb-tests` and `mako-spec-observer`
+units count as shared tests. JSON inputs and validation reports are data.
+The embedded JavaScript runtime counts as component source.
 
-The implementation and review checklist uses these invariants:
+Build the server and run the reviewed component tests from the repository root.
 
-1. Every committed cache write represented by a commit-log record has exactly
-   one nonzero timestamp.
-2. Tuple comparison defines the same total order in C++, Rust, log decoding,
-   recovery, and RocksDB replay.
-3. One allocator never emits a timestamp less than or equal to its previous
-   timestamp.
-4. When the protocol supplies dependency or remote bounds, the transaction
-   receives a timestamp greater than every bound it observed.
-5. If Silo serializes two conflicting commits as `A` before `B`, then
-   `timestamp(A) < timestamp(B)`.
-6. No transaction installs writes without first binding its timestamp to an
-   exact cache-log obligation. A committed transaction is not acknowledged
-   until that obligation is published as ready.
-7. All operations in one local cache record use one timestamp. The future
-   distributed record also carries one separate transaction ID for the whole
-   transaction.
-8. Physical log order and RocksDB sequence order never decide logical
-   last-writer-wins behavior.
-9. Recovery sets the HLC floor so the next allocation is greater than every
-   record that it can restore.
-10. Clock regression, counter carry, restart, and CPU migration cannot cause a
-    duplicate or decreasing timestamp.
-
-#### Verification status and plan
-
-The revision-1 functional run passed the native, Rust cache, native-backed and
-fake-ABI local-wrapper, history-oracle, release-check, fingerprint, symbol, and
-C/C++ conformance suites listed in the rollout status above. The
-single-machine implementation keeps these correctness requirements:
-
-- C++ and Rust golden-vector tests for exact 16-byte big-endian encoding,
-  tuple comparison, zero-origin rejection, and all field boundaries.
-- A mock-clock test that holds one millisecond constant for more than 524,288
-  allocations and verifies carry into the next synthetic millisecond.
-- Tests for backward wall-clock jumps, physical-field overflow, CAS retries,
-  logical overflow, and a recovered timestamp far ahead of wall time.
-- A multithreaded uniqueness test that exercises the validation gate and checks
-  strict per-allocator monotonicity under contention.
-- Conflict tests for write/write, read/write, range-predicate, insert/delete,
-  and repeated modification of one key in a transaction.
-- Application-history checks that compare Silo's accepted serialization order
-  with timestamp-sorted cache replay, including histories whose physical lane
-  order is the reverse of their HLC order.
-- RDTSCP capability selection and fixed-point-overflow tests. Runtime code
-  resamples a changed `TSC_AUX` and accepts a stable migration only after a
-  realtime drift check. Any repeated `TSC_AUX` instability, backward or
-  discontinuous TSC input, or failed drift validation causes permanent
-  fallback to `clock_gettime`.
-- Replay tests that permute log-lane order, retry the same physical batch and
-  log key, reject a duplicate timestamp under another `CacheSeq`, and mix puts
-  with tombstones while producing the same final RocksDB contents.
-- Crash-injection tests before timestamp allocation, after allocation, before
-  log publication, after publication, during Masstree install, and during
-  asynchronous RocksDB application.
-
-The completed worker-count benchmark sweep used CPU boost disabled.
-Deterministic fault injection for raw TSC changes, `TSC_AUX` migration, and
-drift remains clock hardening work for a later service release. Distributed
-clock-skew tests belong to the later cutover. Neither is a claim made by the
-single-machine landing gate.
-
-The combined timestamp mutation campaign killed all 12 mutants, with zero
-survivors and zero harness errors. The first run killed 11 and exposed a weak
-oracle. After
-`recovery_advances_mako_timestamp_past_the_recovered_maximum` began using a
-future but representable HLC, the focused rerun killed
-`missing-recovery-clock-floor`. The source-integrity check matched before and
-after the campaign.
-
-The revision-1 HLC-introduction performance gate failed. On `zoo-002`, three
-complete paired repetitions of the concurrent cache write-ACK path compared `a71dba682` with
-its immediate parent `e22d937a1` at 1, 4, 8, 16, 24, and 32 workers. CPU boost
-was disabled, RocksDB WAL remained enabled with `sync=false`, and the primary
-metric was per-thread phase cycles per commit. The paired cycle regressions
-were respectively 6.65%, 8.68%, 2.80%, 4.14%, 0.83%, and -1.34%. The maximum
-regression exceeded the 5% cell limit, and the 3.57% geometric-mean regression
-exceeded the 3% aggregate limit. The new path consistently added about 128 to
-130 instructions per commit.
-
-The planned five repetitions could not finish because the host's snap LXD
-daemon entered a persistent restart loop. A lifecycle-aware follow-up probe
-showed that the original two-snapshot interference screen missed substantial
-short-lived LXD work. The three complete repetitions are therefore sufficient
-to reject this candidate, but not to accept a future one. Recorded arrays, build
-hashes, protocol details, and qualifications are in the
-[machine-readable HLC comparison](benchmarks/mako-cache-hlc-ab-zoo002-20260907.json),
-SHA-256 `924574abf93fbcdc3430301a440835ff9a768fdf012c76433a374acbc96794d5`.
-This remains a failed measurement. Shuai Mu waived only that incremental HLC
-cost for the Milestone 1 single-machine library on 2026-09-07 because the HLC
-is required for stable replay and the planned distributed timestamp protocol.
-The waiver requires a clean-host repeat before distributed or network-service
-production cutover and does not cover correctness, safety, or durability.
-
-The final hardening comparison then ran five accepted repetitions of candidate
-`85495f8dd` against HLC baseline `a71dba682` at 1, 4, 8, 16, 24, and 32
-workers. Its maximum paired cycle regression was 3.10% and its geometric mean
-was 1.80%, within the predeclared 5% and 3% limits; instructions per transaction
-were effectively unchanged. Release follow-up `e282a44b2` does not alter that
-production write path. Full arrays and validation metadata are in the
-[machine-readable health comparison](benchmarks/mako-cache-health-ab-zoo002-20260907.json).
-Its SHA-256 is
-`d405824c2bab58cbdd7ffa228496920c7ebacde1f27cb419d0b5195f3decc1da`.
-The canonical all-in-one hook gate also passed. These results accept the scoped
-single-machine library and do not widen the boundaries above.
-
-The later distributed cutover adds these required tests before the global HLC
-contract is complete:
-
-- Multi-shard tests that shuffle participant replies and prove the coordinator
-  always chooses `next_after(max(bounds))` and every participant merges it.
-- Origin-lease tests for restart, lease loss, duplicate active origins, and
-  exhausted or unavailable origin allocation.
-- Wire-format, replication, replay, failure-history, and watermark tests that
-  reject legacy 32-bit or `timestamp * 10 + term` data rather than mixing it
-  with HLC records.
-
-[CockroachDB's HLC](https://github.com/cockroachdb/cockroach/blob/master/pkg/util/hlc/hlc.go),
-[MongoDB's seconds-plus-ordinal timestamp](https://www.mongodb.com/docs/manual/reference/bson-types/#timestamps),
-and [TiDB's physical-plus-logical TSO](https://docs.pingcap.com/tidb/stable/tso/)
-use the same broad separation between physical time and logical order.
-[RocksDB](https://github.com/facebook/rocksdb/wiki/User-defined-Timestamp)
-likewise keeps application timestamps separate from its internal sequence
-number. Mako follows those ideas but keeps its Silo version, cache position,
-and consensus position as explicit independent types.
-
-### The three-backend KV surface (non-transactional)
-
-There is ONE non-transactional KV interface — the non-txn ops on
-`abstract_ordered_index` (`get / put / insert / remove / scan /
-rscan`, raw-byte values in both directions) — with three
-implementations picked at construction time:
-
-```cpp
-abstract_ordered_index* t = new mbta_ordered_index("mytable", id, db);
-// or: new masstree_ordered_index("mytable", id);
-// or: new mbta_sharded_ordered_index("mytable", shard_tables);
-t->put(lcdf::Str("k"), "value");   // same code either way
+```sh
+bash scripts/mongodb_container.sh bash scripts/test_mongodb.sh native
+bash scripts/mongodb_container.sh bash scripts/test_mongodb.sh units
 ```
 
-- `masstree_ordered_index` — plain Masstree (L1), no transactions;
-  owns value memory with RCU-deferred frees; the transactional
-  virtuals abort loudly.
-- `mbta_ordered_index` — STO/MassTrans transactional table; each non-txn op
-  is an internal one-op OCC transaction (Encode/strip handled internally).
-- `mbta_sharded_ordered_index` — per-key routing; remote keys travel
-  self-contained non-txn RPCs, and writes on a replicated leader
-  reach the replication log through the normal commit path.
+The [distributed integration gate](../tests/mongodb/distributed/README.md)
+runs upstream driver and server tests on private three-voter groups.
 
-Design and semantics: [`storage-interface.md`](storage-interface.md).
+### Masstree transaction component
 
----
+The Masstree leaf holds the address of a native C++ row. The row owns committed
+binary buffers, version history and lock state. A native ownership list supports
+reclamation; reads never traverse that list. There is no Rust committed-row
+registry, user-value mirror or ID-to-value index.
 
-## 7. Networking and RPC
-
-### Transport Backend
-
-Mako has a single RPC backend:
-
-| Feature | srpc/rpc |
-|---------|---------|
-| Latency | ~10-50 us (TCP/IP) |
-| Hardware | Standard Ethernet |
-| Portability | Any platform |
-| Use case | Dev, testing, cloud, production |
-
-```bash
-./build/dbtest config/tpcc.yml
+```text
+Rust application API
+        |
+Distributed STO: one live read/write set, OCC and participant phases
+        |
+Rust TObject adapter and safe native handles
+        |
+C++ row operations: lookup, locks, snapshots, history, install, reclamation
+        |  C++ calls C++ directly (no callback into Rust)
+Masstree engine: ordered index, native ABI, allocator, RCU and threads
 ```
 
-Worker threads never see the transport: they reach requests through the
-`TransportRequestHandle` interface, implemented by `SrpcRequestHandle`.
+| Owned unit | Responsibility | Source LOC | Total LOC |
+|---|---|---:|---:|
+| `sto-masstree` | STO callbacks, safe native row bindings and row contract tests | 2,529 | 5,854 |
+| `sto-masstree-api` | Safe database/table/worker API and retained participant ownership | 1,128 | 2,024 |
+| `native-masstree-rows` | C++ row storage, buffers, locks and history | 783 | 783 |
 
-```cpp
-class TransportRequestHandle {
-    virtual uint8_t GetRequestType() const = 0;
-    virtual char* GetRequestBuffer() = 0;
-    virtual char* GetResponseBuffer() = 0;
-    virtual void EnqueueResponse(size_t msg_size) = 0;
-};
+`native-masstree-rows` is an accounting unit in this same logical component.
+Its files are `src/mako/storage/mtree_rows.{cc,h}`. The safe row bindings and
+native contract tests compile in `sto-masstree`, at `src/rows.rs` and
+`tests/native_rows.rs`. `mako-storage-masstree` remains a runtime adapter.
+
+The **Masstree engine** includes the ordered index and its Rust bindings, generic
+ABI, allocator, RCU and thread registration. These support functions are one
+component with the index. `MASSTREE_ENGINE` builds without transactional rows or
+STO; its source, symbol and Cargo audits enforce that separation. Run
+`./docker_build.sh ci masstreeEngine 32` for engine tests and
+`./docker_build.sh ci masstreeTx 32` for transaction adapter tests.
+
+There is one Rust-to-C++ boundary on a row operation. `masstree::ffi` supplies
+checked native handles to the Rust adapter, which retains their owners.
+`mtree_rows.cc` calls the C++ index directly through `mtree_index.h`. The engine
+has no dependency on the transaction adapter and makes no callback into Rust.
+The earlier three-row accounting did not represent nested language crossings.
+
+Point reads now fuse lookup and value access in one native call. Copied reads
+use caller-owned capacity; a buffer-growth retry still makes another call.
+Native row-read errors are deferred until STO checks for a transaction-local
+write. Missing-key predicates, history visibility and current OCC versions keep
+their existing contracts. This reduces boundary calls, but no throughput gain
+has been measured. See the [plan](plans/masstree-two-components.md) and
+[qualification](testing/masstree-two-components/README.md).
+
+| Boundary | Contract |
+|---|---|
+| STO ↔ transaction adapter | `TObject` registers observations and deferred intents, acquires write locks, validates reads, installs and releases. STO is the only transaction manager. |
+| Adapter → native rows | Safe handles retain C++ allocations. Native snapshots pin immutable buffers, validation covers the current OCC generation, and native guards retain locks across 2PC waits. No short RCU guard crosses a wait. |
+| Native rows → index | `mtree_index.h` defines a private append-only directory stores native row addresses. Native thread checks and operation-scoped RCU protect index calls. Missing keys and scans record native leaf versions; unrelated leaves do not invalidate them. Own insertions update exactly matching observations and register split leaves. |
+| Runtime → wrapper | `sto_masstree_api::native::{Database, Worker, Table, Transaction, Participant}` provides thread-affine execution, frozen prepare rows, replay and checkpoints. |
+| Runtime → durability | The LocalLog or ReplicatedLog records the distributed decision. RocksDB persists rows/checkpoints. Masstree recovery replays the committed gap, as before. |
+
+Missing reads do not allocate rows. The native row embeds up to 16 bytes beside
+its 48-bit version and 16-bit lock owner. An unshared embedded value can change
+in place. Owned snapshots pin immutable bytes; an outstanding pin forces a
+replacement buffer. Larger values and retained histories use packed native
+allocations. An embedded snapshot can retain its row allocation after table
+destruction. Copied reads use atomic bytes and a post-copy version check; heap
+copies, snapshot pins and history changes use a short native latch.
+
+Small staged-value and publication-node allocations use bounded native scratch
+pools of 64 blocks per kind per thread. Pools contain only unreferenced raw
+allocations and drain at thread exit. Row lookup prefetches the native row,
+adapting original STO's value-prefetch pattern. Ordinary small-value updates
+modify one row cache line; history links, HLC metadata and allocation ownership
+occupy the cold portion. The native row header is 136 bytes after widening
+commit metadata and the history floor, formerly 96 bytes. The safe Rust handle supplies the checked table owner through the
+private ABI, so each row needs no table backpointer. Generic integer
+index values keep their separate no-prefetch contract.
+
+C++ allocates replacement publication state before final certification. Install
+transfers preallocated state and performs no allocation. Dropping a native lock with
+an unresolved outcome fences its table; failures after STO installation retain
+an indeterminate frame. Abandoned installed participants fence their worker.
+
+Visibility selection runs in C++. Historical values and tombstones retain their
+own distributed metadata, while OCC validation checks the current row generation.
+STO retains the registered table and checks its incarnation before borrowing a
+row token. Its existing direct local plan retains that table through explicit
+lock-ticket release or quarantine. Retained participants use owning guards,
+which share a weak lifetime lease. Neither path introduces a second write set.
+Every writing observation is checked after all write locks are acquired. The
+authoritative history floor permits pruning; owned buffer snapshots remain
+valid after pruning or table destruction. Native budgets bound accounted row
+headers and keys across tables. Payload/history allocations and allocator
+metadata are separate, so the budget is not an RSS limit.
+
+Frozen redo is collected from STO's authoritative items at validation. It retains
+native buffers until serialization. The runtime consumes logical rows directly,
+without a second mutable write ledger or a legacy encode/decode round trip.
+Ordinary reads copy bytes once into the application's requested `Vec`; borrowing
+a native value neither allocates nor copies its payload.
+
+The November 27 performance qualification reached the revised 80% target.
+Single-thread qualification passed first. The final five-pair matrix at 1, 2,
+4, 8, 16 and 32 threads reached 91.5% to 95.8% of original C++ STO throughput
+for reads and 84.7% to 89.9% for mixed updates. It measures local eight-byte
+point workloads with synchronous access-scoped RCU and optimized release builds.
+The [performance record](testing/sto-80/README.md) contains exact build settings,
+raw trials, the earlier failing 32-thread checkpoint, and final correctness
+results. These include 70 native cases under each of ASan, TSan and UBSan,
+135 runtime cases and the upper gate in 164.893 seconds. Larger-value, scan and
+distributed performance remain separate measurements.
+
+The old Rust C storage ABI, registry arenas, alternative Rust value layouts,
+fixed-u64 store and resolved caches are retired. Native embedded bytes are part
+of the one generic byte-row implementation. The safe Rust API provides
+`Transaction::get_into` for reusable output buffers and `with_access` for several
+synchronous operations in one native RCU region:
+
+```rust,ignore
+let mut tx = worker.begin()?;
+tx.with_access(|tx| {
+    tx.get_into(&table, b"key", &mut buffer)?;
+    tx.put(&table, b"other", &buffer)
+})?;
+tx.commit()?;
 ```
 
-### srpc/rpc Reliability Features
+The region closes on success, error or unwind, before commit or any 2PC wait.
+The callback must not perform I/O, block or await. Per-operation regions remain
+available. A stale absence/range leaf observation stays stale through later
+staging; only an exactly matching own-insertion observation advances. Final
+certification rejects a foreign phantom, including after later own insertions.
 
-The srpc/rpc backend includes production-grade reliability:
-- **Connection state machine**: NEW -> CONNECTING -> CONNECTED -> DISCONNECTING -> DISCONNECTED -> FAILED
-- **Automatic reconnection** with exponential backoff and jitter
-- **Circuit breaker** for fail-fast cascade prevention
-- **Request buffering** during disconnection, replayed after reconnection
-- **Heartbeat/keep-alive** for liveness detection
-- **Graceful shutdown** with request draining
+The [80% performance record](testing/sto-80/README.md) compares the local wrapper
+with the pinned original C++ string STO implementation. It records compiler
+settings, synchronous access scope, commands, executable hashes and paired
+trials. This local point-workload result does not establish distributed or
+large-value throughput. `mako_bench` remains the node workload entry point.
+Performance suites run manually or weekly, independently of compilation.
 
----
+`MAKO_BUILD_PROFILE=MASSTREE_TX` independently compiles the component and its
+core/index dependencies. RocksDB, Raft, SRPC and the application runtime stay
+outside this build. Run `./docker_build.sh ci masstreeTx 32` for local tests,
+doctests, strict wrapper Clippy and the compiled-dependency audit. Native cases
+run in fresh processes. Compilation alone runs no tests or benchmarks.
 
-## 8. Concurrency Model: Fibers and the Reactor Pattern
+Upper-layer Verus proofs still assume the storage contract. They do not prove
+the C++ implementation. Native contract tests, the concurrent serializability
+oracle, storage conformance and sanitizer checks exercise that implementation.
+The [test-port record](testing/native-masstree-rows/README.md) records which
+old optimizations were retired and where their supported behavior is tested.
 
-### Why Fibers?
+#### Possible future Masstree optimizations
 
-| | Threads | Fibers |
-|---|---------|------------|
-| Stack size | 1-8 MB | 4-64 KB |
-| Context switch | ~1-10 us (kernel) | ~10-100 ns (user) |
-| Synchronization | Mutexes, atomics | None needed |
-| Practical limit | ~10,000 | 100,000+ |
-| Parallelism | True (multi-core) | Concurrent (single thread) |
+The November 27 comparison with original C++ MassTrans at `0d26e2e0b`
+identified the candidates below. Their gains have not been measured. The completed
+[80% qualification](testing/sto-80/README.md) covers the November 27 implementation
+and its eight-byte point workloads. Subsequent boundary changes have correctness
+qualification only.
 
-Mako uses **stackful fibers** and a **reactor pattern** for event-driven I/O.
+| Candidate | Original behavior and current difference | Possible change | Workloads to measure |
+|---|---|---|---|
+| Transaction scratch allocation | Original STO packs staged objects into a reusable transaction arena. The current wrapper uses separate pooled, reference-counted value and publication objects. | Evaluate native transaction arenas or combined preparation objects to reduce bookkeeping and improve locality. Preserve ownership when prepared state or snapshots outlive execution. | Mixed writes, including the current point benchmark |
+| First write without a preceding read | Original MassTrans can observe the version of an existing row without retaining its value. The first current `set` still pins and drops an old-value snapshot to establish its observation. | Add a metadata-only observation for this path, retaining any earlier read observation and the same conflict rules. | Blind puts; little expected benefit for read-modify-write transactions |
+| In-place updates beyond 16 bytes | Original `stuffed_str` retains capacity and overwrites values that fit. Current in-place updates cover at most 16 bytes; larger values use replacement buffers. | Evaluate capacity reuse for larger unshared values, with copy-on-write for pinned snapshots and safe concurrent copied reads. | Larger values and repeated updates within retained capacity |
+| Instruction-cache placement | Original `MassTrans::install` explicitly aligns its entry to keep the generated byte-copy loop within an instruction-cache line. Current native installation has no equivalent explicit layout treatment. | Inspect generated code and measure function or loop placement. The useful alignment depends on the current compiler and instruction layout. | The current small-value benchmark, with repeated paired trials |
 
-### Key Concepts
+For the current point benchmark, first inspect instruction placement, then
+evaluate preparation-object overhead. Fused owned and copied point reads are
+implemented; measure their effect before considering further fusion. The common
+copy path needs one call when the buffer fits; growth retries need additional
+calls, and read-your-writes may discard an eagerly read native value. Blind
+writes and larger values need separate workload cases to establish their benefits. Measure one
+change at a time against the pinned reference and retain failed results.
+Performance checks remain manual or weekly, separate from ordinary compilation.
 
-**Reactor**: The event loop that manages all fibers in a thread. One reactor per thread; never share across threads.
+The original source references are `src/mako/sto/Packer.hh` for
+`TransactionBuffer`, `src/mako/sto/stuffed_str.hh` for capacity reuse, and
+`src/mako/sto/MassTrans.hh` for `handlePutFound` and `install`, all at
+`0d26e2e0b`. The [reference build recipe](testing/sto-80/README.md#build-and-reproduce)
+explains how to extract that source. Current implementation points are
+[native row storage](../src/mako/storage/mtree_rows.cc),
+[safe native handles](../crates/sto-masstree/src/rows.rs) and the
+[STO adapter](../crates/sto-masstree/src/lib.rs).
 
-```cpp
-auto reactor = Reactor::get_reactor();  // Thread-local
-reactor->create_run_fiber([]() {
-    // Your concurrent task
-});
-reactor->loop(true);  // Run event loop
+Keep storage-specific work in C++ behind safe Rust handles, with one
+authoritative STO read/write set. Any optimization must preserve immutable
+owned snapshots, retained prepared state and locks across 2PC waits, allocation
+before irreversible publication, and final validation after all write locks
+are acquired. Short RCU regions must still close before waits. Recheck the
+affected ownership and conflict contracts with component tests and sanitizers;
+keep the existing serializability oracles, suppression inventory and upper-layer
+contracts intact. Some current bookkeeping provides these guarantees and needs
+an equivalent mechanism before it can be removed.
+
+### RocksDB transaction component
+
+`sto-rocksdb` provides transactional rows, conflict handling, prepare/install
+state and recovery directly over RocksDB. Its 4,514 Source LOC and 6,696 Total
+LOC are separate from runtime orchestration. It uses `sto-core` and
+`mako-rocksdb-store`; it has no dependency on Masstree, the node runtime, RPC
+or Raft. `Database`, `Table`, `Worker`, `Transaction`, `Prepared`, `Checkpoint`
+and the distributed participant API define its storage boundary.
+
+`mako-storage-rocksdb` contributes 1,017 Source/Total LOC to the runtime component.
+It connects that API to `mako-storage-api`, matching the ownership of
+`mako-storage-masstree`. The application-facing `mako-rocksdb` compatibility API
+remains above the node runtime.
+
+Build and test the component inside the container:
+
+```sh
+cargo build --locked --manifest-path crates/Cargo.toml -p sto-rocksdb
+cargo test --locked --manifest-path crates/Cargo.toml -p sto-rocksdb \
+  --all-targets --features test-hooks -- --test-threads=1
 ```
 
-**Events**: Synchronization primitives for fibers.
+These commands use RocksDB and STO dependencies without Masstree or node
+services. Runtime integration is covered separately by `ci/replication.sh`.
 
-| Type | Purpose |
-|------|---------|
-| `IntEvent` | Wait for an integer condition |
-| `TimeoutEvent` | Wait for a time duration |
-| `OrEvent` / `WaitAny` | Wait for ANY of multiple events |
-| `AndEvent` / `WaitAll` | Wait for ALL events |
+### Rust workload leaf
 
-**Fiber API** (preferred for new code): Uses `Fiber` terminology with `this_fiber::yield()`, `this_fiber::sleep_ms()`, etc.
+TPC-C is implemented in `mako-workloads/src/tpcc`. It uses the transaction
+client for all five transactions. The same package owns loading/resume markers,
+the micro workload, benchmark statistics, topology/CLI conversion and
+`mako_bench`. Runtime `configuration::read` and node configuration remain generic.
+There is no active C++ TPC-C implementation to port.
 
-### Thread Safety Advantage
+No production component, test dependency or build dependency may import this
+package. `scripts/check_workload_boundary.py` checks every owned Cargo manifest,
+including aliases, optional and target-specific dependencies, and rejects direct
+Rust source imports/includes. Both executable build profiles run the audit; their test gates run the
+negative controls. The Masstree component audit separately rejects runtime,
+workloads, sharding, RPC, Raft and durable engines.
 
-Fibers within the same reactor never run simultaneously. This means shared data access is safe without locks:
+Inside the container, the existing native profile provides:
 
-```cpp
-// SAFE - no locks needed within a reactor
-class BankAccount {
-    int balance = 1000;
-public:
-    void withdraw(int amount) {
-        if (balance >= amount)
-            balance -= amount;  // No race condition
+```sh
+cmake --build build --target mako_bench workload_boundary_audit
+cmake --build build --target rust_workload_tests
+```
+
+For Cargo-only compilation, use `-p mako-workloads --features replication,rocksdb-engine
+--bin mako_bench` with native linkage configured, or `--features logging,rocksdb-engine`
+for RocksDB-only. The executable name and launch/configuration syntax are unchanged.
+Moved tests retain all five transaction operations, conflict rollback, cross-shard
+atomicity, loader resume, durable reopen, replicated order counts and process shutdown.
+For a RocksDB-only build, select `--engine rocksdb` when using
+`examples/run_native.py`. The launcher emits an explicit RocksDB data directory
+alongside the local/Raft log. Performance campaigns remain weekly/manual.
+
+### RocksDB dependency ownership
+
+All three persistent adapters use the maintained community
+[`rocksdb` crate, version 0.25.0](https://docs.rs/rocksdb/0.25.0/rocksdb/).
+`mako-rocksdb-store` handles rows and checkpoints, `raft-store` handles the shared
+local/Raft journal, and `mako-sharding::rocks_metadata` handles migration metadata.
+Mako keeps the contracts and persistence policies; upstream owns the C binding,
+native handles, error allocations, iterators and snapshot destruction. These
+three adapters forbid handwritten unsafe Rust.
+
+Cargo builds the crate's pinned RocksDB 11.8.1 through `librocksdb-sys`. Each
+executable uses one native implementation. The default build no longer links the
+container's separate RocksDB 8.9.1. Compression codecs remain enabled so existing
+compressed SST files can be read. Native builds require a C++ compiler and
+libclang; the existing development container provides both. Upper protocol tests
+still disable native storage features and do not compile RocksDB.
+
+`mako-rocksdb-store` retains the `Blobs` interface, atomic ordered batches, explicit
+WAL/sync policies and bounded scans. An owned snapshot uses `self_cell` to retain
+an `Arc` database owner alongside upstream's borrowed snapshot. This preserves
+transaction snapshot lifetimes without raw pointers or lifetime casts.
+Metadata retains its independent writer lock, checksum and strict WAL recovery,
+and fencing after uncertain writes. Local/Raft record encodings are unchanged.
+The application-facing `mako-rocksdb` API continues to run Mako's distributed
+transactions above these storage adapters.
+
+The native engine upgrade requires forward recovery qualification. Reopening
+files written by 11.8.1 with an older engine is not a supported downgrade promise.
+An explicit external library override, used by TSan, must supply both
+`ROCKSDB_LIB_DIR` and `ROCKSDB_INCLUDE_DIR` for the same pinned engine version.
+See the [implementation plan](plans/maintained-rocksdb.md) and
+[qualification record](testing/maintained-rocksdb/README.md).
+
+### What the boundaries carry
+
+The dependency table gives the complete declared local Cargo edges. The following
+map names the contracts that cross the main architectural boundaries. Follow the
+source links for signatures, error variants and proof preconditions.
+
+| Consumer and provider | Interface and responsibility |
+| --- | --- |
+| Application → `mako-rocksdb` → runtime | `DB`, `Transaction`, CF handles and batches use [`backend::Backend` and `Session`](../crates/mako-rocksdb/src/backend.rs). Sessions preserve attempt identity, record point/range observations and resolve Unknown through the distributed coordinator. See [Rust RocksDB compatibility](#rust-rocksdb-compatibility). |
+| Runtime → distributed STO | [`commit::Effects`](../crates/sto-core/src/protocol/commit.rs) separates locking, registration, prepare, decision and completion. STO's verified module decides legal transitions. The runtime performs effects and owns native lifetimes. |
+| Protocol/runtime → storage plugins | [`mako-storage-api`](../crates/mako-storage-api/src/lib.rs) defines database, worker, table, local transaction and retained participant contracts. Masstree and RocksDB adapters must track absence/range reads, lock before validation, retain uncertain prepares and install only the saved decision. |
+| Transaction manager OCC machinery → transactional objects | [`sto-core::TObject`](../crates/sto-core/src/object.rs) defines object-local state, locking, point/predicate validation, installation and cleanup. `sto-masstree` and test datatypes implement these obligations. `sto-core` must remain independent of Masstree. |
+| Runtime → Masstree transaction component | `mako-storage-masstree` consumes [`sto-masstree-api::native`](../crates/sto-masstree-api/src/native.rs); `sto-masstree` owns engine-specific transaction state. Their independent build/test boundary is described [above](#masstree-transaction-component). |
+| Runtime → local/replicated journal | [`Journal`](../crates/sto-core/src/protocol/journal.rs), [`CommitLog` and `CommitPermit`](../crates/sto-core/src/protocol/contracts.rs) distinguish persistence, authority, saved decisions and applied progress. MemoryLog is the test implementation. LocalLog and ReplicatedLog share the RocksDB journal format. |
+| Materialization/checkpoint → persistent rows | [`PersistentApplication`](../crates/mako-storage-api/src/lib.rs) atomically installs rows, protocol metadata and applied position. Direct RocksDB and optional Masstree use the same persistent format. Log replay fills the gap above the materialized RocksDB position. |
+| Manager coordinator → runtime host | [`manager::Host`](../src/cluster/manager.rs) supplies fresh authority, atomic metadata and peer RPC. Data shards consume routing through [`ManagerClient`](../src/cluster/host.rs). |
+| Runtime → Raft host → Raft core/store | [`raft-host::Host` and `StateMachine`](../crates/raft-host/src/lib.rs) carry proposals, authority, read barriers, committed application and checkpoint publication. The host drives `raft-core`; `raft-store::journal` owns persistent entries and metadata. `raft-replay` is a separate replay/checking tool. |
+| Node runtime and Raft host → SRPC | [`Transport`](../crates/sto-core/src/protocol/contracts.rs) exchanges bounded owned requests and replies; [`runtime::rpc`](../crates/mako-runtime/src/rpc.rs) binds them to Rust SRPC services. [`protocol::wire`](../crates/sto-core/src/protocol/wire.rs), runtime wire modules and Raft codecs are compatibility boundaries, even though Cargo sees only a package dependency. |
+| Sharding → runtime storage host | [`Source` and `Store`](../src/cluster/storage.rs), [`RawStore`](../src/cluster/transfer.rs), and [`DurableKv`](../src/cluster/durable_kv.rs) cover ordered range scans, exact EOF, scoped mutations and atomic metadata writes with Unknown outcomes. Admission and drain protect migration ranges. |
+| Sharding host → native adapters | [`HostAbi`](../src/cluster/host.rs) holds the host context and its thread-entry, storage (open, scan, put, remove) and peer-RPC callbacks, plus two retained epoch slots. Rows and replies return through the `RowSink` and `ReplySink` callback types. The runtime migration adapter applies `shard-host-core` scan bounds and supplies physical effects through the transaction/storage contracts. These callback edges are absent from Cargo's dependency counts. |
+| Sharding → transactional range exclusion | [`RangeLocks` and `RangeGuard`](../src/cluster/range_lock.rs) bind acquisition, drainage and I/O authorization to a migration plan. The shared implementation is [`sto_core::protocol::range_lock`](../crates/sto-core/src/protocol/range_lock.rs); the runtime supplies the same provider for both storage modes. |
+| Rust ordered index → native storage | `masstree` → `mtree-sys` → [`mtree_abi.h`](../src/mako/storage/mtree_abi.h). The ABIs carry byte slices, scans, opaque ownership and thread/RCU lifetime requirements. The support closure includes allocator, RCU and registration code. |
+| RocksDB adapters → external RocksDB | `mako-rocksdb-store` implements byte-store contracts over the maintained `rocksdb` crate; `sto-rocksdb` adds transactional row/version state. `raft-store` and sharding metadata use the same upstream crate. RocksDB atomicity/durability remain lower-layer obligations. |
+| Verification and comparison tools → components | `mako-history` checks histories; `sto-test-datatypes` supplies object implementations. `srpc-verify`, `tla/mako` and protocol proof files import or model canonical source. Component benchmarks remain separate from the outer protocol's development gate. |
+
+Here, owned means maintained in this checkout, including the Masstree fork and
+its storage support. It does not imply original authorship.
+
+The native Masstree bucket counts the maintained source tree, including files
+outside the current link. It is not the C++ linked-size claim. The default native
+build compiles the 16 translation units listed in
+[`native-storage-sources.txt`](../cmake/native-storage-sources.txt), with the
+reviewed support closure in
+[`native-storage-headers.txt`](../cmake/native-storage-headers.txt). SRPC's native
+bucket is C and assembly, with roles and architecture selection recorded in
+[`native-kernels.json`](../src/srpc/scripts/native-kernels.json). It does not
+represent a C++ RPC backend.
+
+Source imports also cross boundaries without a normal Cargo edge. Sharding
+proofs import `shard-host-core`, `sto-core`'s verified protocol module and
+`tla/mako` files with `#[path]`; SRPC's generated
+crate view and verification harness reuse canonical SRPC modules. Some integration tests reuse another crate's contract test source. The ledger charges each physical file to one owner,
+regardless of how many times it is imported.
+
+`raft-store` still contains the earlier segmented WAL and its component tests,
+alongside the production RocksDB journal. `historical-models` includes
+`tla/mako-original` and `Janus.tla`. `repository-tooling` includes older experiment
+scripts as well as current automation. These are maintenance inventory, not a
+claim that every counted file runs in the distributed application.
+
+### Size and interface review policy
+
+Use these as initial review thresholds, not automatic build failures. They are
+proposed budgets; the existing baseline records exceptions without requiring an
+unrelated rewrite.
+
+| Measure | Review trigger | Required review |
+| --- | --- | --- |
+| Source per component | Over 5,000 NLOC | Identify independent state/ownership responsibilities and an extraction boundary. Above 10,000, record an extraction plan or a concrete reason to keep it together. |
+| Source per file | Over 1,000 NLOC | Inspect responsibility boundaries and embedded tests/proofs before splitting. A file move alone is not component decomposition. |
+| Owned normal dependencies | More than 5 direct dependencies | Review whether this is deliberate composition or access to another component's internals. Composition roots can justify a larger count. |
+| Adapter contract | More than 15 executable methods on one trait | Check whether all operations share one lifetime, authority and failure model. Include inherited operations when reviewing the real interface. |
+| Cross-component interface change | Any new callback family, wire operation, persisted field or dependency cycle | Record caller/provider, ownership, ordering, failure/Unknown handling, compatibility and the contract test or proof that checks it. |
+
+`CommitLog` currently declares 13 executable methods and inherits four from
+`Journal`. Its effective 17-method contract already crosses the proposed
+interface threshold. Review the journal state operations separately from
+authority, checkpoint and gateway receipt operations before adding more.
+
+A component split should reduce what each side must understand. Keep state and
+its invariants together; expose a small request/result or trait boundary. Avoid
+moving half an invariant behind callbacks or creating a cycle just to meet a
+line budget. High fan-in identifies contracts with many consumers, so changing
+those contracts needs broader compatibility review. Pub-hit growth is a prompt
+to inspect visibility, not a numerical acceptance rule.
+
+The largest files and package totals above identify where to investigate first.
+For example, `sto-core` includes inline tests, so Source LOC includes more
+than executable production code. The Masstree adapter now keeps its behavioral
+regressions in separate native integration suites.
+Candidate boundaries within the current crates are:
+
+| Current component | Candidate responsibilities to assess separately |
+| --- | --- |
+| `mako-mongodb` | Assess BSON command decoding and query evaluation separately from session state. Keep transaction admission, snapshot ownership and Raft replay behind the storage adapter. |
+| `mako-runtime` | Participant/coordinator services; journal application and checkpoint/recovery; migration host; gateway/Redis/API transport; node/configuration and CLI tools. Keep the final node wiring as a composition root. |
+| `mako-sharding` | Routing/admission; range transfer; durable migration actors; native host bindings; proof-only modules. Preserve the independent models and same-source refinement links. |
+| `sto-core` | Transaction frame and commit protocols; object capability contracts; optional specialized transaction datatypes. Preserve one owner for terminal cleanup. |
+| `sto-masstree` | STO callback forwarding and predicate observations. Keep native row storage in C++ and core tests independent of real storage. |
+| `sto-masstree-api` | Safe storage facade and affine participant workers. Preserve one ownership capsule and collect redo from the core write set. |
+| `srpc` | RPC/channel/client/server policy; reactor/fiber execution; serialization and platform leaves. Keep platform bindings independently auditable. |
+| `raft-core` and `raft-store` | Consensus transitions and their proofs; storage interface; production journal versus retained segmented-WAL inspection code. Do not count moving proof code out as reducing consensus complexity. |
+
+Before an extraction, record its current files, total NLOC, consumers and
+contract operations from the ledger. Afterward, compare both resulting owners,
+new dependencies and the operations crossing the new boundary. Run each
+component's focused tests and the relevant contract/proof checks. Performance
+qualification stays in its separate scheduled suite.
+
+## Supported storage composition
+
+The distributed application supports RocksDB with the transaction wrapper, or
+that same persistent store with optional Masstree acceleration. Both use the
+common OCC + 2PC protocol and local/Raft journal. The Masstree mode serves
+transactions from a full in-memory committed image. It writes committed
+effects to RocksDB in bounded batches and recovers the committed gap from the
+log.
+
+The earlier standalone `mako-cache` and `mrx` engines, cache-only
+`mako-engine*` facades, `mrxdb` C API, `mtx` ABI, cache benchmarks and their CI
+entry points are retired. Their generic byte-store contracts now live with the
+storage adapter in `mako-rocksdb-store`; the shared timestamp type lives in
+`sto_core::clock`. No standalone cache engine or cache feature remains in the active
+Cargo graph. The standalone RocksDB/Raft service and its separate RPC/C client
+API are also retired. Deploy the distributed runtime with one shard for the
+single-shard service case; it uses the same OCC + 2PC path and storage adapters.
+`ci/replication.sh` qualifies the shared components and the RocksDB runtime.
+
+The [retirement plan](plans/retire-standalone-caches.md) records the scope and
+validation. Historical cache reports describe their original revisions; they
+are not instructions for building the supported storage paths.
+
+## Transaction execution
+
+A `Client` identifies its coordinator shard and worker stream. Each attempt has
+a random client incarnation and an increasing attempt number. Each participant
+also issues a stream lease. The global transaction ID and participant lease are
+different identities; a lease cannot replace a transaction ID during recovery.
+
+[`Transaction::commit`](../crates/mako-runtime/src/client.rs) calls the common
+[`commit::coordinate`](../crates/sto-core/src/protocol/commit.rs) driver for any
+participant count. The Rust RocksDB API uses that client. A one-participant
+application transaction has the same locking, prepare, saved-decision and
+completion semantics as a transaction with several participants.
+
+The repository also exposes lower-level local entry points.
+[`WorkerBackend::begin` and `LocalTransaction`](../crates/mako-storage-api/src/lib.rs)
+support loading and component transactions. `sto-core::LocalCommit` retains
+local execution support for direct storage users and component tests. These entry points are
+outside the distributed application's commit path. Grouping the transaction
+manager as one architectural component does not imply those APIs have been
+removed.
+
+`Client::begin` enrolls the coordinator's local participant. Reads, scans and
+private writes use the same retained worker service on local and remote shards.
+The caller's `sto::Worker` argument still enforces database ownership and the
+public borrowing contract. It does not own the prepared transaction frame.
+
+Execution is optimistic. A transaction reads committed versions and its own
+private writes. The storage adapter records present and absent point reads and
+scan predicates. A failed operation poisons that attempt, so ignoring an
+operation error cannot commit the successful prefix of a transaction body.
+Remote writes are staged immediately as private intents. They do not acquire
+all write locks until the commit driver begins preparation.
+
+Participant membership, routes and the read/write sets stop changing before
+preparation. The coordinator includes its own shard even for an empty or
+read-only local participant. Read-only participants follow the same validation
+and decision protocol.
+
+## OCC and two-phase commit
+
+The production entry points are `sto_core::protocol::commit::coordinate`, runtime
+`client.rs::NativeEffects`, and `prepared.rs::NativeEngine`.
+
+1. **Lock every participant.** Freeze execution and acquire each participant's
+   write locks. A conflict causes cleanup before any Prepare is sent. Each
+   participant returns a timestamp proposal above its read dependencies and its
+   durability policy. The driver rejects mixed durable and volatile membership.
+2. **Register and prepare.** After every lock acknowledgement, choose the common
+   timestamp and save `Begin` at the coordinator. Send the exact frozen
+   descriptor to every participant. Each validates its point reads, absent
+   reads and scan predicates, exports owned redo, and saves `Prepare` before
+   returning Yes. Prepare publishes no committed rows.
+3. **Record the decision.** Commit requires every member's Yes vote. Otherwise
+   the coordinator chooses Abort. Its journal atomically establishes one
+   immutable decision. A lost acknowledgement means Unknown until that record
+   can be read or the identical operation retried.
+4. **Complete the decision.** Participants check the coordinator authority and
+   save completion. Commit publishes the saved intent; Abort discards it.
+   Completion is idempotent. Locks and migration pins remain until the physical
+   terminal action finishes. A native installation failure after saved Commit
+   fences the shard for recovery.
+5. **Reply to the client.** Success requires Commit acknowledgements from every
+   member. A saved Commit with missing acknowledgements is still committed and
+   returns Unknown to the caller. It must never become a retryable Abort.
+
+The lock barrier and validation round are substeps of Prepare. They do not add
+another transaction-commit phase. There is no shard-wide certification lock.
+
+For example, A reads x and writes y, while B reads y and writes x. Both cannot
+commit with their original observations: after all write locks are acquired,
+at least one final validation observes a changed version or a conflicting lock.
+The same obligation applies to absent keys and range predicates. Protecting
+only existing point rows would leave phantom cycles possible.
+
+Under the storage contract, the global lock barrier supplies a candidate serial
+position. All of the transaction's reads precede that barrier; final validation
+follows it. A conflicting writer that could invalidate an observation must
+change its version or hold protection detectable by validation. The storage
+adapter must enforce this for every writer and predicate. The upper state proof
+alone does not prove that physical storage supplies these facts.
+
+### Participant states and uncertain results
+
+| State | Meaning | May release protection without a saved decision? |
+| --- | --- | --- |
+| Executing | Collecting private intents and observations | Yes |
+| Locked | Frozen write locks acknowledged; no Yes yet | Yes |
+| Preparing | Validated intent exists; prepare append may have succeeded | No |
+| Prepared | Prepare is saved and Yes can be returned | No |
+| Committed / Aborted | Saved outcome physically completed | Protection has been released |
+
+Preparing is necessary because a storage error can follow persistence. A
+participant must not treat a lost prepare acknowledgement as proof that it never
+voted Yes. Higher terms, new stream claims, delayed ordinary Abort messages and
+listener teardown cannot discard Preparing or Prepared work.
+
+`Transaction::id()` exposes the stable ID. `Client::resolve(store, id)` resolves
+the client's last registered attempt, reads or establishes the authoritative
+decision, and retries completion without running the transaction body again.
+It clears the client's fence only after every participant acknowledges that
+outcome. A missing registration or unavailable authority remains Unknown.
+
+## Durability and recovery
+
+All three backends implement `CommitLog: Journal`. The shared contract includes
+journal apply/lookup, immutable decisions, durability reporting, admission,
+readiness and shutdown. Every backend owns its journal; the store never supplies
+a hidden memory fallback.
+
+| Implementation | Use | Storage |
+| --- | --- | --- |
+| `MemoryLog` | Isolated tests and explicit volatile native test fixtures | Memory only, with no restart guarantee |
+| `LocalLog` | Production without Raft | Local RocksDB log |
+| `ReplicatedLog` | Production with Raft | Raft-ordered RocksDB log |
+
+`MemoryLog` lives in `sto_core::protocol::journal` and has no native backend dependencies.
+Native test configuration must opt into it with `volatile: true`. `LocalLog`
+and `ReplicatedLog` live in `mako_runtime::log`; they are typed specializations
+of one implementation, accepting only their respective local or Raft config.
+Both submit the same application command bytes and call the same state machine.
+The upper protocol uses their backend-independent `Journal` contract.
+
+Each participating shard chooses one journal policy:
+
+| Policy | Journal acknowledgement | Restart guarantee |
+| --- | --- | --- |
+| Volatile | In-memory transition | None |
+| Local persistent | Synchronous RocksDB log append and committed state-machine application | Local process restart |
+| Replicated | Current Raft authority and applied committed record, with synchronous durable storage | Recovery from the surviving committed replica prefix |
+
+A configuration with synchronous writes disabled cannot advertise durable
+transactions. All members of a transaction must agree on the durability policy.
+
+Both production modes use `<log-root>/log/base` for the ordered RocksDB log.
+The configured `engine.directory` holds the common applied RocksDB state.
+The `kind: masstree` compatibility spelling derives `<log-root>/data`. The log stores index/term/payload
+entries, hard state, committed prefix, durable sequence, snapshot boundary and
+exact authority metadata in one versioned format. Raft additionally uses the
+vote and election-term fields. RocksDB WAL is enabled; synchronous atomic
+batches supply the default durability barrier. The production Raft host no longer
+uses a separate segmented WAL.
+
+The common keys are `f` (format version), `a` (exact authority and sync policy),
+`i` (store identity), `h` (term, vote and committed index), `c` (durable transition
+sequence), `s` (snapshot boundary/reference), and `e` followed by a big-endian
+index (entry). Entry values contain a little-endian term and a tagged payload:
+`0` is a no-op; `1` precedes application command bytes. Local mode uses term 1
+and no vote. The shared store validates transitions before persisting them.
+
+A local append atomically saves its command and advances the committed prefix,
+then calls the application state machine. Raft saves entries and advances that
+prefix only through its consensus decisions. In either mode, recovery replays
+committed commands above the application's saved position. Failure after a saved
+command fences the driver until recovery, preserving an uncertain or committed
+outcome. Append alone cannot make an uncommitted Raft suffix visible.
+
+Sharing bytes does not make local and replicated authority interchangeable.
+Reopen checks the exact mode, group/membership and sync policy. Changing a
+configuration cannot turn an old Raft suffix into local committed data.
+
+The journal records `Begin`, `Prepare`, `Decide` and `Complete`. A prepare stores
+the full descriptor, final row intents and any gateway receipt. Completion
+records committed rows, the participant outcome and the gateway receipt. The
+direct adapter persists them immediately; the Masstree path batches them into
+RocksDB while the committed log covers the gap. Prepared rows stay separate from committed rows.
+The descriptor binds protocol version, transaction ID, common timestamp,
+membership, participant leases and recovery endpoints.
+
+Before foreground admission after startup or a leadership change, the service
+loads unresolved prepares and reconstructs their native write protection. It
+compares reconstructed redo with the saved intent. A mismatch fences the shard;
+it does not turn a promised Commit into an Abort. Only after all unresolved
+intents have been protected can new transactions execute.
+
+A coordinator authority can save Abort for a still-pending registration. This
+races atomically with the foreground Commit writer: whichever decision is saved
+first remains authoritative. A participant cannot make that choice on its own.
+If the coordinator is unreachable, prepared work blocks until authority returns.
+
+Retained workers retry resolution after inactivity. Unprepared work may expire
+and abort after 30 seconds without progress. Preparing and Prepared work instead
+ask the coordinator to resolve the decision. Recovery retries preserve the
+same ID and intent; no timeout authorizes an autonomous prepared abort.
+
+A former leader with active native transactions can fail closed when a different
+leader's committed prefix reaches it. Restart reconstructs its state from the
+durable authority. This is a conservative availability limit of the native
+adapter, not a second way to choose transaction outcomes.
+
+Closing an RPC listener preserves prepared workers in the `Store`. Explicit
+shard shutdown joins those workers and closes their native scopes. Durable
+records survive and must be recovered before serving again. Volatile mode loses
+its state on process shutdown. Terminal journal entries currently have no
+reclamation policy; removing them without a stale-request fence is unsafe.
+Both local and Raft logs trim a covered prefix after durable checkpoint
+publication. Protocol records and receipts remain in that checkpoint until a
+separate safe reclamation protocol exists.
+
+The shared log directory format is `mako-rocks-log/1`. Only the current native
+RocksDB row layout and transaction-journal commands are supported. Retired row
+mirrors, file-only checkpoints, prefixed-key directories, row-command journals
+and the C++ WAL have no compatibility reader or upgrade tool. Startup rejects
+unsupported layouts while leaving their files intact. Use fresh Mako directories
+when developing across incompatible format changes. Mixed old/new protocol
+operation is unsupported.
+
+Local logs reclaim obsolete checkpoint generations and abandoned attempts only
+after validating recovered authority or flushing the replacement snapshot
+reference. The current checkpoint remains intact. Raft retirement separately
+waits for outgoing snapshot streams to release their image leases. Both
+transaction adapters use the same native RocksDB checkpoint format. Protocol decisions, receipts and replay fingerprints
+remain retained until a separate stale-request-safe garbage collection protocol
+exists.
+
+## RocksDB with optional Masstree
+
+RocksDB is the final data store in both configurations. Select the transaction
+adapter with one flag and keep the data and log directories unchanged:
+
+```yaml
+engine:
+  kind: rocksdb
+  directory: /data/shard/data
+  masstree: true # false uses the direct RocksDB STO adapter
+persistence:
+  directory: /data/shard
+  create: false
+  sync_writes: true
+```
+
+The direct adapter applies each committed command atomically to RocksDB. With
+Masstree enabled, its STO adapter serves transactions from a full in-memory
+committed image. Each transaction still saves its Prepare and decision through
+LocalLog or ReplicatedLog. Already committed effects accumulate in bounded
+batches for RocksDB. No second validation or transaction decision occurs during
+materialization. Undecided Prepare rows remain invisible.
+
+The default flush targets are 128 log records, 8 MiB of estimated buffered data,
+50,000 row effects, or a 100 ms timer. A single legal command larger than a target
+flushes alone. Checkpoints and orderly shutdown also flush. A failed or uncertain
+flush fences admission, leaving recovery to the committed log.
+
+Let C be the committed log position, A the applied application position and D the
+materialized RocksDB position. Healthy application cuts satisfy D <= A <= C. Direct mode
+keeps D = A; Masstree can have D < A. Each RocksDB batch atomically saves its rows,
+tombstones, logical versions, protocol metadata, receipts, replay identities and
+D. A checkpoint pauses committed publication, flushes D to A, then creates and
+publishes the native RocksDB snapshot before the host trims covered log entries.
+This includes a saved Complete even if its affine worker has not installed yet.
+
+Recovery loads the RocksDB base and replays the committed log suffix above D.
+Masstree reconstructs its in-memory image before restoring unresolved prepares,
+write protection and migration pins. Previous RAM progress never authorizes
+skipping replay. The two modes use the same owner/schema identity and checkpoint
+format. Compatible replicas in one Raft group may use different adapters.
+
+Stop the node, change only `masstree`, and restart with `create: false` to switch
+modes. No conversion or data copy is required. This is a restart toggle; it does
+not add live switching, eviction or lazy cache misses. Masstree must fit the full
+committed image in RAM. Old file-only Masstree stores are unsupported. The [adjustment plan](plans/rocksdb-optional-masstree.md) tracks the change.
+
+## Gateway and application APIs
+
+The gateway commits each storage operation independently. Session grouping does
+not undo already committed operations. Redis MULTI/EXEC uses the distributed
+transaction client instead.
+
+Gateway writes, reads, unsuccessful inserts and missing-key deletes all use the
+same OCC + 2PC driver. The saved prepare includes the exact response. Completion
+persists that response with the row effects, allowing an identical gateway
+request to recover its result after a lost reply or failover. Reusing a gateway
+identity with another payload is rejected. A pending prepared gateway operation
+returns Unknown and cannot be executed as a fresh operation.
+
+The native SDK accepts owned keys and values. Routed requests include the table,
+owner and ownership generation. Paged scans verify cursor identity, ordering,
+bounds, explicit EOF and snapshot provenance before returning rows to the caller.
+Transaction resource and wire limits remain enforced independently of the scan
+page size. A durable prepare record is limited to 32 MiB including its keys and
+transaction metadata. Application RPCs and local/Raft journal commands allow
+32 MiB plus 64 KiB for outer envelopes. Volatile prepared intents may aggregate
+bounded messages up to 128 MiB. The durable Redis command-data limit remains
+2 MiB; the native RocksDB API's limits are documented below.
+
+## Rust RocksDB compatibility
+
+`crates/mako-rocksdb` provides a Rust API subset modeled on the community
+[`rocksdb` crate 0.25.0](https://github.com/rust-rocksdb/rust-rocksdb/tree/v0.25.0).
+Its `OptimisticTransactionDB` and `DB` alias run Mako's distributed OCC + 2PC.
+Every committed write reaches the configured local or Raft decision log.
+The API supports direct RocksDB and RocksDB with optional Masstree through the
+same types and methods. It does not introduce another native RocksDB binding.
+
+Enable the `rocksdb-engine` Cargo feature. Enable `masstree-engine` as well to
+allow `Options::set_masstree(true)`. With default features disabled, the crate
+contains only the facade and backend contracts, which the fast upper gate tests
+without RocksDB, Masstree, SRPC or Raft.
+
+Concrete integration tests enable `native-fixtures` to create and inspect files
+with the upstream `rocksdb` crate. The native and RocksDB runtime CMake test
+targets enable it explicitly. It is absent from ordinary facade builds and the
+upper gate, so fixture dependencies cannot pull a native engine into that gate.
+
+```rust
+use mako_rocksdb::{OptimisticTransactionDB, Options};
+
+let mut options = Options::default();
+options.create_if_missing(true);
+let db = OptimisticTransactionDB::open(&options, "/data/mako")?;
+let tx = db.transaction();
+tx.put(b"account:alice", b"100")?;
+tx.put(b"account:bob", b"200")?;
+tx.commit()?;
+assert_eq!(db.get(b"account:alice")?, Some(b"100".to_vec()));
+```
+
+`open` starts a durable single-shard node with four concurrent transaction
+streams by default. `open_default` enables creation. `open_cf` accepts the full
+set of column-family names and includes `default` automatically. Reopening must
+supply the same family set; order does not matter. Names map to stable raw table
+IDs. `set_error_if_exists` and `create_if_missing` are enforced. These methods create the native layout described below and can adopt a stopped
+ordinary RocksDB database. Existing column-family names, keys and values retain
+their application encoding. Opening an existing database does not require
+`create_if_missing`; `open_cf` must name its complete user-family set. Old Mako
+prefixed-key directories are unsupported; there is no upgrade tool.
+
+For distributed deployments, `DB::open_config(MakoConfig)` starts and owns one
+shard using the existing runtime configuration. Raw governed or static tables
+become named column families, including a required `default` table. Opening
+returns once the listener starts, so replicas can be started before a quorum
+forms. `ready()` reports recovered coordinator authority on this handle;
+`wait_ready(Duration)` waits with a deadline. Followers stay open and replicate
+while not ready to coordinate transactions. Single-node `open` waits for readiness. Configure
+all shard peers, the same schema and worker count on every shard, and local
+persistence or Raft with synchronous durability. Warehouse tables and the
+runtime's origin-local `replicated` table kind are rejected by this API. The
+`replication` node setting still enables the normal Raft log. Point operations
+and scans use the transaction's captured migration routing epoch.
+
+The [compiled example](../crates/mako-rocksdb/examples/rocksdb_transactions.rs)
+shows transactions and batches across column families. In the build container:
+
+```sh
+cargo run --locked --manifest-path crates/Cargo.toml -p mako-rocksdb \
+  --features rocksdb-engine --example rocksdb_transactions -- /tmp/mako-api
+```
+
+Use the normal native build environment and `--features masstree-engine` to add
+`--masstree` to the example's arguments. The same directory can be reopened with
+that flag enabled or disabled.
+
+### Native RocksDB directories and adoption
+
+Both direct RocksDB and optional Masstree persist user rows in native column
+families. Application keys have no Mako prefix or table ID; values have no Mako
+envelope. The `__mako_internal_v2` family holds the catalog, conflict generations,
+logical timestamps, deletion history, protocol records and applied-log position.
+One native `WriteBatch` atomically updates rows and metadata across families.
+Snapshots and checkpoints cover every family. Runtime features such as migration
+may also create internal table families; the public API exposes its configured
+application families. The row format is `STORDB03`, or `STORDBA3` for weak async
+component configurations. The distributed facade requires synchronous logging.
+
+First opening a plain database validates its family set and visible rows. A
+second bounded scan initializes metadata and an initial-state digest. User
+records are not re-encoded. Startup takes time proportional to the data size;
+Masstree also loads the working image into memory. The previous writer must be
+stopped throughout adoption. An active native writer, incompatible comparator,
+reserved metadata family, malformed database, key above 1 MiB, or value
+above 16 MiB causes an explicit error. Custom merge operators,
+user-defined timestamp comparators and TTL semantics are unsupported.
+
+Adoption persists its identity before moving the directory or writing metadata.
+No transactions run before publication. A process crash during the move,
+metadata scan or publication can resume with the same schema. Missing metadata
+on an established Mako database is corruption, never permission to adopt it again.
+Failed preflight leaves the original database retryable with corrected options.
+The runtime removes the bootstrap marker after establishing durable journal
+ownership. A later missing journal is an error.
+
+Checkpoint installation still replaces whole generations. The public native
+path is a relative symlink to the selected generation in a sibling control
+directory. Adoption renames the original directory into it on the same
+filesystem, preserving its user records. For `DB::open_cf` at `/data/orders`:
+
+```text
+/data/orders -> orders.mako/generation-0
+/data/orders.mako/
+  CURRENT                Mako generation selector
+  LOCK                   Mako database lease
+  ADOPTING               retained until initial journal ownership is established
+  generation-0/          native CURRENT, MANIFEST, SST and WAL files
+  install-<index>-<term>/ installed native checkpoint, when needed
+  node/log/              shared local or replicated journal
+```
+
+Publication switches the selector and link; recovery repairs an interrupted
+link update. Native handles open the resolved generation. Mako keeps old
+files until their snapshot leases end. In explicit node configurations,
+`engine.directory` is the public data path, its sibling `.mako` directory
+controls generations, and the configured persistence/replication directory
+continues to locate the journal.
+
+Use ordinary RocksDB readers on a stopped database or an exported checkpoint.
+Read-only openers can select the user families; read-write openers must include
+all families, including metadata. Once adopted, mutations must go through Mako.
+Copying only the public symlink is not a backup: retain the selected generation,
+control state and journal together. With Masstree, native readers see the
+materialized prefix. Runtime `flush()` or checkpointing drains the committed
+gap; recovery uses the journal after interrupted shutdown.
+
+For Raft bootstrap, seed every replica from the same stopped plain RocksDB image
+or a RocksDB checkpoint of that image before starting the group. A digest of initial table
+identities and contents binds peer messages and both local and replicated journal
+identities. Pairing a seed with another database's journal is rejected. Different
+seeds cannot vote or append to each other's group. This version requires
+pre-seeding replicas; it does not distribute a leader-only seed automatically.
+Subsequent replication, snapshots and failover use the normal Raft path. For
+multiple shards, initial rows must belong to the configured shard; bootstrap
+rejects populated families owned by another shard. Adopted rows can later move
+through transactional migration.
+
+This file layout preserves Mako's OCC+2PC semantics. Distributed timestamps,
+ownership and recovery records remain Mako metadata. LocalLog and ReplicatedLog
+keep `mako-rocks-log/1`. Raft peer envelopes now use version 3 for synchronous
+and version 4 for asynchronous groups to bind the initial state; upgrade every
+replica together. See the [implementation plan](plans/native-rocksdb-layout.md).
+The [qualification record](testing/native-rocksdb-layout/README.md) records the
+original storage, recovery and engine-free verification results. The
+[current-format cleanup](plans/drop-old-mako-formats.md) retires its old-format
+conversion work.
+
+### Supported operations and options
+
+| API | Behavior |
+| --- | --- |
+| DB `get`, `put`, `delete`, and their `_cf` / `_opt` variants | Ordinary calls are certified distributed transactions. Snapshot read options select read-only historical access. Deleting an absent key succeeds. |
+| `transaction`, `transaction_opt` | Shared-reference transaction methods with consuming `commit`. A transaction starts on its first operation. |
+| Transaction `get`, `get_cf`, read-option variants, `get_for_update`, `get_for_update_cf` | Reads include staged writes. Both exclusive settings record OCC dependencies; write locks are acquired at prepare. |
+| Transaction `put`, `put_cf`, `delete`, `delete_cf` | Stage work until commit. An operation error poisons the attempt even if the application ignores it. |
+| `rollback` and Drop | Abort staged work. Successful explicit rollback allows reuse as a new attempt. Uncertain cleanup stays fenced. |
+| `multi_get` on DB or transaction | Preserve key order, duplicates and missing values. DB multi-get returns errors for all keys if final certification fails. |
+| `WriteBatch`, `write`, `write_opt` | Ordered puts and deletes commit atomically across families and shards. A foreign handle or invalid batch rejects the batch. |
+| `iterator`, `iterator_opt`, `iterator_cf`, `iterator_cf_opt` | Bytewise Start, End and From seek modes, forward or reverse. ReadOptions provide inclusive lower and exclusive upper bounds. |
+| `snapshot`, `SnapshotWithThreadMode`, `Snapshot` | Read-only HLC snapshots with gets, CF reads, multi-gets and iterators. The boundary is relaxed, not globally closed. |
+| `ReadOptions::set_snapshot` | Applies a DB-bound snapshot to DB gets and iterators. Using it inside a transaction returns NotSupported. |
+| `raw_iterator`, `_opt`, `_cf`, `_cf_opt` on DB or snapshot | Paged traversal with seek, seek-for-prev, next/prev, valid, item/key/value and status. Each page is bounded; a range can exceed the collected iterator limits. |
+| `WriteOptions::set_sync` | Both values use synchronous durability. The facade does not weaken the configured durable log. |
+| `WriteOptions::disable_wal` | `false` is accepted; `true` returns NotSupported before work starts. |
+| `OptimisticTransactionOptions::set_snapshot` | `false` is accepted; `true` returns NotSupported. |
+| `Options::set_max_transactions` | Mako extension for the single-node coordinator stream limit. Distributed configuration uses `workers`. |
+
+Only listed methods and options are supported. There is no pessimistic
+`TransactionDB` alias, strongly consistent snapshot, savepoint, merge operator,
+zero-copy pinned reads, dynamic column-family creation/deletion, SST import/export, custom
+comparator or RocksDB tuning facade. Unsupported methods are absent, and
+unsupported values of implemented options return an error. For `transaction_opt`,
+that error is reported by the first operation or commit. No C/C++ public
+compatibility layer is included.
+
+Collected `iterator*` methods eagerly collect at most 4,096 rows and 32 MiB. Exceeding either limit
+returns an Incomplete item, never a successful truncated range. Use narrower
+bounds for larger scans. An ordinary DB iterator certifies its read transaction before
+returning rows. A transaction iterator leaves final certification to commit;
+its buffered rows do not change after later writes in that transaction. Iterators
+can themselves yield errors, so collect or handle their `Result` items.
+Direct RocksDB keys are limited to 1 MiB and values to 16 MiB. The optional
+Masstree engine retains its native 1 KiB key limit and cannot open images with
+larger keys. Cloud uses the direct RocksDB engine. Batches are limited
+to 10,000 operations and 32 MiB of key/value bytes. A durable participant's
+encoded prepare record must fit in 32 MiB, including metadata, so a batch can
+fail below the logical byte limit. An explicit transaction also limits cumulative
+staged key/value bytes per participant to 32 MiB; rewriting a key consumes that
+budget again. Over-budget work fails without committing a partial transaction.
+
+### Mako Cloud integration
+
+Cloud uses this Rust facade for its RocksDB-owned services and keeps SQLite for control state. Conditional writes use ordinary OCC+2PC without `set_snapshot(true)`. Cloud retries definite aborts and resolves unknown commits by saved identity; an unresolved result prevents further writes. Its read views advertise retained HLC versions without a globally closed or atomic cross-key snapshot.
+
+`DB::property_int_value` forwards native RocksDB health properties through the storage contract. Unknown names return `None`; unsupported backends return an error. Native opening enables fsync, paranoid checks and WAL tracking. Cloud owns both the native image and adjacent Mako recovery directory on one persistent volume.
+
+Physical database backup/restore is retired in Cloud for both RocksDB and SQLite. The facade intentionally has no public RocksDB `Checkpoint` API. Internal Raft snapshots, Masstree materialization checkpoints and SQLite WAL checkpointing remain recovery mechanisms. Development qualification exercises Cloud storage and domain behavior; performance and soak campaigns are separate.
+
+The [compatibility qualification](testing/mako-cloud-compatibility/README.md)
+records the paired Cloud/engine tests and proof results. This development gate
+runs separately from production performance and soak qualification.
+
+### Read-only snapshots
+
+`db.snapshot()` returns `SnapshotWithThreadMode<'_, OptimisticTransactionDB>`.
+Its `get`, `get_cf`, `multi_get`, `multi_get_cf`, iterator and raw-iterator
+methods have the corresponding `_opt` variants. `Snapshot` is an alias.
+The Mako extension `snapshot.timestamp()` returns the full HLC boundary.
+Snapshot construction has the upstream infallible shape; an admission or clock
+error is retained and returned by reads and `timestamp()`.
+
+```rust
+let snapshot = db.snapshot();
+db.put(b"account:alice", b"150")?;
+let before = snapshot.get(b"account:alice")?;
+
+let mut read = mako_rocksdb::ReadOptions::default();
+read.set_snapshot(&snapshot);
+let through_options = db.get_opt(b"account:alice", &read)?;
+
+let mut rows = snapshot.raw_iterator_opt(read);
+rows.seek(b"account:");
+while let Some((key, value)) = rows.item() {
+    println!("{key:?}: {value:?}");
+    rows.next();
+}
+rows.status()?;
+```
+
+Each read selects the newest available committed version whose HLC is at or
+below the captured boundary. Updates add versions and deletes add tombstones.
+Uncommitted private writes are invisible. An HLC is not a globally closed
+commit boundary: a delayed commit with an earlier HLC may become visible on a
+later read. Multi-gets and scans can therefore reflect publication at different
+moments, and no atomic cross-shard view or repeatable read is promised. Iterator
+rows are buffered once and remain unchanged while that iterator is traversed.
+
+Both engine modes persist full historical values in RocksDB's internal metadata
+family, atomically with current rows, tombstones and the applied log prefix.
+Raw user keys and values keep their native layout. Masstree snapshot reads flush
+pending committed materialization, then read this same RocksDB history. Durable
+history survives local/Raft recovery, checkpoints and engine switches. Adopted
+native rows become the initial version; adoption cannot reconstruct older
+RocksDB values that were already discarded.
+
+Snapshot handles do not reserve transaction lanes or migration pins between
+reads. Each read obtains normal authority/range protection and releases its
+read-only attempt with rollback. Historical requests cannot acquire a 2PC vote
+or join writes. `OptimisticTransactionOptions::set_snapshot(true)` remains
+unsupported. `ReadOptions` owns its snapshot boundary, so it remains usable
+after the snapshot object is dropped, but a different or reopened DB handle
+rejects it. Migration currently transfers latest rows only. A routing generation
+change invalidates existing handles with TryAgain; create a new snapshot.
+
+This first version retains history indefinitely. Every committed value consumes
+additional metadata space; there is no history garbage collection or retention
+setting. Raw iterators retain one checked protocol page at a time, using the same HLC and routing generation throughout. Short pages are not EOF; forward and reverse continuation exclude the last binary key. They start invalid
+until a seek, and `status()` retains errors instead of reporting success at EOF.
+This is Rust API compatibility for the listed methods, with the relaxed semantics
+above. It is not RocksDB's strongly consistent local snapshot guarantee.
+
+The [snapshot plan](plans/rocksdb-snapshots.md) and
+[qualification record](testing/rocksdb-snapshots/README.md) describe the checks.
+The facade has engine-free contract tests. Historical selection and persistence
+have isolated RocksDB tests, with native runtime tests for routing, recovery,
+engine switching and refusal to mix snapshots with writes. These historical
+read implementations are ordinary Rust; the existing Verus proofs still cover
+OCC+2PC and migration decisions under their contracts.
+
+### Larger native values
+
+Both direct RocksDB and optional Masstree accept binary values up to 16 MiB.
+A value remains one ordinary RocksDB user row. Transport, log and checkpoint
+handling do not create chunk keys or encode a wrapper inside the user value.
+Opening an existing native RocksDB database applies the same value limit.
+
+| Boundary | Limit |
+| --- | ---: |
+| User key / value | 1 MiB direct RocksDB, 1 KiB Masstree / 16 MiB |
+| Encoded durable prepare, per participant | 32 MiB including metadata |
+| Application RPC / local or replicated log payload | 32 MiB + 64 KiB |
+| Raft transport frame | 64 MiB - 64 KiB, below SRPC's frame ceiling |
+| Routed scan page | 64 rows, at most 17 MiB + 2 KiB |
+| Collected Rust API iterator | 4,096 rows / 32 MiB of keys and values |
+| Migration copy page | 1 MiB target, at most 17 MiB + 64 KiB |
+
+Scan and recovery pages stop by bytes as well as row count. A maximum-size row
+fits by itself and advances the exclusive cursor; an oversized row or collection
+is an error, never a successful end-of-range indication. Runtime scans retain
+one lookahead row instead of collecting a row-count-sized batch of large values.
+Checkpoint export also bounds bytes before copying native buffers into Rust.
+
+Application RPC ingress and egress, participant dispatch, Raft proposal admission
+and Raft ingress each have a 128 MiB payload budget in addition to existing queue
+counts. Reservations follow queued work and release on response or rejection.
+These are admission budgets, not a bound on the database working image or retained
+prepared state. A prepared transaction continues to hold its protection until its
+saved decision is resolved. Registry and configuration limits stay at 4 MiB.
+
+Bulk migration operations allow 30 seconds for transfer and durable row I/O;
+ordinary control and discovery requests keep their three-second deadline.
+A timeout cannot certify completion. Retried work retains its migration identity.
+Byte-buffer serialization and the checked sharding codec use bulk copies with
+the same encoded bytes and ordering/cursor contracts.
+
+The isolated `protocol_large_values` suite checks the 64 KiB boundary, 1 MiB and
+16 MiB values, an exactly full encoded prepare, one-byte overflow and preservation
+of the bincode layout. Native API cases separately cover ordinary RocksDB
+adoption, both engines, near-32 MiB atomic writes, process-kill recovery, engine
+switching, three-replica leader loss and migration with forward/reverse scans.
+The maximum-value native fixtures include incompressible binary data. The usual
+upper gate remains independent of concrete engines. See the
+[implementation plan](plans/large-values.md) for qualification evidence.
+
+### Isolation and uncertain results
+
+All Mako transaction reads, absence observations and ranges participate in OCC
+validation after the global write-lock barrier. This differs from plain reads in
+RocksDB's optimistic transaction API. It does not provide an MVCC view fixed at
+transaction creation. Values read during a transaction become certified only
+when commit succeeds. The facade adds no automatic transaction retry.
+
+DB is Send + Sync. A transaction is Send and not Sync. Internal threads own
+native workers and SRPC listeners, and the handle joins them during cleanup.
+Each started transaction reserves one coordinator stream until its terminal
+result is received. Exhausting the limit returns Busy rather than waiting while
+the same caller may hold another transaction.
+
+Busy reports a conflict or occupied stream. TryAgain reports changed routing or
+unavailable authority. An UnknownCommit error carries `transaction_id()` when an
+attempt exists. Save that identity and call `db.resolve(id)` against its
+coordinator. Resolution completes the recorded Commit or Abort at every
+participant and never reruns application code. It also works after reopening
+the coordinator with the same durable data. A missing registration stays unknown;
+it does not authorize treating the attempt as aborted. A lost commit reply keeps
+its stream unavailable until resolution succeeds.
+
+`pending_transactions()` lists uncertain results and failed Drop cleanup seen by
+this DB handle. The list itself is not persistent. Keep returned identities in
+the application if they must survive application restart. Resolution refuses a
+stream with a live transaction. Preserve an ID before commit with
+`tx.transaction_id()` after the first operation, or obtain it from the error.
+
+The retired `mrxdb_rocksdb_compat.h` cache API did not supply these
+distributed transaction semantics. The [implementation plan](plans/rust-rocksdb-api.md)
+records the completed work. The [qualification record](testing/rust-rocksdb-api-2026-11-25/README.md)
+contains the upper, native, sanitizer and build results. The final upper gate
+completed in 159 seconds on 32 CPUs, including the facade contract tests.
+
+## Standalone cluster manager
+
+`mako_manager` runs as a separate process. It owns the configured cluster
+catalog, shard endpoints, routing publication and durable migration decisions.
+Data shard zero is an ordinary data shard. Each application can embed a data
+shard using `mako-rocksdb`; `mako_node` remains a process wrapper for that same
+runtime. The manager has no user-row database, transaction participant or
+Masstree. Its dedicated build requires Rust SRPC and the RocksDB local/Raft log.
+
+```text
+                   mako_manager process/group
+                   catalog, registry, routes, migration decisions
+                          /              \
+                  control RPC          control RPC
+                       /                  \
+           Application + shard 0 <----> Application + shard 1
+           Rust RocksDB API             Rust RocksDB API
+           Distributed STO              Distributed STO
+           RocksDB [+ Masstree]         RocksDB [+ Masstree]
+                     direct transaction and row-transfer RPC
+```
+
+![Processes at run time: clients reach a data shard, data shards run two-phase commit and row transfer among themselves, and the manager exchanges registry and migration messages with each shard](figures/mako-runtime-processes.svg)
+
+The figure shows one data shard in detail and names the messages on each path.
+A transaction is coordinated inside a data shard and reaches the other shards
+directly; the manager is not on that path. Shard A exchanges the same messages
+with the manager as shard B. Every arrow between Mako programs is SRPC. Redis
+clients speak RESP over TCP to the listener that `mako_redis` opens beside the
+shard it hosts.
+
+The manager reuses the existing verified migration coordinator. Its host
+interface supplies current quorum authority, atomic metadata batches and peer
+RPC. Metadata batches are proposed to `raft_host::LocalHost` or
+`raft_host::Host` and applied by the manager's own state machine. Both hosts
+store the common journal format in RocksDB. The manager does not use the data
+shards' `LocalLog` or `ReplicatedLog`. Ordered replay reconstructs the metadata
+map. Checkpoints retain its
+exact applied position, cluster identity and checksum before the host trims the
+journal. Revision checks prevent delayed writes from replacing newer actor
+state. A successful batch must also have an application receipt at its own log
+position. An uncertain result fences the actor until authoritative recovery.
+
+Data shards retain the verified migration participant, transaction journals,
+range guards and ownership generations. The manager directs transfer operations;
+rows travel between data shards. Before an administrative migration reports
+completion, both participants acknowledge completion and every Active or Draining
+shard acknowledges the published routing snapshot. Normal transactions use cached routing and direct
+OCC+2PC RPC; their coordinator is the initiating data shard. They do not ask the
+manager for each operation or decision.
+
+Established shards can continue transactions on valid ownership while the
+manager is unavailable. New discovery and control changes wait for manager
+availability. Frozen ranges and prepared transactions retain their protection.
+A manager leader must confirm fresh quorum authority before serving metadata or
+advancing control state. Losing quorum cannot authorize an Abort of a saved
+Commit. The new leader restores and resumes the recorded migration.
+
+### Starting the manager and an embedded shard
+
+A minimal manager configuration for one data shard is:
+
+```json
+{
+  "cluster": "example",
+  "listen": "127.0.0.1:7000",
+  "directory": "/var/lib/mako/manager",
+  "create": true,
+  "manifest": {
+    "nodes": 1,
+    "workers": 2,
+    "tables": [{"id": 1, "name": "default", "kind": "governed", "warehouse": false, "initial_owner": 0}],
+    "peers": {"0": "127.0.0.1:7100"}
+  }
+}
+```
+
+Start it with `mako_manager --config manager.json`. On restart set `create` to
+false. The process prints `MAKO_MANAGER_LISTEN` after binding and
+`MAKO_MANAGER_READY` after recovering authority. It handles SIGINT/SIGTERM and
+supports `--exit-on-stdin-close` for a supervising launcher.
+Replicated followers remain listening on standby without a readiness deadline;
+only the authoritative leader announces READY.
+
+```rust,ignore
+use mako_rocksdb::{DB, ManagerConnection, Options};
+let mut options = Options::default();
+options.create_if_missing(true);
+let db = DB::open_shard(
+    &options, "/var/lib/mako/shard-0", 0, "127.0.0.1:7100".into(),
+    ManagerConnection {
+        cluster: "example".into(),
+        endpoints: vec!["127.0.0.1:7000".into()],
+    },
+)?;
+// Start all configured shards before waiting for cluster readiness.
+db.wait_ready(std::time::Duration::from_secs(30))?;
+db.put(b"key", b"value")?;
+```
+
+`open_shard` adopts supported ordinary RocksDB files as well as creating a new
+database. The manager supplies column families, topology and the common worker
+stream count. `Options::max_transactions` continues to configure standalone
+`open`/`open_cf`; managed shards use the manifest's worker count. The application
+owns its shard's background workers, RPC listener and storage lifetime.
+`DB::open` and `open_cf` retain fixed single-node operation without a manager.
+Fixed-topology low-level configurations can also omit management; they have no
+migration coordinator, including on shard zero.
+
+Managed `mako_node` and workload configurations carry
+`"manager": {"cluster": "example", "endpoints": ["127.0.0.1:7000"]}`.
+Discovery checks the cluster identity, registered listen endpoint, durability
+mode and replica group before opening local files. Workload CLI topology mode
+accepts `--manager ADDRESS --cluster NAME`. The native example launcher starts
+and joins a separate manager automatically and preserves endpoints for restart.
+
+For a replicated manager, run three manager processes with distinct local
+`directory` and client `listen` addresses. Each configuration adds
+`replication: {group, id, listen, peers: [{id, address}, ...]}`. Here `listen`
+and peer addresses are Raft endpoints. Cluster name and manifest must match
+across replicas; clients list all manager service endpoints. Manager replication
+is independent of data-shard replication.
+
+The bootstrap manifest fixes the catalog, warehouse geometry, worker count and
+initial identities. Keep that manifest unchanged on restart. Logical membership
+subsequently changes through the durable registry described below. Each shard's
+replica group can change through the live replica controls below. Automatic
+balancing remains separate work. Managers use the same trusted-network assumption as the data
+RPC services; administration does not provide tenant authentication.
+Existing shard-zero migration-control journals are not automatically converted
+into a new manager authority. Use a fresh managed deployment; old format
+compatibility remains outside the development contract.
+
+### Administration and test boundaries
+
+`mako_admin begin|poll|abort` uses the manager address and requires
+`--cluster NAME`. Intent client/sequence IDs remain stable across retries.
+`mako_admin checkpoint ADDRESS OWNER` continues to target a data shard.
+
+Coordinator and participant proofs remain in the sharding component and run
+without concrete engines. Manager host/checkpoint contracts are covered by
+separate tests. Real process cases cover manager outage, native RocksDB adoption,
+local and Raft manager recovery, stale-leader fencing, and migration Commit
+recovery after loss of manager or data-shard leaders. No performance gate is
+added to compilation or everyday protocol checks.
+The [qualification record](testing/standalone-manager/README.md) lists the
+147 native cases, proof results, process failures and build isolation checks.
+
+## Dynamic shard registry
+
+The manager can register, activate, drain and remove logical shards while other
+shards and embedded RocksDB API instances keep running. The registry is separate
+from the immutable bootstrap catalog. Adding shard 1 to a deployment bootstrapped
+with `nodes: 1` does not change table IDs, log IDs or warehouse counts. Existing
+ranges move through the normal migration protocol. No application restart or
+replacement of the manager's bootstrap JSON is required.
+
+| Phase | New local coordinators | New participant work | Placement |
+|---|---|---|---|
+| Joining, 0 | Closed | Closed | Start/recover the registered host, then activate |
+| Active, 1 | Open | Open | May send or receive ranges |
+| Draining, 2 | Closed | Open | May send remaining ranges to an Active shard |
+| Removing, 3 | Closed | Closed | Wait for retained transaction obligations |
+| Removed, 4 | Closed | Closed | Keep identity and durable history as a tombstone |
+
+Drain is irreversible. Transactions already admitted keep their protections and
+may finish. A transaction from a draining coordinator that tries to enlist a new
+remote participant can be rejected and must abort safely. An Active coordinator
+can still use a Draining shard as a participant. The gateway's single-key API
+forwards coordination to the key's owner, so requests to that owner pause while
+it drains; embedded distributed transactions can coordinate on another Active
+shard. A gateway can still proxy requests for another owner.
+
+`Remove` requires zero governed range ownership and no active migration. It first
+persists Removing and closes admission at the target. The manager then requires
+an epoch-drain certificate, no unresolved participant prepares, and completion
+of saved coordinator decisions at every enrolled participant. A pending prepared
+transaction retains its locks and cannot be discarded to finish removal. An
+unavailable participant or quarantined transaction keeps removal pending. Other
+pending removals are reconciled in turn. A Joining shard that never activated
+can be cancelled with `Remove` without contacting its host.
+
+Removed means excluded from placement and new transactions. It does not erase
+files or transaction receipts. Retain the durable rows/log and a recovery endpoint
+for historical coordinator outcomes and application retries. A removed shard can
+reopen in this recovery-only role. Completed retirement certifies that its
+participant obligations have finished, so later coordinator reconciliation can
+skip that retired participant. Retiring a coordinator does not replace a saved
+Commit with Abort.
+
+### Registering a shard
+
+Read the current registry with:
+
+```sh
+mako_admin registry 127.0.0.1:7000 --cluster example
+```
+
+Write an operation to a JSON file, for example `add.json`:
+
+```json
+{
+  "client": 900,
+  "sequence": 1,
+  "expected_version": 0,
+  "action": {"Add": {"id": 1, "endpoint": "127.0.0.1:7101", "replicas": null}}
+}
+```
+
+Submit it with:
+
+```sh
+mako_admin membership 127.0.0.1:7000 add.json --cluster example
+```
+
+The reply contains the exact request, resulting version and `complete` flag.
+Preserve the whole request file across lost replies and retries. Reusing the
+client/sequence pair with different content is rejected. A new operation must
+use the registry's current version; a stale version cannot replace newer state.
+The Rust equivalents are `manager::Connection::registry()` and
+`Connection::change(&Change)`.
+
+Start `mako_node`, or call `DB::open_shard` with owner 1, its registered listener
+and the existing manager connection. The host discovers schema and peers before
+opening files. Wait for storage readiness, then send a new request with
+`"action": {"Activate": 1}` and the current version. Activation probes the
+recovered host and fails if it is unavailable or not ready. For a replicated
+shard, `Add.replicas` is `{"group": 701, "endpoints": ["host1:7101", "host2:7101", "host3:7101"]}`.
+Start its already configured Raft group through `DB::open_config` or `mako_node`;
+activation finds its current leader. This does not change an existing Raft
+configuration.
+
+Use the existing `mako_admin begin|poll|abort` commands to move chosen ranges.
+`{"Drain": 0}` closes new coordination on shard zero. Migrate all its governed
+ranges away, then submit `{"Remove": 0}`. Repeat that same removal request until
+`complete` is true. Manager restart or leader failover resumes pending operations
+and retains receipts in the common local/Raft journal and checkpoint.
+
+### Runtime and verification boundaries
+
+Registry snapshots are versioned and immutable. Existing transactions retain
+their enrolled participants and recovery endpoints; new transactions and gateway
+forwarding use the current registry. Hosts poll for updates and the manager also
+notifies the affected shard. Publication may lag; stale discovery produces a
+retry instead of granting ownership. Equal-version conflicts, identity changes
+and lifecycle regressions are rejected.
+
+A new data-leader term must complete a fresh manager read before admitting new
+transactions. A delayed publication cannot satisfy that check. Established data
+leaders can continue using valid ownership during a manager outage. Removal
+requires a direct admission-close and completion acknowledgement from the target,
+so an offline shard cannot be declared removed using cached readiness.
+
+The identity domain has 256 IDs and the receiver has 256 participant stream
+slots. The lifetime allocation bound is `(highest allocated ID + 1) * workers <= 256`.
+For example, four workers allow IDs 0 through 63 over the cluster's lifetime.
+IDs, data endpoints and replica-group IDs are never reused, including after
+removal. Unallocated IDs need no endpoint or running process. Increasing this
+bound requires changing the receiver contract, not editing a manifest counter.
+
+The schema and warehouse population remain fixed. A newly added shard opens
+warehouse tables lazily when ranges arrive. Replicated reference tables remain
+an application contract: load their matching data before activation, using native
+seed files or the application's loading path. Activation checks runtime readiness,
+not application-level equality of reference rows. The registry does not provision
+machines, copy arbitrary external files or choose a balancing policy.
+
+The same-source lifecycle decisions in `src/cluster/registry.rs` run in the
+engine-free upper gate. Verus checks identity allocation, readiness/admission,
+valid migration roles, version ordering and the necessary retirement evidence.
+Scenario tests exercise growth, drain and removal. Semantic negative controls
+must reject removing owned ranges, ignoring pending participants, admitting new
+coordinators while draining, and accepting conflicting equal versions. These
+proofs assume the runtime supplies truthful readiness, epoch, journal and
+completion evidence. Separate runtime tests exercise those adapters with local
+and replicated logs, process failure, real prepared work, and both row engines.
+See [the contracts](developer/upper-layer-contracts.md#dynamic-logical-membership)
+and [qualification](testing/dynamic-shard-registry/README.md).
+
+## Live replica membership
+
+The manager changes a data shard's replica group independently of logical shard
+ownership. Adding, promoting or removing a replica does not move a key range or
+create a new transaction participant. Raft retains the same group and logical
+owner throughout the change.
+
+Inspect both the registry version and committed Raft configuration index:
+
+```sh
+mako_admin registry 127.0.0.1:7000 --cluster example
+mako_admin replicas 127.0.0.1:7000 0 --cluster example
+```
+
+Submit a learner request using the reported values:
+
+```json
+{
+  "client": 90,
+  "sequence": 1,
+  "expected_version": 12,
+  "action": {
+    "Replica": {
+      "id": 0,
+      "expected_index": 35,
+      "change": {
+        "AddLearner": {
+          "id": 4,
+          "raft": "host4:24004",
+          "endpoint": "host4:7100"
+        }
+      }
     }
-};
-```
-
-### Thread Model
-
-```
-Main Thread
-  +-- Reactor Thread 1
-  |     +-- Shard 0 (thousands of fibers)
-  |     +-- Event Loop (poll sockets, timers, wake fibers)
-  +-- Reactor Thread 2
-  |     +-- Shard 1 (thousands of fibers)
-  |     +-- Event Loop
-  +-- Background Threads
-        +-- RocksDB Compaction
-        +-- Metrics, GC
-```
-
-**Design principle:** One reactor per shard, shared-nothing, lock-free where possible.
-
-### Pitfalls
-
-1. **Never access events/fibers across threads**
-2. **Events are single-use** (don't Wait() twice on the same event)
-3. **One waiter per event** (no multiple fibers waiting on same event)
-4. **Always yield in long-running loops** (cooperative scheduling)
-5. **Always run the event loop** (fibers that yield are dead until resumed)
-
----
-
-## 9. Configuration Reference
-
-Mako uses YAML configuration files in `config/`. The configuration defines cluster topology, workload, and runtime settings.
-
-### Cluster Topology
-
-```yaml
-# Sites: servers (shards) and clients
-site:
-  server:
-    - ["s101:8100"]                            # Shard 0, no replication
-    - ["s102:8100", "s202:8101", "s302:8102"]  # Shard 1, 3 replicas
-  client:
-    - ["c101"]
-
-# Map site names to process names
-process:
-  s101: localhost
-  s102: localhost
-  s202: server1
-  s302: server2
-  c101: localhost
-
-# Map process names to IP addresses
-host:
-  localhost: 127.0.0.1
-  server1: 10.0.1.100
-  server2: 10.0.2.100
-```
-
-**Key rules:**
-- Each server line = one shard
-- First server in a list = leader (primary)
-- Additional servers = followers (replicas)
-- Multiple sites can share an OS process (different threads)
-
-### Configuration Hierarchy
-
-```
-Host (Physical Machine, IP address)
-  +-- Process (OS Process)
-        +-- Site/Partition (Thread)
-              +-- Shard (Data Partition)
-              +-- Reactor (Event Loop)
-```
-
-### Benchmark Configuration
-
-```yaml
-bench:
-  workload: tpcc    # Options: tpcc, tpca, rw, micro
-  scale: 1          # Scaling factor
-
-  weight:           # TPC-C transaction mix (must sum to 100)
-    new_order: 44
-    payment: 44
-    delivery: 4
-    order_status: 4
-    stock_level: 4
-
-n_concurrent: 100   # Concurrent transactions
-```
-
-### Common Configurations
-
-| Config | Shards | Replicas | Use Case |
-|--------|--------|----------|----------|
-| `1c1s1p.yml` | 1 | 1 | Development/debugging |
-| `1c2s2p.yml` | 2 | 1 | Multi-shard testing |
-| `1c2s3r.yml` | 2 | 3 | HA with Paxos |
-| Geo-replicated | N | 3 (across DCs) | Production |
-
-### Multi-Shard Single-Process Mode
-
-Run multiple shards in one process for development/testing:
-
-```bash
-./build/dbtest \
-    --local-shards=0,1,2 \
-    --shard-config src/mako/config/local-shards3-warehouses7.yml \
-    --num-threads 7
-```
-
-Port assignment: Shard N uses base_port + N*100 (e.g., 31000, 31100, 31200).
-
----
-
-## 10. Build System
-
-### Build Targets
-
-| Target | Command | Description |
-|--------|---------|-------------|
-| Default | `make -j32` | Default build (~2-3 min); contains Raft and the deprecated Paxos |
-| Mako + Raft | `make mako-raft -j64` | Raft replication |
-| Raft Lab Tests | `make raft-test -j32` | Only for `raft_lab_test.yml` |
-| Clean | `make clean` | Remove build artifacts |
-
-**Build time expectations** (important!):
-- Initial full build: 10-30 minutes
-- Incremental builds: 2-10 minutes
-- Docker image build: 10-30 minutes
-
-### CMake Options
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `MAKO_USE_RAFT` | OFF | Build with Raft replication |
-| `RAFT_TEST` | OFF | Enable Raft lab test fibers |
-| `ENABLE_BORROW_CHECKING` | OFF | Enable RustyCpp borrow checking |
-| `DEBUG` | OFF | Debug mode with `-DDEBUG` |
-
-### Output Binaries
-
-| Binary | Description |
-|--------|-------------|
-| `build/dbtest` | Main Mako binary (Paxos or Raft) |
-| `build/deptran_server` | Raft lab harness (`make raft-test` only) |
-| `build/simpleRaft` | Simple Raft replication test |
-| `build/test_rocksdb_persistence` | RocksDB persistence test |
-
-### Quick Start
-
-```bash
-git clone --recursive https://github.com/makodb/mako.git
-cd mako
-bash apt_packages.sh
-source install_rustc.sh
-make -j$(nproc)
-./ci/ci.sh simpleTransaction   # Verify installation
-```
-
----
-
-## 11. Testing
-
-**All CI tests must be run via Docker:**
-
-```bash
-./docker_build.sh ci all          # Run every suite
-./docker_build.sh ci <testname>   # Run specific test
-```
-
-### Test Suite
-
-| Test | Description |
-|------|-------------|
-| `srpcTests` | SRPC framework unit tests |
-| `simpleTransaction` | Basic transaction execution |
-| `shardNoReplication` | 2 shards, no replication |
-| `shard1ReplicationRaft` | 1 shard with Raft |
-| `shard2ReplicationRaft` | 2 shards with Raft |
-| `shard1ReplicationSimpleRaft` | 1 shard, simple transaction + Raft |
-| `shard2ReplicationSimpleRaft` | 2 shards, simple transaction + Raft |
-| `rocksdbTests` | RocksDB persistence |
-| `shardFaultTolerance` | Shard crash/reboot resilience |
-| `multiShardSingleProcess` | Multi-shard in one process |
-| `cpuThrottlingScaling` | CPU throttle scaling test |
-
-### Optional Quick Build Path
-
-```bash
-./docker_build.sh build                      # Build once
-./docker_build.sh ci-quick shardNoReplication # Run without rebuild
-```
-
-### Debugging
-
-- Debug build: `MODE=debug make`
-- GDB: `gdb --args ./build/dbtest ...`
-- Performance profiling: `MODE=perf make`, then use `perf record` / `perf report`
-
----
-
-## 12. Memory Safety: RustyCpp
-
-All new C++ code **must** be written to be rusty-safe. This is mandatory.
-
-### Required Types
-
-| Use This | NOT This | Purpose |
-|----------|----------|---------|
-| `rusty::Box<T>` | `std::unique_ptr<T>` | Single ownership |
-| `rusty::Arc<T>` | `std::shared_ptr<T>` | Thread-safe shared ownership |
-| `rusty::Rc<T>` | `std::shared_ptr<T>` | Single-thread shared ownership |
-| `rusty::Cell<T>` | mutable field | Interior mutability (Copy types) |
-| `rusty::RefCell<T>` | mutable field | Interior mutability (complex types) |
-| `rusty::Option<T>` | `std::optional<T>` | Optional values |
-
-### Safety Annotations
-
-Every function must have a safety annotation:
-
-```cpp
-// @safe - Pure function, no side effects
-const char* status_to_string(Status s) { ... }
-
-// @safe - Read-only access through Cell::get()
-ReplicationType get_replication_type() {
-    return g_replication_type.get();
-}
-
-// @unsafe - Calls non-borrow-checked legacy code
-void dispatch_to_legacy(int arg) {
-    legacy_function(arg);  // @unsafe
+  }
 }
 ```
 
-### Global State Pattern
-
-Use `rusty::Cell<T>` for global mutable state:
-
-```cpp
-#include <rusty/cell.hpp>
-
-static rusty::Cell<ReplicationType> g_replication_type{ReplicationType::RAFT};
-
-// @safe
-ReplicationType get_replication_type() {
-    return g_replication_type.get();
-}
-
-// @safe
-void set_replication_type(ReplicationType type) {
-    g_replication_type.set(type);
-}
+```sh
+mako_admin membership 127.0.0.1:7000 learner.json --cluster example
 ```
 
-### Memory Safety Rules
+The manager persists the request and reserves the data endpoint before asking
+Raft to admit the learner. Repeat the exact request until `complete` is true.
+Then start the new `mako_node`, or open its embedded shard library, with the same
+owner, manager, schema, group and durability policy. Give it the new replica ID,
+its own Raft and data listeners, and fresh data/log directories. `replication.peers`
+contains the group's original bootstrap voters and excludes the new ID. A
+joining process listens before it becomes ready to serve transactions.
+Startup checks the reserved replica ID and Raft listener before opening local
+files. A new learner whose seed list makes itself a bootstrap voter is rejected.
 
-1. **Ownership**: Every object has a single owner at any given time
-2. **Borrowing**: Use references (`&`) for read-only access; avoid raw pointers
-3. **Lifetime**: Ensure references don't outlive the objects they refer to
-4. **Move semantics**: Prefer `std::move` for ownership transfer; avoid use-after-move
-5. **No mutable aliasing**: Don't have multiple mutable references to the same object
+Issue a new nonce with current versions and `"change": {"Promote": 4}`.
+Promotion remains pending until Raft confirms catch-up. The manager retries it
+after outages or restart. `"change": {"Remove": 2}` removes replica ID 2.
+A pending operation blocks other lifecycle or replica operations on that shard;
+independent shards continue. Nonce reuse with changed contents, stale versions,
+reused IDs/endpoints and removing the final voter are rejected. Raft requires
+the old quorum for each change; there is no force-remove path. Learners do not
+raise the quorum. Use separate add/promote steps when increasing replication.
 
-### Borrow Checking
+The data endpoint directory has at most 256 lifetime entries per shard, matching
+the transaction descriptor limit. It grows monotonically and retains historical endpoints
+as permanent identities. A removed endpoint can remain in discovery attempts,
+but only a healthy current leader can serve a transaction. New requests use the
+current directory. Saved 2PC descriptors remain unchanged; decision and completion
+recovery also consult the cached directory for replacement replicas of the same
+logical owner. Failed recovery refreshes discovery before retry. Ordinary
+transaction decisions do not need a manager round trip.
 
-- Build runs borrow checking automatically via CMake when `ENABLE_BORROW_CHECKING=ON`
-- Run `make borrow_check_deptran` or `make borrow_check_raft` to verify checked files
-- Keep `third-party/rusty-cpp` submodule on `main` branch at latest commit
-- Files with heavy third-party headers may be excluded (document why in CMakeLists.txt)
+Bootstrap membership is created atomically with the common RocksDB log identity.
+Configuration changes use that replicated log. Snapshots and offline engine
+conversion retain membership at their exact committed cut. Restart uses durable
+membership even when the seed file names only removed voters. A later learner
+can join after every original voter has left, through either replay or snapshots.
+For native RocksDB adoption, all replicas must share the original seed identity;
+copy the original seed user database to a joining replica before opening it.
+Groups originally created empty can join with empty directories.
 
----
+These commands target data-shard groups. Manager replication has its own group
+and service endpoint configuration. The manager does not provision machines or
+choose replicas automatically. Admin and Raft traffic use the existing trusted
+network assumption.
 
-## 13. Performance Optimization Techniques
+Upper-layer Verus checks that reconfiguration admission requires a participating
+shard, no pending operation and the expected configuration index. Completion
+requires a newer committed configuration matching the intended change. Semantic
+negative controls reject stale-index admission and false completion. Raft core
+invariants and the fixed-membership refinement remain separate from these proofs;
+dynamic consensus safety is covered by host tests, not claimed as a new full
+Raft refinement proof. See [host details](dev/raft_live_membership.md) and the
+[integration plan](plans/live-replica-membership.md).
 
-Mako employs several multi-core optimization techniques:
 
-### Per-Core Data Partitioning
-Each CPU core gets its own private copy of frequently-written data, eliminating cache-line bouncing:
+## Sharding and migration
 
-```cpp
-template <typename T>
-class percore {
-    T& my() { return (*this)[coreid::core_id()]; }  // Fast path
-};
+Routing uses immutable snapshots. An admitted transaction retains its snapshot
+and epoch pin through execution and terminal cleanup. Ownership generations
+prevent an old grant from becoming valid merely because a range later returns
+to the same owner number.
+
+Range migration stages and pre-copies destination data while the source serves.
+It then publishes Frozen metadata and reserves the source range through the
+transactional range-lock interface, waiting for earlier pins to drain. After
+joining the copy worker and fencing its generation, it reconciles
+complete ordered scans, including destination-only deletions. Explicit EOF
+certifies coverage. The old source is retired before the new ownership snapshot
+is published, and both participants must finish before reporting completion.
+
+Prepared transactions retain their migration pins across client disconnects and
+listener closure. Migration must wait for their authoritative decision and
+physical completion. It must not interpret a missing client or an expired RPC
+as permission to drain them.
+
+Migration uses the selected data engine and transaction log. Durable mode
+requires `sync_writes: true`; Masstree and direct RocksDB work with LocalLog or
+ReplicatedLog, including transfers between adapters. Replicas within one
+Raft group may choose different adapters over the common RocksDB format. Volatile fixtures still use MemoryLog and have
+no restart guarantee.
+
+The migration coordinator journal belongs to the separate manager log.
+Participant journals remain in a reserved internal table in each data engine,
+using the same OCC + 2PC log as user rows. Data checkpoints include participant
+control state; manager checkpoints separately retain routing and decisions. Application schemas and
+ordinary data requests cannot access this namespace. Checkpoint identity binds
+the migration format; enabling migration on an existing fixed-placement
+directory requires a separate migration of authority. Toggling the data engine
+does not enable migration.
+
+Startup and leader changes restore retained transaction locks and epoch pins
+before opening ordinary admission. Recovered prepares can resolve only their
+saved decisions; they cannot execute fresh operations using recovery admission.
+The migration actor rebuilds new range guards after publishing recovered Frozen
+state. No pre-crash guard or epoch number proves that work has drained. Recovery settles
+old internal row operations before examining migration journals, then resumes
+the coordinator's saved phase and any required copy or cleanup. A saved Commit
+is never changed to Abort. Temporary peer recovery failures are retried.
+
+Control handles and row callbacks retain the admitting log term. Metadata
+reads and source scans confirm quorum authority; writes bind the log proposal
+itself to the captured term. Replica-group discovery finds the current owner
+leader. Unknown physical outcomes fence or stop the process until recovery.
+The older `MAKO_SHARD_METADATA_DIR` inspection path is separate and cannot be
+combined with application-log-backed recovery.
+
+The [migration chapter](architecture/sharding-migration.md) gives the protocol
+proofs. Actual engine effects, serialization, filesystem durability, the Rust
+runtime authority scopes and RPC delivery remain adapter obligations. Crash
+qualification and release evidence are tracked in the
+[optional-Masstree plan](plans/rocksdb-optional-masstree.md).
+
+### Transactional range guards
+
+Sharding calls `RangeLocks::acquire(plan)` after publishing the source's Frozen
+or destination's Stage admission. The returned guard is initially pending.
+`drained()` polls for earlier admitted work; `enter()` returns an affine scope
+only after drainage. The scope authorizes physical callbacks for that shard and
+the exact logical half-open range. Raw keys use their bytes as coordinates;
+warehouse tables use the warehouse coordinate for all physical row aliases.
+
+The shared implementation lives in `sto_core::protocol::range_lock` and is reexported
+by `mako-storage-api`. The runtime owns one domain per Store and checks normal
+point/range access against its reservations. It uses the same admission pins as
+transaction execution, prepared intents and uncertain-work quarantine. Both
+Masstree and RocksDB use this implementation; the index does not implement a
+second migration protocol.
+
+The first implementation drains every earlier admission pin in that shard,
+including unrelated work. New accesses outside the reserved range continue.
+Final copy retries while the destination guard drains; it does not turn an
+ordinary wait into a migration abort. Cancellation, shutdown and authority
+changes still interrupt that wait.
+Precise overlap-based draining is a future optimization, not a current promise.
+The guard excludes ordinary access, including absent keys and future inserts;
+migration row effects still take the normal OCC write locks and journal their
+decisions. An unguarded source precopy scan remains advisory and cannot certify
+final transfer completeness.
+
+Canonical plan identity includes generation, source/destination, bounds, nonce
+and old ownership grants. Reuse with another identity is rejected. Completed
+identities remain recorded to reject delayed reacquisition. Recovery increments
+the guard incarnation, invalidating old handles even when a migration generation
+is reused during reconstruction. Reset requires closed admission and settled
+physical effects. Outstanding I/O scopes prevent reset or release.
+
+Neither dropping a guard nor losing a callback releases the reservation.
+`finish()` is explicit and follows the terminal ownership publication and any
+required cleanup. On Commit, old-owner admission remains non-serving after
+release; stale routing grants cannot regain access. Abort may release a pending
+guard after restoring the appropriate admission, without releasing any retained
+transaction pin. The old epoch callback slots remain in the retained host ABI,
+but live migration requires the typed provider. The live peer handshake version
+rejects peers using the previous contract; persisted row/journal formats are
+unchanged.
+
+The range-lock implementation is ordinary Rust with deterministic and concurrent
+contract tests. It is not claimed as a new Verus proof. Existing actor proofs
+retain their explicit storage/quiescence assumptions, and the upper gate runs
+the engine-free range tests alongside those proofs:
+
+```sh
+cargo test --locked --manifest-path crates/Cargo.toml -p sto-core --features protocol --test protocol_range_lock
 ```
 
-### Cache-Line Alignment
-Data structures are padded to 64-byte cache line boundaries to prevent false sharing between cores.
+See the [revision plan](plans/migration-range-guard.md) and
+[qualification record](testing/migration-range-guard/README.md).
 
-### Lock-Free Data Structures
-Masstree uses lock-free reads and optimistic concurrency control with version validation.
+## Storage format policy
 
-### Memory Ordering
-Careful use of `memory_order_acquire`, `memory_order_release`, and `memory_order_relaxed` atomics throughout the codebase to minimize synchronization overhead.
+Mako is under active development and does not preserve compatibility with its
+retired formats. The converter, old row mirror, file-only checkpoint reader and
+prefixed-key decoder have been removed. The runtime uses native RocksDB column
+families for durable data, with optional Masstree materialization and the common
+local/Raft transaction journal. Unsupported existing Mako directories are
+rejected rather than converted or overwritten.
 
-### Thread-Local Storage
-Per-thread state avoids contention on shared data structures.
+This policy does not change adoption of supported ordinary RocksDB databases.
+It also does not require conversion to enable or disable Masstree: stop the
+node, change `engine.masstree`, and reopen the same current-format data and log.
+Recovery and migration tests exercise that shared format. The
+[cleanup plan](plans/drop-old-mako-formats.md) records the retired code and checks.
 
-### CPU Prefetch and Branch Hints
-Strategic use of `__builtin_prefetch()` and `__builtin_expect()` for hot paths.
+## Workers, RPC and ownership
 
-### Custom Memory Allocation
-jemalloc for optimized allocation; per-CPU memory allocators for reduced contention.
+Each participant stream runs on one affine native worker. Only owned requests,
+redo and responses cross threads. The participant service creates workers as
+streams arrive and retains them for later attempts. It currently bounds the
+service to 256 participant workers; gateway streams use a separate ID range.
 
----
+The RPC poll thread decodes owned bounded messages and dispatches work. It does
+not run blocking journal or transaction work. A control worker performs recovery
+admission and outcome lookup; participant workers serialize execution, prepare
+and completion for their streams. A local transport uses the same service
+without a socket round trip.
 
-## 14. Design Principles
+The deployment assumes trusted configured peers and non-Byzantine components.
+Owner, transaction and lease checks detect stale or mismatched messages; they
+are not a cryptographic authentication scheme. SRPC timeouts bound the caller's
+wait and cancel pending futures, but do not prove that a remote effect stopped.
 
-### The Seven Principles of Mako
+Rust ownership enforces worker affinity and keeps table and database allocations
+alive. A prepared participant belongs to the service, so dropping a client frame
+cannot invoke its ordinary abort-on-drop path. If that worker panics, its cleanup
+fences the shard before releasing native locks and quarantines the migration pin.
+The saved decision remains authoritative; serving resumes only after recovery.
 
-1. **Speculation with Safety Nets**: Execute optimistically, validate with watermarks. Fast path is truly fast; rare failures handled correctly.
+## Clocks and identities
 
-2. **Parallelism Over Sequentiality**: Multiple Paxos streams per partition run in parallel. Shards operate independently. Never wait when you can parallelize.
+Keep these domains separate:
 
-3. **Shared-Nothing Architecture**: Each shard has its own Masstree, Paxos group, and watermark tracking. Only multi-shard transactions require coordination.
+| Value | Purpose |
+| --- | --- |
+| Native OCC version and lock bits | Validate physical observations and conflicting writes |
+| Distributed timestamp and application term | Common transaction row metadata and replay ordering |
+| Transaction ID | Identify one coordinator attempt and deduplicate its records |
+| Stream lease and request sequence | Fence retired senders and replay exact execution replies |
+| Raft term and index | Identify consensus authority and committed log position |
+| Routing version and admission epoch | Fence ownership and determine migration drain |
 
-4. **Memory-First Storage**: Keep hot data in memory. Disk is for durability, not reads. Read path never touches disk.
+Every transaction timestamp uses `sto_core::clock::MakoTimestamp`, the existing
+16-byte HLC format. Its canonical bytes are big-endian `physical_us: u64`,
+`logical: u32`, `origin: u32`; ordering compares those fields in that order.
+`CommitTime` pairs that HLC with a separate `u32` application epoch. Its row and
+scan encoding is 20 bytes, without native struct padding. Epochs do not change
+replay order. The former four-byte timestamp and decimal epoch packing are gone
+from the production path.
 
-5. **Cooperative Concurrency**: Fibers, not threads. Thousands of concurrent operations per thread with no synchronization overhead.
+After the write-lock barrier, the coordinator selects the maximum participant
+proposal and binds its origin to the permanent coordinator shard ID plus one.
+The process-wide HLC allocator uses Unix microseconds and advances beyond every
+observed read dependency. Clock rollback increments the logical counter; logical
+overflow carries into physical time. Exhaustion fails without wrapping. Recovery
+observes persisted row timestamps and journal descriptors, including prepares
+and transactions with no user rows, before admitting new transactions. A shard
+ID of `u32::MAX` cannot mint an origin and fails explicitly.
 
-6. **Strong Types, Safe Memory**: RustyCpp smart pointers and borrow checking catch bugs at compile time.
+The all-zero HLC is reserved for adopted/bootstrap rows and absent dependencies.
+Live transactions require a nonzero origin. RPC envelope version 3, journal
+version 2, native row ABI 6 and RocksDB format `STORDB03` use the HLC metadata.
+Old Mako timestamp formats are rejected; no conversion reader is retained.
+Ordinary RocksDB user keys, values and column families remain unchanged and can
+still be adopted.
 
-7. **Simplicity at the Interface**: Common use cases are trivial; advanced tuning is possible but not required.
+An HLC is an ordering boundary, not a closed timestamp. It does not prove that
+all earlier transactions have committed or become visible. The implemented
+[read-only snapshot API](#read-only-snapshots) selects available committed
+versions at or below its HLC; late publication may change a repeated read.
+Historical versions are retained indefinitely in this first version.
 
-### Key Trade-offs
+Clock tests cover physical rollback, logical carry, concurrent allocation,
+recovery floors and exhaustion. Wire and storage-contract tests exercise all
+HLC fields, epochs above nine, tombstones and replay with decreasing epochs.
+Native adapter tests cover history retention and checkpoint metadata; a fresh
+process recovery test checks the journal-only timestamp floor. OCC+2PC Verus
+proofs check protocol decisions under their storage/clock contracts; they do not
+prove the wall-clock source or the native timestamp codecs. See the
+[HLC qualification](testing/unified-hlc/README.md) for runs and source hashes.
 
-| Trade-off | Choice | Pro | Con |
-|-----------|--------|-----|-----|
-| Latency vs. Durability | Speculative execution | ~30x lower latency | Tiny loss window on leader failure |
-| Memory vs. Disk I/O | In-memory primary | Sub-us reads | Dataset must fit in RAM |
-| Consistency vs. Availability | Strong (serializable) | No anomalies | Unavailable during minority partition |
+Historical cache timestamp and ABI formats are documented in
+[cache timestamp design](reference/cache-timestamp-design.md) and the
+[local ABI contract](reference/mako-local-abi-v1.md). Those standalone cache
+implementations are retired; their formats are not supported application APIs.
 
----
+## Manager and cluster administration CLI
 
-## 15. Anti-Patterns to Avoid
+`mako_admin` connects to the standalone manager's configured `listen` address
+using **SRPC over TCP**. It is a separate command-line program, not an HTTP
+client or a library loaded into the daemon. Data-shard health and checkpoint
+commands also contact shard listeners. It does not open a live database directory.
+The CLI is included in both runtime build profiles; it builds without Masstree.
 
-### Hot Shard
-**Problem:** All transactions touch the same shard.
-**Fix:** Shard counters or use hash-based key distribution.
-
-### Cross-Shard Transaction Storm
-**Problem:** Most transactions span multiple shards.
-**Fix:** Co-locate related data on the same shard (e.g., shard by `user_id`).
-
-### Ignoring Watermarks
-**Problem:** Assuming speculative commits are immediately visible.
-**Fix:** Use same-transaction reads, or wait for watermark advancement for read-after-write.
-
-### Long-Running Transactions
-**Problem:** Holding locks for extended periods.
-**Fix:** Minimize transaction scope; do computation outside the transaction.
-
----
-
-## 16. Troubleshooting
-
-### Quick Diagnostic Checklist
-
-- Ports available? `lsof -i :8100`
-- Build successful? `make -j$(nproc)` completed without errors
-- YAML config valid? Hosts reachable?
-- Sufficient memory? (8GB+ RAM)
-- Processes running? `pgrep dbtest`
-
-### Common Issues
-
-| Issue | Solution |
-|-------|----------|
-| "Address already in use" | `pkill -9 dbtest; sleep 2` then retry |
-| Submodule not found | `git submodule update --init --recursive` |
-| Out of memory during build | `make -j2` (reduce parallelism) |
-| Borrow checker parse errors | Ensure LIBCLANG_PATH matches system clang version |
-| Raft leader churn | Increase `MAKO_RAFT_HEARTBEAT_INTERVAL_US` |
-| Hanging test processes | `./ci/ci_mako_raft.sh cleanup` |
-
-### Debugging
-
-```bash
-# Debug build
-MODE=debug make -j$(nproc)
-
-# Run under GDB
-gdb --args ./build/dbtest --verbose --bench tpcc ...
-
-# Verbose logging
-export MAKO_LOG_LEVEL=debug
-
-# Performance profiling
-MODE=perf make -j$(nproc)
-perf record ./build/dbtest ...
-perf report
+```sh
+mako_admin --endpoint 127.0.0.1:7000 --cluster example status
+mako_admin --endpoint 127.0.0.1:7000 --cluster example health --shards
+mako_admin --endpoint 127.0.0.1:7000 --cluster example shell
 ```
 
----
+Use `--help` at any level, for example `mako_admin replica add-learner --help`.
+`--version` prints the client version; `status` includes the daemon version.
+The manager address is separate from data-shard and Raft replication addresses.
+Repeated `--endpoint` options or a comma-separated list enable manager failover.
+Hostnames resolve to IPv4 addresses because SRPC's TCP transport uses IPv4.
+Retries rotate resolved addresses and use bounded exponential backoff with jitter.
+DNS entries and cached connections are limited to 256 per CLI session.
+`--timeout-ms` is a total budget per command, including DNS, connection setup,
+endpoint retries and `--wait`; its default is 10 seconds. A watch starts a new
+budget for each observation. An in-flight call can take up to its remaining
+budget to return after Ctrl-C; interrupting a client does not cancel server work.
 
-## 17. Glossary
+### Commands
 
-| Term | Definition |
-|------|------------|
-| **2PC** | Two-Phase Commit - protocol for coordinating distributed transactions |
-| **ACID** | Atomicity, Consistency, Isolation, Durability |
-| **Ballot** | Unique proposal identifier in Paxos, ordered for precedence |
-| **Epoch** | Time period for garbage collection and failure recovery |
-| **Fiber** | Lightweight cooperative thread used by Mako |
-| **Follower** | Replica that accepts proposals from the leader |
-| **Frame** | Protocol-specific transaction processing module |
-| **Janus** | OSDI'16 protocol that influenced Mako; its standalone implementation is retired |
-| **Leader** | Replica that proposes values and coordinates consensus |
-| **Local Timestamp** | Per-partition timestamp of most recently committed transaction |
-| **Mako** | Speculative distributed transaction system (named for the fast mako shark) |
-| **Master Shard** | Shard 0 — stores cluster configuration in `__mako_config__` table, replicated via Raft/Paxos |
-| **Masstree** | In-memory concurrent B+tree storage engine |
-| **Multi-Paxos** | Optimized Paxos with stable leader skipping prepare phase |
-| **NO-OP** | Heartbeat/sync log entry in Paxos that triggers watermark computation |
-| **OCC** | Optimistic Concurrency Control |
-| **Partition** | Logical data subdivision within a shard, each with its own Paxos group |
-| **Quorum** | Minimum replicas for progress: floor(N/2) + 1 |
-| **Reactor** | Event loop managing fibers in a thread |
-| **RocksDB** | LSM-tree persistent storage backend |
-| **SRPC** | "Simple RPC" - Mako's custom RPC/fiber framework |
-| **RustyCpp** | Library providing Rust-like smart pointers and borrow checking for C++ |
-| **Safety Check** | Validation comparing transaction timestamp to watermark for follower replay |
-| **Scheduler** | Component managing transaction execution on a shard |
-| **Serializability** | Strongest isolation level; concurrent transactions appear to execute serially |
-| **Shard** | Horizontal partition of data for scalability |
-| **Site** | Logical server or client entity in configuration, mapped to processes and hosts |
-| **Slot** | Position in the Paxos replicated log |
-| **Speculation** | Executing before full consensus, optimistically assuming success |
-| **TPC-C** | E-commerce benchmark for evaluating transaction throughput |
-| **Watermark** | Timestamp guaranteeing all transactions at or below are durably replicated |
+| Command | Purpose |
+|---|---|
+| `status` | Inspect every configured manager, including followers: authority, term, log positions, revisions, uptime and pending registry requests |
+| `metrics` | Inspect local admission, worker liveness, queue occupancy and request counters, including while control work is blocked |
+| `health [--shards]` | Require all configured managers to respond without a local failure and at least one manager to confirm authority; optionally require a healthy leader for each participating shard |
+| `check` | Health plus registry validation and routing ownership checks |
+| `diagnostics` | Collect status, local metrics, catalog, registry, routing and the first migration-history page; failures produce a partial report and nonzero exit |
+| `cluster manifest` / `cluster capabilities` | Show deployment metadata or the supported/unsupported administrative feature set |
+| `table list` / `table show NAME_OR_ID` | Inspect catalog entries |
+| `route list [--table NAME_OR_ID]` / `route get TABLE KEY_HEX` | Inspect governed ranges or resolve one binary routing coordinate |
+| `shard list` / `shard show ID` | Inspect durable membership and lifecycle state |
+| `shard add ID ADDRESS [--group GROUP --replica ADDRESS…]` | Reserve a new shard identity and endpoints; the shard process is launched separately |
+| `shard activate ID` / `shard drain ID` / `shard remove ID` | Request lifecycle transitions under the existing manager rules |
+| `replica list OWNER` | Inspect a data shard's authoritative Raft membership and configuration index |
+| `replica add-learner OWNER ID RAFT_ADDRESS DATA_ADDRESS` | Reserve and add a learner; launch its process with the matching identity/configuration |
+| `replica promote OWNER ID` / `replica remove OWNER ID` | Request a safe Raft membership transition; catch-up and quorum rules remain server enforced |
+| `migration begin TABLE LO_HEX HI_HEX SOURCE DESTINATION` | Move a half-open range; `inf` is the unbounded upper limit and `''` is the empty lower bound |
+| `migration list [--after GENERATION --limit N]` / `migration status CLIENT:SEQUENCE` | Read retained migration state without recording administrative delivery; `next` gives the next page cursor |
+| `migration abort CLIENT:SEQUENCE` | Request abort before publication; a committed migration cannot be undone |
+| `request list [--pending]` / `request show CLIENT:SEQUENCE` / `request wait CLIENT:SEQUENCE` | Inspect or await a durable registry/membership receipt |
+| `request apply FILE` | Submit an exported request without changing its nonce or version checks; also accepts the legacy registry `Change` JSON |
+| `checkpoint manager` / `checkpoint shard OWNER [--address ADDRESS]` | Compact recovery state on the manager or data shard |
+| `config show` / `config list` / `config set` / `config use` / `config remove` | Inspect or edit local connection profiles |
+| `config validate FILE` | Validate manager startup JSON, catalog and bootstrap topology without binding ports, installing a schema or opening storage |
+| `completion bash\|zsh\|fish\|powershell\|elvish` | Generate a shell completion script |
+| `shell` | Interactive command completion/history, or a script from redirected stdin |
 
----
+A follower can be alive and locally healthy while `ready` is false. Its status
+counters are local observations. Registry, catalog, routing and migration reads
+require the manager's fresh authority check. Health checks all configured
+endpoints, so it reports a failed replica even when authoritative commands can
+still fail over and succeed. `check` does not scan user rows or prove on-disk
+integrity. Raft membership commands currently target data-shard groups; manager
+Raft groups retain their configured bootstrap membership.
 
-*This document consolidates Mako's design, architecture, and developer guidelines from across the project documentation. For detailed implementation plans and migration guides, see the `docs/` and `doc/` directories.*
+Migration status reports `outcome: pending` while the plan is still active,
+even if its phase already records a commit decision. A terminal outcome and
+`--wait` success require the participant cleanup acknowledgments and removal of
+the active plan. Inspection does not change the coordinator's delivery record.
+Registry receipts report `complete` separately from acceptance of the request.
+Range coordinates are hexadecimal bytes; warehouse coordinates use four
+big-endian bytes. `route` only describes governed ranges, not the table-specific
+placement rules for replicated or static tables.
+
+### Safe administration and retries
+
+Shard and replica mutations require `--request-id CLIENT:SEQUENCE`.
+`migration begin` requires the same option; migration status/abort take that ID
+positionally. Retain these caller-chosen IDs across retries. `--expected-version`
+checks the registry version. Replica changes also accept `--expected-index` for
+the Raft configuration index. Omitted checks are observed when constructing the
+request; retries never silently rebase them. Reusing an ID for different intent
+is rejected. Pending transitions remain visible in receipts.
+
+```sh
+export MAKO_CLUSTER=example MAKO_ENDPOINTS=127.0.0.1:7000
+
+# Inspect and save an exact request before submitting it.
+mako_admin shard add 2 127.0.0.1:7102 --request-id 501:1 \
+  --dry-run --request-out add-2.json --format json
+mako_admin request apply add-2.json --wait --timeout-ms 60000
+
+# After launching the new shard with its registered configuration:
+mako_admin shard activate 2 --request-id 501:2 --wait
+mako_admin migration begin default 80000000 inf 0 2 \
+  --request-id 501:3 --request-out move-range.json --wait --timeout-ms 60000
+mako_admin migration status 501:3 --format json
+```
+
+`--request-out` creates a new file, writes and syncs the exact request before
+submission, and refuses to overwrite an existing file. Exported requests bind
+the cluster and preserve registry/configuration versions. `--dry-run` performs
+inspection and encoding but sends no mutation; it is a preview, not a reservation
+or a guarantee that the server will accept the request later. Apply the saved
+file after review. The output of `request apply --dry-run` can be inspected too.
+
+A lost mutation reply exits with **5 (uncertain)** unless retrying the identical
+request obtains a durable answer. JSON errors retain the exact request when
+available. Inspect the request/migration ID or replay the saved file; do not
+invent a new ID to resolve uncertainty. A completed abort request is successful,
+whereas waiting for a migration that ended aborted exits 4. A wait deadline on
+an accepted operation exits 6 and retains its last observed state. Checkpoint
+operations can be repeated, but a checkpoint is **not a portable backup** and
+does not export RocksDB files or establish an independent restore point.
+
+### Profiles, automation and output
+
+Profile precedence is explicit command options, then environment values, then
+the selected JSON profile. Supported variables are `MAKO_ENDPOINTS`,
+`MAKO_CLUSTER`, `MAKO_TIMEOUT_MS`, `MAKO_ADMIN_CONFIG` and `MAKO_CONTEXT`.
+The default file is `$XDG_CONFIG_HOME/mako/admin.json`, or
+`$HOME/.config/mako/admin.json`. An explicitly named missing file is an error,
+except when `config set` creates it. Profile files are atomically replaced and
+created with mode 0600 on Unix.
+
+```sh
+mako_admin config set dev --cluster-name example \
+  --server 127.0.0.1:7000,127.0.0.1:7001 --deadline-ms 15000
+mako_admin config use dev
+mako_admin --context dev --format json diagnostics --output diagnostic.json
+mako_admin --context dev --format jsonl status --watch-ms 1000 --count 5
+mako_admin --context dev --format csv shard list
+mako_admin --context dev -c 'table list' -c 'route get default 61'
+mako_admin --context dev --format jsonl -f operations.txt
+mako_admin completion bash > mako-admin-completion.bash
+```
+
+`-c` may repeat. `-f FILE` or `-f -` reads one command per line with shell-like
+quoting and comments; it does not execute shell commands or expand variables.
+An explicit per-command `--context` or a different `--config` resets inherited
+endpoint/cluster selectors before resolving that command's connection.
+Scripts stop on the first failure. `--keep-going` continues but preserves a
+nonzero final exit status. Commands are limited to 64 KiB per line, and request
+and configuration JSON files to 64 KiB. Scripts may include `help`, `exit`,
+`connect CONTEXT` and `format FORMAT`. `connect` switches the current session's
+profile and clears explicit endpoint/cluster overrides. `config use` changes
+the persisted default. Interactive history stays in memory unless
+`--history-file PATH` explicitly enables persistence. Ctrl-D or `exit` leaves
+the shell; Ctrl-C at the prompt abandons the current input.
+
+`--format table|json|jsonl|csv|tsv` selects output. JSON/JSONL records have
+`schema_version`, `command`, `ok`, `data`, `elapsed_ms` and, on failure, `error`
+with `code`, `message` and `exit_code`. Use JSONL for scripts/watch and JSON for
+complete nested diagnostic reports. CSV/TSV export the command's primary row
+collection; they omit surrounding report metadata. Tables escape terminal
+control characters and limit individual table cells to 100 characters. JSON
+retains complete structured values. `--output FILE` creates a new file with mode 0600 on Unix and refuses to
+overwrite an existing file, including a hard link or symlink. Results go there;
+errors and `--timing` measurements remain on stderr. Watch accepts only read-only
+commands; omit `--count` to continue until interrupted.
+
+| Exit | Meaning |
+|---:|---|
+| 0 | Success |
+| 1 | Local I/O or history/output-file failure |
+| 2 | Invalid arguments or local configuration |
+| 3 | Connection failure, unavailable configured endpoint, or command deadline |
+| 4 | Server rejection, version conflict, missing object, or aborted migration |
+| 5 | Mutation outcome uncertain; retain the same request |
+| 6 | Unhealthy cluster, incomplete diagnostics, or accepted operation still pending |
+| 130 | Interrupted; already submitted operations may still finish |
+
+Uncertainty takes precedence over interruption after a lost mutation reply.
+Help and argument-parser diagnostics follow the usual command-line text format.
+The old positional `registry`, `membership`, `replicas`, `begin`, `poll`, `abort`
+and `checkpoint ADDRESS OWNER` forms remain supported, including their original
+output shapes. Legacy `poll` still records administrative delivery; the new
+`migration status` command is read-only.
+
+### Manager operation and release qualification
+
+The [operations runbook](operations/manager.md) defines the private-network
+release profile, startup/restart procedure, systemd example, monitoring,
+capacity and recovery limits. Run `scripts/qualify_manager.py` in the container
+for release-mode process qualification without Masstree or test hooks. Bootstrap
+compilation is separate from the timed check. Reports include source and binary
+hashes; protocol proofs and fault-injection regressions remain separate checks.
+
+The manager admits 64 queued control operations and one active operation.
+Shutdown closes admission and rejects queued mutations; an already admitted
+operation may finish. Terminal worker/log failure exits the daemon for supervisor
+recovery. `metrics` bypasses the control queue and reports process-local atomics,
+not authority or a consistent durable snapshot. `status` retains its existing
+encoding; metrics uses a separate versioned operation.
+
+`shard list` includes `encoded_bytes`, `wire_limit_bytes` and `retained_receipts`.
+The registry must fit within 4 MiB minus 1 KiB reserved for envelopes. Oversized
+changes fail before proposal, preserving durable receipts. Checkpoints do not
+remove receipt history or recycle permanent shard IDs. Monitor both registry
+size and disk growth. There is no online receipt garbage collector.
+
+The manager has no HTTP administration endpoint, authentication/RBAC/TLS,
+SQL executor, online configuration editor, portable remote backup/restore, or
+forced transaction cancellation API. `cluster capabilities` lists these limits.
+Ordinary row operations use `mako_client` or the RocksDB-compatible Rust API.
+
+CLI parsing, profiles, output and retry behavior use small transport fakes.
+Separate process tests launch local and Raft managers plus RocksDB-only data
+shards; they exercise replay, conflicts, migration completion, read-only history,
+checkpoint/restart, scripts, follower status and leader failover. The runtime's
+regular test runner includes these cases. Inside the container:
+
+```sh
+cargo test --locked --manifest-path crates/Cargo.toml -p mako-runtime \
+  --features logging,rocksdb-engine --lib admin::tests
+python3 scripts/run_native_rust_tests.py --manifest crates/Cargo.toml \
+  --package mako-runtime --features logging,rocksdb-engine --test admin
+```
+
+The [delivery plan](plans/manager-admin-cli.md) records qualification. This work
+adds inspection operations 206/207 and preserves the existing control operations,
+registry CAS and migration protocol. CLI modules belong to the node-runtime
+component; they introduce no new logical component or native language boundary.
+
+## Build, configuration and programs
+
+Use the build container and pinned Rust toolchain:
+
+```sh
+./docker_build.sh build
+./docker_build.sh ci upper 32
+```
+
+`NATIVE_RUST` is the default CMake profile and includes both data adapters.
+`ROCKSDB_RUNTIME` builds the same distributed applications without Masstree.
+Both profiles support one shard or multiple shards with local or Raft logging.
+The standalone `ROCKSDB_RAFT` service profile is retired.
+The retired `MAKO` application profile is rejected.
+Native source and link audits constrain the remaining C++ dependency closure.
+
+The primary programs are `mako_node`, `mako_transactions`, `mako_bench`,
+`mako_client`, `mako_admin`, `mako_manager` and `mako_redis`. Each has `--help`.
+JSON/YAML parsing lives in `crates/mako-runtime/src/configuration.rs`. Benchmark
+topology conversion and the benchmark's CLI compatibility live in
+`crates/mako-workloads/src/configuration/`. Validation runs before creating
+databases, listeners or workers.
+
+Node configuration specifies owner count, listen addresses, worker counts,
+tables, peer endpoints and optional replica groups. Choose either local
+`persistence` with a log directory or `replication`. Configure the RocksDB
+data directory and optional Masstree layer with `engine`. Both log policies
+default to synchronous writes. Omitting both is an error unless `volatile: true` explicitly selects
+development/test mode. Volatile mode cannot be combined with either persistent
+policy. Creating a new durable directory is explicit; use `create: false` when
+reopening it. Initial durable data is loaded through
+transactions after authority is ready. Colocated shards require explicit ports
+and consistent topology and schema.
+
+Inside the container, a bounded two-shard example is:
+
+```sh
+python3 examples/run_native.py transactions --build build --shards 2 --workers 3 --count 50
+```
+
+The launcher uses Masstree over RocksDB data and a local RocksDB log by default. Add `--replicas 3` for Raft, or
+`--volatile` for an explicitly ephemeral development run. The launcher
+owns its processes, assigns ports and retains failure diagnostics. Consult its
+`--help` for supported combinations.
+
+## Development tests and proofs
+
+Use the fast upper gate for ordinary transaction, sharding and migration changes:
+
+```sh
+./docker_build.sh ci upper 32
+```
+
+It disables C/C++ compilers, checks the dependency graph, verifies the production
+Verus cores, runs semantic negative controls, and executes deterministic
+contract tests, including the backend-independent Rust RocksDB facade. It has a five-minute deadline. Choose a CPU budget suitable for
+the machine. Detailed reports record the source inputs and wall time. The
+[OCC + 2PC qualification](testing/occ-2pc-2026-11-25/README.md) records the
+checks for that cutover. The later
+[unified-log qualification](testing/unified-rocks-log-2026-11-25/README.md) records
+the shared local/Raft format, crash/refusal tests and explicit backend contract
+checks. The optional-Masstree upper run completed in 175 seconds on 32 CPUs,
+including 29 semantic negative controls. Backend/component, process recovery,
+release, sanitizer and link-audit evidence is recorded separately in the
+[optional-Masstree qualification](testing/rocksdb-masstree-2026-11-25/README.md).
+
+The 2PC proof covers the lock barrier, participant-specific Yes votes, the saved
+decision requirement, decision immutability, completion acknowledgements and
+retained prepared protection. Journal encoding and native mappings are ordinary
+Rust tested separately. Small exhaustive histories check committed point,
+absence and range observations against a serial-order oracle. They complement
+the state proofs; they are not a proof of Masstree or a distributed storage stack.
+
+Run component and adapter tests at their own boundaries. Native integration
+checks include real SRPC, cross-shard write skew, prepared teardown, RocksDB
+restart, Raft failover and gateway receipt recovery. Storage, RPC and Raft
+component suites remain separate. Sanitizers use the repository's dedicated
+instrumented builds and fresh processes for poison/fail-stop cases.
+
+Performance belongs to the manual/weekly workflow. Do not run a throughput
+benchmark on every edit or use an old speculative-protocol result as a target
+that changes commit semantics. See [development](developer/development.md) and
+the [native test mapping](developer/native-rust-retirement.md) for commands.
+
+## Operational interpretation
+
+A conflict before a saved decision is a normal abort and may be retried as a new
+attempt. Unknown means the caller lacks a confirmed terminal result. Resolve
+its stable ID or exact gateway request; do not repeat the application body.
+
+A prepared transaction can block when its coordinator authority is unavailable.
+Restore that authority or its committed replica prefix. Releasing its locks or
+deleting its journal entry is not a recovery procedure. A native installation
+fault requires shard recovery, and new admission stays fenced meanwhile.
+
+For a stuck migration drain, inspect unresolved transactions and their saved
+coordinator decisions as well as active execution pins. For a failed startup,
+check the retained configuration, directory identity, ports and journal recovery
+error. Avoid killing unrelated processes or deleting durable state to clear an
+error.
+
+## Embedded application replicas
+
+An application can link `mako-rocksdb` on every replica and keep ordinary local
+`DB` calls. Each process owns its own data directory and runs its Raft and
+transaction listeners. `Options::set_replication` enables this mode on the normal
+`DB::open` and `DB::open_cf` paths. Omitting it retains the local durable log.
+There is no database client connection or child-process launcher.
+
+```rust,ignore
+use mako_rocksdb::{Options, ReplicaPeer, ReplicationOptions, DB};
+let mut options = Options::default();
+options.create_if_missing(true);
+options.set_replication(ReplicationOptions {
+    group_id: 42,
+    replica_id: 1,
+    initial_voters: vec![1, 2, 3],
+    peers: (1..=3).map(|id| ReplicaPeer {
+        id,
+        raft_address: format!("10.0.0.{id}:9200"),
+        transaction_address: format!("10.0.0.{id}:9300"),
+    }).collect(),
+})?;
+let db = DB::open(&options, "/srv/orders")?;
+```
+
+The group and replica IDs persist with the database. `initial_voters` describes
+bootstrap, not current membership. Keep it unchanged after membership changes.
+All replicas need the same peer directory, including planned learners; only
+`replica_id` and local paths differ. The directory uses fixed IP addresses and
+ports. Deploy directory additions to every replica before adding a learner.
+Keep both listeners on a trusted private network.
+
+Opening a follower returns before election. `replica_status()` reports health,
+leader, term, committed/applied positions and membership. Its `serving` bit is an
+observation, not a lease. `watch_replica()` offers bounded caller-driven polling;
+intermediate observations may coalesce. `check_authority(timeout)` requires a
+fresh quorum and applied read barrier. Transaction admission and commit retain
+term fences even after that check returns.
+
+Applications must finish recovery for each new leadership term before serving.
+Followers should keep replication and liveness running while declining
+application requests. Notifications alone cannot fence an external side effect;
+retain the application's durable claim and idempotency protocol. Resolve an
+unknown commit by its saved transaction ID, never by submitting its body again.
+
+`change_membership(term, membership_index, change, timeout)` uses compare-and-set
+admission for an unmanaged embedded group. Add a learner, wait for catch-up,
+promote it, then remove the old voter. Promotion requires the existing Raft
+catch-up checks. Removed IDs cannot be reused. A timeout can mean an uncertain
+outcome: inspect committed membership before retrying. Manager-owned shards
+continue using manager membership intents and cannot bypass them through this API.
+
+New empty groups may bootstrap directly. Existing native RocksDB images must
+have identical original rows on every replica. Existing **local Mako journals
+cannot be relabeled as Raft journals**. Stop writes, fence the source, recover it,
+and export its committed user rows into fresh native RocksDB directories. Keep
+the source and its journal for investigation. Start a new group from those
+identical seeds and switch traffic only after recovery and quorum checks pass.
+Mako Cloud provides the offline `mako-storage-ops seed-replica` command for its
+single-column-family volumes. This is a cutover to a new log history; transaction
+IDs from the old local database must be resolved before cutover.
+
+The `embedded_replication` integration test launches separately linked application
+processes. It covers opening without quorum, acknowledged transactions across
+leader loss, quorum loss, restart, saved outcomes and learner replacement. It
+runs separately from the upper protocol proof gate. Performance and deployment
+qualification remain separate from these development checks.

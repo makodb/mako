@@ -50,7 +50,7 @@ fn restore_observe_term_and_notes_replay() {
     assert!(rec(&mut core, Event::Restore { term: 3, vote: 2, commit: 1, d: 7, snap_index: 0, snap_term: 0, entries_rev: rev }, &mut t).into_restored());
     // [fix, F27] a newer term from an InstallSnapshot's contact (formerly
     // ObserveTerm), before the gate, which refuses snapshots
-    rec(&mut core, Event::RecvInstallSnapshot { term: 5, leader_site_id: 2, last_included_index: 0,
+    rec(&mut core, Event::RecvInstallSnapshot { membership_override: None, term: 5, leader_site_id: 2, last_included_index: 0,
                                                 last_included_term: 0, applied: 0, stopped: false,
                                                 failover: true }, &mut t);
     rec(&mut core, Event::EnterGates { unsaved_restart: false, failover: true }, &mut t);
@@ -89,7 +89,7 @@ fn snapshot_notes_replay() {
                        RaftEntry::new(2, ReplayCmd(13), true, false, 0, 8)];
     rev.reverse();
     assert!(rec(&mut core, Event::Restore { term: 2, vote: 2, commit: 1, d: 0, snap_index: 0, snap_term: 0, entries_rev: rev }, &mut t).into_restored());
-    let (_, _, install) = rec(&mut core, Event::RecvInstallSnapshot {
+    let (_, _, install) = rec(&mut core, Event::RecvInstallSnapshot { membership_override: None,
         term: 3, leader_site_id: 2, last_included_index: 2, last_included_term: 2, applied: 0,
         stopped: false, failover: true }, &mut t).into_install_contact();
     assert!(install);

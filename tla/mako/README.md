@@ -415,6 +415,14 @@ correctly ordered epoch entry still cost work. Commit never tests equality with
 the current global epoch. Performance must be measured against a matched disabled
 run; the proof makes no throughput or zero-overhead claim.
 
+Note of 2026-12-12: the per-worker thread-local cache and its
+`entry_epoch == worker.cached_epoch` test lived in `ffi.rs`, which was removed
+with the sharding crate's C export layer. The Rust runtime keeps no such cache.
+With migration enabled, `Store::protect_inner` in
+`crates/mako-runtime/src/storage.rs` enters the host epoch and then calls
+`Node::admission_view` for each new protection, except for recovered intents.
+That call takes a read lock and clones the published `Arc<AdmissionSnapshot>`.
+
 #### Handoff and the safety argument
 
 The composed machine includes the following final handoff portion:
@@ -703,11 +711,12 @@ there is no timeout-based identifier reuse.
 
 ### Native Rust correspondence
 
-`src/cluster/lib.rs` is both the Cargo staticlib entry point linked into Mako
-and the whole-crate Verus entry point. Its executable actors are verified from
-the same source; proof-only imports reference this directory's independent
-`sharding_partition`, `sharding_placement`, `sharding_mirror` and
-`sharding_recovery` modules.
+`src/cluster/lib.rs` is both the root of the `mako-sharding` crate, which the
+Rust runtime uses as a Cargo dependency, and the whole-crate Verus entry point.
+Its executable actors are verified from the same source; proof-only imports
+reference this directory's independent `sharding_partition`,
+`sharding_placement`, `sharding_mirror`, `sharding_progress`, `sharding_bytes`
+and `sharding_recovery` modules.
 There is no alternate executable model in the production data path.
 
 | Native source under `src/cluster/` | Correspondence |
@@ -756,6 +765,11 @@ this immutable object across transactions and refreshes only when the retained
 entry epoch or owner changes. That wrapper and its epoch lifetime are
 foreign/unchecked integration, not inferred from a matching integer.
 
+Note of 2026-12-12: the TLS wrapper was the thread-local read cache in
+`ffi.rs`. It was removed with the sharding crate's C export layer. In the Rust
+runtime the `Protection` returned by `Store::protect_inner` holds the
+`Arc<AdmissionSnapshot>` for the life of that protection.
+
 `coordinator_publication_proofs` separately derives immutable equal-version
 observations from native initialization and operation histories. The old
 production snapshot-certification/hint APIs and their composition module have
@@ -775,14 +789,18 @@ range. Capture and response provenance are derived from the source
 history rather than supplied as a pre-certified placement history. A metadata
 mutex does not exclude already-admitted writes to unrelated ranges.
 
-`host.rs`, `wire.rs`, `runtime.rs`, `ffi.rs`, and `gateway_ffi.rs` are native
+`host.rs`, `wire.rs` and `runtime.rs` are native
 boundary code, excluded from Verus by `cfg(not(verus_keep_ghost))`. The C++
 engine, RPC/lifetime adapters, warehouse binding and allocator/RCU callbacks
 are also in the trusted embedding boundary. Executable verification does not
 certify those handlers merely because the source audit finds their callers.
 Real-engine smoke scenarios exercise this boundary but are not a proof of it.
-`full_scan.rs` supplies native byte/FFI/callback adapters around the verified
-`full_scan_core.rs`; those adapters are likewise not a verified handler theorem.
+`full_scan.rs` is compiled only for tests: a page-draining helper and unit
+scenarios over the verified `full_scan_core.rs`.
+Note of 2026-12-12: the sharding crate's C export layer was removed, that is
+`ffi.rs`, `gateway_ffi.rs` and the C exports of `full_scan.rs`.
+`epoch_admission::complete_request` is still verified and still the target of
+a negative control, but nothing in the tree calls it any more.
 
 The direct-scan contracts describe physical engine enumeration and synchronous
 callback delivery, not the desired logical result as an assumption. Complete
@@ -1173,6 +1191,10 @@ Native admission policy and the Verus proof roots are unchanged and were
 **not rerun** for this optimization. The runtime tests and actual engine
 scenarios above exercise the added cache-incarnation/lifetime obligations;
 they are not a new formal proof.
+
+Note of 2026-12-12: `ffi.rs` and the read-cache identity described here were
+removed with the sharding crate's C export layer. This record describes the
+code of 2026-10-22.
 
 `source-manifest-cross-v2.json`, `mako-source-cross-v2.patch` and
 `mako-source-cross-v2-files.tar` preserve the pre-timing snapshot.

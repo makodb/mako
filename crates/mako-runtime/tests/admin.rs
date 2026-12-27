@@ -1,0 +1,473 @@
+#![cfg(all(feature = "logging", feature = "rocksdb-engine"))]
+use mako_runtime::{
+    manager::{self, Manifest},
+    migration::{Kind, TableSpec},
+    node::{Config, EngineConfig, PersistenceConfig},
+};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
+};
+#[path = "support/manager_process.rs"]
+mod manager_process;
+#[path = "support/node_process.rs"]
+mod node_process;
+fn configs(root: &std::path::Path) -> Vec<Config> {
+    let peers: BTreeMap<_, _> = (0..2)
+        .map(|i| {
+            (
+                i,
+                manager_process::listener()
+                    .local_addr()
+                    .unwrap()
+                    .to_string(),
+            )
+        })
+        .collect();
+    (0..2)
+        .map(|owner| Config {
+            manager: None,
+            owner,
+            nodes: 2,
+            listen: peers[&owner].clone(),
+            tables: vec![TableSpec {
+                id: 1,
+                name: "default".into(),
+                kind: Kind::Governed,
+                warehouse: false,
+                initial_owner: 0,
+            }],
+            engine: EngineConfig::RocksDb {
+                directory: root.join(format!("rows-{owner}")),
+                masstree: false,
+            },
+            workers: 1,
+            gateway_workers: 1,
+            queue_capacity: 16,
+            warehouses_per_shard: 0,
+            peers: peers.clone(),
+            migration: true,
+            initial: vec![],
+            replication: None,
+            persistence: Some(PersistenceConfig {
+                directory: root.join(format!("log-{owner}")),
+                create: true,
+                sync_writes: true,
+            }),
+            volatile: false,
+            replica_groups: BTreeMap::new(),
+        })
+        .collect()
+}
+fn command(connection: &manager::Connection) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_mako_admin"));
+    for name in [
+        "MAKO_ENDPOINTS",
+        "MAKO_CLUSTER",
+        "MAKO_TIMEOUT_MS",
+        "MAKO_ADMIN_CONFIG",
+        "MAKO_CONTEXT",
+    ] {
+        c.env_remove(name);
+    }
+    c.env("XDG_CONFIG_HOME", "/nonexistent-mako-admin-fixture");
+    c.args([
+        "--cluster",
+        &connection.cluster,
+        "--endpoint",
+        &connection.endpoints.join(","),
+        "--format",
+        "json",
+        "--timeout-ms",
+        "15000",
+    ]);
+    c
+}
+fn run(connection: &manager::Connection, args: &[&str]) -> Output {
+    command(connection).args(args).output().unwrap()
+}
+fn good(output: Output) -> Value {
+    assert!(
+        output.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let v: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(v["ok"], true);
+    v["data"].clone()
+}
+#[test]
+fn daemon_cli_inspection_saved_requests_conflicts_and_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let nodes = configs(root.path());
+    let mut manager = manager_process::Manager::for_node(&nodes[0]);
+    let c = &manager.connection;
+    let status = good(run(c, &["status"]));
+    assert_eq!(status["endpoints"][0]["mode"], "local");
+    assert_eq!(status["endpoints"][0]["ready"], true);
+    good(run(c, &["health"]));
+    assert_eq!(run(c, &["health", "--shards"]).status.code(), Some(6));
+    assert_eq!(good(run(c, &["table", "show", "default"]))["id"], 1);
+    assert_eq!(
+        good(run(c, &["route", "get", "default", "61"]))["routes"][0]["owner"],
+        0
+    );
+    assert_eq!(
+        good(run(c, &["migration", "list"]))["migrations"],
+        json!([])
+    );
+    good(run(c, &["diagnostics"]));
+    let path = root.path().join("request.json");
+    let path = path.to_str().unwrap();
+    let dry = good(run(
+        c,
+        &[
+            "shard",
+            "add",
+            "2",
+            "127.0.0.1:49999",
+            "--request-id",
+            "770:1",
+            "--dry-run",
+            "--request-out",
+            path,
+        ],
+    ));
+    assert_eq!(dry["request"]["Registry"]["expected_version"], 0);
+    assert_eq!(good(run(c, &["shard", "list"]))["version"], 0);
+    let first = good(run(c, &["request", "apply", path, "--wait"]));
+    assert_eq!(first["complete"], true);
+    assert_eq!(good(run(c, &["request", "apply", path])), first);
+    let reused = run(
+        c,
+        &[
+            "shard",
+            "add",
+            "2",
+            "127.0.0.1:49998",
+            "--request-id",
+            "770:1",
+        ],
+    );
+    assert_eq!(reused.status.code(), Some(4));
+    let stale = run(
+        c,
+        &[
+            "shard",
+            "remove",
+            "2",
+            "--request-id",
+            "770:2",
+            "--expected-version",
+            "0",
+        ],
+    );
+    assert_eq!(stale.status.code(), Some(4));
+    assert_eq!(good(run(c, &["request", "show", "770:1"])), first);
+    assert_eq!(good(run(c, &["request", "wait", "770:1"])), first);
+    good(run(
+        c,
+        &["shard", "remove", "2", "--request-id", "770:2", "--wait"],
+    ));
+    good(run(c, &["checkpoint", "manager"]));
+    let legacy = Command::new(env!("CARGO_BIN_EXE_mako_admin"))
+        .args(["registry", &c.endpoints[0], "--cluster", &c.cluster])
+        .output()
+        .unwrap();
+    assert!(legacy.status.success());
+    assert!(
+        serde_json::from_slice::<Value>(&legacy.stdout).unwrap()["version"]
+            .as_u64()
+            .unwrap()
+            >= 2
+    );
+    let wrong = manager::Connection {
+        cluster: "wrong-cluster".into(),
+        endpoints: c.endpoints.clone(),
+    };
+    assert_eq!(run(&wrong, &["shard", "list"]).status.code(), Some(4));
+    let name = manager::Connection {
+        cluster: c.cluster.clone(),
+        endpoints: vec![c.endpoints[0].replacen("127.0.0.1", "localhost", 1)],
+    };
+    good(run(&name, &["status"]));
+    manager.crash();
+    manager.restart();
+    assert_eq!(
+        good(run(&manager.connection, &["request", "show", "770:1"])),
+        first
+    );
+    manager.stop();
+}
+#[test]
+fn daemon_cli_scripts_watch_profiles_and_offline_validation() {
+    use std::io::Write;
+    let root = tempfile::tempdir().unwrap();
+    let nodes = configs(root.path());
+    let mut manager = manager_process::Manager::for_node(&nodes[0]);
+    let c = &manager.connection;
+    let watch = command(c)
+        .args([
+            "--format",
+            "jsonl",
+            "--watch-ms",
+            "50",
+            "--count",
+            "2",
+            "status",
+        ])
+        .output()
+        .unwrap();
+    assert!(watch.status.success());
+    assert_eq!(String::from_utf8(watch.stdout).unwrap().lines().count(), 2);
+    let mut child = command(c)
+        .args(["--format", "jsonl", "-f", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"# script\ntable show 'default'\nroute get default 61\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().lines().count(), 2);
+    let fail = command(c)
+        .args([
+            "--format",
+            "jsonl",
+            "-c",
+            "table show missing",
+            "-c",
+            "status",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(fail.status.code(), Some(4));
+    assert_eq!(String::from_utf8(fail.stdout).unwrap().lines().count(), 1);
+    let keep = command(c)
+        .args([
+            "--format",
+            "jsonl",
+            "--keep-going",
+            "-c",
+            "table show missing",
+            "-c",
+            "status",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(keep.status.code(), Some(4));
+    assert_eq!(String::from_utf8(keep.stdout).unwrap().lines().count(), 2);
+    let output = root.path().join("report.json");
+    good({
+        let o = command(c)
+            .args(["--output", output.to_str().unwrap(), "diagnostics"])
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        assert!(o.stdout.is_empty());
+        Output {
+            stdout: std::fs::read(&output).unwrap(),
+            ..o
+        }
+    });
+    let config = root.path().join("offline.json");
+    let mut offline = manager.config.clone();
+    offline.directory = root.path().join("must-not-exist");
+    std::fs::write(&config, serde_json::to_vec(&offline).unwrap()).unwrap();
+    good(run(c, &["config", "validate", config.to_str().unwrap()]));
+    assert!(!offline.directory.exists());
+    offline.listen = "bad".into();
+    std::fs::write(&config, serde_json::to_vec(&offline).unwrap()).unwrap();
+    assert!(!run(c, &["config", "validate", config.to_str().unwrap()])
+        .status
+        .success());
+    for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mako_admin"))
+            .args(["completion", shell])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert!(!out.stdout.is_empty());
+    }
+    manager.stop();
+}
+#[test]
+fn daemon_cli_migration_wait_readonly_history_and_data_checkpoint() {
+    let root = tempfile::tempdir().unwrap();
+    let mut data = configs(root.path());
+    let mut manager = manager_process::Manager::for_node(&data[0]);
+    for cfg in &mut data {
+        cfg.manager = Some(manager.connection.clone());
+    }
+    let mut nodes: Vec<_> = data.into_iter().map(node_process::Process::spawn).collect();
+    for n in &nodes {
+        n.wait_ready();
+    }
+    let c = &manager.connection;
+    good(run(c, &["check"]));
+    let result = good(run(
+        c,
+        &[
+            "migration",
+            "begin",
+            "default",
+            "",
+            "inf",
+            "0",
+            "1",
+            "--request-id",
+            "880:1",
+            "--wait",
+        ],
+    ));
+    assert_eq!(result["outcome"], "committed");
+    let before = good(run(c, &["status"]))["endpoints"][0]["metadata_revision"].clone();
+    let status = good(run(c, &["migration", "status", "880:1"]));
+    assert_eq!(status["outcome"], "committed");
+    assert_eq!(status["phase"], "finished");
+    let history = good(run(c, &["migration", "list", "--limit", "1"]));
+    assert_eq!(history["migrations"].as_array().unwrap().len(), 1);
+    assert!(history["next"].is_null());
+    assert_eq!(
+        good(run(c, &["status"]))["endpoints"][0]["metadata_revision"],
+        before,
+        "inspection must not record administrative delivery"
+    );
+    assert_eq!(
+        good(run(c, &["route", "get", "default", "61"]))["routes"][0]["owner"],
+        1
+    );
+    good(run(c, &["checkpoint", "shard", "1"]));
+    let legacy = Command::new(env!("CARGO_BIN_EXE_mako_admin"))
+        .args(["checkpoint", &nodes[1].address, "1"])
+        .output()
+        .unwrap();
+    assert!(legacy.status.success());
+    let late = run(c, &["migration", "abort", "880:1"]);
+    assert_eq!(good(late)["outcome"], "committed");
+    for n in &mut nodes {
+        n.stop();
+    }
+    manager.stop();
+}
+#[test]
+fn daemon_cli_replicated_follower_status_and_leader_failover() {
+    let root = tempfile::tempdir().unwrap();
+    let data = configs(root.path());
+    let manifest = Manifest {
+        workers: 1,
+        nodes: 2,
+        tables: data[0].tables.clone(),
+        warehouses_per_shard: 0,
+        peers: data[0].peers.clone(),
+        replica_groups: BTreeMap::new(),
+        durable_shards: true,
+    };
+    let apps: Vec<_> = (0..3)
+        .map(|_| {
+            manager_process::listener()
+                .local_addr()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let rafts: Vec<_> = (0..3)
+        .map(|_| {
+            manager_process::listener()
+                .local_addr()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let peers: Vec<_> = rafts
+        .iter()
+        .enumerate()
+        .map(|(i, a)| mako_runtime::node::ReplicaPeer {
+            id: i as u16 + 1,
+            address: a.clone(),
+        })
+        .collect();
+    let configs: Vec<_> = (0..3)
+        .map(|i| manager::Config {
+            cluster: "admin-quorum".into(),
+            listen: apps[i].clone(),
+            directory: root.path().join(format!("manager-{i}")),
+            create: true,
+            manifest: manifest.clone(),
+            replication: Some(manager::Replication {
+                group: 7788,
+                id: i as u16 + 1,
+                listen: rafts[i].clone(),
+                peers: peers.clone(),
+            }),
+        })
+        .collect();
+    struct Children(Vec<std::process::Child>);
+    impl Drop for Children {
+        fn drop(&mut self) {
+            for c in &mut self.0 {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+    let mut children = Children(
+        configs
+            .iter()
+            .map(manager_process::spawn_listening)
+            .collect(),
+    );
+    let connection = manager::Connection {
+        cluster: "admin-quorum".into(),
+        endpoints: apps.clone(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        let o = run(&connection, &["health"]);
+        if o.status.success() {
+            break good(o);
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let observations = status["endpoints"].as_array().unwrap();
+    assert_eq!(
+        observations.iter().filter(|s| s["ready"] == true).count(),
+        1
+    );
+    assert!(observations.iter().all(|s| s["healthy"] == true));
+    let leader = observations
+        .iter()
+        .position(|s| s["ready"] == true)
+        .unwrap();
+    let follower = (leader + 1) % 3;
+    let follower_connection = manager::Connection {
+        cluster: connection.cluster.clone(),
+        endpoints: vec![apps[follower].clone()],
+    };
+    assert_eq!(
+        good(run(&follower_connection, &["status"]))["endpoints"][0]["ready"],
+        false
+    );
+    children.0[leader].kill().unwrap();
+    let _ = children.0[leader].wait();
+    assert_eq!(
+        good(run(&connection, &["table", "show", "default"]))["id"],
+        1,
+        "authority reads fail over to the new leader"
+    );
+    assert_eq!(
+        run(&connection, &["health"]).status.code(),
+        Some(3),
+        "health reports the unavailable configured endpoint"
+    );
+}

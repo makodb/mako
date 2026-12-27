@@ -7,6 +7,56 @@ use std::sync::Mutex;
 
 use crate::circuit_breaker::current_time_us;
 
+/// Admission by retained payload bytes. A permit follows work across queues
+/// and releases its reservation on completion, rejection, disconnect or unwind.
+#[derive(Clone)]
+pub struct ByteBudget(std::sync::Arc<ByteBudgetState>);
+struct ByteBudgetState {
+    used: std::sync::atomic::AtomicUsize,
+    limit: usize,
+}
+pub struct BytePermit {
+    budget: ByteBudget,
+    bytes: usize,
+}
+impl ByteBudget {
+    pub fn new(limit: usize) -> Self {
+        Self(std::sync::Arc::new(ByteBudgetState {
+            used: std::sync::atomic::AtomicUsize::new(0),
+            limit,
+        }))
+    }
+    pub fn reserve(&self, bytes: usize) -> Option<BytePermit> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.0.used.fetch_update(Relaxed, Relaxed, |used| {
+            used.checked_add(bytes).filter(|next| *next <= self.0.limit)
+        }).ok()?;
+        Some(BytePermit { budget: self.clone(), bytes })
+    }
+}
+impl Drop for BytePermit {
+    fn drop(&mut self) {
+        self.budget.0.used.fetch_sub(self.bytes, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod byte_budget_tests {
+    use super::*;
+    #[test]
+    fn reservation_survives_handoff_and_releases_on_rejection() {
+        let budget = ByteBudget::new(10);
+        let permit = budget.reserve(7).unwrap();
+        assert!(budget.reserve(4).is_none());
+        assert!(budget.reserve(usize::MAX).is_none());
+        std::thread::spawn(move || drop(permit)).join().unwrap();
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        send.try_send(budget.reserve(10).unwrap()).unwrap_or_else(|_| panic!("empty queue"));
+        drop(receive);
+        assert!(budget.reserve(10).is_some());
+    }
+}
+
 #[allow(non_camel_case_types)]
 #[cfg_attr(not(any()), derive(Clone, Copy, Debug, PartialEq, Eq))]
 #[repr(i32)]

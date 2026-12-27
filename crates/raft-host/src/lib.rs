@@ -3,6 +3,12 @@
 //! Admission is not commitment. Only `Applied` is a successful write; losing
 //! leadership after an append yields `Unknown`, never an invented abort.
 mod durable;
+mod local;
+pub mod offline;
+pub use local::{LocalConfig, LocalHost};
+mod membership;
+mod membership_core;
+pub use membership::{Membership, MembershipChange};
 mod runtime;
 mod snapshot;
 mod transport;
@@ -17,7 +23,7 @@ use std::time::{Duration, Instant};
 
 /// Largest opaque proposal accepted by the host's bounded replication frame.
 /// Checkpoints have no total-size cap and use a separate chunked protocol.
-pub const MAX_COMMAND_BYTES: usize = 8 << 20;
+pub const MAX_COMMAND_BYTES: usize = raft_store::journal::MAX_PAYLOAD;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Position {
@@ -41,7 +47,7 @@ pub trait StateMachine: Send + Sync + 'static {
     fn publish_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Peer {
     pub id: u16,
     pub address: String,
@@ -50,8 +56,12 @@ pub struct Peer {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub group: u64,
+    /// Immutable identity of pre-log application data. Every member must be
+    /// seeded with the same initial state before starting the group.
+    pub initial_state: [u8; 32],
     pub node: u16,
-    /// Complete membership, including this node. Ids are stable, not ordinals.
+    /// Initial voters and seed addresses. Exclude this node to start a joining
+    /// nonvoter. After bootstrap, durable membership overrides these seeds.
     pub peers: Vec<Peer>,
     pub listen: String,
     pub directory: PathBuf,
@@ -73,6 +83,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             group: 0,
+            initial_state: [0; 32],
             node: 0,
             peers: Vec::new(),
             listen: "127.0.0.1:0".into(),
@@ -84,7 +95,7 @@ impl Default for Config {
             election_timeout: Duration::from_secs(3),
             heartbeat_interval: Duration::from_millis(40),
             rpc_timeout: Duration::from_secs(1),
-            max_command_bytes: 4 << 20,
+            max_command_bytes: MAX_COMMAND_BYTES,
             snapshot_chunk_bytes: 1 << 20,
             queue_capacity: 1024,
         }
@@ -93,6 +104,7 @@ impl Default for Config {
 
 #[derive(Clone, Debug, Default)]
 pub struct Status {
+    pub membership: Membership,
     pub term: u64,
     pub leader: Option<u16>,
     pub is_leader: bool,
@@ -127,6 +139,9 @@ pub enum AdmissionError {
     },
     Unavailable(String),
     TooLarge,
+    MembershipPending,
+    LearnerNotCaughtUp,
+    InvalidMembership(String),
     /// The event reached admission but its result was lost. It is not abortable.
     Unknown,
 }
@@ -220,6 +235,7 @@ struct Shared {
     status: Arc<Mutex<Status>>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     max_command_bytes: usize,
+    payloads: srpc::request_queue::ByteBudget,
     #[cfg(feature = "test-hooks")]
     isolation: Isolation,
 }
@@ -361,17 +377,60 @@ impl Host {
         if bytes.len() > self.shared.max_command_bytes {
             return Err(AdmissionError::TooLarge);
         }
+        let permit = self.shared.payloads.reserve(bytes.len())
+            .ok_or_else(|| AdmissionError::Unavailable("proposal byte budget full".into()))?;
         let (tx, rx) = mpsc::sync_channel(1);
         self.shared
             .tx
             .try_send(runtime::Message::Propose {
+                _bytes: Some(permit),
                 term: expected_term,
-                command: wire::Command(Some(Arc::from(bytes))),
+                command: wire::Command::Data(Arc::from(bytes)),
                 reply: tx,
             })
             .map_err(|_| AdmissionError::Unavailable("admission queue unavailable".into()))?;
         rx.recv().unwrap_or(Err(AdmissionError::Unknown))
     }
+    /// Admit one replicated configuration change. Wait for `Applied` on the
+    /// returned proposal before treating it as complete. A timeout or loss of
+    /// leadership is an unknown outcome; inspect `status().membership` before retrying.
+    /// Add a learner first, then promote it after it has caught up. Removing
+    /// the last voter and reusing removed node IDs are refused.
+    pub fn change_membership(
+        &self,
+        expected_term: u64,
+        change: MembershipChange,
+    ) -> Result<Proposal, AdmissionError> {
+        self.submit_membership(expected_term, None, change)
+    }
+    /// Compare the committed configuration index at serialized admission.
+    pub fn change_membership_at(
+        &self,
+        expected_term: u64,
+        expected_index: u64,
+        change: MembershipChange,
+    ) -> Result<Proposal, AdmissionError> {
+        self.submit_membership(expected_term, Some(expected_index), change)
+    }
+    fn submit_membership(
+        &self,
+        expected_term: u64,
+        expected_index: Option<u64>,
+        change: MembershipChange,
+    ) -> Result<Proposal, AdmissionError> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.shared
+            .tx
+            .try_send(runtime::Message::Membership {
+                term: expected_term,
+                expected_index,
+                change,
+                reply,
+            })
+            .map_err(|_| AdmissionError::Unavailable("admission queue unavailable".into()))?;
+        receiver.recv().unwrap_or(Err(AdmissionError::Unknown))
+    }
+
     /// Confirms a fresh current-term quorum after this invocation, then waits
     /// for the committed prefix to be applied. This is not a cached lease:
     /// callers arriving after a heartbeat launch must await a later generation.

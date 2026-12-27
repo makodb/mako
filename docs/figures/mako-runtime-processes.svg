@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 560" width="1060" height="560" role="img" aria-labelledby="t d">
+  <title id="t">Mako processes at run time</title>
+  <desc id="d">Clients reach a data shard. Data shards coordinate transactions among themselves with two-phase commit and move rows during a migration. Each shard replicates its journal to followers with Raft. A separate manager process holds the shard registry and drives migrations, and is not on the transaction path.</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #d5dbe3; stroke-width: 1; }
+    .box { fill: #eef1f5; stroke: #7c8a9b; stroke-width: 1.2; }
+    .core { fill: #dfe9fa; stroke: #1f5fbf; stroke-width: 1.8; }
+    .frame { fill: #ffffff; stroke: #7c8a9b; stroke-width: 1.4; }
+    .e { stroke: #18212c; stroke-width: 1.3; fill: none; }
+    .ah { fill: #18212c; }
+    text { font-family: Helvetica, Arial, "Liberation Sans", sans-serif; }
+    .t { font-size: 13px; font-weight: bold; fill: #18212c; }
+    .s { font-size: 11px; fill: #5b6878; }
+    .l { font-size: 10.5px; fill: #5b6878; font-family: Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; }
+  </style>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="ah" d="M0 0 L10 5 L0 10 z"/>
+    </marker>
+  </defs>
+  <rect class="bg" x="0.5" y="0.5" width="1059" height="559" rx="6"/>
+
+  <!-- client programs -->
+  <rect class="box" x="10" y="52" width="180" height="52" rx="3"/>
+  <text class="t" x="100" y="74" text-anchor="middle">Redis clients</text>
+  <text class="s" x="100" y="92" text-anchor="middle">RESP over plain TCP</text>
+
+  <rect class="box" x="10" y="132" width="180" height="52" rx="3"/>
+  <text class="t" x="100" y="154" text-anchor="middle">mako_client</text>
+  <text class="s" x="100" y="172" text-anchor="middle">JSON on stdin, SRPC out</text>
+
+  <rect class="box" x="10" y="452" width="180" height="52" rx="3"/>
+  <text class="t" x="100" y="474" text-anchor="middle">mako_admin</text>
+  <text class="s" x="100" y="492" text-anchor="middle">operator CLI, SRPC only</text>
+
+  <!-- data shard A -->
+  <rect class="frame" x="250" y="24" width="350" height="316" rx="4"/>
+  <text class="t" x="266" y="47">Data shard A</text>
+  <text class="s" x="584" y="47" text-anchor="end">mako_node or an embedding program</text>
+
+  <rect class="box" x="266" y="60" width="318" height="44" rx="3"/>
+  <text class="t" x="278" y="79">Listener</text>
+  <text class="s" x="278" y="95">gateway, participant and migration services</text>
+
+  <rect class="core" x="266" y="114" width="318" height="44" rx="3"/>
+  <text class="t" x="278" y="133">Transaction workers</text>
+  <text class="s" x="278" y="149">OCC + two-phase commit; coordinator lives here</text>
+
+  <rect class="box" x="266" y="168" width="318" height="44" rx="3"/>
+  <text class="t" x="278" y="187">Storage engine</text>
+  <text class="s" x="278" y="203">RocksDB rows, optional Masstree in-memory image</text>
+
+  <rect class="box" x="266" y="222" width="318" height="44" rx="3"/>
+  <text class="t" x="278" y="241">Journal</text>
+  <text class="s" x="278" y="257">memory | local | replicated (Raft)</text>
+
+  <rect class="box" x="266" y="276" width="318" height="44" rx="3"/>
+  <text class="t" x="278" y="295">Migration participant</text>
+  <text class="s" x="278" y="311">range locks; frozen ranges drain before transfer</text>
+
+  <!-- followers -->
+  <rect class="frame" x="250" y="392" width="350" height="48" rx="4"/>
+  <text class="t" x="266" y="413">Followers of shard A</text>
+  <text class="s" x="266" y="430">same program; replay the journal</text>
+  <line class="e" x1="425" y1="340" x2="425" y2="391" marker-end="url(#ah)"/>
+  <text class="l" x="433" y="364">Raft log entries</text>
+  <text class="l" x="433" y="378">(second SRPC listener)</text>
+
+  <!-- data shard B -->
+  <rect class="frame" x="770" y="24" width="280" height="212" rx="4"/>
+  <text class="t" x="786" y="47">Data shard B</text>
+  <text class="s" x="786" y="66">same structure as shard A</text>
+  <rect class="box" x="786" y="80" width="248" height="38" rx="3"/>
+  <text class="s" x="798" y="103">listener</text>
+  <rect class="core" x="786" y="128" width="248" height="38" rx="3"/>
+  <text class="s" x="798" y="151">transaction workers</text>
+  <rect class="box" x="786" y="176" width="248" height="38" rx="3"/>
+  <text class="s" x="798" y="199">engine, journal, migration participant</text>
+
+  <!-- shard to shard -->
+  <line class="e" x1="600" y1="92" x2="769" y2="92" marker-end="url(#ah)"/>
+  <text class="l" x="685" y="84" text-anchor="middle">forwarded gateway call</text>
+  <line class="e" x1="601" y1="140" x2="769" y2="140" marker-start="url(#ah)" marker-end="url(#ah)"/>
+  <text class="l" x="685" y="132" text-anchor="middle">lock, prepare, complete</text>
+  <line class="e" x1="601" y1="200" x2="769" y2="200" marker-start="url(#ah)" marker-end="url(#ah)"/>
+  <text class="l" x="685" y="192" text-anchor="middle">migration rows</text>
+
+  <!-- clients to shard -->
+  <line class="e" x1="190" y1="78" x2="249" y2="78" marker-end="url(#ah)"/>
+  <line class="e" x1="190" y1="158" x2="249" y2="96" marker-end="url(#ah)"/>
+  <text class="l" x="100" y="202" text-anchor="middle">sends Route, Gateway</text>
+
+  <!-- manager -->
+  <rect class="frame" x="640" y="440" width="410" height="96" rx="4"/>
+  <text class="t" x="656" y="464">mako_manager</text>
+  <text class="s" x="1034" y="464" text-anchor="end">cluster authority</text>
+  <text class="s" x="656" y="486">Logical shard registry, migration control, replica membership.</text>
+  <text class="s" x="656" y="503">No user rows and no Masstree. Not on the transaction path.</text>
+  <text class="s" x="656" y="520">State is a replayed RocksDB log plus a checkpoint file.</text>
+
+  <line class="e" x1="860" y1="236" x2="860" y2="439" marker-end="url(#ah)"/>
+  <text class="l" x="852" y="330" text-anchor="end">discover, registry</text>
+  <line class="e" x1="920" y1="440" x2="920" y2="237" marker-end="url(#ah)"/>
+  <text class="l" x="928" y="322">migration control,</text>
+  <text class="l" x="928" y="336">registry, replicas</text>
+
+  <!-- administration -->
+  <line class="e" x1="190" y1="488" x2="639" y2="488" marker-end="url(#ah)"/>
+  <text class="l" x="415" y="480" text-anchor="middle">registry and migration requests</text>
+  <line class="e" x1="150" y1="452" x2="249" y2="330" marker-end="url(#ah)"/>
+  <text class="l" x="60" y="398">replica status,</text>
+  <text class="l" x="60" y="412">checkpoint</text>
+</svg>

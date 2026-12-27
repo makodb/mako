@@ -1,0 +1,912 @@
+//! Affine coordinator lanes. Only owned commands and results cross threads.
+use crate::{
+    backend::{Backend, Session},
+    *,
+};
+use mako_runtime::{
+    client::{self, Client},
+    migration::{Kind, TableSpec},
+    node::{Config, EngineConfig, PersistenceConfig, RunningNode},
+    storage, wire as w,
+};
+use std::{
+    path::Path,
+    sync::mpsc::{self, Receiver, SyncSender},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+impl DB {
+    /// Open an embedded data shard using the separate manager's catalog and
+    /// topology. Returns after listener startup; call wait_ready after starting
+    /// the other configured data shards. The manager never owns these rows.
+    pub fn open_shard<P: AsRef<Path>>(
+        options: &Options,
+        path: P,
+        owner: u32,
+        listen: String,
+        manager: mako_runtime::manager::Connection,
+    ) -> Result<Self> {
+        if options.replication.is_some() {
+            return Err(Error::invalid(
+                "managed shards use manager replica configuration",
+            ));
+        }
+        let path = path.as_ref();
+        let control = mako_runtime::node::native_data_control_path(path);
+        let managed = control.join("CURRENT").is_file();
+        let pending = control.join("ADOPTING").is_file();
+        let exists = managed || path.join("CURRENT").is_file();
+        if options.error_if_exists && exists {
+            return Err(Error::invalid("database already exists"));
+        }
+        if !exists && !pending && !options.create {
+            return Err(Error::invalid("database missing; enable create_if_missing"));
+        }
+        if managed && !pending && !control.join("node/log/FORMAT").is_file() {
+            return Err(Error::invalid("Mako transaction log missing"));
+        }
+        Self::open_config(Config {
+            manager: Some(manager),
+            owner,
+            nodes: 1,
+            listen,
+            engine: EngineConfig::RocksDb {
+                directory: path.to_path_buf(),
+                masstree: options.masstree,
+            },
+            tables: Vec::new(),
+            workers: options.max_transactions,
+            gateway_workers: 1,
+            queue_capacity: 64,
+            warehouses_per_shard: 0,
+            peers: BTreeMap::new(),
+            migration: true,
+            initial: Vec::new(),
+            replication: None,
+            persistence: Some(PersistenceConfig {
+                directory: control.join("node"),
+                create: !managed || pending,
+                sync_writes: true,
+            }),
+            volatile: false,
+            replica_groups: BTreeMap::new(),
+        })
+    }
+
+    pub fn open_default<P: AsRef<Path>>(path: P) -> Result<Self> {
+        let mut options = Options::default();
+        options.create_if_missing(true);
+        Self::open(&options, path)
+    }
+    pub fn open<P: AsRef<Path>>(options: &Options, path: P) -> Result<Self> {
+        Self::open_cf(options, path, [DEFAULT_COLUMN_FAMILY_NAME])
+    }
+    pub fn open_cf<P, I, N>(options: &Options, path: P, families: I) -> Result<Self>
+    where
+        P: AsRef<Path>,
+        I: IntoIterator<Item = N>,
+        N: AsRef<str>,
+    {
+        if let Some(replication) = &options.replication {
+            replication.validate()?;
+        }
+        let path = path.as_ref();
+        let sidecar = mako_runtime::node::native_data_control_path(path);
+        let managed = sidecar.join("CURRENT").is_file();
+        let exists = path.join("CURRENT").is_file() || managed;
+        let pending = sidecar.join("ADOPTING").is_file();
+        let node_directory = sidecar.join("node");
+        if managed && !pending && !node_directory.join("log/FORMAT").is_file() {
+            return Err(Error::invalid(
+                "Mako transaction log missing; restore data and log together",
+            ));
+        }
+        if exists && options.error_if_exists {
+            return Err(Error::invalid("database already exists"));
+        }
+        if !exists && !pending && !options.create {
+            return Err(Error::invalid(
+                "database is missing; enable create_if_missing",
+            ));
+        }
+        if !exists
+            && !pending
+            && path.exists()
+            && std::fs::read_dir(path).map_err(io_error)?.next().is_some()
+        {
+            return Err(Error::invalid(
+                "nonempty directory is not a Mako RocksDB database",
+            ));
+        }
+        let mut names = BTreeSet::new();
+        for name in families {
+            let name = name.as_ref();
+            if name.is_empty() || name.contains('\0') || !names.insert(name.to_owned()) {
+                return Err(Error::invalid("invalid or duplicate column family name"));
+            }
+        }
+        names.remove(DEFAULT_COLUMN_FAMILY_NAME);
+        let names = std::iter::once(DEFAULT_COLUMN_FAMILY_NAME.to_owned()).chain(names);
+        let tables = names
+            .enumerate()
+            .map(|(i, name)| TableSpec {
+                id: i as u64 + 1,
+                name,
+                kind: Kind::Governed,
+                warehouse: false,
+                initial_owner: 0,
+            })
+            .collect();
+        let mut config = Config {
+            manager: None,
+            engine: EngineConfig::RocksDb {
+                directory: path.to_path_buf(),
+                masstree: options.masstree,
+            },
+            owner: 0,
+            nodes: 1,
+            listen: "127.0.0.1:0".into(),
+            tables,
+            workers: options.max_transactions,
+            gateway_workers: 1,
+            queue_capacity: 64,
+            warehouses_per_shard: 0,
+            peers: BTreeMap::new(),
+            migration: false,
+            initial: Vec::new(),
+            replication: None,
+            persistence: Some(PersistenceConfig {
+                directory: node_directory.clone(),
+                create: !managed || pending,
+                sync_writes: true,
+            }),
+            volatile: false,
+            replica_groups: BTreeMap::new(),
+        };
+        if let Some(replication) = &options.replication {
+            let peer = replication
+                .peers
+                .iter()
+                .find(|p| p.id == replication.replica_id)
+                .expect("validated local replica");
+            config.listen = peer.transaction_address.clone();
+            config.persistence = None;
+            config.replication = Some(mako_runtime::node::ReplicaConfig {
+                group: replication.group_id,
+                id: replication.replica_id,
+                listen: peer.raft_address.clone(),
+                directory: node_directory,
+                peers: replication
+                    .peers
+                    .iter()
+                    .filter(|p| replication.initial_voters.contains(&p.id))
+                    .map(|p| mako_runtime::node::ReplicaPeer {
+                        id: p.id,
+                        address: p.raft_address.clone(),
+                    })
+                    .collect(),
+                create: !managed || pending,
+                sync_writes: true,
+            });
+            config.replica_groups.insert(
+                0,
+                w::ReplicaSet {
+                    group: replication.group_id,
+                    endpoints: replication
+                        .peers
+                        .iter()
+                        .map(|p| p.transaction_address.clone())
+                        .collect(),
+                },
+            );
+        }
+        let db = Self::open_config_with_peers(
+            config,
+            options
+                .replication
+                .as_ref()
+                .map_or_else(Vec::new, |r| r.peers.clone()),
+        )?;
+        if options.replication.is_none() {
+            db.wait_ready(TIMEOUT)?;
+        }
+        Ok(db)
+    }
+    /// Wait for storage and migration readiness. Manager membership separately
+    /// controls admission; a Joining or Draining shard cannot start transactions.
+    /// Followers remain open and replicate even if this deadline expires.
+    /// Do not retry unknown bodies.
+    pub fn wait_ready(&self, timeout: Duration) -> Result<()> {
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| Error::invalid("readiness deadline overflow"))?;
+        while !self.ready() {
+            if Instant::now() >= deadline {
+                return Err(Error::new(ErrorKind::TryAgain, "coordinator is not ready"));
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    }
+    /// Start one distributed shard. Every raw schema table is a column family.
+    /// All shards use the same schema and worker count; peers supply routing.
+    /// Returns after listener startup, without waiting for a Raft quorum.
+    /// The returned DB owns listeners, workers and orderly shutdown.
+    pub fn open_config(config: Config) -> Result<Self> {
+        Self::open_config_with_peers(config, Vec::new())
+    }
+    fn open_config_with_peers(mut config: Config, replica_peers: Vec<ReplicaPeer>) -> Result<Self> {
+        mako_runtime::manager::configure(&mut config).map_err(convert)?;
+        config.schema().map_err(convert)?;
+        if config.volatile
+            || config
+                .tables
+                .iter()
+                .any(|t| t.warehouse || t.name.contains('\0') || t.kind == Kind::Replicated)
+            || !config
+                .tables
+                .iter()
+                .any(|t| t.name == DEFAULT_COLUMN_FAMILY_NAME)
+            || config.persistence.as_ref().is_some_and(|c| !c.sync_writes)
+            || config.replication.as_ref().is_some_and(|c| !c.sync_writes)
+            || (0..config.nodes).any(|owner| {
+                owner != config.owner
+                    && !config.peers.contains_key(&owner)
+                    && !config.replica_groups.contains_key(&owner)
+            })
+        {
+            return Err(Error::invalid("RocksDB API requires durable synchronous logging, raw tables including default, and complete peer routing"));
+        }
+        let (owner, node) = NodeOwner::start(config.clone())?;
+        let lanes = vec![Lane::Free; config.workers as usize];
+        let shared = Arc::new(Shared {
+            node,
+            _owner: owner,
+            config,
+            lanes: Mutex::new(lanes),
+            recovered_term: Mutex::new(None),
+            replica_peers,
+        });
+        Self::from_backend(Arc::new(Native(shared)))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Lane {
+    Free,
+    Starting,
+    Active,
+    Pending(TransactionId),
+    Resolving,
+}
+struct Shared {
+    node: mako_runtime::node::Handle,
+    _owner: NodeOwner,
+    config: Config,
+    lanes: Mutex<Vec<Lane>>,
+    recovered_term: Mutex<Option<u64>>,
+    replica_peers: Vec<ReplicaPeer>,
+}
+impl Shared {
+    fn reserve_recovered_streams(&self) -> Result<()> {
+        let status = self.node.store.log.replica_status(self.config.owner);
+        if !status.leader {
+            return Err(Error::new(
+                ErrorKind::TryAgain,
+                "replica is not coordinator authority",
+            ));
+        }
+        let mut recovered = self
+            .recovered_term
+            .lock()
+            .expect("coordinator recovery term");
+        if *recovered == Some(status.term) {
+            return Ok(());
+        }
+        // Defer the authoritative journal read until this replica has authority.
+        // Opening followers must not depend on a quorum already being present.
+        let entries = self.node.store.journal.entries().map_err(convert)?;
+        let mut lanes = self.lanes.lock().expect("coordinator lanes");
+        for entry in entries {
+            if entry.unresolved() && entry.transaction.id.coordinator == self.config.owner {
+                let id = entry.transaction.id;
+                let lane = lanes
+                    .get_mut(id.worker as usize)
+                    .ok_or_else(|| Error::invalid("recovered stream exceeds configured workers"))?;
+                if matches!(lane, Lane::Free) {
+                    *lane = Lane::Pending(id);
+                }
+            }
+        }
+        *recovered = Some(status.term);
+        Ok(())
+    }
+}
+// SRPC's listener is affine as well. Construct and destroy RunningNode on its
+// owner thread; only its already thread-safe Handle crosses that boundary.
+struct NodeOwner {
+    ready: Arc<std::sync::atomic::AtomicBool>,
+    stop: SyncSender<()>,
+    thread: Option<JoinHandle<()>>,
+}
+impl NodeOwner {
+    fn start(config: Config) -> Result<(Self, mako_runtime::node::Handle)> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (stop, stopped) = mpsc::sync_channel(1);
+        let (ready, wait) = mpsc::sync_channel(1);
+        let status = Arc::new(AtomicBool::new(false));
+        let published = status.clone();
+        let thread = thread::Builder::new()
+            .name("rocks-api-node".into())
+            .spawn(move || match RunningNode::start(config).map_err(convert) {
+                Ok(node) => {
+                    if ready
+                        .send(Ok(mako_runtime::node::Handle::from(&node)))
+                        .is_ok()
+                    {
+                        loop {
+                            published.store(
+                                node.ready()
+                                    && node.store.log.replica_status(node.store.owner).leader,
+                                Ordering::Release,
+                            );
+                            match stopped.recv_timeout(Duration::from_millis(20)) {
+                                Err(mpsc::RecvTimeoutError::Timeout) => (),
+                                _ => break,
+                            }
+                        }
+                    }
+                    published.store(false, Ordering::Release);
+                    drop(node);
+                }
+                Err(error) => {
+                    let _ = ready.send(Err(error));
+                }
+            })
+            .map_err(io_error)?;
+        let owner = Self {
+            ready: status,
+            stop,
+            thread: Some(thread),
+        };
+        let node = wait
+            .recv()
+            .map_err(|_| Error::new(ErrorKind::IOError, "node owner failed to initialize"))??;
+        Ok((owner, node))
+    }
+}
+impl Drop for NodeOwner {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+struct Native(Arc<Shared>);
+impl Backend for Native {
+    fn replica_status(&self) -> Result<ReplicaStatus> {
+        let observed = self.0.node.store.log.replica_status(self.0.config.owner);
+        let healthy = self.0.node.health().is_ok();
+        let serving = healthy && observed.leader && self.0.node.store.log.ready();
+        let Some(status) = self.0.node.raft_status() else {
+            return Ok(ReplicaStatus {
+                term: observed.term,
+                healthy,
+                serving,
+                ..ReplicaStatus::default()
+            });
+        };
+        Ok(ReplicaStatus {
+            group_id: observed.group,
+            replica_id: self.0.config.replication.as_ref().map(|r| r.id),
+            leader_id: status.leader,
+            term: status.term,
+            healthy: healthy && status.failure.is_none(),
+            serving: serving && status.is_leader,
+            committed_index: status.committed.index,
+            applied_index: status.applied.index,
+            membership_index: status.membership.index,
+            voters: status.membership.voters.iter().map(|p| p.id).collect(),
+            learners: status.membership.learners.iter().map(|p| p.id).collect(),
+            removed: status.membership.removed,
+        })
+    }
+    fn check_authority(&self, timeout: Duration) -> Result<ReplicaStatus> {
+        let term = self.0.node.check_authority(timeout).map_err(convert)?;
+        let status = self.replica_status()?;
+        if !status.serving || status.term != term {
+            return Err(Error::new(ErrorKind::TryAgain, "replica authority changed"));
+        }
+        Ok(status)
+    }
+    fn change_membership(
+        &self,
+        term: u64,
+        index: u64,
+        change: MembershipChange,
+        timeout: Duration,
+    ) -> Result<ReplicaStatus> {
+        use mako_runtime::replication::ReplicaChange;
+        let change = match change {
+            MembershipChange::AddLearner(id) => {
+                // The complete routing directory must be installed on every
+                // application replica before adding a new voting member.
+                let peer = self
+                    .0
+                    .replica_peers
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(|| {
+                        Error::invalid("learner must be in the configured endpoint directory")
+                    })?;
+                ReplicaChange::AddLearner {
+                    id,
+                    raft: peer.raft_address.clone(),
+                    endpoint: peer.transaction_address.clone(),
+                }
+            }
+            MembershipChange::Promote(id) => ReplicaChange::Promote(id),
+            MembershipChange::Remove(id) => ReplicaChange::Remove(id),
+        };
+        self.0
+            .node
+            .change_embedded_membership(term, index, change, timeout)
+            .map_err(|e| {
+                if e.code == w::ErrorCode::Unknown {
+                    Error::new(ErrorKind::Incomplete, e.message)
+                } else {
+                    convert(e)
+                }
+            })?;
+        self.replica_status()
+    }
+    fn property_int_value(&self, name: &str) -> Result<Option<u64>> {
+        self.0
+            .node
+            .store
+            .log
+            .storage_property(name)
+            .map_err(convert)
+    }
+    fn snapshot(&self) -> Result<w::ReadSnapshot> {
+        self.0.node.store.read_snapshot().map_err(convert)
+    }
+
+    fn ready(&self) -> bool {
+        self.0
+            ._owner
+            .ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+    fn column_families(&self) -> Vec<(String, u64)> {
+        self.0
+            .config
+            .tables
+            .iter()
+            .map(|t| (t.name.clone(), t.id))
+            .collect()
+    }
+    fn validate_write(&self, _: &WriteOptions) -> Result<()> {
+        Ok(())
+    } // All configured logs sync.
+    fn begin(&self) -> Result<Box<dyn Session>> {
+        self.0.reserve_recovered_streams()?;
+        let index = {
+            let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
+            let index = lanes
+                .iter()
+                .position(|lane| matches!(lane, Lane::Free))
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::Busy,
+                        "all coordinator streams are occupied or awaiting resolution",
+                    )
+                })?;
+            lanes[index] = Lane::Starting;
+            index
+        };
+        let (send, receive) = mpsc::sync_channel(1);
+        let (ready, wait) = mpsc::sync_channel(1);
+        let shared = self.0.clone();
+        let thread = match thread::Builder::new()
+            .name(format!("rocks-api-{index}"))
+            .spawn(move || lane(shared, index, receive, ready))
+        {
+            Ok(thread) => thread,
+            Err(error) => {
+                self.0.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
+                return Err(io_error(error));
+            }
+        };
+        match wait.recv() {
+            Ok(Ok((id, authority))) => Ok(Box::new(NativeSession {
+                shared: self.0.clone(),
+                index,
+                id,
+                authority,
+                send,
+                thread: Some(thread),
+            })),
+            failure => {
+                drop(send);
+                let _ = thread.join();
+                Err(failure
+                    .unwrap_or_else(|_| {
+                        Err(Error::new(
+                            ErrorKind::IOError,
+                            "coordinator failed to initialize",
+                        ))
+                    })
+                    .unwrap_err())
+            }
+        }
+    }
+    fn resolve(&self, id: TransactionId) -> Result<Outcome> {
+        if id.coordinator != self.0.config.owner
+            || id.worker >= self.0.config.workers
+            || id.incarnation == 0
+            || id.attempt == 0
+        {
+            return Err(Error::invalid(
+                "identity belongs to another coordinator or invalid stream",
+            ));
+        }
+        {
+            let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
+            match lanes[id.worker as usize] {
+                Lane::Free => (),
+                Lane::Pending(saved) if saved == id => (),
+                _ => {
+                    return Err(Error::new(
+                        ErrorKind::Busy,
+                        "stream has a live or different pending transaction",
+                    ))
+                }
+            }
+            lanes[id.worker as usize] = Lane::Resolving;
+        }
+        let result = client::resolve_transaction(
+            self.0.node.network.clone(),
+            self.0.node.store.clone(),
+            id,
+            TIMEOUT,
+        )
+        .map_err(|e| Error::new(ErrorKind::UnknownCommit, e.to_string()).with_transaction(id));
+        self.0.lanes.lock().expect("coordinator lanes")[id.worker as usize] = if result.is_ok() {
+            Lane::Free
+        } else {
+            Lane::Pending(id)
+        };
+        result
+    }
+}
+
+enum Command {
+    Snapshot(w::ReadSnapshot),
+    Get(u64, Vec<u8>),
+    Put(u64, Vec<u8>, Vec<u8>),
+    Delete(u64, Vec<u8>),
+    Scan(u64, Bound, Bound, bool, usize),
+    ScanPage(u64, Bound, Bound, bool),
+    Commit,
+    Abort,
+}
+enum Response {
+    Unit,
+    Value(Option<Vec<u8>>),
+    Rows(Vec<Row>),
+}
+type Work = (Command, SyncSender<Result<Response>>);
+struct NativeSession {
+    shared: Arc<Shared>,
+    index: usize,
+    id: TransactionId,
+    authority: Option<u64>,
+    send: SyncSender<Work>,
+    thread: Option<JoinHandle<()>>,
+}
+impl NativeSession {
+    fn call(&self, command: Command) -> Result<Response> {
+        let (send, receive) = mpsc::sync_channel(1);
+        self.send
+            .send((command, send))
+            .map_err(|_| self.disconnected())?;
+        receive.recv().map_err(|_| self.disconnected())?
+    }
+    fn disconnected(&self) -> Error {
+        Error::new(
+            ErrorKind::UnknownCommit,
+            "coordinator lane stopped; resolve the saved identity",
+        )
+        .with_transaction(self.id)
+    }
+    fn finish(&mut self, command: Command) -> Result<()> {
+        let result = self.call(command).map(|_| ());
+        if let Some(thread) = self.thread.take() {
+            if thread.join().is_err() {
+                self.shared.lanes.lock().expect("coordinator lanes")[self.index] =
+                    Lane::Pending(self.id);
+                return Err(self.disconnected());
+            }
+        }
+        // Release only after the caller received the terminal result and joined
+        // the owner. A lost reply must never create a stream reuse window.
+        self.shared.lanes.lock().expect("coordinator lanes")[self.index] = if matches!(&result, Err(e) if e.kind() == ErrorKind::UnknownCommit)
+        {
+            Lane::Pending(self.id)
+        } else {
+            Lane::Free
+        };
+        result
+    }
+}
+impl Session for NativeSession {
+    fn authority(&self) -> Option<u64> {
+        self.authority
+    }
+    fn set_read_snapshot(&mut self, snapshot: w::ReadSnapshot) -> Result<()> {
+        self.call(Command::Snapshot(snapshot)).map(|_| ())
+    }
+
+    fn scan_page(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+    ) -> Result<Vec<Row>> {
+        match self.call(Command::ScanPage(table, lower, upper, reverse))? {
+            Response::Rows(rows) => Ok(rows),
+            _ => unreachable!(),
+        }
+    }
+    fn id(&self) -> TransactionId {
+        self.id
+    }
+    fn get(&mut self, table: u64, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        match self.call(Command::Get(table, key.to_vec()))? {
+            Response::Value(v) => Ok(v),
+            _ => unreachable!(),
+        }
+    }
+    fn put(&mut self, table: u64, key: &[u8], value: &[u8]) -> Result<()> {
+        self.call(Command::Put(table, key.to_vec(), value.to_vec()))
+            .map(|_| ())
+    }
+    fn delete(&mut self, table: u64, key: &[u8]) -> Result<()> {
+        self.call(Command::Delete(table, key.to_vec())).map(|_| ())
+    }
+    fn scan(
+        &mut self,
+        table: u64,
+        lower: Bound,
+        upper: Bound,
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        match self.call(Command::Scan(table, lower, upper, reverse, limit))? {
+            Response::Rows(v) => Ok(v),
+            _ => unreachable!(),
+        }
+    }
+    fn commit(mut self: Box<Self>) -> Result<()> {
+        self.finish(Command::Commit)
+    }
+    fn rollback(mut self: Box<Self>) -> Result<()> {
+        self.finish(Command::Abort)
+    }
+}
+impl Drop for NativeSession {
+    fn drop(&mut self) {
+        if self.thread.is_some() {
+            let _ = self.finish(Command::Abort);
+        }
+    }
+}
+
+fn lane(
+    shared: Arc<Shared>,
+    index: usize,
+    receive: Receiver<Work>,
+    ready: SyncSender<Result<(TransactionId, Option<u64>)>>,
+) {
+    let setup = (|| {
+        let mut client = Client::new(
+            shared.node.network.clone(),
+            shared.config.peers.clone(),
+            w::Stream {
+                node: shared.config.owner,
+                worker: index as u32,
+            },
+            0,
+            TIMEOUT,
+        )?;
+        for (owner, replicas) in &shared.config.replica_groups {
+            client.set_replicas(*owner, replicas.clone())?;
+        }
+        let worker = shared
+            .node
+            .store
+            .database
+            .worker()
+            .map_err(storage::engine)?;
+        Ok::<_, w::Error>((client, worker))
+    })();
+    let (mut client, mut worker) = match setup {
+        Ok(value) => value,
+        Err(error) => {
+            shared.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
+            let _ = ready.send(Err(convert(error)));
+            return;
+        }
+    };
+    let (result, reply) = serve(&shared, index, &mut client, &mut worker, receive, &ready);
+    let id = client.last_attempt_id();
+    let fenced = client.is_fenced();
+    {
+        let mut lanes = shared.lanes.lock().expect("coordinator lanes");
+        let started = matches!(lanes[index], Lane::Active);
+        lanes[index] = if fenced || (started && reply.is_none()) {
+            Lane::Pending(id)
+        } else if started {
+            Lane::Active
+        } else {
+            Lane::Free
+        };
+    }
+    let result = result.map_err(|error| {
+        if fenced {
+            Error::new(ErrorKind::UnknownCommit, error.to_string()).with_transaction(id)
+        } else {
+            convert(error)
+        }
+    });
+    if let Some(reply) = reply {
+        let _ = reply.send(result.map(|()| Response::Unit));
+    } else if let Err(error) = result {
+        let _ = ready.send(Err(error));
+    }
+}
+fn serve(
+    shared: &Shared,
+    index: usize,
+    client: &mut Client,
+    worker: &mut mako_storage_api::Worker,
+    receive: Receiver<Work>,
+    ready: &SyncSender<Result<(TransactionId, Option<u64>)>>,
+) -> (w::Result<()>, Option<SyncSender<Result<Response>>>) {
+    let mut tx = match client.begin(shared.node.store.clone(), worker) {
+        Ok(tx) => tx,
+        Err(e) => return (Err(e), None),
+    };
+    shared.lanes.lock().expect("coordinator lanes")[index] = Lane::Active;
+    if ready.send(Ok((tx.id(), tx.authority()))).is_err() {
+        return (tx.abort(), None);
+    }
+    while let Ok((command, reply)) = receive.recv() {
+        let scanning = matches!(&command, Command::Scan(..) | Command::ScanPage(..));
+        let table = |table| w::TableKey {
+            table,
+            warehouse: 0,
+        };
+        let result = match command {
+            Command::Snapshot(snapshot) => tx.set_read_snapshot(snapshot).map(|()| Response::Unit),
+            Command::Get(t, k) => tx
+                .get_routed(&shared.node.schema, table(t), &k)
+                .map(Response::Value),
+            Command::Put(t, k, v) => tx
+                .mutate_routed(&shared.node.schema, table(t), w::Mutation::Put, &k, &v)
+                .map(|()| Response::Unit),
+            Command::Delete(t, k) => {
+                tx.get_routed(&shared.node.schema, table(t), &k)
+                    .and_then(|value| {
+                        // Native Remove has an existence precondition. RocksDB Delete
+                        // also succeeds for absence; retain that absence dependency.
+                        if value.is_some() {
+                            tx.mutate_routed(
+                                &shared.node.schema,
+                                table(t),
+                                w::Mutation::Remove,
+                                &k,
+                                b"",
+                            )?;
+                        }
+                        Ok(Response::Unit)
+                    })
+            }
+            Command::ScanPage(t, l, u, r) => tx
+                .scan_routed_page(&shared.node.schema, table(t), l, u, r)
+                .map(Response::Rows),
+            Command::Scan(t, l, u, r, n) => tx
+                .scan_routed(&shared.node.schema, table(t), l, u, r, n)
+                .map(Response::Rows),
+            Command::Commit => {
+                let result = tx.commit();
+                #[cfg(test)]
+                if result.is_ok()
+                    && DROP_COMMIT_REPLY.swap(false, std::sync::atomic::Ordering::Relaxed)
+                {
+                    return (result, None);
+                }
+                return (result, Some(reply));
+            }
+            Command::Abort => return (tx.abort(), Some(reply)),
+        }
+        .map_err(|error| {
+            let error = if scanning && error.code == w::ErrorCode::Capacity {
+                Error::new(ErrorKind::Incomplete, error.to_string())
+            } else {
+                convert(error)
+            };
+            error.with_transaction(tx.id())
+        });
+        let _ = reply.send(result);
+    }
+    (tx.abort(), None)
+}
+
+fn convert(error: w::Error) -> Error {
+    let kind = match error.code {
+        w::ErrorCode::Conflict | w::ErrorCode::Busy => ErrorKind::Busy,
+        w::ErrorCode::RouteChanged => ErrorKind::TryAgain,
+        w::ErrorCode::Invalid | w::ErrorCode::Capacity => ErrorKind::InvalidArgument,
+        w::ErrorCode::Unknown | w::ErrorCode::CommittedFailure => ErrorKind::UnknownCommit,
+        w::ErrorCode::Corruption => ErrorKind::Corruption,
+        _ => ErrorKind::IOError,
+    };
+    Error::new(kind, error.to_string())
+}
+fn io_error(error: std::io::Error) -> Error {
+    Error::new(ErrorKind::IOError, error.to_string())
+}
+
+#[cfg(test)]
+static DROP_COMMIT_REPLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn storage_corruption_survives_the_runtime_boundary() {
+        let error = storage::engine(mako_storage_api::Error {
+            kind: mako_storage_api::ErrorKind::Corruption,
+            message: "damaged block".into(),
+        });
+        assert_eq!(convert(error).kind(), ErrorKind::Corruption);
+        let error = storage::engine(mako_storage_api::Error {
+            kind: mako_storage_api::ErrorKind::Fatal,
+            message: "ordinary I/O failure".into(),
+        });
+        assert_eq!(convert(error).kind(), ErrorKind::IOError);
+    }
+    #[test]
+    fn lost_commit_reply_fences_stream_and_resolves_saved_decision() {
+        let root =
+            std::env::temp_dir().join(format!("rocks-api-lost-reply-{}", std::process::id()));
+        let mut options = Options::default();
+        options.create_if_missing(true);
+        options.set_max_transactions(1);
+        let db = DB::open(&options, &root).unwrap();
+        let tx = db.transaction();
+        tx.put(b"committed", b"once").unwrap();
+        let id = tx.transaction_id().unwrap();
+        DROP_COMMIT_REPLY.store(true, std::sync::atomic::Ordering::Relaxed);
+        let error = tx.commit().unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+        assert_eq!(error.transaction_id(), Some(id));
+        assert_eq!(db.pending_transactions(), [id]);
+        assert_eq!(db.get(b"committed").unwrap_err().kind(), ErrorKind::Busy);
+        assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+        assert!(db.pending_transactions().is_empty());
+        assert_eq!(db.get(b"committed").unwrap(), Some(b"once".to_vec()));
+        drop(db);
+        let db = DB::open(&Options::default(), &root).unwrap();
+        assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

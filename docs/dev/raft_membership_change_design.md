@@ -1,4 +1,8 @@
-# Raft Membership Change Design
+# Raft membership change design, historical
+
+This document describes an older proposed protocol and deleted local-memory APIs.
+It is not the current implementation. See [Live Raft membership](raft_live_membership.md)
+for the replicated Rust host API, which activates single-voter changes on commit.
 
 ## Overview
 

@@ -1,16 +1,18 @@
 //! Same-source request, cursor, page-admission and decoded-order contracts.
 //! This module is called by the production ABI adapter, not a test model.
-use vstd::prelude::*;
-use crate::types::{Status, TxnId, Grant};
-use crate::bytes::{compare, copy_bytes};
 #[cfg(verus_keep_ghost)]
 use crate::bytes::cmp_spec;
+use crate::bytes::{compare, copy_bytes};
 use crate::routing_codec::Reader;
 #[cfg(verus_keep_ghost)]
 use crate::routing_codec_proofs::{blob, word32, word64};
+use crate::types::{Grant, Status, TxnId};
+use vstd::prelude::*;
 verus! {
-pub const REQUEST_CAPACITY: usize = 1024;
-pub const PAGE_CAPACITY: usize = 8176;
+pub const REQUEST_CAPACITY: usize = 3 * 1024 * 1024 + 4096;
+// One 16 MiB native value, its key/version and the checked page envelope.
+// Runtime asserts this independent component's contract against STO limits.
+pub const PAGE_CAPACITY: usize = 17 * 1024 * 1024 + 2048;
 pub const PAGE_ROWS: usize = 64;
 pub const REQUEST_TAG: u32 = 0x3351534d;
 pub const PAGE_TAG: u32 = 0x3250534d;
@@ -303,7 +305,7 @@ impl PageBudget {
             status != Status::Ok && status != Status::NotFound ==> *final(self) == *old(self),
     {
         if self.more { return Status::Invalid; }
-        if key > PAGE_CAPACITY-28 || value > PAGE_CAPACITY-28-key { return Status::Exhausted; }
+        if key > PAGE_CAPACITY-36 || value > PAGE_CAPACITY-36-key { return Status::Exhausted; }
         let size = 16+key+value;
         if self.count == PAGE_ROWS || size > PAGE_CAPACITY-self.used {
             // The first row is either admitted or rejected as oversized above.
@@ -1010,7 +1012,7 @@ impl Page {
         ensures match out {Ok(p) => p.wf() && p@.request == request && p@.rows@ == Seq::<WireRow>::empty()
             && p@.error is None && !p@.budget.more,Err(_) => true},
     {
-        let mut bytes = match crate::routing_codec::Writer::with_capacity(PAGE_CAPACITY) {
+        let mut bytes = match crate::routing_codec::Writer::with_capacity(8192) {
             Ok(v) => v,Err(e) => return Err(e),
         };
         let a = bytes.write_u32(PAGE_TAG);
@@ -1069,6 +1071,10 @@ impl Page {
         }
         Ok(true)
     }
+    pub fn encoded_len(&self) -> (n: usize)
+        requires self.wf(),
+        ensures n == self@.budget.used, n <= PAGE_CAPACITY,
+    { self.bytes.len() }
     pub fn finish(&self,output: &mut [u8]) -> (out: Result<usize,Status>)
         requires self.wf(),
         ensures final(output).len() == old(output).len(),

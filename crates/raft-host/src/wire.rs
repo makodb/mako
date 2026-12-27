@@ -1,56 +1,56 @@
-use crate::Position;
+use crate::{Membership, Position};
 use bincode::Options;
 use raft_core::{InboundBatch, RaftEntry};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub(crate) const RPC: i32 = 0x4d52_4801;
-pub(crate) const FRAME_LIMIT: u64 = 16 << 20;
+// Below SRPC's 64 MiB payload ceiling, including its own framing.
+pub(crate) const FRAME_LIMIT: u64 = (64 << 20) - (64 << 10);
 
-// Keep the existing durable protocol version. Async peers use a distinct
-// version so even an older sync host rejects their votes/appends/snapshots.
+// Membership-aware peers use a new wire version. Older peers must not vote
+// or acknowledge entries whose configuration semantics they do not implement.
 pub(crate) fn version(sync_writes: bool) -> u32 {
     if sync_writes {
-        1
+        5
     } else {
-        2
+        6
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Command(
-    #[serde(serialize_with = "write_command", deserialize_with = "read_command")]
-    pub  Option<Arc<[u8]>>,
-);
-
-// Use the bulk byte path for large AppendEntries. Bincode's length and
-// payload encoding are identical to the original optional byte sequence.
-fn write_command<S: serde::Serializer>(
-    value: &Option<Arc<[u8]>>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    value
-        .as_deref()
-        .map(serde_bytes::Bytes::new)
-        .serialize(serializer)
+pub(crate) enum Command {
+    Noop,
+    Data(#[serde(with = "arc_bytes")] Arc<[u8]>),
+    Membership(Membership),
 }
-
-fn read_command<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Arc<[u8]>>, D::Error> {
-    let bytes = Option::<&serde_bytes::Bytes>::deserialize(deserializer)?;
-    Ok(bytes.map(|b| Arc::from(b.as_ref())))
+// Preserve the Vec/slice bincode layout but copy the byte span in bulk.
+mod arc_bytes {
+    use super::*;
+    pub fn serialize<S: serde::Serializer>(bytes: &Arc<[u8]>, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(bytes)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Arc<[u8]>, D::Error> {
+        serde_bytes::ByteBuf::deserialize(deserializer).map(|bytes| Arc::from(bytes.into_vec()))
+    }
 }
 impl Command {
+    pub fn data(&self) -> Option<&[u8]> {
+        match self {
+            Self::Data(bytes) => Some(bytes),
+            _ => None,
+        }
+    }
+    pub fn size(&self) -> u64 {
+        match self {
+            Self::Noop => 0,
+            Self::Data(bytes) => bytes.len() as u64,
+            Self::Membership(m) => encode(m).expect("bounded membership").len() as u64,
+        }
+    }
+
     pub fn entry(&self, term: u64) -> RaftEntry<Self> {
         // `has_value` describes an existing log entry, including internal no-ops.
-        RaftEntry::new(
-            term as i64,
-            self.clone(),
-            true,
-            false,
-            0,
-            self.0.as_ref().map_or(0, |b| b.len() as u64),
-        )
+        RaftEntry::new(term as i64, self.clone(), true, false, 0, self.size())
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -74,7 +74,9 @@ impl InboundBatch<Command> for Batch {
 pub(crate) struct Envelope {
     pub version: u32,
     pub group: u64,
+    pub initial_state: [u8; 32],
     pub sender: u16,
+    pub membership_index: u64,
     pub request: Request,
 }
 #[derive(Serialize, Deserialize)]
@@ -155,18 +157,24 @@ pub(crate) fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, 
 pub(crate) struct CommandCodec;
 impl raft_store::Codec<Command> for CommandCodec {
     fn encode(&self, command: &Command, out: &mut Vec<u8>) {
-        match &command.0 {
-            None => out.push(0),
-            Some(bytes) => {
+        match command {
+            Command::Noop => out.push(0),
+            Command::Data(bytes) => {
                 out.push(1);
                 out.extend_from_slice(bytes);
+            }
+            Command::Membership(m) => {
+                out.push(2);
+                out.extend_from_slice(&encode(m).expect("bounded membership"));
             }
         }
     }
     fn decode(&self, bytes: &[u8]) -> Result<Command, String> {
+        raft_store::journal::validate_command(bytes)?;
         match bytes.split_first() {
-            Some((0, [])) => Ok(Command(None)),
-            Some((1, rest)) => Ok(Command(Some(Arc::from(rest)))),
+            Some((0, [])) => Ok(Command::Noop),
+            Some((1, rest)) => Ok(Command::Data(Arc::from(rest))),
+            Some((2, rest)) => Ok(Command::Membership(decode(rest)?)),
             _ => Err("invalid host command record".into()),
         }
     }
@@ -175,15 +183,22 @@ impl raft_store::Codec<Command> for CommandCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn bulk_command_encoding_matches_the_original_sequence() {
-        for bytes in [None, Some(Arc::from([])), Some(Arc::from([1, 0, 2, 255]))] {
-            let before = encode(&bytes).unwrap();
-            assert_eq!(before, encode(&Command(bytes.clone())).unwrap());
-            let after: Command = decode(&before).unwrap();
-            assert_eq!(after.0, bytes);
-        }
+    fn maximum_application_command_fits_frame_and_preserves_slice_encoding() {
+        #[derive(Serialize)]
+        enum Plain { Noop, Data(Vec<u8>) }
+        assert_eq!(encode(&Plain::Noop).unwrap(), encode(&Command::Noop).unwrap());
+        let small = vec![0, 255, 7];
+        assert_eq!(encode(&Plain::Data(small.clone())).unwrap(),
+            encode(&Command::Data(Arc::from(small))).unwrap());
+        let bytes = vec![7; crate::MAX_COMMAND_BYTES];
+        let encoded = encode(&Command::Data(Arc::from(bytes.clone()))).unwrap();
+        assert!(encoded.len() < FRAME_LIMIT as usize);
+        let decoded: Command = decode(&encoded).unwrap();
+        assert_eq!(decoded.data().unwrap(), bytes);
+        assert!(raft_store::journal::decode_command(&raft_store::journal::encode_command(Some(&bytes))).is_ok());
+        let oversized = vec![0; crate::MAX_COMMAND_BYTES + 2];
+        assert!(raft_store::journal::decode_command(&oversized).is_err());
     }
     #[test]
     fn positions_above_u32_survive_wire_and_core_restore() {
@@ -194,7 +209,9 @@ mod tests {
         let request = Envelope {
             version: 1,
             group: (1u64 << 55) + 9,
+            initial_state: [0; 32],
             sender: 17,
+            membership_index: position.index,
             request: Request::Append {
                 term: position.term,
                 previous: position,
@@ -204,6 +221,7 @@ mod tests {
         };
         let decoded: Envelope = decode(&encode(&request).unwrap()).unwrap();
         assert_eq!(decoded.group, (1u64 << 55) + 9);
+        assert_eq!(decoded.membership_index, position.index);
         match decoded.request {
             Request::Append {
                 term,
@@ -293,11 +311,11 @@ mod tests {
         use raft_store::Codec;
         let mut noop = Vec::new();
         let mut user = Vec::new();
-        CommandCodec.encode(&Command(None), &mut noop);
-        CommandCodec.encode(&Command(Some(Arc::from([]))), &mut user);
+        CommandCodec.encode(&Command::Noop, &mut noop);
+        CommandCodec.encode(&Command::Data(Arc::from([])), &mut user);
         assert_ne!(noop, user);
-        assert!(CommandCodec.decode(&noop).unwrap().0.is_none());
-        assert_eq!(CommandCodec.decode(&user).unwrap().0.unwrap().len(), 0);
+        assert!(matches!(CommandCodec.decode(&noop).unwrap(), Command::Noop));
+        assert_eq!(CommandCodec.decode(&user).unwrap().data().unwrap().len(), 0);
         assert!(CommandCodec.decode(&[0, 1]).is_err());
     }
 }

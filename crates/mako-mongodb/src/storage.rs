@@ -155,7 +155,18 @@ impl Store {
                 "replicated data requires the configured Mako Raft group",
             ));
         }
-        let (database, table) = Database::open(path)?;
+        // STO publishes a symlink beside its generation directory. Keep
+        // both inside --dbpath and never shadow a pre-generation database.
+        if path
+            .join("CURRENT")
+            .try_exists()
+            .map_err(sto_rocksdb::Error::from)?
+        {
+            return Err(Error::bad_value(
+                "legacy database layout at --dbpath, restore into a fresh directory",
+            ));
+        }
+        let (database, table) = Database::open(path.join("documents"))?;
         let placement = if name.is_some() {
             Placement::ConfigServer
         } else {
@@ -204,7 +215,9 @@ impl Store {
         // must not join the group with a silently empty local database.
         let (private, local_table) = Database::open(directory)?;
         let local = Self::from_backend(private, local_table, Placement::MemberLocal)?;
-        let (database, table) = Database::replicated(path, config)?;
+        // Raft metadata and member-local rows must survive replacement of
+        // the replicated STO generation during checkpoint installation.
+        let (database, table) = Database::replicated(&path.join("documents"), config)?;
         Self::from_backend(database, table, Placement::Replicated(local))
     }
 
@@ -2975,6 +2988,23 @@ fn decode_document(value: impl AsRef<[u8]>) -> Result<Document> {
 mod tests {
     use super::*;
     include!("storage/partial_tests.rs");
+
+    #[test]
+    fn document_generations_stay_inside_dbpath_and_never_hide_legacy_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        drop(Store::open(&data).unwrap());
+        assert!(data.join("documents/CURRENT").is_file());
+        assert!(data.join("documents.mako/CURRENT").is_file());
+        assert!(!root.path().join("data.mako").exists());
+        drop(Store::open(&data).unwrap());
+
+        let old = root.path().join("legacy");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::write(old.join("CURRENT"), "MANIFEST-000001\n").unwrap();
+        assert!(Store::open(&old).is_err());
+        assert!(!old.join("documents.mako").exists());
+    }
 
     #[test]
     fn encoded_counts_deduplicate_without_fetching_and_require_ready_indexes() {

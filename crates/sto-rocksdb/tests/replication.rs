@@ -12,7 +12,7 @@ fn at(index: u64) -> Position {
 #[test]
 fn auxiliary_rows_use_the_larger_budget_only_when_requested() {
     let root = tempfile::tempdir().unwrap();
-    let db = Database::open(root.path(), 42, true).unwrap();
+    let db = Database::open(root.path().join("db"), 42, true).unwrap();
     db.apply(at(1), &bytes("documents")).unwrap();
     let table = db.lookup_table("documents").unwrap().unwrap().id;
     let mut worker = db.attach_worker().unwrap();
@@ -110,7 +110,7 @@ fn interruptions_cannot_join_fragments_or_publish_an_unverified_command() {
     assert_eq!(frames.len(), 2);
     for test in 0..6 {
         let root = tempfile::tempdir().unwrap();
-        let db = Database::open(root.path(), 42, true).unwrap();
+        let db = Database::open(root.path().join("db"), 42, true).unwrap();
         db.apply_replication_frame(at(1), &frames[0]).unwrap();
         let mut tail = frames[1].clone();
         let mut next = at(2);
@@ -142,7 +142,7 @@ fn interruptions_cannot_join_fragments_or_publish_an_unverified_command() {
         }
         assert!(db.apply_replication_frame(next, &tail).is_err());
         drop(db);
-        let db = Database::open(root.path(), 42, true).unwrap();
+        let db = Database::open(root.path().join("db"), 42, true).unwrap();
         assert!(db.outcome(REQUEST).unwrap().is_none());
         assert!(db.list_tables().unwrap().is_empty());
         let replacement = Position {
@@ -152,4 +152,20 @@ fn interruptions_cannot_join_fragments_or_publish_an_unverified_command() {
         db.apply(replacement, &command).unwrap();
         assert_eq!(db.outcome(REQUEST).unwrap().unwrap().position, replacement);
     }
+}
+
+#[test]
+fn local_replication_frames_cannot_bypass_external_decisions() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open_distributed(root.path().join("db"), 42, true).unwrap();
+    let command = bytes(&"a".repeat(200));
+    let frames = replication_frames(command.clone(), 200).unwrap();
+    for bytes in [&command, &frames[0]] {
+        assert!(matches!(
+            db.apply_replication_frame(at(1), bytes),
+            Err(Error::InvalidState(_))
+        ));
+    }
+    assert_eq!(db.applied().unwrap(), Position::default());
+    assert!(!db.is_fenced());
 }

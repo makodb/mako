@@ -1,0 +1,689 @@
+//! Production process ownership for the native shard runtime. Configuration is
+//! validated before workers or listeners start; stop joins all affine workers.
+use crate::{
+    gateway,
+    migration::{RunningMigration, Schema, TableSpec},
+    receiver::RunningShard,
+    rpc::Network,
+    storage::{engine, CommitLog, MemoryLog, Store},
+    wire::*,
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+
+/// The generation controller beside a public native RocksDB data path.
+#[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
+pub fn native_data_control_path(path: &std::path::Path) -> PathBuf {
+    sto_rocksdb::control_path(path)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplicaPeer {
+    pub id: u16,
+    pub address: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplicaConfig {
+    pub group: u64,
+    pub id: u16,
+    pub listen: String,
+    pub peers: Vec<ReplicaPeer>,
+    pub directory: PathBuf,
+    #[serde(default)]
+    pub create: bool,
+    #[serde(default = "durable")]
+    pub sync_writes: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersistenceConfig {
+    pub directory: PathBuf,
+    #[serde(default)]
+    pub create: bool,
+    #[serde(default = "durable")]
+    pub sync_writes: bool,
+}
+fn durable() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InitialRow {
+    pub table: u64,
+    #[serde(default)]
+    pub warehouse: u32,
+    pub key: Vec<u8>,
+    pub value: Vec<u8>,
+}
+fn one() -> u32 {
+    1
+}
+fn capacity() -> usize {
+    64
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EngineConfig {
+    #[default]
+    Masstree,
+    #[serde(rename = "rocksdb")]
+    RocksDb {
+        directory: PathBuf,
+        /// Keep the committed working image in Masstree and batch rows to RocksDB.
+        #[serde(default)]
+        masstree: bool,
+    },
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default)]
+    pub manager: Option<crate::manager::Connection>,
+    #[serde(default)]
+    pub engine: EngineConfig,
+    pub owner: u32,
+    pub nodes: u32,
+    pub listen: String,
+    pub tables: Vec<TableSpec>,
+    #[serde(default = "one")]
+    pub workers: u32,
+    #[serde(default = "one")]
+    pub gateway_workers: u32,
+    #[serde(default = "capacity")]
+    pub queue_capacity: usize,
+    #[serde(default)]
+    pub warehouses_per_shard: u32,
+    #[serde(default)]
+    pub peers: BTreeMap<u32, String>,
+    #[serde(default)]
+    pub migration: bool,
+    #[serde(default)]
+    pub initial: Vec<InitialRow>,
+    #[serde(default)]
+    pub replication: Option<ReplicaConfig>,
+    #[serde(default)]
+    pub persistence: Option<PersistenceConfig>,
+    /// Explicit development/test mode. Production requires a local or Raft log.
+    #[serde(default)]
+    pub volatile: bool,
+    #[serde(default)]
+    pub replica_groups: BTreeMap<u32, ReplicaSet>,
+}
+impl Config {
+    #[cfg(feature = "logging")]
+    pub(crate) fn storage_identity(&self) -> Result<Vec<u8>> {
+        let mut specs = self.tables.clone();
+        specs.sort_by_key(|spec| spec.id);
+        let mut identity =
+            crate::wire::encode(&(self.owner, self.nodes, self.warehouses_per_shard, specs))?;
+        // Migration control rows are a versioned, reserved part of this
+        // schema. A fixed-placement directory cannot silently acquire it.
+        if self.migration {
+            identity.extend_from_slice(b"MAKO-MIGRATION-CONTROL-03");
+            identity.extend_from_slice(&crate::wire::encode(&self.manager.as_ref().map(|m|&m.cluster))?);
+        }
+        Ok(identity)
+    }
+    #[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
+    pub(crate) fn native_tables(&self) -> Result<Vec<sto_rocksdb::Table>> {
+        let schema = self.schema()?;
+        // Warehouse workloads use their existing physical log IDs. Native
+        // directory adoption is the raw column-family API, not a TPC-C loader.
+        if self.tables.iter().any(|t| t.warehouse) { return Ok(Vec::new()); }
+        let mut tables = self.tables.iter().map(|t| Ok(sto_rocksdb::Table {
+            id: u64::from(schema.log_id(TableKey { table: t.id, warehouse: 0 })?),
+            name: t.name.clone(),
+        })).collect::<Result<Vec<_>>>()?;
+        tables.sort_by_key(|t| t.id);
+        Ok(tables)
+    }
+    pub fn schema(&self) -> Result<Arc<Schema>> {
+        if self.migration && self.manager.is_none() {return Err(Error::new(ErrorCode::Invalid,"migration requires a separate manager"));}
+        if let EngineConfig::RocksDb { directory, .. } = &self.engine {
+            if directory.as_os_str().is_empty() {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "RocksDB data directory must not be empty",
+                ));
+            }
+        }
+
+        if self
+            .persistence
+            .as_ref()
+            .is_some_and(|cfg| cfg.directory.as_os_str().is_empty())
+            || self
+                .replication
+                .as_ref()
+                .is_some_and(|cfg| cfg.directory.as_os_str().is_empty())
+        {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "log directory must not be empty",
+            ));
+        }
+        let persistent = self.persistence.is_some() || self.replication.is_some();
+        if !persistent && matches!(self.engine, EngineConfig::RocksDb { masstree: true, .. }) {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "Masstree over RocksDB requires a durable transaction log",
+            ));
+        }
+        if persistent == self.volatile {
+            return Err(Error::new(ErrorCode::Invalid,
+                "configure a local persistence directory or Raft; volatile=true is an exclusive development/test mode"));
+        }
+
+        if self.replica_groups.iter().any(|(owner, group)| {
+            *owner >= if self.manager.is_some() {mako_sharding::registry::ID_LIMIT} else {self.nodes}
+                || group.endpoints.is_empty()
+                || group.endpoints.iter().any(String::is_empty)
+        }) {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "invalid shard replica group",
+            ));
+        }
+        if self.persistence.is_some() && self.replication.is_some() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "configure local persistence or Raft, not both",
+            ));
+        }
+        if self.migration
+            && (self.persistence.as_ref().is_some_and(|c| !c.sync_writes)
+                || self.replication.as_ref().is_some_and(|c| !c.sync_writes))
+        {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "persistent migration requires synchronous log durability",
+            ));
+        }
+        if (self.replication.is_some() || self.persistence.is_some()) && !self.initial.is_empty() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "load replicated rows through transactions after leader readiness",
+            ));
+        }
+        if self.owner >= if self.manager.is_some() {mako_sharding::registry::ID_LIMIT} else {self.nodes}
+            || self.workers == 0
+            || self.gateway_workers == 0
+            || self.gateway_workers > 64
+            || self.queue_capacity == 0
+            || self.listen.is_empty()
+        {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "invalid shard configuration",
+            ));
+        }
+        if self
+            .nodes
+            .checked_mul(self.workers)
+            .is_none_or(|lanes| lanes > 256)
+        {
+            return Err(Error::new(
+                ErrorCode::Capacity,
+                "too many participant lanes",
+            ));
+        }
+        if self.peers.keys().any(|owner| *owner >= if self.manager.is_some() {mako_sharding::registry::ID_LIMIT} else {self.nodes}) {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "peer outside shard topology",
+            ));
+        }
+        if self.migration && self.manager.is_none()
+            && (0..self.nodes).any(|owner| owner != self.owner && !self.peers.contains_key(&owner))
+        {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "migration requires every peer endpoint",
+            ));
+        }
+        let schema = Schema::new(self.tables.clone(), self.nodes, self.warehouses_per_shard)?;
+        for row in &self.initial {
+            if row.key.len() > MAX_KEY || row.value.len() > MAX_VALUE {
+                return Err(Error::new(
+                    ErrorCode::Capacity,
+                    "initial row exceeds storage limits",
+                ));
+            }
+            let target = schema.target(
+                TableKey {
+                    table: row.table,
+                    warehouse: row.warehouse,
+                },
+                &row.key,
+                self.owner,
+                false,
+            )?;
+            if target.owner != self.owner {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "initial row belongs to another shard",
+                ));
+            }
+        }
+        Ok(schema)
+    }
+}
+
+/// Shareable application services. Each calling thread creates its own affine
+/// storage worker; the process still owns shutdown through RunningNode.
+#[derive(Clone)]
+pub struct Handle {
+    pub store: Arc<Store>,
+    pub schema: Arc<Schema>,
+    pub network: Arc<Network>,
+}
+#[cfg(feature = "logging")]
+impl Handle {
+    pub fn health(&self) -> Result<()> {
+        self.store.health()
+    }
+    /// Local Raft observation for embedded applications; never a quorum lease.
+    pub fn raft_status(&self) -> Option<raft_host::Status> {
+        self.store.raft.get().map(raft_host::Host::status)
+    }
+    pub fn check_authority(&self, timeout: std::time::Duration) -> Result<u64> {
+        if timeout.is_zero() {
+            return Err(Error::new(ErrorCode::Invalid, "zero authority timeout"));
+        }
+        self.store.health()?;
+        let observed = self.store.log.replica_status(self.store.owner);
+        if !observed.leader {
+            return Err(Error::new(ErrorCode::RouteChanged, "replica is not leader"));
+        }
+        if let Some(host) = self.store.raft.get() {
+            host.read_barrier(observed.term, timeout)
+                .map_err(|e| Error::new(ErrorCode::RouteChanged, e.to_string()))?;
+        }
+        self.store.health()?;
+        let current = self.store.log.replica_status(self.store.owner);
+        if !current.leader || current.term != observed.term || !self.store.log.ready() {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "replica authority changed or recovery pending",
+            ));
+        }
+        Ok(current.term)
+    }
+    /// Embedded single-shard groups may manage their own membership. Managed
+    /// shards must keep using the manager's durable intent and receipt protocol.
+    pub fn change_embedded_membership(
+        &self,
+        term: u64,
+        index: u64,
+        change: crate::replication::ReplicaChange,
+        timeout: std::time::Duration,
+    ) -> Result<()> {
+        if self.store.membership.get().is_some() || self.store.migration || timeout.is_zero() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "membership requires an unmanaged embedded group and deadline",
+            ));
+        }
+        self.store.health()?;
+        let host = self
+            .store
+            .raft
+            .get()
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "Raft is not configured"))?;
+        let change = match change {
+            crate::replication::ReplicaChange::AddLearner { id, raft, .. } => {
+                raft_host::MembershipChange::AddLearner(raft_host::Peer { id, address: raft })
+            }
+            crate::replication::ReplicaChange::Promote(id) => {
+                raft_host::MembershipChange::Promote(id)
+            }
+            crate::replication::ReplicaChange::Remove(id) => {
+                raft_host::MembershipChange::Remove(id)
+            }
+        };
+        let proposal = host
+            .change_membership_at(term, index, change)
+            .map_err(|error| {
+                let code = if matches!(error, raft_host::AdmissionError::Unknown) {
+                    ErrorCode::Unknown
+                } else {
+                    ErrorCode::Busy
+                };
+                Error::new(code, format!("membership admission: {error:?}"))
+            })?;
+        match proposal.wait(timeout) {
+            raft_host::ProposalStatus::Applied => Ok(()),
+            raft_host::ProposalStatus::Discarded => Err(Error::new(
+                ErrorCode::Conflict,
+                "membership proposal discarded",
+            )),
+            _ => Err(Error::new(
+                ErrorCode::Unknown,
+                "membership outcome uncertain; inspect committed membership",
+            )),
+        }
+    }
+}
+impl From<&RunningNode> for Handle {
+    fn from(node: &RunningNode) -> Self {
+        Self {
+            store: node.store.clone(),
+            schema: node.schema.clone(),
+            network: node.network.clone(),
+        }
+    }
+}
+
+pub struct RunningNode {
+    server: Option<RunningShard>,
+    migration: Option<RunningMigration>,
+    pub store: Arc<Store>,
+    pub schema: Arc<Schema>,
+    pub network: Arc<Network>,
+}
+impl RunningNode {
+    pub fn start(mut config: Config) -> Result<Self> {
+        crate::manager::configure(&mut config)?;
+        let schema = config.schema()?;
+        #[cfg(not(feature = "logging"))]
+        if config.replication.is_some() || config.persistence.is_some() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "this executable was built without native Raft support",
+            ));
+        }
+        #[cfg(feature = "logging")]
+        let local_log = config
+            .persistence
+            .as_ref()
+            .map(|_| crate::log::LocalLog::new(std::time::Duration::from_secs(10)))
+            .transpose()?;
+        #[cfg(feature = "logging")]
+        let replicated_log = config
+            .replication
+            .as_ref()
+            .map(|_| crate::log::ReplicatedLog::new(std::time::Duration::from_secs(10)))
+            .transpose()?;
+        let log: Arc<dyn CommitLog> = {
+            #[cfg(feature = "logging")]
+            if let Some(log) = &local_log {
+                log.clone()
+            } else if let Some(log) = &replicated_log {
+                log.clone()
+            } else {
+                Arc::new(MemoryLog::new(config.owner))
+            }
+            #[cfg(not(feature = "logging"))]
+            {
+                Arc::new(MemoryLog::new(config.owner))
+            }
+        };
+        #[cfg(feature = "logging")]
+        let data_path = config.persistence.as_ref().map(|c| (&c.directory, c.create))
+            .or_else(|| config.replication.as_ref().map(|c| (&c.directory, c.create)))
+            .map(|(root, create)| {
+                let data = match &config.engine {
+                    EngineConfig::Masstree => root.join("data"),
+                    EngineConfig::RocksDb { directory, .. } => directory.clone(),
+                };
+                if root.join("rows").exists() || root.join("raft").exists()
+                    || (!(data.join("CURRENT").is_file() || sto_rocksdb::control_path(&data).join("CURRENT").is_file()) && (root.join("log").exists() || root.join("log.bootstrap").exists()))
+                {
+                    return Err(Error::new(ErrorCode::Invalid, "unsupported or missing RocksDB image; restore current-format data and log together"));
+                }
+                if !create && (!(data.join("CURRENT").is_file() || sto_rocksdb::control_path(&data).join("CURRENT").is_file()) || !root.join("log/FORMAT").is_file()) {
+                    return Err(Error::new(ErrorCode::Invalid, "RocksDB data/log missing; creation must be explicit"));
+                }
+                Ok(data)
+            }).transpose()?;
+        let database = match &config.engine {
+            EngineConfig::Masstree | EngineConfig::RocksDb { masstree: true, .. } => {
+                #[cfg(feature = "masstree-engine")]
+                {
+                    mako_storage_masstree::database().map_err(engine)?
+                }
+                #[cfg(not(feature = "masstree-engine"))]
+                {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "Masstree data engine is not compiled into this executable",
+                    ));
+                }
+            }
+            EngineConfig::RocksDb { directory, .. } => {
+                #[cfg(feature = "rocksdb-engine")]
+                {
+                    let settings = config
+                        .persistence
+                        .as_ref()
+                        .map(|p| (p.create, p.sync_writes))
+                        .or_else(|| {
+                            config
+                                .replication
+                                .as_ref()
+                                .map(|p| (p.create, p.sync_writes))
+                        });
+                    if settings.is_some_and(|(create, _)| !create)
+                        && !(directory.join("CURRENT").is_file() || sto_rocksdb::control_path(directory).join("CURRENT").is_file())
+                    {
+                        return Err(Error::new(
+                            ErrorCode::Invalid,
+                            "RocksDB data directory missing; creation must be explicit",
+                        ));
+                    }
+                    mako_storage_rocksdb::database_with_tables(
+                        directory,
+                        u64::from(config.owner),
+                        settings.is_some_and(|(_, sync)| sync),
+                        &config.native_tables()?,
+                    )
+                    .map_err(engine)?
+                }
+                #[cfg(not(feature = "rocksdb-engine"))]
+                {
+                    let _ = directory;
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "RocksDB data engine is not compiled into this executable",
+                    ));
+                }
+            }
+        };
+        let store = Store::with_engine(config.owner, config.migration, log, database)?;
+        {
+            let mut loader = store.database.worker().map_err(engine)?;
+            for spec in &config.tables {
+                let warehouses: Box<dyn Iterator<Item = u32>> = if spec.warehouse && config.owner >= config.nodes {
+                    Box::new(std::iter::empty())
+                } else if spec.warehouse {
+                    Box::new(
+                        config.owner * config.warehouses_per_shard + 1
+                            ..=(config.owner + 1) * config.warehouses_per_shard,
+                    )
+                } else {
+                    Box::new(std::iter::once(0))
+                };
+                for warehouse in warehouses {
+                    let key = TableKey {
+                        table: spec.id,
+                        warehouse,
+                    };
+                    store.open(&mut loader, key, schema.log_id(key)?)?;
+                }
+            }
+            if config.migration && (config.persistence.is_some() || config.replication.is_some()) {
+                store.open(
+                    &mut loader,
+                    crate::migration::CONTROL_TABLE,
+                    crate::migration::CONTROL_LOG_ID,
+                )?;
+            }
+            for chunk in config.initial.chunks(128) {
+                let mut tx = loader.begin().map_err(engine)?;
+                for row in chunk {
+                    let table = store.table(TableKey {
+                        table: row.table,
+                        warehouse: row.warehouse,
+                    })?;
+                    tx.put(&table.tree, &row.key, &row.value).map_err(engine)?;
+                }
+                tx.commit().map_err(engine)?;
+            }
+        }
+        if config.migration {
+            schema.install()?;
+        }
+        #[cfg(feature = "logging")]
+        if local_log.is_some() || replicated_log.is_some() {
+            let (_directory, _group, sync_writes, _create, mode) =
+                if let Some(settings) = &config.replication {
+                    let mode = crate::log::Mode::Raft(raft_host::Config {
+                        group: settings.group,
+                        node: settings.id,
+                        listen: settings.listen.clone(),
+                        peers: settings
+                            .peers
+                            .iter()
+                            .map(|peer| raft_host::Peer {
+                                id: peer.id,
+                                address: peer.address.clone(),
+                            })
+                            .collect(),
+                        directory: settings.directory.join("log"),
+                        create: settings.create,
+                        sync_writes: settings.sync_writes,
+                        ..raft_host::Config::default()
+                    });
+                    (
+                        &settings.directory,
+                        settings.group,
+                        settings.sync_writes,
+                        settings.create,
+                        mode,
+                    )
+                } else {
+                    let settings = config.persistence.as_ref().expect("configured durable log");
+                    let mode = crate::log::Mode::Local(raft_host::LocalConfig {
+                        initial_state: [0; 32],
+                        group: u64::from(config.owner),
+                        directory: settings.directory.join("log"),
+                        create: settings.create,
+                        sync_writes: settings.sync_writes,
+                    });
+                    (
+                        &settings.directory,
+                        u64::from(config.owner),
+                        settings.sync_writes,
+                        settings.create,
+                        mode,
+                    )
+                };
+            let identity = config.storage_identity()?;
+            let backing = match store.database.persistent() {
+                Some(application) => application,
+                None => mako_storage_rocksdb::backing_with_tables(
+                    data_path.as_ref().expect("persistent data path"),
+                    u64::from(config.owner),
+                    sync_writes,
+                    &config.native_tables()?,
+                )
+                .map_err(engine)?,
+            };
+            if backing.initial_state_id().map_err(engine)? != [0;32]
+                && backing.position().map_err(engine)?.index == 0 {
+                for spec in &config.tables {
+                    if !spec.warehouse && spec.kind != crate::migration::Kind::Replicated && spec.initial_owner != config.owner {
+                        let id = schema.log_id(TableKey { table:spec.id, warehouse:0 })?;
+                        if !backing.page(id,None,1).map_err(engine)?.rows.is_empty() {
+                            return Err(Error::new(ErrorCode::Invalid,"adopted rows belong to another shard; partition the initial database before bootstrap"));
+                        }
+                    }
+                }
+            }
+            match mode {
+                crate::log::Mode::Local(settings) => local_log
+                    .as_ref()
+                    .expect("local log configured")
+                    .start_materialized(
+                        settings,
+                        &store,
+                        schema.clone(),
+                        identity,
+                        backing,
+                        Default::default(),
+                    )?,
+                crate::log::Mode::Raft(settings) => replicated_log
+                    .as_ref()
+                    .expect("Raft log configured")
+                    .start_materialized(
+                        settings,
+                        &store,
+                        schema.clone(),
+                        identity,
+                        backing,
+                        Default::default(),
+                    )?,
+            }
+        }
+        let network = Arc::new(Network::default());
+        if let Some(manager)=&config.manager {crate::membership::Membership::attach(&store,manager.clone(),config.workers,network.clone())?;}
+        let server = RunningShard::start_with_gateway(
+            store.clone(),
+            network.clone(),
+            &config.listen,
+            config.nodes,
+            config.workers,
+            config.queue_capacity,
+            gateway::Config {
+                schema: schema.clone(),
+                endpoints: config.peers.clone(),
+                replicas: config.replica_groups.clone(),
+                workers: config.gateway_workers as usize,
+            },
+        )?;
+        config
+            .peers
+            .insert(config.owner, server.address().to_owned());
+        let mut node = Self {
+            server: Some(server),
+            migration: None,
+            store,
+            schema,
+            network,
+        };
+        if config.migration {
+            node.migration = Some(RunningMigration::start_with_replicas(
+                node.store.clone(),
+                node.schema.clone(),
+                node.network.clone(),
+                config.peers,
+                config.replica_groups,
+                config.manager.clone().ok_or_else(||Error::new(ErrorCode::Invalid,"migration requires a separate manager"))?,
+            )?);
+        }
+        Ok(node)
+    }
+    pub fn address(&self) -> &str {
+        self.server.as_ref().expect("running node").address()
+    }
+    pub fn ready(&self) -> bool {
+        self.store.log.ready() && self.migration.as_ref().is_none_or(RunningMigration::ready)
+    }
+    pub fn health(&self) -> Result<()> {
+        self.store.health()
+    }
+    pub fn shutdown(&mut self) {
+        self.server.take();
+        self.store.shutdown();
+        self.migration.take();
+        self.store.log.shutdown();
+    }
+}
+impl Drop for RunningNode {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}

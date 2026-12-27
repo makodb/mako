@@ -1,6 +1,7 @@
-//! Real SRPC sockets, existing raft-core elections and existing raft-store WAL.
+//! Real SRPC sockets, existing raft-core elections and shared RocksDB log.
 //! Run inside Docker: cargo test --manifest-path crates/Cargo.toml -p raft-host --test protocol -- --test-threads=1
 use parking_lot::Mutex;
+use raft_host::MembershipChange;
 use raft_host::{AdmissionError, Config, Host, Peer, Position, ProposalStatus, StateMachine};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -12,6 +13,525 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+fn change(host: &Host, request: MembershipChange) -> raft_host::Proposal {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match host.change_membership(host.status().term, request.clone()) {
+            Ok(proposal) => return proposal,
+            Err(AdmissionError::MembershipPending | AdmissionError::LearnerNotCaughtUp) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "membership admission timed out: {:?}",
+                    host.status()
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("membership admission: {error:?}; {:?}", host.status()),
+        }
+    }
+}
+
+#[test]
+fn live_membership_growth_shrink_snapshot_and_restart() {
+    let root = Directory::new();
+    let all = peers(4);
+    let seeds = all[..3].to_vec();
+    let machines = (1..=4)
+        .map(|n| Machine::open(root.0.join(format!("app-{n}"))))
+        .collect::<Vec<_>>();
+    let mut hosts = (1..=3)
+        .map(|n| {
+            Some(
+                Host::start(
+                    config(&root.0, 401, n, &seeds, true),
+                    machines[n as usize - 1].clone(),
+                )
+                .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let leader_index = leader(&hosts);
+    let host = hosts[leader_index].as_ref().unwrap().clone();
+    host.read_barrier(host.status().term, Duration::from_secs(10))
+        .unwrap();
+
+    // An offline learner never raises the voting quorum or blocks writes.
+    let addition = change(&host, MembershipChange::AddLearner(all[3].clone()));
+    applied(&addition, &hosts);
+    assert_eq!(host.status().membership.voters.len(), 3);
+    assert_eq!(host.status().membership.learners.len(), 1);
+    assert!(matches!(
+        host.change_membership(host.status().term, MembershipChange::Promote(4)),
+        Err(AdmissionError::LearnerNotCaughtUp)
+    ));
+    let write = host
+        .propose(host.status().term, b"before-join".to_vec())
+        .unwrap();
+    applied(&write, &hosts);
+    host.checkpoint().unwrap();
+
+    // Join from empty storage with voter seeds that exclude the joining node.
+    let mut joining = config(&root.0, 401, 4, &all, true);
+    joining.peers = seeds.clone();
+    hosts.push(Some(Host::start(joining, machines[3].clone()).unwrap()));
+    let promotion = change(&host, MembershipChange::Promote(4));
+    applied(&promotion, &hosts);
+    until(|| {
+        hosts
+            .iter()
+            .flatten()
+            .all(|h| h.status().membership.voters.len() == 4)
+    });
+    assert_eq!(machines[3].bytes(), b"before-join");
+    assert!(!hosts[3].as_ref().unwrap().status().is_leader);
+
+    // Remove an original follower and continue using the smaller quorum.
+    let removed = (0..3).find(|i| *i != leader_index).unwrap();
+    let removal = change(&host, MembershipChange::Remove(removed as u16 + 1));
+    applied(&removal, &hosts);
+    until(|| {
+        hosts[removed]
+            .as_ref()
+            .unwrap()
+            .status()
+            .membership
+            .removed
+            .contains(&(removed as u16 + 1))
+    });
+    assert!(!hosts[removed].as_ref().unwrap().status().is_leader);
+    hosts[removed].take().unwrap().shutdown();
+    assert!(matches!(
+        host.change_membership(
+            host.status().term,
+            MembershipChange::AddLearner(all[removed].clone())
+        ),
+        Err(AdmissionError::InvalidMembership(_))
+    ));
+    let write = host
+        .propose(host.status().term, b"-after-shrink".to_vec())
+        .unwrap();
+    applied(&write, &hosts);
+    until(|| {
+        hosts
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.is_some())
+            .all(|(i, _)| machines[i].bytes() == b"before-join-after-shrink")
+    });
+    host.checkpoint().unwrap();
+    let membership = host.status().membership;
+    for h in hosts.iter_mut().filter_map(Option::take) {
+        h.shutdown();
+    }
+    drop(host);
+
+    // The original seed file remains valid even after a member was removed and
+    // another was promoted. Restore both snapshot metadata and log suffixes.
+    for (i, slot) in hosts.iter_mut().enumerate() {
+        if i == removed {
+            continue;
+        }
+        let mut cfg = config(&root.0, 401, i as u16 + 1, &all, false);
+        cfg.peers = seeds.clone();
+        *slot = Some(Host::start(cfg, machines[i].clone()).unwrap());
+    }
+    let elected = leader(&hosts);
+    until(|| {
+        hosts
+            .iter()
+            .flatten()
+            .all(|h| h.status().membership == membership)
+    });
+    let host = hosts[elected].as_ref().unwrap();
+    let write = host
+        .propose(host.status().term, b"-recovered".to_vec())
+        .unwrap();
+    applied(&write, &hosts);
+    for h in hosts.iter().flatten() {
+        assert!(h.status().failure.is_none());
+        h.shutdown();
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
+    let root = Directory::new();
+    let all = peers(2);
+    let machines = (1..=2)
+        .map(|n| Machine::open(root.0.join(format!("app-{n}"))))
+        .collect::<Vec<_>>();
+    let first = Host::start(
+        config(&root.0, 402, 1, &all[..1], true),
+        machines[0].clone(),
+    )
+    .unwrap();
+    let mut joining = config(&root.0, 402, 2, &all, true);
+    joining.peers = all[..1].to_vec();
+    let second = Host::start(joining, machines[1].clone()).unwrap();
+    let hosts = vec![Some(first.clone()), Some(second.clone())];
+    until(|| first.status().is_leader);
+    first
+        .read_barrier(first.status().term, Duration::from_secs(10))
+        .unwrap();
+    let learner = change(&first, MembershipChange::AddLearner(all[1].clone()));
+    applied(&learner, &hosts);
+    // A nonvoter remains unable to campaign even after its election timeout.
+    until(|| second.status().applied.index >= learner.position.index);
+    assert!(second.campaign().is_err());
+    assert!(first.peer_status(Duration::from_secs(1)).unwrap().is_empty());
+    assert!(!first
+        .peers_applied(learner.position.index, 1, Duration::from_secs(1))
+        .unwrap());
+    assert_eq!(first.status().applied_bytes_since_checkpoint, 0);
+    std::thread::sleep(Duration::from_millis(650));
+    assert!(!second.status().is_leader);
+    let old_term = first.status().term;
+    first
+        .read_barrier(old_term, Duration::from_secs(10))
+        .unwrap();
+    second.set_isolated(true);
+    let promotion = change(&first, MembershipChange::Promote(2));
+    applied(&promotion, &hosts);
+    assert_eq!(first.status().membership.voters.len(), 2);
+    assert!(first
+        .read_barrier(old_term, Duration::from_millis(120))
+        .is_err());
+    let write = first.propose(old_term, b"new-quorum".to_vec()).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !write.is_committed(),
+        "learner must not leave cached quorum authority"
+    );
+    second.set_isolated(false);
+    applied(&write, &hosts);
+    until(|| second.status().membership.voters.len() == 2);
+    until(|| {
+        first
+            .peers_applied(write.position.index, 1, Duration::from_secs(1))
+            .unwrap()
+    });
+    let removal = change(&first, MembershipChange::Remove(1));
+    applied(&removal, &hosts);
+    until(|| second.status().is_leader);
+    assert!(!first.status().is_leader);
+    let write = second
+        .propose(second.status().term, b"-one-left".to_vec())
+        .unwrap();
+    applied(&write, &hosts);
+    assert!(matches!(
+        second.change_membership(second.status().term, MembershipChange::Remove(2)),
+        Err(AdmissionError::InvalidMembership(_))
+    ));
+    first.shutdown();
+    second.shutdown();
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn live_membership_serializes_pending_changes_across_leader_failure() {
+    let root = Directory::new();
+    let all = peers(4);
+    let machines = (1..=4)
+        .map(|n| Machine::open(root.0.join(format!("app-{n}"))))
+        .collect::<Vec<_>>();
+    let mut hosts = (1..=3)
+        .map(|n| {
+            Some(
+                Host::start(
+                    config(&root.0, 403, n, &all[..3], true),
+                    machines[n as usize - 1].clone(),
+                )
+                .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let old = leader(&hosts);
+    let old_host = hosts[old].as_ref().unwrap().clone();
+    old_host
+        .read_barrier(old_host.status().term, Duration::from_secs(10))
+        .unwrap();
+    old_host.set_isolated(true);
+    let uncommitted = change(&old_host, MembershipChange::AddLearner(all[3].clone()));
+    assert!(matches!(
+        old_host.change_membership(
+            old_host.status().term,
+            MembershipChange::Remove((old + 1) as u16)
+        ),
+        Err(AdmissionError::MembershipPending)
+    ));
+    assert!(!uncommitted.is_committed());
+    until(|| {
+        hosts
+            .iter()
+            .enumerate()
+            .any(|(i, h)| i != old && h.as_ref().unwrap().status().is_leader)
+    });
+    let elected = hosts
+        .iter()
+        .enumerate()
+        .find(|(i, h)| *i != old && h.as_ref().unwrap().status().is_leader)
+        .unwrap()
+        .0;
+    let host = hosts[elected].as_ref().unwrap().clone();
+    host.read_barrier(host.status().term, Duration::from_secs(10))
+        .unwrap();
+    assert!(host.status().membership.learners.is_empty());
+    let addition = change(&host, MembershipChange::AddLearner(all[3].clone()));
+    applied(&addition, &hosts);
+    old_host.set_isolated(false);
+    until(|| old_host.status().membership == host.status().membership);
+    until(|| uncommitted.status() == ProposalStatus::Discarded);
+
+    // A committed learner survives another leader loss and resumes catch-up.
+    hosts[elected].take().unwrap().shutdown();
+    let elected = leader(&hosts);
+    let host = hosts[elected].as_ref().unwrap().clone();
+    let mut joining = config(&root.0, 403, 4, &all, true);
+    joining.peers = all[..3].to_vec();
+    hosts.push(Some(Host::start(joining, machines[3].clone()).unwrap()));
+    let promotion = change(&host, MembershipChange::Promote(4));
+    applied(&promotion, &hosts);
+    let write = host
+        .propose(host.status().term, b"failover".to_vec())
+        .unwrap();
+    applied(&write, &hosts);
+    until(|| machines[3].bytes() == b"failover");
+    for h in hosts.iter().flatten() {
+        h.shutdown();
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn live_membership_removal_requires_the_old_quorum_and_survives_removed_restart() {
+    let root = Directory::new();
+    let all = peers(2);
+    let machines = (1..=2)
+        .map(|n| Machine::open(root.0.join(format!("app-{n}"))))
+        .collect::<Vec<_>>();
+    let mut hosts = (1..=2)
+        .map(|n| {
+            Some(
+                Host::start(
+                    config(&root.0, 404, n, &all, true),
+                    machines[n as usize - 1].clone(),
+                )
+                .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let elected = leader(&hosts);
+    let removed = 1 - elected;
+    let host = hosts[elected].as_ref().unwrap();
+    host.read_barrier(host.status().term, Duration::from_secs(10))
+        .unwrap();
+    hosts[removed].as_ref().unwrap().set_isolated(true);
+    let change = change(host, MembershipChange::Remove(removed as u16 + 1));
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(!change.is_committed());
+    assert_eq!(host.status().membership.voters.len(), 2);
+    hosts[removed].as_ref().unwrap().set_isolated(false);
+    applied(&change, &hosts);
+    until(|| {
+        hosts[removed]
+            .as_ref()
+            .unwrap()
+            .status()
+            .membership
+            .removed
+            .contains(&(removed as u16 + 1))
+    });
+    hosts[removed].take().unwrap().shutdown();
+    hosts[removed] = Some(
+        Host::start(
+            config(&root.0, 404, removed as u16 + 1, &all, false),
+            machines[removed].clone(),
+        )
+        .unwrap(),
+    );
+    let term = hosts[removed].as_ref().unwrap().status().term;
+    std::thread::sleep(Duration::from_millis(700));
+    let status = hosts[removed].as_ref().unwrap().status();
+    assert_eq!(status.term, term, "removed node campaigned after restart");
+    assert!(!status.is_leader);
+    assert!(matches!(
+        hosts[removed]
+            .as_ref()
+            .unwrap()
+            .change_membership(term, MembershipChange::Promote(removed as u16 + 1)),
+        Err(AdmissionError::NotLeader { .. })
+    ));
+    for h in hosts.iter().flatten() {
+        h.shutdown();
+    }
+}
+
+#[test]
+fn removed_leader_restarts_with_its_saved_vote_intact() {
+    let root = Directory::new();
+    let all = peers(2);
+    let machines = (1..=2)
+        .map(|n| Machine::open(root.0.join(format!("app-{n}"))))
+        .collect::<Vec<_>>();
+    let mut hosts = (1..=2)
+        .map(|n| Some(Host::start(config(&root.0, 412, n, &all, true),
+            machines[n as usize - 1].clone()).unwrap()))
+        .collect::<Vec<_>>();
+    let elected = leader(&hosts);
+    let host = hosts[elected].as_ref().unwrap();
+    host.read_barrier(host.status().term, Duration::from_secs(10)).unwrap();
+    let term = host.status().term;
+    let write = host.propose(term, b"before-self-removal".to_vec()).unwrap();
+    applied(&write, &hosts);
+    let removal = change(host, MembershipChange::Remove(elected as u16 + 1));
+    applied(&removal, &hosts);
+    until(|| hosts.iter().flatten().all(|h| h.status().membership.removed.contains(&(elected as u16 + 1))));
+    for h in hosts.iter_mut().filter_map(Option::take) { h.shutdown(); }
+
+    // No new term can reach the retired leader. Its saved vote still names
+    // itself, while its recovered committed voter set contains only the peer.
+    let restarted = Host::start(config(&root.0, 412, elected as u16 + 1, &all, false),
+        machines[elected].clone()).unwrap();
+    assert_eq!(restarted.status().term, term);
+    assert!(!restarted.status().is_leader);
+    assert!(!restarted.status().membership.is_voter(elected as u16 + 1));
+    assert_eq!(machines[elected].bytes(), b"before-self-removal");
+    restarted.shutdown();
+}
+
+#[test]
+fn live_membership_grows_to_five_during_writes_and_new_nodes_elect() {
+    let root = Directory::new();
+    let all = peers(5);
+    let machines = (1..=5)
+        .map(|n| Machine::open(root.0.join(format!("app-{n}"))))
+        .collect::<Vec<_>>();
+    let mut hosts = (1..=5)
+        .map(|n| {
+            let mut cfg = config(&root.0, 405, n, &all, true);
+            cfg.peers = all[..1].to_vec();
+            Some(Host::start(cfg, machines[n as usize - 1].clone()).unwrap())
+        })
+        .collect::<Vec<_>>();
+    let host = hosts[0].as_ref().unwrap().clone();
+    until(|| host.status().is_leader);
+    host.read_barrier(host.status().term, Duration::from_secs(10))
+        .unwrap();
+    let writing = Arc::new(AtomicBool::new(true));
+    let writer = {
+        let writing = writing.clone();
+        let host = host.clone();
+        std::thread::spawn(move || {
+            let mut writes = Vec::new();
+            while writing.load(Ordering::Acquire) {
+                writes.push(host.propose(host.status().term, vec![42]).unwrap());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            writes
+        })
+    };
+    for peer in &all[1..] {
+        let addition = change(&host, MembershipChange::AddLearner(peer.clone()));
+        applied(&addition, &hosts);
+        let promotion = change(&host, MembershipChange::Promote(peer.id));
+        applied(&promotion, &hosts);
+    }
+    writing.store(false, Ordering::Release);
+    let writes = writer.join().unwrap();
+    assert!(!writes.is_empty());
+    for write in &writes {
+        applied(write, &hosts);
+    }
+    until(|| {
+        hosts
+            .iter()
+            .flatten()
+            .all(|h| h.status().membership.voters.len() == 5)
+    });
+    until(|| machines.iter().all(|m| m.bytes() == vec![42; writes.len()]));
+    hosts[0].take().unwrap().shutdown();
+    hosts[1].take().unwrap().shutdown();
+    let elected = leader(&hosts);
+    assert!(elected >= 2);
+    let survivor = hosts[elected].as_ref().unwrap();
+    let write = survivor.propose(survivor.status().term, vec![99]).unwrap();
+    applied(&write, &hosts);
+    let removal = change(survivor, MembershipChange::Remove(1));
+    applied(&removal, &hosts);
+    let removal = change(survivor, MembershipChange::Remove(2));
+    applied(&removal, &hosts);
+    assert_eq!(survivor.status().membership.voters.len(), 3);
+    for h in hosts.iter().flatten() {
+        h.shutdown();
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn live_membership_promoted_node_can_help_elect_before_learning_its_promotion() {
+    let root = Directory::new();
+    let all = peers(3);
+    let machines = (1..=3)
+        .map(|n| Machine::open(root.0.join(format!("app-{n}"))))
+        .collect::<Vec<_>>();
+    let mut hosts = (1..=3)
+        .map(|n| {
+            let mut cfg = config(&root.0, 406, n, &all, true);
+            cfg.peers = all[..2].to_vec();
+            Some(Host::start(cfg, machines[n as usize - 1].clone()).unwrap())
+        })
+        .collect::<Vec<_>>();
+    until(|| hosts[..2].iter().flatten().any(|h| h.status().is_leader));
+    let old = hosts[..2]
+        .iter()
+        .position(|h| h.as_ref().unwrap().status().is_leader)
+        .unwrap();
+    let host = hosts[old].as_ref().unwrap().clone();
+    let addition = change(&host, MembershipChange::AddLearner(all[2].clone()));
+    applied(&addition, &hosts);
+    until(|| hosts[2].as_ref().unwrap().status().applied.index >= addition.position.index);
+    // Wait for the leader to consume the learner's catch-up acknowledgement.
+    std::thread::sleep(Duration::from_millis(100));
+    hosts[2].as_ref().unwrap().set_isolated(true);
+    let promotion = change(&host, MembershipChange::Promote(3));
+    applied(&promotion, &hosts);
+    let survivor = 1 - old;
+    until(|| {
+        hosts[survivor]
+            .as_ref()
+            .unwrap()
+            .status()
+            .membership
+            .voters
+            .len()
+            == 3
+    });
+    assert_eq!(
+        hosts[2].as_ref().unwrap().status().membership.voters.len(),
+        2
+    );
+    hosts[old].take().unwrap().shutdown();
+    hosts[2].as_ref().unwrap().set_isolated(false);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !hosts[survivor].as_ref().unwrap().status().is_leader {
+        assert!(
+            Instant::now() < deadline,
+            "promotion stranded a surviving quorum"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let survivor = hosts[survivor].as_ref().unwrap();
+    let write = survivor
+        .propose(survivor.status().term, b"promotion-failover".to_vec())
+        .unwrap();
+    applied(&write, &hosts);
+    until(|| machines[2].bytes() == b"promotion-failover");
+    for h in hosts.iter().flatten() {
+        h.shutdown();
+    }
+}
 struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {
@@ -1030,4 +1550,337 @@ fn interrupted_snapshot_stage_authority_and_generation_publication_recover() {
             host.shutdown();
         }
     }
+}
+
+#[test]
+fn local_log_rejects_a_different_initial_application_state() {
+    use raft_host::{LocalConfig, LocalHost};
+    let root = Directory::new();
+    let mut config = LocalConfig {
+        initial_state: [7; 32], group: 71,
+        directory: root.0.join("log"), create: true, sync_writes: true,
+    };
+    let machine = Machine::open(root.0.join("rows"));
+    drop(LocalHost::start(config.clone(), machine.clone()).unwrap());
+    config.create = false;
+    drop(LocalHost::start(config.clone(), machine.clone()).unwrap());
+    for wrong in [[8; 32], [0; 32]] {
+        config.initial_state = wrong;
+        assert!(LocalHost::start(config.clone(), machine.clone()).is_err());
+    }
+}
+
+#[test]
+fn local_log_replays_a_saved_decision_after_application_failure() {
+    use raft_host::{LocalConfig, LocalHost};
+    let root = Directory::new();
+    let config = LocalConfig {
+        initial_state: [0; 32],
+        group: 71,
+        directory: root.0.join("log"),
+        create: true,
+        sync_writes: true,
+    };
+    let machine = Machine::open(root.0.join("rows"));
+    let log = LocalHost::start(config.clone(), machine.clone()).unwrap();
+    machine.fail.store(true, Ordering::SeqCst);
+    let proposal = log.propose(1, b"saved decision".to_vec()).unwrap();
+    assert!(proposal.is_committed());
+    assert!(matches!(
+        proposal.status(),
+        ProposalStatus::StorageFailed(_)
+    ));
+    assert!(machine.bytes().is_empty());
+    assert!(log.propose(1, b"must not append".to_vec()).is_err());
+    drop(log);
+    drop(machine);
+    let machine = Machine::open(root.0.join("rows"));
+    let config = LocalConfig {
+        create: false,
+        ..config
+    };
+    let log = LocalHost::start(config.clone(), machine.clone()).unwrap();
+    assert_eq!(machine.bytes(), b"saved decision");
+    assert_eq!(log.status().applied, Position { index: 2, term: 1 });
+    drop(log);
+    let log = LocalHost::start(config, machine.clone()).unwrap();
+    assert_eq!(machine.bytes(), b"saved decision");
+    assert_eq!(
+        log.propose(1, b" next".to_vec())
+            .unwrap()
+            .wait(Duration::from_secs(1)),
+        ProposalStatus::Applied
+    );
+    assert_eq!(machine.bytes(), b"saved decision next");
+    drop(log);
+    machine
+        .apply(
+            Position { index: 4, term: 1 },
+            Some(b"unexpected applied state"),
+        )
+        .unwrap();
+    assert!(LocalHost::start(
+        LocalConfig {
+            initial_state: [0; 32],
+            group: 71,
+            directory: root.0.join("log"),
+            create: false,
+            sync_writes: true
+        },
+        machine
+    )
+    .is_err());
+}
+
+#[test]
+fn local_and_raft_drivers_write_the_same_rocksdb_entry_format() {
+    use raft_host::{LocalConfig, LocalHost};
+    use raft_store::{
+        base::{entry_key, Base},
+        rocks::RocksBase,
+    };
+    let root = Directory::new();
+    let payload = b"\0prepare\xffimmutable-intent";
+    let local_path = root.0.join("local");
+    let local = LocalHost::start(
+        LocalConfig {
+            initial_state: [0; 32],
+            group: 72,
+            directory: local_path.clone(),
+            create: true,
+            sync_writes: true,
+        },
+        Machine::open(root.0.join("local-rows")),
+    )
+    .unwrap();
+    let local_proposal = local.propose(1, payload.to_vec()).unwrap();
+    assert_eq!(local_proposal.status(), ProposalStatus::Applied);
+    drop(local);
+    let cfg = config(&root.0, 72, 1, &peers(1), true);
+    let raft_path = cfg.directory.clone();
+    let raft = Host::start(cfg, Machine::open(root.0.join("raft-rows"))).unwrap();
+    until(|| raft.status().is_leader && raft.status().applied.index > 0);
+    let raft_proposal = raft.propose(raft.status().term, payload.to_vec()).unwrap();
+    assert_eq!(
+        raft_proposal.wait(Duration::from_secs(10)),
+        ProposalStatus::Applied
+    );
+    raft.shutdown();
+    drop(raft);
+    let local = RocksBase::open_journal(&local_path.join("base"), false, true).unwrap();
+    let raft = RocksBase::open_journal(&raft_path.join("base"), false, true).unwrap();
+    let a = local
+        .get(&entry_key(local_proposal.position.index))
+        .unwrap()
+        .unwrap();
+    let b = raft
+        .get(&entry_key(raft_proposal.position.index))
+        .unwrap()
+        .unwrap();
+    assert_eq!(&a[8..], &b[8..]);
+    assert_eq!(&a[8..], raft_store::journal::encode_command(Some(payload)));
+    assert_eq!(
+        local.get(raft_store::journal::KEY_FORMAT).unwrap(),
+        raft.get(raft_store::journal::KEY_FORMAT).unwrap()
+    );
+    assert_ne!(
+        local.get(raft_store::journal::KEY_AUTHORITY).unwrap(),
+        raft.get(raft_store::journal::KEY_AUTHORITY).unwrap()
+    );
+}
+
+#[test]
+fn local_checkpoint_failure_keeps_log_and_retry_uses_another_generation() {
+    use raft_host::{LocalConfig, LocalHost};
+    struct InterruptedCheckpoint {
+        machine: Arc<Machine>,
+        fail: AtomicBool,
+    }
+    impl StateMachine for InterruptedCheckpoint {
+        fn applied_position(&self) -> Result<Position, String> {
+            self.machine.applied_position()
+        }
+        fn apply(&self, p: Position, bytes: Option<&[u8]>) -> Result<(), String> {
+            self.machine.apply(p, bytes)
+        }
+        fn create_checkpoint(&self, path: &Path, p: Position) -> Result<(), String> {
+            self.machine.create_checkpoint(path, p)?;
+            if self.fail.swap(false, Ordering::SeqCst) {
+                Err("injected checkpoint interruption before publication".into())
+            } else {
+                Ok(())
+            }
+        }
+        fn validate_checkpoint(&self, path: &Path, p: Position) -> Result<(), String> {
+            self.machine.validate_checkpoint(path, p)
+        }
+        fn publish_checkpoint(&self, path: &Path, p: Position) -> Result<(), String> {
+            self.machine.publish_checkpoint(path, p)
+        }
+    }
+    let root = Directory::new();
+    let config = LocalConfig {
+        initial_state: [0; 32],
+        group: 72,
+        directory: root.0.join("log"),
+        create: true,
+        sync_writes: true,
+    };
+    let data = root.0.join("application");
+    let machine = Arc::new(InterruptedCheckpoint {
+        machine: Machine::open(data.clone()),
+        fail: AtomicBool::new(true),
+    });
+    let log = LocalHost::start(config.clone(), machine).unwrap();
+    assert_eq!(
+        log.propose(1, b"committed".to_vec()).unwrap().status(),
+        ProposalStatus::Applied
+    );
+    assert!(log.checkpoint().is_err());
+    drop(log);
+    // Simulate loss of the entire volatile application. No checkpoint reference
+    // was committed; recovery must still find the full authoritative log.
+    fs::remove_dir_all(&data).unwrap();
+    let config = LocalConfig {
+        create: false,
+        ..config
+    };
+    let machine = Machine::open(data.clone());
+    let log = LocalHost::start(config.clone(), machine.clone()).unwrap();
+    assert_eq!(machine.bytes(), b"committed");
+    assert_eq!(
+        fs::read_dir(config.directory.join("checkpoints"))
+            .unwrap()
+            .count(),
+        0,
+        "unpublished attempt reclaimed only after recovery"
+    );
+    assert_eq!(log.status().applied_bytes_since_checkpoint, 9);
+    let cut = log.checkpoint().unwrap();
+    assert_eq!(cut.index, 2);
+    assert_eq!(log.status().checkpoint, cut);
+    assert_eq!(log.status().applied_bytes_since_checkpoint, 0);
+    let old: Vec<_> = fs::read_dir(config.directory.join("checkpoints"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(old.len(), 1);
+    fs::create_dir(config.directory.join("checkpoints/999-1-abc")).unwrap();
+    fs::write(
+        config.directory.join("images/999-1.img.tmp"),
+        b"unpublished",
+    )
+    .unwrap();
+    assert_eq!(
+        log.propose(1, b" retained".to_vec()).unwrap().status(),
+        ProposalStatus::Applied
+    );
+    assert_eq!(log.checkpoint().unwrap().index, 3);
+    assert!(
+        !old[0].exists(),
+        "old generation retired after new durable reference"
+    );
+    assert_eq!(
+        fs::read_dir(config.directory.join("checkpoints"))
+            .unwrap()
+            .count(),
+        1
+    );
+    assert_eq!(
+        fs::read_dir(config.directory.join("images"))
+            .unwrap()
+            .count(),
+        1
+    );
+    drop(log);
+    drop(machine);
+    fs::remove_dir_all(&data).unwrap();
+    let machine = Machine::open(data);
+    let log = LocalHost::start(config, machine.clone()).unwrap();
+    assert_eq!(machine.bytes(), b"committed retained");
+    assert_eq!(log.status().checkpoint, Position { index: 3, term: 1 });
+    assert_eq!(log.status().applied_bytes_since_checkpoint, 0);
+    assert_eq!(
+        log.propose(1, b" suffix".to_vec()).unwrap().status(),
+        ProposalStatus::Applied
+    );
+    assert_eq!(machine.bytes(), b"committed retained suffix");
+    assert_eq!(log.status().applied_bytes_since_checkpoint, 7);
+}
+
+#[test]
+fn different_initial_application_states_cannot_form_a_quorum() {
+    let root = Directory::new();
+    let members = peers(2);
+    let mut hosts = Vec::new();
+    for id in 1..=2 {
+        let mut cfg = config(&root.0, 880, id, &members, true);
+        cfg.initial_state = [id as u8;32];
+        let machine = Machine::open(root.0.join(format!("machine-{id}")));
+        hosts.push(Host::start(cfg, machine).unwrap());
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < end {
+        assert!(hosts.iter().all(|h| !h.status().is_leader && h.status().committed.index == 0));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for host in hosts { host.shutdown(); }
+}
+
+#[test]
+fn offline_conversion_keeps_membership_and_configuration_cas_rejects_stale_index() {
+    let root = Directory::new();
+    let all = peers(2);
+    let cfg = config(&root.0, 411, 1, &all[..1], true);
+    let machine = Machine::open(root.0.join("app"));
+    let host = Host::start(cfg.clone(), machine.clone()).unwrap();
+    until(||host.status().is_leader);
+    host.read_barrier(host.status().term,Duration::from_secs(5)).unwrap();
+    let addition = change(&host,MembershipChange::AddLearner(all[1].clone()));
+    assert_eq!(addition.wait(Duration::from_secs(5)),ProposalStatus::Applied);
+    assert!(matches!(host.change_membership_at(host.status().term,0,MembershipChange::Remove(2)),Err(AdmissionError::InvalidMembership(_))));
+    let expected = host.status().membership;
+    host.shutdown(); drop(host);
+    let source=raft_host::offline::Log::open(raft_host::offline::Mode::Replicated(cfg.clone())).unwrap();
+    source.recover(&*machine).unwrap();
+    let destination=root.0.join("converted-log");
+    source.copy_checkpoint(&destination,&*machine).unwrap();
+    drop(source);
+    let mut cfg=cfg; cfg.create=false; cfg.directory=destination;
+    let host=Host::start(cfg,machine).unwrap();
+    assert_eq!(host.status().membership,expected);
+    until(||host.status().is_leader);
+    host.read_barrier(host.status().term,Duration::from_secs(5)).unwrap();
+    host.shutdown();
+}
+
+#[test]
+fn late_learner_after_original_voters_leave_replays_configuration_history() { late_learner(false); }
+#[test]
+fn late_learner_after_original_voters_leave_installs_snapshot_membership() { late_learner(true); }
+fn late_learner(compact: bool) {
+    let root=Directory::new(); let all=peers(3); let seeds=all[..1].to_vec();
+    let start=|id:u16| {
+        let mut cfg=config(&root.0,412,id,&all,true); cfg.peers=seeds.clone();
+        Host::start(cfg,Machine::open(root.0.join(format!("app-{id}")))).unwrap()
+    };
+    let first=start(1); let second=start(2);
+    until(||first.status().is_leader);
+    first.read_barrier(first.status().term,Duration::from_secs(5)).unwrap();
+    for request in [MembershipChange::AddLearner(all[1].clone()),MembershipChange::Promote(2)] {
+        assert_eq!(change(&first,request).wait(Duration::from_secs(5)),ProposalStatus::Applied);
+    }
+    until(||second.status().membership.is_voter(2));
+    let removal=change(&first,MembershipChange::Remove(1));
+    assert!(matches!(removal.wait(Duration::from_secs(5)),ProposalStatus::Applied|ProposalStatus::Committed|ProposalStatus::Unknown));
+    until(||second.status().is_leader);
+    first.shutdown();
+    second.read_barrier(second.status().term,Duration::from_secs(5)).unwrap();
+    assert_eq!(change(&second,MembershipChange::AddLearner(all[2].clone())).wait(Duration::from_secs(5)),ProposalStatus::Applied);
+    if compact {second.checkpoint().unwrap();}
+    let third=start(3);
+    assert_eq!(change(&second,MembershipChange::Promote(3)).wait(Duration::from_secs(5)),ProposalStatus::Applied);
+    until(||third.status().membership.is_voter(3));
+    assert_eq!(third.status().membership.removed,vec![1]);
+    second.shutdown();third.shutdown();
 }

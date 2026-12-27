@@ -3,10 +3,8 @@ use crate::{Error, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// Includes the complete redo envelope, keys, values and catalog mutations.
-/// A maximum-size 16 MiB BSON value must fit with this framing. Transport
-/// admission limits remain separate; increasing this bound does not change Raft.
-pub const MAX_COMMAND_BYTES: usize = 32 * 1024 * 1024;
+// Materialization can contain rows plus the retained transaction metadata.
+pub const MAX_COMMAND_BYTES: usize = 2 * sto_core::limits::MAX_MESSAGE_BYTES;
 /// Opt-in encoded redo budget when one transaction must also include log
 /// entries, change images and retry state. Individual row limits are unchanged.
 pub const MAX_REPLICATED_BYTES: usize = 128 * 1024 * 1024;

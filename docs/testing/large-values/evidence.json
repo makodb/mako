@@ -1,0 +1,170 @@
+{
+  "date": "2026-11-28",
+  "base_revision": "4744637cf4f406b8b1fc0d7a48da808778cf2452",
+  "worktree": "/var/tmp/mako-shard-rust",
+  "environment": {
+    "container": "mako-build:merge",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+    "upper_cpus": 32
+  },
+  "limits": {
+    "value_bytes": 16777216,
+    "durable_prepare_bytes_including_metadata": 33554432,
+    "application_message_bytes": 33619968,
+    "payload_admission_bytes_per_budget": 134217728
+  },
+  "checks": {
+    "upper": {
+      "passed": true,
+      "seconds": 162.406,
+      "scenarios": 224,
+      "verified": 1609,
+      "proof_groups": {
+        "production-sharding": 1516,
+        "storage-host-core": 40,
+        "distributed-sto-decisions": 42,
+        "historical-scalar-coordinator": 10,
+        "raft-log-retention": 1
+      },
+      "semantic_negative_controls": 35,
+      "report": "upper/report.json"
+    },
+    "native_api": {
+      "passed": 33,
+      "large_value_cases": 7,
+      "fresh_processes": true
+    },
+    "api_unit": {
+      "passed": 14,
+      "also_in_upper": true
+    },
+    "rocks_component": {
+      "passed": 26
+    },
+    "masstree_components": {
+      "passed": 48,
+      "fresh_processes": true
+    },
+    "runtime_integration": {
+      "passed": 20,
+      "fresh_processes": true
+    },
+    "raft_component": {
+      "passed": 40,
+      "fresh_processes": true
+    },
+    "byte_budget": {
+      "passed": 1
+    },
+    "strict_clippy": {
+      "passed": true
+    }
+  },
+  "notes": [
+    "Native maximum-value adoption and replication fixtures contain reproducible incompressible binary data.",
+    "Large-value migration initially exceeded its three-second control timeout. Bulk transfer/durable row verbs now use thirty seconds; ordinary control keeps three seconds. The forty-second end-to-end test deadline and assertions were unchanged.",
+    "The broad Raft membership-during-writes case timed out twice while heavy storage tests also ran. It passed alone and in the complete isolated forty-case Raft rerun with its original deadline and assertions. No membership algorithm or test timing was changed.",
+    "After qualification, the bootstrap test was renamed to describe its existing multi-page fixture and rerun successfully. One native test comment was corrected. Production sources are unchanged since their passing runs.",
+    "Performance and sanitizer suites were not run for this change.",
+    "Upper report retains original run source hashes. Final changed-source hashes are recorded separately; documentation/inventory changed after the run. All upper stage logs are stored losslessly as gzip; decompress them to the names referenced by the original report."
+  ],
+  "final_changed_source_sha256": {
+    "crates/Cargo.lock": "976b71dbecf7b85e3aba5f5f099d5ec505f2ca152f43e636104226d1e6a18124",
+    "crates/mako-rocksdb/Cargo.toml": "8a11714c2fe552ba85d6452eeb798e9fb56cfcd348b6da3b2e7d4965a232a39e",
+    "crates/mako-rocksdb/src/lib.rs": "638b8de6be3ea4ea6b74c09c5628b107d2a6d914a5a59ad00cfb209a5bdbdc13",
+    "crates/mako-rocksdb/src/runtime.rs": "59982fc46b43db5f2465f545b422988aa94b34c58191d224a910b9d1904ff4f5",
+    "crates/mako-rocksdb/src/tests.rs": "e0eb47d1c5f44aa74ee31ab53ca94612e849f1532b27296d522133c02bd57eb4",
+    "crates/mako-rocksdb/tests/native.rs": "5e9594bdefc2cc0ae2c7db7a8225b3a3cb6d2c838eb6ba8d5651e421239b648a",
+    "crates/mako-rocksdb/tests/native/large_values.rs": "0df929b98e89b578d9fcbf0f034a44df6fba0303fe46b120448b772279437193",
+    "crates/mako-runtime/src/log.rs": "deef205c8b580fd623c53089adeed7baf5a69cb23050c3dd89760e0057eaa3a4",
+    "crates/mako-runtime/src/manager.rs": "f50b1fa3f45dc57905fba6f187f20f23f313af8cd999066dc8df7b19404fbf52",
+    "crates/mako-runtime/src/manager/log.rs": "08158753f3118e131d5e22ccfc75bbb04ec6584f79b3dd9bf7c6fa1aa5e34e62",
+    "crates/mako-runtime/src/manager/registry.rs": "4908bbe27406ef3115207bfb9f52c4779c2f2a99def05c86aa126fbfe7de8e51",
+    "crates/mako-runtime/src/migration.rs": "c3a5af97c473aa03b8081f1a2ebf9d0d83ccb2f819823518f05f3648256bb199",
+    "crates/mako-runtime/src/migration_storage.rs": "2774ccc391274a75f742dcb9e852e6999cad1a5f70b785586c21009c3e882434",
+    "crates/mako-runtime/src/prepared.rs": "76adcbc94748a7709e1af3456907c9a311818220ca8c8b819e16500a1a7f1b53",
+    "crates/mako-runtime/src/receiver.rs": "5964429cb8e37029068e1b0a42bce6d098ee983df2321c729c1b1b2b6bc28a3f",
+    "crates/mako-runtime/src/redis.rs": "137d4a58ec5e988562c5738c87173068ae0e49ac26b62780c9f1a7c12e9458b1",
+    "crates/mako-runtime/src/rpc.rs": "9fea5d37f00c0e7bbf34f74e5d13882a45101df9b1059edfdd789105fc6c5d8e",
+    "crates/mako-runtime/src/scan.rs": "61f1579d1e6c2a814c669f8ab26b6988c0440cc8a2bac3b5b43c617c076dd7f1",
+    "crates/mako-runtime/tests/materialization.rs": "a02ea9b0bf44f26cf43f4ad79318b495757e3dc0076bea2f15fc2e204e80aa9c",
+    "crates/raft-host/src/lib.rs": "d4759f60d0d59a41ebc7f8311ccadc81f7d4e2e200e3966539335cb4dbdd23d4",
+    "crates/raft-host/src/runtime.rs": "a7c964099a833ab3586182f660d1fe05a9e3a4cdc4c3dca6e075d1384940b6fa",
+    "crates/raft-host/src/runtime_membership.rs": "f88d3e1b21c233c0adf64284c2dcd8896ed7ef2f1c4c15429e39ce08ddac0c18",
+    "crates/raft-host/src/transport.rs": "e35fe9754b1656ddfdbf149a4ebad8d69034ec1c14a75d9884d358a8e19db9c3",
+    "crates/raft-host/src/wire.rs": "c1bf65faa9b4fbf34c185c6c433d1b2073553444cd9e5b3d702f0388ee3b6db0",
+    "crates/sto-core/Cargo.toml": "aaa41042e7cdb0c30dbe29c5db7d0958500ce61dde1a5bdc1679538cd720d3fb",
+    "crates/sto-core/src/lib.rs": "eb85b3408d810d22561defa201463e061890289c5a663db91c6bac250bb1cc54",
+    "crates/sto-core/src/limits.rs": "26d47a9fcac605608ab8d54aca56c7f790e393d0ffd64bb7af3598e5ea888842",
+    "crates/sto-core/src/protocol/journal.rs": "7ae9a55a3035b8471bb1e130e4a6accda61ba6e98cbceb2dd97fb056af1e7854",
+    "crates/sto-core/src/protocol/redo.rs": "592f8502b920a6984615bd2e8425706f5cd438caa0cc721dff73df74c2776298",
+    "crates/sto-core/src/protocol/wire.rs": "1dd0c1724c2a0e8eb7309a9a6f4269c078a3fda5c3463c917f80b5c27ae3f309",
+    "crates/sto-core/tests/protocol_large_values.rs": "bf9ff31963ebbaade425dee27c985ffc3aff1a5307191ad6f933d5ceb8b8e619",
+    "crates/sto-core/tests/protocol_two_phase.rs": "97b0f40378780772e43799e349092ab493a0b18e893a6107fc4725164ca63301",
+    "crates/sto-masstree/src/lib.rs": "078d667d6dc2d1fd92be606ac9c20c6fd9ff096ac19db1ee2a32af035e8c951e",
+    "crates/sto-rocksdb/src/command.rs": "a616ff50608d549ecd88e537fac43b92214a8ea99e86ffeb4853140755e3c240",
+    "crates/sto-rocksdb/src/directory.rs": "f937c059bda02634960408ff83f784a5911bf6023aac4aa825d73c47fe6680cf",
+    "crates/sto-rocksdb/src/distributed.rs": "f0c07ef887c1578b0b1b3bb5439cf429853389eac18ffb992ee6fdc6e13ba0e4",
+    "crates/sto-rocksdb/tests/native_layout.rs": "373c7e2c2484a9c555a1845b9981c637a102067e6f6fc91f9bc168d77ed325bf",
+    "scripts/check_sto_boundary.py": "cf1377e0b2d65c1ad3875777a5eb6db7e6b578c48f0dfabab3f8db062f103f1c",
+    "scripts/run_native_rust_tests.py": "5b5cc3f14b97dfe9a094ece188bfa729ab7f8d2c931e43bc65373e615674466f",
+    "scripts/upper_check.py": "420a445f329f715a79315c6f58864cb2d6d2ae59f482a981b0397a6de018db83",
+    "src/cluster/bytes.rs": "2cafe731737b4002e76a60308081a4d8169ba0479d3637edf71b24658646475c",
+    "src/cluster/full_scan.rs": "8e273b1601444b78d9995a79c67b1fcb1ee554624b10a95ec44cb9d0994ba29d",
+    "src/cluster/full_scan_core.rs": "768e7985a5881562e2e1d31eb8ef6af3721c0bb27cb938eec7038f77bf827959",
+    "src/cluster/routing_codec.rs": "57e4f35a75103eb2c5d2fc4300435e3f6ed3ffc288f0c373ff339e2ab841f3b4",
+    "src/cluster/wire.rs": "9667ab2519cafc3f0b2f3b85f081f922dfeb1609d734b0c12744d3f160ca076c",
+    "src/deptran/raft/store/src/journal.rs": "29741eefefc76b5da96bb6d2291dfd7162fbd8fe36b78d192080efac6a58a14b",
+    "src/srpc/rpc/request_queue.rs": "55183322b095b9d718c4de4399eed4af38e750552b5b6008f8189265a4e9a0cd"
+  },
+  "logs": {
+    "native-final": {
+      "file": "native-final.log.gz",
+      "uncompressed_sha256": "ee9f49e64879cdcac300559af266085cb3e0a6ee31ac746b84104864b93d6104"
+    },
+    "api-unit": {
+      "file": "api-unit.log.gz",
+      "uncompressed_sha256": "0ee8bf8a69ed09d11f769091d9cbae427fadbd9f4099b65be619b7caa0ff6462"
+    },
+    "byte-budget": {
+      "file": "byte-budget.log.gz",
+      "uncompressed_sha256": "439da7fb7d75be7577b8e33f9eb563143c531d5e02f26114ad6e524c8a32d62f"
+    },
+    "rocks-component-final": {
+      "file": "rocks-component-final.log.gz",
+      "uncompressed_sha256": "712c756b0f5a93b4be4d9af95cb360529638d2c5eaeba916830924ca2239abdf"
+    },
+    "masstree-component": {
+      "file": "masstree-component.log.gz",
+      "uncompressed_sha256": "e513e6a801272c36351890ccd4a1a39b3b0bbc13a33cc863f64ac552437574d7"
+    },
+    "runtime": {
+      "file": "runtime.log.gz",
+      "uncompressed_sha256": "79a1bdd7090a9c3ec0247ffdbd6c8fc0fc5f24eb2726838a2b057afc664b8dfb"
+    },
+    "bootstrap-final": {
+      "file": "bootstrap-final.log.gz",
+      "uncompressed_sha256": "18504818b7b2346caa20ee3077c2b28b29720117a99dbfb8f6edb18417d96202"
+    },
+    "raft-final": {
+      "file": "raft-final.log.gz",
+      "uncompressed_sha256": "1b101229d090cd87798623fbf9c26974ab8649d7adb1bfc7a8ef06666bba658f"
+    },
+    "raft-membership-alone": {
+      "file": "raft-membership-alone.log.gz",
+      "uncompressed_sha256": "0461d9d8d8ffb5d1643aacc58904d618160cdfc24af9390639ddda5afd1d483b"
+    },
+    "raft-fresh": {
+      "file": "raft-fresh.log.gz",
+      "uncompressed_sha256": "037db48c952c4aca7fa2c5d2632682fbc5f6ec5c0abe40c5d39b60d53848d117"
+    },
+    "clippy-final": {
+      "file": "clippy-final.log.gz",
+      "uncompressed_sha256": "fe8afdf3f2e17ac76c72a6b5c2fffe2dcba109042c4e087347ede4757744e363"
+    },
+    "upper-final": {
+      "file": "upper-final.log.gz",
+      "uncompressed_sha256": "21e021ca51cb47e1753ccc0626261805dbfd6d2fe7575a290af0d0ab528b0a25"
+    }
+  }
+}

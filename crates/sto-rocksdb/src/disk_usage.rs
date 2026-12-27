@@ -1,9 +1,9 @@
 //! Physical range estimates retain the native generation used to locate a table.
 use crate::{
-    database::{data_key, table_key, version_key},
+    database::{table_key, version_key},
+    layout::{Snapshot, META},
     Database, Error, Result, MAX_KEY_BYTES,
 };
-use mrx_rocks::Snapshot;
 use std::sync::Arc;
 
 pub struct DiskUsage {
@@ -46,6 +46,30 @@ impl Database {
 }
 
 impl DiskUsage {
+    // Native row keys are unprefixed in the user family. Their STO versions
+    // are addressed separately in the shared metadata family.
+    fn visit_ranges(
+        &self,
+        start: &[u8],
+        end: &[u8],
+        mut visit: impl FnMut(&mako_rocksdb_store::Snapshot, &str, &[u8], &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        if start.len() > MAX_KEY_BYTES || end.len() > MAX_KEY_BYTES {
+            return Err(Error::TooLarge);
+        }
+        if start < end {
+            let (native, name) = self.snapshot.native_family(self.table)?;
+            visit(native, name, start, end)?;
+            visit(
+                native,
+                META,
+                &version_key(self.table, start),
+                &version_key(self.table, end),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Estimate obsolete SST bytes using the live key and value sizes in
     /// both physical ranges. Compressed or unflushed values can make this
     /// estimate conservative. A cancelled scan returns None.
@@ -56,14 +80,15 @@ impl DiskUsage {
         mut proceed: impl FnMut() -> bool,
     ) -> Result<Option<u64>> {
         let mut remaining = self.range(start, end)?;
-        for encode in [data_key, version_key] {
-            if remaining == 0 {
-                break;
+        let mut interrupted = false;
+        self.visit_ranges(start, end, |native, family, start, end| {
+            if remaining == 0 || interrupted {
+                return Ok(());
             }
-            let mut interrupted = false;
-            self.snapshot.scan(
-                &encode(self.table, start),
-                Some(&encode(self.table, end)),
+            native.scan_cf(
+                family,
+                start,
+                Some(end),
                 false,
                 usize::MAX,
                 &mut |key, value| {
@@ -77,58 +102,44 @@ impl DiskUsage {
                     Ok(remaining != 0)
                 },
             )?;
-            if interrupted {
-                return Ok(None);
-            }
-        }
-        Ok(Some(remaining))
+            Ok(())
+        })?;
+        Ok((!interrupted).then_some(remaining))
     }
 
     /// Request manual compaction of the table's data and STO versions.
     /// This preserves logical keys, version records and the applied position.
     pub fn compact_range(&self, start: &[u8], end: &[u8]) -> Result<()> {
-        if start.len() > MAX_KEY_BYTES || end.len() > MAX_KEY_BYTES {
-            return Err(Error::TooLarge);
-        }
-        if start < end {
-            for encode in [data_key, version_key] {
-                self.snapshot
-                    .compact_range(&encode(self.table, start), &encode(self.table, end));
-            }
-        }
-        Ok(())
+        self.visit_ranges(start, end, |native, family, start, end| {
+            native.compact_range_cf(family, start, end)?;
+            Ok(())
+        })
     }
 
     /// Include both stored values and their per-key STO version records.
     /// Shared WAL, table metadata and unflushed memtables are not attributed.
     pub fn range(&self, start: &[u8], end: &[u8]) -> Result<u64> {
-        if start.len() > MAX_KEY_BYTES || end.len() > MAX_KEY_BYTES {
-            return Err(Error::TooLarge);
-        }
-        if start >= end {
-            return Ok(0);
-        }
-        let values = self
-            .snapshot
-            .approximate_disk_size(&data_key(self.table, start), &data_key(self.table, end))?;
-        let versions = self.snapshot.approximate_disk_size(
-            &version_key(self.table, start),
-            &version_key(self.table, end),
-        )?;
-        values.checked_add(versions).ok_or(Error::TooLarge)
+        let mut bytes = 0u64;
+        self.visit_ranges(start, end, |native, family, start, end| {
+            bytes = bytes
+                .checked_add(native.approximate_disk_size_cf(family, start, end)?)
+                .ok_or(Error::TooLarge)?;
+            Ok(())
+        })?;
+        Ok(bytes)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, Position, RequestId};
-    use mrx_core::{BlobOp, Blobs};
+    use crate::{database::data_key, Command, Position, RequestId};
+    use mako_rocksdb_store::{BlobOp, Blobs};
 
     #[test]
     fn compact_stale_ranges_preserves_data_versions_and_position() {
         let directory = tempfile::tempdir().unwrap();
-        let database = Database::open(directory.path(), 1, true).unwrap();
+        let database = Database::open(directory.path().join("db"), 1, true).unwrap();
         let position = Position { index: 1, term: 1 };
         let create = Command::create_table(
             1,
@@ -169,7 +180,7 @@ mod tests {
                 ])
                 .unwrap();
         }
-        rocks.flush().unwrap();
+        rocks.native.flush().unwrap();
         for i in 0..512u16 {
             let key = i.to_be_bytes();
             rocks
@@ -185,7 +196,7 @@ mod tests {
                 ])
                 .unwrap();
         }
-        rocks.flush().unwrap();
+        rocks.native.flush().unwrap();
         let usage = database.disk_usage(table).unwrap();
         let start = b"";
         let end = b"\xff";
@@ -218,7 +229,7 @@ mod tests {
     #[test]
     fn physical_sizes_include_versions_isolate_tables_and_survive_owner_drop() {
         let directory = tempfile::tempdir().unwrap();
-        let database = Database::open(directory.path(), 1, true).unwrap();
+        let database = Database::open(directory.path().join("db"), 1, true).unwrap();
         let mut tables = Vec::new();
         for (index, name) in [(1, "first"), (2, "second")] {
             let command = Command::create_table(
@@ -267,16 +278,17 @@ mod tests {
             }
         }
         assert_eq!(usage.range(b"", b"\xff").unwrap(), 0);
-        rocks.flush().unwrap();
-        let expected = rocks
-            .approximate_disk_size(&data_key(tables[0], b""), &data_key(tables[0], b"\xff"))
-            .unwrap()
-            + rocks
-                .approximate_disk_size(
+        rocks.native.flush().unwrap();
+        let raw = rocks.native.snapshot().unwrap();
+        let expected = raw.approximate_disk_size_cf("first", b"", b"\xff").unwrap()
+            + raw
+                .approximate_disk_size_cf(
+                    META,
                     &version_key(tables[0], b""),
                     &version_key(tables[0], b"\xff"),
                 )
                 .unwrap();
+        drop(raw);
         assert!(expected > 0);
         assert_eq!(usage.range(b"", b"\xff").unwrap(), expected);
         assert_eq!(usage.range(b"z", b"z").unwrap(), 0);
@@ -286,7 +298,7 @@ mod tests {
         drop(database);
         assert_eq!(usage.range(b"", b"\xff").unwrap(), expected);
         drop(usage);
-        let database = Database::open(directory.path(), 1, true).unwrap();
+        let database = Database::open(directory.path().join("db"), 1, true).unwrap();
         assert_eq!(
             database
                 .disk_usage(tables[0])

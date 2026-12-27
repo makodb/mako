@@ -465,6 +465,16 @@ impl Coordinator {
         }
         Some(&self.snapshots[self.current[index]])
     }
+    /// Read-only administrative enumeration shares the immutable actor borrow.
+    pub fn record_count(&self) -> (out: usize)
+        ensures out == self@.records.len(),
+    { self.records.len() }
+    pub fn record_plan(&self, index: usize) -> (out: Option<&MigrationPlan>)
+        ensures match out {
+            Some(p) => index < self@.records.len() && *p == self@.records[index as int].plan,
+            None => index >= self@.records.len(),
+        },
+    { if index < self.records.len() { Some(&self.records[index].plan) } else { None } }
     pub fn published_version(&self) -> (out: u64)
         ensures out == self@.published_version,
     { self.published_version }

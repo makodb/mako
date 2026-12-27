@@ -1,4 +1,4 @@
-use crate::{Position, StateMachine};
+use crate::{Membership, Position, StateMachine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -6,6 +6,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+pub(crate) const MEMBERSHIP: &str = "RAFT-HOST-MEMBERSHIP";
 pub(crate) const MANIFEST: &str = "RAFT-HOST-MANIFEST";
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct FileEntry {
@@ -59,6 +60,19 @@ impl Image {
         }
         Ok(manifest)
     }
+    pub fn membership(&self, _bootstrap: &Membership) -> Result<Membership, String> {
+        let manifest = self.manifest()?;
+        if !manifest.files.iter().any(|f| f.name == MEMBERSHIP) {
+            return Err("Raft checkpoint lacks membership".into());
+        }
+        let bytes = fs::read(self.directory.join(MEMBERSHIP)).map_err(err)?;
+        let membership: Membership = crate::wire::decode(&bytes)?;
+        membership.validate()?;
+        if membership.index > self.reference.position.index {
+            return Err("checkpoint membership exceeds snapshot cut".into());
+        }
+        Ok(membership)
+    }
     pub fn validate(&self) -> Result<Manifest, String> {
         let manifest = self.manifest()?;
         let mut names = std::collections::BTreeSet::new();
@@ -87,18 +101,41 @@ pub(crate) fn create(
     position: Position,
     machine: &dyn StateMachine,
     sync_writes: bool,
+    membership: Option<&Membership>,
 ) -> Result<Image, String> {
     let checkpoints = root.join("checkpoints");
     fs::create_dir_all(&checkpoints).map_err(err)?;
     if sync_writes {
         sync_dir(root)?;
     }
-    let generation = format!("{}-{}", position.index, position.term);
+    // A failed attempt may leave a complete or partial unpublished directory.
+    // Give every attempt its own name so recovery can retry the same cut without
+    // deleting an artifact that might still be referenced by durable authority.
+    let mut nonce = [0u8; 16];
+    File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut nonce))
+        .map_err(err)?;
+    let generation = format!(
+        "{}-{}-{:x}",
+        position.index,
+        position.term,
+        u128::from_ne_bytes(nonce)
+    );
     let directory = checkpoints.join(&generation);
     if directory.exists() {
         return Err("checkpoint generation already exists".into());
     }
     machine.create_checkpoint(&directory, position)?;
+    if let Some(membership) = membership {
+        let mut membership_file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(directory.join(MEMBERSHIP))
+            .map_err(err)?;
+        membership_file
+            .write_all(&crate::wire::encode(membership)?)
+            .map_err(err)?;
+    }
     let mut files = Vec::new();
     collect(&directory, &directory, &mut files)?;
     files.sort_by(|a, b| a.name.cmp(&b.name));

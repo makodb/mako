@@ -35,10 +35,8 @@ fn build_metadata() {
         "../Cargo.lock",
         "../sto-rocksdb/src",
         "../sto-core/src",
-        "../mrx-rocks/src",
-        "../mrx-core/src",
-        "../mako-engine-sto/src",
-        "../mako-engine/src",
+        "../mako-rocksdb-store/src",
+        "../raft-host/src",
         "../../third-party/bson-2.15.0/src",
     ] {
         println!("cargo:rerun-if-changed={path}");

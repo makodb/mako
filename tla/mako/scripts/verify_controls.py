@@ -26,6 +26,13 @@ REPOSITORY = ROOT.parents[1]
 
 NATIVE_CONTROLS = [
     (
+        "a terminal whose install result is unknown releases its read view",
+        "src/cluster/epoch_admission.rs",
+        "else if unknown || foreign { RequestCompletion::RetainFrame }",
+        "else if foreign { RequestCompletion::RetainFrame }",
+        ("epoch_admission", "complete_request"),
+    ),
+    (
         "canonical byte encoding forgets byte contents",
         "tla/mako/src/sharding_bytes.rs",
         "256 * value_code(value.drop_last()) + value.last() as int",
@@ -613,6 +620,10 @@ for name, filename, before, after, (module, function) in (NATIVE_CONTROLS if NAT
         dest = Path(directory)
         if NATIVE:
             shutil.copytree(REPOSITORY / "src" / "cluster", dest / "src" / "cluster")
+            shutil.copytree(REPOSITORY / "crates" / "shard-host-core" / "src",
+                            dest / "crates" / "shard-host-core" / "src")
+            shutil.copytree(REPOSITORY / "crates" / "sto-core" / "src" / "protocol" / "verified",
+                            dest / "crates" / "sto-core" / "src" / "protocol" / "verified")
             shutil.copytree(ROOT / "src", dest / "tla" / "mako" / "src")
             path = dest / filename
         else:

@@ -2,7 +2,8 @@
 //! lifetime contract. No routing, role, generation or lease decision lives here.
 #![allow(unsafe_code)]
 use std::ffi::c_void;
-use crate::types::{KeyRange, Row, Status};
+use std::sync::Arc;
+use crate::types::{KeyRange, MigrationPlan, Row, Status};
 use crate::wire::{checked, status};
 
 #[repr(C)]
@@ -19,7 +20,6 @@ impl Bytes {
 }
 pub type RowSink = unsafe extern "C" fn(*mut c_void, Bytes, Bytes, Bytes);
 pub type ReplySink = unsafe extern "C" fn(*mut c_void, u32, Bytes);
-pub type AdminRpc = unsafe extern "C" fn(*mut c_void, u32, Bytes, ReplySink, *mut c_void) -> u32;
 type Enter = unsafe extern "C" fn(*mut c_void,u32) -> u32;
 type Leave = unsafe extern "C" fn(*mut c_void);
 type Open = unsafe extern "C" fn(*mut c_void,u64,Bytes,u32,u32,u32,*mut usize) -> u32;
@@ -37,43 +37,65 @@ pub struct HostAbi {
     pub thread_enter: Option<Enter>, pub thread_leave: Option<Leave>,
     pub open: Option<Open>, pub scan_next: Option<Scan>, pub put: Option<Put>,
     pub remove: Option<Remove>, pub peer_call: Option<Peer>,
+    /// Retained ABI slots. Live migration requires the typed range-lock provider.
     pub epoch_cut: Option<EpochCut>, pub epoch_drained: Option<EpochDrained>,
 }
-/// The C++ owner keeps context/DB alive until stop_node joins every borrower.
-/// Context is an address token, not dereferenced or owned by Rust.
-#[derive(Clone, Copy)]
+/// Explicit connection to the separate cluster authority.
+pub trait ManagerClient: Send + Sync + 'static {
+    fn members(&self) -> Result<Vec<u32>,Status>;
+    fn call(&self, operation: u32, payload: &[u8]) -> Result<Vec<u8>,Status>;
+}
+/// The application owner keeps context/DB alive until `Runtime::stop` joins every
+/// borrower. Context is an address token, not dereferenced or owned by Rust.
+#[derive(Clone)]
 pub struct Host {
+    manager: Option<Arc<dyn ManagerClient>>,
+    _owner: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    recovery: Option<crate::runtime_durability::Recovery>,
+    ranges: Option<Arc<dyn crate::range_lock::RangeLocks>>,
     context: usize, enter: Enter, leave: Leave, open: Open, scan: Scan,
-    put: Put, remove: Remove, peer: Peer, epoch_cut: EpochCut, epoch_drained: EpochDrained,
+    put: Put, remove: Remove, peer: Peer,
 }
 impl Host {
     pub unsafe fn from_abi(abi: &HostAbi) -> Result<Self, Status> {
-        Ok(Self { context: abi.context as usize,
+        Ok(Self { manager: None, _owner: None, recovery: None, ranges: None, context: abi.context as usize,
             enter: abi.thread_enter.ok_or(Status::Invalid)?, leave: abi.thread_leave.ok_or(Status::Invalid)?,
             open: abi.open.ok_or(Status::Invalid)?, scan: abi.scan_next.ok_or(Status::Invalid)?,
             put: abi.put.ok_or(Status::Invalid)?, remove: abi.remove.ok_or(Status::Invalid)?,
-            peer: abi.peer_call.ok_or(Status::Invalid)?,
-            epoch_cut: abi.epoch_cut.ok_or(Status::Invalid)?,
-            epoch_drained: abi.epoch_drained.ok_or(Status::Invalid)? })
+            peer: abi.peer_call.ok_or(Status::Invalid)? })
     }
+    /// As from_abi, with an owned context anchor retained by every host clone.
+    /// Callbacks may upgrade a Weak application owner through that anchor and
+    /// safely reject calls after shutdown, including a failed cold start.
+    pub unsafe fn from_owned_abi<T: std::any::Any + Send + Sync>(abi: &HostAbi, owner: Arc<T>) -> Result<Self, Status> {
+        let mut host = unsafe { Self::from_abi(abi)? };
+        host._owner = Some(owner);
+        Ok(host)
+    }
+    pub(crate) fn managed(&self) -> bool {self.manager.is_some()}
+    pub(crate) fn members(&self) -> Result<Vec<u32>,Status> {self.manager.as_ref().ok_or(Status::Invalid)?.members()}
+    pub fn with_manager(mut self, manager: Arc<dyn ManagerClient>) -> Self {self.manager=Some(manager);self}
+    pub(crate) fn manager(&self, operation:u32, payload:&[u8]) -> Result<Vec<u8>,Status> {
+        self.manager.as_ref().ok_or(Status::Invalid)?.call(operation,payload)
+    }
+    pub fn with_recovery(mut self, recovery: crate::runtime_durability::Recovery) -> Self {
+        self.recovery = Some(recovery); self
+    }
+    pub(crate) fn recovery(&self) -> Option<&crate::runtime_durability::Recovery> {self.recovery.as_ref()}
+    pub fn with_range_locks(mut self, ranges: Arc<dyn crate::range_lock::RangeLocks>) -> Self {
+        self.ranges = Some(ranges); self
+    }
+    pub(crate) fn range_locks(&self) -> Result<&Arc<dyn crate::range_lock::RangeLocks>, Status> {
+        self.ranges.as_ref().ok_or(Status::Invalid)
+    }
+    pub fn acquire_range(&self, plan: &MigrationPlan) -> Result<Arc<dyn crate::range_lock::RangeGuard>, Status> {
+        self.range_locks()?.acquire(plan)
+    }
+    pub(crate) fn reset_ranges(&self) -> Result<(), Status> { self.range_locks()?.reset() }
     pub fn enter(&self, owner: u32) -> Result<(), Status> {
         checked(status(unsafe { (self.enter)(self.context as *mut c_void,owner) }))
     }
     pub fn leave(&self) { unsafe { (self.leave)(self.context as *mut c_void) } }
-    /// The host advances the actual process STO clock after Frozen is published.
-    pub fn epoch_cut(&self) -> Result<u64, Status> {
-        let cut = unsafe { (self.epoch_cut)(self.context as *mut c_void) };
-        if cut == 0 { Err(Status::Invalid) } else { Ok(cut) }
-    }
-    /// This scan borrows no new epoch guard and cannot itself prevent draining.
-    pub fn epoch_drained(&self, cut: u64) -> Result<bool, Status> {
-        if cut == 0 { return Err(Status::Invalid); }
-        match status(unsafe { (self.epoch_drained)(self.context as *mut c_void,cut) }) {
-            Status::Ok => Ok(true),
-            Status::Busy => Ok(false),
-            error => Err(error),
-        }
-    }
     pub fn open(&self, table: u64, name: &[u8], owner: u32, proxy: bool, kind: u32) -> Result<usize, Status> {
         let mut handle = 0usize;
         checked(status(unsafe { (self.open)(self.context as *mut c_void,table,
@@ -152,10 +174,13 @@ impl Completion {
         unsafe { (self.sink)(self.context as *mut c_void,code as u32,Bytes::from_slice(&payload)) }
     }
 }
-#[derive(Clone, Copy)]
-pub struct Opener { context: usize, open: WarehouseOpen }
+#[derive(Clone)]
+pub struct Opener { context: usize, open: WarehouseOpen, _owner: Option<Arc<dyn std::any::Any + Send + Sync>> }
 impl Opener {
-    pub unsafe fn new(context: *mut c_void, open: WarehouseOpen) -> Self { Self { context: context as usize,open } }
+    pub unsafe fn new(context: *mut c_void, open: WarehouseOpen) -> Self { Self { context: context as usize,open, _owner: None } }
+    pub unsafe fn new_owned<T: std::any::Any + Send + Sync>(context: *mut c_void, open: WarehouseOpen, owner: Arc<T>) -> Self {
+        Self { context: context as usize, open, _owner: Some(owner) }
+    }
     pub fn same(&self, other: &Self) -> bool {
         self.context == other.context && std::ptr::fn_addr_eq(self.open,other.open)
     }
@@ -165,10 +190,4 @@ impl Opener {
             owner,u32::from(proxy),&mut handle) }))?;
         if handle == 0 { Err(Status::Invalid) } else { Ok(handle) }
     }
-}
-pub unsafe fn admin_call(context: *mut c_void, rpc: AdminRpc, operation: u32, payload: &[u8]) -> Result<Vec<u8>,Status> {
-    let mut reply = ReplyOutput::new();
-    checked(status(unsafe { rpc(context,operation,Bytes::from_slice(payload),reply_sink,
-        &mut reply as *mut ReplyOutput as *mut c_void) }))?;
-    reply.take()
 }

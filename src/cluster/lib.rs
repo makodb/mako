@@ -1,46 +1,63 @@
 //! Same-source native sharding actors and their erased independent-spec proofs.
 //! The default engine-host feature includes native runtime/foreign callbacks.
-//! Without it, only immutable routing/catalog and their byte codecs are exported.
+//! The protocol feature exports the pure executable actors and contracts.
+//! Without either feature, only immutable routing/catalog and byte codecs are exported.
 pub mod types;
+pub mod registry;
+#[cfg(verus_keep_ghost)]
+#[path = "../../crates/shard-host-core/src/lib.rs"]
+pub mod rust_storage_core;
+#[cfg(verus_keep_ghost)]
+pub mod rust_storage_bridge;
+// Proof-only composition imports the canonical transaction decisions. The
+// executable sharding crate continues to use its RangeLocks interface.
+#[cfg(verus_keep_ghost)]
+#[path = "../../crates/sto-core/src/protocol/verified/mod.rs"]
+pub mod transaction_core;
+#[cfg(verus_keep_ghost)]
+pub mod transaction_range_bridge;
+#[cfg(verus_keep_ghost)]
+pub mod transaction_progress_bridge;
 pub mod bytes;
 pub mod catalog;
 pub mod directory;
 pub mod directory_proofs;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod leases;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod migration;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod participant;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod epoch_admission;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod storage;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod transfer;
 pub mod routing;
 pub mod routing_codec;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod coordinator_publication;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod warehouse;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod gateway;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod full_scan_core;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
-pub mod full_scan;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+// Unit scenarios over full_scan_core: tests only, never compiled by Verus.
+#[cfg(all(test, feature = "protocol", not(verus_keep_ghost)))]
+mod full_scan;
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod durable_kv;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod durable_codec;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod durable_coordinator;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod durable_coordinator_codec;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod durable_engine;
-#[cfg(any(feature = "engine-host", verus_keep_ghost))]
+#[cfg(any(feature = "protocol", verus_keep_ghost))]
 pub mod durable_participant;
 
 #[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
@@ -49,17 +66,21 @@ pub mod rocks_metadata;
 pub mod metadata;
 #[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
 pub mod metadata_coordinator;
+#[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
+pub mod runtime_durability;
+#[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
+mod runtime_participant;
 
 #[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
 pub mod host;
+#[cfg(all(feature = "protocol", not(verus_keep_ghost)))]
+pub mod range_lock;
 #[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
 pub mod wire;
 #[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
 pub mod runtime;
 #[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
-pub mod ffi;
-#[cfg(all(feature = "engine-host", not(verus_keep_ghost)))]
-pub mod gateway_ffi;
+pub mod manager;
 
 #[cfg(verus_keep_ghost)]
 #[path = "../../tla/mako/src/sharding_partition.rs"]

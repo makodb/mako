@@ -3,8 +3,8 @@ use crate::{
     snapshot::{self, Image, Incoming, Reference},
     transport::{self, Job, ReplyToken, Tag},
     wire::{Batch, Command, Envelope, Request, Response},
-    AdmissionError, Config, Host, HostError, Position, Proposal, ProposalStatus, Shared,
-    StateMachine, Status,
+    AdmissionError, Config, Host, HostError, Membership, MembershipChange, Position, Proposal,
+    ProposalStatus, Shared, StateMachine, Status,
 };
 use parking_lot::Mutex;
 use raft_core::{CoreActionKind, CoreOutput, Event, RaftCore, Reply, RAFT_INDEX_LIMIT};
@@ -12,6 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::BuildHasher;
 use std::sync::{mpsc, Arc, Weak};
 use std::time::{Duration, Instant};
+
+#[path = "runtime_membership.rs"]
+mod membership_runtime;
 
 type AdmissionReply = mpsc::SyncSender<Result<Proposal, AdmissionError>>;
 type CheckpointReply = mpsc::SyncSender<Result<Position, HostError>>;
@@ -24,7 +27,14 @@ pub(crate) enum Message {
     Pause(Weak<()>, CheckpointReply),
     Election(ElectionControl, mpsc::SyncSender<Result<(), HostError>>),
     Inspect(mpsc::Sender<crate::PeerStatus>),
+    Membership {
+        term: u64,
+        expected_index: Option<u64>,
+        change: MembershipChange,
+        reply: AdmissionReply,
+    },
     Propose {
+        _bytes: Option<srpc::request_queue::BytePermit>,
         term: u64,
         command: Command,
         reply: AdmissionReply,
@@ -35,7 +45,7 @@ pub(crate) enum Message {
         reply: CheckpointReply,
     },
     Inbound(Envelope, ReplyToken),
-    Network(Tag, Result<Response, String>),
+    Network(u64, Tag, Result<Response, String>),
     Applied(Position, Result<(), String>),
     Created(Result<Image, String>, CheckpointReply),
     Staged(Result<Image, String>, u16, u64, ReplyToken),
@@ -45,7 +55,7 @@ pub(crate) enum Message {
 }
 enum Application {
     Apply(Position, Command),
-    Create(Position, CheckpointReply),
+    Create(Position, Membership, CheckpointReply),
     Begin {
         position: Position,
         digest: [u8; 32],
@@ -133,7 +143,19 @@ fn next_election_delay(
     base + sample % base
 }
 
+struct LearnerProgress {
+    next: u64,
+    matched: u64,
+    term: u64,
+    inflight: bool,
+}
 struct Group {
+    membership: Membership,
+    membership_scanned: u64,
+    learners: BTreeMap<u16, LearnerProgress>,
+    events: mpsc::SyncSender<Message>,
+    poll: Arc<srpc::reactor::PollThread>,
+    peer_threads: Vec<std::thread::JoinHandle<()>>,
     cfg: Config,
     core: RaftCore<Command>,
     disk: Disk,
@@ -171,7 +193,6 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
     cfg.peers.sort_by_key(|p| p.id);
     if cfg.peers.is_empty()
         || cfg.node == u16::MAX
-        || !cfg.peers.iter().any(|p| p.id == cfg.node)
         || cfg
             .peers
             .iter()
@@ -199,6 +220,7 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
         status: status.clone(),
         thread: Mutex::new(None),
         max_command_bytes: cfg.max_command_bytes,
+        payloads: srpc::request_queue::ByteBudget::new(128 << 20),
         #[cfg(feature = "test-hooks")]
         isolation: isolation.clone(),
     });
@@ -208,7 +230,13 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
         .name(format!("raft-group-{}-{}", cfg.group, cfg.node))
         .spawn(move || {
             let recovered = recover(&cfg, &*machine);
-            let (disk, core, applied, image) = match recovered {
+            let Recovered {
+                disk,
+                core,
+                applied,
+                image,
+                membership,
+            } = match recovered {
                 Ok(v) => v,
                 Err(e) => {
                     let _ = ready.send(Err(e));
@@ -232,37 +260,20 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
                 .name(format!("raft-apply-{}", cfg.group))
                 .spawn(move || application_loop(app_cfg, machine, app_rx, app_tx))
                 .expect("spawn Raft application thread");
-            let mut peer_threads = Vec::new();
-            let mut peers = BTreeMap::new();
-            let mut snapshot_peers = BTreeMap::new();
-            for peer in cfg.peers.iter().filter(|p| p.id != cfg.node) {
-                let (sender, thread) = transport::peer_thread(
-                    cfg.clone(),
-                    peer.clone(),
-                    tx.clone(),
-                    poll.clone(),
-                    isolation.clone(),
-                );
-                peers.insert(peer.id, sender);
-                peer_threads.push(thread);
-                let (sender, thread) = transport::peer_thread(
-                    cfg.clone(),
-                    peer.clone(),
-                    tx.clone(),
-                    poll.clone(),
-                    isolation.clone(),
-                );
-                snapshot_peers.insert(peer.id, sender);
-                peer_threads.push(thread);
-            }
             let applied_bytes = disk
                 .state
                 .entries
                 .iter()
                 .take((applied.index - disk.state.snap_index) as usize)
-                .map(|(_, cmd)| cmd.0.as_ref().map_or(0, |b| b.len() as u64))
+                .map(|(_, cmd)| cmd.data().map_or(0, |b| b.len() as u64))
                 .fold(0u64, u64::saturating_add);
             let mut group = Group {
+                membership_scanned: core.commit_index_,
+                membership,
+                learners: BTreeMap::new(),
+                events: tx.clone(),
+                poll: poll.clone(),
+                peer_threads: Vec::new(),
                 cfg,
                 core,
                 disk,
@@ -270,8 +281,8 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
                 status,
                 isolation,
                 application,
-                peers,
-                snapshot_peers,
+                peers: BTreeMap::new(),
+                snapshot_peers: BTreeMap::new(),
                 proposals: BTreeMap::new(),
                 applied,
                 applying: false,
@@ -294,6 +305,7 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
                 election_random: std::collections::hash_map::RandomState::new(),
                 election_draw: 0,
             };
+            group.refresh_transports();
             group.reset_timer();
             group.publish_status();
             let _ = ready.send(Ok(()));
@@ -361,7 +373,7 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
             group.snapshot_peers.clear();
             drop(group.application);
             drop(server);
-            for thread in peer_threads {
+            for thread in group.peer_threads {
                 let _ = thread.join();
             }
             let _ = app_thread.join();
@@ -382,10 +394,14 @@ pub(crate) fn start(mut cfg: Config, machine: Arc<dyn StateMachine>) -> Result<H
         }
     }
 }
-fn recover(
-    cfg: &Config,
-    machine: &dyn StateMachine,
-) -> Result<(Disk, RaftCore<Command>, Position, Option<Image>), String> {
+struct Recovered {
+    disk: Disk,
+    core: RaftCore<Command>,
+    applied: Position,
+    image: Option<Image>,
+    membership: Membership,
+}
+fn recover(cfg: &Config, machine: &dyn StateMachine) -> Result<Recovered, String> {
     let disk = Disk::open(cfg)?;
     let saved = &disk.state;
     let image = match &saved.image {
@@ -437,6 +453,7 @@ fn recover(
     if applied.term != term {
         return Err("application applied term disagrees with committed authority".into());
     }
+    let membership = membership_runtime::membership_at(&disk, image.as_ref(), saved.hard.commit)?;
     let mut core = RaftCore::new();
     core.step::<Batch>(
         Event::SetIdentity {
@@ -446,7 +463,7 @@ fn recover(
         },
         &mut CoreOutput::new(),
     );
-    let members = cfg.peers.iter().map(|p| p.id).collect::<Vec<_>>();
+    let members = membership.voters.iter().map(|p| p.id).collect::<Vec<_>>();
     core.step::<Batch>(
         Event::Configure { members: &members },
         &mut CoreOutput::new(),
@@ -457,32 +474,25 @@ fn recover(
         .rev()
         .map(|(term, cmd)| cmd.entry(*term))
         .collect();
-    if !core
-        .step::<Batch>(
-            Event::Restore {
-                term: saved.hard.term,
-                vote: saved.hard.vote,
-                commit: saved.hard.commit,
-                d: disk.sequence,
-                snap_index: saved.snap_index,
-                snap_term: saved.snap_term as i64,
-                entries_rev,
-            },
-            &mut CoreOutput::new(),
-        )
-        .into_restored()
+    // The authoritative WAL vote remains binding even if its candidate has
+    // since left the committed voter set. Keep the exact vote and term.
+    if !core.restore_with_membership_history(
+        saved.hard.term, saved.hard.vote, saved.hard.commit,
+        saved.snap_index, saved.snap_term as i64, entries_rev, &mut CoreOutput::new(),
+    )
     {
         return Err("core refused recovered Raft state".into());
     }
-    if !core
-        .step::<Batch>(
-            Event::EnterGates {
-                unsaved_restart: false,
-                failover: true,
-            },
-            &mut CoreOutput::new(),
-        )
-        .into_gates()
+    if membership.is_voter(cfg.node)
+        && !core
+            .step::<Batch>(
+                Event::EnterGates {
+                    unsaved_restart: false,
+                    failover: true,
+                },
+                &mut CoreOutput::new(),
+            )
+            .into_gates()
     {
         return Err("core refused Raft membership".into());
     }
@@ -495,7 +505,7 @@ fn recover(
             index,
             term: entry.term() as u64,
         };
-        machine.apply(position, entry.cmd().0.as_deref())?;
+        machine.apply(position, entry.cmd().data())?;
         applied = position;
     }
     core.step::<Batch>(
@@ -506,7 +516,13 @@ fn recover(
         &mut CoreOutput::new(),
     );
     snapshot::cleanup(&cfg.directory, image.as_ref(), cfg.sync_writes)?;
-    Ok((disk, core, applied, image))
+    Ok(Recovered {
+        disk,
+        core,
+        applied,
+        image,
+        membership,
+    })
 }
 impl Group {
     fn now(&self) -> u64 {
@@ -545,6 +561,22 @@ impl Group {
         self.finish_output(&mut output, image)?;
         Ok(reply)
     }
+    fn step_member(
+        &mut self,
+        event: Event<'_, Command, Batch>,
+        sender: u16,
+    ) -> Result<Reply<Command>, String> {
+        if self.core.is_config_member(sender) {
+            return self.step(event, None);
+        }
+        let mut output = CoreOutput::new();
+        let reply = self
+            .core
+            .step_from_member(event, &mut output)
+            .ok_or("invalid reconfiguration message shape")?;
+        self.finish_output(&mut output, None)?;
+        Ok(reply)
+    }
     fn finish_output(
         &mut self,
         output: &mut CoreOutput,
@@ -567,7 +599,7 @@ impl Group {
         if noop {
             self.step(
                 Event::Propose {
-                    cmd: Command(None),
+                    cmd: Command::Noop,
                     has_value: true,
                     is_tpc_commit: false,
                     kind: 0,
@@ -576,6 +608,7 @@ impl Group {
                 None,
             )?;
         }
+        self.apply_committed_membership()?;
         self.publish_status();
         self.resolve();
         Ok(())
@@ -694,6 +727,7 @@ impl Group {
     }
     fn publish_status(&self) {
         *self.status.lock() = Status {
+            membership: self.membership.clone(),
             term: self.core.current_term_,
             leader: (self.core.current_leader_id_ != u16::MAX)
                 .then_some(self.core.current_leader_id_),
@@ -730,6 +764,20 @@ impl Group {
                 let result = self.control_election(control)?;
                 let _ = reply.send(result);
             }
+            Message::Membership {
+                term,
+                expected_index,
+                change,
+                reply,
+            } => {
+                if expected_index.is_some_and(|index| index != self.membership.index) {
+                    let _ = reply.send(Err(AdmissionError::InvalidMembership(
+                        "stale membership index".into(),
+                    )));
+                } else {
+                    self.admit_membership(term, change, reply)?;
+                }
+            }
             Message::ReadBarrier {
                 term,
                 deadline,
@@ -760,6 +808,7 @@ impl Group {
                 }
             }
             Message::Propose {
+                _bytes,
                 term,
                 command,
                 reply,
@@ -781,7 +830,7 @@ impl Group {
                         "Raft index exhausted".into(),
                     )));
                 } else {
-                    let size = command.0.as_ref().map_or(0, |b| b.len() as u64);
+                    let size = command.size();
                     let index = match self.step(
                         Event::Propose {
                             cmd: command,
@@ -815,14 +864,16 @@ impl Group {
                 // Probes share the snapshot lanes and never delay elections,
                 // AppendEntries, or the group event loop on a full queue.
                 if self.failure.is_none() && !self.isolation.active() {
-                    for lane in self.snapshot_peers.values() {
-                        let _ = lane.try_send(Job::Inspect(reply.clone()));
+                    for peer in &self.membership.voters {
+                        if let Some(lane) = self.snapshot_peers.get(&peer.id) {
+                            let _ = lane.try_send(Job::Inspect(reply.clone()));
+                        }
                     }
                 }
             }
             Message::Inbound(envelope, token) => self.inbound(envelope, token)?,
-            Message::Network(tag, response) => {
-                if self.failure.is_none() {
+            Message::Network(index, tag, response) => {
+                if self.failure.is_none() && index == self.membership.index {
                     self.network(tag, response)?;
                 }
             }
@@ -838,7 +889,9 @@ impl Group {
                     .raft_log_
                     .get(position.index)
                     .ok_or("applied command missing from committed prefix")?
-                    .payload_bytes();
+                    .cmd()
+                    .data()
+                    .map_or(0, |b| b.len() as u64);
                 self.applied_bytes = self.applied_bytes.saturating_add(bytes);
                 self.step(
                     Event::Applied {
@@ -904,6 +957,11 @@ impl Group {
                 let (_, contact, install) = self
                     .step(
                         Event::RecvInstallSnapshot {
+                            membership_override: if self.core.is_config_member(sender) {
+                                None
+                            } else {
+                                Some(!self.membership.removed.contains(&sender))
+                            },
                             term,
                             leader_site_id: sender,
                             last_included_index: p.index,
@@ -942,6 +1000,13 @@ impl Group {
                     {
                         return Err("core refused staged snapshot installation".into());
                     }
+                    let membership = membership_runtime::membership_at(
+                        &self.disk,
+                        Some(&image),
+                        self.disk.state.hard.commit,
+                    )?;
+                    self.membership_scanned = self.disk.state.hard.commit;
+                    self.install_membership(membership)?;
                     crash_point(&self.cfg, "snapshot.authority");
                     // WAL above is recovery authority BEFORE application generation swap.
                     self.application
@@ -1005,7 +1070,15 @@ impl Group {
             } else {
                 self.creating = true;
                 self.application
-                    .send(Application::Create(self.applied, reply))
+                    .send(Application::Create(
+                        self.applied,
+                        membership_runtime::membership_at(
+                            &self.disk,
+                            self.image.as_ref(),
+                            self.applied.index,
+                        )?,
+                        reply,
+                    ))
                     .map_err(|_| "application worker stopped")?;
             }
             return Ok(());
@@ -1033,9 +1106,20 @@ impl Group {
             token.send(Response::Error("Raft peer isolated by test hook".into()));
             return Ok(());
         }
+        // A newly joined or long-offline replica can be behind every original
+        // voter. Non-Byzantine peers emit leader/candidate traffic only from
+        // their committed voter set. Permit such a newer configuration to send
+        // catch-up traffic; the header never installs membership or quorum state.
+        // Known removed IDs remain fenced even if they advertise a newer index.
+        let eligible = self.core.is_config_member(envelope.sender)
+            || (envelope.membership_index > self.membership.index
+                && !self.membership.removed.contains(&envelope.sender));
         if envelope.version != crate::wire::version(self.cfg.sync_writes)
+            || envelope.initial_state != self.cfg.initial_state
             || envelope.group != self.cfg.group
-            || !self.core.is_config_member(envelope.sender)
+            || envelope.membership_index >= RAFT_INDEX_LIMIT
+            || envelope.sender == u16::MAX
+            || !eligible
             || envelope.sender == self.cfg.node
         {
             token.send(Response::Error(
@@ -1063,6 +1147,18 @@ impl Group {
                 }));
             }
             Request::Vote { term, last } => {
+                // A candidate may already have committed this learner's
+                // promotion while the learner missed the commit notification.
+                // Persist a normal vote for an eligible candidate; only the
+                // candidate's committed voter set decides whether to count it.
+                // Never grant votes after learning that we were removed.
+                if !self.membership.peers().any(|p| p.id == self.cfg.node) {
+                    token.send(Response::Vote {
+                        term: self.core.current_term_,
+                        granted: false,
+                    });
+                    return Ok(());
+                }
                 if term >= RAFT_INDEX_LIMIT
                     || last.term >= RAFT_INDEX_LIMIT
                     || last.index >= RAFT_INDEX_LIMIT
@@ -1071,7 +1167,7 @@ impl Group {
                     return Ok(());
                 }
                 let (term, granted) = self
-                    .step(
+                    .step_member(
                         Event::RecvRequestVote {
                             stopped: false,
                             candidate_is_current_voter: true,
@@ -1082,7 +1178,7 @@ impl Group {
                             failover: true,
                             election_debug: false,
                         },
-                        None,
+                        sender,
                     )?
                     .into_vote();
                 token.send(Response::Vote {
@@ -1102,8 +1198,7 @@ impl Group {
                     || commit >= RAFT_INDEX_LIMIT
                     || batch.0.iter().any(|(t, c)| {
                         *t >= RAFT_INDEX_LIMIT
-                            || c.0
-                                .as_ref()
+                            || c.data()
                                 .is_some_and(|b| b.len() > self.cfg.max_command_bytes)
                     })
                 {
@@ -1111,7 +1206,7 @@ impl Group {
                     return Ok(());
                 }
                 let (_, accepted, term, last) = self
-                    .step(
+                    .step_member(
                         Event::RecvAppendEntries {
                             wire: &batch,
                             stopped: false,
@@ -1124,7 +1219,7 @@ impl Group {
                             leader_commit_index: commit,
                             failover: true,
                         },
-                        None,
+                        sender,
                     )?
                     .into_append();
                 token.send(Response::Append {
@@ -1154,6 +1249,11 @@ impl Group {
                 let (reply_term, contact, install) = self
                     .step(
                         Event::RecvInstallSnapshot {
+                            membership_override: if self.core.is_config_member(sender) {
+                                None
+                            } else {
+                                Some(!self.membership.removed.contains(&sender))
+                            },
                             term,
                             leader_site_id: sender,
                             last_included_index: position.index,
@@ -1268,7 +1368,8 @@ impl Group {
         }
     }
     fn electable(&self) -> bool {
-        !self.recovering
+        self.membership.is_voter(self.cfg.node)
+            && !self.recovering
             && !self.maintenance
             && !self.paused()
             && Instant::now() >= self.elect_after
@@ -1355,7 +1456,13 @@ impl Group {
                 votes: BTreeMap::new(),
                 deadline: Instant::now() + self.cfg.election_timeout,
             });
-            let peers = self.peers.keys().copied().collect::<Vec<_>>();
+            let peers = self
+                .membership
+                .voters
+                .iter()
+                .filter(|p| p.id != self.cfg.node)
+                .map(|p| p.id)
+                .collect::<Vec<_>>();
             for peer in peers {
                 self.send(
                     peer,
@@ -1374,7 +1481,7 @@ impl Group {
                     },
                 );
             }
-            if self.peers.is_empty() {
+            if self.membership.voters.len() == 1 {
                 self.settle(false)?;
             }
         }
@@ -1394,6 +1501,8 @@ impl Group {
         }
         if self.core.is_leader_ && self.last_tick.elapsed() >= self.cfg.heartbeat_interval {
             self.last_tick = Instant::now();
+            self.replicate_learners();
+            let membership_index = self.membership.index;
             let tick = self
                 .step(
                     Event::TickHeartbeat {
@@ -1408,6 +1517,9 @@ impl Group {
                     None,
                 )?
                 .into_tick();
+            if membership_index != self.membership.index {
+                return Ok(());
+            }
             for send in tick.sends_ {
                 let entries = if send.cmds_.is_empty() {
                     Vec::new()
@@ -1511,7 +1623,7 @@ impl Group {
                 voters: &voters,
                 granted: &granted,
                 reply_terms: &terms,
-                n_total: self.cfg.peers.len() as u64,
+                n_total: self.membership.voters.len() as u64,
                 timed_out,
                 stopped: false,
                 looping: true,
@@ -1555,6 +1667,15 @@ impl Group {
             self.finish_output(&mut output, None)?;
         }
         match tag {
+            Tag::LearnerAppend { peer, term, end } => {
+                self.learner_reply(peer, term, end, result, false)
+            }
+            Tag::LearnerSnapshot {
+                peer,
+                term,
+                position,
+            } => self.learner_reply(peer, term, position.index, result, true),
+            Tag::Retired => {}
             Tag::Vote { campaign, peer } => {
                 if let Some(current) = &mut self.campaign {
                     if current.term == campaign {
@@ -1565,8 +1686,8 @@ impl Group {
                         }
                         if current.votes.values().any(|v| v.1 > campaign)
                             || current.votes.values().filter(|v| v.0).count()
-                                >= self.cfg.peers.len() / 2
-                            || current.votes.len() == self.peers.len()
+                                >= self.membership.voters.len() / 2
+                            || current.votes.len() + 1 == self.membership.voters.len()
                         {
                             self.settle(false)?;
                         }
@@ -1589,6 +1710,7 @@ impl Group {
                     _ => (false, 0, 0),
                 };
                 let before_commit = self.core.commit_index_;
+                let membership_index = self.membership.index;
                 self.step(
                     Event::RecvAppendReply {
                         ord: slot,
@@ -1601,6 +1723,9 @@ impl Group {
                     },
                     None,
                 )?;
+                if membership_index != self.membership.index {
+                    return Ok(());
+                }
                 self.step(
                     Event::RoundEnd {
                         is_leader: self.core.is_leader_,
@@ -1701,15 +1826,16 @@ fn application_loop(
     while let Ok(job) = rx.recv() {
         let message = match job {
             Application::Apply(position, command) => {
-                Message::Applied(position, machine.apply(position, command.0.as_deref()))
+                Message::Applied(position, machine.apply(position, command.data()))
             }
-            Application::Create(position, reply) => Message::Created(
+            Application::Create(position, membership, reply) => Message::Created(
                 snapshot::create(
                     &cfg.directory,
                     cfg.group,
                     position,
                     &*machine,
                     cfg.sync_writes,
+                    Some(&membership),
                 ),
                 reply,
             ),
