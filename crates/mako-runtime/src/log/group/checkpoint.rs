@@ -371,6 +371,96 @@ mod tests {
     }
 
     #[test]
+    fn group_checkpoint_keeps_live_rows_and_completed_digests_separate() {
+        use crate::application::tests::{commit_records, transaction};
+        use crate::log::{group::envelope, JournalCommand};
+        use sto_core::protocol::redo::Row;
+
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = root.path().join("snapshot");
+        let tx = transaction();
+        let write = Row {
+            table: 1,
+            key: b"group".to_vec(),
+            value: Some(b"intent".to_vec()),
+            commit_time: tx.commit_time,
+        };
+        let [begin, prepare, decide, complete] = commit_records(&tx, write);
+        let (source, _stores) = open(root.path());
+        source.verify_recovered(position(0)).unwrap();
+        let commands = [
+            (7, begin.clone()),
+            (9, begin),
+            (7, prepare.clone()),
+            (9, prepare.clone()),
+            (7, decide),
+            (7, complete),
+        ];
+        let cut = position(commands.len() as u64);
+        for (i, (id, record)) in commands.into_iter().enumerate() {
+            let sequence = i as u64 + 1;
+            let body = wire::encode(&JournalCommand {
+                version: 2,
+                incarnation: 1,
+                sequence,
+                record,
+            })
+            .unwrap();
+            // Simulate a proposal whose waiter timed out before apply.
+            let state = &source.states[&id];
+            state
+                .gate
+                .lock()
+                .pending
+                .insert((1, sequence), body.clone());
+            source
+                .apply(position(sequence), Some(&envelope(id, &body)))
+                .unwrap();
+            assert!(state.gate.lock().pending.is_empty());
+        }
+        source.capture(&snapshot, cut).unwrap();
+        let (target, _target_stores) = open(&root.path().join("target"));
+        // A lost waiter on the old leader can also be overtaken by a
+        // snapshot, with no per-command apply to release the Prepare.
+        let pending = wire::encode(&JournalCommand {
+            version: 2,
+            incarnation: 1,
+            sequence: 3,
+            record: prepare.clone(),
+        })
+        .unwrap();
+        let state = &target.states[&7];
+        {
+            let mut gate = state.gate.lock();
+            gate.pending.insert((1, 3), pending.clone());
+            gate.active = 1;
+        }
+        assert!(target.install(&snapshot, cut).is_err());
+        {
+            let mut gate = state.gate.lock();
+            assert_eq!(gate.pending.get(&(1, 3)), Some(&pending));
+            gate.active = 0;
+        }
+        target.install(&snapshot, cut).unwrap();
+        assert!(state.gate.lock().pending.is_empty());
+        target.verify_recovered(cut).unwrap();
+        for id in [7, 9, 11] {
+            let entry = target.states[&id].transaction(tx.id).unwrap();
+            assert_eq!(entry, source.states[&id].transaction(tx.id).unwrap());
+            if id == 11 {
+                assert!(entry.is_none());
+            } else {
+                let saved = entry.unwrap();
+                sto_core::protocol::journal::acknowledge(&prepare, &saved).unwrap();
+                assert_eq!(saved.unresolved(), id == 9);
+                let p = saved.participant.unwrap();
+                assert_eq!(p.rows.is_some(), id == 9);
+                assert_eq!(p.rows_digest.is_some(), id == 7);
+            }
+        }
+    }
+
+    #[test]
     fn replay_rejects_wrong_routes_forks_and_uncommitted_images() {
         use crate::log::group::envelope;
         let root = tempfile::tempdir().unwrap();

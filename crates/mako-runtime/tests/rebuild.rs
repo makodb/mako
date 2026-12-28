@@ -256,6 +256,16 @@ fn killed_after_decision_rebuilds_checkpoint_and_committed_suffix() {
         assert_eq!(read(&log, b"gone", 2), Some(b"old".to_vec()));
         assert_eq!(read(&log, b"gone", 5), None);
         assert_eq!(read(&log, b"prepared", 5), None);
+        // Both the checkpoint and replayed suffix retain only the digest for
+        // a completed participant. The two in-doubt intents still need redo.
+        let entries = log.entries().unwrap();
+        assert_eq!(entries.len(), 6);
+        for entry in entries {
+            let live = entry.unresolved();
+            let p = entry.participant.unwrap();
+            assert_eq!(p.rows.is_some(), live);
+            assert_eq!(p.rows_digest.is_some(), !live);
+        }
         let saved = log.lookup(tx.id).unwrap().unwrap();
         assert!(saved.unresolved());
         assert_eq!(saved.decision, Some(Outcome::Commit));
@@ -282,6 +292,11 @@ fn killed_after_decision_rebuilds_checkpoint_and_committed_suffix() {
     assert_eq!(read(&log, b"prepared", 7), Some(b"invisible".to_vec()));
     assert_eq!(read(&log, b"pending", 7), None);
     assert!(!log.lookup(pending.id).unwrap().unwrap().unresolved());
+    for entry in log.entries().unwrap() {
+        let p = entry.participant.unwrap();
+        assert!(p.rows.is_none() && p.rows_digest.is_some());
+        assert_eq!(p.outcome, entry.decision);
+    }
     log.shutdown();
 }
 #[test]

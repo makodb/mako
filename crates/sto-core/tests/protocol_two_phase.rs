@@ -48,6 +48,25 @@ fn failed() -> Error {
     Error::new(ErrorCode::Transport, "injected lost acknowledgement")
 }
 
+// Admission, application and a lost/racing acknowledgement must all agree.
+fn check_retry(owner: u32, entry: &Entry, record: &Record, matches: bool) {
+    entry.validate(owner, true).unwrap();
+    let admission = journal::preflight(owner, true, Some(entry), record);
+    let apply = journal::transition(owner, true, Some(entry), record);
+    let ack = journal::acknowledge(record, entry);
+    if matches {
+        admission.unwrap();
+        let change = apply.unwrap();
+        assert!(!change.changed && change.rows.is_empty());
+        assert_eq!(change.entry, *entry);
+        ack.unwrap();
+    } else {
+        assert_eq!(admission.unwrap_err().code, ErrorCode::Conflict);
+        assert_eq!(apply.err().unwrap().code, ErrorCode::Conflict);
+        assert_eq!(ack.unwrap_err().code, ErrorCode::Conflict);
+    }
+}
+
 #[test]
 fn restored_completion_does_not_emit_rows_or_tombstones_again() {
     let transaction = transaction();
@@ -76,12 +95,52 @@ fn restored_completion_does_not_emit_rows_or_tombstones_again() {
     )
     .unwrap();
     let complete = Record::Complete {
-        transaction,
+        transaction: transaction.clone(),
         outcome: Outcome::Commit,
     };
     let finished = journal::transition(0, true, Some(&decided.entry), &complete).unwrap();
     assert_eq!(finished.rows, rows);
     let restored: Entry = wire::decode(&wire::encode(&finished.entry).unwrap()).unwrap();
+    for live in [&prepared.entry, &decided.entry] {
+        let p = live.participant.as_ref().unwrap();
+        assert_eq!(p.rows.as_ref(), Some(&rows));
+        assert_eq!(p.rows_digest, None);
+    }
+    let p = restored.participant.as_ref().unwrap();
+    assert!(p.rows.is_none());
+    // SHA-256 of the canonical v1 encoding of one put and one deletion.
+    assert_eq!(
+        p.rows_digest,
+        Some([
+            11, 16, 225, 160, 200, 240, 253, 59, 96, 3, 106, 54, 59, 1, 246, 51, 35, 101, 121, 189,
+            104, 183, 40, 73, 148, 186, 136, 246, 93, 83, 247, 27,
+        ])
+    );
+    for entry in [&prepared.entry, &decided.entry, &finished.entry, &restored] {
+        check_retry(0, entry, &prepare, true);
+        for mutation in 0..6 {
+            let mut changed = rows.clone();
+            match mutation {
+                0 => changed.reverse(),
+                1 => changed[0].table += 1,
+                2 => changed[0].key.push(0),
+                3 => changed[0].value = Some(vec![43]),
+                4 => changed[1].value = Some(vec![]),
+                _ => changed.clear(),
+            }
+            check_retry(
+                0,
+                entry,
+                &Record::Prepare {
+                    transaction: transaction.clone(),
+                    rows: changed,
+                    receipt: None,
+                },
+                false,
+            );
+        }
+    }
+    check_retry(0, &restored, &complete, true);
     let replay = journal::transition(0, true, Some(&restored), &complete).unwrap();
     assert!(
         replay.rows.is_empty(),
@@ -111,6 +170,9 @@ fn restored_abort_tombstone_rejects_late_prepare_and_commit() {
     )
     .unwrap();
     let restored: Entry = wire::decode(&wire::encode(&aborted.entry).unwrap()).unwrap();
+    restored.validate(1, true).unwrap();
+    let p = restored.participant.as_ref().unwrap();
+    assert!(p.rows.is_none() && p.rows_digest.is_none());
     assert!(
         journal::transition(
             1,
@@ -136,6 +198,29 @@ fn restored_abort_tombstone_rejects_late_prepare_and_commit() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn abort_after_prepare_drops_rows_and_never_votes_yes_again() {
+    let transaction = transaction();
+    let prepare = Record::Prepare {
+        transaction: transaction.clone(),
+        rows: vec![row(1)],
+        receipt: None,
+    };
+    let complete = Record::Complete {
+        transaction,
+        outcome: Outcome::Abort,
+    };
+    let prepared = journal::transition(1, true, None, &prepare).unwrap();
+    check_retry(1, &prepared.entry, &prepare, true);
+    let aborted = journal::transition(1, true, Some(&prepared.entry), &complete).unwrap();
+    assert!(aborted.rows.is_empty());
+    let restored: Entry = wire::decode(&wire::encode(&aborted.entry).unwrap()).unwrap();
+    let p = restored.participant.as_ref().unwrap();
+    assert!(p.rows.is_none() && p.rows_digest.is_some());
+    check_retry(1, &restored, &prepare, false);
+    check_retry(1, &restored, &complete, true);
 }
 
 #[derive(Clone, Copy)]
@@ -177,9 +262,11 @@ impl World {
         }
     }
     fn entry(&self, owner: usize) -> Option<Entry> {
-        self.saved[owner]
-            .as_ref()
-            .map(|bytes| wire::decode(bytes).unwrap())
+        self.saved[owner].as_ref().map(|bytes| {
+            let entry: Entry = wire::decode(bytes).unwrap();
+            entry.validate(owner as u32, true).unwrap();
+            entry
+        })
     }
     fn apply(&mut self, owner: usize, record: Record) -> Result<Entry> {
         let prior = self.entry(owner);
@@ -445,10 +532,32 @@ fn partial_commit_delivery_is_completed_idempotently_after_restart() {
                     .count(),
                 3
             );
+            let coordinator = world.saved[0].clone();
+            if member != 0 && !after {
+                // Local Complete alone cannot distinguish this execution
+                // from one in which all participants have been notified.
+                assert!(world.entry(member).unwrap().unresolved());
+                assert_eq!(world.entry(0).unwrap().decision, Some(Outcome::Commit));
+            }
             assert_eq!(world.recover(), Outcome::Commit);
+            if member != 0 && !after {
+                assert_eq!(world.saved[0], coordinator);
+            }
             let before = world.rows.clone();
             for owner in 0..3 {
                 let entry = world.entry(owner).unwrap();
+                let p = entry.participant.as_ref().unwrap();
+                assert!(p.rows.is_none() && p.rows_digest.is_some());
+                check_retry(
+                    owner as u32,
+                    &entry,
+                    &Record::Prepare {
+                        transaction: transaction(),
+                        rows: vec![row(owner)],
+                        receipt: None,
+                    },
+                    true,
+                );
                 let duplicate = journal::transition(
                     owner as u32,
                     true,

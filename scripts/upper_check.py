@@ -26,6 +26,18 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get('BUILD_DIR', ROOT/'build_docker')).resolve()
 ALLOWED = set('sto-core mako-sharding shard-host-core arc-swap rustversion trybuild glob target-triple termcolor winapi-util windows-sys windows-link serde_json itoa memchr zmij toml toml_datetime toml_parser toml_writer serde_spanned winnow bincode serde serde_bytes serde_core serde_derive proc-macro2 unicode-ident quote syn synstructure convert_case verus_builtin verus_builtin_macros verus_syn verus_prettyplease verus_state_machines_macros vstd indexmap equivalent hashbrown parking_lot lock_api scopeguard parking_lot_core cfg-if libc smallvec'.split())
 ALLOWED.update(('mako-storage-api', 'mako-rocksdb'))
+# Only STO protocol builds use the journal digest. Check its entire additional
+# Cargo closure, including versions and features, without widening sharding.
+JOURNAL_HASH = {
+    'sha2': 'v0.10.9 [default,std]',
+    'cpufeatures': 'v0.2.17 []',
+    'digest': 'v0.10.7 [alloc,block-buffer,core-api,default,std]',
+    'block-buffer': 'v0.10.4 []',
+    'generic-array': 'v0.14.7 [more_lengths]',
+    'typenum': 'v1.20.1 []',
+    'version_check': 'v0.9.5 []',
+    'crypto-common': 'v0.1.7 [std]',
+}
 PACKAGES = ['-p','shard-host-core','-p','mako-storage-api','-p','mako-rocksdb']
 VERSION = '0.2026.08.02.b677dd5'
 SHA = '4c769256e888ee84bde85aae44d95c46bccbb8cf70e1d09f537b0d05fe965dee'
@@ -43,17 +55,22 @@ def validate_proof(result, reject=False, minimum=1):
     if not valid:
         raise RuntimeError('expected semantic rejection' if reject else 'complete positive proof did not pass')
 
-def audit_tree(output):
+def audit_tree(output, journal=False):
     seen = set()
     for line in output.splitlines():
         if not line.strip(): continue
         match = re.match(r'([\w-]+) v[^ ]+.*?\[([^\]]*)\]', line)
-        if not match or match[1] not in ALLOWED:
+        if journal and match and match[1] in JOURNAL_HASH:
+            if line.removesuffix(' (*)') != match[1] + ' ' + JOURNAL_HASH[match[1]]:
+                raise RuntimeError(f'unreviewed journal digest dependency: {line}')
+        elif not match or match[1] not in ALLOWED:
             raise RuntimeError(f'unreviewed upper dependency: {line}')
         if match[1] == 'mako-sharding' and set(match[2].split(',')) != {'protocol'}:
             raise RuntimeError('upper sharding must enable only protocol')
         seen.add(match[1])
     if not seen: raise RuntimeError('empty dependency graph')
+    if journal and not seen.issuperset(JOURNAL_HASH):
+        raise RuntimeError('incomplete journal digest dependency closure')
     return sorted(seen)
 
 def source_inputs():
@@ -161,10 +178,17 @@ def main():
         report['source_inputs']=source_inputs()
         run('sharding-source-audit',['python3','scripts/native_sharding_proof_sources.py'])
         # The same validation routines must reject dependency and result bypasses.
-        for bad in ('srpc v0.1.0 []','mtree-sys v0.1.0 []','mako-sharding v0.1.0 [engine-host,protocol]'):
+        for bad in ('srpc v0.1.0 []','mtree-sys v0.1.0 []','mako-sharding v0.1.0 [engine-host,protocol]',
+                    'sha2 ' + JOURNAL_HASH['sha2']):
             try: audit_tree(bad)
             except RuntimeError: pass
             else: raise RuntimeError('dependency audit control accepted forbidden implementation')
+        digest_tree = '\n'.join(name + ' ' + pin for name, pin in JOURNAL_HASH.items())
+        for bad in (digest_tree.replace('v0.10.9', 'v0.10.8'), digest_tree.replace('[default,std]', '[]'),
+                    digest_tree.split('\n', 1)[1]):
+            try: audit_tree(bad, journal=True)
+            except RuntimeError: pass
+            else: raise RuntimeError('dependency audit accepted journal digest drift')
         for bad in ('', 'verification results:: 0 verified, 0 errors', 'verification results:: 22 verified, 1 errors'):
             try: validate_proof(subprocess.CompletedProcess([],0,bad))
             except RuntimeError: pass
@@ -179,7 +203,7 @@ def main():
                    ('sharding',['--manifest-path','src/cluster/Cargo.toml','--no-default-features','--features','protocol'])]
         for name,selection in manifests:
             tree=run(name+'-dependencies',['cargo','tree','--locked',*selection,'-e','normal,build,dev','--prefix','none','--format','{p} [{f}]'],machine=True)
-            report[name+'_dependencies']=audit_tree(tree.stdout)
+            report[name+'_dependencies']=audit_tree(tree.stdout, journal=name in ('distributed-sto','workspace'))
             targets = ['--lib', *[arg for target in sto_tests for arg in ('--test',target)]] if name == 'distributed-sto' else []
             artifacts=run(name+'-compile',['cargo','test','--locked',*selection,*targets,'--no-run','--message-format=json'])
             tests=[]
@@ -190,7 +214,7 @@ def main():
                 manifest=Path(item['manifest_path'])
                 import tomllib
                 package=tomllib.loads(manifest.read_text())['package']['name']
-                if package not in ALLOWED: raise RuntimeError(f'forbidden compiled package: {package}')
+                if package not in report[name+'_dependencies']: raise RuntimeError(f'forbidden compiled package: {package}')
                 if package=='mako-sharding' and item['features']!=['protocol']: raise RuntimeError('native sharding feature compiled')
                 if item['profile']['test'] and item.get('executable'): tests.append(item['executable'])
             if not tests: raise RuntimeError('no executable scenarios found')
@@ -217,7 +241,7 @@ def main():
         proof('production-sharding','src/cluster/lib.rs',minimum=1654)
         proof('storage-host-core',host.ENTRY,minimum=40)
         # Includes journal policy and its arbitrary finite-history theorems.
-        proof('distributed-sto-decisions',core.ENTRY,minimum=129)
+        proof('distributed-sto-decisions',core.ENTRY,minimum=134)
         proof('historical-scalar-coordinator',core.LEGACY_ENTRY,minimum=10)
         proof('raft-log-retention',core.RETENTION_ENTRY,minimum=1)
         proof('historical-version-policy',core.HISTORY_ENTRY,minimum=12)

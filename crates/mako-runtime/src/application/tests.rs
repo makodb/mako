@@ -38,10 +38,13 @@ impl Fixture {
         })
     }
     fn index(&self) -> Result<Index> {
+        self.index_for(0)
+    }
+    fn index_for(&self, owner: u32) -> Result<Index> {
         Index::from_metadata(
             self.application.metadata().map_err(engine)?,
             self.application.position().map_err(engine)?,
-            0,
+            owner,
             true,
         )
     }
@@ -93,14 +96,19 @@ impl Fixture {
         record: &Record,
     ) -> Result<(Vec<Row>, Entry)> {
         let source = crate::wire::encode(&(bytes, record))?;
-        let rows = self.save(self.index()?.journal(
+        let rows = self.save(self.index_for(owner)?.journal(
             internal(p),
             self.receipt(p, Some(&source))?,
             owner,
             true,
             record,
         )?)?;
-        Ok((rows, self.transaction(record.transaction().id)?.unwrap()))
+        let entry = self
+            .index_for(owner)?
+            .transactions
+            .remove(&record.transaction().id)
+            .unwrap();
+        Ok((rows, entry))
     }
     fn transaction(&self, id: TransactionId) -> Result<Option<Entry>> {
         Ok(self.index()?.transactions.remove(&id))
@@ -161,10 +169,8 @@ impl Fixture {
     }
 }
 
-#[test]
-fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
-    let directory = tempfile::tempdir().unwrap();
-    let transaction = Transaction {
+pub(crate) fn transaction() -> Transaction {
+    Transaction {
         version: journal::VERSION,
         id: TransactionId {
             coordinator: 0,
@@ -182,22 +188,124 @@ fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
             endpoints: vec!["shard-0".into()],
             lease: 20,
         }],
-    };
+    }
+}
+
+pub(crate) fn commit_records(tx: &Transaction, write: Row) -> [Record; 4] {
+    [
+        Record::Begin(tx.clone()),
+        Record::Prepare {
+            transaction: tx.clone(),
+            rows: vec![write],
+            receipt: None,
+        },
+        Record::Decide {
+            transaction: tx.clone(),
+            outcome: Outcome::Commit,
+        },
+        Record::Complete {
+            transaction: tx.clone(),
+            outcome: Outcome::Commit,
+        },
+    ]
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn reopen_both_sides_of_each_participant_batch_and_retry_the_same_position() {
+    use sto_rocksdb::ApplyFault;
+    let root = tempfile::tempdir().unwrap();
+    let mut tx = transaction();
+    tx.members.push(Member {
+        owner: 1,
+        endpoints: vec!["shard-1".into()],
+        lease: 21,
+    });
+    let write = row(1, b"key", Some(b"value"), tx.commit_time);
+    let [begin, prepare, decide, complete] = commit_records(&tx, write.clone());
+    for (owner, step, record) in [
+        (0, 1, begin),
+        (0, 2, prepare.clone()),
+        (1, 1, prepare.clone()),
+        (0, 3, decide),
+        (0, 4, complete.clone()),
+        (1, 2, complete),
+    ] {
+        let open = || {
+            let db = mako_storage_rocksdb::database(
+                root.path().join(format!("owner-{owner}")),
+                u64::from(owner),
+                true,
+            )
+            .unwrap();
+            let native = mako_storage_rocksdb::native_database(&db).unwrap();
+            let application = db.persistent().unwrap();
+            let identity = b"atomic journal".to_vec();
+            application.bind_identity(&identity).unwrap();
+            (
+                Fixture {
+                    application,
+                    identity,
+                },
+                native,
+            )
+        };
+        let (db, native) = open();
+        let prior = db.index_for(owner).unwrap();
+        native.inject_apply_fault(ApplyFault::BeforeBatch);
+        assert!(db
+            .apply_journal(position(step), b"command", owner, &record)
+            .is_err());
+        assert!(native.is_fenced());
+        drop((db, native));
+
+        let (db, native) = open();
+        let restored = db.index_for(owner).unwrap();
+        assert_eq!(restored.position, prior.position);
+        assert_eq!(restored.transactions, prior.transactions);
+        assert!(all(&db).is_empty());
+        native.inject_apply_fault(ApplyFault::AfterBatch);
+        assert!(db
+            .apply_journal(position(step), b"command", owner, &record)
+            .is_err());
+        assert!(native.is_fenced());
+        drop((db, native));
+
+        let (db, _native) = open();
+        assert_eq!(db.position().unwrap(), position(step));
+        let saved = db
+            .index_for(owner)
+            .unwrap()
+            .transactions
+            .remove(&tx.id)
+            .unwrap();
+        journal::acknowledge(&record, &saved).unwrap();
+        let (rows, duplicate) = db
+            .apply_journal(position(step), b"command", owner, &record)
+            .unwrap();
+        assert!(rows.is_empty());
+        assert_eq!(duplicate, saved);
+        if matches!(record, Record::Complete { .. }) {
+            assert_eq!(all(&db), vec![write.clone()]);
+            let p = saved.participant.as_ref().unwrap();
+            assert!(p.rows.is_none() && p.rows_digest.is_some());
+            journal::acknowledge(&prepare, &saved).unwrap();
+        } else {
+            assert!(all(&db).is_empty());
+            if !matches!(record, Record::Begin(_)) {
+                assert!(saved.unresolved());
+                assert_eq!(saved.participant.unwrap().rows, Some(vec![write.clone()]));
+            }
+        }
+    }
+}
+
+#[test]
+fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
+    let directory = tempfile::tempdir().unwrap();
+    let transaction = transaction();
     let write = row(1, b"key", Some(b"value"), commit(40));
-    let begin = Record::Begin(transaction.clone());
-    let prepare = Record::Prepare {
-        receipt: None,
-        transaction: transaction.clone(),
-        rows: vec![write.clone()],
-    };
-    let decide = Record::Decide {
-        transaction: transaction.clone(),
-        outcome: Outcome::Commit,
-    };
-    let complete = Record::Complete {
-        transaction: transaction.clone(),
-        outcome: Outcome::Commit,
-    };
+    let [begin, prepare, decide, complete] = commit_records(&transaction, write.clone());
     {
         let db = Fixture::open(directory.path(), 9, true, b"journal-schema").unwrap();
         db.advance(position(1)).unwrap();
@@ -278,6 +386,135 @@ fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
     assert!(db
         .apply_journal(position(5), b"changed command", 0, &complete)
         .is_err());
+    let p = entry.participant.as_ref().unwrap();
+    assert!(p.rows.is_none() && p.rows_digest.is_some());
+    let (rows, duplicate) = db
+        .apply_journal(position(8), b"retry", 0, &prepare)
+        .unwrap();
+    assert!(rows.is_empty());
+    assert_eq!(duplicate, entry);
+    journal::acknowledge(&prepare, &duplicate).unwrap();
+    let changed = Record::Prepare {
+        transaction,
+        rows: vec![row(1, b"key", None, commit(40))],
+        receipt: None,
+    };
+    let (rows, retained) = db
+        .apply_journal(position(9), b"changed retry", 0, &changed)
+        .unwrap();
+    assert!(rows.is_empty());
+    assert_eq!(retained, entry);
+    assert!(journal::acknowledge(&changed, &retained).is_err());
+    assert_eq!(db.position().unwrap(), position(9));
+}
+
+#[test]
+fn open_rejects_legacy_layout_and_invalid_journal_evidence() {
+    let position = position(1);
+    let index = Index::default();
+    let metadata = index.no_op(internal(position)).unwrap().metadata().unwrap();
+    let restore = |data| Index::from_metadata(data, external(position), 0, true);
+    restore(metadata.clone()).unwrap();
+    assert!(restore(metadata[1..].to_vec()).is_err());
+    let mut repeated_head = metadata.clone();
+    repeated_head.push(metadata[0].clone());
+    assert!(restore(repeated_head).is_err());
+    let mut legacy = metadata.clone();
+    legacy[0].1 = crate::wire::encode(&internal(position)).unwrap();
+    assert!(restore(legacy).is_err());
+    let mut unknown = metadata.clone();
+    unknown[0].1 = crate::wire::encode(&(*b"????", internal(position))).unwrap();
+    assert!(restore(unknown).is_err());
+
+    let tx = transaction();
+    let key = super::metadata_key(2, &tx.id).unwrap();
+    let valid = |decision, outcome, rows, rows_digest| {
+        let entry = Entry {
+            transaction: tx.clone(),
+            begun: true,
+            decision,
+            participant: Some(journal::Participant {
+                rows,
+                outcome,
+                receipt: None,
+                rows_digest,
+            }),
+        };
+        let mut data = metadata.clone();
+        data.push((key.clone(), crate::wire::encode(&entry).unwrap()));
+        restore(data).is_ok()
+    };
+    let write = row(1, b"k", Some(b"value"), tx.commit_time);
+    let rows = Some(vec![write.clone()]);
+    let repeated = Some(vec![write.clone(), write]);
+    let wrong_time = Some(vec![row(1, b"k", None, commit(41))]);
+    let committed = Some(Outcome::Commit);
+    let digest = Some([1; 32]);
+    assert!(valid(committed, None, rows.clone(), None));
+    assert!(!valid(committed, None, repeated, None));
+    assert!(!valid(committed, None, wrong_time, None));
+    assert!(!valid(committed, None, None, None));
+    assert!(!valid(committed, None, None, digest));
+    assert!(!valid(committed, None, rows.clone(), digest));
+    assert!(valid(committed, committed, None, digest));
+    assert!(!valid(None, committed, None, digest));
+    assert!(!valid(Some(Outcome::Abort), committed, None, digest));
+    assert!(!valid(committed, committed, rows.clone(), digest));
+    assert!(!valid(committed, committed, rows, None));
+    assert!(!valid(committed, committed, None, None));
+}
+
+#[test]
+fn overwrites_keep_only_fixed_size_evidence_for_completed_intents() {
+    use std::collections::BTreeMap;
+
+    let mut index = Index::default();
+    let mut metadata = BTreeMap::new();
+    let mut latest = BTreeMap::new();
+    let mut finished_size = None;
+    const COUNT: u64 = 1024;
+    for attempt in 1..=COUNT {
+        let mut tx = transaction();
+        tx.id.attempt = attempt;
+        tx.commit_time = commit(attempt);
+        let size = if attempt % 2 == 0 { 4096 } else { 1 };
+        let value = vec![attempt as u8; size];
+        let write = row(1, &[(attempt % 8) as u8], Some(&value), tx.commit_time);
+        for record in commit_records(&tx, write) {
+            let p = internal(position(index.position.index + 1));
+            let bytes = crate::wire::encode(&record).unwrap();
+            let change = index.journal(p, &bytes, 0, true, &record).unwrap();
+            metadata.extend(change.metadata().unwrap());
+            for row in &change.rows {
+                latest.insert(row.key.clone(), row.commit_time);
+            }
+            index.publish(change);
+        }
+        let key = super::metadata_key(2, &tx.id).unwrap();
+        let size = metadata[&key].len();
+        assert_eq!(size, *finished_size.get_or_insert(size));
+    }
+    assert_eq!(latest.len(), 8);
+    for i in COUNT - 7..=COUNT {
+        assert_eq!(latest[&vec![(i % 8) as u8]], commit(i));
+    }
+    // Count retained outcomes and fingerprints separately. Only the original
+    // prepared row payload is independent of the number of overwrites.
+    let restored = Index::from_metadata(
+        metadata.into_iter().collect(),
+        index.position.into(),
+        0,
+        true,
+    )
+    .unwrap();
+    assert_eq!(restored.transactions, index.transactions);
+    assert_eq!(restored.transactions.len(), COUNT as usize);
+    assert_eq!(restored.fingerprints.len(), 4 * COUNT as usize);
+    for entry in restored.transactions.into_values() {
+        let p = entry.participant.unwrap();
+        assert_eq!(p.outcome, Some(Outcome::Commit));
+        assert!(p.rows.is_none() && p.rows_digest.is_some());
+    }
 }
 
 fn position(index: u64) -> Position {

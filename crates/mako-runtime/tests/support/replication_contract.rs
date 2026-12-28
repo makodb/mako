@@ -19,6 +19,7 @@ use sto_core::clock::distributed::DistributedTerm;
 struct Replica {
     log: Arc<ReplicatedLog>,
     store: Arc<Store>,
+    backing: Arc<dyn mako_storage_api::PersistentApplication>,
 }
 impl Replica {
     fn start(root: &Path, config: Config) -> Self {
@@ -49,11 +50,25 @@ impl Replica {
             &store,
             schema,
             b"one table".to_vec(),
-            backing,
+            backing.clone(),
             Default::default(),
         )
         .unwrap();
-        Self { log, store }
+        Self {
+            log,
+            store,
+            backing,
+        }
+    }
+    // Inspect the persisted cut without granting follower admission.
+    fn transactions(&self) -> BTreeMap<Vec<u8>, Vec<u8>> {
+        self.log.flush().unwrap();
+        self.backing
+            .metadata()
+            .unwrap()
+            .into_iter()
+            .filter(|(key, _)| key.first() == Some(&2))
+            .collect()
     }
     fn client(&self) -> Client {
         Client::new(
@@ -300,6 +315,17 @@ fn native_replicas_fail_over_and_install_a_checkpoint_for_a_missing_peer() {
     });
     // Followers are never admitted to execute transactions against a stale tree.
     assert!(replicas[offline].as_ref().unwrap().store.protect().is_err());
+    let expected = replicas[first].as_ref().unwrap().transactions();
+    assert_eq!(expected.len(), 2);
+    for value in expected.values() {
+        let entry: sto_core::protocol::journal::Entry = decode(value).unwrap();
+        let participant = entry.participant.unwrap();
+        assert!(participant.rows.is_none() && participant.rows_digest.is_some());
+    }
+    for replica in replicas.iter().flatten() {
+        wait(|| replica.log.host().unwrap().status().applied.index >= checkpoint.index);
+        assert_eq!(replica.transactions(), expected);
+    }
     drop(replicas[first].take());
     wait(|| leader(&replicas).is_some());
     let next = leader(&replicas).unwrap();
@@ -581,6 +607,47 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
         b"receipt",
         b"original"
     )));
+    // A matching row digest alone cannot acknowledge a different response.
+    let journal = &replicas[leader(&replicas).unwrap()]
+        .as_ref()
+        .unwrap()
+        .store
+        .journal;
+    let saved = journal
+        .entries()
+        .unwrap()
+        .into_iter()
+        .find(|entry| {
+            entry.participant.as_ref().is_some_and(|p| {
+                p.outcome == Some(sto_core::protocol::journal::Outcome::Commit)
+                    && p.receipt
+                        .as_ref()
+                        .is_some_and(|r| r.request.client == identity && r.request.sequence == 1)
+            })
+        })
+        .unwrap();
+    let participant = saved.participant.as_ref().unwrap();
+    assert!(participant.rows.is_none() && participant.rows_digest.is_some());
+    let mut receipt = participant.receipt.clone().unwrap();
+    let retry = |receipt| sto_core::protocol::journal::Record::Prepare {
+        transaction: saved.transaction.clone(),
+        rows: vec![mako_runtime::redo::Row {
+            table: 1,
+            key: b"receipt".to_vec(),
+            value: Some(b"original".to_vec()),
+            commit_time: saved.transaction.commit_time,
+        }],
+        receipt,
+    };
+    assert_eq!(journal.apply(&retry(Some(receipt.clone()))).unwrap(), saved);
+    receipt.response.value.push(7);
+    for changed in [retry(None), retry(Some(receipt))] {
+        assert_eq!(
+            journal.apply(&changed).unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        assert!(sto_core::protocol::journal::acknowledge(&changed, &saved).is_err());
+    }
     assert_eq!(
         resolve_gateway(|| resumed.get(target(), b"receipt")).as_deref(),
         Some(b"new value".as_slice())
@@ -743,6 +810,14 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
             control(endpoint, TransactionAction::Prepare(transaction.clone())),
             TransactionValue::Prepared
         );
+        let live = original.store.journal.lookup(id).unwrap().unwrap();
+        let participant = live.participant.unwrap();
+        assert!(participant.rows_digest.is_none());
+        let retry = Record::Prepare {
+            transaction: transaction.clone(),
+            rows: participant.rows.unwrap(),
+            receipt: participant.receipt,
+        };
         if let Some(outcome) = saved {
             original
                 .store
@@ -802,6 +877,29 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
             } else {
                 None
             }
+        );
+        let finished = recovered.store.journal.lookup(id).unwrap().unwrap();
+        let participant = finished.participant.as_ref().unwrap();
+        assert_eq!(participant.outcome, Some(outcome));
+        assert!(participant.rows.is_none() && participant.rows_digest.is_some());
+        if outcome == Outcome::Commit {
+            assert_eq!(recovered.store.journal.apply(&retry).unwrap(), finished);
+        } else {
+            assert_eq!(
+                recovered.store.journal.apply(&retry).unwrap_err().code,
+                ErrorCode::Conflict
+            );
+        }
+        assert_eq!(
+            recovered
+                .store
+                .journal
+                .apply(&Record::Complete {
+                    transaction,
+                    outcome
+                })
+                .unwrap(),
+            finished
         );
     }
 }

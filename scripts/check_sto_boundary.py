@@ -4,11 +4,14 @@ from pathlib import Path
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-ALLOWED = {'arc-swap','vstd','verus_builtin','verus_builtin_macros','serde','serde_bytes','bincode','parking_lot'}
+ALLOWED = {'arc-swap','vstd','verus_builtin','verus_builtin_macros','serde','serde_bytes','bincode','parking_lot','sha2'}
 
 def validate(manifest):
     if set(manifest.get('dependencies', {})) != ALLOWED:
         raise ValueError('STO production dependencies differ from the reviewed engine-only set')
+    if (manifest['dependencies']['sha2'] != {'version': '=0.10.9', 'optional': True}
+            or [name for name, deps in manifest['features'].items() if 'dep:sha2' in deps] != ['protocol']):
+        raise ValueError('Journal SHA-256 must use the pinned protocol-only dependency')
     if manifest.get('build-dependencies') or manifest.get('target') or 'build' in manifest['package']:
         raise ValueError('STO must not acquire a platform/build adapter')
     for dependency in manifest['dependencies'].values():

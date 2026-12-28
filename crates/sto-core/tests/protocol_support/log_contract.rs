@@ -3,6 +3,8 @@
 use sto_core::protocol::{
     contracts::CommitLog,
     journal::{self, Member, Outcome, Record, Transaction, TransactionId},
+    redo::Row,
+    wire::ErrorCode,
 };
 
 pub fn check(log: &dyn CommitLog, durable: bool) {
@@ -37,7 +39,24 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
     };
     let prepared = log.apply(&prepare).unwrap();
     assert!(prepared.unresolved());
+    let p = prepared.participant.as_ref().unwrap();
+    assert_eq!(p.rows.as_deref(), Some([].as_slice()));
+    assert!(p.rows_digest.is_none());
     assert_eq!(log.apply(&prepare).unwrap(), prepared);
+    let conflicting = Record::Prepare {
+        transaction: transaction.clone(),
+        rows: vec![Row {
+            table: 1,
+            key: vec![1],
+            value: None,
+            commit_time: transaction.commit_time,
+        }],
+        receipt: None,
+    };
+    assert_eq!(
+        log.apply(&conflicting).unwrap_err().code,
+        ErrorCode::Conflict
+    );
     let mut changed = transaction.clone();
     changed.commit_time = CommitTime::new(
         changed.commit_time.timestamp(),
@@ -65,6 +84,13 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
     };
     let finished = log.apply(&complete).unwrap();
     assert!(!finished.unresolved());
+    let p = finished.participant.as_ref().unwrap();
+    assert!(p.rows.is_none() && p.rows_digest.is_some());
+    assert_eq!(log.apply(&prepare).unwrap(), finished);
+    assert_eq!(
+        log.apply(&conflicting).unwrap_err().code,
+        ErrorCode::Conflict
+    );
     assert_eq!(log.apply(&complete).unwrap(), finished);
     assert!(log
         .apply(&Record::Complete {
