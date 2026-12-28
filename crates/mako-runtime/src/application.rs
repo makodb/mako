@@ -11,6 +11,11 @@ use sto_core::protocol::{
     redo::Row,
 };
 
+// Identify the journal representation even on a cut with only Begin records
+// or no-ops. Keep this local to persistent application metadata, independent
+// of the RPC and command encodings and the native database format number.
+const JOURNAL_LAYOUT: [u8; 4] = *b"TXNH";
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Position {
     pub index: u64,
@@ -184,25 +189,17 @@ impl Index {
             return Err(invalid("checkpoint head term mismatch"));
         }
         for (id, entry) in &self.transactions {
-            entry.transaction.validate()?;
-            if id != &entry.transaction.id
-                || entry.transaction.durable != durable
-                || entry.transaction.member(owner).is_none()
-            {
+            entry.validate(owner, durable)?;
+            if id != &entry.transaction.id {
                 return Err(invalid("checkpoint transaction identity mismatch"));
             }
             if let Some(participant) = &entry.participant {
-                if participant.outcome != Some(journal::Outcome::Abort)
-                    && participant.rows.is_none()
+                if let (Some(journal::Outcome::Commit), Some(receipt)) =
+                    (participant.outcome, &participant.receipt)
                 {
-                    return Err(invalid("checkpoint forgot prepared intent"));
-                }
-                if let Some(rows) = &participant.rows {
-                    for row in rows {
-                        row.validate()?;
-                        if row.commit_time != entry.transaction.commit_time {
-                            return Err(invalid("checkpoint intent timestamp mismatch"));
-                        }
+                    let key = (receipt.request.client, receipt.request.sequence);
+                    if self.receipts.get(&key) != Some(receipt) {
+                        return Err(invalid("checkpoint lost committed gateway receipt"));
                     }
                 }
             }
@@ -247,7 +244,10 @@ impl Change {
             return Ok(Vec::new());
         }
         let mut metadata = vec![
-            (vec![0], crate::wire::encode(&self.position)?),
+            (
+                vec![0],
+                crate::wire::encode(&(JOURNAL_LAYOUT, self.position))?,
+            ),
             (
                 metadata_key(1, &self.position.index)?,
                 crate::wire::encode(&(self.position.term, self.fingerprint))?,
@@ -275,10 +275,25 @@ impl Index {
         owner: u32,
         durable: bool,
     ) -> Result<Self> {
+        if position.index == 0 && !metadata.is_empty() {
+            return Err(invalid("transaction metadata without an applied position"));
+        }
         let mut result = Self::default();
         for (key, value) in metadata {
             match key.first() {
-                Some(0) if key.len() == 1 => result.position = crate::wire::decode(&value)?,
+                Some(0) if key.len() == 1 => {
+                    let (layout, head): ([u8; 4], Position) =
+                        crate::wire::decode(&value).map_err(|_| {
+                            invalid("unsupported or corrupt transaction journal layout")
+                        })?;
+                    if layout != JOURNAL_LAYOUT {
+                        return Err(invalid("unsupported transaction journal layout"));
+                    }
+                    if head.index == 0 || result.position.index != 0 {
+                        return Err(invalid("invalid or repeated transaction journal head"));
+                    }
+                    result.position = head;
+                }
                 Some(1) => {
                     let id: u64 = crate::wire::decode(&key[1..])?;
                     if key != metadata_key(1, &id)?
@@ -323,4 +338,4 @@ impl Index {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

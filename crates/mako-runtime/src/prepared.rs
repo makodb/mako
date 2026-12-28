@@ -280,6 +280,7 @@ impl NativeEngine {
                 return Err(Error::new(ErrorCode::Unknown, error.to_string()));
             }
             self.retained = false;
+            self.prepared_rows = None;
             // A Preparing state can resolve a saved Prepare whose reply was lost.
             self.phase = core::prepared(self.phase, true);
             self.phase = core::finish(self.phase, outcome.decision(), true, true);

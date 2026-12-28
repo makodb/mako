@@ -1713,6 +1713,7 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_bytes",
+ "sha2",
  "trybuild",
  "verus_builtin",
  "verus_builtin_macros",

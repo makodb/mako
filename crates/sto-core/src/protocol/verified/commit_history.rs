@@ -1,8 +1,9 @@
 //! Durable per-transaction composition over the Journal/Effects contracts.
 //!
 //! Index zero denotes the fixed coordinator; other indices denote the same
-//! named participant throughout the trace. Payloads are exact owned intent bytes,
-//! including receipts. The adapter supplies atomic journal/effect persistence,
+//! named participant throughout the trace. Original payloads are ghost history
+//! for proving exact effects. Only the projection in stored survives on disk.
+//! The adapter supplies deterministic hashing, atomic journal/effect persistence,
 //! authoritative lookup, descriptor equality and Prepare-before-Yes. The real
 //! coordinator's all-Yes rule supplies the Commit guard. A lost response or a
 //! process crash preserves this durable projection, not volatile locks or votes.
@@ -11,17 +12,46 @@ use super::journal as j;
 
 verus! {
 
+pub struct Payload {
+    pub rows: Seq<u8>,
+    pub receipt: Option<Seq<u8>>,
+}
+
+pub enum Stored {
+    Absent,
+    Rows(Payload),
+    Digest { hash: [u8; 32], receipt: Option<Seq<u8>> },
+}
+
 pub struct State {
     pub journals: Seq<j::State>,
-    pub intents: Seq<Option<Seq<u8>>>,
-    pub effects: Seq<Seq<Seq<u8>>>,
+    pub intents: Seq<Option<Payload>>,
+    pub effects: Seq<Seq<Payload>>,
+    pub digest: spec_fn(Seq<u8>) -> [u8; 32],
     pub acknowledged: bool,
 }
 
 pub enum Event {
-    Journal { member: int, command: j::Command, payload: Option<Seq<u8>> },
+    Journal { member: int, command: j::Command, payload: Option<Payload> },
     Acknowledge,
     CrashOrLostReply,
+}
+
+pub open spec fn stored(s: State, member: int) -> Stored {
+    let payload = s.intents[member]->Some_0;
+    if s.journals[member].has_rows { Stored::Rows(payload) }
+    else if s.journals[member].has_digest {
+        Stored::Digest { hash: (s.digest)(payload.rows), receipt: payload.receipt }
+    } else { Stored::Absent }
+}
+
+pub open spec fn comparison(s: State, member: int, payload: Option<Payload>) -> j::PayloadMatch {
+    match (stored(s, member), payload) {
+        (Stored::Rows(old), Some(p)) if old == p => j::PayloadMatch::Exact,
+        (Stored::Digest { hash, receipt }, Some(p)) if hash == (s.digest)(p.rows)
+            && receipt == p.receipt => j::PayloadMatch::Digest,
+        _ => j::PayloadMatch::Different,
+    }
 }
 
 pub open spec fn shape(s: State) -> bool {
@@ -99,7 +129,7 @@ pub open spec fn inv(s: State) -> bool {
             s.journals[i].outcome == s.journals[0].decision)
         &&& if s.journals[i].outcome == super::two_phase::Decision::Commit {
             s.effects[i] == seq![s.intents[i]->Some_0]
-        } else { s.effects[i] == Seq::<Seq<u8>>::empty() }
+        } else { s.effects[i] == Seq::<Payload>::empty() }
     }
 }
 
@@ -107,9 +137,10 @@ pub open spec fn initial(s: State) -> bool {
     shape(s) && !s.acknowledged
     && forall|i: int| 0 <= i < s.journals.len() ==> {
         &&& #[trigger] s.journals[i] == j::State {
-            begun: false, intent: false, decision: super::two_phase::Decision::Pending, outcome: super::two_phase::Decision::Pending }
+            begun: false, intent: false, has_rows: false, has_digest: false,
+            decision: super::two_phase::Decision::Pending, outcome: super::two_phase::Decision::Pending }
         &&& s.intents[i] is None
-        &&& s.effects[i] == Seq::<Seq<u8>>::empty()
+        &&& s.effects[i] == Seq::<Payload>::empty()
     }
 }
 
@@ -118,11 +149,11 @@ pub open spec fn initial(s: State) -> bool {
 /// outcome of the step. Atomic storage applies the selected record and effects
 /// together; an error may occur before or after this step.
 pub open spec fn step(s: State, after: State, event: Event) -> bool {
-    match event {
+    after.digest == s.digest && match event {
         Event::Journal { member, command, payload } => {
             &&& 0 <= member < s.journals.len()
             &&& j::enabled(s.journals[member], command, member == 0,
-                s.intents[member] == payload)
+                comparison(s, member, payload))
             &&& (command == j::Command::Prepare ==> payload is Some)
             &&& (command == j::Command::Decide(super::two_phase::Decision::Commit) ==> all_prepared(s))
             &&& match command {
@@ -163,7 +194,7 @@ pub proof fn preserves_invariant(s: State, after: State, event: Event)
     match event {
         Event::Journal { member, command, payload } => {
             j::preserves_terminal(s.journals[member], command, member == 0,
-                s.intents[member] == payload);
+                comparison(s, member, payload));
             assert forall|i: int| 0 <= i < s.journals.len() && s.intents[i] is Some implies
                 #[trigger] after.intents[i] == s.intents[i] by {
                 assert(s.journals[i].intent);
@@ -176,12 +207,12 @@ pub proof fn preserves_invariant(s: State, after: State, event: Event)
                     after.journals[i].outcome == after.journals[0].decision)
                 &&& if after.journals[i].outcome == super::two_phase::Decision::Commit {
                     after.effects[i] == seq![after.intents[i]->Some_0]
-                } else { after.effects[i] == Seq::<Seq<u8>>::empty() }
+                } else { after.effects[i] == Seq::<Payload>::empty() }
             } by {
                 assert(j::wf(s.journals[i]));
                 if i == member {
                     if j::emits(s.journals[member], command) {
-                        assert(s.effects[member] == Seq::<Seq<u8>>::empty());
+                        assert(s.effects[member] == Seq::<Payload>::empty());
                         assert(s.effects[member].push(s.intents[member]->Some_0)
                             =~= seq![s.intents[member]->Some_0]);
                     }
@@ -253,9 +284,96 @@ pub proof fn step_deterministic(s: State, a: State, b: State, event: Event)
     }
 }
 
-/// A valid checkpoint contains the complete state at its cut. Replay consumes
-/// every following committed event, in order. Thus a recovered state is exactly
-/// the original state, including retained intents and previously emitted rows.
+/// No injectivity premise on the digest is needed for publication safety.
+/// Even two histories with different ghost rows and the same durable evidence
+/// enable the same commands and produce identical future row effects.
+pub proof fn stored_evidence_suffices(a: State, b: State, member: int, c: j::Command,
+    payload: Option<Payload>)
+    requires inv(a), inv(b), a.journals == b.journals, a.digest == b.digest,
+        0 <= member < a.journals.len(), stored(a, member) == stored(b, member),
+    ensures
+        j::enabled(a.journals[member], c, member == 0, comparison(a, member, payload))
+            == j::enabled(b.journals[member], c, member == 0, comparison(b, member, payload)),
+        j::enabled(a.journals[member], c, member == 0, comparison(a, member, payload))
+            && j::emits(a.journals[member], c) ==>
+            a.intents[member] is Some && a.intents[member] == b.intents[member]
+            && stored(a, member) == Stored::Rows(a.intents[member]->Some_0),
+{
+    assert(j::wf(a.journals[member]));
+    assert(j::wf(b.journals[member]));
+}
+
+/// Relate checkpoints using only persisted journal evidence and the fixed
+/// digest function. No equality of completed rows, past effects or replies.
+pub open spec fn same_image(a: State, b: State) -> bool {
+    a.journals == b.journals && a.digest == b.digest
+    && forall|i: int| 0 <= i < a.journals.len() ==>
+        #[trigger] stored(a, i) == stored(b, i)
+}
+
+pub proof fn same_image_step(a: State, b: State, x: State, y: State, event: Event)
+    requires inv(a), inv(b), same_image(a, b), step(a, x, event), step(b, y, event),
+    ensures same_image(x, y),
+        forall|i: int| 0 <= i < x.journals.len() ==>
+            (#[trigger] x.effects[i] == a.effects[i] && y.effects[i] == b.effects[i])
+            || (x.effects[i] == y.effects[i] && a.effects[i] == b.effects[i]),
+{
+    match event {
+        Event::Journal { member, command, payload } => {
+            stored_evidence_suffices(a, b, member, command, payload);
+            assert forall|i: int| 0 <= i < x.journals.len() implies
+                #[trigger] stored(x, i) == stored(y, i) by {
+                assert(stored(a, i) == stored(b, i));
+                if i == member {
+                    assert(j::wf(a.journals[i]));
+                    assert(j::wf(b.journals[i]));
+                }
+            }
+            if j::emits(a.journals[member], command) {
+                assert(j::wf(a.journals[member]));
+                assert(j::wf(b.journals[member]));
+                assert(a.effects[member] == b.effects[member]);
+            }
+        },
+        Event::Acknowledge => {
+            assert forall|i: int| 0 <= i < x.journals.len() implies
+                #[trigger] stored(x, i) == stored(y, i) by {
+                assert(stored(a, i) == stored(b, i));
+            }
+        },
+        Event::CrashOrLostReply => {},
+    }
+}
+
+/// Resume with only the compact checkpoint. Every suffix cut has identical
+/// journal bytes under the adapter encoding, and any newly emitted effect
+/// is identical, even if forgotten completed payloads differ.
+pub proof fn replay_from_compact_checkpoint(
+    states: Seq<State>, events: Seq<Event>, cut: int, replayed: Seq<State>, at: int)
+    requires history(states, events), 0 <= cut < states.len(),
+        0 < replayed.len() <= states.len() - cut, 0 <= at < replayed.len(),
+        inv(replayed[0]), same_image(states[cut], replayed[0]),
+        forall|i: int| 0 <= i < replayed.len() - 1 ==>
+            step(#[trigger] replayed[i], replayed[i + 1], events[cut + i]),
+    ensures same_image(states[cut + at], replayed[at]), inv(replayed[at]),
+        forall|i: int| 0 <= i < replayed[at].journals.len() && at > 0 ==>
+            (#[trigger] replayed[at].effects[i] == replayed[at - 1].effects[i]
+                && states[cut + at].effects[i] == states[cut + at - 1].effects[i])
+            || (replayed[at].effects[i] == states[cut + at].effects[i]
+                && replayed[at - 1].effects[i] == states[cut + at - 1].effects[i]),
+    decreases at,
+{
+    if at > 0 {
+        replay_from_compact_checkpoint(states, events, cut, replayed, at - 1);
+        history_invariant(states, events, cut + at - 1);
+        same_image_step(states[cut + at - 1], replayed[at - 1],
+            states[cut + at], replayed[at], events[cut + at - 1]);
+        preserves_invariant(replayed[at - 1], replayed[at], events[cut + at - 1]);
+    }
+}
+
+/// A valid checkpoint contains the durable projection at its cut. The ghost
+/// history tracks previously emitted effects through the entire suffix.
 /// The byte store, decoder and authoritative log establish these premises.
 pub proof fn replay_matches_committed_history(
     states: Seq<State>, events: Seq<Event>, cut: int, replayed: Seq<State>, at: int)
@@ -314,7 +432,7 @@ pub proof fn saved_decision_enables_completion(s: State, member: int)
     requires inv(s), 0 <= member < s.journals.len(),
         s.journals[0].decision != super::two_phase::Decision::Pending,
     ensures j::enabled(s.journals[member],
-        j::Command::Complete(s.journals[0].decision), member == 0, false),
+        j::Command::Complete(s.journals[0].decision), member == 0, j::PayloadMatch::Different),
 {
     assert(j::wf(s.journals[member]));
     if s.journals[0].decision == super::two_phase::Decision::Commit { assert(s.journals[member].intent); }

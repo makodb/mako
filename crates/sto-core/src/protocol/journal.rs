@@ -4,11 +4,12 @@
 use crate::protocol::verified::{journal as policy, two_phase::Decision};
 use crate::protocol::{
     redo::Row,
-    wire::{Error, ErrorCode, Result},
+    wire::{Error, ErrorCode, GatewayReceipt, Result},
 };
 use bincode::Options;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const VERSION: u32 = 2;
@@ -100,7 +101,7 @@ pub enum Record {
     Prepare {
         transaction: Transaction,
         rows: Vec<Row>,
-        receipt: Option<crate::protocol::wire::GatewayReceipt>,
+        receipt: Option<GatewayReceipt>,
     },
     Decide {
         transaction: Transaction,
@@ -124,10 +125,56 @@ impl Record {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Participant {
-    /// None is an Abort tombstone created before Prepare arrived.
+    /// Exact redo until Complete, including Some(empty) for an empty Prepare.
     pub rows: Option<Vec<Row>>,
     pub outcome: Option<Outcome>,
-    pub receipt: Option<crate::protocol::wire::GatewayReceipt>,
+    pub receipt: Option<GatewayReceipt>,
+    /// After Complete only. An Abort preceding Prepare has neither representation.
+    pub rows_digest: Option<[u8; 32]>,
+}
+
+/// Stable across replicas and independent of native padding and serde versions.
+/// Preserve order, value presence (delete vs empty put) and all timestamp bits.
+fn rows_digest(rows: &[Row]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(b"mako/prepared-rows/v1\0");
+    hash.update((rows.len() as u64).to_be_bytes());
+    for Row {
+        table,
+        key,
+        value,
+        commit_time,
+    } in rows
+    {
+        hash.update(table.to_be_bytes());
+        hash.update((key.len() as u64).to_be_bytes());
+        hash.update(key);
+        hash.update([u8::from(value.is_some())]);
+        if let Some(value) = value {
+            hash.update((value.len() as u64).to_be_bytes());
+            hash.update(value);
+        }
+        hash.update(commit_time.to_be_bytes());
+    }
+    hash.finalize().into()
+}
+
+impl Participant {
+    fn compare(&self, rows: &[Row], receipt: &Option<GatewayReceipt>) -> policy::PayloadMatch {
+        if self.receipt != *receipt {
+            return policy::PayloadMatch::Different;
+        }
+        if self.rows.as_deref() == Some(rows) {
+            policy::PayloadMatch::Exact
+        } else if self
+            .rows_digest
+            .is_some_and(|saved| saved == rows_digest(rows))
+        {
+            policy::PayloadMatch::Digest
+        } else {
+            policy::PayloadMatch::Different
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -139,9 +186,16 @@ pub struct Entry {
 }
 impl Entry {
     fn policy_state(&self) -> policy::State {
+        let has_rows = self.participant.as_ref().is_some_and(|p| p.rows.is_some());
+        let has_digest = self
+            .participant
+            .as_ref()
+            .is_some_and(|p| p.rows_digest.is_some());
         policy::State {
             begun: self.begun,
-            intent: self.participant.as_ref().is_some_and(|p| p.rows.is_some()),
+            intent: has_rows || has_digest,
+            has_rows,
+            has_digest,
             decision: self.decision.map_or(Decision::Pending, Outcome::decision),
             outcome: self
                 .participant
@@ -155,6 +209,37 @@ impl Entry {
         self.participant
             .as_ref()
             .is_some_and(|p| p.rows.is_some() && p.outcome.is_none())
+    }
+
+    /// Check the representation read from a working database or checkpoint.
+    /// A coordinator decision alone is not a completed local participant.
+    pub fn validate(&self, owner: u32, durable: bool) -> Result<()> {
+        self.transaction.validate()?;
+        let coordinator = owner == self.transaction.id.coordinator;
+        let state = self.policy_state();
+        if self.transaction.durable != durable
+            || self.transaction.member(owner).is_none()
+            || !policy::valid(state)
+            || (self.begun && !coordinator)
+            || (!self.begun && self.participant.is_none())
+        {
+            return Err(invalid("invalid saved transaction state"));
+        }
+        if let Some(p) = &self.participant {
+            if (p.outcome.is_none() && !state.has_rows)
+                || (coordinator && p.outcome.is_some() && p.outcome != self.decision)
+                || (p.receipt.is_some() && !state.intent)
+            {
+                return Err(invalid("invalid saved participant intent or outcome"));
+            }
+            validate_payload(
+                owner,
+                &self.transaction,
+                p.rows.as_deref().unwrap_or_default(),
+                p.receipt.as_ref(),
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -175,9 +260,7 @@ pub fn acknowledge(record: &Record, entry: &Entry) -> Result<()> {
     let matches = match record {
         Record::Begin(_) => entry.begun,
         Record::Prepare { rows, receipt, .. } => entry.participant.as_ref().is_some_and(|p| {
-            p.rows.as_ref() == Some(rows)
-                && p.receipt == *receipt
-                && p.outcome != Some(Outcome::Abort)
+            policy::matches_prepare(entry.policy_state(), p.compare(rows, receipt))
         }),
         Record::Decide { outcome, .. } => entry.decision == Some(*outcome),
         Record::Complete { outcome, .. } => {
@@ -198,16 +281,53 @@ fn conflict(message: &str) -> Error {
     Error::new(ErrorCode::Conflict, message)
 }
 
-/// Validate and calculate one atomic journal transition. The caller serializes
-/// this read/modify/write and acknowledges only after entry and rows are saved.
-/// Decide(Commit) is submitted by the verified coordinator after all Yes votes.
-/// Complete is delivered by that authenticated decision authority.
-pub fn transition(
+fn validate_payload(
+    owner: u32,
+    transaction: &Transaction,
+    rows: &[Row],
+    receipt: Option<&GatewayReceipt>,
+) -> Result<()> {
+    if let Some(receipt) = receipt {
+        receipt.validate()?;
+        if transaction.members.len() != 1
+            || transaction.id.coordinator != owner
+            || receipt
+                .request
+                .target
+                .as_ref()
+                .is_none_or(|target| target.owner != owner)
+        {
+            return Err(invalid(
+                "gateway receipt requires its single owning participant",
+            ));
+        }
+    }
+    let mut keys = BTreeMap::new();
+    for row in rows {
+        row.validate()?;
+        if row.commit_time != transaction.commit_time
+            || keys.insert((row.table, &row.key), ()).is_some()
+        {
+            return Err(invalid(
+                "prepared rows have repeated keys or a different decision timestamp",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validate an operation before proposing it. Do not clone, hash or publish
+/// the saved rows for a first Complete until the command actually applies.
+pub fn preflight(owner: u32, durable: bool, prior: Option<&Entry>, record: &Record) -> Result<()> {
+    checked_change(owner, durable, prior, record).map(|_| ())
+}
+
+fn checked_change(
     owner: u32,
     durable: bool,
     prior: Option<&Entry>,
     record: &Record,
-) -> Result<Transition> {
+) -> Result<(policy::State, policy::Change)> {
     let transaction = record.transaction();
     transaction.validate()?;
     if transaction.durable != durable || transaction.member(owner).is_none() {
@@ -231,41 +351,10 @@ pub fn transition(
     if prior.is_some_and(|entry| entry.transaction != *transaction) {
         return Err(conflict("transaction ID reused with different descriptor"));
     }
-    let mut entry = prior.cloned().unwrap_or_else(|| Entry {
-        transaction: transaction.clone(),
-        begun: false,
-        decision: None,
-        participant: None,
-    });
     // Payload/schema validation stays at the adapter boundary. All temporal
     // transition policy below is the canonical executable Verus implementation.
     if let Record::Prepare { rows, receipt, .. } = record {
-        if let Some(receipt) = receipt {
-            receipt.validate()?;
-            if transaction.members.len() != 1
-                || transaction.id.coordinator != owner
-                || receipt
-                    .request
-                    .target
-                    .as_ref()
-                    .is_none_or(|target| target.owner != owner)
-            {
-                return Err(invalid(
-                    "gateway receipt requires its single owning participant",
-                ));
-            }
-        }
-        let mut keys = BTreeMap::new();
-        for row in rows {
-            row.validate()?;
-            if row.commit_time != transaction.commit_time
-                || keys.insert((row.table, &row.key), ()).is_some()
-            {
-                return Err(invalid(
-                    "prepared rows have repeated keys or a different decision timestamp",
-                ));
-            }
-        }
+        validate_payload(owner, transaction, rows, receipt.as_ref())?;
     }
     let command = match record {
         Record::Begin(_) => policy::Command::Begin,
@@ -273,29 +362,51 @@ pub fn transition(
         Record::Decide { outcome, .. } => policy::Command::Decide(outcome.decision()),
         Record::Complete { outcome, .. } => policy::Command::Complete(outcome.decision()),
     };
-    let exact_intent = match record {
-        Record::Prepare { rows, receipt, .. } => entry
-            .participant
-            .as_ref()
-            .is_some_and(|p| p.rows.as_ref() == Some(rows) && p.receipt == *receipt),
-        _ => false,
+    let comparison = match record {
+        Record::Prepare { rows, receipt, .. } => prior
+            .and_then(|entry| entry.participant.as_ref())
+            .map_or(policy::PayloadMatch::Different, |p| {
+                p.compare(rows, receipt)
+            }),
+        _ => policy::PayloadMatch::Different,
     };
-    let before = entry.policy_state();
+    let before = prior.map_or_else(policy::empty, Entry::policy_state);
     let change = policy::transition(
         before,
         command,
         owner == transaction.id.coordinator,
-        exact_intent,
+        comparison,
     )
     .ok_or_else(|| match record {
         Record::Begin(_) if owner != transaction.id.coordinator => {
             invalid("Begin sent to non-coordinator")
         }
-        Record::Decide { .. } if owner != transaction.id.coordinator || !entry.begun => {
+        Record::Decide { .. } if owner != transaction.id.coordinator || !before.begun => {
             invalid("decision has no registered coordinator")
         }
         _ => conflict("journal transition conflicts with saved intent or terminal outcome"),
     })?;
+    Ok((before, change))
+}
+
+/// Validate and calculate one atomic journal transition. The caller serializes
+/// this read/modify/write and acknowledges only after entry and rows are saved.
+/// Decide(Commit) is submitted by the verified coordinator after all Yes votes.
+/// Complete is delivered by that authenticated decision authority.
+pub fn transition(
+    owner: u32,
+    durable: bool,
+    prior: Option<&Entry>,
+    record: &Record,
+) -> Result<Transition> {
+    let (before, change) = checked_change(owner, durable, prior, record)?;
+    let transaction = record.transaction();
+    let mut entry = prior.cloned().unwrap_or_else(|| Entry {
+        transaction: transaction.clone(),
+        begun: false,
+        decision: None,
+        participant: None,
+    });
     let mut published = Vec::new();
     match record {
         Record::Begin(_) => entry.begun = change.next.begun,
@@ -305,6 +416,7 @@ pub fn transition(
                     rows: Some(rows.clone()),
                     outcome: None,
                     receipt: receipt.clone(),
+                    rows_digest: None,
                 });
             }
         }
@@ -316,13 +428,14 @@ pub fn transition(
                 rows: None,
                 outcome: None,
                 receipt: None,
+                rows_digest: None,
             });
+            let rows = participant.rows.take();
+            if let Some(rows) = &rows {
+                participant.rows_digest = Some(rows_digest(rows));
+            }
             if change.publish {
-                published = participant
-                    .rows
-                    .as_ref()
-                    .expect("checked prepared intent")
-                    .clone();
+                published = rows.expect("checked prepared intent");
             }
             participant.outcome = Some(*outcome);
         }

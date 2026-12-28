@@ -27,13 +27,15 @@ adapter owns immutable descriptors and error conversion; serialization, payload
 equality and physical callbacks remain contract obligations checked by component
 tests. The proof does not claim those concrete adapters are verified.
 
-The journal's temporal transition policy now calls canonical executable
-`verified::journal`. It proves terminal immutability, unchanged prepared intent
-under the exact-payload-equality contract, private Prepare and once-only completion
-publication. `verified::commit_history` proves participant agreement and exact
-intent effects for arbitrary finite histories under the journal/effect contracts.
-It also proves deterministic restoration from a complete checkpoint and contiguous
-committed suffix. Coverage lemmas connect the driver's named Yes/completion sets
+The journal calls the executable policy in `verified::journal`. It proves
+terminal immutability, private Prepare and once-only publication from live rows.
+A completed digest can acknowledge a retry but cannot supply a new effect.
+`verified::commit_history` keeps the original payload as proof history and
+proves participant agreement and exact effects for arbitrary finite histories.
+Replay from a checkpoint with the same stored evidence preserves that evidence
+and every new effect through a contiguous committed suffix. The proof assumes
+deterministic hashing and requires no injectivity assumption for publication
+safety. Coverage lemmas connect the driver's named Yes/completion sets
 to durable prepared/finished journal state under Prepare-before-Yes and
 Complete-before-reply contracts. The
 [completed composition plan](../plans/protocol-composition-proofs.md) records
@@ -155,9 +157,8 @@ gate links neither native implementation.
 
 `journal::Journal` provides atomic transitions, authoritative lookup and an
 explicit durability policy. Apply errors may follow persistence. An
-acknowledgement means the requested exact record is saved under that policy.
-Lookup must observe the current authority's prefix, not a stale follower's
-absence of a decision.
+acknowledgement confirms the requested operation against the saved state under
+that policy. Lookup must observe the current authority's prefix.
 
 - Begin binds the immutable coordinator descriptor.
 - Prepare saves final row intents and any gateway receipt before Yes. It does
@@ -165,12 +166,20 @@ absence of a decision.
 - Decide saves one immutable Commit or Abort at the coordinator. A trusted
   coordinator submits Commit only after all Yes votes. Its compare-and-set must
   serialize against recovery's attempt to choose Abort for a pending record.
-- Complete records participant outcome and committed row effects together in
-  persistent storage. Duplicate completion cannot repeat or change effects.
+- Complete records the participant outcome and committed row effects together.
+  In that same change a prepared participant replaces its row vector with a
+  SHA-256 digest. An Abort before Prepare has no digest. Duplicate completion
+  cannot repeat or change effects.
 
 The descriptor fixes membership, leases, timestamp, recovery endpoints and
-policy. Identity reuse with another descriptor or intent is rejected. Terminal
-records are retained; reclamation requires a separate stale-request fence.
+policy. Descriptor and gateway receipt comparisons remain exact. Prepare
+retries compare live rows byte for byte. After Commit they compare the digest
+of the ordered rows, including table, length-delimited key, value presence,
+length-delimited value and complete timestamp with term. Detecting changed
+rows at this point relies on SHA-256 collision resistance. After Abort every
+Prepare fails. A local Complete supplies no durable evidence that every other
+participant finished. Keep terminal records available for recovery and late
+lookups until the protocol establishes that evidence and fences retired IDs.
 
 `CommitLog` requires `Journal`, so `MemoryLog`, `LocalLog` and `ReplicatedLog`
 all supply the same journal contract directly. No missing implementation can

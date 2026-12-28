@@ -440,6 +440,12 @@ impl StateMachine for State {
                 self.replay.apply(change.rows.clone())?;
             }
             index.publish(change);
+            // A proposal waiter may have timed out. Release the owned Prepare
+            // bytes on authenticated application even when no waiter remains.
+            if local {
+                gate.pending
+                    .remove(&(command.incarnation, command.sequence));
+            }
 
             Ok(())
         })();
@@ -498,7 +504,12 @@ impl StateMachine for State {
                 .publish_checkpoint(path, crate::application::Position::from(p).into())
                 .map_err(engine)?;
             gate.materialization.clear();
-            self.load_persistent()
+            self.load_persistent()?;
+            // No local permits survived this replacement. A snapshot may
+            // cover a timed-out Prepare without its apply callback. Any
+            // remaining suffix must replay against the restored generation.
+            gate.pending.clear();
+            Ok(())
         })();
         if let Err(error) = &result {
             self.fail(&mut gate, error);
@@ -1046,8 +1057,11 @@ impl<C: Into<Mode>> Log<C> {
             .binding
             .get()
             .ok_or_else(|| storage("transaction log not started"))?;
-        let prior = binding.state.transaction(record.transaction().id)?;
-        journal::transition(binding.state.owner, self.durable(), prior.as_ref(), record)?;
+        {
+            let index = binding.state.index.lock();
+            let prior = index.transactions.get(&record.transaction().id);
+            journal::preflight(binding.state.owner, self.durable(), prior, record)?;
+        }
         if let Record::Prepare { rows, .. } = record {
             for row in rows {
                 binding.state.schema.key_for_log(row.table)?;
@@ -1093,16 +1107,18 @@ impl<C: Into<Mode>> Log<C> {
             Scope::Database(id) => group::envelope(id, &command),
         };
         let proposal = binding.host.propose(authority, command).map_err(|error| {
-            Error::new(ErrorCode::Unknown, format!("journal admission: {error:?}"))
-        })?;
-        match proposal.wait(self.timeout) {
-            ProposalStatus::Applied => {
+            if !matches!(error, raft_host::AdmissionError::Unknown) {
                 binding
                     .state
                     .gate
                     .lock()
                     .pending
                     .remove(&(self.incarnation, sequence));
+            }
+            Error::new(ErrorCode::Unknown, format!("journal admission: {error:?}"))
+        })?;
+        match proposal.wait(self.timeout) {
+            ProposalStatus::Applied => {
                 let entry = binding
                     .state
                     .transaction(record.transaction().id)?
@@ -1110,10 +1126,20 @@ impl<C: Into<Mode>> Log<C> {
                 journal::acknowledge(record, &entry)?;
                 Ok(entry)
             }
-            outcome => Err(Error::new(
-                ErrorCode::Unknown,
-                format!("journal completion: {outcome:?}"),
-            )),
+            outcome => {
+                if matches!(outcome, ProposalStatus::Discarded) {
+                    binding
+                        .state
+                        .gate
+                        .lock()
+                        .pending
+                        .remove(&(self.incarnation, sequence));
+                }
+                Err(Error::new(
+                    ErrorCode::Unknown,
+                    format!("journal completion: {outcome:?}"),
+                ))
+            }
         }
     }
 }

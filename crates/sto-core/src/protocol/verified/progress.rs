@@ -69,7 +69,7 @@ pub proof fn completed_never_reopens(
         match events((later - 1) as nat) {
             super::commit_history::Event::Journal { member, command, payload } => {
                 super::journal::preserves_terminal(before.journals[member], command, member == 0,
-                    before.intents[member] == payload);
+                    super::commit_history::comparison(before, member, payload));
             },
             _ => {},
         }
