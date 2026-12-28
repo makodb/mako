@@ -95,7 +95,7 @@ impl Head {
         let application = data
             .metadata(&[0])
             .map_err(data_error)?
-            .map(|v| wire::decode::<application::Position>(&v))
+            .map(|v| application::decode_head(&v))
             .transpose()
             .map_err(corrupt)?
             .unwrap_or_default();

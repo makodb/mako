@@ -285,6 +285,17 @@ impl Change {
         Ok(metadata)
     }
 }
+/// Both read-only ownership checks and full recovery authenticate the
+/// same layout tag before interpreting the applied position.
+pub(crate) fn decode_head(value: &[u8]) -> Result<Position> {
+    let (layout, head): ([u8; 4], Position) = crate::wire::decode(value)
+        .map_err(|_| invalid("unsupported or corrupt transaction journal layout"))?;
+    if layout != JOURNAL_LAYOUT {
+        return Err(invalid("unsupported transaction journal layout"));
+    }
+    Ok(head)
+}
+
 impl Index {
     pub fn from_metadata(
         metadata: mako_storage_api::Metadata,
@@ -299,13 +310,7 @@ impl Index {
         for (key, value) in metadata {
             match key.first() {
                 Some(0) if key.len() == 1 => {
-                    let (layout, head): ([u8; 4], Position) =
-                        crate::wire::decode(&value).map_err(|_| {
-                            invalid("unsupported or corrupt transaction journal layout")
-                        })?;
-                    if layout != JOURNAL_LAYOUT {
-                        return Err(invalid("unsupported transaction journal layout"));
-                    }
+                    let head = decode_head(&value)?;
                     if head.index == 0 || result.position.index != 0 {
                         return Err(invalid("invalid or repeated transaction journal head"));
                     }
