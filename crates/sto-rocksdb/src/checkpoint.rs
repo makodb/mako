@@ -21,6 +21,64 @@ pub struct Checkpoint {
 pub(crate) fn install_name(position: Position) -> String {
     format!("install-{}-{}", position.index, position.term)
 }
+
+pub(crate) fn needs_install(current: Position, expected: Position) -> Result<bool> {
+    if current.index == expected.index && current.term != expected.term {
+        return Err(Error::Corruption("checkpoint term mismatch".into()));
+    }
+    Ok(current.index < expected.index)
+}
+
+// The controller lease and apply gate serialize reclamation. CURRENT cannot
+// name this directory, even if deletion stops after the very first unlink.
+const DISCARD: &str = ".mako-reclaim";
+
+pub(crate) fn finish_reclamation(root: &Path) -> Result<()> {
+    let path = root.join(DISCARD);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+        Ok(meta) if !meta.is_dir() => {
+            return Err(Error::Corruption("invalid generation disposal path".into()));
+        }
+        Ok(_) => {}
+    }
+    // Also sync on retry. The previous process may have stopped immediately
+    // after rename, before the old name was durably gone.
+    sync_directory(root)?;
+    reclaim_cut("synced");
+    // remove_dir_all has no per-file callback. Split off one real unlink
+    // for the crash fixture so the parent can stop us with a partial tree.
+    #[cfg(feature = "test-hooks")]
+    if std::env::var("STO_ROCKS_RECLAIM_CRASH").as_deref() == Ok("unlinked") {
+        fs::remove_file(path.join("STO-CHECKPOINT"))?;
+        reclaim_cut("unlinked");
+    }
+    fs::remove_dir_all(path)?;
+    reclaim_cut("removed");
+    sync_directory(root)?;
+    reclaim_cut("finished");
+    Ok(())
+}
+
+fn reclaim_cut(point: &str) {
+    #[cfg(feature = "test-hooks")]
+    if std::env::var("STO_ROCKS_RECLAIM_CRASH").as_deref() == Ok(point) {
+        let signal = PathBuf::from(
+            std::env::var_os("STO_ROCKS_RECLAIM_READY").expect("reclamation fixture"),
+        );
+        let tmp = signal.with_extension("tmp");
+        fs::write(&tmp, point)
+            .and_then(|()| fs::rename(tmp, signal))
+            .expect("notify reclamation fixture");
+        loop {
+            std::thread::park();
+        }
+    }
+    #[cfg(not(feature = "test-hooks"))]
+    let _ = point;
+}
+
 impl Database {
     // The native capture verifies all files, families and the sequence. Also
     // check the application cut through the ordinary local reader before the
@@ -37,16 +95,7 @@ impl Database {
             self.sync_writes,
             self.distributed,
         )?;
-        let image = RocksBlobs::from_native(Arc::new(
-            mako_rocksdb_store::RocksBlobs::inspect_checkpoint(path)?,
-        ))?;
-        validate_contents(
-            &image,
-            self.group,
-            position,
-            self.sync_writes,
-            self.distributed,
-        )?;
+        let image = self.inspect_source(path, position)?;
         if self.distributed
             && (image.get(crate::distributed::IDENTITY)?
                 != live.get(crate::distributed::IDENTITY)?
@@ -103,13 +152,31 @@ impl Database {
         self.verify_portable(destination, expected, &rocks)?;
         self.reclaim_generations_locked().map(|_| ())
     }
-    /// Copy and fsync a private generation, validating native recovery and its
-    /// exact identity. The transport artifact remains immutable and reusable.
+    /// Always validate the source. Only a receiver behind the cut needs a
+    /// private generation for publication.
     pub fn validate_checkpoint(&self, source: &Path, expected: Position) -> Result<()> {
         let _gate = mutex(&self.apply_gate);
-        self.stage_checkpoint_locked(source, expected).map(|_| ())
+        if self.stage_if_needed_locked(source, expected)?.is_none() {
+            self.inspect_source(source, expected)?;
+        }
+        Ok(())
     }
-    fn stage_checkpoint_locked(&self, source: &Path, expected: Position) -> Result<String> {
+
+    fn inspect_source(&self, path: &Path, expected: Position) -> Result<RocksBlobs> {
+        let image = RocksBlobs::from_native(Arc::new(
+            mako_rocksdb_store::RocksBlobs::inspect_checkpoint(path)?,
+        ))?;
+        validate_contents(
+            &image,
+            self.group,
+            expected,
+            self.sync_writes,
+            self.distributed,
+        )?;
+        Ok(image)
+    }
+
+    fn stage_if_needed_locked(&self, source: &Path, expected: Position) -> Result<Option<String>> {
         validate_identity(
             source,
             self.group,
@@ -117,20 +184,17 @@ impl Database {
             self.sync_writes,
             self.distributed,
         )?;
+        if !needs_install(self.applied()?, expected)? {
+            return Ok(None);
+        }
         let name = install_name(expected);
         let target = self.root.join(&name);
-        if target.exists() {
+        if target.try_exists()? {
             let current = self
                 .generation
                 .read()
                 .unwrap_or_else(|error| error.into_inner());
             if current.name == name {
-                let actual = read_position(&current.rocks)?;
-                if actual.index >= expected.index
-                    && (actual.index != expected.index || actual.term == expected.term)
-                {
-                    return Ok(name);
-                }
                 return Err(Error::Corruption(
                     "published generation behind install identity".into(),
                 ));
@@ -143,14 +207,14 @@ impl Database {
                 self.sync_writes,
                 self.distributed,
             )?;
-            return Ok(name);
+            return Ok(Some(name));
         }
         let temporary = self
             .root
             .join(format!("staging-{}-{}", expected.index, expected.term));
         // This path is exclusively our unselected staging generation. A crash
         // during copy leaves it disposable; no CURRENT can ever name staging.
-        if temporary.exists() {
+        if temporary.try_exists()? {
             fs::remove_dir_all(&temporary)?;
         }
         copy_tree(source, &temporary)?;
@@ -164,10 +228,10 @@ impl Database {
         sync_tree(&temporary)?;
         fs::rename(&temporary, &target)?;
         sync_directory(&self.root)?;
-        Ok(name)
+        Ok(Some(name))
     }
-    /// Inspect the validated private generation, including schema and protocol
-    /// metadata. Repeated installation may refer to an already advanced CURRENT.
+    /// Check the exact cut even if CURRENT already includes a later suffix.
+    /// In that case the immutable image supplies the metadata without staging.
     pub fn distributed_checkpoint_state(
         &self,
         source: &Path,
@@ -176,16 +240,9 @@ impl Database {
     ) -> Result<(Position, crate::distributed::Metadata)> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_distributed()?;
-        let name = self.stage_checkpoint_locked(source, expected)?;
-        let current = self.generation.read().unwrap_or_else(|e| e.into_inner());
-        let rocks = if current.name == name {
-            current.rocks.clone()
-        } else {
-            Arc::new(open_image(
-                &self.root.join(&name),
-                self.sync_writes,
-                self.block_layout,
-            )?)
+        let rocks = match self.stage_if_needed_locked(source, expected)? {
+            Some(name) => open_image(&self.root.join(&name), self.sync_writes, self.block_layout)?,
+            None => self.inspect_source(source, expected)?,
         };
         if rocks.get(crate::distributed::IDENTITY)?.as_deref() != Some(identity) {
             return Err(Error::Corruption(
@@ -202,24 +259,9 @@ impl Database {
     pub fn publish_checkpoint(&self, source: &Path, expected: Position) -> Result<()> {
         let _gate = mutex(&self.apply_gate);
         let result = (|| {
-            validate_identity(
-                source,
-                self.group,
-                expected,
-                self.sync_writes,
-                self.distributed,
-            )?;
-            let current = self.applied()?;
-            if current.index > expected.index {
+            let Some(name) = self.stage_if_needed_locked(source, expected)? else {
                 return Ok(());
-            }
-            if current == expected {
-                return Ok(());
-            }
-            if current.index == expected.index {
-                return Err(Error::Corruption("checkpoint term mismatch".into()));
-            }
-            let name = self.stage_checkpoint_locked(source, expected)?;
+            };
             let (name, rocks) = match &self.placement {
                 crate::Placement::Local => {
                     let rocks = Arc::new(open_image(
@@ -275,6 +317,7 @@ impl Database {
         self.reclaim_generations_locked()
     }
     fn reclaim_generations_locked(&self) -> Result<usize> {
+        finish_reclamation(&self.root)?;
         let current = self
             .generation
             .read()
@@ -299,11 +342,11 @@ impl Database {
             if !entry.file_type()?.is_dir() {
                 return Err(Error::Corruption("non-directory generation".into()));
             }
-            fs::remove_dir_all(entry.path())?;
+            reclaim_cut("before-rename");
+            fs::rename(entry.path(), self.root.join(DISCARD))?;
+            reclaim_cut("renamed");
+            finish_reclamation(&self.root)?;
             removed += 1;
-        }
-        if removed != 0 {
-            sync_directory(&self.root)?;
         }
         Ok(removed)
     }

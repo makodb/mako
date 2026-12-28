@@ -94,7 +94,14 @@ fn start(root: &Path, create: bool, raft: bool) -> (Arc<Log<Mode>>, Arc<Store>) 
     }
     (log, store)
 }
-fn prepare(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64) -> Transaction {
+fn prepare<L: CommitLog + ?Sized>(
+    log: &Arc<L>,
+    key: &[u8],
+    value: Option<&[u8]>,
+    id: u64,
+) -> Transaction {
+    let status = log.replica_status(0);
+    assert!(status.healthy && status.leader);
     let transaction = Transaction {
         version: VERSION,
         id: TransactionId {
@@ -110,7 +117,7 @@ fn prepare(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64) -> Transa
         durable: true,
         members: vec![Member {
             owner: 0,
-            lease: log.status().unwrap().term,
+            lease: status.term,
             endpoints: vec!["127.0.0.1:1".to_owned()],
         }],
     };
@@ -128,7 +135,13 @@ fn prepare(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64) -> Transa
     .unwrap();
     transaction
 }
-fn append(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64, finish: bool) -> Transaction {
+fn append<L: CommitLog + ?Sized>(
+    log: &Arc<L>,
+    key: &[u8],
+    value: Option<&[u8]>,
+    id: u64,
+    finish: bool,
+) -> Transaction {
     let transaction = prepare(log, key, value, id);
     log.apply(&Record::Decide {
         transaction: transaction.clone(),
@@ -140,7 +153,7 @@ fn append(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64, finish: bo
     }
     transaction
 }
-fn complete(log: &Log<Mode>, tx: &Transaction) {
+fn complete<L: CommitLog + ?Sized>(log: &Arc<L>, tx: &Transaction) {
     log.apply(&Record::Complete {
         transaction: tx.clone(),
         outcome: Outcome::Commit,
@@ -159,7 +172,7 @@ fn remove_data(root: &Path) {
     fs::remove_file(root.join("data")).unwrap();
     fs::remove_dir_all(root.join("data.mako")).unwrap();
 }
-fn read(log: &Log<Mode>, key: &[u8], at: u64) -> Option<Vec<u8>> {
+fn read<L: CommitLog + ?Sized>(log: &Arc<L>, key: &[u8], at: u64) -> Option<Vec<u8>> {
     log.snapshot_get(1, key, MakoTimestamp::new(at, 0, 1).unwrap())
         .unwrap()
 }
@@ -194,16 +207,20 @@ fn rebuild_child() {
     }
 }
 fn kill_at_cut(root: &Path, cut: Option<&str>) {
-    use std::os::unix::process::ExitStatusExt;
     let mut command = Command::new(std::env::current_exe().unwrap());
     if let Some(point) = cut {
         command.env("MAKO_REBUILD_CRASH", point);
     }
-    let mut child = command
-        .args(["--exact", "rebuild_child"])
-        .env("MAKO_REBUILD_TEST_ROOT", root)
-        .spawn()
-        .unwrap();
+    kill_when_ready(
+        root,
+        command
+            .args(["--exact", "rebuild_child"])
+            .env("MAKO_REBUILD_TEST_ROOT", root),
+    );
+}
+fn kill_when_ready(root: &Path, command: &mut Command) {
+    use std::os::unix::process::ExitStatusExt;
+    let mut child = command.spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     while !root.join("ready").is_file() {
         assert!(child.try_wait().unwrap().is_none());
@@ -216,6 +233,112 @@ fn kill_at_cut(root: &Path, cut: Option<&str>) {
     }
     child.kill().unwrap();
     assert_eq!(child.wait().unwrap().signal(), Some(9));
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn interrupted_group_checkpoint_reclamation() {
+    use mako_runtime::node::group::{Member, RunningGroup, StoragePlacement};
+    fn open(root: &Path, create: bool) -> RunningGroup {
+        let members = [7, 9]
+            .into_iter()
+            .map(|id| {
+                let mut config = config(root);
+                config.persistence.as_mut().unwrap().create = create;
+                config.engine = EngineConfig::RocksDb {
+                    directory: root.join("databases").join(id.to_string()),
+                    masstree: false,
+                };
+                Member {
+                    id,
+                    config,
+                    placement: StoragePlacement::Local,
+                }
+            })
+            .collect();
+        RunningGroup::start(members, StoragePlacement::Local).unwrap()
+    }
+    const ROOT: &str = "MAKO_GROUP_RECLAIM_ROOT";
+    if let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) {
+        let group = open(&root, true);
+        let active = group.handle(7).unwrap();
+        let log = &active.store.log;
+        append(log, b"key", Some(b"first"), 1, true);
+        let (index, term) = group.checkpoint().unwrap();
+        // Every record so far belongs to 7. Use an actual lagging receiver
+        // to reproduce the unselected copy left by older checkpoint creation.
+        let name = format!("install-{index}-{term}");
+        let old = root.join("databases/7.mako").join(&name);
+        assert!(!old.exists());
+        let mut images = fs::read_dir(root.join("log/checkpoints")).unwrap();
+        let source = images
+            .next()
+            .unwrap()
+            .unwrap()
+            .path()
+            .join("db-0000000000000007");
+        assert!(images.next().is_none());
+        let receiver = root.with_file_name("receiver");
+        let db = sto_rocksdb::Database::open_distributed(&receiver, 0, true).unwrap();
+        db.validate_checkpoint(&source, sto_rocksdb::Position { index, term })
+            .unwrap();
+        drop(db);
+        fs::rename(sto_rocksdb::control_path(&receiver).join(name), old).unwrap();
+        append(log, b"key", Some(b"second"), 2, true);
+        group.checkpoint().unwrap();
+        panic!("missed reclamation cut");
+    }
+    for point in [
+        "before-rename",
+        "renamed",
+        "synced",
+        "unlinked",
+        "removed",
+        "finished",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("group");
+        kill_when_ready(
+            tmp.path(),
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "interrupted_group_checkpoint_reclamation"])
+                .env(ROOT, &root)
+                .env("STO_ROCKS_RECLAIM_CRASH", point)
+                .env("STO_ROCKS_RECLAIM_READY", tmp.path().join("ready")),
+        );
+        assert_eq!(fs::read_to_string(tmp.path().join("ready")).unwrap(), point);
+        let controller = root.join("databases/7.mako");
+        let discard = controller.join(".mako-reclaim");
+        let old = fs::read_dir(&controller)
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|e| e.file_name().as_encoded_bytes().starts_with(b"install-"));
+        assert_eq!(old.is_some(), point == "before-rename", "{point}");
+        assert_eq!(
+            discard.is_dir(),
+            matches!(point, "renamed" | "synced" | "unlinked"),
+            "{point}"
+        );
+        if discard.is_dir() {
+            assert!(discard.join("CURRENT").is_file());
+            assert_eq!(
+                discard.join("STO-CHECKPOINT").is_file(),
+                point != "unlinked"
+            );
+        }
+        for retry in 0..2 {
+            let group = open(&root, false);
+            assert!(!discard.exists());
+            let active = group.handle(7).unwrap();
+            assert_eq!(read(&active.store.log, b"key", 1), Some(b"first".to_vec()));
+            assert_eq!(read(&active.store.log, b"key", 2), Some(b"second".to_vec()));
+            assert_eq!(read(&group.handle(9).unwrap().store.log, b"key", 2), None);
+            if retry == 0 {
+                group.checkpoint().unwrap();
+                assert!(old.as_ref().is_none_or(|e| !e.path().exists()));
+            }
+        }
+    }
 }
 #[test]
 fn killed_after_decision_rebuilds_checkpoint_and_committed_suffix() {

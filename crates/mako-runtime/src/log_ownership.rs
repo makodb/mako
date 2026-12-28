@@ -139,9 +139,6 @@ impl Head {
                 }
             },
             |p, path| {
-                // At an equal position the selector is already authoritative
-                // and publish_checkpoint will not install a private copy.
-                let selected = selected.filter(|_| self.position.index < p.index);
                 let image = checkpoint(path, owner, sync, p, identity, selected)?;
                 Ok(move |index| receipt(&image, index))
             },

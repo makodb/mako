@@ -275,10 +275,20 @@ impl Inspection {
     /// A completed but unpublished installation can be reused by recovery.
     /// Its name alone identifies a position, not the command at that cut.
     pub fn staged(&self, position: Position) -> Result<Option<Evidence>> {
+        // Match publication's decision for this member. A covered cut will
+        // never select a leftover private copy, even in a partially installed group.
+        if !crate::checkpoint::needs_install(self.evidence.position()?, position)? {
+            return Ok(None);
+        }
         let name = crate::checkpoint::install_name(position);
         let path = self.directory.root.join(&name);
-        if !path.try_exists()? || name == directory::selector(&self.directory.root)? {
+        if !path.try_exists()? {
             return Ok(None);
+        }
+        if name == directory::selector(&self.directory.root)? {
+            return Err(Error::Corruption(
+                "published generation behind install identity".into(),
+            ));
         }
         Evidence::checkpoint(
             &path,

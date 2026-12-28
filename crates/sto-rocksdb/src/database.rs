@@ -229,6 +229,9 @@ impl Database {
             }
         }
         let data_generation = required_u64(rocks.get(GENERATION)?, "data generation")?;
+        // Only a validated writer holding the controller lease can sweep a
+        // previous process's discarded generation. Inspection is read-only.
+        crate::checkpoint::finish_reclamation(&root)?;
         let runtime = Runtime::new(
             RuntimeConfig::new()
                 .with_max_items_per_transaction(crate::MAX_OPERATIONS + 1)
