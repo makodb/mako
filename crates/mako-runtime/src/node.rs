@@ -1,5 +1,7 @@
 //! Production process ownership for the native shard runtime. Configuration is
 //! validated before workers or listeners start; stop joins all affine workers.
+#[cfg(all(feature = "logging", feature = "rocksdb-engine"))]
+pub mod group;
 use crate::{
     gateway,
     migration::{RunningMigration, Schema, TableSpec},
@@ -140,6 +142,37 @@ impl Config {
         tables.sort_by_key(|t| t.id);
         Ok(tables)
     }
+    #[cfg(feature = "logging")]
+    fn log_mode(&self) -> Result<crate::log::Mode> {
+        match (&self.persistence, &self.replication) {
+            (Some(c), None) => Ok(crate::log::Mode::Local(raft_host::LocalConfig {
+                initial_state: [0; 32],
+                group: u64::from(self.owner),
+                directory: c.directory.join("log"),
+                create: c.create,
+                sync_writes: c.sync_writes,
+            })),
+            (None, Some(c)) => Ok(crate::log::Mode::Raft(raft_host::Config {
+                group: c.group,
+                node: c.id,
+                listen: c.listen.clone(),
+                peers: c
+                    .peers
+                    .iter()
+                    .map(|peer| raft_host::Peer {
+                        id: peer.id,
+                        address: peer.address.clone(),
+                    })
+                    .collect(),
+                directory: c.directory.join("log"),
+                create: c.create,
+                sync_writes: c.sync_writes,
+                ..raft_host::Config::default()
+            })),
+            _ => Err(Error::new(ErrorCode::Invalid, "expected one durable log")),
+        }
+    }
+
     pub fn schema(&self) -> Result<Arc<Schema>> {
         if self.migration && self.manager.is_none() {return Err(Error::new(ErrorCode::Invalid,"migration requires a separate manager"));}
         if let EngineConfig::RocksDb { directory, .. } = &self.engine {
@@ -384,8 +417,130 @@ pub struct RunningNode {
     pub schema: Arc<Schema>,
     pub network: Arc<Network>,
 }
+#[cfg(feature = "s3-sim")]
+pub fn simulation_scope(
+    config: &Config,
+    scope: sto_rocksdb::Simulator,
+) -> Result<sto_rocksdb::Simulator> {
+    let owner = config.owner;
+    let suffix = match (&config.persistence, &config.replication) {
+        (Some(c), None) if c.sync_writes => format!("shard-{owner}/local"),
+        (None, Some(c)) if c.sync_writes => format!("shard-{owner}/raft-{}-{}", c.group, c.id),
+        _ => {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "S3 simulation requires one synchronous journal",
+            ))
+        }
+    };
+    let scoped = scope
+        .child(&suffix)
+        .map_err(|s| Error::new(ErrorCode::Invalid, s))?;
+    Ok(scoped)
+}
+
+/// The working database and its journal may use the same simulator prefix.
+/// Reserve a separate namespace under this shard and replica for the journal.
+#[cfg(feature = "s3-sim")]
+pub fn journal_placement(
+    config: &Config,
+    scope: Option<sto_rocksdb::Simulator>,
+) -> Result<raft_host::JournalPlacement> {
+    let Some(scope) = scope else {
+        return Ok(raft_host::JournalPlacement::Local);
+    };
+    let base = simulation_scope(config, scope)?
+        .child("journal")
+        .map_err(|s| Error::new(ErrorCode::Invalid, s))?;
+    Ok(raft_host::JournalPlacement::Simulation(base))
+}
+
+#[cfg(feature = "s3-sim")]
+pub fn application_placement(
+    config: &Config,
+    scope: Option<sto_rocksdb::Simulator>,
+) -> Result<sto_rocksdb::Placement> {
+    match scope {
+        Some(s) => simulation_scope(config, s).map(sto_rocksdb::Placement::Simulation),
+        None => Ok(sto_rocksdb::Placement::Local),
+    }
+}
+
+/// Reconstruct a stopped replica's working store in a fresh location. The log
+/// remains locked through publication of the verified cloud generation.
+#[cfg(feature = "s3-sim")]
+pub fn rebuild_s3(
+    config: &Config,
+    token: &crate::log::RecoveryIdentity,
+    destination: &std::path::Path,
+    scope: sto_rocksdb::Simulator,
+) -> Result<raft_host::Position> {
+    rebuild_simulated(config, token, destination, Some(scope), None)
+}
+
+/// Rebuild into either application placement while retaining the existing
+/// journal. Omitting the application scope rolls working data back to local.
+#[cfg(feature = "s3-sim")]
+pub fn rebuild_simulated(
+    config: &Config,
+    token: &crate::log::RecoveryIdentity,
+    destination: &std::path::Path,
+    application: Option<sto_rocksdb::Simulator>,
+    journal: Option<sto_rocksdb::Simulator>,
+) -> Result<raft_host::Position> {
+    let journal = journal_placement(config, journal)?;
+    let placement = application_placement(config, application)?;
+    crate::log::rebuild_with_journal(config, token, destination, &journal, |image, p| {
+        let sto_rocksdb::Placement::Simulation(base) = placement else {
+            return Ok(());
+        };
+        sto_rocksdb::import_rebuilt_s3(
+            destination,
+            image,
+            sto_rocksdb::Position {
+                index: p.index,
+                term: p.term,
+            },
+            &base,
+        )
+        .map_err(|e| Error::new(ErrorCode::Fatal, e.to_string()))
+    })
+}
+
 impl RunningNode {
-    pub fn start(mut config: Config) -> Result<Self> {
+    pub fn start(config: Config) -> Result<Self> {
+        Self::start_inner(
+            config,
+            #[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
+            sto_rocksdb::Placement::Local,
+            #[cfg(feature = "logging")]
+            raft_host::JournalPlacement::Local,
+        )
+    }
+
+    #[cfg(feature = "s3-sim")]
+    pub fn start_s3(config: Config, scope: sto_rocksdb::Simulator) -> Result<Self> {
+        Self::start_simulated(config, Some(scope), None)
+    }
+
+    /// Select the working store and this shard's journal independently.
+    #[cfg(feature = "s3-sim")]
+    pub fn start_simulated(
+        config: Config,
+        application: Option<sto_rocksdb::Simulator>,
+        journal: Option<sto_rocksdb::Simulator>,
+    ) -> Result<Self> {
+        let placement = application_placement(&config, application)?;
+        let journal = journal_placement(&config, journal)?;
+        Self::start_inner(config, placement, journal)
+    }
+
+    fn start_inner(
+        mut config: Config,
+        #[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
+        placement: sto_rocksdb::Placement,
+        #[cfg(feature = "logging")] journal: raft_host::JournalPlacement,
+    ) -> Result<Self> {
         crate::manager::configure(&mut config)?;
         let schema = config.schema()?;
         #[cfg(not(feature = "logging"))]
@@ -396,16 +551,18 @@ impl RunningNode {
             ));
         }
         #[cfg(feature = "logging")]
+        let log_timeout = std::time::Duration::from_secs(10);
+        #[cfg(feature = "logging")]
         let local_log = config
             .persistence
             .as_ref()
-            .map(|_| crate::log::LocalLog::new(std::time::Duration::from_secs(10)))
+            .map(|_| crate::log::LocalLog::with_placement(log_timeout, &journal))
             .transpose()?;
         #[cfg(feature = "logging")]
         let replicated_log = config
             .replication
             .as_ref()
-            .map(|_| crate::log::ReplicatedLog::new(std::time::Duration::from_secs(10)))
+            .map(|_| crate::log::ReplicatedLog::with_placement(log_timeout, &journal))
             .transpose()?;
         let log: Arc<dyn CommitLog> = {
             #[cfg(feature = "logging")]
@@ -422,9 +579,13 @@ impl RunningNode {
             }
         };
         #[cfg(feature = "logging")]
-        let data_path = config.persistence.as_ref().map(|c| (&c.directory, c.create))
-            .or_else(|| config.replication.as_ref().map(|c| (&c.directory, c.create)))
-            .map(|(root, create)| {
+        let data_path = config.persistence.as_ref().map(|c| (&c.directory, c.create, c.sync_writes))
+            .or_else(|| config.replication.as_ref().map(|c| (&c.directory, c.create, c.sync_writes)))
+            .map(|(root, create, sync)| {
+                // Refuse a missing or incorrect journal scope before an open
+                // can mark the independent working generation dirty.
+                journal.preflight(&root.join("log"), create, sync)
+                    .map_err(|s| Error::new(ErrorCode::Invalid, s))?;
                 let data = match &config.engine {
                     EngineConfig::Masstree => root.join("data"),
                     EngineConfig::RocksDb { directory, .. } => directory.clone(),
@@ -474,11 +635,12 @@ impl RunningNode {
                             "RocksDB data directory missing; creation must be explicit",
                         ));
                     }
-                    mako_storage_rocksdb::database_with_tables(
+                    mako_storage_rocksdb::database_with_placement(
                         directory,
                         u64::from(config.owner),
                         settings.is_some_and(|(_, sync)| sync),
                         &config.native_tables()?,
+                        placement.clone(),
                     )
                     .map_err(engine)?
                 }
@@ -538,57 +700,20 @@ impl RunningNode {
         }
         #[cfg(feature = "logging")]
         if local_log.is_some() || replicated_log.is_some() {
-            let (_directory, _group, sync_writes, _create, mode) =
-                if let Some(settings) = &config.replication {
-                    let mode = crate::log::Mode::Raft(raft_host::Config {
-                        group: settings.group,
-                        node: settings.id,
-                        listen: settings.listen.clone(),
-                        peers: settings
-                            .peers
-                            .iter()
-                            .map(|peer| raft_host::Peer {
-                                id: peer.id,
-                                address: peer.address.clone(),
-                            })
-                            .collect(),
-                        directory: settings.directory.join("log"),
-                        create: settings.create,
-                        sync_writes: settings.sync_writes,
-                        ..raft_host::Config::default()
-                    });
-                    (
-                        &settings.directory,
-                        settings.group,
-                        settings.sync_writes,
-                        settings.create,
-                        mode,
-                    )
-                } else {
-                    let settings = config.persistence.as_ref().expect("configured durable log");
-                    let mode = crate::log::Mode::Local(raft_host::LocalConfig {
-                        initial_state: [0; 32],
-                        group: u64::from(config.owner),
-                        directory: settings.directory.join("log"),
-                        create: settings.create,
-                        sync_writes: settings.sync_writes,
-                    });
-                    (
-                        &settings.directory,
-                        u64::from(config.owner),
-                        settings.sync_writes,
-                        settings.create,
-                        mode,
-                    )
-                };
+            let mode = config.log_mode()?;
+            let sync_writes = match &mode {
+                crate::log::Mode::Local(c) => c.sync_writes,
+                crate::log::Mode::Raft(c) => c.sync_writes,
+            };
             let identity = config.storage_identity()?;
             let backing = match store.database.persistent() {
                 Some(application) => application,
-                None => mako_storage_rocksdb::backing_with_tables(
+                None => mako_storage_rocksdb::backing_with_placement(
                     data_path.as_ref().expect("persistent data path"),
                     u64::from(config.owner),
                     sync_writes,
                     &config.native_tables()?,
+                    placement,
                 )
                 .map_err(engine)?,
             };

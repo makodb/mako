@@ -6,6 +6,7 @@ publish = false
 
 [features]
 default = []
+s3-sim = ["raft-store/s3-sim"]
 test-hooks = []
 
 [dependencies]

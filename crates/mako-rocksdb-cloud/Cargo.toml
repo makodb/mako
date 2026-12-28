@@ -1,0 +1,20 @@
+[package]
+name = "mako-rocksdb-cloud"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+s3-sim = ["dep:rocksdb", "dep:librocksdb-sys", "dep:cc"]
+
+[dependencies]
+rocksdb = { version = "=0.25.0", features = ["raw-ptr", "multi-threaded-cf"], optional = true }
+librocksdb-sys = { version = "=0.19.0", default-features = false, optional = true }
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"

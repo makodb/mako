@@ -190,7 +190,8 @@ Rust workloads (TPC-C / micro / mako_bench) [leaf application]
  |     +--> RocksDB transaction support [optional: rocksdb-engine or logging]
  |     |     +--> Distributed STO
  |     |     `--> RocksDB storage contracts
- |     |           `--> upstream rocksdb crate --> RocksDB
+ |     |           +--> upstream rocksdb crate --> RocksDB
+ |     |           `--> loopback cloud filesystem [optional s3-sim]
  |     `--> Masstree transaction adapter [optional: masstree-engine]
  |           +--> Distributed STO
  |           `--> Masstree engine [index + ABI/RCU/allocator]
@@ -326,10 +327,10 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 41 accounting units across 4,727 owned source files:
-**816,111 nonblank lines**
-and 884,364 physical lines including blanks. Excluded
-595 tracked source files under documentation or third-party paths.
+Counted 42 accounting units across 4,761 owned source files:
+**823,842 nonblank lines**
+and 892,536 physical lines including blanks. Excluded
+627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -340,14 +341,15 @@ and 884,364 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 4,740 | 2,385 | 2,326 | 0 | 29 | 0 | 3 / 0 | 161 |
-| `mako-rocksdb-store` | 1,781 | 802 | 979 | 0 | 0 | 0 | 0 / 1 | 39 |
-| `mako-runtime` | 25,707 | 15,534 | 9,732 | 0 | 441 | 0 | 9 / 2 | 305 |
+| `mako-rocksdb` | 5,506 | 2,582 | 2,895 | 0 | 29 | 0 | 3 / 0 | 174 |
+| `mako-rocksdb-cloud` | 1,839 | 887 | 648 | 0 | 304 | 0 | 0 / 2 | 9 |
+| `mako-rocksdb-store` | 2,039 | 1,060 | 979 | 0 | 0 | 0 | 1 / 1 | 43 |
+| `mako-runtime` | 28,896 | 17,121 | 11,240 | 0 | 535 | 0 | 9 / 2 | 332 |
 | `mako-sharding` | 31,737 | 16,003 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,020 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,421 | 411 | 1,010 | 0 | 0 | 0 | 1 / 5 | 51 |
 | `mako-storage-masstree` | 254 | 254 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 1,017 | 1,017 | 0 | 0 | 0 | 0 | 3 / 1 | 5 |
+| `mako-storage-rocksdb` | 1,041 | 1,041 | 0 | 0 | 0 | 0 | 3 / 1 | 7 |
 | `mako-workloads` | 4,247 | 2,924 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
@@ -358,10 +360,10 @@ and 884,364 physical lines including blanks. Excluded
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
 | `raft-core` | 16,902 | 10,004 | 1,110 | 5,788 | 0 | 0 | 0 / 2 | 496 |
-| `raft-host` | 7,486 | 5,390 | 1,846 | 250 | 0 | 0 | 3 / 2 | 78 |
+| `raft-host` | 7,585 | 5,487 | 1,848 | 250 | 0 | 0 | 3 / 2 | 84 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 4,637 | 3,420 | 1,217 | 0 | 0 | 0 | 0 / 1 | 183 |
-| `repository-tooling` | 21,298 | 0 | 1,423 | 0 | 19,875 | 0 | 0 / 0 | 0 |
+| `raft-store` | 5,113 | 3,699 | 1,414 | 0 | 0 | 0 | 1 / 1 | 189 |
+| `repository-tooling` | 22,109 | 0 | 1,617 | 0 | 20,492 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -371,10 +373,10 @@ and 884,364 physical lines including blanks. Excluded
 | `sto-core` | 37,075 | 22,812 | 12,174 | 1,184 | 905 | 0 | 0 / 9 | 794 |
 | `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 6,696 | 4,514 | 2,066 | 116 | 0 | 0 | 2 / 3 | 146 |
+| `sto-rocksdb` | 6,965 | 4,783 | 2,066 | 116 | 0 | 0 | 2 / 3 | 154 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **816,111** | **335,924** | **310,179** | **49,910** | **119,982** | **116** | | |
+| **Total** | **823,842** | **339,522** | **313,297** | **49,910** | **120,997** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -390,7 +392,8 @@ The JSON also lists external, build and development dependencies, with optional 
 | `mako-mongodb-compression` | None |
 | `mako-mongodb-decimal` | None |
 | `mako-rocksdb` | `mako-runtime`, `mako-storage-api`, `sto-core` |
-| `mako-rocksdb-store` | None |
+| `mako-rocksdb-cloud` | None |
+| `mako-rocksdb-store` | `mako-rocksdb-cloud` |
 | `mako-runtime` | `mako-sharding`, `mako-storage-api`, `mako-storage-masstree`, `mako-storage-rocksdb`, `raft-host`, `shard-host-core`, `srpc`, `sto-core`, `sto-rocksdb` |
 | `mako-sharding` | None |
 | `mako-spec-observer` | None |
@@ -403,7 +406,7 @@ The JSON also lists external, build and development dependencies, with optional 
 | `raft-core` | None |
 | `raft-host` | `raft-core`, `raft-store`, `srpc` |
 | `raft-replay` | `raft-core` |
-| `raft-store` | None |
+| `raft-store` | `mako-rocksdb-cloud` |
 | `shard-host-core` | None |
 | `srpc` | None |
 | `srpc-bench` | `srpc` |
@@ -447,7 +450,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelConnectionBase` | 9 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelListenerBase` | 6 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelFactoryBase` | 3 |
-| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 5 |
+| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 6 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Source` | 1 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Store` | 4 |
 | [`src/cluster/transfer.rs`](../src/cluster/transfer.rs) | `RawStore` | 3 |
@@ -472,7 +475,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,202 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,211 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,930 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
@@ -492,19 +495,19 @@ The same protocol handles one participant and many participants.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,812 | 37,075 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 17,216 | 28,399 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 4,514 | 6,696 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 18,827 | 31,612 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 4,783 | 6,965 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,440 | 8,661 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,385 | 4,740 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,582 | 5,506 |
 | MongoDB compatibility | Wire protocol, document operations, sessions, transactions and native helpers | 180,234 | 197,159 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 16,897 | 32,631 |
-| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,814 | 29,025 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 19,190 | 29,600 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,995 |
-| RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 802 | 1,781 |
+| RocksDB storage contracts | Atomic byte-store contracts, native checkpoints and optional loopback S3 adapter | 1,947 | 3,878 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 379,006 |
-| **Total** | | 335,924 | 816,111 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 379,817 |
+| **Total** | | 339,522 | 823,842 |
 
 Distributed STO owns the generic coordinator and transaction rules as well as
 frames, object contracts, terminal cleanup and clocks. The node runtime owns
@@ -1059,6 +1062,16 @@ outcome. A missing registration or unavailable authority remains Unknown.
 
 ## Durability and recovery
 
+The optional [S3 storage tiers](architecture/rocksdb-s3.md) require
+`s3-sim` and an explicit loopback destination. Use `--s3-sim` for working
+SSTs and file metadata, `--journal-s3-sim` for LocalLog or Raft SSTs, or
+both. The journal's WAL, MANIFEST, table references and host checkpoint
+remain on durable local storage. Recovery also needs the remote tables
+they reference. An unclean cloud working generation requires
+[offline recovery](operations/s3-simulation.md) into a fresh location.
+See [qualification results](testing/s3-simulation/README.md) and the
+[remaining release checks](plans/log-centric-storage.md#remaining-release-checks).
+
 All three backends implement `CommitLog: Journal`. The shared contract includes
 journal apply/lookup, immutable decisions, durability reporting, admission,
 readiness and shutdown. Every backend owns its journal; the store never supplies
@@ -1429,6 +1442,43 @@ encoded prepare record must fit in 32 MiB, including metadata, so a batch can
 fail below the logical byte limit. An explicit transaction also limits cumulative
 staged key/value bytes per participant to 32 MiB; rewriting a key consumes that
 budget again. Over-budget work fails without committing a partial transaction.
+
+### Embedded database groups
+
+With `mako-rocksdb/rocksdb-engine`, a host can open several independent
+RocksDB databases with one LocalLog or one Raft replica. The operator
+sets `GroupOptions` on each node. A project can select its application
+storage class through Cloud. Only the operator configures journal storage.
+Cloud maps authorized projects to an existing database ID, including the
+key prefix for a shared database. A dedicated project gets its own ID.
+Each ID has its own working image, transaction history and column families.
+
+```rust
+use mako_rocksdb::{ApplicationOptions, DatabaseGroup, GroupOptions};
+
+let mut node = GroupOptions::new("/var/lib/mako/group-a");
+node.create = true; // First bootstrap into an empty directory only.
+let pooled = ApplicationOptions::new(11);
+let dedicated = ApplicationOptions::new(22);
+let group = DatabaseGroup::open(node, vec![pooled, dedicated])?;
+let db = group.database(22)?;
+db.put(b"key", b"value")?;
+let (index, term) = group.checkpoint()?;
+```
+
+The default keeps both databases and the journal local. With `s3-sim`,
+set `dedicated.placement` before opening to tier that image. The trusted
+host may independently set `node.journal`. Every voter must use the same
+logical catalog. Grouped replicas accept embedded operations on the
+leader. Check authority after election and resolve uncertain commits on
+the originating database ID. Each transaction or batch uses one database.
+A group checkpoint advances the internal recovery boundary for every
+member. It does not export a backup.
+
+Reopen with `create = false`, the full catalog and the same root. Keep the
+root and original journal. Existing standalone opens retain their current
+format. See the [group design](architecture/rocksdb-s3.md#embedded-database-groups)
+and [offline recovery procedure](operations/s3-simulation.md#repair-an-embedded-database-group).
 
 ### Mako Cloud integration
 

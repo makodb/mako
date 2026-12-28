@@ -9,8 +9,12 @@ mod directory;
 mod disk_usage;
 mod layout;
 mod replication;
-pub use directory::control_path;
+pub use directory::{control_path, Placement};
+#[cfg(feature = "s3-sim")]
+pub use directory::{import_rebuilt_s3, DirtyGeneration};
 pub use layout::META as METADATA_COLUMN_FAMILY;
+#[cfg(feature = "s3-sim")]
+pub use mako_rocksdb_store::Simulator;
 pub mod distributed;
 mod transaction;
 

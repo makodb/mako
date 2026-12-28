@@ -746,7 +746,12 @@ fn native_fixture(path: &Path) {
     let mut opts = rocksdb::Options::default();
     opts.create_if_missing(true);
     opts.create_missing_column_families(true);
-    let db = rocksdb::DB::open_cf(&opts, path, ["default", "other"]).unwrap();
+    let db = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf(
+        &opts,
+        path,
+        ["default", "other"],
+    )
+    .unwrap();
     db.put(b"", b"empty").unwrap();
     db.put(b"a\0\xff", b"original").unwrap();
     db.put_cf(db.cf_handle("other").unwrap(), b"a\0\xff", b"second family")
@@ -786,7 +791,7 @@ fn adopted_round_trip(masstree: bool) {
         None
     );
     drop(db);
-    let native = rocksdb::DB::open_cf_for_read_only(
+    let native = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf_for_read_only(
         &rocksdb::Options::default(),
         &root.0,
         ["default", "other"],

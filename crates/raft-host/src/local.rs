@@ -29,7 +29,10 @@ struct Inner {
 }
 #[derive(Clone)]
 pub struct LocalHost(Arc<Inner>);
-pub(crate) fn open_log(config: &LocalConfig) -> Result<RocksLog, String> {
+pub(crate) fn open_log(
+    config: &LocalConfig,
+    placement: &crate::JournalPlacement,
+) -> Result<RocksLog, String> {
     let id = Identity {
         site: 0,
         partition: config.group as u32,
@@ -40,18 +43,27 @@ pub(crate) fn open_log(config: &LocalConfig) -> Result<RocksLog, String> {
     if config.initial_state != [0; 32] {
         authority.push_str(&format!("initial_state={:02x?}\n", config.initial_state));
     }
-    RocksLog::open(
+    RocksLog::open_with_placement(
         &config.directory,
         id,
         authority.as_bytes(),
         config.create,
         config.sync_writes,
+        placement,
     )
 }
 impl LocalHost {
     pub fn start(config: LocalConfig, machine: Arc<dyn StateMachine>) -> Result<Self, HostError> {
+        Self::start_with_placement(config, machine, &crate::JournalPlacement::Local)
+    }
+    /// Select the journal's file placement independently of working data.
+    pub fn start_with_placement(
+        config: LocalConfig,
+        machine: Arc<dyn StateMachine>,
+        placement: &crate::JournalPlacement,
+    ) -> Result<Self, HostError> {
         let storage = HostError::Storage;
-        let mut disk = open_log(&config).map_err(storage)?;
+        let mut disk = open_log(&config, placement).map_err(storage)?;
         let mut applied = machine.applied_position().map_err(storage)?;
         if disk.journal.sequence == 0 {
             if applied != Position::default() {
@@ -128,6 +140,7 @@ impl LocalHost {
             }
             applied = position;
         }
+        machine.verify_recovered(applied).map_err(storage)?;
         collect_artifacts(
             &config.directory,
             state.image.as_deref(),

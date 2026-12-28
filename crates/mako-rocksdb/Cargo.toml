@@ -10,6 +10,7 @@ rust-version.workspace = true
 default = []
 rocksdb-engine = ["dep:mako-runtime", "dep:mako-storage-api", "dep:serde_json", "mako-runtime/rocksdb-engine", "mako-runtime/logging"]
 masstree-engine = ["rocksdb-engine", "mako-runtime/masstree-engine"]
+s3-sim = ["rocksdb-engine", "mako-runtime/s3-sim"]
 # Upstream file-format fixtures belong only to concrete integration tests.
 native-fixtures = ["rocksdb-engine", "dep:rocksdb"]
 
@@ -34,4 +35,8 @@ required-features = ["rocksdb-engine"]
 
 [[test]]
 name = "embedded_replication"
+required-features = ["rocksdb-engine"]
+
+[[test]]
+name = "group"
 required-features = ["rocksdb-engine"]

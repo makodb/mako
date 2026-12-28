@@ -936,9 +936,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mako-rocksdb-cloud"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "librocksdb-sys",
+ "rocksdb",
+ "tempfile",
+]
+
+[[package]]
 name = "mako-rocksdb-store"
 version = "0.1.0"
 dependencies = [
+ "mako-rocksdb-cloud",
  "rocksdb",
  "self_cell",
 ]
@@ -1284,6 +1295,7 @@ dependencies = [
 name = "raft-store"
 version = "0.0.0"
 dependencies = [
+ "mako-rocksdb-cloud",
  "rocksdb",
 ]
 

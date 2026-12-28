@@ -23,6 +23,9 @@ impl Process {
         Self::spawn_with_env(config, &[])
     }
     pub fn spawn_with_env(config: Config, env: &[(&str, &str)]) -> Self {
+        Self::spawn_with_args(config, env, &[])
+    }
+    pub fn spawn_with_args(config: Config, env: &[(&str, &str)], args: &[&str]) -> Self {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
             "mako-node-{}-{}-{}.json",
@@ -35,6 +38,7 @@ impl Process {
             .arg("--config")
             .arg(&path)
             .arg("--exit-on-stdin-close")
+            .args(args)
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

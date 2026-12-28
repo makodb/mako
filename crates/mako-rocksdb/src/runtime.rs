@@ -6,15 +6,17 @@ use crate::{
 use mako_runtime::{
     client::{self, Client},
     migration::{Kind, TableSpec},
-    node::{Config, EngineConfig, PersistenceConfig, RunningNode},
+    node::{group::RunningGroup, Config, EngineConfig, Handle, PersistenceConfig, RunningNode},
     storage, wire as w,
 };
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, SyncSender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+pub(crate) mod group;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -121,6 +123,44 @@ impl DB {
                 "nonempty directory is not a Mako RocksDB database",
             ));
         }
+        let mut config =
+            Self::raw_config(options, path, node_directory, !managed || pending, families)?;
+        let mut peers = Vec::new();
+        if let Some(replication) = &options.replication {
+            peers = replication.peers.clone();
+            config.listen = peers
+                .iter()
+                .find(|p| p.id == replication.replica_id)
+                .expect("validated local replica")
+                .transaction_address
+                .clone();
+            config.replica_groups.insert(
+                0,
+                w::ReplicaSet {
+                    group: replication.group_id,
+                    endpoints: peers
+                        .iter()
+                        .map(|p| p.transaction_address.clone())
+                        .collect(),
+                },
+            );
+        }
+        let db = Self::open_config_with_peers(config, peers)?;
+        if options.replication.is_none() {
+            db.wait_ready(TIMEOUT)?;
+        }
+        Ok(db)
+    }
+
+    // Standalone databases and group members share the raw column-family
+    // schema and log configuration. Only standalone replicas need RPC routing.
+    fn raw_config(
+        options: &Options,
+        path: &Path,
+        node_directory: PathBuf,
+        create: bool,
+        families: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Result<Config> {
         let mut names = BTreeSet::new();
         for name in families {
             let name = name.as_ref();
@@ -160,7 +200,7 @@ impl DB {
             replication: None,
             persistence: Some(PersistenceConfig {
                 directory: node_directory.clone(),
-                create: !managed || pending,
+                create,
                 sync_writes: true,
             }),
             volatile: false,
@@ -172,7 +212,6 @@ impl DB {
                 .iter()
                 .find(|p| p.id == replication.replica_id)
                 .expect("validated local replica");
-            config.listen = peer.transaction_address.clone();
             config.persistence = None;
             config.replication = Some(mako_runtime::node::ReplicaConfig {
                 group: replication.group_id,
@@ -188,32 +227,11 @@ impl DB {
                         address: p.raft_address.clone(),
                     })
                     .collect(),
-                create: !managed || pending,
+                create,
                 sync_writes: true,
             });
-            config.replica_groups.insert(
-                0,
-                w::ReplicaSet {
-                    group: replication.group_id,
-                    endpoints: replication
-                        .peers
-                        .iter()
-                        .map(|p| p.transaction_address.clone())
-                        .collect(),
-                },
-            );
         }
-        let db = Self::open_config_with_peers(
-            config,
-            options
-                .replication
-                .as_ref()
-                .map_or_else(Vec::new, |r| r.peers.clone()),
-        )?;
-        if options.replication.is_none() {
-            db.wait_ready(TIMEOUT)?;
-        }
-        Ok(db)
+        Ok(config)
     }
     /// Wait for storage and migration readiness. Manager membership separately
     /// controls admission; a Joining or Draining shard cannot start transactions.
@@ -261,10 +279,19 @@ impl DB {
             return Err(Error::invalid("RocksDB API requires durable synchronous logging, raw tables including default, and complete peer routing"));
         }
         let (owner, node) = NodeOwner::start(config.clone())?;
+        Self::from_running(Owner::Standalone(owner), node, config, replica_peers)
+    }
+
+    fn from_running(
+        owner: Owner,
+        node: Handle,
+        config: Config,
+        replica_peers: Vec<ReplicaPeer>,
+    ) -> Result<Self> {
         let lanes = vec![Lane::Free; config.workers as usize];
         let shared = Arc::new(Shared {
             node,
-            _owner: owner,
+            owner,
             config,
             lanes: Mutex::new(lanes),
             recovered_term: Mutex::new(None),
@@ -272,6 +299,11 @@ impl DB {
         });
         Self::from_backend(Arc::new(Native(shared)))
     }
+}
+
+enum Owner {
+    Standalone(NodeOwner),
+    Group(Arc<RunningGroup>),
 }
 
 #[derive(Clone, Copy)]
@@ -283,8 +315,8 @@ enum Lane {
     Resolving,
 }
 struct Shared {
-    node: mako_runtime::node::Handle,
-    _owner: NodeOwner,
+    node: Handle,
+    owner: Owner,
     config: Config,
     lanes: Mutex<Vec<Lane>>,
     recovered_term: Mutex<Option<u64>>,
@@ -431,6 +463,11 @@ impl Backend for Native {
         timeout: Duration,
     ) -> Result<ReplicaStatus> {
         use mako_runtime::replication::ReplicaChange;
+        if matches!(self.0.owner, Owner::Group(_)) {
+            return Err(Error::unsupported(
+                "database handles cannot change shared Raft membership",
+            ));
+        }
         let change = match change {
             MembershipChange::AddLearner(id) => {
                 // The complete routing directory must be installed on every
@@ -477,10 +514,13 @@ impl Backend for Native {
     }
 
     fn ready(&self) -> bool {
-        self.0
-            ._owner
-            .ready
-            .load(std::sync::atomic::Ordering::Acquire)
+        match &self.0.owner {
+            Owner::Standalone(owner) => owner.ready.load(std::sync::atomic::Ordering::Acquire),
+            Owner::Group(group) => {
+                let store = &self.0.node.store;
+                group.ready() && store.log.replica_status(store.owner).leader
+            }
+        }
     }
     fn column_families(&self) -> Vec<(String, u64)> {
         self.0
@@ -555,6 +595,20 @@ impl Backend for Native {
                 "identity belongs to another coordinator or invalid stream",
             ));
         }
+        let store = &self.0.node.store;
+        let unresolved =
+            |e: w::Error| Error::new(ErrorKind::UnknownCommit, e.to_string()).with_transaction(id);
+        // Stream numbers repeat across databases. An unknown identity from
+        // another member must never reserve a coordinator lane here.
+        if matches!(self.0.owner, Owner::Group(_))
+            && store.journal.lookup(id).map_err(unresolved)?.is_none()
+        {
+            return Err(Error::new(
+                ErrorKind::UnknownCommit,
+                "transaction registration unavailable in this database",
+            )
+            .with_transaction(id));
+        }
         {
             let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
             match lanes[id.worker as usize] {
@@ -569,13 +623,9 @@ impl Backend for Native {
             }
             lanes[id.worker as usize] = Lane::Resolving;
         }
-        let result = client::resolve_transaction(
-            self.0.node.network.clone(),
-            self.0.node.store.clone(),
-            id,
-            TIMEOUT,
-        )
-        .map_err(|e| Error::new(ErrorKind::UnknownCommit, e.to_string()).with_transaction(id));
+        let result =
+            client::resolve_transaction(self.0.node.network.clone(), store.clone(), id, TIMEOUT)
+                .map_err(unresolved);
         self.0.lanes.lock().expect("coordinator lanes")[id.worker as usize] = if result.is_ok() {
             Lane::Free
         } else {

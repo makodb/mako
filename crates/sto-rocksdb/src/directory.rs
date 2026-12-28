@@ -15,6 +15,15 @@ use std::{
     sync::Arc,
 };
 
+/// Placement applies to just this application. The journal never inherits it.
+#[derive(Clone, Debug, Default)]
+pub enum Placement {
+    #[default]
+    Local,
+    #[cfg(feature = "s3-sim")]
+    Simulation(crate::Simulator),
+}
+
 pub(crate) struct Opened {
     pub root: PathBuf,
     pub public: PathBuf,
@@ -90,6 +99,7 @@ pub(crate) fn open(
     distributed: bool,
     tables: Option<&[Table]>,
     block_layout: BlockLayout,
+    placement: &Placement,
 ) -> Result<Opened> {
     let public = std::path::absolute(path)?;
     let public = public
@@ -115,11 +125,20 @@ pub(crate) fn open(
 
     if root.join("CURRENT").exists() {
         let name = selector(&root)?;
-        let rocks = Arc::new(Store::open_existing_strict(
-            &root.join(&name),
-            durability(durable),
-            block_layout,
-        )?);
+        let rocks = Arc::new(match placement {
+            Placement::Local if name.starts_with("s3-") => {
+                return Err(Error::InvalidState(
+                    "cloud generation requires its explicit placement",
+                ));
+            }
+            Placement::Local => {
+                Store::open_existing_strict(&root.join(&name), durability(durable), block_layout)?
+            }
+            #[cfg(feature = "s3-sim")]
+            Placement::Simulation(base) => {
+                Store::from_native(Arc::new(RocksBlobs::reopen_s3(&root, &name, base)?))?
+            }
+        });
         publish_link(&root, &public, &name)?;
         return Ok(Opened {
             root,
@@ -128,6 +147,11 @@ pub(crate) fn open(
             rocks,
             lock,
         });
+    }
+    if !matches!(placement, Placement::Local) && public.symlink_metadata().is_ok() {
+        return Err(Error::InvalidState(
+            "cloud creation requires a fresh path or explicit rebuild",
+        ));
     }
     let mut identity = format_bytes(group, durable);
     identity.push(u8::from(distributed));
@@ -258,6 +282,15 @@ pub(crate) fn open(
         rocks.write_batch(&ops)?;
         cut("ready");
     }
+    #[cfg(feature = "s3-sim")]
+    let (name, rocks) = match placement {
+        Placement::Local => (name, rocks),
+        Placement::Simulation(base) => {
+            drop(rocks);
+            drop(native);
+            import_cloud(&root, &generation, base)?
+        }
+    };
     publish(&root, &public, &name)?;
     // ADOPTING remains until the runtime has established durable log authority.
     // A restart may finish that operation, but may never recreate a lost log
@@ -395,4 +428,150 @@ fn cut(point: &str) {
     }
     #[cfg(not(feature = "test-hooks"))]
     let _ = point;
+}
+
+#[cfg(feature = "s3-sim")]
+pub(crate) fn import_cloud(
+    root: &Path,
+    source: &Path,
+    base: &crate::Simulator,
+) -> Result<(String, Arc<Store>)> {
+    let (name, db) = RocksBlobs::import_s3(root, source, base)?;
+    Ok((name, Arc::new(Store::from_native(Arc::new(db))?)))
+}
+
+/// Exclusive access to the dirty generation selected by a group member.
+/// The caller keeps the group directory and its journal locked during replay.
+#[cfg(feature = "s3-sim")]
+pub struct DirtyGeneration {
+    public: PathBuf,
+    base: crate::Simulator,
+    _lease: File,
+    _controller: File,
+}
+
+#[cfg(feature = "s3-sim")]
+impl DirtyGeneration {
+    /// Check the local fences without attempting to open the dirty database.
+    pub fn lock(public: &Path, base: &crate::Simulator) -> Result<Option<Self>> {
+        fn lock_existing(path: PathBuf) -> Result<File> {
+            let file = File::options().read(true).write(true).open(path)?;
+            file.try_lock()
+                .map_err(|e| Error::Storage(format!("cloud recovery lock: {e}")))?;
+            Ok(file)
+        }
+        let public = std::path::absolute(public)?;
+        let root = control_path(&public);
+        let controller = lock_existing(root.join("LOCK"))?;
+        let name = selector(&root)?;
+        if name.len() != 35
+            || !name.starts_with("s3-")
+            || !name[3..].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(Error::Corruption("invalid cloud generation".into()));
+        }
+        let path = root.join(&name);
+        let lease = lock_existing(path.with_extension("lease"))?;
+        let scope = base.child(&name).map_err(Error::Storage)?;
+        if path.with_extension("retired").try_exists()?
+            || fs::read_to_string(path.with_extension("location"))? != scope.identity()
+        {
+            return Err(Error::Corruption(
+                "retired or foreign cloud generation".into(),
+            ));
+        }
+        match fs::symlink_metadata(path.with_extension("dirty")) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+            Ok(meta) if !meta.is_file() => {
+                return Err(Error::Corruption("invalid cloud writer fence".into()));
+            }
+            Ok(_) => {}
+        }
+        Ok(Some(Self {
+            public,
+            base: base.clone(),
+            _lease: lease,
+            _controller: controller,
+        }))
+    }
+
+    /// Import a checkpoint verified by offline group replay into a fresh
+    /// namespace. A failed import leaves the selected writer fenced for retry.
+    pub fn replace(self, image: &Path, expected: crate::Position) -> Result<()> {
+        if !image.join("STO-CHECKPOINT").is_file() {
+            return Err(Error::InvalidState("expected an offline group checkpoint"));
+        }
+        publish_import(&self.public, image, expected, &self.base)
+    }
+}
+
+/// Called only while the offline rebuild holds the journal and controller locks.
+#[cfg(feature = "s3-sim")]
+pub fn import_rebuilt_s3(
+    public: &Path,
+    image: &Path,
+    expected: crate::Position,
+    base: &crate::Simulator,
+) -> Result<()> {
+    let public = std::path::absolute(public)?;
+    let root = control_path(&public);
+    let name = selector(&root)?;
+    if root.join(&name) != image || name.starts_with("s3-") || !root.join("MAKO-REBUILT").is_file()
+    {
+        return Err(Error::InvalidState("expected a verified local rebuild"));
+    }
+    publish_import(&public, image, expected, base)
+}
+
+#[cfg(feature = "s3-sim")]
+fn publish_import(
+    public: &Path,
+    image: &Path,
+    expected: crate::Position,
+    base: &crate::Simulator,
+) -> Result<()> {
+    let root = control_path(public);
+    let (next, rocks) = import_cloud(&root, image, base)?;
+    if read_position(&rocks)? != expected {
+        return Err(Error::Corruption("cloud import position mismatch".into()));
+    }
+    drop(rocks);
+    if root.join(&next).with_extension("dirty").try_exists()? {
+        return Err(Error::InvalidState("cloud generation failed to close"));
+    }
+    publish(&root, public, &next)
+}
+
+#[cfg(all(test, feature = "s3-sim"))]
+#[test]
+fn dirty_generation_requires_both_locks_and_matching_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let public = dir.path().join("db");
+    let root = control_path(&public);
+    let base = crate::Simulator::new(1, "test", "group").unwrap();
+    let name = format!("s3-{:032x}", 1);
+    let path = root.join(&name);
+    fs::create_dir(&root).unwrap();
+    let controller = File::create_new(root.join("LOCK")).unwrap();
+    let lease = File::create_new(path.with_extension("lease")).unwrap();
+    fs::write(root.join("CURRENT"), &name).unwrap();
+    fs::write(
+        path.with_extension("location"),
+        base.child(&name).unwrap().identity(),
+    )
+    .unwrap();
+    let lock = || DirtyGeneration::lock(&public, &base);
+    assert!(lock().unwrap().is_none());
+    File::create_new(path.with_extension("dirty")).unwrap();
+    assert!(DirtyGeneration::lock(&public, &base.child("other").unwrap()).is_err());
+    let guard = lock().unwrap().unwrap();
+    assert!(controller.try_lock().is_err());
+    assert!(lease.try_lock().is_err());
+    assert!(guard.replace(dir.path(), Default::default()).is_err());
+    assert_eq!(selector(&root).unwrap(), name);
+    assert!(path.with_extension("dirty").is_file());
+    lock().unwrap().unwrap();
+    File::create_new(path.with_extension("retired")).unwrap();
+    assert!(lock().is_err());
 }

@@ -21,6 +21,10 @@ mod snapshot;
 pub use snapshot::{DBRawIterator, DBRawIteratorWithThreadMode, Snapshot, SnapshotWithThreadMode};
 #[cfg(feature = "rocksdb-engine")]
 mod runtime;
+#[cfg(feature = "s3-sim")]
+pub use runtime::group::Simulator;
+#[cfg(feature = "rocksdb-engine")]
+pub use runtime::group::{ApplicationOptions, DatabaseGroup, GroupOptions, StoragePlacement};
 
 pub use batch::WriteBatch;
 pub use error::{Error, ErrorKind, Result};
@@ -66,10 +70,11 @@ impl ColumnFamily {
 }
 
 /// Shared database handle. Column families are fixed by the opening schema.
+#[derive(Clone)]
 pub struct OptimisticTransactionDB {
     backend: Arc<dyn backend::Backend>,
     identity: Arc<()>,
-    families: BTreeMap<String, ColumnFamily>,
+    families: Arc<BTreeMap<String, ColumnFamily>>,
     pending: Arc<Mutex<BTreeSet<TransactionId>>>,
     admission: Option<Arc<TransactionAdmission>>,
 }
@@ -83,11 +88,8 @@ impl OptimisticTransactionDB {
     /// authority. Cleanup and decision resolution remain available.
     pub fn with_transaction_admission(&self, admission: Arc<TransactionAdmission>) -> Self {
         Self {
-            backend: self.backend.clone(),
-            identity: self.identity.clone(),
-            families: self.families.clone(),
-            pending: self.pending.clone(),
             admission: Some(admission),
+            ..self.clone()
         }
     }
 
@@ -116,6 +118,7 @@ impl OptimisticTransactionDB {
     }
     /// Compare committed membership and term before admission. A timeout is
     /// uncertain: inspect membership before retrying the same desired change.
+    /// Grouped application handles cannot change shared Raft membership.
     pub fn change_membership(
         &self,
         term: u64,
@@ -167,7 +170,7 @@ impl OptimisticTransactionDB {
         Ok(Self {
             backend,
             identity,
-            families,
+            families: Arc::new(families),
             pending: Arc::new(Mutex::new(BTreeSet::new())),
             admission: None,
         })
@@ -204,6 +207,7 @@ impl OptimisticTransactionDB {
     }
     /// Resolve an identity returned by an unknown result, including after reopening
     /// this coordinator. Success means all participants acknowledged the decision.
+    /// Use the same database that issued the identity.
     pub fn resolve(&self, id: TransactionId) -> Result<Outcome> {
         let result = self.backend.resolve(id);
         if result.is_ok() {

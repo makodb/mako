@@ -10,6 +10,11 @@ type DB = DBWithThreadMode<MultiThreaded>;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+#[cfg(feature = "s3-sim")]
+mod cloud;
+#[cfg(feature = "s3-sim")]
+pub use mako_rocksdb_cloud::Simulator;
+
 mod bytes;
 pub use bytes::{BlobError, BlobOp, Blobs, BoundedEntryVisitor, EntryVisitor};
 
@@ -88,6 +93,9 @@ pub enum WriteBatchHookPoint {
 pub struct RocksBlobs {
     path: PathBuf,
     db: DB,
+    // Drop the DB before releasing its cloud generation lease.
+    #[cfg(feature = "s3-sim")]
+    cloud: Option<cloud::Lease>,
     family_options: Options,
     families: Mutex<Vec<String>>,
     write: WriteOptions,
@@ -170,6 +178,8 @@ impl RocksBlobs {
         Ok(Self {
             path,
             db,
+            #[cfg(feature = "s3-sim")]
+            cloud: None,
             family_options,
             families: Mutex::new(families),
             write,
@@ -215,9 +225,21 @@ impl RocksBlobs {
 
     /// Flush all user and metadata families, waiting for their SST files.
     pub fn flush(&self) -> Result<(), BlobError> {
+        let result = self.flush_families();
+        #[cfg(feature = "s3-sim")]
+        if let Some(lease) = &self.cloud {
+            return result.inspect_err(|_| lease.fence());
+        }
+        result
+    }
+
+    fn flush_families(&self) -> Result<(), BlobError> {
         let mut options = FlushOptions::default();
         options.set_wait(true);
-        let names = self.families.lock().unwrap();
+        let names = self
+            .families
+            .lock()
+            .map_err(|_| BlobError("family lock poisoned".into()))?;
         let handles = names
             .iter()
             .map(|name| self.family(name))
@@ -255,6 +277,12 @@ impl RocksBlobs {
 
     /// Create a consistent native checkpoint at a nonexistent destination.
     pub fn checkpoint(&self, destination: &Path) -> Result<(), BlobError> {
+        #[cfg(feature = "s3-sim")]
+        if let Some(lease) = &self.cloud {
+            return mako_rocksdb_cloud::checkpoint(&self.db, destination)
+                .map_err(BlobError)
+                .inspect_err(|_| lease.fence());
+        }
         rocksdb::checkpoint::Checkpoint::new(&self.db)
             .and_then(|checkpoint| checkpoint.create_checkpoint(destination))
             .map_err(error)
@@ -279,9 +307,14 @@ impl RocksBlobs {
     pub fn ensure_family(&self, name: &str) -> Result<(), BlobError> {
         let mut families = self.families.lock().unwrap();
         if !self.has_family(name) {
-            self.db
-                .create_cf(name, &self.family_options)
-                .map_err(error)?;
+            let result = self.db.create_cf(name, &self.family_options);
+            #[cfg(feature = "s3-sim")]
+            if result.is_err() {
+                if let Some(lease) = &self.cloud {
+                    lease.fence();
+                }
+            }
+            result.map_err(error)?;
             families.push(name.to_owned());
         }
         Ok(())
@@ -306,6 +339,12 @@ impl RocksBlobs {
         #[cfg(feature = "test-hooks")]
         self.observe_write_batch(WriteBatchHookPoint::BeforeWrite);
         let result = self.db.write_opt(batch, &self.write);
+        #[cfg(feature = "s3-sim")]
+        if result.is_err() {
+            if let Some(lease) = &self.cloud {
+                lease.fence();
+            }
+        }
         #[cfg(feature = "test-hooks")]
         self.observe_write_batch(WriteBatchHookPoint::AfterWrite);
         result.map_err(error)
@@ -358,6 +397,12 @@ impl Blobs for RocksBlobs {
         #[cfg(feature = "test-hooks")]
         self.observe_write_batch(WriteBatchHookPoint::BeforeWrite);
         let result = self.db.write_opt(batch, &self.write);
+        #[cfg(feature = "s3-sim")]
+        if result.is_err() {
+            if let Some(lease) = &self.cloud {
+                lease.fence();
+            }
+        }
         #[cfg(feature = "test-hooks")]
         self.observe_write_batch(WriteBatchHookPoint::AfterWrite);
         result.map_err(error)

@@ -99,7 +99,7 @@ impl State {
         Ok(())
     }
     pub(super) fn flush_locked(&self, gate: &mut Gate, applied: Position) -> Result<()> {
-        Self::ensure(gate)?;
+        self.ensure(gate)?;
         if gate.materialization.records.is_empty() {
             return Ok(());
         }

@@ -1175,6 +1175,8 @@ fn single_member_fresh_quorum_waits_for_initial_current_term_application() {
             .unwrap(),
         committed
     );
+    assert_eq!(host.checkpoint().unwrap(), committed);
+    assert!(host.status().is_leader);
     host.shutdown();
 }
 

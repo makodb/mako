@@ -6,6 +6,7 @@ rust-version = "1.91"
 publish = false
 
 [features]
+s3-sim = ["mako-rocksdb-store/s3-sim"]
 default = []
 test-hooks = []
 

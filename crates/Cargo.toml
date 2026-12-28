@@ -16,6 +16,7 @@ members = [
     "mako-storage-rocksdb",
     "masstree",
     "mako-rocksdb-store",
+    "mako-rocksdb-cloud",
     "mtree-sys",
     "raft-host",
     "shard-host-core",

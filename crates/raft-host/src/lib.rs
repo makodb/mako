@@ -6,6 +6,7 @@ mod durable;
 mod local;
 pub mod offline;
 pub use local::{LocalConfig, LocalHost};
+pub use raft_store::journal::JournalPlacement;
 mod membership;
 mod membership_core;
 pub use membership::{Membership, MembershipChange};
@@ -41,6 +42,11 @@ pub struct Position {
 /// between durable Raft authority and publication of the application generation.
 pub trait StateMachine: Send + Sync + 'static {
     fn applied_position(&self) -> Result<Position, String>;
+    /// Last recovery check before this host can admit work. A composite
+    /// machine can now rule out any member ahead of the committed prefix.
+    fn verify_recovered(&self, _committed: Position) -> Result<(), String> {
+        Ok(())
+    }
     fn apply(&self, position: Position, command: Option<&[u8]>) -> Result<(), String>;
     fn create_checkpoint(&self, destination: &Path, position: Position) -> Result<(), String>;
     fn validate_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;
@@ -266,7 +272,16 @@ pub struct ApplicationPause {
 
 impl Host {
     pub fn start(config: Config, machine: Arc<dyn StateMachine>) -> Result<Self, HostError> {
-        runtime::start(config, machine)
+        Self::start_with_placement(config, machine, &JournalPlacement::Local)
+    }
+    /// Placement is specific to this replica's RocksDB journal. Checkpoint
+    /// files and application storage keep their own paths.
+    pub fn start_with_placement(
+        config: Config,
+        machine: Arc<dyn StateMachine>,
+        placement: &JournalPlacement,
+    ) -> Result<Self, HostError> {
+        runtime::start(config, machine, placement.clone())
     }
     pub fn status(&self) -> Status {
         self.shared.status.lock().clone()

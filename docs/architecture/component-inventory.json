@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "c46115744d6a07605d28d271ce23955a7d5d24239db3f3abb0fb8b517acee43b",
+  "source_sha256": "1eb9f36f2d2e78cb9cd18562c2c1a449f787ffe2a23cfaefd11df7adce4f4a2f",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -126,15 +126,15 @@
     "mako-rocksdb": {
       "path": "crates/mako-rocksdb",
       "kind": "cargo",
-      "source": 2385,
-      "tests": 2326,
+      "source": 2582,
+      "tests": 2895,
       "proofs": 0,
       "auxiliary": 29,
       "generated": 0,
-      "files": 13,
-      "lines": 4821,
-      "nloc": 4740,
-      "pub_hits": 161,
+      "files": 15,
+      "lines": 5632,
+      "nloc": 5506,
+      "pub_hits": 174,
       "out": [
         "mako-runtime",
         "mako-storage-api",
@@ -142,19 +142,39 @@
       ],
       "in": []
     },
+    "mako-rocksdb-cloud": {
+      "path": "crates/mako-rocksdb-cloud",
+      "kind": "cargo",
+      "source": 887,
+      "tests": 648,
+      "proofs": 0,
+      "auxiliary": 304,
+      "generated": 0,
+      "files": 13,
+      "lines": 1970,
+      "nloc": 1839,
+      "pub_hits": 9,
+      "out": [],
+      "in": [
+        "mako-rocksdb-store",
+        "raft-store"
+      ]
+    },
     "mako-rocksdb-store": {
       "path": "crates/mako-rocksdb-store",
       "kind": "cargo",
-      "source": 802,
+      "source": 1060,
       "tests": 979,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
-      "files": 3,
-      "lines": 1888,
-      "nloc": 1781,
-      "pub_hits": 39,
-      "out": [],
+      "files": 4,
+      "lines": 2156,
+      "nloc": 2039,
+      "pub_hits": 43,
+      "out": [
+        "mako-rocksdb-cloud"
+      ],
       "in": [
         "sto-rocksdb"
       ]
@@ -162,15 +182,15 @@
     "mako-runtime": {
       "path": "crates/mako-runtime",
       "kind": "cargo",
-      "source": 15534,
-      "tests": 9732,
+      "source": 17121,
+      "tests": 11240,
       "proofs": 0,
-      "auxiliary": 441,
+      "auxiliary": 535,
       "generated": 0,
-      "files": 74,
-      "lines": 25930,
-      "nloc": 25707,
-      "pub_hits": 305,
+      "files": 86,
+      "lines": 29239,
+      "nloc": 28896,
+      "pub_hits": 332,
       "out": [
         "mako-sharding",
         "mako-storage-api",
@@ -266,15 +286,15 @@
     "mako-storage-rocksdb": {
       "path": "crates/mako-storage-rocksdb",
       "kind": "cargo",
-      "source": 1017,
+      "source": 1041,
       "tests": 0,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 3,
-      "lines": 1020,
-      "nloc": 1017,
-      "pub_hits": 5,
+      "lines": 1046,
+      "nloc": 1041,
+      "pub_hits": 7,
       "out": [
         "mako-storage-api",
         "sto-core",
@@ -451,15 +471,15 @@
     "raft-host": {
       "path": "crates/raft-host",
       "kind": "cargo",
-      "source": 5390,
-      "tests": 1846,
+      "source": 5487,
+      "tests": 1848,
       "proofs": 250,
       "auxiliary": 0,
       "generated": 0,
       "files": 15,
-      "lines": 7607,
-      "nloc": 7486,
-      "pub_hits": 78,
+      "lines": 7706,
+      "nloc": 7585,
+      "pub_hits": 84,
       "out": [
         "raft-core",
         "raft-store",
@@ -490,16 +510,18 @@
     "raft-store": {
       "path": "src/deptran/raft/store",
       "kind": "cargo",
-      "source": 3420,
-      "tests": 1217,
+      "source": 3699,
+      "tests": 1414,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
-      "files": 29,
-      "lines": 5028,
-      "nloc": 4637,
-      "pub_hits": 183,
-      "out": [],
+      "files": 31,
+      "lines": 5525,
+      "nloc": 5113,
+      "pub_hits": 189,
+      "out": [
+        "mako-rocksdb-cloud"
+      ],
       "in": [
         "raft-host"
       ]
@@ -508,13 +530,13 @@
       "path": ".",
       "kind": "support",
       "source": 0,
-      "tests": 1423,
+      "tests": 1617,
       "proofs": 0,
-      "auxiliary": 19875,
+      "auxiliary": 20492,
       "generated": 0,
-      "files": 229,
-      "lines": 23608,
-      "nloc": 21298,
+      "files": 233,
+      "lines": 24521,
+      "nloc": 22109,
       "pub_hits": 0,
       "out": [],
       "in": []
@@ -687,15 +709,15 @@
     "sto-rocksdb": {
       "path": "crates/sto-rocksdb",
       "kind": "cargo",
-      "source": 4514,
+      "source": 4783,
       "tests": 2066,
       "proofs": 116,
       "auxiliary": 0,
       "generated": 0,
       "files": 20,
-      "lines": 6826,
-      "nloc": 6696,
-      "pub_hits": 146,
+      "lines": 7105,
+      "nloc": 6965,
+      "pub_hits": 154,
       "out": [
         "mako-rocksdb-store",
         "sto-core"
@@ -1058,6 +1080,46 @@
       "kind": "dev-dependencies",
       "target": "all",
       "optional": false,
+      "owned": true
+    },
+    {
+      "from": "mako-rocksdb-cloud",
+      "to": "cc",
+      "kind": "build-dependencies",
+      "target": "all",
+      "optional": true,
+      "owned": false
+    },
+    {
+      "from": "mako-rocksdb-cloud",
+      "to": "librocksdb-sys",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": true,
+      "owned": false
+    },
+    {
+      "from": "mako-rocksdb-cloud",
+      "to": "rocksdb",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": true,
+      "owned": false
+    },
+    {
+      "from": "mako-rocksdb-cloud",
+      "to": "tempfile",
+      "kind": "dev-dependencies",
+      "target": "all",
+      "optional": false,
+      "owned": false
+    },
+    {
+      "from": "mako-rocksdb-store",
+      "to": "mako-rocksdb-cloud",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": true,
       "owned": true
     },
     {
@@ -1530,6 +1592,14 @@
       "kind": "dependencies",
       "target": "all",
       "optional": false,
+      "owned": true
+    },
+    {
+      "from": "raft-store",
+      "to": "mako-rocksdb-cloud",
+      "kind": "dependencies",
+      "target": "all",
+      "optional": true,
       "owned": true
     },
     {
@@ -2148,6 +2218,7 @@
       "trait": "StateMachine",
       "methods": [
         "applied_position",
+        "verify_recovered",
         "apply",
         "create_checkpoint",
         "validate_checkpoint",
@@ -4216,6 +4287,134 @@
       "reason": "external/vendored source"
     },
     {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/aws/aws_file.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/aws/aws_file_system.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/aws/aws_file_system.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/aws/aws_retry.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/aws/aws_s3.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/cloud_file_deletion_scheduler.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/cloud_file_system.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/cloud_file_system_impl.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/cloud_log_controller.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/cloud_log_controller_impl.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/cloud_manifest.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/cloud_manifest.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/cloud_scheduler.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/cloud_scheduler.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/cloud_storage_provider.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/db_cloud_impl.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/db_cloud_impl.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/filename.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/manifest_reader.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/manifest_reader.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/purge.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/cloud/purge.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/include/rocksdb/cloud/cloud_file_deletion_scheduler.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/include/rocksdb/cloud/cloud_file_system.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/include/rocksdb/cloud/cloud_file_system_impl.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/include/rocksdb/cloud/cloud_log_controller.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/include/rocksdb/cloud/cloud_storage_provider.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/include/rocksdb/cloud/cloud_storage_provider_impl.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/include/rocksdb/cloud/db_cloud.h",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/tests/emulator.py",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/tests/probe.cc",
+      "reason": "external/vendored source"
+    },
+    {
+      "path": "third-party/rocksdb-cloud-adapter/tests/run.sh",
+      "reason": "external/vendored source"
+    },
+    {
       "path": "third-party/rocksdb-rust/src/backup.rs",
       "reason": "external/vendored source"
     },
@@ -5243,17 +5442,33 @@
     {"path": "crates/mako-rocksdb/src/backend.rs", "component": "mako-rocksdb", "category": "source", "lines": 85, "nloc": 83, "pub_hits": 2},
     {"path": "crates/mako-rocksdb/src/batch.rs", "component": "mako-rocksdb", "category": "source", "lines": 65, "nloc": 64, "pub_hits": 8},
     {"path": "crates/mako-rocksdb/src/error.rs", "component": "mako-rocksdb", "category": "source", "lines": 59, "nloc": 57, "pub_hits": 7},
-    {"path": "crates/mako-rocksdb/src/lib.rs", "component": "mako-rocksdb", "category": "source", "lines": 723, "nloc": 710, "pub_hits": 74},
+    {"path": "crates/mako-rocksdb/src/lib.rs", "component": "mako-rocksdb", "category": "source", "lines": 727, "nloc": 714, "pub_hits": 76},
     {"path": "crates/mako-rocksdb/src/options.rs", "component": "mako-rocksdb", "category": "source", "lines": 117, "nloc": 111, "pub_hits": 17},
     {"path": "crates/mako-rocksdb/src/replication.rs", "component": "mako-rocksdb", "category": "source", "lines": 157, "nloc": 151, "pub_hits": 9},
-    {"path": "crates/mako-rocksdb/src/runtime.rs", "component": "mako-rocksdb", "category": "source", "lines": 912, "nloc": 901, "pub_hits": 6},
+    {"path": "crates/mako-rocksdb/src/runtime/group.rs", "component": "mako-rocksdb", "category": "source", "lines": 157, "nloc": 147, "pub_hits": 11},
+    {"path": "crates/mako-rocksdb/src/runtime.rs", "component": "mako-rocksdb", "category": "source", "lines": 962, "nloc": 947, "pub_hits": 6},
     {"path": "crates/mako-rocksdb/src/snapshot.rs", "component": "mako-rocksdb", "category": "source", "lines": 309, "nloc": 308, "pub_hits": 38},
     {"path": "crates/mako-rocksdb/src/tests.rs", "component": "mako-rocksdb", "category": "tests", "lines": 681, "nloc": 672, "pub_hits": 0},
     {"path": "crates/mako-rocksdb/tests/embedded_replication.rs", "component": "mako-rocksdb", "category": "tests", "lines": 362, "nloc": 357, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb/tests/group.rs", "component": "mako-rocksdb", "category": "tests", "lines": 595, "nloc": 564, "pub_hits": 0},
     {"path": "crates/mako-rocksdb/tests/native/large_values.rs", "component": "mako-rocksdb", "category": "tests", "lines": 116, "nloc": 113, "pub_hits": 0},
-    {"path": "crates/mako-rocksdb/tests/native.rs", "component": "mako-rocksdb", "category": "tests", "lines": 1204, "nloc": 1184, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb/tests/native.rs", "component": "mako-rocksdb", "category": "tests", "lines": 1209, "nloc": 1189, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/build.rs", "component": "mako-rocksdb-cloud", "category": "auxiliary", "lines": 73, "nloc": 72, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/examples/sim_bench.rs", "component": "mako-rocksdb-cloud", "category": "auxiliary", "lines": 241, "nloc": 232, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/native/bridge.cc", "component": "mako-rocksdb-cloud", "category": "source", "lines": 160, "nloc": 149, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/native/checkpoint.cc", "component": "mako-rocksdb-cloud", "category": "source", "lines": 227, "nloc": 207, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/native/checkpoint.h", "component": "mako-rocksdb-cloud", "category": "source", "lines": 14, "nloc": 9, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/native/journal.cc", "component": "mako-rocksdb-cloud", "category": "source", "lines": 333, "nloc": 300, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/native/journal.h", "component": "mako-rocksdb-cloud", "category": "source", "lines": 9, "nloc": 7, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/native/tests/bridge_asan.sh", "component": "mako-rocksdb-cloud", "category": "tests", "lines": 25, "nloc": 25, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/native/tests/checkpoint_test.cc", "component": "mako-rocksdb-cloud", "category": "tests", "lines": 226, "nloc": 210, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/native/tests/checkpoint_test.sh", "component": "mako-rocksdb-cloud", "category": "tests", "lines": 13, "nloc": 13, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/src/lib.rs", "component": "mako-rocksdb-cloud", "category": "source", "lines": 230, "nloc": 215, "pub_hits": 9},
+    {"path": "crates/mako-rocksdb-cloud/tests/journal.rs", "component": "mako-rocksdb-cloud", "category": "tests", "lines": 292, "nloc": 280, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb-cloud/tests/portable.rs", "component": "mako-rocksdb-cloud", "category": "tests", "lines": 127, "nloc": 120, "pub_hits": 0},
     {"path": "crates/mako-rocksdb-store/src/bytes.rs", "component": "mako-rocksdb-store", "category": "source", "lines": 349, "nloc": 330, "pub_hits": 6},
-    {"path": "crates/mako-rocksdb-store/src/lib.rs", "component": "mako-rocksdb-store", "category": "source", "lines": 519, "nloc": 472, "pub_hits": 33},
+    {"path": "crates/mako-rocksdb-store/src/cloud.rs", "component": "mako-rocksdb-store", "category": "source", "lines": 223, "nloc": 215, "pub_hits": 3},
+    {"path": "crates/mako-rocksdb-store/src/lib.rs", "component": "mako-rocksdb-store", "category": "source", "lines": 564, "nloc": 515, "pub_hits": 34},
     {"path": "crates/mako-rocksdb-store/tests/rocks.rs", "component": "mako-rocksdb-store", "category": "tests", "lines": 1020, "nloc": 979, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/admin/args.rs", "component": "mako-runtime", "category": "source", "lines": 363, "nloc": 360, "pub_hits": 17},
     {"path": "crates/mako-runtime/src/admin/connection.rs", "component": "mako-runtime", "category": "source", "lines": 372, "nloc": 368, "pub_hits": 11},
@@ -5270,8 +5485,9 @@
     {"path": "crates/mako-runtime/src/bin/admin.rs", "component": "mako-runtime", "category": "auxiliary", "lines": 4, "nloc": 4, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/bin/client.rs", "component": "mako-runtime", "category": "auxiliary", "lines": 156, "nloc": 155, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/bin/manager.rs", "component": "mako-runtime", "category": "auxiliary", "lines": 90, "nloc": 89, "pub_hits": 0},
-    {"path": "crates/mako-runtime/src/bin/node.rs", "component": "mako-runtime", "category": "auxiliary", "lines": 85, "nloc": 84, "pub_hits": 0},
+    {"path": "crates/mako-runtime/src/bin/node.rs", "component": "mako-runtime", "category": "auxiliary", "lines": 110, "nloc": 109, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/bin/redis.rs", "component": "mako-runtime", "category": "auxiliary", "lines": 49, "nloc": 49, "pub_hits": 0},
+    {"path": "crates/mako-runtime/src/bin/s3_recovery.rs", "component": "mako-runtime", "category": "auxiliary", "lines": 72, "nloc": 69, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/bin/transactions.rs", "component": "mako-runtime", "category": "auxiliary", "lines": 60, "nloc": 60, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/client.rs", "component": "mako-runtime", "category": "source", "lines": 858, "nloc": 851, "pub_hits": 23},
     {"path": "crates/mako-runtime/src/configuration.rs", "component": "mako-runtime", "category": "source", "lines": 82, "nloc": 80, "pub_hits": 2},
@@ -5280,8 +5496,11 @@
     {"path": "crates/mako-runtime/src/gateway_client.rs", "component": "mako-runtime", "category": "source", "lines": 143, "nloc": 141, "pub_hits": 3},
     {"path": "crates/mako-runtime/src/gateway_protocol.rs", "component": "mako-runtime", "category": "source", "lines": 325, "nloc": 323, "pub_hits": 12},
     {"path": "crates/mako-runtime/src/lib.rs", "component": "mako-runtime", "category": "source", "lines": 53, "nloc": 53, "pub_hits": 21},
+    {"path": "crates/mako-runtime/src/log/group/checkpoint.rs", "component": "mako-runtime", "category": "source", "lines": 386, "nloc": 366, "pub_hits": 0},
+    {"path": "crates/mako-runtime/src/log/group.rs", "component": "mako-runtime", "category": "source", "lines": 260, "nloc": 245, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/log/materialization.rs", "component": "mako-runtime", "category": "source", "lines": 171, "nloc": 170, "pub_hits": 4},
-    {"path": "crates/mako-runtime/src/log.rs", "component": "mako-runtime", "category": "source", "lines": 1083, "nloc": 1068, "pub_hits": 16},
+    {"path": "crates/mako-runtime/src/log.rs", "component": "mako-runtime", "category": "source", "lines": 1146, "nloc": 1131, "pub_hits": 18},
+    {"path": "crates/mako-runtime/src/log_rebuild.rs", "component": "mako-runtime", "category": "source", "lines": 509, "nloc": 491, "pub_hits": 8},
     {"path": "crates/mako-runtime/src/manager/inspection.rs", "component": "mako-runtime", "category": "source", "lines": 119, "nloc": 117, "pub_hits": 8},
     {"path": "crates/mako-runtime/src/manager/log.rs", "component": "mako-runtime", "category": "source", "lines": 565, "nloc": 563, "pub_hits": 10},
     {"path": "crates/mako-runtime/src/manager/operations.rs", "component": "mako-runtime", "category": "source", "lines": 79, "nloc": 78, "pub_hits": 3},
@@ -5292,7 +5511,8 @@
     {"path": "crates/mako-runtime/src/migration_metadata.rs", "component": "mako-runtime", "category": "source", "lines": 317, "nloc": 315, "pub_hits": 1},
     {"path": "crates/mako-runtime/src/migration_ranges.rs", "component": "mako-runtime", "category": "source", "lines": 214, "nloc": 211, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/migration_storage.rs", "component": "mako-runtime", "category": "source", "lines": 393, "nloc": 390, "pub_hits": 4},
-    {"path": "crates/mako-runtime/src/node.rs", "component": "mako-runtime", "category": "source", "lines": 689, "nloc": 682, "pub_hits": 19},
+    {"path": "crates/mako-runtime/src/node/group.rs", "component": "mako-runtime", "category": "source", "lines": 317, "nloc": 306, "pub_hits": 9},
+    {"path": "crates/mako-runtime/src/node.rs", "component": "mako-runtime", "category": "source", "lines": 814, "nloc": 798, "pub_hits": 27},
     {"path": "crates/mako-runtime/src/prepared.rs", "component": "mako-runtime", "category": "source", "lines": 878, "nloc": 873, "pub_hits": 0},
     {"path": "crates/mako-runtime/src/process.rs", "component": "mako-runtime", "category": "source", "lines": 165, "nloc": 162, "pub_hits": 2},
     {"path": "crates/mako-runtime/src/receiver.rs", "component": "mako-runtime", "category": "source", "lines": 713, "nloc": 709, "pub_hits": 4},
@@ -5320,14 +5540,21 @@
     {"path": "crates/mako-runtime/tests/mixed_replication.rs", "component": "mako-runtime", "category": "tests", "lines": 10, "nloc": 10, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/participant.rs", "component": "mako-runtime", "category": "tests", "lines": 834, "nloc": 822, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/process.rs", "component": "mako-runtime", "category": "tests", "lines": 596, "nloc": 590, "pub_hits": 0},
+    {"path": "crates/mako-runtime/tests/rebuild.rs", "component": "mako-runtime", "category": "tests", "lines": 458, "nloc": 453, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/reopen.rs", "component": "mako-runtime", "category": "tests", "lines": 163, "nloc": 163, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/replication.rs", "component": "mako-runtime", "category": "tests", "lines": 7, "nloc": 7, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/rocks_local.rs", "component": "mako-runtime", "category": "tests", "lines": 290, "nloc": 286, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/rocks_replication.rs", "component": "mako-runtime", "category": "tests", "lines": 12, "nloc": 12, "pub_hits": 0},
+    {"path": "crates/mako-runtime/tests/s3_faults.rs", "component": "mako-runtime", "category": "tests", "lines": 223, "nloc": 220, "pub_hits": 0},
+    {"path": "crates/mako-runtime/tests/s3_raft_transfer.rs", "component": "mako-runtime", "category": "tests", "lines": 270, "nloc": 261, "pub_hits": 0},
+    {"path": "crates/mako-runtime/tests/s3_sim.rs", "component": "mako-runtime", "category": "tests", "lines": 284, "nloc": 273, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/support/gateway_contract.rs", "component": "mako-runtime", "category": "tests", "lines": 96, "nloc": 94, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/support/manager_process.rs", "component": "mako-runtime", "category": "tests", "lines": 188, "nloc": 186, "pub_hits": 0},
-    {"path": "crates/mako-runtime/tests/support/node_process.rs", "component": "mako-runtime", "category": "tests", "lines": 102, "nloc": 101, "pub_hits": 0},
+    {"path": "crates/mako-runtime/tests/support/node_process.rs", "component": "mako-runtime", "category": "tests", "lines": 106, "nloc": 105, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/support/replication_contract.rs", "component": "mako-runtime", "category": "tests", "lines": 807, "nloc": 801, "pub_hits": 0},
+    {"path": "crates/mako-runtime/tests/support/s3_isolation.rs", "component": "mako-runtime", "category": "tests", "lines": 53, "nloc": 51, "pub_hits": 0},
+    {"path": "crates/mako-runtime/tests/support/s3_journal.rs", "component": "mako-runtime", "category": "tests", "lines": 231, "nloc": 219, "pub_hits": 0},
+    {"path": "crates/mako-runtime/tests/support/s3_recovery.rs", "component": "mako-runtime", "category": "tests", "lines": 29, "nloc": 27, "pub_hits": 0},
     {"path": "crates/mako-runtime/tests/transaction_process.rs", "component": "mako-runtime", "category": "tests", "lines": 239, "nloc": 235, "pub_hits": 0},
     {"path": "crates/mako-storage-api/src/conformance.rs", "component": "mako-storage-api", "category": "tests", "lines": 449, "nloc": 437, "pub_hits": 0},
     {"path": "crates/mako-storage-api/src/lib.rs", "component": "mako-storage-api", "category": "source", "lines": 423, "nloc": 411, "pub_hits": 51},
@@ -5335,7 +5562,7 @@
     {"path": "crates/mako-storage-api/tests/gateway_protocol.rs", "component": "mako-storage-api", "category": "tests", "lines": 7, "nloc": 7, "pub_hits": 0},
     {"path": "crates/mako-storage-masstree/src/lib.rs", "component": "mako-storage-masstree", "category": "source", "lines": 258, "nloc": 254, "pub_hits": 2},
     {"path": "crates/mako-storage-rocksdb/src/lane.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 313, "nloc": 313, "pub_hits": 0},
-    {"path": "crates/mako-storage-rocksdb/src/lib.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 513, "nloc": 512, "pub_hits": 5},
+    {"path": "crates/mako-storage-rocksdb/src/lib.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 539, "nloc": 536, "pub_hits": 7},
     {"path": "crates/mako-storage-rocksdb/src/persistent.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 194, "nloc": 192, "pub_hits": 0},
     {"path": "crates/mako-workloads/src/benchmark.rs", "component": "mako-workloads", "category": "source", "lines": 421, "nloc": 415, "pub_hits": 7},
     {"path": "crates/mako-workloads/src/bin/bench.rs", "component": "mako-workloads", "category": "auxiliary", "lines": 69, "nloc": 69, "pub_hits": 0},
@@ -5359,18 +5586,18 @@
     {"path": "crates/masstree/src/native.rs", "component": "masstree", "category": "source", "lines": 1674, "nloc": 1572, "pub_hits": 3},
     {"path": "crates/masstree/tests/native_integration.rs", "component": "masstree", "category": "tests", "lines": 666, "nloc": 620, "pub_hits": 0},
     {"path": "crates/mtree-sys/src/lib.rs", "component": "mtree-sys", "category": "source", "lines": 534, "nloc": 495, "pub_hits": 133},
-    {"path": "crates/raft-host/src/durable.rs", "component": "raft-host", "category": "source", "lines": 226, "nloc": 223, "pub_hits": 4},
-    {"path": "crates/raft-host/src/lib.rs", "component": "raft-host", "category": "source", "lines": 486, "nloc": 464, "pub_hits": 34},
-    {"path": "crates/raft-host/src/local.rs", "component": "raft-host", "category": "source", "lines": 407, "nloc": 405, "pub_hits": 8},
+    {"path": "crates/raft-host/src/durable.rs", "component": "raft-host", "category": "source", "lines": 240, "nloc": 237, "pub_hits": 4},
+    {"path": "crates/raft-host/src/lib.rs", "component": "raft-host", "category": "source", "lines": 501, "nloc": 479, "pub_hits": 36},
+    {"path": "crates/raft-host/src/local.rs", "component": "raft-host", "category": "source", "lines": 420, "nloc": 418, "pub_hits": 9},
     {"path": "crates/raft-host/src/membership.rs", "component": "raft-host", "category": "source", "lines": 166, "nloc": 156, "pub_hits": 3},
     {"path": "crates/raft-host/src/membership_core.rs", "component": "raft-host", "category": "source", "lines": 50, "nloc": 48, "pub_hits": 8},
-    {"path": "crates/raft-host/src/offline.rs", "component": "raft-host", "category": "source", "lines": 346, "nloc": 344, "pub_hits": 7},
-    {"path": "crates/raft-host/src/runtime.rs", "component": "raft-host", "category": "source", "lines": 2218, "nloc": 2202, "pub_hits": 0},
+    {"path": "crates/raft-host/src/offline.rs", "component": "raft-host", "category": "source", "lines": 392, "nloc": 390, "pub_hits": 10},
+    {"path": "crates/raft-host/src/runtime.rs", "component": "raft-host", "category": "source", "lines": 2227, "nloc": 2211, "pub_hits": 0},
     {"path": "crates/raft-host/src/runtime_membership.rs", "component": "raft-host", "category": "source", "lines": 313, "nloc": 306, "pub_hits": 0},
     {"path": "crates/raft-host/src/snapshot.rs", "component": "raft-host", "category": "source", "lines": 553, "nloc": 550, "pub_hits": 8},
     {"path": "crates/raft-host/src/transport.rs", "component": "raft-host", "category": "source", "lines": 376, "nloc": 375, "pub_hits": 1},
     {"path": "crates/raft-host/src/wire.rs", "component": "raft-host", "category": "source", "lines": 321, "nloc": 317, "pub_hits": 5},
-    {"path": "crates/raft-host/tests/protocol.rs", "component": "raft-host", "category": "tests", "lines": 1886, "nloc": 1846, "pub_hits": 0},
+    {"path": "crates/raft-host/tests/protocol.rs", "component": "raft-host", "category": "tests", "lines": 1888, "nloc": 1848, "pub_hits": 0},
     {"path": "crates/raft-host/verification/host_membership.rs", "component": "raft-host", "category": "proofs", "lines": 175, "nloc": 167, "pub_hits": 0},
     {"path": "crates/raft-host/verification/membership.rs", "component": "raft-host", "category": "proofs", "lines": 6, "nloc": 6, "pub_hits": 0},
     {"path": "crates/raft-host/verification/membership_model.rs", "component": "raft-host", "category": "proofs", "lines": 78, "nloc": 77, "pub_hits": 0},
@@ -5500,16 +5727,16 @@
     {"path": "crates/sto-masstree-api/tests/native_api.rs", "component": "sto-masstree-api", "category": "tests", "lines": 210, "nloc": 201, "pub_hits": 0},
     {"path": "crates/sto-masstree-api/tests/native_contract.rs", "component": "sto-masstree-api", "category": "tests", "lines": 56, "nloc": 56, "pub_hits": 0},
     {"path": "crates/sto-masstree-api/tests/participant.rs", "component": "sto-masstree-api", "category": "tests", "lines": 179, "nloc": 178, "pub_hits": 0},
-    {"path": "crates/sto-rocksdb/src/checkpoint.rs", "component": "sto-rocksdb", "category": "source", "lines": 387, "nloc": 385, "pub_hits": 7},
+    {"path": "crates/sto-rocksdb/src/checkpoint.rs", "component": "sto-rocksdb", "category": "source", "lines": 447, "nloc": 444, "pub_hits": 7},
     {"path": "crates/sto-rocksdb/src/command.rs", "component": "sto-rocksdb", "category": "source", "lines": 368, "nloc": 361, "pub_hits": 22},
-    {"path": "crates/sto-rocksdb/src/database.rs", "component": "sto-rocksdb", "category": "source", "lines": 831, "nloc": 825, "pub_hits": 23},
-    {"path": "crates/sto-rocksdb/src/directory.rs", "component": "sto-rocksdb", "category": "source", "lines": 398, "nloc": 394, "pub_hits": 1},
+    {"path": "crates/sto-rocksdb/src/database.rs", "component": "sto-rocksdb", "category": "source", "lines": 867, "nloc": 860, "pub_hits": 24},
+    {"path": "crates/sto-rocksdb/src/directory.rs", "component": "sto-rocksdb", "category": "source", "lines": 577, "nloc": 565, "pub_hits": 6},
     {"path": "crates/sto-rocksdb/src/disk_usage.rs", "component": "sto-rocksdb", "category": "source", "lines": 311, "nloc": 300, "pub_hits": 7},
     {"path": "crates/sto-rocksdb/src/distributed.rs", "component": "sto-rocksdb", "category": "source", "lines": 510, "nloc": 503, "pub_hits": 15},
     {"path": "crates/sto-rocksdb/src/history.rs", "component": "sto-rocksdb", "category": "source", "lines": 196, "nloc": 194, "pub_hits": 2},
     {"path": "crates/sto-rocksdb/src/history_core.rs", "component": "sto-rocksdb", "category": "source", "lines": 43, "nloc": 34, "pub_hits": 7},
     {"path": "crates/sto-rocksdb/src/layout.rs", "component": "sto-rocksdb", "category": "source", "lines": 207, "nloc": 205, "pub_hits": 9},
-    {"path": "crates/sto-rocksdb/src/lib.rs", "component": "sto-rocksdb", "category": "source", "lines": 76, "nloc": 73, "pub_hits": 13},
+    {"path": "crates/sto-rocksdb/src/lib.rs", "component": "sto-rocksdb", "category": "source", "lines": 80, "nloc": 77, "pub_hits": 15},
     {"path": "crates/sto-rocksdb/src/replication.rs", "component": "sto-rocksdb", "category": "source", "lines": 136, "nloc": 129, "pub_hits": 1},
     {"path": "crates/sto-rocksdb/src/transaction.rs", "component": "sto-rocksdb", "category": "source", "lines": 1126, "nloc": 1111, "pub_hits": 39},
     {"path": "crates/sto-rocksdb/tests/behavior.rs", "component": "sto-rocksdb", "category": "tests", "lines": 1086, "nloc": 1059, "pub_hits": 0},
@@ -5598,6 +5825,7 @@
     {"path": "scripts/legacy/results_processor.py", "component": "repository-tooling", "category": "auxiliary", "lines": 142, "nloc": 120, "pub_hits": 0},
     {"path": "scripts/legacy/setup-server.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 3, "nloc": 2, "pub_hits": 0},
     {"path": "scripts/make_graphs", "component": "repository-tooling", "category": "auxiliary", "lines": 18, "nloc": 14, "pub_hits": 0},
+    {"path": "scripts/measure_s3_sim.py", "component": "repository-tooling", "category": "auxiliary", "lines": 276, "nloc": 251, "pub_hits": 0},
     {"path": "scripts/mongodb_container.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 98, "nloc": 98, "pub_hits": 0},
     {"path": "scripts/mongodb_in_container.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 17, "nloc": 17, "pub_hits": 0},
     {"path": "scripts/native_sharding_proof_sources.py", "component": "repository-tooling", "category": "auxiliary", "lines": 49, "nloc": 46, "pub_hits": 0},
@@ -5631,6 +5859,8 @@
     {"path": "scripts/rpcgen_rust.py", "component": "repository-tooling", "category": "auxiliary", "lines": 840, "nloc": 791, "pub_hits": 0},
     {"path": "scripts/run_native_rust_tests.py", "component": "repository-tooling", "category": "tests", "lines": 91, "nloc": 85, "pub_hits": 0},
     {"path": "scripts/run_rust_sto_miri.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 233, "nloc": 214, "pub_hits": 0},
+    {"path": "scripts/run_s3_sim.py", "component": "repository-tooling", "category": "auxiliary", "lines": 177, "nloc": 160, "pub_hits": 0},
+    {"path": "scripts/s3_sim_cleanup.py", "component": "repository-tooling", "category": "auxiliary", "lines": 242, "nloc": 206, "pub_hits": 0},
     {"path": "scripts/shard_host_core_proof.py", "component": "repository-tooling", "category": "auxiliary", "lines": 500, "nloc": 468, "pub_hits": 0},
     {"path": "scripts/sto_cpu_accounting.py", "component": "repository-tooling", "category": "auxiliary", "lines": 136, "nloc": 121, "pub_hits": 0},
     {"path": "scripts/temp_scripts/conflict_test.py", "component": "repository-tooling", "category": "auxiliary", "lines": 67, "nloc": 52, "pub_hits": 0},
@@ -5641,6 +5871,7 @@
     {"path": "scripts/test_mongodb.sh", "component": "repository-tooling", "category": "tests", "lines": 28, "nloc": 27, "pub_hits": 0},
     {"path": "scripts/test_run_native_runners.py", "component": "repository-tooling", "category": "tests", "lines": 51, "nloc": 47, "pub_hits": 0},
     {"path": "scripts/test_run_rust_sto_miri.py", "component": "repository-tooling", "category": "tests", "lines": 103, "nloc": 89, "pub_hits": 0},
+    {"path": "scripts/test_s3_sim_cleanup.py", "component": "repository-tooling", "category": "tests", "lines": 218, "nloc": 194, "pub_hits": 0},
     {"path": "scripts/tests/test_component_inventory.py", "component": "repository-tooling", "category": "tests", "lines": 120, "nloc": 113, "pub_hits": 0},
     {"path": "scripts/tests/test_masstree_tx_component.py", "component": "repository-tooling", "category": "tests", "lines": 45, "nloc": 36, "pub_hits": 0},
     {"path": "scripts/tests/test_sto_cpu_accounting.py", "component": "repository-tooling", "category": "tests", "lines": 145, "nloc": 131, "pub_hits": 0},
@@ -6706,12 +6937,13 @@
     {"path": "src/deptran/raft/store/src/flusher.rs", "component": "raft-store", "category": "source", "lines": 227, "nloc": 204, "pub_hits": 19},
     {"path": "src/deptran/raft/store/src/fs.rs", "component": "raft-store", "category": "source", "lines": 693, "nloc": 621, "pub_hits": 15},
     {"path": "src/deptran/raft/store/src/images.rs", "component": "raft-store", "category": "source", "lines": 104, "nloc": 94, "pub_hits": 6},
-    {"path": "src/deptran/raft/store/src/journal.rs", "component": "raft-store", "category": "source", "lines": 342, "nloc": 337, "pub_hits": 16},
+    {"path": "src/deptran/raft/store/src/journal/placement.rs", "component": "raft-store", "category": "source", "lines": 185, "nloc": 174, "pub_hits": 3},
+    {"path": "src/deptran/raft/store/src/journal.rs", "component": "raft-store", "category": "source", "lines": 403, "nloc": 396, "pub_hits": 19},
     {"path": "src/deptran/raft/store/src/lib.rs", "component": "raft-store", "category": "source", "lines": 40, "nloc": 37, "pub_hits": 25},
     {"path": "src/deptran/raft/store/src/local.rs", "component": "raft-store", "category": "source", "lines": 78, "nloc": 72, "pub_hits": 4},
     {"path": "src/deptran/raft/store/src/queue.rs", "component": "raft-store", "category": "source", "lines": 100, "nloc": 88, "pub_hits": 6},
     {"path": "src/deptran/raft/store/src/record.rs", "component": "raft-store", "category": "source", "lines": 237, "nloc": 221, "pub_hits": 8},
-    {"path": "src/deptran/raft/store/src/rocks.rs", "component": "raft-store", "category": "source", "lines": 90, "nloc": 79, "pub_hits": 4},
+    {"path": "src/deptran/raft/store/src/rocks.rs", "component": "raft-store", "category": "source", "lines": 137, "nloc": 125, "pub_hits": 4},
     {"path": "src/deptran/raft/store/src/segment.rs", "component": "raft-store", "category": "source", "lines": 235, "nloc": 218, "pub_hits": 12},
     {"path": "src/deptran/raft/store/src/state.rs", "component": "raft-store", "category": "source", "lines": 112, "nloc": 103, "pub_hits": 4},
     {"path": "src/deptran/raft/store/src/stats.rs", "component": "raft-store", "category": "source", "lines": 70, "nloc": 62, "pub_hits": 17},
@@ -6725,6 +6957,7 @@
     {"path": "src/deptran/raft/store/tests/journal.rs", "component": "raft-store", "category": "tests", "lines": 175, "nloc": 173, "pub_hits": 0},
     {"path": "src/deptran/raft/store/tests/local.rs", "component": "raft-store", "category": "tests", "lines": 44, "nloc": 39, "pub_hits": 0},
     {"path": "src/deptran/raft/store/tests/rocks.rs", "component": "raft-store", "category": "tests", "lines": 88, "nloc": 84, "pub_hits": 0},
+    {"path": "src/deptran/raft/store/tests/s3_journal.rs", "component": "raft-store", "category": "tests", "lines": 204, "nloc": 197, "pub_hits": 0},
     {"path": "src/deptran/raft/store/tests/wal_crash.rs", "component": "raft-store", "category": "tests", "lines": 379, "nloc": 344, "pub_hits": 0},
     {"path": "src/deptran/raft/verus/commit_rule.rs", "component": "repository-tooling", "category": "auxiliary", "lines": 186, "nloc": 173, "pub_hits": 0},
     {"path": "src/mako/allocator.cc", "component": "native-storage-support", "category": "source", "lines": 195, "nloc": 173, "pub_hits": 0},

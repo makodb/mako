@@ -45,6 +45,7 @@ Welcome to the Mako documentation.
 ## Architecture
 
 - **[Architecture Overview](architecture/overview.md)** - High-level system architecture
+- **[S3 storage for the working database and journal](architecture/rocksdb-s3.md)** — Independent SST placement, local recovery and portable checkpoints.
 - **[Client-Server Architecture](architecture/client-server.md)** - Client-server design
   - [Client-Server Roadmap](architecture/client-server-roadmap.md)
 - **[Multi-Shard Single Process](architecture/multi-shard.md)** - Running multiple shards in one process
@@ -155,6 +156,14 @@ The plans below are the `@safe`/`@unsafe` borrow-checker and smart-pointer track
 ---
 
 ## Development Plans
+
+### Storage and recovery
+
+- [Log-centric storage roadmap](plans/log-centric-storage.md) — M1–M9 simulation milestones and deferred live-provider checks.
+- [S3 simulation results](testing/s3-simulation/README.md) — Reproduction, fault coverage and benchmark data.
+- [S3 simulation runbook](operations/s3-simulation.md) — Enrollment, cutover, recovery, rollback and cleanup.
+- [RocksDB-Cloud compatibility experiments](testing/rocksdb-cloud-compatibility/README.md)
+  — Port changes, cold reopen results and remaining recovery gaps.
 
 ### Rust transaction cache
 
