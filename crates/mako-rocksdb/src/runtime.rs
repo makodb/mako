@@ -38,17 +38,26 @@ impl DB {
         }
         let path = path.as_ref();
         let control = mako_runtime::node::native_data_control_path(path);
-        let managed = control.join("CURRENT").is_file();
-        let pending = control.join("ADOPTING").is_file();
-        let exists = managed || path.join("CURRENT").is_file();
+        let managed = file_exists(&control.join("CURRENT"))?;
+        let pending = file_exists(&control.join("ADOPTING"))?;
+        let exists = managed || file_exists(&path.join("CURRENT"))?;
         if options.error_if_exists && exists {
             return Err(Error::invalid("database already exists"));
         }
         if !exists && !pending && !options.create {
             return Err(Error::invalid("database missing; enable create_if_missing"));
         }
-        if managed && !pending && !control.join("node/log/FORMAT").is_file() {
-            return Err(Error::invalid("Mako transaction log missing"));
+        if managed
+            && !pending
+            && !control
+                .join("node/log/FORMAT")
+                .try_exists()
+                .map_err(io_error)?
+        {
+            return Err(Error::new(
+                ErrorKind::Corruption,
+                "Mako transaction log missing",
+            ));
         }
         Self::open_config(Config {
             manager: Some(manager),
@@ -97,12 +106,19 @@ impl DB {
         }
         let path = path.as_ref();
         let sidecar = mako_runtime::node::native_data_control_path(path);
-        let managed = sidecar.join("CURRENT").is_file();
-        let exists = path.join("CURRENT").is_file() || managed;
-        let pending = sidecar.join("ADOPTING").is_file();
+        let managed = file_exists(&sidecar.join("CURRENT"))?;
+        let exists = managed || file_exists(&path.join("CURRENT"))?;
+        let pending = file_exists(&sidecar.join("ADOPTING"))?;
         let node_directory = sidecar.join("node");
-        if managed && !pending && !node_directory.join("log/FORMAT").is_file() {
-            return Err(Error::invalid(
+        if managed
+            && !pending
+            && !node_directory
+                .join("log/FORMAT")
+                .try_exists()
+                .map_err(io_error)?
+        {
+            return Err(Error::new(
+                ErrorKind::Corruption,
                 "Mako transaction log missing; restore data and log together",
             ));
         }
@@ -116,7 +132,7 @@ impl DB {
         }
         if !exists
             && !pending
-            && path.exists()
+            && path.try_exists().map_err(io_error)?
             && std::fs::read_dir(path).map_err(io_error)?.next().is_some()
         {
             return Err(Error::invalid(
@@ -905,13 +921,21 @@ fn convert(error: w::Error) -> Error {
         w::ErrorCode::RouteChanged => ErrorKind::TryAgain,
         w::ErrorCode::Invalid | w::ErrorCode::Capacity => ErrorKind::InvalidArgument,
         w::ErrorCode::Unknown | w::ErrorCode::CommittedFailure => ErrorKind::UnknownCommit,
-        w::ErrorCode::Corruption => ErrorKind::Corruption,
+        w::ErrorCode::Corruption => return Error::new(ErrorKind::Corruption, error.message),
         _ => ErrorKind::IOError,
     };
     Error::new(kind, error.to_string())
 }
 fn io_error(error: std::io::Error) -> Error {
     Error::new(ErrorKind::IOError, error.to_string())
+}
+
+fn file_exists(path: &Path) -> Result<bool> {
+    match std::fs::metadata(path) {
+        Ok(meta) => Ok(meta.is_file()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(io_error(e)),
+    }
 }
 
 #[cfg(test)]

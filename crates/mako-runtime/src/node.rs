@@ -579,27 +579,44 @@ impl RunningNode {
             }
         };
         #[cfg(feature = "logging")]
-        let data_path = config.persistence.as_ref().map(|c| (&c.directory, c.create, c.sync_writes))
-            .or_else(|| config.replication.as_ref().map(|c| (&c.directory, c.create, c.sync_writes)))
-            .map(|(root, create, sync)| {
-                // Refuse a missing or incorrect journal scope before an open
-                // can mark the independent working generation dirty.
-                journal.preflight(&root.join("log"), create, sync)
-                    .map_err(|s| Error::new(ErrorCode::Invalid, s))?;
-                let data = match &config.engine {
-                    EngineConfig::Masstree => root.join("data"),
-                    EngineConfig::RocksDb { directory, .. } => directory.clone(),
-                };
-                if root.join("rows").exists() || root.join("raft").exists()
-                    || (!(data.join("CURRENT").is_file() || sto_rocksdb::control_path(&data).join("CURRENT").is_file()) && (root.join("log").exists() || root.join("log.bootstrap").exists()))
-                {
-                    return Err(Error::new(ErrorCode::Invalid, "unsupported or missing RocksDB image; restore current-format data and log together"));
-                }
-                if !create && (!(data.join("CURRENT").is_file() || sto_rocksdb::control_path(&data).join("CURRENT").is_file()) || !root.join("log/FORMAT").is_file()) {
-                    return Err(Error::new(ErrorCode::Invalid, "RocksDB data/log missing; creation must be explicit"));
-                }
-                Ok(data)
-            }).transpose()?;
+        let (data_path, mut open) = if let Some(root) = config
+            .persistence
+            .as_ref()
+            .map(|c| &c.directory)
+            .or_else(|| config.replication.as_ref().map(|c| &c.directory))
+        {
+            use crate::log::ownership::{corrupt, inspect, journal_error};
+            let data = match &config.engine {
+                EngineConfig::Masstree => root.join("data"),
+                EngineConfig::RocksDb { directory, .. } => directory.clone(),
+            };
+            if root.join("rows").try_exists().map_err(journal_error)?
+                || root.join("raft").try_exists().map_err(journal_error)?
+                || (root
+                    .join("log.bootstrap")
+                    .try_exists()
+                    .map_err(journal_error)?
+                    && !sto_rocksdb::control_path(&data)
+                        .join("CURRENT")
+                        .try_exists()
+                        .map_err(journal_error)?)
+            {
+                return Err(corrupt(
+                    "unsupported RocksDB image; restore current-format data and log together",
+                ));
+            }
+            let open = inspect(
+                &mut config.log_mode()?,
+                &journal,
+                &data,
+                &placement,
+                config.owner,
+                &config.storage_identity()?,
+            )?;
+            (Some(data), open)
+        } else {
+            (None, Default::default())
+        };
         let database = match &config.engine {
             EngineConfig::Masstree | EngineConfig::RocksDb { masstree: true, .. } => {
                 #[cfg(feature = "masstree-engine")]
@@ -617,31 +634,30 @@ impl RunningNode {
             EngineConfig::RocksDb { directory, .. } => {
                 #[cfg(feature = "rocksdb-engine")]
                 {
-                    let settings = config
-                        .persistence
-                        .as_ref()
-                        .map(|p| (p.create, p.sync_writes))
-                        .or_else(|| {
-                            config
-                                .replication
-                                .as_ref()
-                                .map(|p| (p.create, p.sync_writes))
-                        });
-                    if settings.is_some_and(|(create, _)| !create)
-                        && !(directory.join("CURRENT").is_file() || sto_rocksdb::control_path(directory).join("CURRENT").is_file())
-                    {
-                        return Err(Error::new(
-                            ErrorCode::Invalid,
-                            "RocksDB data directory missing; creation must be explicit",
-                        ));
+                    let sync = config.persistence.as_ref().is_some_and(|p| p.sync_writes)
+                        || config.replication.as_ref().is_some_and(|p| p.sync_writes);
+                    let tables = config.native_tables()?;
+                    #[cfg(feature = "logging")]
+                    let inspected = open
+                        .data
+                        .take()
+                        .map(|data| {
+                            data.reopen(Some(&tables))
+                                .map_err(crate::log::ownership::data_error)
+                        })
+                        .transpose()?;
+                    #[cfg(not(feature = "logging"))]
+                    let inspected: Option<Arc<sto_rocksdb::Database>> = None;
+                    match inspected {
+                        Some(db) => mako_storage_rocksdb::wrap_database(db),
+                        None => mako_storage_rocksdb::database_with_placement(
+                            directory,
+                            u64::from(config.owner),
+                            sync,
+                            &tables,
+                            placement.clone(),
+                        ),
                     }
-                    mako_storage_rocksdb::database_with_placement(
-                        directory,
-                        u64::from(config.owner),
-                        settings.is_some_and(|(_, sync)| sync),
-                        &config.native_tables()?,
-                        placement.clone(),
-                    )
                     .map_err(engine)?
                 }
                 #[cfg(not(feature = "rocksdb-engine"))]
@@ -706,9 +722,13 @@ impl RunningNode {
                 crate::log::Mode::Raft(c) => c.sync_writes,
             };
             let identity = config.storage_identity()?;
-            let backing = match store.database.persistent() {
-                Some(application) => application,
-                None => mako_storage_rocksdb::backing_with_placement(
+            let backing = match (store.database.persistent(), open.data.take()) {
+                (Some(application), _) => application,
+                (None, Some(data)) => mako_storage_rocksdb::wrap_backing(
+                    data.reopen(Some(&config.native_tables()?))
+                        .map_err(crate::log::ownership::data_error)?,
+                ),
+                (None, None) => mako_storage_rocksdb::backing_with_placement(
                     data_path.as_ref().expect("persistent data path"),
                     u64::from(config.owner),
                     sync_writes,
@@ -728,11 +748,15 @@ impl RunningNode {
                     }
                 }
             }
+            let backing = Some(crate::log::Backing {
+                application: backing,
+                checked: open.journal.map(raft_host::JournalInspection::into_binding),
+            });
             match mode {
                 crate::log::Mode::Local(settings) => local_log
                     .as_ref()
                     .expect("local log configured")
-                    .start_materialized(
+                    .start_backing(
                         settings,
                         &store,
                         schema.clone(),
@@ -743,7 +767,7 @@ impl RunningNode {
                 crate::log::Mode::Raft(settings) => replicated_log
                     .as_ref()
                     .expect("Raft log configured")
-                    .start_materialized(
+                    .start_backing(
                         settings,
                         &store,
                         schema.clone(),

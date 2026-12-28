@@ -211,6 +211,8 @@ s3.put_object(Bucket="mako-sim", Key=item["Key"], Body=bytes(item["Size"]))
     let e = s3
         .open_journal(&dir, options(), false)
         .expect_err("wrong SST must fail");
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+    let e = e.to_string();
     assert!(
         e.contains("journal SST") || e.contains("Journal SST"),
         "{e}"

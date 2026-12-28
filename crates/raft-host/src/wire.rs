@@ -2,6 +2,7 @@ use crate::{Membership, Position};
 use bincode::Options;
 use raft_core::{InboundBatch, RaftEntry};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 pub(crate) const RPC: i32 = 0x4d52_4801;
@@ -33,7 +34,72 @@ mod arc_bytes {
         serde_bytes::ByteBuf::deserialize(deserializer).map(|bytes| Arc::from(bytes.into_vec()))
     }
 }
+/// The bytes ordered by the host, before projecting membership and elections
+/// to no-ops. The tags are the persistent CommandCodec tags.
+#[derive(Clone, Copy)]
+pub struct OrderedEntry<'a> {
+    tag: u8,
+    payload: &'a [u8],
+}
+impl<'a> OrderedEntry<'a> {
+    pub fn local(data: Option<&'a [u8]>) -> Self {
+        match data {
+            Some(payload) => Self { tag: 1, payload },
+            None => Self {
+                tag: 0,
+                payload: &[],
+            },
+        }
+    }
+
+    pub(crate) fn decode(bytes: &'a [u8], replicated: bool) -> Result<Self, String> {
+        if let (true, Some((&2, payload))) = (replicated, bytes.split_first()) {
+            let _: Membership = decode(payload)?;
+            Ok(Self { tag: 2, payload })
+        } else {
+            Ok(Self::local(raft_store::journal::decode_command(bytes)?))
+        }
+    }
+
+    pub fn data(self) -> Option<&'a [u8]> {
+        (self.tag == 1).then_some(self.payload)
+    }
+
+    /// Hash the shared position and exact tagged bytes, including any routing
+    /// envelope. Controls also commit to their predecessor so identical
+    /// elections cannot hide an earlier write, even across a trimmed cut.
+    pub fn fingerprint(self, position: Position, previous: [u8; 32]) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        hash.update(position.index.to_be_bytes());
+        hash.update(position.term.to_be_bytes());
+        hash.update([self.tag]);
+        hash.update(self.payload);
+        if self.data().is_none() {
+            hash.update(previous);
+        }
+        hash.finalize().into()
+    }
+}
+
 impl Command {
+    pub fn apply(
+        &self,
+        machine: &dyn crate::StateMachine,
+        p: Position,
+    ) -> Result<(), crate::HostError> {
+        let encoded;
+        let entry = match self {
+            Self::Membership(m) => {
+                encoded = encode(m).map_err(crate::HostError::Corruption)?;
+                OrderedEntry {
+                    tag: 2,
+                    payload: &encoded,
+                }
+            }
+            _ => OrderedEntry::local(self.data()),
+        };
+        machine.apply_ordered(p, entry)
+    }
     pub fn data(&self) -> Option<&[u8]> {
         match self {
             Self::Data(bytes) => Some(bytes),

@@ -62,14 +62,24 @@ impl Fixture {
             .map_err(engine)?;
         Ok(change.rows)
     }
+    fn receipt(&self, p: Position, data: Option<&[u8]>) -> Result<[u8; 32]> {
+        self.index()?.ordered_fingerprint(
+            internal(p),
+            internal(p).into(),
+            raft_host::OrderedEntry::local(data),
+        )
+    }
     fn advance(&self, p: Position) -> Result<()> {
-        self.save(self.index()?.no_op(internal(p))?).map(|_| ())
+        self.save(self.index()?.no_op(internal(p), self.receipt(p, None)?)?)
+            .map(|_| ())
     }
     fn apply(&self, p: Position, bytes: &[u8], rows: &[Row]) -> Result<Vec<Row>> {
         // Production command bytes include the row effects. Encode the fixture
         // payload too, so a changed effect cannot reuse the original identity.
         let source = crate::wire::encode(&(bytes, rows))?;
-        let mut change = self.index()?.next(internal(p), &source)?;
+        let mut change = self
+            .index()?
+            .next(internal(p), self.receipt(p, Some(&source))?)?;
         if !change.duplicate {
             change.rows = rows.to_vec();
         }
@@ -83,11 +93,13 @@ impl Fixture {
         record: &Record,
     ) -> Result<(Vec<Row>, Entry)> {
         let source = crate::wire::encode(&(bytes, record))?;
-        let rows =
-            self.save(
-                self.index()?
-                    .journal(internal(p), &source, owner, true, record)?,
-            )?;
+        let rows = self.save(self.index()?.journal(
+            internal(p),
+            self.receipt(p, Some(&source))?,
+            owner,
+            true,
+            record,
+        )?)?;
         Ok((rows, self.transaction(record.transaction().id)?.unwrap()))
     }
     fn transaction(&self, id: TransactionId) -> Result<Option<Entry>> {

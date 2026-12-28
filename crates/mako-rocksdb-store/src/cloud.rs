@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn io(e: std::io::Error) -> BlobError {
-    BlobError(format!("cloud generation: {e}"))
+    std::io::Error::new(e.kind(), format!("cloud generation: {e}")).into()
 }
 fn sync(dir: &Path) -> Result<(), BlobError> {
     File::open(dir).and_then(|f| f.sync_all()).map_err(io)
@@ -32,10 +32,9 @@ impl Lease {
             .create_new(fresh)
             .open(lease)
             .map_err(io)?;
-        file.try_lock()
-            .map_err(|e| BlobError(format!("cloud lease: {e}")))?;
+        file.try_lock().map_err(|e| io(e.into()))?;
         if path.with_extension("retired").try_exists().map_err(io)? {
-            return Err(BlobError("cloud generation retired".into()));
+            return Err(BlobError::corruption("cloud generation retired".into()));
         }
         if fresh {
             let mut f = File::create_new(&location).map_err(io)?;
@@ -43,16 +42,18 @@ impl Lease {
                 .and_then(|()| f.sync_all())
                 .map_err(io)?;
         } else if fs::read_to_string(&location).map_err(io)? != scope.identity()
-            || !path.join("CURRENT").is_file()
-            || !path.join("IDENTITY").is_file()
+            || !fs::metadata(path.join("CURRENT")).map_err(io)?.is_file()
+            || !fs::metadata(path.join("IDENTITY")).map_err(io)?.is_file()
         {
-            return Err(BlobError(
+            return Err(BlobError::corruption(
                 "cloud location or generation identity mismatch".into(),
             ));
         }
         File::create_new(&dirty)
             .and_then(|f| f.sync_all())
-            .map_err(|e| BlobError(format!("cloud writer not clean, rebuild required: {e}")))?;
+            .map_err(|e| {
+                BlobError::storage(format!("cloud writer not clean, rebuild required: {e}"))
+            })?;
         sync(path.parent().unwrap())?;
         Ok(Self {
             _lock: file,
@@ -87,31 +88,12 @@ impl Drop for RocksBlobs {
     }
 }
 
-fn strict() -> Options {
-    let mut o = Options::default();
-    o.set_use_fsync(true);
-    o.set_paranoid_checks(true);
-    o.set_track_and_verify_wals_in_manifest(true);
-    o.set_wal_recovery_mode(DBRecoveryMode::AbsoluteConsistency);
-    o.set_unordered_write(false);
-    o
-}
-
 impl RocksBlobs {
-    /// Re-read a standalone checkpoint without changing its native inventory.
-    pub fn inspect_checkpoint(path: &Path) -> Result<Self, BlobError> {
-        let families = DB::list_cf(&strict(), path).map_err(error)?;
-        let db = DB::open_cf_for_read_only(&strict(), path, &families, false).map_err(error)?;
-        Ok(Self {
-            path: path.into(),
-            db,
-            cloud: None,
-            family_options: Options::default(),
-            families: Mutex::new(families),
-            write: WriteOptions::default(),
-            #[cfg(feature = "test-hooks")]
-            write_batch_observer: None,
-        })
+    /// The caller owns a private copy of the local control files and WAL.
+    /// Manifest refresh must never touch the selected generation on refusal.
+    pub fn inspect_s3(path: &Path, scope: &Simulator) -> Result<Self, BlobError> {
+        let (db, families) = scope.inspect(path, strict()).map_err(BlobError::from)?;
+        Ok(Self::inspection(path, db, families))
     }
 
     fn open_cloud(
@@ -124,14 +106,14 @@ impl RocksBlobs {
             || !name.starts_with("s3-")
             || !name[3..].bytes().all(|b| b.is_ascii_hexdigit())
         {
-            return Err(BlobError("invalid cloud generation".into()));
+            return Err(BlobError::corruption("invalid cloud generation".into()));
         }
-        let scope = base.child(name).map_err(BlobError)?;
+        let scope = base.child(name).map_err(BlobError::corruption)?;
         let path = root.join(name);
         let lease = Lease::acquire(&path, &scope, fresh)?;
         let (db, names) = scope
             .open_with_families(&path, strict(), fresh)
-            .map_err(BlobError)?;
+            .map_err(BlobError::from)?;
         let mut write = WriteOptions::default();
         write.set_sync(true);
 
@@ -194,26 +176,26 @@ impl RocksBlobs {
         let mut expected = families;
         expected.sort();
         if found != expected {
-            return Err(BlobError("import family mismatch".into()));
+            return Err(BlobError::storage("import family mismatch".into()));
         }
         for family in expected {
             let a = local.cf_handle(&family).unwrap();
             let b = cloud
                 .db
                 .cf_handle(&family)
-                .ok_or_else(|| BlobError("import family missing".into()))?;
+                .ok_or_else(|| BlobError::storage("import family missing".into()))?;
             let mut rows = cloud.db.iterator_cf(&b, rocksdb::IteratorMode::Start);
             for row in local.iterator_cf(&a, rocksdb::IteratorMode::Start) {
                 let actual = rows
                     .next()
-                    .ok_or_else(|| BlobError("import missing row".into()))?
+                    .ok_or_else(|| BlobError::storage("import missing row".into()))?
                     .map_err(error)?;
                 if actual != row.map_err(error)? {
-                    return Err(BlobError("import row mismatch".into()));
+                    return Err(BlobError::storage("import row mismatch".into()));
                 }
             }
             if rows.next().is_some() {
-                return Err(BlobError("import trailing row or error".into()));
+                return Err(BlobError::storage("import trailing row or error".into()));
             }
         }
         sync(&cloud.path)?;

@@ -2,11 +2,16 @@
 //! never acquires a document catalog, cursor, session or certification lock.
 use super::{Database, Rocks, TABLE};
 use crate::storage::history::{History, Replicated};
-use raft_host::{AdmissionError, Config, Host, Position, ProposalStatus, StateMachine, Status};
+use raft_host::{
+    AdmissionError, Config, Host, HostError, JournalBinding, JournalInspection, JournalPlacement,
+    OrderedEntry, Position, ProposalStatus, StateMachine, Status,
+};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
+use sto_rocksdb::recovery::{Evidence, Inspection};
 use sto_rocksdb::{
     BlockLayout, Command, CommandBody, Error, Mutation, Prepared, RequestId, Result,
 };
@@ -56,27 +61,50 @@ fn storage_position(p: Position) -> sto_rocksdb::Position {
 
 impl StateMachine for Machine {
     fn applied_position(&self) -> Result<Position, String> {
+        self.recovery_position().map_err(|e| e.to_string())
+    }
+    fn recovery_position(&self) -> Result<Position, HostError> {
         self.db
             .applied()
             .map(|p| Position {
                 index: p.index,
                 term: p.term,
             })
-            .map_err(|e| e.to_string())
+            .map_err(application_error)
     }
 
     fn apply(&self, p: Position, bytes: Option<&[u8]>) -> Result<(), String> {
-        let at = storage_position(p);
-        let outcome = match bytes {
-            Some(bytes) => self.db.apply_replication_frame(at, bytes),
-            None => self.db.advance_applied(at),
-        }
-        .map_err(|e| e.to_string())?;
+        self.apply_ordered(p, OrderedEntry::local(bytes))
+            .map_err(|e| e.to_string())
+    }
+    fn apply_ordered(&self, p: Position, entry: OrderedEntry<'_>) -> Result<(), HostError> {
+        let previous = if entry.data().is_none() && p.index > 1 {
+            self.db
+                .entry_fingerprint(p.index - 1)
+                .map_err(application_error)?
+        } else {
+            [0; 32]
+        };
+        let outcome = self
+            .db
+            .apply_ordered_frame(
+                storage_position(p),
+                entry.data(),
+                entry.fingerprint(p, previous),
+            )
+            .map_err(application_error)?;
         // Partial frames and Raft no-ops have no application snapshot.
         if outcome.outcome.is_some() && !outcome.duplicate {
             self.capture(false);
         }
         Ok(())
+    }
+
+    fn restore_checkpoint(&self, path: &Path, at: Position) -> Result<(), HostError> {
+        self.db
+            .validate_checkpoint(path, storage_position(at))
+            .map_err(application_error)?;
+        self.publish(path, at)
     }
 
     fn create_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
@@ -92,16 +120,22 @@ impl StateMachine for Machine {
     }
 
     fn publish_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
+        self.publish(path, at).map_err(|e| e.to_string())
+    }
+}
+
+impl Machine {
+    fn publish(&self, path: &Path, at: Position) -> Result<(), HostError> {
         // STO invalidates a read transaction that spans a generation swap.
         // Drain active reads here, after staging and before selecting the
         // checkpoint. Ordinary Raft application never needs this lock.
         let _exclusive = self
             .generation
             .write()
-            .map_err(|_| "replica generation lock poisoned")?;
+            .map_err(|_| HostError::Storage("replica generation lock poisoned".into()))?;
         self.db
             .publish_checkpoint(path, storage_position(at))
-            .map_err(|e| e.to_string())?;
+            .map_err(application_error)?;
         self.capture(true);
         Ok(())
     }
@@ -112,6 +146,81 @@ pub(crate) struct Group {
     machine: Arc<Machine>,
     confirmed: AtomicU64,
     max_entry: usize,
+}
+
+fn application_error(error: Error) -> HostError {
+    match error {
+        Error::Corruption(reason) => HostError::Corruption(reason),
+        Error::Busy(reason) => HostError::Busy(reason),
+        _ => HostError::Storage(error.to_string()),
+    }
+}
+
+fn journal_error(error: io::Error) -> Error {
+    host_error(error.into())
+}
+
+fn host_error(error: HostError) -> Error {
+    match error {
+        HostError::Corruption(reason) => Error::Corruption(reason),
+        HostError::Busy(reason) => Error::Busy(reason),
+        _ => Error::Storage(error.to_string()),
+    }
+}
+
+/// Take both leases before the separate member-local store opens for writing.
+pub(in crate::storage) fn inspect(
+    path: &Path,
+    config: &Config,
+) -> Result<Option<(Inspection, JournalBinding)>> {
+    if !config.sync_writes {
+        return Err(Error::InvalidState(
+            "replication requires durable Raft writes",
+        ));
+    }
+    let placement = JournalPlacement::Local;
+    placement
+        .preflight(&config.directory, config.create, true)
+        .map_err(journal_error)?;
+    if config.create {
+        if config.directory.try_exists()? || sto_rocksdb::control_path(path).try_exists()? {
+            return Err(Error::Corruption(
+                "replica bootstrap requires a fresh data and journal pair".into(),
+            ));
+        }
+        return Ok(None);
+    }
+    if !path.join("CURRENT").try_exists()? {
+        return Err(Error::InvalidState("missing replica application database"));
+    }
+    let data = Inspection::native(path, config.group, BlockLayout::LargeValues)?;
+    let journal = JournalInspection::replicated(config, &placement, &data.evidence.database_id()?)
+        .map_err(journal_error)?;
+    let p = data.evidence.position()?;
+    if (p.index == 0) != (p.term == 0) {
+        return Err(Error::Corruption("invalid applied journal term".into()));
+    }
+    journal.verify_applied(
+        Position {
+            index: p.index,
+            term: p.term,
+        },
+        |index| data.evidence.fingerprint(index),
+        |cut, path| {
+            let position = storage_position(cut);
+            let image = Evidence::checkpoint(path, config.group, true, position, false)?;
+            if let Some(staged) = data.staged(position)? {
+                if staged.fingerprint(cut.index)? != image.fingerprint(cut.index)? {
+                    return Err(Error::Corruption(
+                        "staged checkpoint history mismatch".into(),
+                    ));
+                }
+            }
+            Ok(move |index| image.fingerprint(index))
+        },
+        journal_error,
+    )?;
+    Ok(Some((data, journal.into_binding())))
 }
 
 impl Database {
@@ -137,29 +246,37 @@ impl Database {
         Arc::clone(&retained.history)
     }
 
-    pub(crate) fn replicated(path: &Path, config: Config) -> Result<(Self, u64)> {
-        if !config.sync_writes {
-            return Err(Error::InvalidState(
-                "replication requires durable Raft writes",
-            ));
-        }
-        if !config.create && !path.join("CURRENT").try_exists()? {
-            return Err(Error::InvalidState("missing replica application database"));
-        }
-        let db = sto_rocksdb::Database::open_with_layout(
-            path,
-            config.group,
-            true,
-            BlockLayout::LargeValues,
-        )?;
+    pub(in crate::storage) fn replicated(
+        path: &Path,
+        config: Config,
+        inspected: Option<(Inspection, JournalBinding)>,
+    ) -> Result<(Self, u64)> {
+        let (db, binding) = match inspected {
+            Some((data, binding)) => (data.reopen(None)?, binding),
+            None => {
+                let db = sto_rocksdb::Database::open_with_layout(
+                    path,
+                    config.group,
+                    true,
+                    BlockLayout::LargeValues,
+                )?;
+                let binding = JournalBinding::fresh(db.database_id()?.to_vec());
+                (db, binding)
+            }
+        };
         let max_entry = config.max_command_bytes;
         let machine = Arc::new(Machine {
             db: Arc::clone(&db),
             generation: RwLock::new(()),
             snapshots: Mutex::default(),
         });
-        let host =
-            Host::start(config, machine.clone()).map_err(|e| Error::Storage(e.to_string()))?;
+        let host = Host::start_bound(
+            config,
+            machine.clone(),
+            &JournalPlacement::Local,
+            Some(binding),
+        )
+        .map_err(host_error)?;
         let group = Group {
             host,
             machine,

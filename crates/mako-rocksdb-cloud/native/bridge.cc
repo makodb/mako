@@ -30,22 +30,28 @@ struct Sdk {
   ~Sdk() { Aws::ShutdownAPI(options); }
 };
 
+// Keep these values in sync with checked() in src/lib.rs. The status code
+// survives the FFI boundary independently of diagnostic text.
+enum class CloudStatus : int { Ok = 0, Io = 1, Corruption = 2, Busy = 3 };
+
 template <class F>
-bool Checked(char* message, size_t capacity, F action) noexcept {
+CloudStatus Checked(char* message, size_t capacity, F action) noexcept {
   try {
     Status s = action();
-    if (s.ok()) return true;
+    if (s.ok()) return CloudStatus::Ok;
     snprintf(message, capacity, "%s", s.ToString().c_str());
+    if (s.IsCorruption()) return CloudStatus::Corruption;
+    if (s.IsBusy()) return CloudStatus::Busy;
   } catch (const std::exception& e) {
     snprintf(message, capacity, "%s", e.what());
   } catch (...) {
     snprintf(message, capacity, "unknown cloud exception");
   }
-  return false;
+  return CloudStatus::Io;
 }
 
 Status Loopback(const char* bucket, const char* prefix, unsigned short port,
-                std::shared_ptr<CloudFileSystem>* out) {
+                std::shared_ptr<CloudFileSystem>* out, bool read_only = false) {
   const char* disabled = std::getenv("AWS_EC2_METADATA_DISABLED");
   if (!disabled || std::string_view(disabled) != "true") {
     return Status::InvalidArgument(
@@ -61,6 +67,7 @@ Status Loopback(const char* bucket, const char* prefix, unsigned short port,
   cfg.dest_bucket = cfg.src_bucket;
   cfg.keep_local_log_files = true;
   cfg.resync_on_open = true;
+  cfg.roll_cloud_manifest_on_open = !read_only;
   cfg.local_sst_file_mode = LocalSstFileMode::kRemotePrimary;
   cfg.create_bucket_if_missing = false;
   cfg.run_purger = false;
@@ -94,15 +101,15 @@ Status Loopback(const char* bucket, const char* prefix, unsigned short port,
 
 // Split the port's DBCloud::Open around ordinary, binding-owned DB::open_cf.
 // The Rust owner holds the environment until the DB and all its handles close.
-extern "C" bool mako_s3_prepare(const char* dir, const char* bucket,
+extern "C" CloudStatus mako_s3_prepare(const char* dir, const char* bucket,
                                 const char* prefix, unsigned short port,
-                                bool fresh, bool journal,
+                                bool fresh, bool journal, bool read_only,
                                 rocksdb_env_t** result, char* error,
                                 size_t size) noexcept {
   return Checked(error, size, [&]() -> rocksdb::Status {
     using namespace rocksdb;
     std::shared_ptr<CloudFileSystem> fs;
-    auto s = Loopback(bucket, prefix, port, &fs);
+    auto s = Loopback(bucket, prefix, port, &fs, read_only);
     if (!s.ok()) return s;
     if (journal) {
       auto local = mako_cloud::JournalFileSystem(std::move(fs));
@@ -115,13 +122,13 @@ extern "C" bool mako_s3_prepare(const char* dir, const char* bucket,
     opts.env = env.get();
     opts.create_if_missing = fresh;
     opts.use_fsync = true;
-    s = fs->SanitizeLocalDirectory(opts, dir, false);
+    s = fs->SanitizeLocalDirectory(opts, dir, read_only);
     if (!s.ok()) return s;
     if (fresh) {
       s = fs->CreateCloudManifest(
           dir, fs->GetCloudFileSystemOptions().new_cookie_on_open);
     } else {
-      s = fs->LoadCloudManifest(dir, false);
+      s = fs->LoadCloudManifest(dir, read_only);
     }
     if (!s.ok()) return s;
     *result = new rocksdb_env_t{env.release(), false};
@@ -129,7 +136,7 @@ extern "C" bool mako_s3_prepare(const char* dir, const char* bucket,
   });
 }
 
-extern "C" bool mako_s3_publish(rocksdb_t* handle, const char* dir, char* error,
+extern "C" CloudStatus mako_s3_publish(rocksdb_t* handle, const char* dir, char* error,
                                 size_t size) noexcept {
   return Checked(error, size, [&]() -> rocksdb::Status {
     auto fs = std::dynamic_pointer_cast<rocksdb::CloudFileSystem>(
@@ -141,14 +148,14 @@ extern "C" bool mako_s3_publish(rocksdb_t* handle, const char* dir, char* error,
   });
 }
 
-extern "C" bool mako_s3_checkpoint(rocksdb_t* handle, const char* dest,
+extern "C" CloudStatus mako_s3_checkpoint(rocksdb_t* handle, const char* dest,
                                    char* error, size_t size) noexcept {
   return Checked(error, size, [&]() {
     return mako_cloud::PortableCheckpoint(handle->rep, dest);
   });
 }
 
-extern "C" bool mako_s3_probe_journal(const char* bucket, const char* prefix,
+extern "C" CloudStatus mako_s3_probe_journal(const char* bucket, const char* prefix,
                                       unsigned short port, char* error,
                                       size_t size) noexcept {
   return Checked(error, size, [&]() -> rocksdb::Status {

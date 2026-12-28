@@ -94,7 +94,7 @@ fn snapshots_and_iterators_keep_the_environment_alive_through_flush_and_close() 
         .unwrap()
         .open(&tmp.path().join("partial"), invalid, true)
         .expect_err("WAL directory must fail to open");
-    assert!(failure.contains("not-a-directory"), "{failure}");
+    assert!(failure.to_string().contains("not-a-directory"), "{failure}");
     assert_eq!(std::fs::read(file).unwrap(), b"keep");
 
     for cycle in 0..3 {

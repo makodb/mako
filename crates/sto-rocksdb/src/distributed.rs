@@ -20,7 +20,7 @@ pub(crate) const PROFILE_VALUE: &[u8] = b"DISTRIBUTED-STO-02";
 pub(crate) const IDENTITY: &[u8] = &[0, 12];
 pub(crate) const BASELINE: &[u8] = &[0, 14];
 const CLOCK: &[u8] = &[0, 13];
-const METADATA: &[u8] = &[0, 10];
+pub(crate) const METADATA: &[u8] = &[0, 10];
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Row {
     pub table: u64,

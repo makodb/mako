@@ -370,6 +370,22 @@ fn tiered_journal_repairs_dirty_members_before_the_first_checkpoint() {
     let node = host(&dir.0, false);
     let apps = cloud_apps(&dir.0);
     assert!(DatabaseGroup::rebuild_dirty(options(&dir.0, false), apps.clone()).is_err());
+    // The last member is dirty, so its ID must be checked independently
+    // against GROUP before the repair can touch the journal or selectors.
+    let manifest = dir.0.join("GROUP");
+    let mut marker = fs::read(&manifest).unwrap();
+    let before = [11, 22, 33].map(|id| generation(&dir.0, id));
+    let log = dir.0.join("log/base");
+    let modified = fs::metadata(&log).unwrap().modified().unwrap();
+    *marker.last_mut().unwrap() ^= 1;
+    fs::write(&manifest, &marker).unwrap();
+    let error = DatabaseGroup::rebuild_dirty(node.clone(), apps.clone()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Corruption, "{error}");
+    assert!(error.to_string().contains("journal database ID mismatch"));
+    assert_eq!([11, 22, 33].map(|id| generation(&dir.0, id)), before);
+    assert_eq!(fs::metadata(&log).unwrap().modified().unwrap(), modified);
+    *marker.last_mut().unwrap() ^= 1;
+    fs::write(manifest, marker).unwrap();
     let (index, _) = DatabaseGroup::rebuild_dirty(node.clone(), apps.clone()).unwrap();
     assert!(index > 0);
     let group = DatabaseGroup::open(node, apps).unwrap();
@@ -592,4 +608,10 @@ fn replica_installs_every_database_and_keeps_its_own_journal_on_failover() {
         assert!(!generation(&follower, 11).starts_with("s3-"));
         check_cloud(&follower, 22, "raft-784-3");
     }
+    // The transferred image came from a different replica. All installed
+    // members must still be bound to replica 3's original journal on disk.
+    drop((a, b, groups));
+    let reopened = start(3, false);
+    let status = reopened.database(22).unwrap().replica_status().unwrap();
+    assert!(status.healthy && status.applied_index >= end, "{status:?}");
 }

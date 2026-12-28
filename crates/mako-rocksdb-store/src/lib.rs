@@ -19,7 +19,16 @@ mod bytes;
 pub use bytes::{BlobError, BlobOp, Blobs, BoundedEntryVisitor, EntryVisitor};
 
 fn error(error: rocksdb::Error) -> BlobError {
-    BlobError(format!("rocksdb: {error}"))
+    let message = format!("rocksdb: {error}");
+    match error.kind() {
+        rocksdb::ErrorKind::Corruption | rocksdb::ErrorKind::ColumnFamilyDropped => {
+            BlobError::corruption(message)
+        }
+        rocksdb::ErrorKind::Busy => {
+            std::io::Error::new(std::io::ErrorKind::WouldBlock, message).into()
+        }
+        _ => BlobError::storage(message),
+    }
 }
 
 /// Durability of each atomic batch.
@@ -103,7 +112,48 @@ pub struct RocksBlobs {
     write_batch_observer: Option<Arc<dyn Fn(WriteBatchHookPoint) + Send + Sync + 'static>>,
 }
 
+fn strict() -> Options {
+    let mut o = Options::default();
+    o.set_use_fsync(true);
+    o.set_paranoid_checks(true);
+    o.set_track_and_verify_wals_in_manifest(true);
+    o.set_wal_recovery_mode(DBRecoveryMode::AbsoluteConsistency);
+    o.set_unordered_write(false);
+    o
+}
+
 impl RocksBlobs {
+    /// Inspect a stopped generation or an immutable checkpoint, including
+    /// pending WAL records. A normal native open can roll the manifest, write
+    /// OPTIONS, rotate LOG or recover a WAL into an SST even without a put.
+    pub fn inspect_checkpoint(path: &Path) -> Result<Self, BlobError> {
+        // Some native open paths create their directory. Refuse an absent
+        // selected generation before calling into the binding.
+        match std::fs::metadata(path.join("CURRENT")) {
+            Ok(meta) if meta.is_file() => {}
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => return Err(BlobError::corruption("missing native CURRENT".into())),
+        }
+        let options = strict();
+        let families = DB::list_cf(&options, path).map_err(error)?;
+        let db = DB::open_cf_for_read_only(&options, path, &families, false).map_err(error)?;
+        Ok(Self::inspection(path, db, families))
+    }
+
+    fn inspection(path: &Path, db: DB, families: Vec<String>) -> Self {
+        Self {
+            path: path.into(),
+            db,
+            #[cfg(feature = "s3-sim")]
+            cloud: None,
+            family_options: Options::default(),
+            families: Mutex::new(families),
+            write: WriteOptions::default(),
+            #[cfg(feature = "test-hooks")]
+            write_batch_observer: None,
+        }
+    }
+
     pub fn property_int_value(&self, name: &str) -> Result<Option<u64>, BlobError> {
         if name == "mako.native-sequence-number" {
             return Ok(Some(self.db.latest_sequence_number()));
@@ -146,24 +196,18 @@ impl RocksBlobs {
     fn open_with_recovery(
         path: &Path,
         durability: Durability,
-        strict: bool,
+        strict_wal: bool,
         create: bool,
         layout: BlockLayout,
     ) -> Result<Self, BlobError> {
         let path = std::path::absolute(path)
-            .map_err(|error| BlobError(format!("database absolute path: {error}")))?;
+            .map_err(|error| BlobError::storage(format!("database absolute path: {error}")))?;
         // Keep the existing buffer, cache and background-thread defaults.
-        let mut options = Options::default();
+        let mut options = strict();
         options.create_if_missing(create);
-        options.set_use_fsync(true);
-        options.set_paranoid_checks(true);
-        options.set_track_and_verify_wals_in_manifest(true);
-        options.set_wal_recovery_mode(if strict {
-            DBRecoveryMode::AbsoluteConsistency
-        } else {
-            DBRecoveryMode::PointInTime
-        });
-        options.set_unordered_write(false);
+        if !strict_wal {
+            options.set_wal_recovery_mode(DBRecoveryMode::PointInTime);
+        }
         let mut write = WriteOptions::default();
         write.set_sync(durability == Durability::Sync);
         write.disable_wal(durability == Durability::None);
@@ -239,7 +283,7 @@ impl RocksBlobs {
         let names = self
             .families
             .lock()
-            .map_err(|_| BlobError("family lock poisoned".into()))?;
+            .map_err(|_| BlobError::storage("family lock poisoned".into()))?;
         let handles = names
             .iter()
             .map(|name| self.family(name))
@@ -280,7 +324,7 @@ impl RocksBlobs {
         #[cfg(feature = "s3-sim")]
         if let Some(lease) = &self.cloud {
             return mako_rocksdb_cloud::checkpoint(&self.db, destination)
-                .map_err(BlobError)
+                .map_err(BlobError::from)
                 .inspect_err(|_| lease.fence());
         }
         rocksdb::checkpoint::Checkpoint::new(&self.db)
@@ -300,7 +344,7 @@ impl RocksBlobs {
     fn family(&self, name: &str) -> Result<Arc<BoundColumnFamily<'_>>, BlobError> {
         self.db
             .cf_handle(name)
-            .ok_or_else(|| BlobError(format!("unknown family {name}")))
+            .ok_or_else(|| BlobError::corruption(format!("unknown family {name}")))
     }
 
     /// Serialize creation with flush so every family belongs to this generation.
@@ -358,20 +402,22 @@ impl Blobs for RocksBlobs {
     /// Compaction may create or remove files during this observation.
     fn disk_usage_bytes(&self) -> Result<Option<u64>, BlobError> {
         let entries = std::fs::read_dir(&self.path)
-            .map_err(|error| BlobError(format!("database disk usage: {error}")))?;
+            .map_err(|error| BlobError::storage(format!("database disk usage: {error}")))?;
         let mut bytes = 0_u64;
         for entry in entries {
-            let entry =
-                entry.map_err(|error| BlobError(format!("database disk usage: {error}")))?;
+            let entry = entry
+                .map_err(|error| BlobError::storage(format!("database disk usage: {error}")))?;
             let metadata = match entry.metadata() {
                 Ok(metadata) => metadata,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(BlobError(format!("database disk usage: {error}"))),
+                Err(error) => {
+                    return Err(BlobError::storage(format!("database disk usage: {error}")))
+                }
             };
             if metadata.is_file() {
                 bytes = bytes
                     .checked_add(metadata.len())
-                    .ok_or_else(|| BlobError("database disk usage overflow".into()))?;
+                    .ok_or_else(|| BlobError::storage("database disk usage overflow".into()))?;
             }
         }
         Ok(Some(bytes))

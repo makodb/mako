@@ -161,6 +161,16 @@ fn quorum_replicates_documents_across_failover_and_restart() {
         (status.checkpoint.index >= cut.index).then_some(())
     });
     assert_eq!(group.status().checkpoint, cut);
+    let reference = group.machine.db.entry_history().unwrap();
+    for node in nodes.iter().flatten() {
+        let db = &node.group().unwrap().machine.db;
+        for entry in &reference[..cut.index as usize] {
+            assert_eq!(
+                db.entry_fingerprint(entry.position.index).unwrap(),
+                entry.fingerprint
+            );
+        }
+    }
     private_rows(&nodes, false);
     drop(nodes);
     let reopen = configs[leader].clone();
@@ -183,4 +193,131 @@ fn quorum_replicates_documents_across_failover_and_restart() {
         .expect("private data is missing");
     assert_eq!(error.code, 2);
     assert!(!db.join("member-local").exists());
+}
+
+#[test]
+fn trimmed_membership_receipt_distinguishes_two_copies_of_a_voter() {
+    use std::{fs, os::unix::fs::symlink};
+
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir(to).unwrap();
+        for e in fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let dest = to.join(e.file_name());
+            let kind = e.file_type().unwrap();
+            if kind.is_dir() {
+                copy(&e.path(), &dest);
+            } else if kind.is_symlink() {
+                symlink(fs::read_link(e.path()).unwrap(), dest).unwrap();
+            } else {
+                fs::copy(e.path(), dest).unwrap();
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    let mut cfg = configs(dir.path()).remove(0);
+    let learners = cfg.peers.split_off(1);
+    cfg.directory = a.join("raft");
+    let voter = Store::open_group(&a, cfg.clone()).unwrap();
+    insert(&voter, 42).unwrap();
+    drop(voter);
+    copy(&a, &b);
+    cfg.create = false;
+    let mut cuts = Vec::new();
+    for (path, learner) in [&a, &b].into_iter().zip(learners) {
+        cfg.directory = path.join("raft");
+        let voter = Store::open_group(path, cfg.clone()).unwrap();
+        primary(&[Some(Arc::clone(&voter))]);
+        let group = voter.group().unwrap();
+        let status = group.status();
+        let proposal = group
+            .host
+            .change_membership_at(
+                status.term,
+                status.membership.index,
+                raft_host::MembershipChange::AddLearner(learner.clone()),
+            )
+            .unwrap();
+        assert_eq!(proposal.wait(PROPOSAL_TIMEOUT), ProposalStatus::Applied);
+        let p = until(|| {
+            let status = group.status();
+            (status.membership.learners == [learner.clone()]
+                && status.applied.index == status.membership.index)
+                .then_some(status.applied)
+        });
+        group.checkpoint().unwrap();
+        assert_eq!(group.status().checkpoint, p);
+        cuts.push((p, group.machine.db.entry_fingerprint(p.index).unwrap()));
+    }
+    assert_eq!(cuts[0].0, cuts[1].0);
+    assert_ne!(cuts[0].1, cuts[1].1);
+    let error = Store::open_group(&a, cfg.clone())
+        .err()
+        .expect("fork at cut");
+    assert_eq!(error.code, 301, "{error}");
+    assert!(
+        error.to_string().contains("journal history mismatch"),
+        "{error}"
+    );
+    cfg.directory = a.join("raft");
+    verify(&[Some(Store::open_group(&a, cfg).unwrap())], 42);
+}
+
+#[test]
+fn foreign_journal_is_refused_before_touching_member_local_or_documents() {
+    use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf};
+
+    fn files(path: &Path, all: &mut BTreeMap<PathBuf, (u64, i64, i64)>) {
+        let m = fs::symlink_metadata(path).unwrap();
+        all.insert(path.into(), (m.ino(), m.ctime(), m.ctime_nsec()));
+        if m.is_dir() {
+            for entry in fs::read_dir(path).unwrap() {
+                files(&entry.unwrap().path(), all);
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = configs(dir.path()).remove(0);
+    cfg.peers.truncate(1);
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    for path in [&a, &b] {
+        cfg.directory = path.join("raft");
+        let store = Store::open_group(path, cfg.clone()).unwrap();
+        insert(&store, 42).unwrap();
+        store.group().unwrap().checkpoint().unwrap();
+    }
+    cfg.create = false;
+    // Same Raft group, member, voter mapping, command and snapshot position.
+    // The document store in A must refuse B's independently created journal.
+    let mut before = BTreeMap::new();
+    files(dir.path(), &mut before);
+    let error = Store::open_group(&a, cfg.clone())
+        .err()
+        .expect("foreign journal");
+    assert_eq!(error.code, 301, "{error}");
+    assert!(
+        error.to_string().contains("journal database ID mismatch"),
+        "{error}"
+    );
+    let mut after = BTreeMap::new();
+    files(dir.path(), &mut after);
+    assert_eq!(before, after);
+    cfg.directory = a.join("raft");
+    let lease = fs::File::open(a.join("documents.mako/LOCK")).unwrap();
+    lease.try_lock().unwrap();
+    let busy = Store::open_group(&a, cfg.clone())
+        .err()
+        .expect("busy database");
+    assert_eq!(busy.code, 24, "{busy}");
+    let mut locked = BTreeMap::new();
+    files(dir.path(), &mut locked);
+    assert_eq!(before, locked);
+    drop(lease);
+    let reopened = Store::open_group(&a, cfg).unwrap();
+    verify(&[Some(reopened)], 42);
 }

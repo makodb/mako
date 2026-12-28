@@ -1,6 +1,6 @@
 use crate::{
     durable::Disk,
-    snapshot::{self, Image, Incoming, Reference},
+    snapshot::{self, Image, Incoming},
     transport::{self, Job, ReplyToken, Tag},
     wire::{Batch, Command, Envelope, Request, Response},
     AdmissionError, Config, Host, HostError, Membership, MembershipChange, Position, Proposal,
@@ -193,6 +193,7 @@ pub(crate) fn start(
     mut cfg: Config,
     machine: Arc<dyn StateMachine>,
     placement: crate::JournalPlacement,
+    binding: Option<crate::JournalBinding>,
 ) -> Result<Host, HostError> {
     cfg.peers.sort_by_key(|p| p.id);
     if cfg.peers.is_empty()
@@ -233,7 +234,7 @@ pub(crate) fn start(
     let handle = std::thread::Builder::new()
         .name(format!("raft-group-{}-{}", cfg.group, cfg.node))
         .spawn(move || {
-            let recovered = recover(&cfg, &*machine, &placement);
+            let recovered = recover(&cfg, &*machine, &placement, binding);
             let Recovered {
                 disk,
                 core,
@@ -252,7 +253,7 @@ pub(crate) fn start(
             {
                 Ok(s) => s,
                 Err(e) => {
-                    let _ = ready.send(Err(e));
+                    let _ = ready.send(Err(HostError::Storage(e)));
                     poll.shutdown();
                     return;
                 }
@@ -391,10 +392,10 @@ pub(crate) fn start(
             if let Some(thread) = shared.thread.lock().take() {
                 let _ = thread.join();
             }
-            Err(HostError::Storage(match result {
+            Err(match result {
                 Ok(Err(e)) => e,
-                _ => "host start interrupted".into(),
-            }))
+                _ => HostError::Storage("host start interrupted".into()),
+            })
         }
     }
 }
@@ -409,45 +410,35 @@ fn recover(
     cfg: &Config,
     machine: &dyn StateMachine,
     placement: &crate::JournalPlacement,
-) -> Result<Recovered, String> {
-    let disk = Disk::open_with_placement(cfg, placement)?;
+    binding: Option<crate::JournalBinding>,
+) -> Result<Recovered, HostError> {
+    let (disk, checked) = Disk::open_bound(cfg, placement, binding)?;
     let saved = &disk.state;
-    let image = match &saved.image {
-        Some(name) => {
-            let bytes = raft_store::images::read(&*disk.fs, &disk.path.join("images"), name)?;
-            let reference: Reference = crate::wire::decode(&bytes)?;
-            if reference.group != cfg.group
-                || reference.position
-                    != (Position {
-                        index: saved.snap_index,
-                        term: saved.snap_term,
-                    })
-            {
-                return Err("durable checkpoint reference disagrees with Raft authority".into());
-            }
-            Some(Image::load(&cfg.directory, reference)?)
-        }
-        None if saved.snap_index != 0 => {
-            return Err("Raft snapshot lacks application generation".into())
-        }
-        None => None,
-    };
-    let mut applied = machine.applied_position()?;
+    let image = checked.image;
+    let membership = checked
+        .membership
+        .ok_or_else(|| HostError::Corruption("missing Raft membership".into()))?;
+    let mut applied = machine.recovery_position()?;
     if applied.index > saved.hard.commit {
-        return Err("application is newer than recoverable committed authority".into());
+        return Err(HostError::Corruption(
+            "application is newer than recoverable committed authority".into(),
+        ));
     }
     if let Some(image) = &image {
         if applied.index <= image.reference.position.index {
-            machine.validate_checkpoint(&image.directory, image.reference.position)?;
-            machine.publish_checkpoint(&image.directory, image.reference.position)?;
-            applied = machine.applied_position()?;
+            machine.restore_checkpoint(&image.directory, image.reference.position)?;
+            applied = machine.recovery_position()?;
             if applied != image.reference.position {
-                return Err("published checkpoint position mismatch".into());
+                return Err(HostError::Corruption(
+                    "published checkpoint position mismatch".into(),
+                ));
             }
         }
     }
     if applied.index < saved.snap_index {
-        return Err("application behind compacted history".into());
+        return Err(HostError::Corruption(
+            "application behind compacted history".into(),
+        ));
     }
     let term = if applied.index == saved.snap_index {
         saved.snap_term
@@ -455,13 +446,14 @@ fn recover(
         saved
             .entries
             .get((applied.index - saved.snap_index - 1) as usize)
-            .ok_or("application prefix absent from log")?
+            .ok_or_else(|| HostError::Corruption("application prefix absent from log".into()))?
             .0
     };
     if applied.term != term {
-        return Err("application applied term disagrees with committed authority".into());
+        return Err(HostError::Corruption(
+            "application applied term disagrees with committed authority".into(),
+        ));
     }
-    let membership = membership_runtime::membership_at(&disk, image.as_ref(), saved.hard.commit)?;
     let mut core = RaftCore::new();
     core.step::<Batch>(
         Event::SetIdentity {
@@ -485,11 +477,17 @@ fn recover(
     // The authoritative WAL vote remains binding even if its candidate has
     // since left the committed voter set. Keep the exact vote and term.
     if !core.restore_with_membership_history(
-        saved.hard.term, saved.hard.vote, saved.hard.commit,
-        saved.snap_index, saved.snap_term as i64, entries_rev, &mut CoreOutput::new(),
-    )
-    {
-        return Err("core refused recovered Raft state".into());
+        saved.hard.term,
+        saved.hard.vote,
+        saved.hard.commit,
+        saved.snap_index,
+        saved.snap_term as i64,
+        entries_rev,
+        &mut CoreOutput::new(),
+    ) {
+        return Err(HostError::Corruption(
+            "core refused recovered Raft state".into(),
+        ));
     }
     if membership.is_voter(cfg.node)
         && !core
@@ -502,21 +500,23 @@ fn recover(
             )
             .into_gates()
     {
-        return Err("core refused Raft membership".into());
+        return Err(HostError::Corruption("core refused Raft membership".into()));
     }
     for index in applied.index + 1..=saved.hard.commit {
         let entry = core
             .raft_log_
             .get(index)
-            .ok_or("committed recovery entry missing")?;
+            .ok_or_else(|| HostError::Corruption("committed recovery entry missing".into()))?;
         let position = Position {
             index,
             term: entry.term() as u64,
         };
-        machine.apply(position, entry.cmd().data())?;
+        entry.cmd().apply(machine, position)?;
         applied = position;
     }
-    machine.verify_recovered(applied)?;
+    machine
+        .verify_recovered(applied)
+        .map_err(HostError::Corruption)?;
     core.step::<Batch>(
         Event::Applied {
             index: applied.index,
@@ -524,7 +524,8 @@ fn recover(
         },
         &mut CoreOutput::new(),
     );
-    snapshot::cleanup(&cfg.directory, image.as_ref(), cfg.sync_writes)?;
+    snapshot::cleanup(&cfg.directory, image.as_ref(), cfg.sync_writes)
+        .map_err(HostError::Storage)?;
     Ok(Recovered {
         disk,
         core,
@@ -1013,7 +1014,8 @@ impl Group {
                         &self.disk,
                         Some(&image),
                         self.disk.state.hard.commit,
-                    )?;
+                    )
+                    .map_err(|e| e.to_string())?;
                     self.membership_scanned = self.disk.state.hard.commit;
                     self.install_membership(membership)?;
                     crash_point(&self.cfg, "snapshot.authority");
@@ -1085,7 +1087,8 @@ impl Group {
                             &self.disk,
                             self.image.as_ref(),
                             self.applied.index,
-                        )?,
+                        )
+                        .map_err(|e| e.to_string())?,
                         reply,
                     ))
                     .map_err(|_| "application worker stopped")?;
@@ -1834,9 +1837,12 @@ fn application_loop(
     let mut incoming: Option<Incoming> = None;
     while let Ok(job) = rx.recv() {
         let message = match job {
-            Application::Apply(position, command) => {
-                Message::Applied(position, machine.apply(position, command.data()))
-            }
+            Application::Apply(position, command) => Message::Applied(
+                position,
+                command
+                    .apply(&*machine, position)
+                    .map_err(|e| e.to_string()),
+            ),
             Application::Create(position, membership, reply) => Message::Created(
                 snapshot::create(
                     &cfg.directory,

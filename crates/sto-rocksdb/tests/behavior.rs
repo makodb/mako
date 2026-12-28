@@ -680,7 +680,7 @@ fn checkpoint_staging_is_not_publication_and_old_snapshots_are_fenced() {
     assert!(
         matches!(
             Database::open(follower_dir.path(), 7, true),
-            Err(Error::Storage(_))
+            Err(Error::Busy(_))
         ),
         "the logical DB remains exclusively owned across generation replacement"
     );

@@ -1,7 +1,9 @@
 //! One host and commit order. A command advances exactly one application's
-//! dense history. Host no-ops advance only the shared position.
+//! dense history. The first member records control entries without row effects.
 use super::*;
-use sha2::{Digest, Sha256};
+use ownership::{corrupt, data_error, journal_error};
+use raft_host::{HostError, JournalBinding};
+use sto_rocksdb::recovery::Inspection;
 
 mod checkpoint;
 
@@ -18,6 +20,18 @@ fn decode(bytes: &[u8]) -> std::result::Result<(u64, &[u8]), String> {
         .and_then(|rest| rest.split_first_chunk::<8>())
         .ok_or("invalid database command envelope")?;
     Ok((u64::from_be_bytes(*id), body))
+}
+
+/// Each ordered entry has one durable receipt. Host-only entries use the
+/// lowest logical member ID, which is fixed by the replicated catalog.
+fn route<'a>(
+    entry: OrderedEntry<'a>,
+    first: Option<&u64>,
+) -> std::result::Result<(u64, Option<&'a [u8]>), String> {
+    match entry.data() {
+        Some(bytes) => decode(bytes).map(|(id, body)| (id, Some(body))),
+        None => Ok((*first.ok_or("empty database group")?, None)),
+    }
 }
 
 struct Cursor {
@@ -51,24 +65,34 @@ impl StateMachine for Machine {
     }
 
     fn apply(&self, p: Position, bytes: Option<&[u8]>) -> std::result::Result<(), String> {
+        self.apply_ordered(p, OrderedEntry::local(bytes))
+            .map_err(|e| e.to_string())
+    }
+
+    fn apply_ordered(
+        &self,
+        p: Position,
+        entry: OrderedEntry<'_>,
+    ) -> std::result::Result<(), HostError> {
         let mut cursor = self.cursor.lock();
         if cursor.position.index.checked_add(1) != Some(p.index)
             || p.term == 0
             || p.term < cursor.position.term
         {
-            return Err("invalid group log position".into());
+            return Err(HostError::Corruption("invalid group log position".into()));
         }
-        if let Some(bytes) = bytes {
-            let (id, body) = decode(bytes)?;
+        {
+            let (id, body) =
+                route(entry, self.states.keys().next()).map_err(HostError::Corruption)?;
             let state = self
                 .states
                 .get(&id)
-                .ok_or("unknown database in group log")?;
+                .ok_or_else(|| HostError::Corruption("unknown database in group log".into()))?;
             let local = Position {
                 index: cursor.local[&id]
                     .index
                     .checked_add(1)
-                    .ok_or("database index exhausted")?,
+                    .ok_or_else(|| HostError::Corruption("database index exhausted".into()))?,
                 term: p.term,
             };
             // A crash can leave each working image a different distance ahead
@@ -77,10 +101,13 @@ impl StateMachine for Machine {
             let present = if cursor.recovering {
                 let index = state.index.lock();
                 if local.index <= index.position.index {
-                    if index.fingerprints.get(&local.index)
-                        != Some(&(local.term, Sha256::digest(body).into()))
-                    {
-                        return Err(format!("database {id} diverges from group log"));
+                    let digest = index
+                        .ordered_fingerprint(local.into(), p, entry)
+                        .map_err(|e| HostError::Corruption(e.to_string()))?;
+                    if index.fingerprints.get(&local.index) != Some(&(local.term, digest)) {
+                        return Err(HostError::Corruption(format!(
+                            "database {id} diverges from group log"
+                        )));
                     }
                     true
                 } else {
@@ -90,7 +117,9 @@ impl StateMachine for Machine {
                 false
             };
             if !present {
-                state.apply(local, Some(body))?;
+                state
+                    .apply_payload(local, p, entry, body)
+                    .map_err(ownership::application_error)?;
             }
             cursor.local.insert(id, local);
         }
@@ -98,14 +127,20 @@ impl StateMachine for Machine {
         Ok(())
     }
 
+    fn restore_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), HostError> {
+        self.validate(path, p)
+            .map_err(ownership::application_error)?;
+        self.install(path, p).map_err(ownership::application_error)
+    }
+
     fn create_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         self.capture(path, p)
     }
     fn validate_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
-        self.validate(path, p)
+        self.validate(path, p).map_err(|e| e.to_string())
     }
     fn publish_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
-        self.install(path, p)
+        self.install(path, p).map_err(|e| e.to_string())
     }
 }
 
@@ -117,6 +152,85 @@ pub(crate) struct Application {
 
 pub(crate) fn journal_identity(root: &Path) -> Result<[u8; 32]> {
     rebuild::journal_identity(&root.join("log"))
+}
+
+/// This vector is private to one replica. The consensus catalog and commands
+/// use only the stable logical member IDs.
+pub(crate) type DatabaseIds = BTreeMap<u64, [u8; 32]>;
+
+fn binding(ids: &DatabaseIds) -> Result<Vec<u8>> {
+    wire::encode(&(TAG, ids))
+}
+
+pub(crate) fn inspect(
+    mode: &mut Mode,
+    placement: &JournalPlacement,
+    catalog: [u8; 32],
+    ids: &DatabaseIds,
+    data: &BTreeMap<u64, Inspection>,
+) -> Result<JournalBinding> {
+    let mut applied = BTreeMap::new();
+    for (&id, db) in data {
+        let view = &db.evidence;
+        if ids.get(&id) != Some(&view.database_id().map_err(data_error)?) {
+            return Err(corrupt(format!(
+                "journal database ID mismatch for member {id}"
+            )));
+        }
+        if view.identity().map_err(data_error)? != Some(wire::encode(&(TAG, catalog, id))?)
+            || view.initial_state_id().map_err(data_error)? != [0; 32]
+        {
+            return Err(corrupt(format!("database {id} group identity mismatch")));
+        }
+        applied.insert(id, ownership::Head::read(view)?.position);
+    }
+    let log = ownership::inspect_journal(mode, placement, catalog, &binding(ids)?)?;
+    let mut local: BTreeMap<_, _> = ids.keys().map(|&id| (id, Position::default())).collect();
+    let mut first = 1;
+    if let Some((p, directory)) = log.checkpoint() {
+        checkpoint::inspect_cut(directory, p, catalog, data, &mut local)?;
+        first = p
+            .index
+            .checked_add(1)
+            .ok_or_else(|| corrupt("group checkpoint overflow"))?;
+    }
+    // Each application advances independently. Check the entire overlap
+    // before replaying even the first missing command for any sibling.
+    for index in first..=log.committed_index() {
+        let (p, entry) = log.command(index).map_err(journal_error)?;
+        let (id, _) = route(entry, ids.keys().next()).map_err(corrupt)?;
+        let pos = local
+            .get_mut(&id)
+            .ok_or_else(|| corrupt("unknown database in journal"))?;
+        pos.index = pos
+            .index
+            .checked_add(1)
+            .ok_or_else(|| corrupt("database index overflow"))?;
+        pos.term = p.term;
+        if applied.get(&id).is_some_and(|head| pos.index <= head.index) {
+            let evidence = &data[&id].evidence;
+            let previous = if entry.data().is_none() {
+                ownership::receipt(evidence, pos.index - 1)?.1
+            } else {
+                [0; 32]
+            };
+            if ownership::receipt(evidence, pos.index)? != (p.term, entry.fingerprint(p, previous))
+            {
+                return Err(corrupt(format!(
+                    "database {id} journal history mismatch at {}",
+                    pos.index
+                )));
+            }
+        }
+    }
+    for (id, head) in applied {
+        if head.index > local[&id].index {
+            return Err(corrupt(format!(
+                "journal behind applied data for database {id}"
+            )));
+        }
+    }
+    Ok(log.into_binding())
 }
 
 fn prepare(catalog: [u8; 32], applications: &BTreeMap<u64, Application>) -> Result<Arc<Machine>> {
@@ -153,9 +267,20 @@ pub(crate) fn start(
     journal: &JournalPlacement,
     catalog: [u8; 32],
     applications: &BTreeMap<u64, Application>,
-) -> Result<()> {
+    checked: Option<JournalBinding>,
+) -> Result<DatabaseIds> {
+    let ids = applications
+        .iter()
+        .map(|(&id, app)| Ok((id, app.persistent.database_id().map_err(engine)?)))
+        .collect::<Result<DatabaseIds>>()?;
+    let expected = binding(&ids)?;
+    let binding = match checked {
+        None => JournalBinding::fresh(expected),
+        Some(b) if b.database() == expected => b,
+        Some(_) => return Err(corrupt("group journal database IDs changed during open")),
+    };
     let machine = prepare(catalog, applications)?;
-    let (host, group) = Driver::start(config, catalog, machine.clone(), journal)?;
+    let (host, group) = Driver::start(config, catalog, machine.clone(), journal, binding)?;
     let result = applications.iter().try_for_each(|(&id, app)| {
         if let Driver::Raft(raft) = &host {
             app.handle
@@ -184,7 +309,7 @@ pub(crate) fn start(
     if result.is_err() {
         host.shutdown();
     }
-    result
+    result.map(|()| ids)
 }
 
 /// Restore from the original stopped journal only. Groups start empty, so
@@ -192,39 +317,43 @@ pub(crate) fn start(
 /// No driver, election or client admission is started in the staging area.
 #[cfg(feature = "s3-sim")]
 pub(crate) fn rebuild_dirty(
-    config: Mode,
+    mut config: Mode,
     journal: &JournalPlacement,
     catalog: [u8; 32],
     root: &Path,
     members: BTreeMap<u64, crate::node::group::Member>,
+    ids: DatabaseIds,
 ) -> Result<(u64, u64)> {
     use crate::node::{group::StoragePlacement, EngineConfig};
     use raft_host::offline;
-    let mode = match config {
-        Mode::Local(mut c) => {
-            c.initial_state = catalog;
-            offline::Mode::Local(c)
-        }
-        Mode::Raft(mut c) => {
-            c.initial_state = catalog;
-            offline::Mode::Replicated(c)
-        }
-    };
-    let log = offline::Log::open_with_placement(mode, journal).map_err(storage)?;
+    // A dirty writer cannot be opened. Use the IDs pinned by GROUP for
+    // those members and verify all still-readable siblings under their locks.
     let mut dirty = BTreeMap::new();
+    let mut clean = BTreeMap::new();
     for (&id, member) in &members {
+        let path = root.join("databases").join(id.to_string());
         if let StoragePlacement::Simulation(base) = &member.placement {
-            let path = root.join("databases").join(id.to_string());
             if let Some(locked) =
-                sto_rocksdb::DirtyGeneration::lock(&path, base).map_err(storage)?
+                sto_rocksdb::DirtyGeneration::lock(&path, base).map_err(data_error)?
             {
                 dirty.insert(id, locked);
+                continue;
             }
         }
+        clean.insert(
+            id,
+            Inspection::open(&path, 0, true, &member.placement).map_err(data_error)?,
+        );
     }
     if dirty.is_empty() {
         return Err(storage("no dirty simulated database generations"));
     }
+    let checked = inspect(&mut config, &journal.existing_only(), catalog, &ids, &clean)?;
+    let mode = match config {
+        Mode::Local(c) => offline::Mode::Local(c),
+        Mode::Raft(c) => offline::Mode::Replicated(c),
+    };
+    let log = offline::Log::open_bound(mode, journal, Some(checked)).map_err(journal_error)?;
 
     let stage = rebuild::Stage::new(root)?;
     let network = Arc::new(crate::rpc::Network::default());
@@ -235,15 +364,25 @@ pub(crate) fn rebuild_dirty(
             masstree: false,
         };
         member.placement = StoragePlacement::Local;
-        applications.insert(id, member.open(network.clone(), &JournalPlacement::Local)?);
+        let db = sto_rocksdb::Database::create_for_rebuild(
+            &stage.0.join(id.to_string()),
+            0,
+            Some(&member.config.native_tables()?),
+            ids[&id],
+        )
+        .map_err(data_error)?;
+        applications.insert(
+            id,
+            member.open(network.clone(), &JournalPlacement::Local, Some(db))?,
+        );
     }
     let machine = prepare(catalog, &applications)?;
-    let committed = log.recover(&*machine).map_err(storage)?;
+    let committed = log.recover(&*machine).map_err(ownership::host_error)?;
     // Authenticate the whole reconstructed cut before touching any selector.
     // Keep the log locked until the final replacement has been published.
     let cut = stage.0.join("verified");
     machine.capture(&cut, committed).map_err(storage)?;
-    machine.validate(&cut, committed).map_err(storage)?;
+    machine.validate(&cut, committed)?;
     for (id, locked) in dirty {
         let p = machine.states[&id].position()?;
         locked
@@ -254,7 +393,7 @@ pub(crate) fn rebuild_dirty(
                     term: p.term,
                 },
             )
-            .map_err(storage)?;
+            .map_err(data_error)?;
     }
     Ok((committed.index, committed.term))
 }

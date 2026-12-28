@@ -2,12 +2,16 @@ use crate::{Membership, Position, StateMachine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 pub(crate) const MEMBERSHIP: &str = "RAFT-HOST-MEMBERSHIP";
 pub(crate) const MANIFEST: &str = "RAFT-HOST-MANIFEST";
+#[cfg(test)]
+thread_local! {
+    pub(crate) static VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct FileEntry {
     pub name: String,
@@ -33,64 +37,88 @@ pub(crate) struct Image {
     pub directory: PathBuf,
     lease: Arc<()>,
 }
+fn invalid(reason: impl ToString) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason.to_string())
+}
+
 impl Image {
-    pub fn exclusively_retained(&self) -> bool {
-        Arc::strong_count(&self.lease) == 1
-    }
-    pub fn load(root: &Path, reference: Reference) -> Result<Self, String> {
-        safe_name(&reference.generation)?;
+    pub(crate) fn from_journal(
+        fs: &dyn raft_store::StoreFs,
+        root: &Path,
+        group: u64,
+        position: Position,
+        name: &str,
+    ) -> io::Result<(Self, Manifest)> {
+        let bytes = raft_store::images::read_checked(fs, &root.join("images"), name)?;
+        let reference: Reference = crate::wire::decode(&bytes).map_err(invalid)?;
+        if reference.group != group || reference.position != position {
+            return Err(invalid("journal checkpoint authority mismatch"));
+        }
+        safe_name(&reference.generation).map_err(invalid)?;
         let image = Self {
             directory: root.join("checkpoints").join(&reference.generation),
             reference,
             lease: Arc::new(()),
         };
-        image.validate()?;
-        Ok(image)
+        let manifest = image.validate()?;
+        Ok((image, manifest))
+    }
+
+    pub fn exclusively_retained(&self) -> bool {
+        Arc::strong_count(&self.lease) == 1
     }
     pub fn manifest(&self) -> Result<Manifest, String> {
+        self.manifest_checked().map_err(err)
+    }
+    pub(crate) fn manifest_checked(&self) -> io::Result<Manifest> {
         let (_, digest) = hash_file(&self.directory.join(MANIFEST))?;
         if digest != self.reference.digest {
-            return Err("checkpoint manifest digest mismatch".into());
+            return Err(invalid("checkpoint manifest digest mismatch"));
         }
-        let manifest: Manifest =
-            bincode::deserialize_from(File::open(self.directory.join(MANIFEST)).map_err(err)?)
-                .map_err(err)?;
+        let manifest: Manifest = bincode::deserialize_from(File::open(
+            self.directory.join(MANIFEST),
+        )?)
+        .map_err(|error| match *error {
+            bincode::ErrorKind::Io(e) if e.kind() != io::ErrorKind::UnexpectedEof => e,
+            malformed => invalid(malformed),
+        })?;
         if manifest.group != self.reference.group || manifest.position != self.reference.position {
-            return Err("checkpoint group/position mismatch".into());
+            return Err(invalid("checkpoint group/position mismatch"));
         }
         Ok(manifest)
     }
-    pub fn membership(&self, _bootstrap: &Membership) -> Result<Membership, String> {
-        let manifest = self.manifest()?;
+    pub(crate) fn read_membership(&self, manifest: &Manifest) -> io::Result<Membership> {
         if !manifest.files.iter().any(|f| f.name == MEMBERSHIP) {
-            return Err("Raft checkpoint lacks membership".into());
+            return Err(invalid("Raft checkpoint lacks membership"));
         }
-        let bytes = fs::read(self.directory.join(MEMBERSHIP)).map_err(err)?;
-        let membership: Membership = crate::wire::decode(&bytes)?;
-        membership.validate()?;
+        let bytes = fs::read(self.directory.join(MEMBERSHIP))?;
+        let membership: Membership = crate::wire::decode(&bytes).map_err(invalid)?;
+        membership.validate().map_err(invalid)?;
         if membership.index > self.reference.position.index {
-            return Err("checkpoint membership exceeds snapshot cut".into());
+            return Err(invalid("checkpoint membership exceeds snapshot cut"));
         }
         Ok(membership)
     }
-    pub fn validate(&self) -> Result<Manifest, String> {
-        let manifest = self.manifest()?;
+    pub fn validate(&self) -> io::Result<Manifest> {
+        #[cfg(test)]
+        VALIDATIONS.set(VALIDATIONS.get() + 1);
+        let manifest = self.manifest_checked()?;
         let mut names = std::collections::BTreeSet::new();
         for entry in &manifest.files {
-            safe_name(&entry.name)?;
+            safe_name(&entry.name).map_err(invalid)?;
             if entry.name == MANIFEST || !names.insert(entry.name.clone()) {
-                return Err("duplicate/reserved checkpoint file".into());
+                return Err(invalid("duplicate/reserved checkpoint file"));
             }
             let actual = hash_file(&self.directory.join(&entry.name))?;
             if actual != (entry.length, entry.digest) {
-                return Err(format!("checkpoint file {} corrupt", entry.name));
+                return Err(invalid(format!("checkpoint file {} corrupt", entry.name)));
             }
         }
         let mut actual_names = std::collections::BTreeSet::new();
         inventory(&self.directory, &self.directory, &mut actual_names)?;
         actual_names.remove(MANIFEST);
         if actual_names != names {
-            return Err("checkpoint has unmanifested files".into());
+            return Err(invalid("checkpoint has unmanifested files"));
         }
         Ok(manifest)
     }
@@ -155,7 +183,7 @@ pub(crate) fn create(
         sync_tree(&directory)?;
         sync_dir(&checkpoints)?;
     }
-    let (_, digest) = hash_file(&directory.join(MANIFEST))?;
+    let (_, digest) = hash_file(&directory.join(MANIFEST)).map_err(err)?;
     Ok(Image {
         directory,
         reference: Reference {
@@ -185,7 +213,7 @@ fn collect(root: &Path, directory: &Path, files: &mut Vec<FileEntry>) -> Result<
             if name == MANIFEST {
                 return Err("reserved checkpoint filename".into());
             }
-            let (length, digest) = hash_file(&path)?;
+            let (length, digest) = hash_file(&path).map_err(err)?;
             files.push(FileEntry {
                 name,
                 length,
@@ -208,23 +236,23 @@ pub(crate) fn safe_name(name: &str) -> Result<(), String> {
     }
     Ok(())
 }
-pub(crate) fn hash_file(path: &Path) -> Result<(u64, [u8; 32]), String> {
-    if !fs::symlink_metadata(path).map_err(err)?.is_file() {
-        return Err("checkpoint path is not a regular file".into());
+pub(crate) fn hash_file(path: &Path) -> io::Result<(u64, [u8; 32])> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(invalid("checkpoint path is not a regular file"));
     }
-    let mut file = File::open(path).map_err(err)?;
+    let mut file = File::open(path)?;
     let mut buffer = vec![0u8; 1 << 20];
     let mut digest = Sha256::new();
     let mut length = 0u64;
     loop {
-        let count = file.read(&mut buffer).map_err(err)?;
+        let count = file.read(&mut buffer)?;
         if count == 0 {
             break;
         }
         digest.update(&buffer[..count]);
         length = length
             .checked_add(count as u64)
-            .ok_or("checkpoint file length overflow")?;
+            .ok_or_else(|| invalid("checkpoint file length overflow"))?;
     }
     Ok((length, digest.finalize().into()))
 }
@@ -348,7 +376,7 @@ impl Incoming {
             }
         }
         let mut actual = std::collections::BTreeSet::new();
-        inventory(&self.image.directory, &self.image.directory, &mut actual)?;
+        inventory(&self.image.directory, &self.image.directory, &mut actual).map_err(err)?;
         actual.remove(MANIFEST);
         if actual != names || self.received.len() != names.len() + 1 {
             return Err("checkpoint has missing or unmanifested files".into());
@@ -358,7 +386,7 @@ impl Incoming {
     pub fn finish(self, machine: &dyn StateMachine, sync_writes: bool) -> Result<Image, String> {
         // Files remain private and have one writer. Hashing each received
         // chunk avoids a second whole-checkpoint read on the staging RPC.
-        // Recovery still independently hashes every persisted image via load().
+        // Recovery independently hashes each persisted image under the journal lease.
         self.validate_received()?;
         if sync_writes {
             sync_tree(&self.image.directory)?;
@@ -437,10 +465,10 @@ fn inventory(
     root: &Path,
     directory: &Path,
     names: &mut std::collections::BTreeSet<String>,
-) -> Result<(), String> {
-    for entry in fs::read_dir(directory).map_err(err)? {
-        let entry = entry.map_err(err)?;
-        let ty = entry.file_type().map_err(err)?;
+) -> io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
         if ty.is_dir() {
             inventory(root, &entry.path(), names)?;
         } else if ty.is_file() {
@@ -448,13 +476,13 @@ fn inventory(
                 entry
                     .path()
                     .strip_prefix(root)
-                    .map_err(err)?
+                    .map_err(invalid)?
                     .to_str()
-                    .ok_or("non UTF-8 checkpoint path")?
+                    .ok_or_else(|| invalid("non UTF-8 checkpoint path"))?
                     .to_owned(),
             );
         } else {
-            return Err("checkpoint contains symlink or special file".into());
+            return Err(invalid("checkpoint contains symlink or special file"));
         }
     }
     Ok(())

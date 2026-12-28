@@ -28,74 +28,64 @@ impl Disk {
         cfg: &Config,
         placement: &crate::JournalPlacement,
     ) -> Result<Self, String> {
+        Self::open_bound(cfg, placement, None)
+            .map(|(disk, _)| disk)
+            .map_err(|e| e.to_string())
+    }
+    pub(crate) fn open_bound(
+        cfg: &Config,
+        placement: &crate::JournalPlacement,
+        binding: Option<crate::JournalBinding>,
+    ) -> std::io::Result<(Self, crate::inspection::Verified)> {
+        let (binding, verified) = crate::JournalBinding::split(binding);
         let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(cfg.sync_writes));
         let mut bootstrap = Membership::default();
-        let resolve = |saved: Option<&[u8]>| -> Result<(Identity, Vec<u8>), String> {
-            // Bootstrap and authority are in the same atomic RocksDB creation
-            // batch. Reopening ignores seeds, never identity or durability.
-            type Authority = (String, u64, u16, [u8; 32], Membership);
-            bootstrap = if let Some(saved) = saved {
-                let (format, group, node, initial, members): Authority =
-                    crate::wire::decode(saved)?;
-                if format != "raft-host/3"
-                    || group != cfg.group
-                    || node != cfg.node
-                    || initial != cfg.initial_state
-                {
-                    return Err("Raft host identity mismatch".into());
-                }
-                members
-            } else {
-                Membership::bootstrap(cfg.peers.clone())?
-            };
-            bootstrap.validate()?;
-            if bootstrap.index != 0
-                || !bootstrap.learners.is_empty()
-                || !bootstrap.removed.is_empty()
-            {
-                return Err("invalid bootstrap membership".into());
-            }
-            let mut original = cfg.clone();
-            original.peers = bootstrap.voters.clone();
-            let identity = Identity {
-                site: cfg.node as u32,
-                partition: cfg.group as u32,
-                fingerprint: fingerprint(&original),
-                format: 0x524c_0001,
-            };
-            let authority: Authority = (
-                "raft-host/3".into(),
-                cfg.group,
-                cfg.node,
-                cfg.initial_state,
-                bootstrap.clone(),
-            );
-            Ok((identity, crate::wire::encode(&authority)?))
-        };
-        let log = RocksLog::open_resolved_with_placement(
+        let log = RocksLog::open_bound(
             &cfg.directory,
             cfg.create,
             cfg.sync_writes,
             placement,
-            resolve,
+            binding,
+            |saved| {
+                let (id, bytes, members) = authority(cfg, saved)?;
+                bootstrap = members;
+                Ok((id, bytes))
+            },
         )?;
         let raw = &log.journal.state;
+        let verified = match verified {
+            Some(checked) => checked,
+            None => crate::inspection::Verified::read(
+                &cfg.directory,
+                cfg.group,
+                raw,
+                Some(bootstrap.clone()),
+            )?,
+        };
         let mut state = SavedState::new(u16::MAX);
         state.hard = raw.hard;
         state.snap_index = raw.snap_index;
         state.snap_term = raw.snap_term;
         state.image = raw.image.clone();
         for (term, bytes) in &raw.entries {
-            state.entries.push((*term, CommandCodec.decode(bytes)?));
+            state.entries.push((
+                *term,
+                CommandCodec
+                    .decode(bytes)
+                    .map_err(crate::inspection::invalid)?,
+            ));
         }
-        Ok(Self {
-            bootstrap,
-            sequence: log.journal.sequence,
-            state,
-            fs,
-            path: cfg.directory.clone(),
-            log,
-        })
+        Ok((
+            Self {
+                bootstrap,
+                sequence: log.journal.sequence,
+                state,
+                fs,
+                path: cfg.directory.clone(),
+                log,
+            },
+            verified,
+        ))
     }
     pub fn persist(
         &mut self,
@@ -156,6 +146,48 @@ impl Disk {
         self.log.journal.flush()
     }
 }
+pub(crate) fn authority(
+    cfg: &Config,
+    saved: Option<&[u8]>,
+) -> Result<(Identity, Vec<u8>, Membership), String> {
+    // Bootstrap and authority are in the same atomic RocksDB creation
+    // batch. Reopening ignores seeds, never identity or durability.
+    type Authority = (String, u64, u16, [u8; 32], Membership);
+    let bootstrap = if let Some(saved) = saved {
+        let (format, group, node, initial, members): Authority = crate::wire::decode(saved)?;
+        if format != "raft-host/3"
+            || group != cfg.group
+            || node != cfg.node
+            || initial != cfg.initial_state
+        {
+            return Err("Raft host identity mismatch".into());
+        }
+        members
+    } else {
+        Membership::bootstrap(cfg.peers.clone())?
+    };
+    bootstrap.validate()?;
+    if bootstrap.index != 0 || !bootstrap.learners.is_empty() || !bootstrap.removed.is_empty() {
+        return Err("invalid bootstrap membership".into());
+    }
+    let mut original = cfg.clone();
+    original.peers = bootstrap.voters.clone();
+    let identity = Identity {
+        site: cfg.node as u32,
+        partition: cfg.group as u32,
+        fingerprint: fingerprint(&original),
+        format: 0x524c_0001,
+    };
+    let authority: Authority = (
+        "raft-host/3".into(),
+        cfg.group,
+        cfg.node,
+        cfg.initial_state,
+        bootstrap.clone(),
+    );
+    Ok((identity, crate::wire::encode(&authority)?, bootstrap))
+}
+
 fn fingerprint(cfg: &Config) -> u64 {
     let mut h = 0xcbf29ce484222325u64;
     for byte in cfg

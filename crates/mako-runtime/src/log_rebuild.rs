@@ -5,7 +5,7 @@ use crate::node::{Config, EngineConfig};
 use raft_host::offline;
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::Write,
     os::unix::fs::DirBuilderExt,
     path::PathBuf,
@@ -23,6 +23,7 @@ pub struct RecoveryIdentity {
     replica: Option<u16>,
     schema: [u8; 32],
     seed: [u8; 32],
+    database: [u8; 32],
     journal: [u8; 32],
     floor: Position,
     prefix: [u8; 32],
@@ -54,6 +55,7 @@ impl Source {
         owner: u32,
         schema: &[u8],
         seed: [u8; 32],
+        database: [u8; 32],
         floor: Position,
         index: &Index,
     ) -> Result<RecoveryIdentity> {
@@ -64,6 +66,7 @@ impl Source {
             replica: self.replica,
             schema: Sha256::digest(schema).into(),
             seed,
+            database,
             journal: self.history()?,
             floor,
             prefix: prefix(index, floor)?,
@@ -77,26 +80,85 @@ impl Source {
 pub(super) fn journal_identity(directory: &Path) -> Result<[u8; 32]> {
     // The log's RocksDB is a distinct database from the application.
     // Its native IDENTITY survives compaction and journal prefix trimming.
-    let id = fs::read(directory.join("base/IDENTITY")).map_err(storage)?;
+    let id = fs::read(directory.join("base/IDENTITY")).map_err(ownership::journal_error)?;
     if id.is_empty() || id.len() > 128 {
-        return Err(storage("invalid native journal identity"));
+        return Err(ownership::corrupt("invalid native journal identity"));
     }
     Ok(Sha256::digest(id).into())
 }
 
-pub(super) fn prefix(index: &Index, floor: Position) -> Result<[u8; 32]> {
-    if floor.index == 0
-        || index.fingerprints.get(&floor.index).map(|(term, _)| *term) != Some(floor.term)
-    {
-        return Err(storage("application does not cover recovery identity"));
-    }
+fn hash_prefix(
+    floor: Position,
+    receipts: impl Iterator<Item = Result<(Position, [u8; 32])>>,
+) -> Result<[u8; 32]> {
     let mut digest = Sha256::new();
-    for (position, (term, fingerprint)) in index.fingerprints.range(..=floor.index) {
-        digest.update(position.to_be_bytes());
-        digest.update(term.to_be_bytes());
+    let mut last = Position::default();
+    for receipt in receipts {
+        let (position, fingerprint) = receipt?;
+        if last.index.checked_add(1) != Some(position.index) {
+            return Err(ownership::corrupt("incomplete application recovery prefix"));
+        }
+        digest.update(position.index.to_be_bytes());
+        digest.update(position.term.to_be_bytes());
         digest.update(fingerprint);
+        last = position;
+    }
+    if floor.index == 0 || last != floor {
+        return Err(ownership::corrupt(
+            "application does not cover recovery identity",
+        ));
     }
     Ok(digest.finalize().into())
+}
+
+pub(super) fn prefix(index: &Index, floor: Position) -> Result<[u8; 32]> {
+    hash_prefix(
+        floor,
+        index
+            .fingerprints
+            .range(..=floor.index)
+            .map(|(&index, &(term, fingerprint))| Ok((Position { index, term }, fingerprint))),
+    )
+}
+
+/// An offline token carries a prefix digest instead of a live data head.
+/// Check it against the immutable checkpoint and the retained commands before
+/// acquiring a writer or creating a recovery destination.
+fn verify_source(
+    journal: &raft_host::JournalInspection,
+    token: &RecoveryIdentity,
+    schema: &[u8],
+) -> Result<()> {
+    if journal.committed_index() < token.floor.index {
+        return Err(ownership::corrupt("journal behind recovery identity"));
+    }
+    let (cut, path) = journal
+        .checkpoint()
+        .ok_or_else(|| ownership::corrupt("rebuild requires a published covering checkpoint"))?;
+    let image = ownership::checkpoint(path, token.owner, true, cut, schema, None)?;
+    let mut previous = [0; 32];
+    let digest = hash_prefix(
+        token.floor,
+        (1..=token.floor.index).map(|index| {
+            let (position, fingerprint) = if index <= cut.index {
+                let (term, digest) = ownership::receipt(&image, index)?;
+                (Position { index, term }, digest)
+            } else {
+                let (position, entry) = journal.command(index).map_err(ownership::journal_error)?;
+                (position, entry.fingerprint(position, previous))
+            };
+            previous = fingerprint;
+            Ok((position, fingerprint))
+        }),
+    )?;
+    if digest != token.prefix
+        || image.initial_state_id().map_err(ownership::data_error)? != token.seed
+    {
+        return Err(ownership::corrupt(
+            "journal history mismatch at recovery identity",
+        ));
+    }
+    Ok(())
 }
 
 impl<C: Into<Mode>> Log<C> {
@@ -119,8 +181,9 @@ impl<C: Into<Mode>> Log<C> {
         }
         let cut = self.checkpoint()?;
         let seed = state.persistent.initial_state_id().map_err(engine)?;
+        let database = state.persistent.database_id().map_err(engine)?;
         let index = state.index.lock();
-        source.capture(state.owner, &state.identity, seed, cut, &index)
+        source.capture(state.owner, &state.identity, seed, database, cut, &index)
     }
 }
 
@@ -146,12 +209,17 @@ fn mode(config: &Config, seed: [u8; 32]) -> Result<Mode> {
     }
 }
 
-fn open_log(mode: Mode, placement: &JournalPlacement) -> Result<offline::Log> {
+fn open_log(
+    mode: Mode,
+    placement: &JournalPlacement,
+    binding: raft_host::JournalBinding,
+) -> Result<offline::Log> {
     let mode = match mode {
         Mode::Local(c) => offline::Mode::Local(c),
         Mode::Raft(c) => offline::Mode::Replicated(c),
     };
-    let log = offline::Log::open_with_placement(mode, placement).map_err(storage)?;
+    let log = offline::Log::open_bound(mode, placement, Some(binding))
+        .map_err(ownership::journal_error)?;
     if log.checkpoint_position().is_none_or(|p| p.index == 0) {
         return Err(storage("rebuild requires a published covering checkpoint"));
     }
@@ -186,49 +254,89 @@ pub fn recovery_identity_with_placements(
     let identity = config.storage_identity()?;
     // Check before opening RocksDB. A native open can recreate a missing
     // IDENTITY, and enrollment must never bless that as the original history.
-    let source = Source::new(&mode(config, [0; 32])?);
-    journal_placement
-        .existing_only()
-        .preflight(&source.directory, false, true)
-        .map_err(storage)?;
-    let journal = source.history()?;
+    let mut mode = mode(config, [0; 32])?;
+    let source = Source::new(&mode);
     let root = &source.directory;
     let data = match &config.engine {
         EngineConfig::RocksDb { directory, .. } => directory.clone(),
         EngineConfig::Masstree => root.with_file_name("data"),
     };
-    if !sto_rocksdb::control_path(&data).join("CURRENT").is_file()
-        || (matches!(placement, sto_rocksdb::Placement::Local) && !data.join("CURRENT").is_file())
+    if !sto_rocksdb::control_path(&data)
+        .join("CURRENT")
+        .try_exists()
+        .map_err(storage)?
+        || (matches!(placement, sto_rocksdb::Placement::Local)
+            && !data.join("CURRENT").try_exists().map_err(storage)?)
     {
         return Err(storage("enrollment requires the original working database"));
     }
-    let db = sto_rocksdb::Database::open_with_placement(
+    let open = ownership::inspect(
+        &mut mode,
+        &journal_placement.existing_only(),
         &data,
-        config.owner.into(),
-        true,
-        &config.native_tables()?,
-        placement,
-    )
-    .map_err(storage)?;
-    if db.distributed_identity().map_err(storage)?.as_deref() != Some(&identity) {
-        return Err(storage("enrollment schema mismatch"));
+        &placement,
+        config.owner,
+        &identity,
+    )?;
+    let journal = open
+        .journal
+        .ok_or_else(|| storage("missing journal binding"))?;
+    let data = open
+        .data
+        .ok_or_else(|| storage("missing enrollment data"))?;
+    let p = data.evidence.position().map_err(ownership::data_error)?;
+    if p.index != journal.committed_index() {
+        return Err(storage("enrollment requires fully applied committed state"));
     }
-    let seed = db.initial_state_id().map_err(storage)?;
-    let log = open_log(mode(config, seed)?, journal_placement)?;
+    let floor = Position {
+        index: p.index,
+        term: p.term,
+    };
+    let index = Index::from_metadata(
+        data.evidence
+            .checkpoint_metadata()
+            .map_err(ownership::data_error)?,
+        crate::application::Position::from(floor).into(),
+        config.owner,
+        true,
+    )
+    .map_err(ownership::corrupt)?;
+    let token = source.capture(
+        config.owner,
+        &identity,
+        data.evidence
+            .initial_state_id()
+            .map_err(ownership::data_error)?,
+        data.evidence.database_id().map_err(ownership::data_error)?,
+        floor,
+        &index,
+    )?;
+    verify_source(&journal, &token, &identity)?;
+    let db = data
+        .reopen(Some(&config.native_tables()?))
+        .map_err(ownership::data_error)?;
+    if db
+        .distributed_identity()
+        .map_err(ownership::data_error)?
+        .as_deref()
+        != Some(&identity)
+    {
+        return Err(ownership::corrupt("enrollment schema mismatch"));
+    }
+    let log = open_log(mode, journal_placement, journal.into_binding())?;
     let committed = log.committed();
-    let applied = db.applied().map_err(storage)?;
+    let applied = db.applied().map_err(ownership::data_error)?;
     if (applied.index, applied.term) != (committed.index, committed.term) {
         return Err(storage("enrollment requires fully applied committed state"));
     }
-    let index = Index::from_metadata(
-        db.distributed_metadata().map_err(storage)?,
-        crate::application::Position::from(committed).into(),
-        config.owner,
-        true,
-    )?;
-    let token = source.capture(config.owner, &identity, seed, committed, &index)?;
-    if token.journal != journal {
-        return Err(storage("journal identity changed during enrollment"));
+    if token.journal != source.history()?
+        || token.floor != committed
+        || token.seed != db.initial_state_id().map_err(ownership::data_error)?
+        || token.database != db.database_id().map_err(ownership::data_error)?
+    {
+        return Err(ownership::corrupt(
+            "journal identity changed during enrollment",
+        ));
     }
     let stage = Stage::new(root.parent().ok_or_else(|| storage("invalid log path"))?)?;
     restore(&stage.0.join("verify"), &log, &token, config, schema)?;
@@ -244,7 +352,10 @@ fn restore(
 ) -> Result<()> {
     // A private, never-started driver satisfies Store's trait contract. Only
     // the locked offline log below may feed commands to this state machine.
-    let db = mako_storage_rocksdb::database(data, config.owner.into(), true).map_err(engine)?;
+    let native =
+        sto_rocksdb::Database::create_for_rebuild(data, config.owner.into(), None, token.database)
+            .map_err(ownership::data_error)?;
+    let db = mako_storage_rocksdb::wrap_database(native).map_err(engine)?;
     let persistent = db.persistent().ok_or_else(|| storage("missing database"))?;
     let store = Store::with_engine(
         config.owner,
@@ -262,7 +373,7 @@ fn restore(
         Default::default(),
     )?;
     cut("staging");
-    let committed = log.recover(&*state).map_err(storage)?;
+    let committed = log.recover(&*state).map_err(ownership::host_error)?;
     state.flush()?;
     let durable = state.persistent.position().map_err(engine)?;
     if state.position()? != committed
@@ -270,7 +381,9 @@ fn restore(
         || state.persistent.initial_state_id().map_err(engine)? != token.seed
         || prefix(&state.index.lock(), token.floor)? != token.prefix
     {
-        return Err(storage("recovered state differs from trusted history"));
+        return Err(ownership::corrupt(
+            "recovered state differs from trusted history",
+        ));
     }
     state.persistent.complete_bootstrap().map_err(engine)?;
     cut("replay");
@@ -284,23 +397,34 @@ fn restore(
         true,
         &config.native_tables()?,
     )
-    .map_err(storage)?;
-    let applied = check.applied().map_err(storage)?;
+    .map_err(ownership::data_error)?;
+    let applied = check.applied().map_err(ownership::data_error)?;
     if (applied.index, applied.term) != (committed.index, committed.term)
-        || check.distributed_identity().map_err(storage)?.as_deref()
+        || check
+            .distributed_identity()
+            .map_err(ownership::data_error)?
+            .as_deref()
             != Some(&config.storage_identity()?)
-        || check.initial_state_id().map_err(storage)? != token.seed
+        || check.initial_state_id().map_err(ownership::data_error)? != token.seed
+        || check.database_id().map_err(ownership::data_error)? != token.database
     {
-        return Err(storage("strict reopen of recovered database failed"));
+        return Err(ownership::corrupt(
+            "strict reopen of recovered database failed",
+        ));
     }
     let index = Index::from_metadata(
-        check.distributed_metadata().map_err(storage)?,
+        check
+            .distributed_metadata()
+            .map_err(ownership::data_error)?,
         crate::application::Position::from(committed).into(),
         config.owner,
         true,
-    )?;
+    )
+    .map_err(ownership::corrupt)?;
     if prefix(&index, token.floor)? != token.prefix {
-        return Err(storage("reopened database differs from trusted history"));
+        return Err(ownership::corrupt(
+            "reopened database differs from trusted history",
+        ));
     }
     Ok(())
 }
@@ -331,43 +455,53 @@ fn sync(path: &Path) -> Result<()> {
         .map_err(storage)
 }
 fn lock(root: &Path) -> Result<File> {
-    let file = OpenOptions::new()
-        .write(true)
-        .read(true)
-        .open(root.join("LOCK"))
-        .map_err(storage)?;
-    file.try_lock().map_err(storage)?;
-    Ok(file)
+    sto_rocksdb::recovery::lock_controller(root).map_err(ownership::data_error)
 }
 
 // The receipt is only for retries of an untouched closed image. Once an
 // ordinary open or a partial import has changed it, use a fresh destination.
 fn sealed_generation(root: &Path) -> Result<(String, [u8; 32])> {
-    let name = fs::read_to_string(root.join("CURRENT")).map_err(storage)?;
+    let name = fs::read_to_string(root.join("CURRENT")).map_err(ownership::journal_error)?;
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-        return Err(storage("invalid rebuilt generation"));
+        return Err(ownership::corrupt("invalid rebuilt generation"));
     }
     let image = root.join(&name);
-    if !image.symlink_metadata().map_err(storage)?.is_dir() || !image.join("CURRENT").is_file() {
-        return Err(storage("rebuilt generation missing"));
+    if !image
+        .symlink_metadata()
+        .map_err(ownership::journal_error)?
+        .is_dir()
+        || !fs::metadata(image.join("CURRENT"))
+            .map_err(ownership::journal_error)?
+            .is_file()
+    {
+        return Err(ownership::corrupt("rebuilt generation missing"));
     }
     let mut entries = fs::read_dir(&image)
-        .map_err(storage)?
+        .map_err(ownership::journal_error)?
         .collect::<std::io::Result<Vec<_>>>()
-        .map_err(storage)?;
+        .map_err(ownership::journal_error)?;
     entries.sort_by_key(|e| e.file_name());
     let mut digest = Sha256::new();
     for entry in entries {
-        if !entry.file_type().map_err(storage)?.is_file() {
-            return Err(storage("unexpected entry in native database"));
+        if !entry
+            .file_type()
+            .map_err(ownership::journal_error)?
+            .is_file()
+        {
+            return Err(ownership::corrupt("unexpected entry in native database"));
         }
         let filename = entry.file_name();
         digest.update((filename.len() as u64).to_be_bytes());
         digest.update(filename.as_encoded_bytes());
-        let mut file = File::open(entry.path()).map_err(storage)?;
-        digest.update(file.metadata().map_err(storage)?.len().to_be_bytes());
-        std::io::copy(&mut file, &mut digest).map_err(storage)?;
-        file.sync_all().map_err(storage)?;
+        let mut file = File::open(entry.path()).map_err(ownership::journal_error)?;
+        digest.update(
+            file.metadata()
+                .map_err(ownership::journal_error)?
+                .len()
+                .to_be_bytes(),
+        );
+        std::io::copy(&mut file, &mut digest).map_err(ownership::journal_error)?;
+        file.sync_all().map_err(ownership::journal_error)?;
     }
     sync(&image)?;
     Ok((name, digest.finalize().into()))
@@ -410,7 +544,7 @@ pub fn rebuild_with_journal(
     importer: impl FnOnce(&Path, Position) -> Result<()>,
 ) -> Result<Position> {
     let schema = config.schema()?;
-    let mode = mode(config, token.seed)?;
+    let mut mode = mode(config, token.seed)?;
     let source = Source::new(&mode);
     if token.version != 1
         || token.owner != config.owner
@@ -419,12 +553,21 @@ pub fn rebuild_with_journal(
         || token.schema != <[u8; 32]>::from(Sha256::digest(config.storage_identity()?))
         || source.history()? != token.journal
     {
-        return Err(storage("rebuild authority or schema mismatch"));
+        return Err(ownership::corrupt("rebuild authority or schema mismatch"));
     }
-    let log = open_log(mode, journal_placement)?;
+    let journal = ownership::inspect_journal(
+        &mut mode,
+        &journal_placement.existing_only(),
+        token.seed,
+        &token.database,
+    )?;
+    verify_source(&journal, token, &config.storage_identity()?)?;
+    let log = open_log(mode, journal_placement, journal.into_binding())?;
     let committed = log.committed();
     if source.history()? != token.journal || committed.index < token.floor.index {
-        return Err(storage("journal changed or behind recovery identity"));
+        return Err(ownership::corrupt(
+            "journal changed or behind recovery identity",
+        ));
     }
     let destination = std::path::absolute(destination).map_err(storage)?;
     let name = destination
@@ -445,15 +588,15 @@ pub fn rebuild_with_journal(
     let (_lock, generation) = if root.try_exists().map_err(storage)? {
         // Finish an interrupted publication only for the identical operation.
         if !root.symlink_metadata().map_err(storage)?.is_dir() {
-            return Err(storage("invalid destination control directory"));
+            return Err(ownership::corrupt("invalid destination control directory"));
         }
         let lock = lock(&root)?;
-        let marker = fs::read(root.join(RECEIPT)).map_err(storage)?;
+        let marker = fs::read(root.join(RECEIPT)).map_err(ownership::journal_error)?;
         let seal = sealed_generation(&root)?;
         if marker != wire::encode(&(token, committed, &seal))? {
-            return Err(storage("destination is not this rebuild"));
+            return Err(ownership::corrupt("destination is not this rebuild"));
         }
-        log.verify_checkpoint().map_err(storage)?;
+        log.verify_checkpoint().map_err(ownership::host_error)?;
         (lock, seal.0)
     } else {
         if destination.symlink_metadata().is_ok() {

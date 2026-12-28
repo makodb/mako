@@ -11,6 +11,16 @@ use crate::{
 use rocksdb::{DBCompressionType, FlushOptions, Options, WriteBatch, WriteOptions, DB};
 use std::{cell::Cell, io, marker::PhantomData, path::Path};
 
+fn read_error(error: rocksdb::Error) -> io::Error {
+    match error.kind() {
+        rocksdb::ErrorKind::Corruption | rocksdb::ErrorKind::ColumnFamilyDropped => {
+            io::Error::new(io::ErrorKind::InvalidData, error)
+        }
+        rocksdb::ErrorKind::Busy => io::Error::new(io::ErrorKind::WouldBlock, error),
+        _ => io::Error::other(error),
+    }
+}
+
 /// A RocksDB base. Not `Sync`; one owner (the applier, or recovery).
 pub struct RocksBase {
     db: DB,
@@ -27,12 +37,26 @@ impl RocksBase {
     }
 
     pub fn open_with_sync_writes(path: &Path, create: bool, sync_writes: bool) -> io::Result<Self> {
-        Self::open_policy(path, create, sync_writes, false, &JournalPlacement::Local)
+        Self::open_policy(
+            path,
+            create,
+            sync_writes,
+            false,
+            &JournalPlacement::Local,
+            false,
+        )
     }
 
     /// Shared local/Raft log: RocksDB WAL owns the persistence barrier.
     pub fn open_journal(path: &Path, create: bool, sync_writes: bool) -> io::Result<Self> {
-        Self::open_policy(path, create, sync_writes, true, &JournalPlacement::Local)
+        Self::open_policy(
+            path,
+            create,
+            sync_writes,
+            true,
+            &JournalPlacement::Local,
+            false,
+        )
     }
 
     pub(crate) fn placed_journal(
@@ -41,7 +65,15 @@ impl RocksBase {
         sync_writes: bool,
         bound: &JournalPlacement,
     ) -> io::Result<Self> {
-        Self::open_policy(path, create, sync_writes, true, bound)
+        Self::open_policy(path, create, sync_writes, true, bound, false)
+    }
+
+    pub(crate) fn inspect_journal(
+        path: &Path,
+        sync_writes: bool,
+        bound: &JournalPlacement,
+    ) -> io::Result<Self> {
+        Self::open_policy(path, false, sync_writes, true, bound, true)
     }
 
     fn open_policy(
@@ -50,6 +82,7 @@ impl RocksBase {
         sync_writes: bool,
         journal: bool,
         bound: &JournalPlacement,
+        read_only: bool,
     ) -> io::Result<Self> {
         let mut options = Options::default();
         options.create_if_missing(create);
@@ -59,7 +92,10 @@ impl RocksBase {
         options.set_max_write_buffer_number(4);
         options.set_compression_type(DBCompressionType::None);
         let db = match bound {
-            JournalPlacement::Local => DB::open(&options, path).map_err(io::Error::other)?,
+            JournalPlacement::Local if read_only => {
+                DB::open_for_read_only(&options, path, false).map_err(read_error)?
+            }
+            JournalPlacement::Local => DB::open(&options, path).map_err(read_error)?,
             #[cfg(feature = "s3-sim")]
             JournalPlacement::Simulation(scope) | JournalPlacement::ReopenSimulation(scope) => {
                 if !journal || !sync_writes {
@@ -69,9 +105,11 @@ impl RocksBase {
                 options.set_paranoid_checks(true);
                 options.set_track_and_verify_wals_in_manifest(true);
                 options.set_wal_recovery_mode(rocksdb::DBRecoveryMode::AbsoluteConsistency);
-                scope
-                    .open_journal(path, options, create)
-                    .map_err(io::Error::other)?
+                if read_only {
+                    scope.inspect_journal(path, options)
+                } else {
+                    scope.open_journal(path, options, create)
+                }?
             }
         };
         let mut wopts = WriteOptions::default();
@@ -117,7 +155,7 @@ impl Base for RocksBase {
     }
 
     fn get(&self, key: &[u8]) -> io::Result<Option<Vec<u8>>> {
-        self.db.get(key).map_err(io::Error::other)
+        self.db.get(key).map_err(read_error)
     }
 
     fn scan(&self, prefix: &[u8]) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>> {
@@ -131,7 +169,7 @@ impl Base for RocksBase {
             out.push((key.to_vec(), value.to_vec()));
             iterator.next();
         }
-        iterator.status().map_err(io::Error::other)?;
+        iterator.status().map_err(read_error)?;
         Ok(out)
     }
 }

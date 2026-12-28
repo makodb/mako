@@ -3,13 +3,16 @@
 //! Admission is not commitment. Only `Applied` is a successful write; losing
 //! leadership after an append yields `Unknown`, never an invented abort.
 mod durable;
+mod inspection;
 mod local;
 pub mod offline;
+pub use inspection::{JournalBinding, JournalInspection};
 pub use local::{LocalConfig, LocalHost};
 pub use raft_store::journal::JournalPlacement;
 mod membership;
 mod membership_core;
 pub use membership::{Membership, MembershipChange};
+pub use wire::OrderedEntry;
 mod runtime;
 mod snapshot;
 mod transport;
@@ -48,6 +51,23 @@ pub trait StateMachine: Send + Sync + 'static {
         Ok(())
     }
     fn apply(&self, position: Position, command: Option<&[u8]>) -> Result<(), String>;
+    /// Hosts with durable application receipts must retain the ordered entry,
+    /// even when the application has no operation to execute.
+    fn apply_ordered(&self, position: Position, entry: OrderedEntry<'_>) -> Result<(), HostError> {
+        self.apply(position, entry.data())
+            .map_err(HostError::Storage)
+    }
+    /// Typed recovery hooks let native applications preserve a lock conflict
+    /// or damaged generation through the host's startup thread.
+    fn recovery_position(&self) -> Result<Position, HostError> {
+        self.applied_position().map_err(HostError::Storage)
+    }
+    fn restore_checkpoint(&self, path: &Path, at: Position) -> Result<(), HostError> {
+        self.validate_checkpoint(path, at)
+            .map_err(HostError::Storage)?;
+        self.publish_checkpoint(path, at)
+            .map_err(HostError::Storage)
+    }
     fn create_checkpoint(&self, destination: &Path, position: Position) -> Result<(), String>;
     fn validate_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;
     fn publish_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;
@@ -158,6 +178,19 @@ pub enum HostError {
     Timeout,
     Unknown,
     Storage(String),
+    Busy(String),
+    Corruption(String),
+}
+impl From<std::io::Error> for HostError {
+    fn from(error: std::io::Error) -> Self {
+        match error.kind() {
+            std::io::ErrorKind::InvalidData | std::io::ErrorKind::NotFound => {
+                Self::Corruption(error.to_string())
+            }
+            std::io::ErrorKind::WouldBlock => Self::Busy(error.to_string()),
+            _ => Self::Storage(error.to_string()),
+        }
+    }
 }
 impl std::fmt::Display for HostError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -281,7 +314,16 @@ impl Host {
         machine: Arc<dyn StateMachine>,
         placement: &JournalPlacement,
     ) -> Result<Self, HostError> {
-        runtime::start(config, machine, placement.clone())
+        Self::start_bound(config, machine, placement, None)
+    }
+    /// Preserve the journal lease held while verifying a durable application.
+    pub fn start_bound(
+        config: Config,
+        machine: Arc<dyn StateMachine>,
+        placement: &JournalPlacement,
+        binding: Option<JournalBinding>,
+    ) -> Result<Self, HostError> {
+        runtime::start(config, machine, placement.clone(), binding)
     }
     pub fn status(&self) -> Status {
         self.shared.status.lock().clone()

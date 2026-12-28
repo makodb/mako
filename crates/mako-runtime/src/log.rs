@@ -10,7 +10,7 @@ use crate::{
     wire::{self, Error, ErrorCode, Result},
 };
 use parking_lot::Mutex;
-use raft_host::{Host, JournalPlacement, Position, ProposalStatus, StateMachine};
+use raft_host::{Host, JournalPlacement, OrderedEntry, Position, ProposalStatus, StateMachine};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -29,6 +29,8 @@ use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 #[cfg(feature = "rocksdb-engine")]
 pub(crate) mod group;
 mod materialization;
+#[path = "log_ownership.rs"]
+pub(crate) mod ownership;
 pub use materialization::Options as MaterializationOptions;
 #[path = "log_rebuild.rs"]
 mod rebuild;
@@ -297,7 +299,8 @@ impl State {
             application.position().map_err(engine)?,
             self.owner,
             self.durable_transactions,
-        )?;
+        )
+        .map_err(ownership::corrupt)?;
         let ids = application
             .table_ids()
             .map_err(engine)?
@@ -358,6 +361,7 @@ impl State {
             )
             .map_err(engine)?;
         Index::from_metadata(metadata, position, self.owner, self.durable_transactions)
+            .map_err(ownership::corrupt)
     }
     fn transaction(&self, id: TransactionId) -> Result<Option<Entry>> {
         Ok(self.index.lock().transactions.get(&id).cloned())
@@ -389,29 +393,32 @@ impl State {
         gate.fault = Some(error.to_string());
         self.faulted.store(true, Ordering::Release);
     }
-}
-impl StateMachine for State {
-    fn applied_position(&self) -> std::result::Result<Position, String> {
-        self.position().map_err(|error| error.to_string())
-    }
-    fn apply(&self, p: Position, bytes: Option<&[u8]>) -> std::result::Result<(), String> {
+
+    fn apply_payload(
+        &self,
+        p: Position,
+        shared: Position,
+        entry: OrderedEntry<'_>,
+        bytes: Option<&[u8]>,
+    ) -> Result<()> {
         let mut gate = self.gate.lock();
         let result = (|| {
             self.ensure(&gate)?;
             let Some(bytes) = bytes else {
                 let mut index = self.index.lock();
-                let change = index.no_op(p.into())?;
+                let fingerprint = index.ordered_fingerprint(p.into(), shared, entry)?;
+                let change = index.no_op(p.into(), fingerprint)?;
                 self.persist(&mut gate, index.position, &change)?;
                 index.publish(change);
                 return Ok(());
             };
-            let command: JournalCommand = wire::decode(bytes)?;
+            let command: JournalCommand = wire::decode(bytes).map_err(ownership::corrupt)?;
             if command.version != 2
                 || command.incarnation == 0
                 || command.sequence == 0
                 || command.record.transaction().durable != self.durable_transactions
             {
-                return Err(storage("invalid transaction log record"));
+                return Err(ownership::corrupt("invalid transaction log record"));
             }
             if let Record::Prepare { rows, .. } = &command.record {
                 for row in rows {
@@ -430,7 +437,7 @@ impl StateMachine for State {
             let mut index = self.index.lock();
             let change = index.journal(
                 p.into(),
-                bytes,
+                index.ordered_fingerprint(p.into(), shared, entry)?,
                 self.owner,
                 self.durable_transactions,
                 &command.record,
@@ -452,7 +459,33 @@ impl StateMachine for State {
         if let Err(error) = &result {
             self.fail(&mut gate, error);
         }
-        result.map_err(|error| error.to_string())
+        result
+    }
+}
+impl StateMachine for State {
+    fn applied_position(&self) -> std::result::Result<Position, String> {
+        self.position().map_err(|error| error.to_string())
+    }
+    fn apply(&self, p: Position, bytes: Option<&[u8]>) -> std::result::Result<(), String> {
+        self.apply_ordered(p, OrderedEntry::local(bytes))
+            .map_err(|e| e.to_string())
+    }
+    fn apply_ordered(
+        &self,
+        p: Position,
+        entry: OrderedEntry<'_>,
+    ) -> std::result::Result<(), raft_host::HostError> {
+        self.apply_payload(p, p, entry, entry.data())
+            .map_err(ownership::application_error)
+    }
+    fn restore_checkpoint(
+        &self,
+        path: &Path,
+        p: Position,
+    ) -> std::result::Result<(), raft_host::HostError> {
+        self.checkpoint_index(path, p)
+            .map_err(ownership::application_error)?;
+        self.publish(path, p).map_err(ownership::application_error)
     }
     fn create_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         let mut gate = self.gate.lock();
@@ -484,6 +517,11 @@ impl StateMachine for State {
             .map_err(|e| e.to_string())
     }
     fn publish_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
+        self.publish(path, p).map_err(|error| error.to_string())
+    }
+}
+impl State {
+    fn publish(&self, path: &Path, p: Position) -> Result<()> {
         let mut gate = self.gate.lock();
         let result = (|| {
             self.ensure(&gate)?;
@@ -503,7 +541,7 @@ impl StateMachine for State {
         if let Err(error) = &result {
             self.fail(&mut gate, error);
         }
-        result.map_err(|error| error.to_string())
+        result
     }
 }
 /// Both modes submit identical commands and apply them through the same state machine.
@@ -540,6 +578,7 @@ impl Driver {
         initial_state: [u8; 32],
         machine: Arc<dyn StateMachine>,
         placement: &JournalPlacement,
+        binding: raft_host::JournalBinding,
     ) -> Result<(Self, Option<u64>)> {
         Ok(match config {
             Mode::Raft(mut config) => {
@@ -547,7 +586,8 @@ impl Driver {
                 let group = config.group;
                 (
                     Driver::Raft(
-                        Host::start_with_placement(config, machine, placement).map_err(storage)?,
+                        Host::start_bound(config, machine, placement, Some(binding))
+                            .map_err(ownership::host_error)?,
                     ),
                     Some(group),
                 )
@@ -556,8 +596,13 @@ impl Driver {
                 config.initial_state = initial_state;
                 (
                     Driver::Local(
-                        raft_host::LocalHost::start_with_placement(config, machine, placement)
-                            .map_err(storage)?,
+                        raft_host::LocalHost::start_bound(
+                            config,
+                            machine,
+                            placement,
+                            Some(binding),
+                        )
+                        .map_err(ownership::host_error)?,
                     ),
                     None,
                 )
@@ -609,6 +654,10 @@ struct Binding {
     state: Arc<State>,
     group: Option<u64>,
     flusher: Mutex<Option<materialization::Flusher>>,
+}
+pub(crate) struct Backing {
+    pub application: Arc<dyn mako_storage_api::PersistentApplication>,
+    pub checked: Option<raft_host::JournalBinding>,
 }
 /// Shared implementation behind the typed local and replicated logs.
 pub struct Log<C> {
@@ -667,44 +716,75 @@ impl<C: Into<Mode>> Log<C> {
         backing: Arc<dyn mako_storage_api::PersistentApplication>,
         limits: MaterializationOptions,
     ) -> Result<()> {
+        let backing = Backing {
+            application: backing,
+            checked: None,
+        };
         self.start_backing(config, store, schema, identity, Some(backing), limits)
     }
-    fn start_backing(
+    pub(crate) fn start_backing(
         &self,
         config: C,
         store: &Arc<Store>,
         schema: Arc<Schema>,
         identity: Vec<u8>,
-        backing: Option<Arc<dyn mako_storage_api::PersistentApplication>>,
+        backing: Option<Backing>,
         limits: MaterializationOptions,
     ) -> Result<()> {
         if self.binding.get().is_some() {
             return Err(storage("transaction log already started"));
         }
-        let config = config.into();
+        let mut config = config.into();
         let sync_writes = match &config {
             Mode::Local(config) => config.sync_writes,
             Mode::Raft(config) => config.sync_writes,
         };
         let limits = limits.validate()?;
-        let persistent = match backing.or_else(|| store.database.persistent()) {
-            Some(application) => application,
+        let Backing {
+            application: persistent,
+            checked,
+        } = match backing.or_else(|| {
+            store.database.persistent().map(|application| Backing {
+                application,
+                checked: None,
+            })
+        }) {
+            Some(backing) => backing,
             None => {
-                let (log_path, create) = match &config {
-                    Mode::Local(c) => (&c.directory, c.create),
-                    Mode::Raft(c) => (&c.directory, c.create),
-                };
-                let data = log_path.with_extension("data");
-                if !(data.join("CURRENT").exists()
-                    || sto_rocksdb::control_path(&data).join("CURRENT").exists())
-                    && (!create || log_path.exists())
-                {
-                    return Err(storage("native RocksDB data image missing; restore current-format data and log together"));
+                let data = match &config {
+                    Mode::Local(c) => &c.directory,
+                    Mode::Raft(c) => &c.directory,
                 }
-                mako_storage_rocksdb::backing(&data, store.owner.into(), sync_writes)
-                    .map_err(engine)?
+                .with_extension("data");
+                let open = ownership::inspect(
+                    &mut config,
+                    &self.placement,
+                    &data,
+                    &sto_rocksdb::Placement::Local,
+                    store.owner,
+                    &identity,
+                )?;
+                let application = match open.data {
+                    Some(inspected) => mako_storage_rocksdb::wrap_backing(
+                        inspected.reopen(None).map_err(ownership::data_error)?,
+                    ),
+                    None => mako_storage_rocksdb::backing(&data, store.owner.into(), sync_writes)
+                        .map_err(engine)?,
+                };
+                Backing {
+                    application,
+                    checked: open.journal.map(raft_host::JournalInspection::into_binding),
+                }
             }
         };
+        let binding = ownership::bind(
+            &mut config,
+            &self.placement,
+            checked,
+            &*persistent,
+            store.owner,
+            &identity,
+        )?;
         let recovery = rebuild::Source::new(&config);
         let state = State::prepare(
             store,
@@ -716,7 +796,13 @@ impl<C: Into<Mode>> Log<C> {
             Default::default(),
         )?;
         let initial_state = state.persistent.initial_state_id().map_err(engine)?;
-        let (host, group) = Driver::start(config, initial_state, state.clone(), &self.placement)?;
+        let (host, group) = Driver::start(
+            config,
+            initial_state,
+            state.clone(),
+            &self.placement,
+            binding,
+        )?;
         if let Driver::Raft(host) = &host {
             store
                 .raft

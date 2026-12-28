@@ -5,10 +5,17 @@ use crate::{
     base::{self, Base, Op},
     Hard, Identity, Record, SavedState,
 };
+use std::io;
+
+fn invalid(reason: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason.into())
+}
 
 pub const FORMAT: &[u8] = b"mako-rocks-log/1";
 pub const KEY_FORMAT: &[u8] = b"f";
 pub const KEY_AUTHORITY: &[u8] = b"a";
+/// Opaque ownership of the local application(s), separate from Raft identity.
+const KEY_DATABASE: &[u8] = b"d";
 /// Opaque application record, including its envelope. Independent of STO.
 pub const MAX_PAYLOAD: usize = (32 << 20) + (64 << 10);
 
@@ -51,14 +58,41 @@ pub struct Journal {
     pub state: SavedState<Vec<u8>>,
     failed: bool,
 }
+
+/// The complete retained range belongs to the lease that read it. Do not
+/// repeat the native scan when transferring that lease to the writer.
+struct Recovered {
+    sequence: u64,
+    state: SavedState<Vec<u8>>,
+}
+
+impl Recovered {
+    fn read(base: &dyn Base, identity: &Identity) -> io::Result<Self> {
+        if base.get(base::KEY_HARD)?.is_none_or(|v| v.len() != 18) {
+            return Err(invalid("log hard state is missing or malformed"));
+        }
+        let (sequence, state) = base::load_checked(base, identity, u16::MAX)?;
+        validate_state(&state).map_err(invalid)?;
+        Ok(Self { sequence, state })
+    }
+}
+
 impl Journal {
     pub fn create(
-        mut base: Box<dyn Base>,
+        base: Box<dyn Base>,
         identity: &Identity,
         authority: &[u8],
     ) -> Result<Self, String> {
-        if !base.scan(b"").map_err(|e| e.to_string())?.is_empty() {
-            return Err("log is not empty".into());
+        Self::create_bound(base, identity, authority, None).map_err(|e| e.to_string())
+    }
+    fn create_bound(
+        mut base: Box<dyn Base>,
+        identity: &Identity,
+        authority: &[u8],
+        database: Option<&[u8]>,
+    ) -> io::Result<Self> {
+        if !base.scan(b"")?.is_empty() {
+            return Err(invalid("log is not empty"));
         }
         let initial = Record {
             hard: Some(Hard {
@@ -73,33 +107,48 @@ impl Journal {
             Op::Put(KEY_FORMAT.to_vec(), FORMAT.to_vec()),
             Op::Put(KEY_AUTHORITY.to_vec(), authority.to_vec()),
         ];
+        if let Some(database) = database {
+            ops.push(Op::Put(KEY_DATABASE.to_vec(), database.to_vec()));
+        }
         base::ops_for(&initial, 0, &mut 0, &mut ops);
-        base.persist(&ops).map_err(|e| e.to_string())?;
-        Self::open(base, identity, authority)
+        base.persist(&ops)?;
+        Self::open_checked(base, identity, authority, None)
+    }
+    fn database_binding(&self) -> std::io::Result<Option<Vec<u8>>> {
+        self.base.get(KEY_DATABASE)
     }
     pub fn open(
         base: Box<dyn Base>,
         identity: &Identity,
         authority: &[u8],
     ) -> Result<Self, String> {
-        if base.get(KEY_FORMAT).map_err(|e| e.to_string())?.as_deref() != Some(FORMAT)
-            || base
-                .get(KEY_AUTHORITY)
-                .map_err(|e| e.to_string())?
-                .as_deref()
-                != Some(authority)
+        Self::open_checked(base, identity, authority, None).map_err(|e| e.to_string())
+    }
+
+    fn open_checked(
+        base: Box<dyn Base>,
+        identity: &Identity,
+        authority: &[u8],
+        checked: Option<Recovered>,
+    ) -> io::Result<Self> {
+        if base.get(KEY_FORMAT)?.as_deref() != Some(FORMAT)
+            || base.get(KEY_AUTHORITY)?.as_deref() != Some(authority)
         {
-            return Err("log format, authority or durability policy mismatch".into());
+            return Err(invalid(
+                "log format, authority or durability policy mismatch",
+            ));
         }
-        if base
-            .get(base::KEY_HARD)
-            .map_err(|e| e.to_string())?
-            .is_none_or(|v| v.len() != 18)
-        {
-            return Err("log hard state is missing or malformed".into());
-        }
-        let (sequence, state) = base::load(&*base, identity, u16::MAX)?;
-        validate_state(&state)?;
+        let Recovered { sequence, state } = match checked {
+            Some(saved) => {
+                if base.get(base::KEY_ID)? != Some(base::identity_bytes(identity))
+                    || base.get(base::KEY_C)?.as_deref() != Some(&saved.sequence.to_le_bytes())
+                {
+                    return Err(invalid("journal identity or sequence changed during open"));
+                }
+                saved
+            }
+            None => Recovered::read(&*base, identity)?,
+        };
         Ok(Self {
             base,
             sequence,
@@ -239,6 +288,10 @@ fn validate_record(state: &SavedState<Vec<u8>>, record: &Record<Vec<u8>>) -> Res
 mod placement;
 #[cfg(feature = "rocksdb")]
 pub use placement::JournalPlacement;
+#[cfg(feature = "rocksdb")]
+mod inspection;
+#[cfg(feature = "rocksdb")]
+pub use inspection::{Binding, Inspection};
 
 /// The physical store owns its directory lock through every append and replay.
 #[cfg(feature = "rocksdb")]
@@ -286,63 +339,71 @@ impl RocksLog {
         create: bool,
         sync: bool,
         placement: &JournalPlacement,
-        mut resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
+        resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
     ) -> Result<Self, String> {
+        Self::open_bound(path, create, sync, placement, None, resolve).map_err(|e| e.to_string())
+    }
+
+    pub fn open_bound(
+        path: &std::path::Path,
+        create: bool,
+        sync: bool,
+        placement: &JournalPlacement,
+        binding: Option<Binding>,
+        mut resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
+    ) -> io::Result<Self> {
         use crate::base::Base;
         use std::fs;
-        let error = |e: std::io::Error| e.to_string();
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(std::path::Path::new("."));
         if create {
-            fs::create_dir_all(parent).map_err(error)?;
+            fs::create_dir_all(parent)?;
         }
         let name = path
             .file_name()
-            .ok_or("log needs a directory name")?
+            .ok_or_else(|| invalid("log needs a directory name"))?
             .to_string_lossy();
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(parent.join(format!(".{name}.lock")))
-            .map_err(error)?;
-        lock.try_lock()
-            .map_err(|e| format!("log directory is locked: {e}"))?;
-        if path.join("wal").exists() {
-            return Err("legacy segmented WAL requires offline format conversion; existing data was retained".into());
+        let (lock, database, checked) = inspection::acquire(path, binding)?;
+        if path.join("wal").try_exists()? {
+            return Err(invalid("legacy segmented WAL requires offline format conversion; existing data was retained"));
         }
         placement.preflight(path, create, sync)?;
-        let policy: &[u8] = if sync { b"\nsync" } else { b"\nasync" };
-        if !path.exists() {
+        let policy = inspection::policy(sync);
+        if !path.try_exists()? {
             if !create {
-                return Err("log missing; creation must be explicit".into());
+                return Err(invalid("log missing; creation must be explicit"));
             }
-            let (identity, mut authority) = resolve(None)?;
+            let (identity, mut authority) = resolve(None).map_err(invalid)?;
             authority.extend_from_slice(policy);
             let side = parent.join(format!(".{name}.creating"));
-            if side.exists() {
-                fs::remove_dir_all(&side).map_err(error)?;
+            if side.try_exists()? {
+                fs::remove_dir_all(&side)?;
             }
-            fs::create_dir(&side).map_err(error)?;
-            fs::create_dir(side.join("images")).map_err(error)?;
-            let fresh = placement.fresh().map_err(error)?;
+            fs::create_dir(&side)?;
+            fs::create_dir(side.join("images"))?;
+            let fresh = placement.fresh()?;
             {
-                let base =
-                    crate::rocks::RocksBase::placed_journal(&side.join("base"), true, sync, &fresh)
-                        .map_err(error)?;
-                let mut journal = Journal::create(Box::new(base), &identity, &authority)?;
+                let base = crate::rocks::RocksBase::placed_journal(
+                    &side.join("base"),
+                    true,
+                    sync,
+                    &fresh,
+                )?;
+                let mut journal = Journal::create_bound(
+                    Box::new(base),
+                    &identity,
+                    &authority,
+                    database.as_deref(),
+                )?;
                 // Creation always persists the format/identity, including in
                 // explicitly weak async mode, before publishing the directory.
-                journal.flush()?;
+                journal.flush().map_err(io::Error::other)?;
             }
-            fresh.publish(&side).map_err(error)?;
-            fs::File::open(&side)
-                .and_then(|f| f.sync_all())
-                .map_err(error)?;
-            fs::rename(&side, path).map_err(error)?;
+            fresh.publish(&side)?;
+            fs::File::open(&side).and_then(|f| f.sync_all())?;
+            fs::rename(&side, path)?;
         }
         // Complete interrupted publication on reopen. A FORMAT rename may
         // already be visible after a crash but still need its directory
@@ -353,45 +414,50 @@ impl RocksLog {
             } else {
                 ancestor
             };
-            fs::File::open(p)
-                .and_then(|f| f.sync_all())
-                .map_err(error)?;
+            fs::File::open(p).and_then(|f| f.sync_all())?;
         }
-        let mut open = |bound: &JournalPlacement| -> Result<Journal, String> {
+        let mut open = |bound: &JournalPlacement, checked| -> io::Result<Journal> {
             let base =
-                crate::rocks::RocksBase::placed_journal(&path.join("base"), false, sync, bound)
-                    .map_err(error)?;
+                crate::rocks::RocksBase::placed_journal(&path.join("base"), false, sync, bound)?;
             let saved = base
-                .get(KEY_AUTHORITY)
-                .map_err(error)?
-                .ok_or("missing log authority")?;
+                .get(KEY_AUTHORITY)?
+                .ok_or_else(|| invalid("missing log authority"))?;
             let saved = saved
                 .strip_suffix(policy)
-                .ok_or("log durability policy mismatch")?;
-            let (identity, mut authority) = resolve(Some(saved))?;
+                .ok_or_else(|| invalid("log durability policy mismatch"))?;
+            let (identity, mut authority) = resolve(Some(saved)).map_err(invalid)?;
             authority.extend_from_slice(policy);
-            let journal = Journal::open(Box::new(base), &identity, &authority)?;
+            let journal = Journal::open_checked(Box::new(base), &identity, &authority, checked)?;
+            if database.is_some() && journal.database_binding()? != database {
+                return Err(invalid("journal database binding changed during open"));
+            }
             if create && journal.sequence != 0 {
-                return Err("log already contains records; reopen without create".into());
+                return Err(invalid(
+                    "log already contains records; reopen without create",
+                ));
             }
             Ok(journal)
         };
-        let bound = placement.resolve(path).map_err(error)?;
-        let journal = open(&bound)?;
+        let bound = placement.resolve(path)?;
+        let journal = open(&bound, checked)?;
         #[cfg(feature = "s3-sim")]
         let journal = if matches!(bound, JournalPlacement::Local)
             && matches!(placement, JournalPlacement::Simulation(_))
         {
             // Only a healthy, stopped, correctly identified local journal can
             // opt in. Its native ID and all current SSTs stay in place.
-            drop(journal);
-            let fresh = placement.fresh().map_err(error)?;
+            let checked = Recovered {
+                sequence: journal.sequence,
+                state: journal.state,
+            };
+            drop(journal.base);
+            let fresh = placement.fresh()?;
             let JournalPlacement::Simulation(scope) = &fresh else {
                 unreachable!()
             };
             scope.probe_journal()?;
-            fresh.publish(path).map_err(error)?;
-            open(&fresh)?
+            fresh.publish(path)?;
+            open(&fresh, Some(checked))?
         } else {
             journal
         };

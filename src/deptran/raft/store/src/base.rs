@@ -118,49 +118,95 @@ pub fn ops_for(rec: &Record<Vec<u8>>, seq: u64, top: &mut u64, ops: &mut Vec<Op>
     ops.push(Op::Put(KEY_C.to_vec(), seq.to_le_bytes().to_vec()));
 }
 
-/// Reads the base: (c, the saved state with payloads as codec bytes). Fails
-/// closed on another server's base or a log with a gap.
-pub fn load(base: &dyn Base, id: &Identity, no_vote: u16) -> Result<(u64, SavedState<Vec<u8>>), String> {
-    let e = |e: io::Error| format!("base: {e}");
-    match base.get(KEY_ID).map_err(e)? {
-        Some(b) if b == identity_bytes(id) => {}
-        Some(_) => return Err(format!("base: belongs to another server, not {id:?}")),
-        None => return Err("base: no identity (not a store's base)".into()),
-    }
-    let c = match base.get(KEY_C).map_err(e)? {
-        Some(b) if b.len() == 8 => u64::from_le_bytes(b.try_into().unwrap()),
-        _ => return Err("base: no record number".into()),
-    };
+pub(crate) fn decode_header(
+    hard: Option<Vec<u8>>,
+    snapshot: Option<Vec<u8>>,
+    no_vote: u16,
+) -> Result<SavedState<Vec<u8>>, String> {
     let mut state = SavedState::new(no_vote);
-    if let Some(b) = base.get(KEY_HARD).map_err(e)? {
+    if let Some(b) = hard {
         let mut r = Reader::new(&b);
-        state.hard = Hard { term: r.u64()?, vote: r.u16()?, commit: r.u64()? };
-        if r.remaining()!=0 {return Err("base: trailing hard state bytes".into());}
+        state.hard = Hard {
+            term: r.u64()?,
+            vote: r.u16()?,
+            commit: r.u64()?,
+        };
+        if r.remaining() != 0 {
+            return Err("base: trailing hard state bytes".into());
+        }
     }
-    if let Some(b) = base.get(KEY_SNAP).map_err(e)? {
+    if let Some(b) = snapshot {
         let mut r = Reader::new(&b);
         let index = r.u64()?;
         let term = r.u64()?;
         let keep = r.u8()?;
-        if keep>1 {return Err("base: invalid snapshot retention flag".into());}
+        if keep > 1 {
+            return Err("base: invalid snapshot retention flag".into());
+        }
         let n = r.u16()? as usize;
-        let name = String::from_utf8(r.take(n)?.to_vec()).map_err(|e| format!("base: image name: {e}"))?;
-        if r.remaining()!=0 {return Err("base: trailing snapshot bytes".into());}
+        let name =
+            String::from_utf8(r.take(n)?.to_vec()).map_err(|e| format!("base: image name: {e}"))?;
+        if r.remaining() != 0 {
+            return Err("base: trailing snapshot bytes".into());
+        }
         state.snap_index = index;
         state.snap_term = term;
         state.image = if name.is_empty() { None } else { Some(name) };
     }
-    for (expect, (k, v)) in (state.snap_index.checked_add(1).ok_or("base: snapshot index exhausted")?..).zip(base.scan(b"e").map_err(e)?) {
+    Ok(state)
+}
+
+/// Reads the base: (c, the saved state with payloads as codec bytes). Fails
+/// closed on another server's base or a log with a gap.
+pub fn load(
+    base: &dyn Base,
+    id: &Identity,
+    no_vote: u16,
+) -> Result<(u64, SavedState<Vec<u8>>), String> {
+    load_checked(base, id, no_vote).map_err(|e| e.to_string())
+}
+
+pub(crate) fn load_checked(
+    base: &dyn Base,
+    id: &Identity,
+    no_vote: u16,
+) -> io::Result<(u64, SavedState<Vec<u8>>)> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    match base.get(KEY_ID)? {
+        Some(b) if b == identity_bytes(id) => {}
+        Some(_) => {
+            return Err(invalid(format!(
+                "base: belongs to another server, not {id:?}"
+            )))
+        }
+        None => return Err(invalid("base: no identity (not a store's base)".into())),
+    }
+    let c = match base.get(KEY_C)? {
+        Some(b) if b.len() == 8 => u64::from_le_bytes(b.try_into().unwrap()),
+        _ => return Err(invalid("base: no record number".into())),
+    };
+    let mut state =
+        decode_header(base.get(KEY_HARD)?, base.get(KEY_SNAP)?, no_vote).map_err(invalid)?;
+    let mut expect = state
+        .snap_index
+        .checked_add(1)
+        .ok_or_else(|| invalid("base: snapshot index exhausted".into()))?;
+    for (k, v) in base.scan(b"e")? {
         if k.len() != 9 {
-            return Err("base: malformed entry key".into());
+            return Err(invalid("base: malformed entry key".into()));
         }
         let index = u64::from_be_bytes(k[1..9].try_into().unwrap());
         if index != expect {
-            return Err(format!("base: entry {index} where {expect} was expected"));
+            return Err(invalid(format!(
+                "base: entry {index} where {expect} was expected"
+            )));
         }
         let mut r = Reader::new(&v);
-        let term = r.u64()?;
+        let term = r.u64().map_err(invalid)?;
         state.entries.push((term, v[8..].to_vec()));
+        expect = expect
+            .checked_add(1)
+            .ok_or_else(|| invalid("base: entry index exhausted".into()))?;
     }
     Ok((c, state))
 }

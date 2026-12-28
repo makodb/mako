@@ -335,6 +335,10 @@ impl From<sto_rocksdb::Error> for Error {
                 "replication interrupted while confirming write outcome",
             ),
             sto_rocksdb::Error::Conflict => Self::new(112, "WriteConflict", "transaction conflict"),
+            sto_rocksdb::Error::Busy(reason) => Self::new(24, "LockTimeout", reason),
+            sto_rocksdb::Error::Corruption(reason) => {
+                Self::new(301, "DataCorruptionDetected", reason)
+            }
             sto_rocksdb::Error::AlreadyExists => Self::new(11000, "DuplicateKey", "duplicate key"),
             sto_rocksdb::Error::TooLarge => Self::new(
                 10334,

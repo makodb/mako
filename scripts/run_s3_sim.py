@@ -64,6 +64,11 @@ class Simulation:
             return Response("<Error><Code>AccessDenied</Code></Error>",
                             403, content_type="application/xml")(env, record)
 
+        if fault == "journal-inspection":
+            if method not in ("GET", "HEAD"):
+                self.unexpected.add(("write during journal inspection", method, key))
+                return reject()
+            self.injected[fault] += 1
         if fault == "journal-probe" and in_journal and not table and method == "PUT":
             return reject()
         if fault == "journal-missing" and table and method in ("GET", "HEAD"):
@@ -142,7 +147,7 @@ def run(server, sim, args):
     for suite in suites:
         subprocess.run([*cargo, *suite, "--", "--test-threads=1"],
                        cwd=ROOT, env=env, check=True, timeout=args.timeout)
-    faults = ("lost-manifest", "deny-sst", "slow-down", "replay", "deny-manifest")
+    faults = ("lost-manifest", "deny-sst", "slow-down", "replay", "deny-manifest", "journal-inspection")
     if not sim.stats["GET", 206] or not all(sim.injected[f] for f in faults):
         raise RuntimeError("missing range read or expected fault")
     if sim.unexpected:

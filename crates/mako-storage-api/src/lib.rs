@@ -35,6 +35,7 @@ pub enum ErrorKind {
     InvalidUse,
     Fatal,
     Corruption,
+    Busy,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error {
@@ -177,6 +178,9 @@ pub trait PersistentApplication: Send + Sync {
         Err(Error::invalid("historical scans unavailable"))
     }
 
+    /// Immutable owner of this replica's local journal. Checkpoint installation
+    /// preserves the recipient's binding, independent of the shared seed.
+    fn database_id(&self) -> Result<[u8; 32]>;
     /// Stable identity of pre-log data. Replicas must agree before voting or
     /// exchanging log entries. New empty databases return zero.
     fn initial_state_id(&self) -> Result<[u8; 32]> {

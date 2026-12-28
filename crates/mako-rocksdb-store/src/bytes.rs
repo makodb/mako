@@ -42,7 +42,7 @@ pub trait Blobs: Send + Sync {
         self.for_each_key(&mut |key| keys.push(key.to_vec()))?;
         for key in keys {
             let value = self.get(&key)?.ok_or_else(|| {
-                BlobError("key disappeared during exclusive backend iteration".into())
+                BlobError::corruption("key disappeared during exclusive backend iteration".into())
             })?;
             f(&key, &value)?;
         }
@@ -85,7 +85,7 @@ pub trait Blobs: Send + Sync {
         })?;
         for key in keys {
             let value = self.get(&key)?.ok_or_else(|| {
-                BlobError("key disappeared during exclusive backend iteration".into())
+                BlobError::corruption("key disappeared during exclusive backend iteration".into())
             })?;
             if !visitor(&key, &value)? {
                 break;
@@ -155,13 +155,29 @@ pub type BoundedEntryVisitor<'a> = dyn FnMut(&[u8], &[u8]) -> Result<bool, BlobE
 
 /// A failure from the durable store.
 #[derive(Debug, Clone)]
-pub struct BlobError(pub String);
+pub struct BlobError(pub String, std::io::ErrorKind);
 
 impl BlobError {
-    /// The native adapter prefixes RocksDB's status text with `rocksdb: `.
-    /// Match the status category only, never arbitrary diagnostic contents.
+    pub fn storage(message: String) -> Self {
+        Self(message, std::io::ErrorKind::Other)
+    }
+
+    pub fn corruption(message: String) -> Self {
+        Self(message, std::io::ErrorKind::InvalidData)
+    }
+
     pub fn is_corruption(&self) -> bool {
-        self.0.starts_with("rocksdb: Corruption:")
+        self.1 == std::io::ErrorKind::InvalidData
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.1 == std::io::ErrorKind::WouldBlock
+    }
+}
+
+impl From<std::io::Error> for BlobError {
+    fn from(error: std::io::Error) -> Self {
+        Self(error.to_string(), error.kind())
     }
 }
 
@@ -216,7 +232,7 @@ mod tests {
         impl Blobs for LegacyBackend {
             fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
                 if key == b"bad" {
-                    Err(BlobError("read failed".into()))
+                    Err(BlobError::storage("read failed".into()))
                 } else {
                     self.0.get(key)
                 }
@@ -244,7 +260,7 @@ mod tests {
         assert_eq!(visits, 1);
         assert_eq!(
             backend
-                .for_each_entry(&mut |_, _| Err(BlobError("callback failed".into())))
+                .for_each_entry(&mut |_, _| Err(BlobError::storage("callback failed".into())))
                 .unwrap_err()
                 .0,
             "callback failed"
@@ -271,7 +287,7 @@ mod tests {
         assert_eq!(
             backend
                 .for_each_entry_from(b"a", 10, &mut |_, _| {
-                    Err(BlobError("range callback failed".into()))
+                    Err(BlobError::storage("range callback failed".into()))
                 })
                 .unwrap_err()
                 .0,

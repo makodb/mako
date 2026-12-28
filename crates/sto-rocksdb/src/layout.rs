@@ -27,7 +27,7 @@ fn family(names: &BTreeMap<u64, String>, id: u64) -> Result<&str, BlobError> {
     names
         .get(&id)
         .map(String::as_str)
-        .ok_or_else(|| BlobError(format!("missing column family for table {id}")))
+        .ok_or_else(|| BlobError::corruption(format!("missing column family for table {id}")))
 }
 impl Store {
     pub fn open_existing_strict(
@@ -44,7 +44,7 @@ impl Store {
 
     pub fn from_native(native: Arc<RocksBlobs>) -> Result<Self, BlobError> {
         if !native.has_family(META) {
-            return Err(BlobError("missing Mako metadata family".into()));
+            return Err(BlobError::corruption("missing Mako metadata family".into()));
         }
         let snapshot = native.snapshot()?;
         let mut names = BTreeMap::new();
@@ -56,13 +56,15 @@ impl Store {
             usize::MAX,
             &mut |key, value| {
                 if key.len() != 10 {
-                    return Err(BlobError("invalid table catalog key".into()));
+                    return Err(BlobError::corruption("invalid table catalog key".into()));
                 }
                 let id = u64::from_be_bytes(key[2..].try_into().unwrap());
                 let name = String::from_utf8(value.to_vec())
-                    .map_err(|_| BlobError("invalid family name".into()))?;
+                    .map_err(|_| BlobError::corruption("invalid family name".into()))?;
                 if name == META || !native.has_family(&name) {
-                    return Err(BlobError("missing or reserved user family".into()));
+                    return Err(BlobError::corruption(
+                        "missing or reserved user family".into(),
+                    ));
                 }
                 names.insert(id, name);
                 Ok(true)
@@ -105,16 +107,20 @@ impl Blobs for Store {
                 if key.starts_with(&[0, 3]) && key.len() == 10 {
                     let id = u64::from_be_bytes(key[2..].try_into().unwrap());
                     let name = std::str::from_utf8(val)
-                        .map_err(|_| BlobError("invalid family name".into()))?;
+                        .map_err(|_| BlobError::corruption("invalid family name".into()))?;
                     if name == META || name.contains('\0') {
-                        return Err(BlobError("reserved or invalid family name".into()));
+                        return Err(BlobError::corruption(
+                            "reserved or invalid family name".into(),
+                        ));
                     }
                     if names.get(&id).is_some_and(|prior| prior != name)
                         || names
                             .iter()
                             .any(|(other, prior)| *other != id && prior == name)
                     {
-                        return Err(BlobError("column-family identity changed".into()));
+                        return Err(BlobError::corruption(
+                            "column-family identity changed".into(),
+                        ));
                     }
                     self.native.ensure_family(name)?;
                     names.insert(id, name.to_owned());

@@ -57,17 +57,29 @@ pub fn write(fs: &dyn StoreFs, dir: &Path, index: u64, term: u64, bytes: &[u8]) 
 
 /// Reads and checks an image: its bytes, or why it is not the named one.
 pub fn read(fs: &dyn StoreFs, dir: &Path, name: &str) -> Result<Vec<u8>, String> {
-    let (index, term) = parse_name(name).ok_or_else(|| format!("{name}: not an image name"))?;
+    read_checked(fs, dir, name).map_err(|e| e.to_string())
+}
+
+/// Preserve filesystem failures separately from permanent format errors.
+pub fn read_checked(fs: &dyn StoreFs, dir: &Path, name: &str) -> io::Result<Vec<u8>> {
+    let invalid = |s: String| io::Error::new(io::ErrorKind::InvalidData, s);
+    let (index, term) =
+        parse_name(name).ok_or_else(|| invalid(format!("{name}: not an image name")))?;
     let path = dir.join(name);
-    let mut b = fs.read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut b = fs.read(&path)?;
     if b.len() < HEADER || &b[..8] != MAGIC {
-        return Err(format!("{}: not an image", path.display()));
+        return Err(invalid(format!("{}: not an image", path.display())));
     }
     let mut r = Reader::new(&b[8..HEADER]);
-    let (i, t, len, crc) = (r.u64()?, r.u64()?, r.u64()?, r.u32()?);
+    let (i, t, len, crc) = (
+        r.u64().map_err(invalid)?,
+        r.u64().map_err(invalid)?,
+        r.u64().map_err(invalid)?,
+        r.u32().map_err(invalid)?,
+    );
     let body = &b[HEADER..];
     if (i, t) != (index, term) || body.len() as u64 != len || crc32c(body) != crc {
-        return Err(format!("{}: damaged image", path.display()));
+        return Err(invalid(format!("{}: damaged image", path.display())));
     }
     b.drain(..HEADER);
     Ok(b)

@@ -85,7 +85,7 @@ impl Database {
         block_layout: BlockLayout,
     ) -> Result<Arc<Self>> {
         Self::open_mode(
-            path.as_ref(),
+            crate::directory::lock(path.as_ref(), true)?,
             group,
             sync_writes,
             false,
@@ -101,7 +101,7 @@ impl Database {
         sync_writes: bool,
     ) -> Result<Arc<Self>> {
         Self::open_mode(
-            path.as_ref(),
+            crate::directory::lock(path.as_ref(), true)?,
             group,
             sync_writes,
             true,
@@ -134,18 +134,36 @@ impl Database {
                 "S3 simulation requires synchronous persistence",
             ));
         }
-        let mut tables = tables.to_vec();
-        tables.sort_by_key(|t| t.id);
+        Self::open_locked(
+            crate::directory::lock(path.as_ref(), true)?,
+            group,
+            sync_writes,
+            Some(tables),
+            placement,
+        )
+    }
+
+    pub(crate) fn open_locked(
+        directory: crate::directory::Directory,
+        group: u64,
+        sync_writes: bool,
+        tables: Option<&[Table]>,
+        placement: crate::Placement,
+    ) -> Result<Arc<Self>> {
+        let mut tables = tables.map(<[Table]>::to_vec);
+        if let Some(tables) = &mut tables {
+            tables.sort_by_key(|t| t.id);
+        }
         let db = Self::open_mode(
-            path.as_ref(),
+            directory,
             group,
             sync_writes,
             true,
-            Some(&tables),
+            tables.as_deref(),
             BlockLayout::Default,
             placement,
         )?;
-        for table in &tables {
+        for table in tables.as_deref().unwrap_or_default() {
             if db.lookup_table(&table.name)?.as_ref() != Some(table) {
                 return Err(Error::Corruption("column-family schema mismatch".into()));
             }
@@ -153,8 +171,8 @@ impl Database {
         Ok(db)
     }
 
-    fn open_mode(
-        path: &Path,
+    pub(crate) fn open_mode(
+        directory: crate::directory::Directory,
         group: u64,
         sync_writes: bool,
         distributed: bool,
@@ -169,7 +187,7 @@ impl Database {
             rocks,
             lock: root_lock,
         } = crate::directory::open(
-            path,
+            directory,
             group,
             sync_writes,
             distributed,
@@ -197,6 +215,7 @@ impl Database {
         if format != expected {
             return Err(Error::WrongGroup);
         }
+        crate::recovery::database_id(&rocks)?;
         let position = read_position(&rocks)?;
         if (position.index == 0) != (position.term == 0) {
             return Err(Error::Corruption("invalid initial applied position".into()));
@@ -461,13 +480,14 @@ impl Database {
     }
     pub fn apply(&self, position: Position, bytes: &[u8]) -> Result<ApplyOutcome> {
         self.ensure_local_apply()?;
-        self.apply_command(position, bytes, crate::MAX_COMMAND_BYTES)
+        self.apply_command(position, bytes, crate::MAX_COMMAND_BYTES, None)
     }
     fn apply_command(
         &self,
         position: Position,
         bytes: &[u8],
         limit: usize,
+        receipt: Option<[u8; 32]>,
     ) -> Result<ApplyOutcome> {
         let command = match Command::decode_with_limit(bytes, limit) {
             Ok(command) => command,
@@ -480,7 +500,7 @@ impl Database {
             self.fence();
             return Err(Error::WrongGroup);
         }
-        self.apply_record(position, Some((&command, bytes)), None)
+        self.apply_record(position, Some((&command, bytes)), None, receipt)
     }
 
     /// Apply one entry returned by `replication_frames`. A nonterminal entry
@@ -490,10 +510,33 @@ impl Database {
         position: Position,
         bytes: &[u8],
     ) -> Result<ApplyOutcome> {
+        self.apply_frame(position, Some(bytes), None)
+    }
+
+    /// The host authenticates its ordered entry, including the host tag.
+    /// The certified request hash still covers the original STO command.
+    pub fn apply_ordered_frame(
+        &self,
+        position: Position,
+        bytes: Option<&[u8]>,
+        receipt: [u8; 32],
+    ) -> Result<ApplyOutcome> {
+        self.apply_frame(position, bytes, Some(receipt))
+    }
+
+    fn apply_frame(
+        &self,
+        position: Position,
+        bytes: Option<&[u8]>,
+        receipt: Option<[u8; 32]>,
+    ) -> Result<ApplyOutcome> {
         self.ensure_local_apply()?;
+        let Some(bytes) = bytes else {
+            return self.apply_record(position, None, None, receipt);
+        };
         match Segment::parse(self.group, bytes) {
-            Ok(None) => self.apply_command(position, bytes, crate::MAX_REPLICATED_BYTES),
-            Ok(Some(frame)) => self.apply_record(position, None, Some(frame)),
+            Ok(None) => self.apply_command(position, bytes, crate::MAX_REPLICATED_BYTES, receipt),
+            Ok(Some(frame)) => self.apply_record(position, None, Some(frame), receipt),
             Err(error) => {
                 self.fence();
                 Err(error)
@@ -501,18 +544,18 @@ impl Database {
         }
     }
     pub fn advance_applied(&self, position: Position) -> Result<ApplyOutcome> {
-        self.ensure_local_apply()?;
-        self.apply_record(position, None, None)
+        self.apply_frame(position, None, None)
     }
     fn apply_record(
         &self,
         position: Position,
         command: Option<(&Command, &[u8])>,
         frame: Option<Segment<'_>>,
+        receipt: Option<[u8; 32]>,
     ) -> Result<ApplyOutcome> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_serving()?;
-        let result = self.apply_locked(position, command, frame);
+        let result = self.apply_locked(position, command, frame, receipt);
         if result.is_err() {
             self.fence();
         }
@@ -523,6 +566,7 @@ impl Database {
         position: Position,
         command: Option<(&Command, &[u8])>,
         frame: Option<Segment<'_>>,
+        receipt: Option<[u8; 32]>,
     ) -> Result<ApplyOutcome> {
         if position.index == 0 || position.term == 0 {
             return Err(Error::InvalidCommand("zero Raft position"));
@@ -538,7 +582,7 @@ impl Database {
         );
         let hash = frame.as_ref().map_or(physical, |f| f.hash);
         let mut entry = position.term.to_be_bytes().to_vec();
-        entry.extend_from_slice(&physical);
+        entry.extend_from_slice(&receipt.unwrap_or(physical));
         if position.index <= previous.index {
             if rocks.get(&entry_key(position.index))?.as_deref() != Some(entry.as_slice()) {
                 return Err(Error::Corruption("conflicting replay position".into()));

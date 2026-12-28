@@ -1,7 +1,11 @@
 //! One host snapshot covers every database, including members with no entries.
 //! The host hashes, syncs and transports the whole directory recursively.
 use super::{Cursor, Machine};
-use crate::{application::Index, log::rebuild, wire};
+use crate::{
+    application::Index,
+    log::{ownership, rebuild},
+    wire,
+};
 use raft_host::{Position, StateMachine};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -63,6 +67,16 @@ fn advance(from: Position, to: Position) -> Result<u64, String> {
 }
 
 impl Cut {
+    fn read(path: &Path) -> wire::Result<Self> {
+        let manifest = path.join(MANIFEST);
+        let meta = fs::symlink_metadata(&manifest).map_err(ownership::journal_error)?;
+        if !meta.is_file() || meta.len() > wire::MAX_BYTES as u64 {
+            return Err(ownership::corrupt("invalid group checkpoint manifest"));
+        }
+        let bytes = fs::read(manifest).map_err(ownership::journal_error)?;
+        wire::decode(&bytes).map_err(ownership::corrupt)
+    }
+
     fn check(
         &self,
         catalog: [u8; 32],
@@ -77,7 +91,7 @@ impl Cut {
         {
             return Err("group checkpoint catalog or cut mismatch".into());
         }
-        // Each command advances one member. Raft no-ops only advance the host.
+        // Each ordered entry advances one member, including host-only records.
         let mut remaining = advance(applied, expected)?;
         for member in &self.members {
             if member.position.term > expected.term {
@@ -87,8 +101,50 @@ impl Cut {
                 .checked_sub(advance(local[&member.id], member.position)?)
                 .ok_or("database positions exceed group checkpoint")?;
         }
+        if remaining != 0 {
+            return Err("database positions do not cover group checkpoint".into());
+        }
         Ok(())
     }
+}
+
+/// Validate the journal's original immutable images, before staging any of
+/// them. A crash may have selected only a subset of this checkpoint.
+pub(super) fn inspect_cut(
+    path: &Path,
+    p: Position,
+    catalog: [u8; 32],
+    data: &BTreeMap<u64, sto_rocksdb::recovery::Inspection>,
+    local: &mut BTreeMap<u64, Position>,
+) -> wire::Result<()> {
+    let cut = Cut::read(path)?;
+    cut.check(catalog, p, Position::default(), local)
+        .map_err(ownership::corrupt)?;
+    for member in &cut.members {
+        let evidence = ownership::checkpoint(
+            &image(path, member.id),
+            0,
+            true,
+            member.position,
+            &wire::encode(&(super::TAG, catalog, member.id))?,
+            data.get(&member.id),
+        )?;
+        let index = Index::from_metadata(
+            evidence
+                .checkpoint_metadata()
+                .map_err(ownership::data_error)?,
+            crate::application::Position::from(member.position).into(),
+            0,
+            true,
+        )
+        .map_err(ownership::corrupt)?;
+        member.verify(&index, false).map_err(ownership::corrupt)?;
+        if let Some(current) = data.get(&member.id) {
+            ownership::verify_overlap(&current.evidence, &index, member.id)?;
+        }
+        local.insert(member.id, member.position);
+    }
+    Ok(())
 }
 
 impl Machine {
@@ -119,26 +175,21 @@ impl Machine {
             .map_err(|e| e.to_string())
     }
 
-    fn inspect(&self, path: &Path, p: Position, cursor: &Cursor) -> Result<Cut, String> {
-        let manifest = path.join(MANIFEST);
-        let meta = fs::symlink_metadata(&manifest).map_err(|e| e.to_string())?;
-        if !meta.is_file() || meta.len() > wire::MAX_BYTES as u64 {
-            return Err("invalid group checkpoint manifest".into());
-        }
-        let bytes = fs::read(manifest).map_err(|e| e.to_string())?;
-        let cut: Cut = wire::decode(&bytes).map_err(|e| e.to_string())?;
-        cut.check(self.catalog, p, cursor.position, &cursor.local)?;
+    fn inspect(&self, path: &Path, p: Position, cursor: &Cursor) -> wire::Result<Cut> {
+        let cut = Cut::read(path)?;
+        cut.check(self.catalog, p, cursor.position, &cursor.local)
+            .map_err(ownership::corrupt)?;
         if cursor.local.keys().ne(self.states.keys()) {
-            return Err("incomplete database cursor".into());
+            return Err(ownership::corrupt("incomplete database cursor"));
         }
         // Stage and verify every native image before selecting any generation.
         // A retry may find a selected image with a suffix already materialized.
         for member in &cut.members {
             let state = &self.states[&member.id];
-            let staged = state
-                .checkpoint_index(&image(path, member.id), member.position)
-                .map_err(|e| e.to_string())?;
-            member.verify(&staged, cursor.recovering)?;
+            let staged = state.checkpoint_index(&image(path, member.id), member.position)?;
+            member
+                .verify(&staged, cursor.recovering)
+                .map_err(ownership::corrupt)?;
             let current = state.index.lock();
             let common = current.position.index.min(member.position.index);
             if !staged
@@ -146,32 +197,40 @@ impl Machine {
                 .range(..=common)
                 .eq(current.fingerprints.range(..=common))
             {
-                return Err(format!("database {} diverges from checkpoint", member.id));
+                return Err(ownership::corrupt(format!(
+                    "database {} diverges from checkpoint",
+                    member.id
+                )));
             }
         }
         Ok(cut)
     }
 
-    pub(super) fn validate(&self, path: &Path, p: Position) -> Result<(), String> {
+    pub(super) fn validate(&self, path: &Path, p: Position) -> wire::Result<()> {
         self.inspect(path, p, &self.cursor.lock()).map(|_| ())
     }
 
-    pub(super) fn install(&self, path: &Path, p: Position) -> Result<(), String> {
+    pub(super) fn install(&self, path: &Path, p: Position) -> wire::Result<()> {
         let mut cursor = self.cursor.lock();
         let cut = self.inspect(path, p, &cursor)?;
         for state in self.states.values() {
             let gate = state.gate.lock();
-            state.ensure(&gate).map_err(|e| e.to_string())?;
+            state.ensure(&gate)?;
             if gate.active != 0 {
-                return Err("group checkpoint publication with active transactions".into());
+                return Err(wire::Error::new(
+                    wire::ErrorCode::Busy,
+                    "group checkpoint publication with active transactions",
+                ));
             }
         }
         // Host authority is durable. On any failure the host fences all members
         // and repeats publication at startup before it replays the suffix.
         for member in &cut.members {
             let state = &self.states[&member.id];
-            state.publish_checkpoint(&image(path, member.id), member.position)?;
-            member.verify(&state.index.lock(), cursor.recovering)?;
+            state.publish(&image(path, member.id), member.position)?;
+            member
+                .verify(&state.index.lock(), cursor.recovering)
+                .map_err(ownership::corrupt)?;
         }
         cursor.local = cut
             .members
@@ -202,7 +261,7 @@ mod tests {
 
     #[test]
     fn catalog_binds_exact_members_and_reachable_positions() {
-        let local = BTreeMap::from([(7, position(1)), (9, position(0))]);
+        let local = BTreeMap::from([(7, position(2)), (9, position(0))]);
         let mut cut = Cut {
             version: VERSION,
             catalog: [5; 32],
@@ -210,7 +269,7 @@ mod tests {
             members: vec![
                 Member {
                     id: 7,
-                    position: position(2),
+                    position: position(4),
                     prefix: [1; 32],
                 },
                 Member {
@@ -228,7 +287,10 @@ mod tests {
         assert!(cut
             .check([5; 32], position(5), position(2), &local)
             .is_err());
-        cut.members[1].position = position(2);
+        cut.members[0].position = position(3);
+        assert!(check(&cut).is_err()); // One receipt missing from the suffix.
+        cut.members[0].position = position(4);
+        cut.members[1].position = position(1);
         assert!(check(&cut).is_err()); // Three commands in a two-entry suffix.
         cut.members[1].position = position(0);
         cut.members[1].id = 7;
@@ -315,6 +377,9 @@ mod tests {
         let (machine, _stores) = open(root.path());
         let p = position(1);
         machine.states[&7].apply(p, None).unwrap();
+        // The host no-op at p belongs to 7. A second member at that
+        // position still exceeds the committed group history.
+        machine.states[&9].apply(p, None).unwrap();
         for bytes in [vec![0], envelope(8, b"unknown"), envelope(7, b"fork")] {
             assert!(machine.apply(p, Some(&bytes)).is_err());
             assert_eq!(machine.applied_position().unwrap(), position(0));

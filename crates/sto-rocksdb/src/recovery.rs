@@ -1,0 +1,314 @@
+//! Read-only recovery evidence under the same controller lease as the writer.
+//! The journal must be checked before a writable native open or link repair.
+//! The sole preflight creation allowed on reopen is a missing empty LOCK.
+pub use crate::directory::lock_controller;
+use crate::{
+    database::{entry_key, format_bytes, read_position, FORMAT},
+    directory::{self, Directory, Placement},
+    distributed::{BASELINE, IDENTITY, METADATA, PROFILE, PROFILE_VALUE},
+    layout::Store,
+    BlockLayout, Database, Error, Position, Result, Table,
+};
+use mako_rocksdb_store::{BlobOp, Blobs, RocksBlobs};
+use std::{fs, io::Read, path::Path, sync::Arc};
+
+// Part of the storage format. This identifies one local data/journal
+// pair, independent of the shared seed digest and the user-visible schema.
+pub(crate) const DATABASE_ID: &[u8] = &[0, b'J'];
+
+pub(crate) fn new_id() -> Result<[u8; 32]> {
+    let mut id = [0; 32];
+    fs::File::open("/dev/urandom")?.read_exact(&mut id)?;
+    Ok(id)
+}
+
+pub(crate) fn database_id(rocks: &Store) -> Result<[u8; 32]> {
+    rocks
+        .get(DATABASE_ID)?
+        .and_then(|v| v.try_into().ok())
+        .ok_or_else(|| {
+            Error::Corruption("missing or invalid database ID (unsupported storage format)".into())
+        })
+}
+
+impl Database {
+    pub fn database_id(&self) -> Result<[u8; 32]> {
+        self.ensure_serving()?;
+        database_id(&self.rocks())
+    }
+
+    /// Read the previous ordered receipt without enumerating the prefix.
+    pub fn entry_fingerprint(&self, index: u64) -> Result<[u8; 32]> {
+        self.ensure_serving()?;
+        Ok(fingerprint(&self.rocks(), index)?.1)
+    }
+
+    /// Only for a private, fresh offline reconstruction from an authenticated
+    /// journal. No existing database may be rebound, even at position zero.
+    pub fn create_for_rebuild(
+        path: &Path,
+        group: u64,
+        tables: Option<&[Table]>,
+        id: [u8; 32],
+    ) -> Result<Arc<Self>> {
+        if path.try_exists()? {
+            return Err(Error::InvalidState("rebuild needs a fresh data path"));
+        }
+        fs::create_dir(directory::control_path(path))?;
+        let mut directory = directory::lock(path, true)?;
+        directory.rebuild_id = Some(id);
+        Self::open_locked(directory, group, true, tables, Placement::Local)
+    }
+
+    /// A transferred image contains the sender's local binding. Change only
+    /// the private copy before selecting it. The host's image stays immutable.
+    pub(crate) fn retain_database_id(&self, staged: &Store) -> Result<()> {
+        let id = self.database_id()?;
+        if database_id(staged)? != id {
+            staged.write_batch(&[BlobOp::Put {
+                key: DATABASE_ID,
+                val: &id,
+            }])?;
+            if !self.sync_writes {
+                staged.native.flush()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A stopped application's selected generation or a host's immutable image.
+pub struct Evidence {
+    rocks: Store,
+    #[cfg(feature = "s3-sim")]
+    _temporary: Option<tempfile::TempDir>,
+}
+
+impl Evidence {
+    fn read(rocks: RocksBlobs, group: u64, sync: bool, distributed: bool) -> Result<Self> {
+        let rocks = Store::from_native(Arc::new(rocks))?;
+        if rocks.get(FORMAT)?.as_deref() != Some(&format_bytes(group, sync))
+            || rocks.get(PROFILE)?.as_deref() != distributed.then_some(PROFILE_VALUE)
+        {
+            return Err(Error::Corruption(
+                "unsupported data format, owner or durability policy".into(),
+            ));
+        }
+        database_id(&rocks)?;
+        Ok(Self {
+            rocks,
+            #[cfg(feature = "s3-sim")]
+            _temporary: None,
+        })
+    }
+
+    pub fn checkpoint(
+        path: &Path,
+        group: u64,
+        sync: bool,
+        expected: Position,
+        distributed: bool,
+    ) -> Result<Self> {
+        crate::checkpoint::validate_identity(path, group, expected, sync, distributed)?;
+        let evidence = Self::read(
+            RocksBlobs::inspect_checkpoint(path)?,
+            group,
+            sync,
+            distributed,
+        )?;
+        if evidence.position()? != expected {
+            return Err(Error::Corruption(
+                "checkpoint applied position mismatch".into(),
+            ));
+        }
+        Ok(evidence)
+    }
+
+    pub fn database_id(&self) -> Result<[u8; 32]> {
+        database_id(&self.rocks)
+    }
+
+    pub fn initial_state_id(&self) -> Result<[u8; 32]> {
+        self.rocks.get(BASELINE)?.map_or(Ok([0; 32]), |bytes| {
+            bytes
+                .try_into()
+                .map_err(|_| Error::Corruption("invalid initial state ID".into()))
+        })
+    }
+
+    pub fn identity(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self.rocks.get(IDENTITY)?)
+    }
+
+    pub fn position(&self) -> Result<Position> {
+        read_position(&self.rocks)
+    }
+
+    /// Read a single application-defined key without loading transactions or rows.
+    pub fn metadata(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        Ok(self.rocks.get(&[METADATA, key].concat())?)
+    }
+
+    /// A composite checkpoint also verifies its complete member prefix.
+    pub fn checkpoint_metadata(&self) -> Result<crate::distributed::Metadata> {
+        crate::distributed::read_metadata(&self.rocks)
+    }
+
+    /// The receipt is in the same atomic write as APPLIED and the row changes.
+    pub fn fingerprint(&self, index: u64) -> Result<(u64, [u8; 32])> {
+        fingerprint(&self.rocks, index)
+    }
+}
+
+fn fingerprint(rocks: &Store, index: u64) -> Result<(u64, [u8; 32])> {
+    if index == 0 {
+        return Ok((0, [0; 32]));
+    }
+    let receipt = rocks
+        .get(&entry_key(index))?
+        .filter(|r| r.len() == 40)
+        .ok_or_else(|| Error::Corruption("missing or invalid applied fingerprint".into()))?;
+    Ok((
+        u64::from_be_bytes(receipt[..8].try_into().unwrap()),
+        receipt[8..].try_into().unwrap(),
+    ))
+}
+
+/// The read handle closes before opening a writer, without unlocking LOCK.
+pub struct Inspection {
+    pub evidence: Evidence,
+    directory: Directory,
+    group: u64,
+    sync: bool,
+    placement: Placement,
+    native: Option<BlockLayout>,
+}
+
+impl Inspection {
+    pub fn open(path: &Path, group: u64, sync: bool, placement: &Placement) -> Result<Self> {
+        Self::inspect(path, group, sync, placement, None)
+    }
+
+    /// Native STO frame replication has no distributed transaction metadata.
+    pub fn native(path: &Path, group: u64, layout: BlockLayout) -> Result<Self> {
+        Self::inspect(path, group, true, &Placement::Local, Some(layout))
+    }
+
+    fn inspect(
+        path: &Path,
+        group: u64,
+        sync: bool,
+        placement: &Placement,
+        native: Option<BlockLayout>,
+    ) -> Result<Self> {
+        let directory = directory::lock(path, false)?;
+        let name = directory::selector(&directory.root)?;
+        let path = directory.root.join(&name);
+        let evidence = match placement {
+            Placement::Local if name.starts_with("s3-") => {
+                return Err(Error::InvalidState(
+                    "cloud generation requires its explicit placement",
+                ));
+            }
+            Placement::Local => Evidence::read(
+                RocksBlobs::inspect_checkpoint(&path)?,
+                group,
+                sync,
+                native.is_none(),
+            )?,
+            #[cfg(feature = "s3-sim")]
+            Placement::Simulation(base) => {
+                if !sync || !name.starts_with("s3-") {
+                    return Err(Error::InvalidState(
+                        "expected a synchronous cloud generation",
+                    ));
+                }
+                let scope = base.child(&name).map_err(Error::Corruption)?;
+                if path.with_extension("retired").try_exists()?
+                    || fs::read_to_string(path.with_extension("location"))
+                        .map_err(Error::required)?
+                        != scope.identity()
+                {
+                    return Err(Error::Corruption(
+                        "retired or foreign cloud generation".into(),
+                    ));
+                }
+                if path.with_extension("dirty").try_exists()? {
+                    return Err(Error::InvalidState(
+                        "cloud writer not clean, rebuild required",
+                    ));
+                }
+                // Cloud open refreshes manifests even for a reader. Give it a
+                // private copy of local metadata and WAL, never a writer lease.
+                let tmp = tempfile::tempdir()?;
+                for file in fs::read_dir(&path).map_err(Error::required)? {
+                    let file = file?;
+                    let name = file.file_name();
+                    if matches!(
+                        name.to_str(),
+                        Some("CURRENT" | "IDENTITY" | "CLOUDMANIFEST")
+                    ) || file.path().extension().is_some_and(|ext| ext == "log")
+                    {
+                        fs::copy(file.path(), tmp.path().join(name))?;
+                    }
+                }
+                let mut evidence = Evidence::read(
+                    RocksBlobs::inspect_s3(tmp.path(), &scope)?,
+                    group,
+                    sync,
+                    true,
+                )?;
+                evidence._temporary = Some(tmp);
+                evidence
+            }
+        };
+        Ok(Self {
+            evidence,
+            directory,
+            group,
+            sync,
+            placement: placement.clone(),
+            native,
+        })
+    }
+
+    /// A completed but unpublished installation can be reused by recovery.
+    /// Its name alone identifies a position, not the command at that cut.
+    pub fn staged(&self, position: Position) -> Result<Option<Evidence>> {
+        let name = crate::checkpoint::install_name(position);
+        let path = self.directory.root.join(&name);
+        if !path.try_exists()? || name == directory::selector(&self.directory.root)? {
+            return Ok(None);
+        }
+        Evidence::checkpoint(
+            &path,
+            self.group,
+            self.sync,
+            position,
+            self.native.is_none(),
+        )
+        .map(Some)
+    }
+
+    pub fn reopen(self, tables: Option<&[Table]>) -> Result<Arc<Database>> {
+        drop(self.evidence);
+        if let Some(layout) = self.native {
+            return Database::open_mode(
+                self.directory,
+                self.group,
+                self.sync,
+                false,
+                tables,
+                layout,
+                self.placement,
+            );
+        }
+        Database::open_locked(
+            self.directory,
+            self.group,
+            self.sync,
+            tables,
+            self.placement,
+        )
+    }
+}

@@ -16,6 +16,10 @@ pub enum JournalPlacement {
 
 const BINDING: &str = "JOURNAL-S3";
 
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
 impl JournalPlacement {
     pub fn existing_only(&self) -> Self {
         match self {
@@ -27,22 +31,27 @@ impl JournalPlacement {
 
     /// Read-only check for node startup. RocksLog repeats it under the
     /// directory lock before choosing the physical reader.
-    pub fn preflight(&self, path: &Path, create: bool, sync: bool) -> Result<(), String> {
+    pub fn preflight(&self, path: &Path, create: bool, sync: bool) -> io::Result<()> {
         if !sync && !matches!(self, Self::Local) {
-            return Err("journal table tiering requires synchronous WAL writes".into());
+            return Err(invalid(
+                "journal table tiering requires synchronous WAL writes",
+            ));
         }
-        if !path.try_exists().map_err(|e| e.to_string())? {
+        if !path.try_exists()? {
+            if path.is_symlink() {
+                return Err(invalid("dangling journal link"));
+            }
             #[cfg(feature = "s3-sim")]
             if matches!(self, Self::ReopenSimulation(_)) {
-                return Err("cannot create a journal during recovery".into());
+                return Err(invalid("cannot create a journal during recovery"));
             }
             return if create {
                 Ok(())
             } else {
-                Err("log missing; creation must be explicit".into())
+                Err(invalid("log missing; creation must be explicit"))
             };
         }
-        self.resolve(path).map(|_| ()).map_err(|e| e.to_string())
+        self.resolve(path).map(|_| ())
     }
 
     /// Local is also returned for an existing journal that has not yet
@@ -53,9 +62,7 @@ impl JournalPlacement {
         if version == FORMAT {
             match self {
                 Self::ReopenSimulation(_) => {
-                    return Err(io::Error::other(
-                        "offline recovery cannot change journal placement",
-                    ))
+                    return Err(invalid("offline recovery cannot change journal placement"))
                 }
                 Self::Simulation(base) => {
                     // Before any native open can recreate a missing IDENTITY.
@@ -68,7 +75,7 @@ impl JournalPlacement {
             return Ok(Self::Local);
         }
         match self {
-            Self::Local => Err(io::Error::other(
+            Self::Local => Err(invalid(
                 "unsupported log directory format or missing journal placement",
             )),
             #[cfg(feature = "s3-sim")]
@@ -76,19 +83,17 @@ impl JournalPlacement {
                 let marker = fs::read_to_string(path.join(BINDING))?;
                 let (url, _) = marker
                     .split_once('\n')
-                    .ok_or_else(|| io::Error::other("invalid journal binding"))?;
+                    .ok_or_else(|| invalid("invalid journal binding"))?;
                 let suffix = url.rsplit('/').next().unwrap_or_default();
                 if suffix.len() != 34
                     || !suffix.starts_with("j-")
                     || !suffix[2..].bytes().all(|b| b.is_ascii_hexdigit())
                 {
-                    return Err(io::Error::other("invalid journal namespace"));
+                    return Err(invalid("invalid journal namespace"));
                 }
-                let bound = base.child(suffix).map_err(io::Error::other)?;
+                let bound = base.child(suffix).map_err(invalid)?;
                 if marker != binding(path, &bound)? {
-                    return Err(io::Error::other(
-                        "journal location or native identity mismatch",
-                    ));
+                    return Err(invalid("journal location or native identity mismatch"));
                 }
                 if version == FORMAT {
                     // A crash between publishing the binding and switching
@@ -96,9 +101,7 @@ impl JournalPlacement {
                     return Ok(Self::Local);
                 }
                 if version != version_for(&marker).as_bytes() {
-                    return Err(io::Error::other(
-                        "journal marker checksum or format mismatch",
-                    ));
+                    return Err(invalid("journal marker checksum or format mismatch"));
                 }
                 Ok(Self::Simulation(bound))
             }
@@ -109,15 +112,13 @@ impl JournalPlacement {
         match self {
             Self::Local => Ok(Self::Local),
             #[cfg(feature = "s3-sim")]
-            Self::ReopenSimulation(_) => Err(io::Error::other(
-                "recovery cannot publish new journal storage",
-            )),
+            Self::ReopenSimulation(_) => {
+                Err(invalid("recovery cannot publish new journal storage"))
+            }
             #[cfg(feature = "s3-sim")]
             Self::Simulation(scope) => {
                 let suffix = format!("j-{:032x}", nonce()?);
-                Ok(Self::Simulation(
-                    scope.child(&suffix).map_err(io::Error::other)?,
-                ))
+                Ok(Self::Simulation(scope.child(&suffix).map_err(invalid)?))
             }
         }
     }
@@ -133,9 +134,9 @@ impl JournalPlacement {
                 f.sync_all()
             }
             #[cfg(feature = "s3-sim")]
-            Self::ReopenSimulation(_) => Err(io::Error::other(
-                "recovery cannot publish new journal storage",
-            )),
+            Self::ReopenSimulation(_) => {
+                Err(invalid("recovery cannot publish new journal storage"))
+            }
             #[cfg(feature = "s3-sim")]
             Self::Simulation(scope) => {
                 let marker = binding(path, scope)?;
@@ -157,10 +158,9 @@ fn nonce() -> io::Result<u128> {
 #[cfg(feature = "s3-sim")]
 fn binding(path: &Path, scope: &mako_rocksdb_cloud::Simulator) -> io::Result<String> {
     let id = fs::read_to_string(path.join("base/IDENTITY"))?;
-    if id.trim().is_empty() || id.len() > 128 || !path.join("base/CURRENT").is_file() {
-        return Err(io::Error::other(
-            "missing native journal identity or CURRENT",
-        ));
+    if id.trim().is_empty() || id.len() > 128 || !fs::metadata(path.join("base/CURRENT"))?.is_file()
+    {
+        return Err(invalid("missing native journal identity or CURRENT"));
     }
     Ok(format!("{}\n{}\n", scope.identity(), id.trim_end()))
 }

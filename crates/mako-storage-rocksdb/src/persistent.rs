@@ -50,6 +50,9 @@ impl api::PersistentApplication for Application {
             .collect())
     }
 
+    fn database_id(&self) -> api::Result<[u8; 32]> {
+        self.0.database_id().map_err(error)
+    }
     fn initial_state_id(&self) -> api::Result<[u8; 32]> {
         self.0.initial_state_id().map_err(error)
     }

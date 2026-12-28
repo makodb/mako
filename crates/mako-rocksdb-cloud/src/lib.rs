@@ -5,7 +5,8 @@
 
 use librocksdb_sys::{rocksdb_env_t, rocksdb_t};
 use rocksdb::{AsRawPtr, Env, Options, DB};
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, c_int, CStr, CString};
+use std::io;
 use std::path::Path;
 
 unsafe extern "C" {
@@ -16,45 +17,60 @@ unsafe extern "C" {
         port: u16,
         fresh: bool,
         journal: bool,
+        read_only: bool,
         result: *mut *mut rocksdb_env_t,
         error: *mut c_char,
         size: usize,
-    ) -> bool;
+    ) -> c_int;
     fn mako_s3_probe_journal(
         bucket: *const c_char,
         prefix: *const c_char,
         port: u16,
         error: *mut c_char,
         size: usize,
-    ) -> bool;
+    ) -> c_int;
     fn mako_s3_publish(
         db: *mut rocksdb_t,
         dir: *const c_char,
         error: *mut c_char,
         size: usize,
-    ) -> bool;
+    ) -> c_int;
     fn mako_s3_checkpoint(
         db: *mut rocksdb_t,
         dest: *const c_char,
         error: *mut c_char,
         size: usize,
-    ) -> bool;
+    ) -> c_int;
 }
 
-fn checked(f: impl FnOnce(*mut c_char, usize) -> bool) -> Result<(), String> {
+fn checked(f: impl FnOnce(*mut c_char, usize) -> c_int) -> io::Result<()> {
     let mut error = [0u8; 2048];
-    if f(error.as_mut_ptr().cast(), error.len()) {
-        Ok(())
-    } else {
-        let message = CStr::from_bytes_until_nul(&error)
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| "truncated cloud error".into());
-        Err(message)
+    // CloudStatus in native/bridge.cc. An unknown native failure is retryable.
+    let kind = match f(error.as_mut_ptr().cast(), error.len()) {
+        0 => return Ok(()),
+        2 => io::ErrorKind::InvalidData,
+        3 => io::ErrorKind::WouldBlock,
+        _ => io::ErrorKind::Other,
+    };
+    let message = CStr::from_bytes_until_nul(&error)
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "truncated cloud error".into());
+    Err(io::Error::new(kind, message))
+}
+
+fn native(error: rocksdb::Error) -> io::Error {
+    match error.kind() {
+        rocksdb::ErrorKind::Corruption | rocksdb::ErrorKind::ColumnFamilyDropped => {
+            io::Error::new(io::ErrorKind::InvalidData, error)
+        }
+        rocksdb::ErrorKind::Busy => io::Error::new(io::ErrorKind::WouldBlock, error),
+        _ => io::Error::other(error),
     }
 }
 
-fn cpath(path: &Path) -> Result<CString, String> {
-    CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| "NUL in database path".into())
+fn cpath(path: &Path) -> io::Result<CString> {
+    CString::new(path.as_os_str().as_encoded_bytes())
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -110,7 +126,8 @@ impl Simulator {
         options: &mut Options,
         fresh: bool,
         journal: bool,
-    ) -> Result<(), String> {
+        read_only: bool,
+    ) -> io::Result<()> {
         let bucket = CString::new(self.bucket.as_str()).unwrap();
         let prefix = CString::new(self.prefix.as_str()).unwrap();
         let mut raw = std::ptr::null_mut();
@@ -124,13 +141,14 @@ impl Simulator {
                 self.port,
                 fresh,
                 journal,
+                read_only,
                 &mut raw,
                 err,
                 n,
             )
         })?;
         if raw.is_null() {
-            return Err("missing cloud environment".into());
+            return Err(io::Error::other("missing cloud environment"));
         }
         // SAFETY: single ownership transfer, Options::set_env retains a clone for DB.
         let env = unsafe { Env::from_raw(raw) };
@@ -140,7 +158,7 @@ impl Simulator {
 
     /// Check bucket access, immutable upload and a conditional read before
     /// enrolling a local journal. Leaves one unreferenced test object.
-    pub fn probe_journal(&self) -> Result<(), String> {
+    pub fn probe_journal(&self) -> io::Result<()> {
         let bucket = CString::new(self.bucket.as_str()).unwrap();
         let prefix = CString::new(self.prefix.as_str()).unwrap();
         // SAFETY: the call borrows these strings and error buffer synchronously.
@@ -152,24 +170,49 @@ impl Simulator {
     /// Open a default-family journal under the caller's exclusive owner lock.
     /// The caller binds this exact prefix to the local journal before opening.
     /// Its native WAL, MANIFEST and SST references are required on every reopen.
-    pub fn open_journal(
-        &self,
-        path: &Path,
-        mut options: Options,
-        fresh: bool,
-    ) -> Result<DB, String> {
+    pub fn open_journal(&self, path: &Path, mut options: Options, fresh: bool) -> io::Result<DB> {
         let dir = cpath(path)?;
-        if !fresh && (!path.join("CURRENT").is_file() || !path.join("IDENTITY").is_file()) {
-            return Err("missing local journal metadata".into());
+        if !fresh {
+            self.check_journal(path)?;
         }
-        self.configure(&dir, &mut options, fresh, true)?;
+        self.configure(&dir, &mut options, fresh, true, false)?;
         options.create_if_missing(fresh);
         options.set_error_if_exists(fresh);
-        DB::open(&options, path).map_err(|e| e.to_string())
+        DB::open(&options, path).map_err(native)
+    }
+
+    fn check_journal(&self, path: &Path) -> io::Result<()> {
+        for name in ["CURRENT", "IDENTITY"] {
+            if !std::fs::metadata(path.join(name))?.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid local journal metadata",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The journal filesystem resolves SST references in place. Its WAL
+    /// and manifests are local and require no cloud manifest refresh.
+    pub fn inspect_journal(&self, path: &Path, mut options: Options) -> io::Result<DB> {
+        self.check_journal(path)?;
+        self.configure(&cpath(path)?, &mut options, false, true, true)?;
+        DB::open_for_read_only(&options, path, false).map_err(native)
+    }
+
+    /// Use a private directory for the downloaded manifests, never the
+    /// writer's directory. No epoch may be rolled by an inspecting reader.
+    pub fn inspect(&self, path: &Path, mut options: Options) -> io::Result<(DB, Vec<String>)> {
+        self.configure(&cpath(path)?, &mut options, false, false, true)?;
+        options.set_atomic_flush(true);
+        let names = DB::list_cf(&options, path).map_err(native)?;
+        let db = DB::open_cf_for_read_only(&options, path, &names, false).map_err(native)?;
+        Ok((db, names))
     }
 
     /// Only open private, generation-scoped paths with the owner lock held.
-    pub fn open(&self, path: &Path, options: Options, fresh: bool) -> Result<DB, String> {
+    pub fn open(&self, path: &Path, options: Options, fresh: bool) -> io::Result<DB> {
         self.open_with_families(path, options, fresh)
             .map(|(db, _)| db)
     }
@@ -179,12 +222,15 @@ impl Simulator {
         path: &Path,
         mut options: Options,
         fresh: bool,
-    ) -> Result<(DB, Vec<String>), String> {
+    ) -> io::Result<(DB, Vec<String>)> {
         let dir = cpath(path)?;
-        if fresh && path.try_exists().map_err(|e| e.to_string())? {
-            return Err("new cloud generation requires a fresh directory".into());
+        if fresh && path.try_exists()? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "new cloud generation requires a fresh directory",
+            ));
         }
-        self.configure(&dir, &mut options, fresh, false)?;
+        self.configure(&dir, &mut options, fresh, false, false)?;
         options.set_max_manifest_file_size(4 * 1024 * 1024);
         options.set_atomic_flush(true);
         options.create_if_missing(fresh);
@@ -192,12 +238,15 @@ impl Simulator {
         let names = if fresh {
             vec!["default".to_string()]
         } else {
-            DB::list_cf(&options, path).map_err(|e| e.to_string())?
+            DB::list_cf(&options, path).map_err(native)?
         };
         if !names.iter().any(|s| s == "default") {
-            return Err("missing default family".into());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing default family",
+            ));
         }
-        let db = DB::open_cf(&options, path, &names).map_err(|e| e.to_string())?;
+        let db = DB::open_cf(&options, path, &names).map_err(native)?;
         if fresh {
             // SAFETY: these are borrows. No callback stores these handles.
             checked(|err, n| unsafe { mako_s3_publish(db.as_raw_ptr(), dir.as_ptr(), err, n) })?;
@@ -207,7 +256,7 @@ impl Simulator {
 }
 
 /// The application owns its consistency barrier. The DB borrow covers the copy.
-pub fn checkpoint(db: &DB, path: &Path) -> Result<(), String> {
+pub fn checkpoint(db: &DB, path: &Path) -> io::Result<()> {
     let dest = cpath(path)?;
     // SAFETY: the native call borrows the DB and destination until it returns.
     checked(|err, n| unsafe { mako_s3_checkpoint(db.as_raw_ptr(), dest.as_ptr(), err, n) })

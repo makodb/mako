@@ -3,7 +3,8 @@
 //! the source is dropped. A caller must quiesce the entire replica group before
 //! converting engines; this is not a rolling-upgrade protocol.
 use crate::{
-    durable::Disk, local, snapshot, Config, JournalPlacement, LocalConfig, Position, StateMachine,
+    durable::Disk, inspection::invalid, local, snapshot, Config, HostError, JournalPlacement,
+    LocalConfig, Position, StateMachine,
 };
 use raft_store::{
     journal::{decode_command, RocksLog},
@@ -66,6 +67,7 @@ pub struct Log {
     mode: Mode,
     disk: RocksLog,
     membership: Option<crate::Membership>,
+    image: Option<snapshot::Image>,
 }
 impl Log {
     pub fn open(mode: Mode) -> Result<Self, String> {
@@ -73,47 +75,42 @@ impl Log {
     }
     /// Reopen an existing authority with its explicit journal placement.
     /// Creation remains disabled regardless of the caller's bootstrap flag.
-    pub fn open_with_placement(
+    pub fn open_with_placement(mode: Mode, placement: &JournalPlacement) -> Result<Self, String> {
+        Self::open_bound(mode, placement, None).map_err(|e| e.to_string())
+    }
+    /// Keep an inspected journal locked across offline enrollment or rebuild.
+    pub fn open_bound(
         mut mode: Mode,
         placement: &JournalPlacement,
-    ) -> Result<Self, String> {
+        binding: Option<crate::JournalBinding>,
+    ) -> std::io::Result<Self> {
         // Recovery must never opt an existing local source into a new tier.
         // RocksLog checks this policy under its own directory lock.
         let existing = placement.existing_only();
         let placement = &existing;
-        let (disk, membership) = if let Mode::Replicated(config) = &mut mode {
-            config.create = false;
-            let disk = Disk::open_with_placement(config, placement)?;
-            config.peers = disk.bootstrap.voters.clone();
-            let mut membership = disk.bootstrap.clone();
-            if let Some(name) = &disk.state.image {
-                let bytes = raft_store::images::read(&*disk.fs, &disk.path.join("images"), name)
-                    .map_err(|e| e.to_string())?;
-                let reference = crate::wire::decode(&bytes)?;
-                membership =
-                    snapshot::Image::load(&disk.path, reference)?.membership(&membership)?;
+        let (disk, image, membership) = match &mut mode {
+            Mode::Replicated(config) => {
+                config.create = false;
+                let (disk, checked) = Disk::open_bound(config, placement, binding)?;
+                config.peers = disk.bootstrap.voters.clone();
+                (disk.into_log(), checked.image, checked.membership)
             }
-            for index in disk.state.snap_index + 1..=disk.state.hard.commit {
-                let (term, command) =
-                    &disk.state.entries[(index - disk.state.snap_index - 1) as usize];
-                if let crate::wire::Command::Membership(next) = command {
-                    membership.successor(next, Position { index, term: *term })?;
-                    membership = next.clone();
-                }
+            Mode::Local(config) => {
+                config.create = false;
+                let (disk, image) = local::open_bound(config, placement, binding)?;
+                (disk, image, None)
             }
-            (disk.into_log(), Some(membership))
-        } else {
-            (mode.open(None, placement)?, None)
         };
         if matches!(mode, Mode::Local(_))
             && (disk.journal.state.hard.term != 1
                 || disk.journal.state.hard.commit != disk.journal.state.last())
         {
-            return Err("invalid single-disk log authority".into());
+            return Err(invalid("invalid single-disk log authority"));
         }
         Ok(Self {
             mode,
             disk,
+            image,
             membership,
         })
     }
@@ -128,41 +125,16 @@ impl Log {
     /// lock. Callers that lost their initial state must require a real image
     /// here before constructing an empty application for `recover`.
     pub fn checkpoint_position(&self) -> Option<Position> {
-        let state = &self.disk.journal.state;
-        state.image.as_ref().map(|_| Position {
-            index: state.snap_index,
-            term: state.snap_term,
-        })
+        self.image.as_ref().map(|image| image.reference.position)
     }
-    /// Verify the published image without replaying it. A resumed installation
-    /// must still check its original source even if the destination is sealed.
-    pub fn verify_checkpoint(&self) -> Result<Position, String> {
-        self.load_checkpoint()?
-            .map(|image| image.reference.position)
-            .ok_or_else(|| "missing offline snapshot authority".into())
+
+    /// The immutable image was authenticated before opening the writer, or
+    /// at open for an unbound offline user. This handle owns the same lease.
+    pub fn verify_checkpoint(&self) -> Result<Position, HostError> {
+        self.checkpoint_position()
+            .ok_or_else(|| HostError::Corruption("missing offline snapshot authority".into()))
     }
-    fn load_checkpoint(&self) -> Result<Option<snapshot::Image>, String> {
-        let state = &self.disk.journal.state;
-        let Some(name) = &state.image else {
-            if state.snap_index != 0 {
-                return Err("missing offline snapshot authority".into());
-            }
-            return Ok(None);
-        };
-        let bytes = raft_store::images::read(
-            &RealFs::with_sync_writes(true),
-            &self.mode.root().join("images"),
-            name,
-        )
-        .map_err(|e| e.to_string())?;
-        let reference: snapshot::Reference = crate::wire::decode(&bytes)?;
-        if Some(reference.position) != self.checkpoint_position()
-            || reference.group != self.mode.group()
-        {
-            return Err("offline snapshot authority mismatch".into());
-        }
-        snapshot::Image::load(self.mode.root(), reference).map(Some)
-    }
+
     fn term(&self, index: u64) -> Result<u64, String> {
         let state = &self.disk.journal.state;
         if index == state.snap_index {
@@ -176,41 +148,51 @@ impl Log {
     }
     /// Restores the published checkpoint, then only the committed suffix. Saved
     /// prepares/decisions are application data; conversion must preserve them.
-    pub fn recover(&self, machine: &dyn StateMachine) -> Result<Position, String> {
+    pub fn recover(&self, machine: &dyn StateMachine) -> Result<Position, HostError> {
         let state = &self.disk.journal.state;
-        let mut applied = machine.applied_position()?;
-        if let Some(image) = self.load_checkpoint()? {
+        let mut applied = machine.recovery_position()?;
+        if let Some(image) = &self.image {
             let expected = image.reference.position;
             if applied.index <= expected.index {
-                machine.validate_checkpoint(&image.directory, expected)?;
-                machine.publish_checkpoint(&image.directory, expected)?;
-                applied = machine.applied_position()?;
+                machine.restore_checkpoint(&image.directory, expected)?;
+                applied = machine.recovery_position()?;
                 if applied != expected {
-                    return Err("offline checkpoint publication mismatch".into());
+                    return Err(HostError::Corruption(
+                        "offline checkpoint publication mismatch".into(),
+                    ));
                 }
             }
         }
         if applied.index < state.snap_index
             || applied.index > state.hard.commit
-            || applied.term != self.term(applied.index)?
+            || applied.term != self.term(applied.index).map_err(HostError::Corruption)?
         {
-            return Err("application prefix differs from offline log authority".into());
+            return Err(HostError::Corruption(
+                "application prefix differs from offline log authority".into(),
+            ));
         }
         for index in applied.index + 1..=state.hard.commit {
             let (term, bytes) = &state.entries[(index - state.snap_index - 1) as usize];
             let position = Position { index, term: *term };
             if self.membership.is_some() {
-                let command = crate::wire::CommandCodec.decode(bytes)?;
-                machine.apply(position, command.data())?;
+                let command = crate::wire::CommandCodec
+                    .decode(bytes)
+                    .map_err(HostError::Corruption)?;
+                command.apply(machine, position)?;
             } else {
-                machine.apply(position, decode_command(bytes)?)?;
+                let data = decode_command(bytes).map_err(HostError::Corruption)?;
+                machine.apply_ordered(position, crate::OrderedEntry::local(data))?;
             }
-            if machine.applied_position()? != position {
-                return Err("offline replay did not advance exactly".into());
+            if machine.recovery_position()? != position {
+                return Err(HostError::Corruption(
+                    "offline replay did not advance exactly".into(),
+                ));
             }
         }
         let committed = self.committed();
-        machine.verify_recovered(committed)?;
+        machine
+            .verify_recovered(committed)
+            .map_err(HostError::Corruption)?;
         Ok(committed)
     }
     /// The destination must be fresh and private to the converter. It is not
@@ -324,6 +306,68 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn local_and_offline_startup_reuse_the_checked_image_and_retained_entries() {
+        use crate::{JournalBinding, JournalInspection, LocalHost};
+        use std::sync::Arc;
+
+        let root = std::env::temp_dir().join(format!("raft-checked-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let mut cfg = LocalConfig {
+            group: 81,
+            directory: root.join("journal"),
+            create: true,
+            initial_state: [0; 32],
+            sync_writes: true,
+        };
+        let placement = JournalPlacement::Local;
+        let id = [6; 32];
+        let writer = LocalHost::start_bound(
+            cfg.clone(),
+            Arc::new(Machine::default()),
+            &placement,
+            Some(JournalBinding::fresh(id.to_vec())),
+        )
+        .unwrap();
+        writer.propose(1, b"prefix".to_vec()).unwrap();
+        let cut = writer.checkpoint().unwrap();
+        let tail = writer.propose(1, b"-tail".to_vec()).unwrap().position;
+        drop(writer);
+        cfg.create = false;
+
+        snapshot::VALIDATIONS.set(0);
+        let inspected = JournalInspection::local(&cfg, &placement, &id).unwrap();
+        assert_eq!(snapshot::VALIDATIONS.get(), 1);
+        let machine = Arc::new(Machine::default());
+        let live = LocalHost::start_bound(
+            cfg.clone(),
+            machine.clone(),
+            &placement,
+            Some(inspected.into_binding()),
+        )
+        .unwrap();
+        assert_eq!(live.status().applied, tail);
+        assert_eq!(machine.0.lock().1, b"prefix-tail");
+        assert_eq!(snapshot::VALIDATIONS.get(), 1);
+        drop(live);
+
+        snapshot::VALIDATIONS.set(0);
+        let inspected = JournalInspection::local(&cfg, &placement, &id).unwrap();
+        assert_eq!(snapshot::VALIDATIONS.get(), 1);
+        let (_, entry) = inspected.command(tail.index).unwrap();
+        let retained = entry.data().unwrap().as_ptr();
+        let log =
+            Log::open_bound(Mode::Local(cfg), &placement, Some(inspected.into_binding())).unwrap();
+        assert_eq!(log.disk.journal.state.entries[0].1[1..].as_ptr(), retained);
+        assert_eq!(log.verify_checkpoint().unwrap(), cut);
+        let restored = Machine::default();
+        assert_eq!(log.recover(&restored).unwrap(), tail);
+        assert_eq!(restored.0.lock().1, b"prefix-tail");
+        assert_eq!(snapshot::VALIDATIONS.get(), 1);
+        drop(log);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn conversion_preserves_raft_vote_term_and_uncommitted_suffix_without_applying_it() {
         let root = std::env::temp_dir().join(format!("raft-offline-{}", std::process::id()));

@@ -9,7 +9,7 @@ use crate::{
 use mako_rocksdb_store::{BlobOp, Blobs, BlockLayout, RocksBlobs};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
     sync::Arc,
@@ -48,8 +48,8 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::rename(&temporary, path)?;
     sync(path.parent().unwrap())
 }
-fn selector(root: &Path) -> Result<String> {
-    let name = fs::read_to_string(root.join("CURRENT"))?;
+pub(crate) fn selector(root: &Path) -> Result<String> {
+    let name = fs::read_to_string(root.join("CURRENT")).map_err(Error::required)?;
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err(Error::Corruption("invalid generation manifest".into()));
     }
@@ -92,15 +92,31 @@ fn publish_link(root: &Path, public: &Path, name: &str) -> Result<()> {
     sync(public.parent().unwrap())
 }
 
-pub(crate) fn open(
-    path: &Path,
-    group: u64,
-    durable: bool,
-    distributed: bool,
-    tables: Option<&[Table]>,
-    block_layout: BlockLayout,
-    placement: &Placement,
-) -> Result<Opened> {
+/// Transfer the very same lease from read-only inspection to the writer.
+pub(crate) struct Directory {
+    pub root: PathBuf,
+    public: PathBuf,
+    lock: File,
+    pub rebuild_id: Option<[u8; 32]>,
+}
+
+/// Backups can omit the empty controller LOCK. Restoring just that file
+/// before inspection is allowed. Never truncate an existing lock, follow a
+/// dangling link to create its target, or create the parent on reopen.
+pub fn lock_controller(root: &Path) -> Result<File> {
+    let path = root.join("LOCK");
+    let file = match File::open(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match File::create_new(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => File::open(path)?,
+            result => result?,
+        },
+        result => result?,
+    };
+    file.try_lock().map_err(std::io::Error::from)?;
+    Ok(file)
+}
+
+pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
     let public = std::path::absolute(path)?;
     let public = public
         .parent()
@@ -113,17 +129,34 @@ pub(crate) fn open(
                 .ok_or(Error::InvalidState("database path needs a name"))?,
         );
     let root = control_path(&public);
-    fs::create_dir_all(&root)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(root.join("LOCK"))?;
-    lock.try_lock()
-        .map_err(|e| Error::Storage(format!("database root lock: {e}")))?;
+    if create {
+        fs::create_dir_all(&root)?;
+    }
+    let lock = lock_controller(&root)?;
+    Ok(Directory {
+        root,
+        public,
+        lock,
+        rebuild_id: None,
+    })
+}
 
-    if root.join("CURRENT").exists() {
+pub(crate) fn open(
+    directory: Directory,
+    group: u64,
+    durable: bool,
+    distributed: bool,
+    tables: Option<&[Table]>,
+    block_layout: BlockLayout,
+    placement: &Placement,
+) -> Result<Opened> {
+    let Directory {
+        root,
+        public,
+        lock,
+        rebuild_id,
+    } = directory;
+    if root.join("CURRENT").try_exists()? {
         let name = selector(&root)?;
         let rocks = Arc::new(match placement {
             Placement::Local if name.starts_with("s3-") => {
@@ -259,7 +292,15 @@ pub(crate) fn open(
         let format = format_bytes(group, durable);
         let position = position_bytes(Default::default());
         let initial_generation = 1u64.to_be_bytes();
+        let database_id = match rebuild_id {
+            Some(id) => id,
+            None => crate::recovery::new_id()?,
+        };
         let mut ops = vec![
+            BlobOp::Put {
+                key: crate::recovery::DATABASE_ID,
+                val: &database_id,
+            },
             BlobOp::Put {
                 key: FORMAT,
                 val: &format,
@@ -280,6 +321,11 @@ pub(crate) fn open(
             });
         }
         rocks.write_batch(&ops)?;
+        if !durable {
+            // The ownership batch must outlive publication even when later
+            // application commands use the weaker async durability profile.
+            native.flush()?;
+        }
         cut("ready");
     }
     #[cfg(feature = "s3-sim")]
@@ -317,7 +363,7 @@ fn validate_rows(native: &Arc<RocksBlobs>, tables: &[Table]) -> Result<()> {
                 if key.len() > sto_core::limits::MAX_KEY
                     || value.len() > sto_core::limits::MAX_VALUE
                 {
-                    return Err(mako_rocksdb_store::BlobError(
+                    return Err(mako_rocksdb_store::BlobError::corruption(
                         "existing row exceeds Mako protocol limits".into(),
                     ));
                 }
@@ -384,7 +430,7 @@ fn initialize_rows(rocks: &Store, tables: &[Table]) -> Result<()> {
                 if key.len() > sto_core::limits::MAX_KEY
                     || value.len() > sto_core::limits::MAX_VALUE
                 {
-                    return Err(mako_rocksdb_store::BlobError(
+                    return Err(mako_rocksdb_store::BlobError::corruption(
                         "existing row exceeds Mako protocol limits".into(),
                     ));
                 }
@@ -394,9 +440,9 @@ fn initialize_rows(rocks: &Store, tables: &[Table]) -> Result<()> {
                 hash.update(key);
                 hash.update((value.len() as u64).to_be_bytes());
                 hash.update(value);
-                count = count
-                    .checked_add(1)
-                    .ok_or_else(|| mako_rocksdb_store::BlobError("row count overflow".into()))?;
+                count = count.checked_add(1).ok_or_else(|| {
+                    mako_rocksdb_store::BlobError::corruption("row count overflow".into())
+                })?;
                 keys.push(version_key(id, key));
                 keys.push(crate::distributed::time_key(id, key));
                 if keys.len() >= 512 {
@@ -455,14 +501,17 @@ impl DirtyGeneration {
     /// Check the local fences without attempting to open the dirty database.
     pub fn lock(public: &Path, base: &crate::Simulator) -> Result<Option<Self>> {
         fn lock_existing(path: PathBuf) -> Result<File> {
-            let file = File::options().read(true).write(true).open(path)?;
-            file.try_lock()
-                .map_err(|e| Error::Storage(format!("cloud recovery lock: {e}")))?;
+            let file = File::options()
+                .read(true)
+                .write(true)
+                .open(path)
+                .map_err(Error::required)?;
+            file.try_lock().map_err(std::io::Error::from)?;
             Ok(file)
         }
         let public = std::path::absolute(public)?;
         let root = control_path(&public);
-        let controller = lock_existing(root.join("LOCK"))?;
+        let controller = lock_controller(&root)?;
         let name = selector(&root)?;
         if name.len() != 35
             || !name.starts_with("s3-")
@@ -472,9 +521,10 @@ impl DirtyGeneration {
         }
         let path = root.join(&name);
         let lease = lock_existing(path.with_extension("lease"))?;
-        let scope = base.child(&name).map_err(Error::Storage)?;
+        let scope = base.child(&name).map_err(Error::Corruption)?;
         if path.with_extension("retired").try_exists()?
-            || fs::read_to_string(path.with_extension("location"))? != scope.identity()
+            || fs::read_to_string(path.with_extension("location")).map_err(Error::required)?
+                != scope.identity()
         {
             return Err(Error::Corruption(
                 "retired or foreign cloud generation".into(),

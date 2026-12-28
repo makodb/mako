@@ -25,6 +25,7 @@ pub fn engine(error: sto::Error) -> Error {
         sto::ErrorKind::InvalidUse => ErrorCode::Invalid,
         sto::ErrorKind::Fatal => ErrorCode::Fatal,
         sto::ErrorKind::Corruption => ErrorCode::Corruption,
+        sto::ErrorKind::Busy => ErrorCode::Busy,
     };
     Error::new(code, error.message)
 }

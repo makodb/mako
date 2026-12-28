@@ -7,12 +7,14 @@ pub(super) fn membership_at(
     disk: &Disk,
     image: Option<&Image>,
     index: u64,
-) -> Result<Membership, String> {
+) -> std::io::Result<Membership> {
     if index < disk.state.snap_index || index > disk.state.hard.commit {
-        return Err("membership cut outside retained committed history".into());
+        return Err(crate::inspection::invalid(
+            "membership cut outside retained committed history",
+        ));
     }
     let mut membership = match image {
-        Some(image) => image.membership(&disk.bootstrap)?,
+        Some(image) => image.read_membership(&image.manifest_checked()?)?,
         None => disk.bootstrap.clone(),
     };
     for (offset, (term, command)) in disk.state.entries.iter().enumerate() {
@@ -24,7 +26,9 @@ pub(super) fn membership_at(
             break;
         }
         if let Command::Membership(next) = command {
-            membership.successor(next, position)?;
+            membership
+                .successor(next, position)
+                .map_err(crate::inspection::invalid)?;
             membership = next.clone();
         }
     }

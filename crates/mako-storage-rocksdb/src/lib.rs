@@ -30,6 +30,7 @@ pub(crate) fn error(e: sto::Error) -> api::Error {
             | sto::Error::InvalidState(_)
             | sto::Error::UnknownTable(_) => api::ErrorKind::InvalidUse,
             sto::Error::Corruption(_) => api::ErrorKind::Corruption,
+            sto::Error::Busy(_) => api::ErrorKind::Busy,
             _ => api::ErrorKind::Fatal,
         },
         message: e.to_string(),
@@ -96,7 +97,8 @@ pub fn backing_with_placement(
     )))
 }
 
-fn wrap_database(db: Arc<sto::Database>) -> api::Result<api::Database> {
+/// Attach the adapter to a database opened under a recovery inspection lease.
+pub fn wrap_database(db: Arc<sto::Database>) -> api::Result<api::Database> {
     let next_table = db
         .list_tables()
         .map_err(error)?
@@ -112,6 +114,10 @@ fn wrap_database(db: Arc<sto::Database>) -> api::Result<api::Database> {
         db,
         next_table: AtomicU64::new(next_table),
     }))))
+}
+/// Use the same inspected database as the accelerated engine's backing.
+pub fn wrap_backing(db: Arc<sto::Database>) -> Arc<dyn api::PersistentApplication> {
+    Arc::new(persistent::Application(db))
 }
 /// Open the common durable image without constructing RocksDB transaction
 /// workers. A Masstree adapter can use this image as its batched backing store.

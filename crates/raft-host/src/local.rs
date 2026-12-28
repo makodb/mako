@@ -33,6 +33,36 @@ pub(crate) fn open_log(
     config: &LocalConfig,
     placement: &crate::JournalPlacement,
 ) -> Result<RocksLog, String> {
+    open_bound(config, placement, None)
+        .map(|(log, _)| log)
+        .map_err(|e| e.to_string())
+}
+pub(crate) fn open_bound(
+    config: &LocalConfig,
+    placement: &crate::JournalPlacement,
+    binding: Option<crate::JournalBinding>,
+) -> std::io::Result<(RocksLog, Option<crate::snapshot::Image>)> {
+    let (binding, verified) = crate::JournalBinding::split(binding);
+    let log = RocksLog::open_bound(
+        &config.directory,
+        config.create,
+        config.sync_writes,
+        placement,
+        binding,
+        |_| Ok(authority(config)),
+    )?;
+    let checked = match verified {
+        Some(checked) => checked,
+        None => crate::inspection::Verified::read(
+            &config.directory,
+            config.group,
+            &log.journal.state,
+            None,
+        )?,
+    };
+    Ok((log, checked.image))
+}
+pub(crate) fn authority(config: &LocalConfig) -> (Identity, Vec<u8>) {
     let id = Identity {
         site: 0,
         partition: config.group as u32,
@@ -43,14 +73,7 @@ pub(crate) fn open_log(
     if config.initial_state != [0; 32] {
         authority.push_str(&format!("initial_state={:02x?}\n", config.initial_state));
     }
-    RocksLog::open_with_placement(
-        &config.directory,
-        id,
-        authority.as_bytes(),
-        config.create,
-        config.sync_writes,
-        placement,
-    )
+    (id, authority.into_bytes())
 }
 impl LocalHost {
     pub fn start(config: LocalConfig, machine: Arc<dyn StateMachine>) -> Result<Self, HostError> {
@@ -62,12 +85,21 @@ impl LocalHost {
         machine: Arc<dyn StateMachine>,
         placement: &crate::JournalPlacement,
     ) -> Result<Self, HostError> {
+        Self::start_bound(config, machine, placement, None)
+    }
+
+    pub fn start_bound(
+        config: LocalConfig,
+        machine: Arc<dyn StateMachine>,
+        placement: &crate::JournalPlacement,
+        binding: Option<crate::JournalBinding>,
+    ) -> Result<Self, HostError> {
         let storage = HostError::Storage;
-        let mut disk = open_log(&config, placement).map_err(storage)?;
-        let mut applied = machine.applied_position().map_err(storage)?;
+        let (mut disk, image) = open_bound(&config, placement, binding)?;
+        let mut applied = machine.recovery_position()?;
         if disk.journal.sequence == 0 {
             if applied != Position::default() {
-                return Err(storage("applied data exists without its local command log; restore data and log together".into()));
+                return Err(HostError::Corruption("applied data exists without its local command log; restore data and log together".into()));
             }
             disk.journal
                 .persist(Record {
@@ -84,36 +116,20 @@ impl LocalHost {
         }
         let state = &disk.journal.state;
         let mut retained_generation = None;
-        if let Some(name) = &state.image {
-            let fs = RealFs::with_sync_writes(config.sync_writes);
-            let bytes = raft_store::images::read(&fs, &config.directory.join("images"), name)
-                .map_err(storage)?;
-            let reference: crate::snapshot::Reference =
-                crate::wire::decode(&bytes).map_err(storage)?;
-            let expected = Position {
-                index: state.snap_index,
-                term: state.snap_term,
-            };
-            if reference.group != config.group || reference.position != expected {
-                return Err(storage("local snapshot authority mismatch".into()));
-            }
-            let image =
-                crate::snapshot::Image::load(&config.directory, reference).map_err(storage)?;
+        if let Some(image) = image {
+            let expected = image.reference.position;
             retained_generation = Some(image.reference.generation.clone());
             if applied.index <= expected.index {
-                machine
-                    .validate_checkpoint(&image.directory, expected)
-                    .map_err(storage)?;
-                machine
-                    .publish_checkpoint(&image.directory, expected)
-                    .map_err(storage)?;
-                applied = machine.applied_position().map_err(storage)?;
+                machine.restore_checkpoint(&image.directory, expected)?;
+                applied = machine.recovery_position()?;
                 if applied != expected {
-                    return Err(storage("local checkpoint publication mismatch".into()));
+                    return Err(HostError::Corruption(
+                        "local checkpoint publication mismatch".into(),
+                    ));
                 }
             }
         } else if state.snap_index != 0 {
-            return Err(storage(
+            return Err(HostError::Corruption(
                 "local snapshot has no application checkpoint".into(),
             ));
         }
@@ -124,23 +140,25 @@ impl LocalHost {
             || (applied.index == 0 && applied.term != 0)
             || (applied.index > 0 && applied.term != 1)
         {
-            return Err(storage(
+            return Err(HostError::Corruption(
                 "local applied prefix disagrees with committed authority".into(),
             ));
         }
         for index in applied.index + 1..=state.hard.commit {
             let position = Position { index, term: 1 };
             let command = decode_command(&state.entries[(index - state.snap_index - 1) as usize].1)
-                .map_err(storage)?;
-            machine.apply(position, command).map_err(storage)?;
-            if machine.applied_position().map_err(storage)? != position {
-                return Err(storage(
+                .map_err(HostError::Corruption)?;
+            machine.apply_ordered(position, crate::OrderedEntry::local(command))?;
+            if machine.recovery_position()? != position {
+                return Err(HostError::Corruption(
                     "local application did not advance its prefix".into(),
                 ));
             }
             applied = position;
         }
-        machine.verify_recovered(applied).map_err(storage)?;
+        machine
+            .verify_recovered(applied)
+            .map_err(HostError::Corruption)?;
         collect_artifacts(
             &config.directory,
             state.image.as_deref(),

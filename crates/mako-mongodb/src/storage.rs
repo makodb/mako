@@ -211,13 +211,15 @@ impl Store {
                 "missing member-local/CURRENT, restore this voter's private store before reopening the group",
             ));
         }
+        let documents = path.join("documents");
+        let inspected = backend::raft::inspect(&documents, &config)?;
         // Initialize this directory before starting Raft. A failed reopen
         // must not join the group with a silently empty local database.
         let (private, local_table) = Database::open(directory)?;
         let local = Self::from_backend(private, local_table, Placement::MemberLocal)?;
         // Raft metadata and member-local rows must survive replacement of
         // the replicated STO generation during checkpoint installation.
-        let (database, table) = Database::replicated(&path.join("documents"), config)?;
+        let (database, table) = Database::replicated(&documents, config, inspected)?;
         Self::from_backend(database, table, Placement::Replicated(local))
     }
 

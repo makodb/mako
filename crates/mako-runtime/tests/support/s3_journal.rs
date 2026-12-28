@@ -229,3 +229,87 @@ fn journal_rejects_weak_sync_and_missing_or_different_scope() {
     exercise(&child, Some(b"saved"), b"verified", false);
     child.stop();
 }
+
+#[test]
+fn foreign_log_does_not_dirty_a_cloud_image_or_enable_journal_tiering() {
+    use mako_runtime::{node::RunningNode, wire::ErrorCode};
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::MetadataExt;
+
+    fn inventory(path: &Path, hash: &mut Sha256) {
+        let m = fs::symlink_metadata(path).unwrap();
+        hash.update(path.as_os_str().as_encoded_bytes());
+        for n in [m.ino(), m.len(), m.ctime() as u64, m.ctime_nsec() as u64] {
+            hash.update(n.to_be_bytes());
+        }
+        if m.is_dir() {
+            let mut paths: Vec<_> = fs::read_dir(path)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect();
+            paths.sort();
+            for path in paths {
+                inventory(&path, hash);
+            }
+        } else if m.is_symlink() {
+            hash.update(fs::read_link(path).unwrap().as_os_str().as_encoded_bytes());
+        } else {
+            hash.update(fs::read(path).unwrap());
+        }
+    }
+
+    let (base, _) = scope();
+    for tiered in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        let sim = base
+            .child(if tiered { "bound" } else { "cutover" })
+            .unwrap();
+        for root in [&a, &b] {
+            fs::create_dir(root).unwrap();
+            drop(
+                RunningNode::start_simulated(
+                    config(root, false),
+                    Some(sim.clone()),
+                    tiered.then(|| sim.clone()),
+                )
+                .unwrap(),
+            );
+        }
+        fs::rename(a.join("log"), a.join("saved")).unwrap();
+        fs::rename(b.join("log"), a.join("log")).unwrap();
+        assert_eq!(a.join("log/JOURNAL-S3").exists(), tiered);
+        let mut cfg = config(&a, false);
+        restart(&mut cfg, &a.join("data"), false);
+        let open =
+            || RunningNode::start_simulated(cfg.clone(), Some(sim.clone()), Some(sim.clone()));
+        let files = || {
+            let mut hash = Sha256::new();
+            inventory(tmp.path(), &mut hash);
+            hash.finalize()
+        };
+        let before = files();
+        // The loopback fixture also records attempted writes to remote
+        // objects, including any journal cutover probe or manifest roll.
+        let guard = std::env::var_os("MAKO_S3_SIM_FAULT");
+        if let Some(path) = &guard {
+            fs::write(path, "journal-inspection").unwrap();
+        }
+        let result = open();
+        if let Some(path) = guard {
+            fs::remove_file(path).unwrap();
+        }
+        let error = result.err().expect("substituted cloud journal accepted");
+        assert_eq!(error.code, ErrorCode::Corruption, "{error}");
+        assert!(
+            error.message.contains("journal database ID mismatch"),
+            "{error}"
+        );
+        assert_eq!(files(), before);
+        fs::rename(a.join("log"), b.join("log")).unwrap();
+        fs::rename(a.join("saved"), a.join("log")).unwrap();
+        drop(open().unwrap());
+        assert!(a.join("log/JOURNAL-S3").exists());
+    }
+}

@@ -16,6 +16,7 @@ pub use layout::META as METADATA_COLUMN_FAMILY;
 #[cfg(feature = "s3-sim")]
 pub use mako_rocksdb_store::Simulator;
 pub mod distributed;
+pub mod recovery;
 mod transaction;
 
 pub use checkpoint::Checkpoint;
@@ -35,6 +36,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug)]
 pub enum Error {
     Storage(String),
+    Busy(String),
     Corruption(String),
     Core(String),
     Conflict,
@@ -59,6 +61,8 @@ impl From<mako_rocksdb_store::BlobError> for Error {
     fn from(error: mako_rocksdb_store::BlobError) -> Self {
         if error.is_corruption() {
             Self::Corruption(error.0)
+        } else if error.is_busy() {
+            Self::Busy(error.0)
         } else {
             Self::Storage(error.0)
         }
@@ -66,7 +70,21 @@ impl From<mako_rocksdb_store::BlobError> for Error {
 }
 impl From<std::io::Error> for Error {
     fn from(error: std::io::Error) -> Self {
-        Self::Storage(error.to_string())
+        match error.kind() {
+            std::io::ErrorKind::InvalidData => Self::Corruption(error.to_string()),
+            std::io::ErrorKind::WouldBlock => Self::Busy(error.to_string()),
+            _ => Self::Storage(error.to_string()),
+        }
+    }
+}
+impl Error {
+    /// Missing metadata of an already selected generation is permanent.
+    fn required(error: std::io::Error) -> Self {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            Self::Corruption(error.to_string())
+        } else {
+            error.into()
+        }
     }
 }
 pub(crate) fn core(error: impl std::fmt::Display) -> Error {

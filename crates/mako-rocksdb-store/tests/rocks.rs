@@ -671,7 +671,7 @@ fn bounded_entry_seek_is_inclusive_and_stops_at_limit_or_callback() {
     let error = db
         .for_each_entry_from(b"a", 3, &mut |_, _| {
             visits += 1;
-            Err(BlobError("bounded visitor failure".into()))
+            Err(BlobError::storage("bounded visitor failure".into()))
         })
         .unwrap_err();
     assert_eq!(error.0, "bounded visitor failure");
@@ -707,7 +707,7 @@ fn entry_visitor_releases_resources_after_error_and_panic() {
         let error = db
             .for_each_entry(&mut |_, _| {
                 visits += 1;
-                Err(BlobError("visitor stopped".into()))
+                Err(BlobError::storage("visitor stopped".into()))
             })
             .unwrap_err();
         assert_eq!(error.0, "visitor stopped");
@@ -933,7 +933,7 @@ fn bounded_snapshot_options_are_scoped_to_each_scan() {
         .unwrap();
     drop(database);
     assert!(snapshot
-        .scan(b"", None, false, 100, &mut |_, _| Err(BlobError(
+        .scan(b"", None, false, 100, &mut |_, _| Err(BlobError::storage(
             "visitor error".into()
         )))
         .is_err());

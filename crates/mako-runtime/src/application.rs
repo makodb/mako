@@ -4,7 +4,6 @@
 //! checkpoint actually restored, regardless of any previous process's progress.
 use crate::wire::{Error, ErrorCode, GatewayReceipt, Result};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use sto_core::protocol::{
     journal::{self, Entry, Record, TransactionId},
@@ -68,8 +67,26 @@ impl Change {
     }
 }
 impl Index {
-    fn next(&self, position: Position, source: &[u8]) -> Result<Change> {
-        let fingerprint = Sha256::digest(source).into();
+    /// A group entry uses the shared log position for its receipt, even
+    /// though this index and its predecessor use dense local positions.
+    pub(super) fn ordered_fingerprint(
+        &self,
+        local: Position,
+        shared: raft_host::Position,
+        entry: raft_host::OrderedEntry<'_>,
+    ) -> Result<[u8; 32]> {
+        let previous = if entry.data().is_none() && local.index > 1 {
+            self.fingerprints
+                .get(&(local.index - 1))
+                .ok_or_else(|| invalid("missing preceding application receipt"))?
+                .1
+        } else {
+            [0; 32]
+        };
+        Ok(entry.fingerprint(shared, previous))
+    }
+
+    fn next(&self, position: Position, fingerprint: [u8; 32]) -> Result<Change> {
         if position.index == 0 || position.term == 0 {
             return Err(invalid("zero application position"));
         }
@@ -92,18 +109,18 @@ impl Index {
             duplicate,
         })
     }
-    pub fn no_op(&self, position: Position) -> Result<Change> {
-        self.next(position, &[])
+    pub fn no_op(&self, position: Position, fingerprint: [u8; 32]) -> Result<Change> {
+        self.next(position, fingerprint)
     }
     pub fn journal(
         &self,
         position: Position,
-        source: &[u8],
+        fingerprint: [u8; 32],
         owner: u32,
         durable: bool,
         record: &Record,
     ) -> Result<Change> {
-        let mut change = self.next(position, source)?;
+        let mut change = self.next(position, fingerprint)?;
         if change.duplicate {
             return Ok(change);
         }
@@ -233,7 +250,7 @@ impl From<mako_storage_api::LogPosition> for Position {
         }
     }
 }
-fn metadata_key<T: Serialize>(kind: u8, key: &T) -> Result<Vec<u8>> {
+pub(crate) fn metadata_key<T: Serialize>(kind: u8, key: &T) -> Result<Vec<u8>> {
     let mut result = vec![kind];
     result.extend(crate::wire::encode(key)?);
     Ok(result)

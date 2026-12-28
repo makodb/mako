@@ -1,0 +1,967 @@
+//! Exercise the public open path. A refused journal must not cause even a
+//! native recovery, a placement switch or repair of the convenience link.
+//! Only an omitted, empty controller LOCK may be created before the checks.
+#![cfg(feature = "rocksdb-engine")]
+
+use mako_rocksdb::{
+    ApplicationOptions, DatabaseGroup, Error, ErrorKind, GroupOptions, Options, ReplicaPeer,
+    ReplicationOptions, DB,
+};
+use std::{
+    collections::BTreeMap,
+    fs,
+    net::TcpListener,
+    os::unix::fs::{symlink, MetadataExt},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+struct Directory(PathBuf);
+
+impl Directory {
+    fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("mako-journal-{}-{nonce}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let dest = to.join(entry.file_name());
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            copy(&entry.path(), &dest);
+        } else if kind.is_symlink() {
+            symlink(fs::read_link(entry.path()).unwrap(), dest).unwrap();
+        } else {
+            assert!(kind.is_file());
+            fs::copy(entry.path(), dest).unwrap();
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct FileState {
+    inode: u64,
+    mode: u32,
+    modified: (i64, i64),
+    changed: (i64, i64),
+    target: Option<PathBuf>,
+    bytes: Vec<u8>,
+}
+
+fn inventory(path: &Path, files: &mut BTreeMap<PathBuf, FileState>) {
+    let m = fs::symlink_metadata(path).unwrap();
+    files.insert(
+        path.to_owned(),
+        FileState {
+            inode: m.ino(),
+            mode: m.mode(),
+            modified: (m.mtime(), m.mtime_nsec()),
+            changed: (m.ctime(), m.ctime_nsec()),
+            target: m.is_symlink().then(|| fs::read_link(path).unwrap()),
+            bytes: if m.is_file() {
+                fs::read(path).unwrap()
+            } else {
+                Vec::new()
+            },
+        },
+    );
+    if m.is_dir() {
+        for entry in fs::read_dir(path).unwrap() {
+            inventory(&entry.unwrap().path(), files);
+        }
+    }
+}
+
+fn unchanged<T, E: std::fmt::Display>(dir: &Directory, open: impl FnOnce() -> Result<T, E>) -> E {
+    let mut before = BTreeMap::new();
+    inventory(&dir.0, &mut before);
+    let error = open().err().expect("journal accepted");
+    let mut after = BTreeMap::new();
+    inventory(&dir.0, &mut after);
+    for path in before.keys().chain(after.keys()) {
+        assert!(
+            before.get(path) == after.get(path),
+            "changed {} on {error}",
+            path.display()
+        );
+    }
+    error
+}
+
+fn refused<T>(
+    dir: &Directory,
+    kind: ErrorKind,
+    reason: &str,
+    open: impl FnOnce() -> Result<T, Error>,
+) {
+    let error = unchanged(dir, open);
+    assert_eq!(error.kind(), kind, "{error}");
+    assert!(error.to_string().contains(reason), "{error}");
+}
+
+fn data(root: &Path) -> PathBuf {
+    root.join("data")
+}
+fn log(root: &Path) -> PathBuf {
+    root.join("data.mako/node/log")
+}
+fn create(root: &Path, value: Option<&[u8]>) {
+    let db = DB::open_default(data(root)).unwrap();
+    if let Some(v) = value {
+        db.put(b"shared", v).unwrap();
+    }
+}
+fn replace(root: &Path, source: &Path) {
+    fs::rename(log(root), root.join("original")).unwrap();
+    fs::rename(log(source), log(root)).unwrap();
+}
+fn check(dir: &Directory, root: &Path, reason: &str) {
+    refused(dir, ErrorKind::Corruption, reason, || {
+        DB::open_default(data(root))
+    });
+}
+
+#[test]
+fn foreign_journal_shorter_equal_longer_and_empty() {
+    let dir = Directory::new();
+    for (i, writes) in [0, 1, 2, 0].into_iter().enumerate() {
+        let a = dir.0.join(format!("a{i}"));
+        let b = dir.0.join(format!("b{i}"));
+        create(&a, (i != 3).then_some(b"A"));
+        create(&b, (writes > 0).then_some(b"B"));
+        if writes == 2 {
+            DB::open_default(data(&b))
+                .unwrap()
+                .put(b"extra", b"B-only")
+                .unwrap();
+        }
+        replace(&a, &b);
+        check(&dir, &a, "journal database ID mismatch");
+        fs::rename(log(&a), log(&b)).unwrap();
+        fs::rename(a.join("original"), log(&a)).unwrap();
+        let db = DB::open_default(data(&a)).unwrap();
+        assert_eq!(db.get(b"shared").unwrap(), (i != 3).then(|| b"A".to_vec()));
+        assert_eq!(db.get(b"extra").unwrap(), None);
+    }
+}
+
+#[test]
+fn diverged_copies_match_ids_but_not_history() {
+    let dir = Directory::new();
+    for longer in [false, true] {
+        let a = dir.0.join(format!("a{longer}"));
+        let b = dir.0.join(format!("b{longer}"));
+        create(&a, Some(b"common"));
+        copy(&a, &b);
+        create(&a, Some(b"A"));
+        create(&b, Some(b"B"));
+        if longer {
+            DB::open_default(data(&b))
+                .unwrap()
+                .put(b"extra", b"B-only")
+                .unwrap();
+        }
+        replace(&a, &b);
+        check(&dir, &a, "journal history mismatch");
+    }
+}
+
+#[test]
+fn stale_journal_refused_but_old_data_accepts_its_suffix() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    create(&a, Some(b"first"));
+    copy(&a, &b);
+    create(&a, Some(b"second"));
+    replace(&a, &b);
+    check(&dir, &a, "journal behind");
+    fs::rename(a.join("original"), log(&b)).unwrap();
+    for _ in 0..2 {
+        let db = DB::open_default(data(&b)).unwrap();
+        assert_eq!(db.get(b"shared").unwrap().unwrap(), b"second");
+    }
+}
+
+#[test]
+fn a_stopped_backup_can_omit_only_the_empty_controller_lock_on_reopen() {
+    let dir = Directory::new();
+    let original = dir.0.join("original");
+    let restored = dir.0.join("restored");
+    let other = dir.0.join("other");
+    create(&original, Some(b"saved"));
+    copy(&original, &restored);
+    let controller = restored.join("data.mako");
+    let lock = controller.join("LOCK");
+    fs::remove_file(&lock).unwrap();
+    {
+        let db = DB::open_default(data(&restored)).unwrap();
+        assert_eq!(db.get(b"shared").unwrap().unwrap(), b"saved");
+        assert!(fs::File::open(&lock).unwrap().try_lock().is_err());
+    }
+    assert!(fs::read(&lock).unwrap().is_empty());
+    create(&other, Some(b"foreign"));
+    replace(&restored, &other);
+    fs::remove_file(&lock).unwrap();
+    let mut before = BTreeMap::new();
+    inventory(&dir.0, &mut before);
+    let error = DB::open_default(data(&restored))
+        .err()
+        .expect("foreign journal");
+    assert_eq!(error.kind(), ErrorKind::Corruption, "{error}");
+    assert!(error.to_string().contains("journal database ID mismatch"));
+    let mut after = BTreeMap::new();
+    inventory(&dir.0, &mut after);
+    assert!(fs::symlink_metadata(&lock).unwrap().is_file());
+    assert!(after.remove(&lock).unwrap().bytes.is_empty());
+    // Adding a single directory entry updates its parent's timestamps.
+    let parent = before.get_mut(&controller).unwrap();
+    parent.modified = after[&controller].modified;
+    parent.changed = after[&controller].changed;
+    assert!(
+        before == after,
+        "unexpected modification when restoring LOCK"
+    );
+    check(&dir, &restored, "journal database ID mismatch");
+}
+
+#[test]
+fn journal_link_checks_the_target_before_repairing_any_public_link() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    create(&a, Some(b"A"));
+    create(&b, Some(b"B"));
+    let saved = a.join("saved");
+    fs::rename(log(&a), &saved).unwrap();
+    fs::remove_file(data(&a)).unwrap();
+    symlink(log(&b), log(&a)).unwrap();
+    check(&dir, &a, "journal database ID mismatch");
+    fs::remove_file(log(&a)).unwrap();
+    symlink(saved, log(&a)).unwrap();
+    let db = DB::open_default(data(&a)).unwrap();
+    assert_eq!(db.get(b"shared").unwrap().unwrap(), b"A");
+    assert!(data(&a).is_symlink());
+}
+
+#[test]
+fn journal_link_honors_the_target_lease_even_in_a_backup_without_a_lock_file() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    create(&a, Some(b"same"));
+    copy(&a, &b);
+    fs::rename(log(&a), a.join("saved")).unwrap();
+    symlink(log(&b), log(&a)).unwrap();
+    let lease = log(&b).with_file_name(".log.lock");
+    for path in [&lease, &log(&b)] {
+        let lock = fs::File::open(path).unwrap();
+        lock.try_lock().unwrap();
+        refused(&dir, ErrorKind::Busy, "log directory is locked", || {
+            DB::open_default(data(&a))
+        });
+        drop(lock);
+        if path == &lease {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let db = DB::open_default(data(&a)).unwrap();
+    assert_eq!(db.get(b"shared").unwrap().unwrap(), b"same");
+}
+
+#[test]
+fn controller_busy_read_error_and_invalid_selector_are_distinct() {
+    let dir = Directory::new();
+    let root = dir.0.join("db");
+    create(&root, Some(b"saved"));
+    let control = root.join("data.mako");
+    let lease = fs::File::open(control.join("LOCK")).unwrap();
+    lease.try_lock().unwrap();
+    let busy = unchanged(&dir, || DB::open_default(data(&root)));
+    assert_eq!(busy.kind(), ErrorKind::Busy, "{busy}");
+    drop(lease);
+    let current = control.join("CURRENT");
+    let saved = fs::read(&current).unwrap();
+    fs::write(&current, [0xff]).unwrap();
+    let invalid = unchanged(&dir, || DB::open_default(data(&root)));
+    assert_eq!(invalid.kind(), ErrorKind::Corruption, "{invalid}");
+    fs::remove_file(&current).unwrap();
+    fs::create_dir(&current).unwrap();
+    let retry = unchanged(&dir, || DB::open_default(data(&root)));
+    assert_eq!(retry.kind(), ErrorKind::IOError, "{retry}");
+    fs::remove_dir(&current).unwrap();
+    fs::write(&current, saved).unwrap();
+    let db = DB::open_default(data(&root)).unwrap();
+    assert_eq!(db.get(b"shared").unwrap().unwrap(), b"saved");
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn missing_internal_family_is_permanent_damage_before_writable_recovery() {
+    let dir = Directory::new();
+    let root = dir.0.join("db");
+    create(&root, Some(b"saved"));
+    {
+        let opts = rocksdb::Options::default();
+        let families = rocksdb::DB::list_cf(&opts, data(&root)).unwrap();
+        assert_eq!(families.len(), 2);
+        let mut db = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf(
+            &opts,
+            data(&root),
+            &families,
+        )
+        .unwrap();
+        db.drop_cf(families.iter().find(|n| *n != "default").unwrap())
+            .unwrap();
+    }
+    check(&dir, &root, "missing Mako metadata family");
+}
+
+#[test]
+fn journal_placement_read_error_can_be_retried() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    create(&a, Some(b"preserved"));
+    let format = log(&a).join("FORMAT");
+    let saved = format.with_extension("saved");
+    fs::rename(&format, &saved).unwrap();
+    // Force read(2) to return EISDIR without relying on the caller's privileges.
+    fs::create_dir(&format).unwrap();
+    refused(&dir, ErrorKind::IOError, "directory", || {
+        DB::open_default(data(&a))
+    });
+    fs::remove_dir(&format).unwrap();
+    fs::rename(saved, format).unwrap();
+    let db = DB::open_default(data(&a)).unwrap();
+    assert_eq!(db.get(b"shared").unwrap().unwrap(), b"preserved");
+}
+
+// Open a stopped raw store with its equivalent runtime configuration so we can
+// request a real checkpoint without a test-only public DB method.
+fn config(root: &Path) -> mako_runtime::node::Config {
+    serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":data(root)},
+        "persistence":{"directory":root.join("data.mako/node")},
+        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+    }))
+    .unwrap()
+}
+
+fn checkpoint(root: &Path) {
+    let node = mako_runtime::node::RunningNode::start(config(root)).unwrap();
+    assert!(node.store.log.checkpoint().unwrap().0 > 0);
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn retained_gap_before_an_intact_head_is_refused_before_writing() {
+    for trimmed in [false, true] {
+        let dir = Directory::new();
+        let root = dir.0.join("source");
+        create(&root, Some(b"one"));
+        if trimmed {
+            checkpoint(&root);
+            let db = DB::open_default(data(&root)).unwrap();
+            db.put(b"shared", b"two").unwrap();
+            db.put(b"extra", b"three").unwrap();
+        }
+        {
+            let journal = rocksdb::DB::open_default(log(&root).join("base")).unwrap();
+            let hard = journal.get(b"h").unwrap().unwrap();
+            let commit = u64::from_le_bytes(hard[10..].try_into().unwrap());
+            let gap = if trimmed {
+                let cut = journal.get(b"s").unwrap().unwrap();
+                u64::from_le_bytes(cut[..8].try_into().unwrap()) + 1
+            } else {
+                2
+            };
+            assert!(gap < commit);
+            let key = |i: u64| [b"e".as_slice(), &i.to_be_bytes()].concat();
+            assert!(journal.get(key(gap)).unwrap().is_some());
+            journal.delete(key(gap)).unwrap();
+            assert!(journal.get(key(commit)).unwrap().is_some());
+        }
+        check(&dir, &root, "was expected");
+    }
+}
+
+#[test]
+fn offline_rebuild_rejects_a_fork_before_writing_source_or_destination() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    create(&a, Some(b"common"));
+    copy(&a, &b);
+    create(&a, Some(b"A"));
+    create(&b, Some(b"B"));
+    checkpoint(&a);
+    checkpoint(&b);
+    let cfg = config(&a);
+    let token = mako_runtime::log::recovery_identity(&cfg).unwrap();
+    replace(&a, &b);
+    let error = unchanged(&dir, || {
+        mako_runtime::log::rebuild(&cfg, &token, &dir.0.join("new"))
+    });
+    assert_eq!(
+        error.code,
+        mako_runtime::wire::ErrorCode::Corruption,
+        "{error}"
+    );
+    assert!(error.message.contains("history mismatch"), "{error}");
+}
+
+#[test]
+fn corrupt_checkpoint_with_a_retained_head_is_refused_before_recovery() {
+    let dir = Directory::new();
+    let root = dir.0.join("db");
+    create(&root, Some(b"prefix"));
+    checkpoint(&root);
+    create(&root, Some(b"suffix"));
+    let generations = fs::read_dir(log(&root).join("checkpoints"))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(generations.len(), 1);
+    let marker = generations[0].path().join("STO-CHECKPOINT");
+    let original = fs::read(&marker).unwrap();
+    fs::write(&marker, b"damaged").unwrap();
+    check(&dir, &root, "checkpoint file STO-CHECKPOINT corrupt");
+    fs::write(marker, original).unwrap();
+    let db = DB::open_default(data(&root)).unwrap();
+    assert_eq!(db.get(b"shared").unwrap().unwrap(), b"suffix");
+}
+
+#[test]
+fn trimmed_entry_checked_against_the_journal_checkpoint() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    create(&a, Some(b"first"));
+    copy(&a, &b);
+    create(&a, Some(b"A"));
+    create(&b, Some(b"B"));
+    checkpoint(&a);
+    checkpoint(&b);
+    // Both have the same ID, last term, index and checkpoint position. A
+    // receiver-side install directory is not proof of what this log contains.
+    drop(DB::open_default(data(&a)).unwrap());
+    replace(&a, &b);
+    check(&dir, &a, "journal history mismatch");
+}
+
+#[test]
+fn checkpoint_ahead_of_selected_data_checks_overlap_then_installs_and_restarts() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    create(&a, Some(b"first"));
+    copy(&a, &b);
+    create(&b, Some(b"checkpoint"));
+    checkpoint(&b);
+    DB::open_default(data(&b))
+        .unwrap()
+        .put(b"extra", b"suffix")
+        .unwrap();
+    replace(&a, &b);
+    for _ in 0..2 {
+        let db = DB::open_default(data(&a)).unwrap();
+        assert_eq!(db.get(b"shared").unwrap().unwrap(), b"checkpoint");
+        assert_eq!(db.get(b"extra").unwrap().unwrap(), b"suffix");
+    }
+}
+
+#[test]
+fn newer_checkpoint_must_cover_the_same_applied_history() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    create(&a, Some(b"common"));
+    copy(&a, &b);
+    create(&a, Some(b"A"));
+    create(&b, Some(b"B"));
+    DB::open_default(data(&b))
+        .unwrap()
+        .put(b"extra", b"B-only")
+        .unwrap();
+    checkpoint(&b);
+    replace(&a, &b);
+    check(&dir, &a, "journal history mismatch");
+}
+
+fn group(root: &Path, create: bool) -> Result<DatabaseGroup, Error> {
+    let mut options = GroupOptions::new(root);
+    options.create = create;
+    DatabaseGroup::open(options, [11, 22, 33].map(ApplicationOptions::new).to_vec())
+}
+
+#[test]
+fn group_and_offline_inspection_preserve_lock_and_selector_errors() {
+    use mako_runtime::{log::recovery_identity, wire::ErrorCode};
+    let dir = Directory::new();
+    let root = dir.0.join("group");
+    drop(group(&root, true).unwrap());
+    let member = root.join("databases/33.mako");
+    let lease = fs::File::open(member.join("LOCK")).unwrap();
+    lease.try_lock().unwrap();
+    let busy = unchanged(&dir, || group(&root, false));
+    assert_eq!(busy.kind(), ErrorKind::Busy, "{busy}");
+    drop(lease);
+    let current = member.join("CURRENT");
+    let saved = fs::read(&current).unwrap();
+    fs::write(&current, [0xff]).unwrap();
+    let bad = unchanged(&dir, || group(&root, false));
+    assert_eq!(bad.kind(), ErrorKind::Corruption, "{bad}");
+    fs::write(&current, saved).unwrap();
+    drop(group(&root, false).unwrap());
+
+    let source = dir.0.join("source");
+    create(&source, Some(b"saved"));
+    checkpoint(&source);
+    let cfg = config(&source);
+    let lease = fs::File::open(source.join("data.mako/LOCK")).unwrap();
+    lease.try_lock().unwrap();
+    let busy = unchanged(&dir, || recovery_identity(&cfg));
+    assert_eq!(busy.code, ErrorCode::Busy, "{busy}");
+    drop(lease);
+    let current = source.join("data.mako/CURRENT");
+    let saved = fs::read(&current).unwrap();
+    fs::write(&current, [0xff]).unwrap();
+    let bad = unchanged(&dir, || recovery_identity(&cfg));
+    assert_eq!(bad.code, ErrorCode::Corruption, "{bad}");
+    fs::write(&current, saved).unwrap();
+    recovery_identity(&cfg).unwrap();
+}
+
+#[test]
+fn group_checks_all_databases_before_replay_or_checkpoint_publication() {
+    let dir = Directory::new();
+    for trim in [false, true] {
+        let a = dir.0.join(format!("a{trim}"));
+        let b = dir.0.join(format!("b{trim}"));
+        drop(group(&a, true).unwrap());
+        copy(&a, &b);
+        {
+            let group = group(&a, false).unwrap();
+            group.database(22).unwrap().put(b"key", b"A").unwrap();
+        }
+        {
+            let group = group(&b, false).unwrap();
+            group
+                .database(11)
+                .unwrap()
+                .put(b"extra", b"B-only")
+                .unwrap();
+            group.database(22).unwrap().put(b"key", b"B").unwrap();
+            if trim {
+                group.checkpoint().unwrap();
+            }
+        }
+        fs::rename(a.join("log"), a.join("saved")).unwrap();
+        fs::rename(b.join("log"), a.join("log")).unwrap();
+        refused(&dir, ErrorKind::Corruption, "history mismatch", || {
+            group(&a, false)
+        });
+    }
+}
+
+fn single_voter() -> Options {
+    let raft = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tx = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut options = Options::default();
+    options.create_if_missing(true);
+    options
+        .set_replication(ReplicationOptions {
+            group_id: 912,
+            replica_id: 1,
+            initial_voters: vec![1],
+            peers: vec![ReplicaPeer {
+                id: 1,
+                raft_address: raft.local_addr().unwrap().to_string(),
+                transaction_address: tx.local_addr().unwrap().to_string(),
+            }],
+        })
+        .unwrap();
+    drop((raft, tx));
+    options
+}
+
+#[test]
+fn independent_raft_replicas_with_identical_bootstrap_cannot_swap_journals() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    let options = single_voter();
+    for root in [&a, &b] {
+        let db = DB::open(&options, data(root)).unwrap();
+        db.wait_ready(Duration::from_secs(30)).unwrap();
+        db.put(b"shared", b"identical").unwrap();
+    }
+    replace(&a, &b);
+    refused(
+        &dir,
+        ErrorKind::Corruption,
+        "journal database ID mismatch",
+        || DB::open(&options, data(&a)),
+    );
+    fs::rename(log(&a), log(&b)).unwrap();
+    fs::rename(a.join("original"), log(&a)).unwrap();
+    let db = DB::open(&options, data(&a)).unwrap();
+    db.wait_ready(Duration::from_secs(30)).unwrap();
+    assert_eq!(db.get(b"shared").unwrap().unwrap(), b"identical");
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn identical_raft_elections_cannot_mask_the_last_application_command() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    let options = single_voter();
+    let start = |root: &Path| {
+        let db = DB::open(&options, data(root)).unwrap();
+        db.wait_ready(Duration::from_secs(30)).unwrap();
+        db
+    };
+    start(&a).put(b"shared", b"common").unwrap();
+    copy(&a, &b);
+    start(&a).put(b"shared", b"A").unwrap();
+    start(&b).put(b"shared", b"B").unwrap();
+    let election = |root: &Path| {
+        let status = start(root).replica_status().unwrap();
+        let index = status.applied_index;
+        assert_eq!(index, status.committed_index);
+        let journal = rocksdb::DB::open_for_read_only(
+            &rocksdb::Options::default(),
+            log(root).join("base"),
+            false,
+        )
+        .unwrap();
+        let key = [b"e".as_slice(), &index.to_be_bytes()].concat();
+        let entry = journal.get(key).unwrap().unwrap();
+        assert_eq!(&entry[8..], &[0], "expected an election no-op");
+        (index, entry)
+    };
+    assert_eq!(election(&a), election(&b));
+    replace(&a, &b);
+    refused(
+        &dir,
+        ErrorKind::Corruption,
+        "journal history mismatch",
+        || DB::open(&options, data(&a)),
+    );
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn an_uncommitted_raft_tail_cannot_cover_applied_data() {
+    let dir = Directory::new();
+    let root = dir.0.join("voter");
+    let options = single_voter();
+    let db = DB::open(&options, data(&root)).unwrap();
+    db.wait_ready(Duration::from_secs(30)).unwrap();
+    db.put(b"shared", b"committed").unwrap();
+    let applied = db.replica_status().unwrap().applied_index;
+    drop(db);
+    {
+        // Model an older hard state with the same final entry still on disk.
+        // The store encodes term (u64), vote (u16), commit (u64).
+        let journal = rocksdb::DB::open_default(log(&root).join("base")).unwrap();
+        let mut hard = journal.get(b"h").unwrap().unwrap();
+        assert_eq!(&hard[10..], &applied.to_le_bytes());
+        assert!(applied > 1);
+        let entry = [b"e".as_slice(), &applied.to_be_bytes()].concat();
+        assert!(journal.get(entry).unwrap().is_some());
+        hard[10..].copy_from_slice(&(applied - 1).to_le_bytes());
+        journal.put(b"h", hard).unwrap();
+    }
+    refused(&dir, ErrorKind::Corruption, "journal behind", || {
+        DB::open(&options, data(&root))
+    });
+}
+
+#[test]
+fn idle_member_at_zero_still_has_an_owner() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    for path in [&a, &b] {
+        drop(group(path, true).unwrap());
+    }
+    // Keep both groups' existing GROUP and native journal IDENTITY pins.
+    let member = "databases/33.mako";
+    fs::rename(a.join(member), a.join("saved")).unwrap();
+    fs::rename(b.join(member), a.join(member)).unwrap();
+    refused(
+        &dir,
+        ErrorKind::Corruption,
+        "journal database ID mismatch",
+        || group(&a, false),
+    );
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn missing_identity_and_inconsistent_receipt_are_never_repaired_on_open() {
+    let dir = Directory::new();
+    let root = dir.0.join("source");
+    create(&root, Some(b"preserved"));
+    let no_log_id = dir.0.join("no-log-id");
+    copy(&root, &no_log_id);
+    {
+        let journal = rocksdb::DB::open_default(log(&no_log_id).join("base")).unwrap();
+        assert_eq!(journal.get(b"d").unwrap().unwrap().len(), 32);
+        journal.delete(b"d").unwrap();
+    }
+    check(&dir, &no_log_id, "missing journal database ID");
+    let no_id = dir.0.join("no-id");
+    copy(&root, &no_id);
+    for path in [&no_id, &root] {
+        let opts = rocksdb::Options::default();
+        let families = rocksdb::DB::list_cf(&opts, data(path)).unwrap();
+        let db = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf(
+            &opts,
+            data(path),
+            &families,
+        )
+        .unwrap();
+        let name = families.iter().find(|n| *n != "default").unwrap();
+        let meta = db.cf_handle(name).unwrap();
+        if path == &no_id {
+            assert_eq!(db.get_cf(meta, [0, b'J']).unwrap().unwrap().len(), 32);
+            db.delete_cf(meta, [0, b'J']).unwrap();
+        } else {
+            let (key, mut value) = db
+                .iterator_cf(meta, rocksdb::IteratorMode::End)
+                .map(Result::unwrap)
+                .find(|(k, _)| k.starts_with(&[0, 8]))
+                .unwrap();
+            assert_eq!(value.len(), 40);
+            value[39] ^= 1;
+            db.put_cf(meta, key, value).unwrap();
+        }
+    }
+    check(&dir, &no_id, "missing or invalid database ID");
+    check(&dir, &root, "inconsistent applied journal fingerprints");
+}
+
+#[test]
+fn linked_base_cannot_split_authority_from_its_journal() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    create(&a, Some(b"A"));
+    create(&b, Some(b"B"));
+    let base = log(&a).join("base");
+    fs::rename(&base, a.join("saved")).unwrap();
+    symlink(log(&b).join("base"), base).unwrap();
+    check(&dir, &a, "invalid journal base");
+}
+
+#[test]
+fn pending_install_must_match_the_selected_journal_image() {
+    let dir = Directory::new();
+    let old = dir.0.join("old");
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    create(&old, Some(b"common"));
+    for (root, value) in [(&a, b"A"), (&b, b"B")] {
+        copy(&old, root);
+        create(root, Some(value));
+        checkpoint(root);
+    }
+    // Both snapshot positions cover the selected data. Simulate a completed
+    // staging copy of A with B's snapshot authority durable before selection.
+    let staging = fs::read_dir(a.join("data.mako"))
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|e| e.file_name().as_encoded_bytes().starts_with(b"install-"))
+        .expect("a staged checkpoint");
+    copy(
+        &staging.path(),
+        &old.join("data.mako").join(staging.file_name()),
+    );
+    replace(&old, &b);
+    check(&dir, &old, "staged checkpoint history mismatch");
+}
+
+/// Start identical stopped copies with one voter. Change only the learner,
+/// then compare the application against the other copy's ordered history.
+#[cfg(feature = "native-fixtures")]
+fn membership_fork(grouped: bool) {
+    use mako_runtime::{
+        node::{
+            group::{Member, RunningGroup, StoragePlacement},
+            EngineConfig, Handle, ReplicaConfig, RunningNode,
+        },
+        replication::ReplicaChange,
+        wire::ErrorCode,
+    };
+    let dir = Directory::new();
+    let listeners: Vec<_> = (0..6)
+        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
+        .collect();
+    let ports: Vec<_> = listeners
+        .iter()
+        .map(|l| l.local_addr().unwrap().to_string())
+        .collect();
+    drop(listeners);
+    let base = |root: &Path| {
+        if grouped {
+            root.to_owned()
+        } else {
+            root.join("data.mako/node")
+        }
+    };
+    let open = |root: &Path, create, change: Option<(u16, bool)>| {
+        let mut cfg = config(root);
+        cfg.persistence = None;
+        cfg.replication = Some(ReplicaConfig {
+            group: 913,
+            id: 1,
+            listen: ports[0].clone(),
+            peers: vec![mako_runtime::node::ReplicaPeer {
+                id: 1,
+                address: ports[0].clone(),
+            }],
+            directory: base(root),
+            create,
+            sync_writes: true,
+        });
+        let run = |handle: Handle| {
+            let until = std::time::Instant::now() + Duration::from_secs(30);
+            let status = loop {
+                let s = handle.raft_status().unwrap();
+                if s.is_leader && s.applied == s.committed && s.applied.term == s.term {
+                    break s;
+                }
+                assert!(std::time::Instant::now() < until, "{s:?}");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            if let Some((id, trim)) = change {
+                handle
+                    .change_embedded_membership(
+                        status.term,
+                        status.membership.index,
+                        ReplicaChange::AddLearner {
+                            id,
+                            raft: ports[2 * id as usize - 2].clone(),
+                            endpoint: ports[2 * id as usize - 1].clone(),
+                        },
+                        Duration::from_secs(10),
+                    )
+                    .unwrap();
+                let s = handle.raft_status().unwrap();
+                assert_eq!(s.membership.learners[0].id, id);
+                assert_eq!(s.membership.index, s.applied.index);
+                assert_eq!(s.applied, s.committed);
+                if trim {
+                    assert_eq!(
+                        handle.store.log.checkpoint().unwrap(),
+                        (s.applied.index, s.term)
+                    );
+                }
+                return (s.applied.index, s.term, id);
+            }
+            (
+                status.applied.index,
+                status.term,
+                status.membership.learners.first().map_or(0, |p| p.id),
+            )
+        };
+        if grouped {
+            let members = [7, 9]
+                .into_iter()
+                .map(|id| {
+                    let mut config = cfg.clone();
+                    config.engine = EngineConfig::RocksDb {
+                        directory: root.join("databases").join(id.to_string()),
+                        masstree: false,
+                    };
+                    Member {
+                        id,
+                        config,
+                        placement: StoragePlacement::Local,
+                    }
+                })
+                .collect();
+            let group = RunningGroup::start(members, StoragePlacement::Local)?;
+            Ok(run(group.handle(9)?))
+        } else {
+            cfg.listen = ports[1].clone();
+            let node = RunningNode::start(cfg)?;
+            Ok(run(Handle::from(&node)))
+        }
+    };
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    let c = dir.0.join("c");
+    assert_eq!(open(&a, true, None).unwrap().2, 0);
+    copy(&a, &b);
+    copy(&a, &c);
+    let (index, term, _) = open(&a, false, Some((2, false))).unwrap();
+    let journal = |root: &Path| base(root).join("log");
+    for (other, trim) in [(&b, false), (&c, true)] {
+        assert_eq!(
+            open(other, false, Some((3, trim))).unwrap(),
+            (index, term, 3)
+        );
+        let key = [b"e".as_slice(), &index.to_be_bytes()].concat();
+        let entry = |root: &Path| {
+            rocksdb::DB::open_for_read_only(
+                &rocksdb::Options::default(),
+                journal(root).join("base"),
+                false,
+            )
+            .unwrap()
+            .get(&key)
+            .unwrap()
+        };
+        if trim {
+            assert_eq!(entry(other), None);
+        } else {
+            let first = entry(&a).unwrap();
+            let second = entry(other).unwrap();
+            assert_eq!(&first[..9], &second[..9]);
+            assert_eq!(first[8], 2);
+            assert_ne!(first, second);
+        }
+        fs::rename(journal(&a), a.join("saved")).unwrap();
+        fs::rename(journal(other), journal(&a)).unwrap();
+        let error: mako_runtime::wire::Error = unchanged(&dir, || open(&a, false, None));
+        assert_eq!(error.code, ErrorCode::Corruption, "{error}");
+        assert!(error.message.contains("history mismatch"), "{error}");
+        fs::rename(journal(&a), journal(other)).unwrap();
+        fs::rename(a.join("saved"), journal(&a)).unwrap();
+        assert_eq!(open(other, false, None).unwrap().2, 3);
+    }
+    assert_eq!(open(&a, false, None).unwrap().2, 2);
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn membership_changes_are_receipted_before_and_after_trimming() {
+    membership_fork(false);
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn group_receipts_include_membership_before_and_after_trimming() {
+    membership_fork(true);
+}

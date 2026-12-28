@@ -17,6 +17,10 @@ pub struct Checkpoint {
     pub position: Position,
     pub path: PathBuf,
 }
+
+pub(crate) fn install_name(position: Position) -> String {
+    format!("install-{}-{}", position.index, position.term)
+}
 impl Database {
     // The native capture verifies all files, families and the sequence. Also
     // check the application cut through the ordinary local reader before the
@@ -113,7 +117,7 @@ impl Database {
             self.sync_writes,
             self.distributed,
         )?;
-        let name = format!("install-{}-{}", expected.index, expected.term);
+        let name = install_name(expected);
         let target = self.root.join(&name);
         if target.exists() {
             let current = self
@@ -233,6 +237,7 @@ impl Database {
             if read_position(&rocks)? != expected {
                 return Err(Error::Corruption("staged position changed".into()));
             }
+            self.retain_database_id(&rocks)?;
             let generation = required_u64(rocks.get(GENERATION)?, "checkpoint generation")?;
             let epoch = self
                 .epoch
@@ -344,14 +349,15 @@ fn write_identity(
     file.sync_all()?;
     Ok(())
 }
-fn validate_identity(
+pub(crate) fn validate_identity(
     path: &Path,
     group: u64,
     position: Position,
     sync_writes: bool,
     distributed: bool,
 ) -> Result<()> {
-    if fs::read(path.join("STO-CHECKPOINT"))? != identity(group, position, sync_writes, distributed)
+    if fs::read(path.join("STO-CHECKPOINT")).map_err(Error::required)?
+        != identity(group, position, sync_writes, distributed)
     {
         return Err(Error::Corruption(
             "checkpoint identity or durability mode mismatch".into(),
@@ -367,7 +373,10 @@ fn validate_native(
     distributed: bool,
 ) -> Result<()> {
     validate_identity(path, group, position, sync_writes, distributed)?;
-    if !path.join("CURRENT").is_file() {
+    if !fs::metadata(path.join("CURRENT"))
+        .map_err(Error::required)?
+        .is_file()
+    {
         return Err(Error::Corruption(
             "missing native checkpoint CURRENT".into(),
         ));
@@ -393,6 +402,7 @@ fn validate_contents(
         ));
     }
     required_u64(rocks.get(GENERATION)?, "checkpoint generation")?;
+    crate::recovery::database_id(rocks)?;
     Ok(())
 }
 fn copy_tree(source: &Path, target: &Path) -> Result<()> {
