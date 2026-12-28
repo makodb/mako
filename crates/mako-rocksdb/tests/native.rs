@@ -527,12 +527,9 @@ fn migration_values(adopt: bool, large: bool) {
             unreachable!()
         };
         std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
-        let mut opts = rocksdb::Options::default();
-        opts.create_if_missing(true);
-        opts.create_missing_column_families(true);
-        let raw = rocksdb::DB::open_cf(&opts, directory, ["default", "other"]).unwrap();
-        raw.put(b"a", &stays).unwrap();
-        raw.put(b"z", &moves).unwrap();
+        let raw = layout::create(directory);
+        layout::seed(&raw, "default", b"a", &stays);
+        layout::seed(&raw, "default", b"z", &moves);
     }
     let EngineConfig::RocksDb {
         directory: source_directory,
@@ -630,14 +627,9 @@ fn migration_values(adopt: bool, large: bool) {
     drop(db);
     // A retained closed migration node must not retain the metadata worker's
     // database. Reopening also proves shutdown released the native file lock.
-    let native = rocksdb::DB::open_cf(
-        &rocksdb::Options::default(),
-        &source_directory,
-        rocksdb::DB::list_cf(&rocksdb::Options::default(), &source_directory).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(native.get(b"a").unwrap(), Some(local_value));
-    assert_eq!(native.get(b"z").unwrap(), None);
+    let native = layout::reopen(&source_directory, false);
+    assert_eq!(layout::get(&native, "default", b"a"), Some(local_value));
+    assert_eq!(layout::get(&native, "default", b"z"), None);
 }
 
 #[test]
@@ -743,19 +735,14 @@ fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
 }
 
 fn native_fixture(path: &Path) {
-    let mut opts = rocksdb::Options::default();
-    opts.create_if_missing(true);
-    opts.create_missing_column_families(true);
-    let db = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf(
-        &opts,
-        path,
-        ["default", "other"],
-    )
-    .unwrap();
-    db.put(b"", b"empty").unwrap();
-    db.put(b"a\0\xff", b"original").unwrap();
-    db.put_cf(db.cf_handle("other").unwrap(), b"a\0\xff", b"second family")
-        .unwrap();
+    fixture_with_value(path, b"original");
+}
+
+fn fixture_with_value(path: &Path, value: &[u8]) {
+    let db = layout::create(path);
+    layout::seed(&db, "default", b"", b"empty");
+    layout::seed(&db, "default", b"a\0\xff", value);
+    layout::seed(&db, "other", b"a\0\xff", b"second family");
     db.flush().unwrap();
 }
 fn adopted_round_trip(masstree: bool) {
@@ -791,22 +778,21 @@ fn adopted_round_trip(masstree: bool) {
         None
     );
     drop(db);
-    let native = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf_for_read_only(
-        &rocksdb::Options::default(),
-        &root.0,
-        ["default", "other"],
-        false,
-    )
-    .unwrap();
-    assert_eq!(native.get(b"").unwrap(), Some(b"empty".to_vec()));
-    assert_eq!(native.get(b"a\0\xff").unwrap(), Some(b"changed".to_vec()));
+    let native = layout::reopen(&root.0, true);
     assert_eq!(
-        native
-            .get_cf(native.cf_handle("other").unwrap(), b"a\0\xff")
-            .unwrap(),
-        None
+        layout::get(&native, "default", b""),
+        Some(b"empty".to_vec())
     );
-    assert_eq!(native.iterator(rocksdb::IteratorMode::Start).count(), 2);
+    assert_eq!(
+        layout::get(&native, "default", b"a\0\xff"),
+        Some(b"changed".to_vec())
+    );
+    assert_eq!(layout::get(&native, "other", b"a\0\xff"), None);
+    let rows = native
+        .iterator_opt(rocksdb::IteratorMode::Start, layout::latest())
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 2);
 }
 #[test]
 fn adopt_native_rocksdb_and_read_back_with_upstream() {
@@ -853,11 +839,7 @@ fn adopted_reopen(raft: bool) {
     drop(db);
     if !raft {
         let other = root.0.join("other-seed");
-        native_fixture(&other);
-        let raw = rocksdb::DB::open_cf(&rocksdb::Options::default(), &other, ["default", "other"])
-            .unwrap();
-        raw.put(b"a\0\xff", b"different seed").unwrap();
-        drop(raw);
+        fixture_with_value(&other, b"different seed");
         let mut wrong = cfg.clone();
         wrong.engine = EngineConfig::RocksDb {
             directory: other,
@@ -947,15 +929,9 @@ fn managed_api_adopts_native_rocksdb_and_survives_manager_restart() {
     );
     drop(db);
     manager.stop();
-    let native = rocksdb::DB::open_cf_for_read_only(
-        &rocksdb::Options::default(),
-        &root.0,
-        ["default", "other"],
-        false,
-    )
-    .unwrap();
+    let native = layout::reopen(&root.0, true);
     assert_eq!(
-        native.get(b"managed").unwrap(),
+        layout::get(&native, "default", b"managed"),
         Some(b"available without manager".to_vec())
     );
 }
@@ -1077,6 +1053,9 @@ fn embedded_shards_discover_new_members_and_hold_removal_until_transactions_fini
     drop(destination);
     manager.stop();
 }
+
+#[path = "native/layout.rs"]
+mod layout;
 
 #[path = "native/large_values.rs"]
 mod large_values;

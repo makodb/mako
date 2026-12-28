@@ -94,8 +94,8 @@ fn start(root: &Path, create: bool, raft: bool) -> (Arc<Log<Mode>>, Arc<Store>) 
     }
     (log, store)
 }
-fn prepare(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64) -> Transaction {
-    let transaction = Transaction {
+fn transaction(log: &Log<Mode>, id: u64) -> Transaction {
+    Transaction {
         version: VERSION,
         id: TransactionId {
             coordinator: 0,
@@ -113,23 +113,70 @@ fn prepare(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64) -> Transa
             lease: log.status().unwrap().term,
             endpoints: vec!["127.0.0.1:1".to_owned()],
         }],
+    }
+}
+
+fn prepare(
+    log: &Log<Mode>,
+    store: &Store,
+    key: &[u8],
+    value: Option<&[u8]>,
+    id: u64,
+) -> (Transaction, mako_storage_api::Worker) {
+    let transaction = transaction(log, id);
+    let mut worker = store.database.worker().unwrap();
+    let table = store
+        .open(
+            &mut worker,
+            wire::TableKey {
+                table: 1,
+                warehouse: 0,
+            },
+            1,
+        )
+        .unwrap();
+    let mut participant = worker.begin_participant(0).unwrap();
+    let op = if value.is_some() {
+        mako_storage_api::Mutation::Put
+    } else {
+        mako_storage_api::Mutation::Remove
     };
+    assert!(participant
+        .mutate(&table.tree, 1, op, key, value.unwrap_or_default(), false)
+        .unwrap());
+    participant.lock().unwrap();
     log.apply(&Record::Begin(transaction.clone())).unwrap();
-    log.apply(&Record::Prepare {
-        transaction: transaction.clone(),
-        rows: vec![Row {
+    participant.validate().unwrap();
+    let rows = participant
+        .prepared_rows_for(transaction.id, transaction.commit_time)
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![Row {
             table: 1,
             key: key.to_vec(),
             value: value.map(Vec::from),
             commit_time: transaction.commit_time,
-        }],
+        }]
+    );
+    log.apply(&Record::Prepare {
+        transaction: transaction.clone(),
+        rows,
         receipt: None,
     })
     .unwrap();
-    transaction
+    participant.retain();
+    (transaction, worker)
 }
-fn append(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64, finish: bool) -> Transaction {
-    let transaction = prepare(log, key, value, id);
+fn append(
+    log: &Log<Mode>,
+    store: &Store,
+    key: &[u8],
+    value: Option<&[u8]>,
+    id: u64,
+    finish: bool,
+) -> (Transaction, mako_storage_api::Worker) {
+    let (transaction, mut worker) = prepare(log, store, key, value, id);
     log.apply(&Record::Decide {
         transaction: transaction.clone(),
         outcome: Outcome::Commit,
@@ -137,8 +184,13 @@ fn append(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64, finish: bo
     .unwrap();
     if finish {
         complete(log, &transaction);
+        let mut participant = worker.resume_participant().unwrap();
+        participant
+            .install(transaction.commit_time.timestamp())
+            .unwrap();
+        participant.finish(true).unwrap();
     }
-    transaction
+    (transaction, worker)
 }
 fn complete(log: &Log<Mode>, tx: &Transaction) {
     log.apply(&Record::Complete {
@@ -148,9 +200,9 @@ fn complete(log: &Log<Mode>, tx: &Transaction) {
     .unwrap();
 }
 fn base(root: &Path, raft: bool) -> RecoveryIdentity {
-    let (log, _store) = start(root, true, raft);
-    append(&log, b"key", Some(b"base"), 1, true);
-    append(&log, b"gone", Some(b"old"), 2, true);
+    let (log, store) = start(root, true, raft);
+    append(&log, &store, b"key", Some(b"base"), 1, true);
+    append(&log, &store, b"gone", Some(b"old"), 2, true);
     let token = log.recovery_identity().unwrap();
     log.shutdown();
     token
@@ -174,14 +226,15 @@ fn rebuild_child() {
         log::rebuild(&config(&root), &token, &root.join("data")).unwrap();
         panic!("expected crash hook");
     }
-    let (log, _store) = start(&root, true, false);
-    append(&log, b"key", Some(b"base"), 1, true);
-    append(&log, b"gone", Some(b"old"), 2, true);
+    let (log, store) = start(&root, true, false);
+    append(&log, &store, b"key", Some(b"base"), 1, true);
+    append(&log, &store, b"gone", Some(b"old"), 2, true);
     let token = log.recovery_identity().unwrap();
-    append(&log, b"key", Some(b"suffix"), 3, true);
-    append(&log, b"gone", None, 4, true);
-    let unresolved = append(&log, b"prepared", Some(b"invisible"), 5, false);
-    let pending = prepare(&log, b"pending", Some(b"never"), 6);
+    append(&log, &store, b"key", Some(b"suffix"), 3, true);
+    append(&log, &store, b"gone", None, 4, true);
+    let (unresolved, _committed_locks) =
+        append(&log, &store, b"prepared", Some(b"invisible"), 5, false);
+    let (pending, _pending_locks) = prepare(&log, &store, b"pending", Some(b"never"), 6);
     let committed = log.status().unwrap().committed;
     fs::write(
         root.join("ready.tmp"),
@@ -284,7 +337,7 @@ fn killed_after_decision_rebuilds_checkpoint_and_committed_suffix() {
         .unwrap();
         complete(&log, &tx);
         assert!(!log.lookup(tx.id).unwrap().unwrap().unresolved());
-        append(&log, b"after", Some(b"new"), 7, true);
+        append(&log, &store, b"after", Some(b"new"), 7, true);
         log.shutdown();
     }
     let (log, _store) = start(root, false, false);
@@ -347,8 +400,8 @@ fn enrollment_requires_a_checkpoint_and_retries_require_an_intact_image() {
     let root = tmp.path();
     let cfg = config(root);
     {
-        let (log, _store) = start(root, true, false);
-        append(&log, b"key", Some(b"base"), 1, true);
+        let (log, store) = start(root, true, false);
+        append(&log, &store, b"key", Some(b"base"), 1, true);
         log.shutdown();
     }
     assert!(log::recovery_identity(&cfg).is_err());
@@ -380,8 +433,8 @@ fn stopped_raft_replica_replays_its_own_log_and_rejoins() {
     let root = tmp.path();
     let token = base(root, true);
     {
-        let (log, _store) = start(root, false, true);
-        append(&log, b"key", Some(b"replicated"), 3, true);
+        let (log, store) = start(root, false, true);
+        append(&log, &store, b"key", Some(b"replicated"), 3, true);
         log.shutdown();
     }
     let mut c = config(root);
@@ -434,8 +487,8 @@ fn rebuilt_local_generation_switches_to_masstree_and_back() {
     let root = tmp.path();
     let token = base(root, false);
     {
-        let (log, _store) = start(root, false, false);
-        append(&log, b"key", Some(b"suffix"), 3, true);
+        let (log, store) = start(root, false, false);
+        append(&log, &store, b"key", Some(b"suffix"), 3, true);
         log.shutdown();
     }
     remove_data(root);
@@ -470,4 +523,100 @@ fn rebuilt_local_generation_switches_to_masstree_and_back() {
         );
         child.stop();
     }
+}
+
+#[test]
+fn fresh_journal_vote_requires_the_exact_locked_participant_rows() {
+    use mako_storage_api::{ErrorKind, Mutation};
+    let dir = tempfile::tempdir().unwrap();
+    let (log, store) = start(dir.path(), true, false);
+    append(&log, &store, b"k", Some(b"old"), 10, true);
+    append(&log, &store, b"k", None, 30, true);
+    let mut worker = store.database.worker().unwrap();
+    let table = store
+        .open(
+            &mut worker,
+            wire::TableKey {
+                table: 1,
+                warehouse: 0,
+            },
+            1,
+        )
+        .unwrap();
+    let mut p = worker.begin_participant(0).unwrap();
+    assert!(p
+        .mutate(&table.tree, 1, Mutation::Put, b"k", b"new", false)
+        .unwrap());
+    p.lock().unwrap();
+    p.validate().unwrap();
+    let stale = transaction(&log, 20);
+    let next = transaction(&log, 31);
+    let row = |tx: &Transaction, value: &[u8]| Row {
+        table: 1,
+        key: b"k".to_vec(),
+        value: Some(value.to_vec()),
+        commit_time: tx.commit_time,
+    };
+    let vote = |tx: &Transaction, value: &[u8]| Record::Prepare {
+        transaction: tx.clone(),
+        rows: vec![row(tx, value)],
+        receipt: None,
+    };
+    log.apply(&Record::Begin(stale.clone())).unwrap();
+    let before = log.status().unwrap().applied;
+    let refusal = p
+        .prepared_rows_for(stale.id, stale.commit_time)
+        .unwrap_err();
+    assert_eq!(refusal.kind, ErrorKind::Conflict);
+    assert!(refusal.message.contains("StaleCommitTime"));
+    assert_eq!(
+        log.apply(&vote(&stale, b"new")).unwrap_err().code,
+        wire::ErrorCode::Conflict
+    );
+    assert_eq!(log.status().unwrap().applied, before);
+    assert!(log.lookup(stale.id).unwrap().unwrap().participant.is_none());
+    log.apply(&Record::Decide {
+        transaction: stale,
+        outcome: Outcome::Abort,
+    })
+    .unwrap();
+    p.finish(false).unwrap();
+
+    // Retry as a new transaction. A forged redo cannot use this reservation.
+    let mut p = worker.begin_participant(0).unwrap();
+    assert!(p
+        .mutate(&table.tree, 1, Mutation::Put, b"k", b"new", false)
+        .unwrap());
+    p.lock().unwrap();
+    log.apply(&Record::Begin(next.clone())).unwrap();
+    p.validate().unwrap();
+    let before = log.status().unwrap().applied;
+    for _ in 0..2 {
+        assert_eq!(
+            p.prepared_rows_for(next.id, next.commit_time).unwrap(),
+            vec![row(&next, b"new")]
+        );
+    }
+    assert_eq!(
+        log.apply(&vote(&next, b"forged")).unwrap_err().code,
+        wire::ErrorCode::Conflict
+    );
+    assert_eq!(log.status().unwrap().applied, before);
+    assert!(log.lookup(next.id).unwrap().unwrap().participant.is_none());
+    let exact = vote(&next, b"new");
+    log.apply(&exact).unwrap();
+    log.apply(&Record::Decide {
+        transaction: next.clone(),
+        outcome: Outcome::Commit,
+    })
+    .unwrap();
+    complete(&log, &next);
+    p.install(next.commit_time.timestamp()).unwrap();
+    p.finish(true).unwrap();
+    let saved = log.lookup(next.id).unwrap().unwrap();
+    assert_eq!(log.apply(&exact).unwrap(), saved);
+    assert_eq!(read(&log, b"k", 25), Some(b"old".to_vec()));
+    assert_eq!(read(&log, b"k", 30), None);
+    assert_eq!(read(&log, b"k", 31), Some(b"new".to_vec()));
+    log.shutdown();
 }

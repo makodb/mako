@@ -423,9 +423,7 @@ pub fn replay_orders_all_hlc_fields_independently_of_epoch(db: &Database) {
         assert_eq!(row.commit_time, time);
         assert_eq!(row.value.as_deref(), value);
     }
-    worker
-        .replay(&table, b"key", Some(b"stale"), older)
-        .unwrap();
+    worker.replay(&table, b"key", Some(b"one"), older).unwrap();
     assert_eq!(read(db, &table, b"key").commit_time, by_logical);
     assert_eq!(read(db, &table, b"key").value, None);
     let mut p = worker.begin_participant(500).unwrap();
@@ -438,6 +436,14 @@ pub fn replay_orders_all_hlc_fields_independently_of_epoch(db: &Database) {
     p.prepared_rows(time).unwrap();
     p.install(next).unwrap();
     p.finish(true).unwrap();
+    // A persistent engine can check the historical bytes even after a delete.
+    // Corrupt replay fences it, so do this after verifying the live head.
+    if db.persistent().is_some() {
+        let error = worker
+            .replay(&table, b"key", Some(b"stale"), older)
+            .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Corruption);
+    }
 }
 
 #[cfg(test)]

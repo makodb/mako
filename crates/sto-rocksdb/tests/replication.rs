@@ -169,3 +169,96 @@ fn local_replication_frames_cannot_bypass_external_decisions() {
     assert_eq!(db.applied().unwrap(), Position::default());
     assert!(!db.is_fenced());
 }
+
+#[test]
+fn timestamp_is_authenticated_across_fragments_and_persisted_across_leaders() {
+    use sto_core::clock::distributed::DistributedTerm;
+    use sto_rocksdb::{CommandBody, CommitTime, MakoTimestamp, Mutation};
+    let root = tempfile::tempdir().unwrap();
+    let time = CommitTime::new(
+        MakoTimestamp::new(1 << 62, u32::MAX, 9).unwrap(),
+        DistributedTerm::new(u32::MAX).unwrap(),
+    );
+    let key = b"gone".repeat(20);
+    let command = |time| {
+        Command {
+            group: 42,
+            request: RequestId {
+                client: 25,
+                sequence: 4,
+            },
+            body: CommandBody::Transaction {
+                commit_time: time,
+                mutations: vec![Mutation {
+                    table: 1,
+                    key: key.clone(),
+                    value: None,
+                    generation: 1,
+                    was_present: false,
+                }],
+                count_deltas: Default::default(),
+            },
+        }
+        .encode()
+        .unwrap()
+    };
+    // First payload is 40 bytes, so the time straddles the frames.
+    let frames = replication_frames(command(time), 112).unwrap();
+    assert!(frames.len() >= 3);
+    let altered = CommitTime::new(time.timestamp().with_origin(8).unwrap(), time.term());
+    let different = replication_frames(command(altered), 112).unwrap();
+    for altered in [false, true] {
+        let path = root.path().join(if altered { "bad" } else { "good" });
+        let db = Database::open(&path, 42, false).unwrap();
+        db.apply(at(1), &bytes("docs")).unwrap();
+        db.apply_replication_frame(at(2), &frames[0]).unwrap();
+        if altered {
+            assert!(db.apply_replication_frame(at(3), &different[1]).is_err());
+            assert!(db.is_fenced());
+            drop(db);
+            let db = Database::open(&path, 42, false).unwrap();
+            assert_eq!(db.applied().unwrap(), at(2));
+            assert_eq!(db.count(1).unwrap(), 0);
+            continue;
+        }
+        for (index, frame) in frames.iter().enumerate().skip(1) {
+            let pos = at(index as u64 + 2);
+            db.apply_replication_frame(pos, frame).unwrap();
+            assert!(db.apply_replication_frame(pos, frame).unwrap().duplicate);
+        }
+        drop(db);
+        let db = Database::open(&path, 42, false).unwrap();
+        let mut worker = db.attach_worker().unwrap();
+        let mut tx = worker.begin().unwrap();
+        tx.put(1, &key, b"restored").unwrap();
+        let mut p = tx
+            .prepare(RequestId {
+                client: 25,
+                sequence: 5,
+            })
+            .unwrap();
+        p.certify_replicated().unwrap();
+        let redo = p.take_bytes().unwrap();
+        let CommandBody::Transaction {
+            commit_time,
+            mutations,
+            ..
+        } = Command::decode(&redo).unwrap().body
+        else {
+            unreachable!()
+        };
+        assert!(commit_time.timestamp() > time.timestamp());
+        assert!(commit_time.timestamp().physical_us() > time.timestamp().physical_us());
+        assert_eq!(mutations[0].generation, 2);
+        assert!(!mutations[0].was_present);
+        p.mark_submitted().unwrap();
+        p.mark_committed().unwrap();
+        let new_leader = Position {
+            term: 3,
+            index: frames.len() as u64 + 2,
+        };
+        db.apply_replication_frame(new_leader, &redo).unwrap();
+        assert_eq!(p.complete_applied().unwrap(), new_leader);
+        assert_eq!(db.count(1).unwrap(), 1);
+    }
+}

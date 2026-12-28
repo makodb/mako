@@ -16,15 +16,19 @@ use std::{
 };
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
+use sto_core::protocol::journal::TransactionId;
 use sto_rocksdb as sto;
 mod lane;
 mod persistent;
+mod votes;
 use lane::{Envelope, Op, Response};
 
 pub(crate) fn error(e: sto::Error) -> api::Error {
     api::Error {
         kind: match e {
-            sto::Error::Conflict | sto::Error::AlreadyExists => api::ErrorKind::Conflict,
+            sto::Error::Conflict | sto::Error::AlreadyExists | sto::Error::StaleCommitTime => {
+                api::ErrorKind::Conflict
+            }
             sto::Error::TooLarge | sto::Error::VersionExhausted => api::ErrorKind::Capacity,
             sto::Error::InvalidCommand(_)
             | sto::Error::InvalidState(_)
@@ -44,6 +48,7 @@ fn unavailable() -> api::Error {
 struct Shared {
     db: Arc<sto::Database>,
     next_table: AtomicU64,
+    votes: Arc<votes::Votes>,
 }
 impl Shared {
     fn timestamp(&self, dependency: MakoTimestamp) -> api::Result<MakoTimestamp> {
@@ -93,6 +98,7 @@ pub fn backing_with_placement(
     Ok(Arc::new(persistent::Application(
         sto::Database::open_with_placement(path, owner, durable, tables, placement)
             .map_err(error)?,
+        Arc::default(),
     )))
 }
 
@@ -111,6 +117,7 @@ fn wrap_database(db: Arc<sto::Database>) -> api::Result<api::Database> {
     Ok(api::Database::new(Rocks(Arc::new(Shared {
         db,
         next_table: AtomicU64::new(next_table),
+        votes: Arc::default(),
     }))))
 }
 /// Open the common durable image without constructing RocksDB transaction
@@ -122,6 +129,7 @@ pub fn backing(
 ) -> api::Result<Arc<dyn api::PersistentApplication>> {
     Ok(Arc::new(persistent::Application(
         sto::Database::open_distributed(path, owner, durable).map_err(error)?,
+        Arc::default(),
     )))
 }
 pub fn backing_with_tables(
@@ -132,6 +140,7 @@ pub fn backing_with_tables(
 ) -> api::Result<Arc<dyn api::PersistentApplication>> {
     Ok(Arc::new(persistent::Application(
         sto::Database::open_distributed_with_tables(path, owner, durable, tables).map_err(error)?,
+        Arc::default(),
     )))
 }
 /// The native handle also owns atomic protocol metadata/checkpoint operations.
@@ -145,7 +154,10 @@ pub fn native_database(database: &api::Database) -> api::Result<Arc<sto::Databas
 struct Rocks(Arc<Shared>);
 impl api::Backend for Rocks {
     fn persistent(&self) -> Option<Arc<dyn api::PersistentApplication>> {
-        Some(Arc::new(persistent::Application(self.0.db.clone())))
+        Some(Arc::new(persistent::Application(
+            self.0.db.clone(),
+            self.0.votes.clone(),
+        )))
     }
     fn kind(&self) -> api::EngineKind {
         api::EngineKind::RocksDb
@@ -454,7 +466,17 @@ impl api::ParticipantBackend for Guard<'_> {
         Ok(())
     }
     fn prepared_rows(&mut self, commit_time: CommitTime) -> api::Result<Vec<api::RedoRow>> {
-        match self.worker.call(Op::Rows(commit_time))? {
+        match self.worker.call(Op::Rows(None, commit_time))? {
+            Response::Rows(v) => Ok(v),
+            _ => Err(unavailable()),
+        }
+    }
+    fn prepared_rows_for(
+        &mut self,
+        id: TransactionId,
+        commit_time: CommitTime,
+    ) -> api::Result<Vec<api::RedoRow>> {
+        match self.worker.call(Op::Rows(Some(id), commit_time))? {
             Response::Rows(v) => Ok(v),
             _ => Err(unavailable()),
         }
@@ -530,6 +552,43 @@ impl Guard<'_> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn journal_rows_cannot_relabel_a_locked_local_table() {
+        use super::{api, CommitTime, TransactionId};
+        let directory = tempfile::tempdir().unwrap();
+        let db = super::database(directory.path(), 1, false).unwrap();
+        let mut worker = db.worker().unwrap();
+        worker.create_table(api::TableConfig { id: 17 }).unwrap();
+        let table = worker.create_table(api::TableConfig::default()).unwrap();
+        let id = TransactionId {
+            coordinator: 1,
+            worker: 1,
+            incarnation: 1,
+            attempt: 1,
+        };
+        let mut p = worker.begin_participant(0).unwrap();
+        p.mutate(&table, 17, api::Mutation::Put, b"k", b"v", false)
+            .unwrap();
+        p.lock().unwrap();
+        let time = CommitTime::new(p.timestamp().unwrap(), Default::default());
+        p.validate().unwrap();
+        let local = p.prepared_rows(time).unwrap();
+        assert_eq!(local[0].table, 17);
+        assert_eq!(
+            p.prepared_rows_for(id, time).unwrap_err().kind,
+            api::ErrorKind::InvalidUse
+        );
+        assert_eq!(
+            db.persistent()
+                .unwrap()
+                .check_prepare(id, &local)
+                .unwrap_err()
+                .kind,
+            api::ErrorKind::Conflict
+        );
+        p.finish(false).unwrap();
+    }
+
     #[test]
     fn shared_contract() {
         let directory = tempfile::tempdir().unwrap();

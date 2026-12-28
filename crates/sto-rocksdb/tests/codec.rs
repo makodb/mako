@@ -9,6 +9,10 @@ fn command() -> Command {
             sequence: u64::MAX,
         },
         body: CommandBody::Transaction {
+            commit_time: sto_rocksdb::CommitTime::new(
+                sto_rocksdb::MakoTimestamp::MAX,
+                sto_core::clock::distributed::DistributedTerm::new(u32::MAX).unwrap(),
+            ),
             mutations: vec![
                 Mutation {
                     table: 1,
@@ -55,6 +59,7 @@ fn noncanonical_operations_and_inconsistent_counts_cannot_be_decided() {
     let CommandBody::Transaction {
         mutations,
         count_deltas,
+        ..
     } = &mut command.body
     else {
         unreachable!()
@@ -77,6 +82,7 @@ fn encoded_limits_are_checked_without_truncating_the_request() {
     let CommandBody::Transaction {
         mutations,
         count_deltas,
+        ..
     } = &mut command.body
     else {
         unreachable!()
@@ -101,6 +107,7 @@ fn exact_command_limit_round_trips_and_one_more_byte_is_rejected() {
     let CommandBody::Transaction {
         mutations,
         count_deltas,
+        ..
     } = &mut command.body
     else {
         unreachable!()
@@ -122,4 +129,31 @@ fn exact_command_limit_round_trips_and_one_more_byte_is_rejected() {
     };
     mutations[0].value.as_mut().unwrap().push(7);
     assert!(matches!(command.encode(), Err(Error::TooLarge)));
+}
+
+#[test]
+fn a_command_must_bind_a_live_commit_time_including_its_origin() {
+    let mut command = command();
+    let mut bytes = command.encode().unwrap();
+    assert_eq!(bytes[32], 2);
+    assert_eq!(&bytes[33..53], &[255; 20]);
+    // Leave the term intact but remove the nonzero origin.
+    bytes[45..49].fill(0);
+    assert!(matches!(
+        Command::decode(&bytes),
+        Err(Error::InvalidCommand("invalid commit time"))
+    ));
+    bytes[33..53].fill(0);
+    assert!(matches!(
+        Command::decode(&bytes),
+        Err(Error::InvalidCommand("invalid commit time"))
+    ));
+    let CommandBody::Transaction { commit_time, .. } = &mut command.body else {
+        unreachable!()
+    };
+    *commit_time = sto_rocksdb::CommitTime::ZERO;
+    assert!(matches!(
+        command.encode(),
+        Err(Error::InvalidCommand("invalid commit time"))
+    ));
 }

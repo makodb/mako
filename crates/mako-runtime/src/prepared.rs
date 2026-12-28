@@ -172,7 +172,7 @@ impl NativeEngine {
             let result = (|| {
                 participant.validate().map_err(engine)?;
                 participant
-                    .prepared_rows(transaction.commit_time)
+                    .prepared_rows_for(transaction.id, transaction.commit_time)
                     .map_err(engine)
             })();
             // Retain even if append or validation later refuses. Only a saved
@@ -367,7 +367,7 @@ impl NativeEngine {
             participant.lock().map_err(engine)?;
             participant.validate().map_err(engine)?;
             let restored = participant
-                .prepared_rows(transaction.commit_time)
+                .prepared_rows_for(transaction.id, transaction.commit_time)
                 .map_err(engine)?;
             if restored != rows {
                 return Err(Error::new(

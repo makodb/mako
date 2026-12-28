@@ -1,5 +1,5 @@
 use super::*;
-pub(super) struct Application(pub Arc<sto::Database>);
+pub(super) struct Application(pub Arc<sto::Database>, pub Arc<votes::Votes>);
 fn position(p: api::LogPosition) -> sto::Position {
     sto::Position {
         index: p.index,
@@ -99,17 +99,12 @@ impl api::PersistentApplication for Application {
             end,
         })
     }
+    fn check_prepare(&self, id: TransactionId, rows: &[api::RedoRow]) -> api::Result<()> {
+        self.1.check(id, rows)
+    }
     fn bootstrap(&self, rows: &[api::RedoRow]) -> api::Result<()> {
-        if self.position()?.index != 0 {
-            return Err(api::Error::invalid("bootstrap after log application"));
-        }
-        self.ensure_tables(&rows.iter().map(|r| r.table).collect::<Vec<_>>())?;
         self.0
-            .apply_distributed(
-                None,
-                &rows.iter().map(native_row).collect::<Vec<_>>(),
-                &Vec::new(),
-            )
+            .bootstrap_distributed(&rows.iter().map(native_row).collect::<Vec<_>>())
             .map_err(error)
     }
     fn apply_batches(&self, batches: &[api::ApplicationBatch]) -> api::Result<()> {

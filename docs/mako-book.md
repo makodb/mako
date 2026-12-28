@@ -1288,11 +1288,11 @@ assert_eq!(db.get(b"account:alice")?, Some(b"100".to_vec()));
 streams by default. `open_default` enables creation. `open_cf` accepts the full
 set of column-family names and includes `default` automatically. Reopening must
 supply the same family set; order does not matter. Names map to stable raw table
-IDs. `set_error_if_exists` and `create_if_missing` are enforced. These methods create the native layout described below and can adopt a stopped
-ordinary RocksDB database. Existing column-family names, keys and values retain
-their application encoding. Opening an existing database does not require
-`create_if_missing`; `open_cf` must name its complete user-family set. Old Mako
-prefixed-key directories are unsupported; there is no upgrade tool.
+IDs. `set_error_if_exists` and `create_if_missing` are enforced. These methods
+create the native layout described below and can adopt a stopped seed already
+encoded in that layout. Opening an existing database does not require
+`create_if_missing`. Supply the complete user-family set to `open_cf`.
+Plain RocksDB and earlier Mako layouts are unsupported.
 
 For distributed deployments, `DB::open_config(MakoConfig)` starts and owns one
 shard using the existing runtime configuration. Raw governed or static tables
@@ -1321,24 +1321,36 @@ that flag enabled or disabled.
 
 ### Native RocksDB directories and adoption
 
-Both direct RocksDB and optional Masstree persist user rows in native column
-families. Application keys have no Mako prefix or table ID; values have no Mako
-envelope. The `__mako_internal_v2` family holds the catalog, conflict generations,
-logical timestamps, deletion history, protocol records and applied-log position.
-One native `WriteBatch` atomically updates rows and metadata across families.
-Snapshots and checkpoints cover every family. Runtime features such as migration
-may also create internal table families; the public API exposes its configured
-application families. The row format is `STORDB03`, or `STORDBA3` for weak async
-component configurations. The distributed facade requires synchronous logging.
+Each data column family, including `default`, uses the `mako.Hlc128BE.v1`
+timestamp comparator. Pass the unprefixed user key and a separate 16-byte
+timestamp to RocksDB. Keys sort in byte order. For each key the newest HLC
+comes first. Each version has one entry. All integers use big-endian encoding.
 
-First opening a plain database validates its family set and visible rows. A
-second bounded scan initializes metadata and an initial-state digest. User
-records are not re-encoded. Startup takes time proportional to the data size;
-Masstree also loads the working image into memory. The previous writer must be
-stopped throughout adoption. An active native writer, incompatible comparator,
-reserved metadata family, malformed database, key above 1 MiB, or value
-above 16 MiB causes an explicit error. Custom merge operators,
-user-defined timestamp comparators and TTL semantics are unsupported.
+| Field | Encoding |
+| --- | --- |
+| RocksDB timestamp | Physical microseconds (8 bytes), logical counter (4), origin (4) |
+| Value bytes 0..16 | Original HLC, returned together with the payload by a point read |
+| Value bytes 16..20 | Independent 4-byte transaction term |
+| Value bytes 20..28 | Positive 8-byte conflict generation, incremented on every write |
+| Value byte 28 | 0 for a deletion, 1 for a live value |
+| Remaining bytes | User bytes for a live value, possibly empty. A deletion has no payload. |
+
+The HLC orders commits for one key. A different term cannot break a tie.
+The plain `__mako_internal_v2` family holds the catalog, counts, clock floor,
+protocol records and applied-log position. One native `WriteBatch` publishes
+rows and metadata across families. Snapshots and checkpoints cover every
+family. Runtime features such as migration can create internal table families.
+The public API exposes its configured application families.
+
+An unmanaged seed must have the expected family set and comparator, with one
+live generation-1 entry at zero HLC and term zero for each key. Write each
+seed key once. RocksDB can hide earlier writes to an identical key and
+timestamp. The previous writer must remain stopped throughout adoption.
+Mako checks each exposed version and initializes counts and an initial-state
+digest. Startup work is proportional to the seed size. Mako rejects an
+active writer, incompatible comparator, reserved metadata family, malformed
+row, key above 1 MiB or value above 16 MiB with an explicit error. There is
+no in-place conversion of plain RocksDB files.
 
 Adoption persists its identity before moving the directory or writing metadata.
 No transactions run before publication. A process crash during the move,
@@ -1371,15 +1383,14 @@ files until their snapshot leases end. In explicit node configurations,
 controls generations, and the configured persistence/replication directory
 continues to locate the journal.
 
-Use ordinary RocksDB readers on a stopped database or an exported checkpoint.
-Read-only openers can select the user families; read-write openers must include
-all families, including metadata. Once adopted, mutations must go through Mako.
-Copying only the public symlink is not a backup: retain the selected generation,
-control state and journal together. With Masstree, native readers see the
-materialized prefix. Runtime `flush()` or checkpointing drains the committed
-gap; recovery uses the journal after interrupted shutdown.
+Use the Mako API to read a database. An offline native reader needs the
+matching timestamp comparator, read timestamp and row decoder. Mutations must
+go through Mako. Keep the selected generation, control state and journal together
+when backing up. The public symlink alone is insufficient. With Masstree,
+native readers see the materialized prefix. Runtime `flush()` or checkpointing
+drains the committed gap. Recovery uses the journal after interrupted shutdown.
 
-For Raft bootstrap, seed every replica from the same stopped plain RocksDB image
+For Raft bootstrap, seed every replica from the same stopped timestamped image
 or a RocksDB checkpoint of that image before starting the group. A digest of initial table
 identities and contents binds peer messages and both local and replicated journal
 identities. Pairing a seed with another database's journal is rejected. Different
@@ -1527,13 +1538,11 @@ later read. Multi-gets and scans can therefore reflect publication at different
 moments, and no atomic cross-shard view or repeatable read is promised. Iterator
 rows are buffered once and remain unchanged while that iterator is traversed.
 
-Both engine modes persist full historical values in RocksDB's internal metadata
-family, atomically with current rows, tombstones and the applied log prefix.
-Raw user keys and values keep their native layout. Masstree snapshot reads flush
-pending committed materialization, then read this same RocksDB history. Durable
-history survives local/Raft recovery, checkpoints and engine switches. Adopted
-native rows become the initial version; adoption cannot reconstruct older
-RocksDB values that were already discarded.
+Historical reads use the same timestamped rows as current reads. A tombstone
+hides all previous values at or after its commit HLC until a later put.
+Masstree snapshot reads flush pending committed materialization, then read
+this same RocksDB history. History survives local/Raft recovery and checkpoints.
+An adopted seed supplies the initial version of each key.
 
 Snapshot handles do not reserve transaction lanes or migration pins between
 reads. Each read obtains normal authority/range protection and releases its
@@ -1562,9 +1571,9 @@ OCC+2PC and migration decisions under their contracts.
 ### Larger native values
 
 Both direct RocksDB and optional Masstree accept binary values up to 16 MiB.
-A value remains one ordinary RocksDB user row. Transport, log and checkpoint
-handling do not create chunk keys or encode a wrapper inside the user value.
-Opening an existing native RocksDB database applies the same value limit.
+Each version occupies one timestamped RocksDB entry, including its 29-byte
+row header. The user value limit excludes the header and also applies to
+timestamped seeds. Transport, log and checkpoint handling create no chunk keys.
 
 | Boundary | Limit |
 | --- | ---: |
@@ -1597,7 +1606,7 @@ the same encoded bytes and ordering/cursor contracts.
 
 The isolated `protocol_large_values` suite checks the 64 KiB boundary, 1 MiB and
 16 MiB values, an exactly full encoded prepare, one-byte overflow and preservation
-of the bincode layout. Native API cases separately cover ordinary RocksDB
+of the bincode layout. Native API cases separately cover timestamped seed
 adoption, both engines, near-32 MiB atomic writes, process-kill recovery, engine
 switching, three-replica leader loss and migration with forward/reverse scans.
 The maximum-value native fixtures include incompressible binary data. The usual
@@ -1739,7 +1748,7 @@ db.wait_ready(std::time::Duration::from_secs(30))?;
 db.put(b"key", b"value")?;
 ```
 
-`open_shard` adopts supported ordinary RocksDB files as well as creating a new
+`open_shard` adopts supported timestamped seeds as well as creating a new
 database. The manager supplies column families, topology and the common worker
 stream count. `Options::max_transactions` continues to configure standalone
 `open`/`open_cf`; managed shards use the manifest's worker count. The application
@@ -2133,9 +2142,9 @@ families for durable data, with optional Masstree materialization and the common
 local/Raft transaction journal. Unsupported existing Mako directories are
 rejected rather than converted or overwritten.
 
-This policy does not change adoption of supported ordinary RocksDB databases.
-It also does not require conversion to enable or disable Masstree: stop the
-node, change `engine.masstree`, and reopen the same current-format data and log.
+An unmanaged seed must already use the current timestamped layout. To enable
+or disable Masstree, stop the node, change `engine.masstree`, and reopen the
+same current-format data and log.
 Recovery and migration tests exercise that shared format. The
 [cleanup plan](plans/drop-old-mako-formats.md) records the retired code and checks.
 
@@ -2195,10 +2204,8 @@ ID of `u32::MAX` cannot mint an origin and fails explicitly.
 
 The all-zero HLC is reserved for adopted/bootstrap rows and absent dependencies.
 Live transactions require a nonzero origin. RPC envelope version 3, journal
-version 2, native row ABI 6 and RocksDB format `STORDB03` use the HLC metadata.
-Old Mako timestamp formats are rejected; no conversion reader is retained.
-Ordinary RocksDB user keys, values and column families remain unchanged and can
-still be adopted.
+version 2, native row ABI 6 and timestamped RocksDB entries use HLC metadata.
+Old Mako timestamp formats and ordinary bytewise RocksDB families are rejected.
 
 An HLC is an ordering boundary, not a closed timestamp. It does not prove that
 all earlier transactions have committed or become visible. The implemented
@@ -2598,12 +2605,11 @@ continue using manager membership intents and cannot bypass them through this AP
 New empty groups may bootstrap directly. Existing native RocksDB images must
 have identical original rows on every replica. Existing **local Mako journals
 cannot be relabeled as Raft journals**. Stop writes, fence the source, recover it,
-and export its committed user rows into fresh native RocksDB directories. Keep
+and export its committed user rows into fresh timestamped seed directories. Keep
 the source and its journal for investigation. Start a new group from those
 identical seeds and switch traffic only after recovery and quorum checks pass.
-Mako Cloud provides the offline `mako-storage-ops seed-replica` command for its
-single-column-family volumes. This is a cutover to a new log history; transaction
-IDs from the old local database must be resolved before cutover.
+A seed tool must support the timestamped row format. Resolve transaction IDs
+from the old local database before switching to the new log history.
 
 The `embedded_replication` integration test launches separately linked application
 processes. It covers opening without quorum, acknowledged transactions across

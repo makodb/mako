@@ -12,7 +12,7 @@ pub(super) enum Op {
     Lock,
     Timestamp,
     Validate,
-    Rows(CommitTime),
+    Rows(Option<TransactionId>, CommitTime),
     Install(MakoTimestamp),
     Finish(bool),
     Stop,
@@ -32,6 +32,8 @@ enum Phase<'a> {
     Failed,
 }
 struct Attempt<'a> {
+    // Drop the journal certificate before releasing the owner's locks.
+    vote: Option<votes::Reservation>,
     phase: Phase<'a>,
     term: u32,
     dependency: MakoTimestamp,
@@ -57,6 +59,7 @@ pub(super) fn run(
                 Ok(transaction) => {
                     let _ = message.reply.send(Ok(Response::Unit));
                     let attempt = Attempt {
+                        vote: None,
                         phase: Phase::Active(transaction),
                         term,
                         dependency: MakoTimestamp::ZERO,
@@ -122,51 +125,77 @@ impl<'a> Attempt<'a> {
             _ => Err(api::Error::invalid("failed participant")),
         }
     }
-    fn rows(
-        &self,
-        commit_time: CommitTime,
-    ) -> api::Result<(Vec<sto::distributed::Row>, Vec<api::RedoRow>)> {
-        if !self.validated
-            || self.installed.is_some()
-            || commit_time.term().get() != self.term
-            || commit_time.timestamp() <= self.dependency
-        {
+    fn bind(&mut self, time: CommitTime) -> api::Result<()> {
+        if !self.validated || self.installed.is_some() || time.term().get() != self.term {
             return Err(api::Error::invalid("invalid prepared logical time/state"));
         }
-        let Phase::Prepared(prepared) = &self.phase else {
+        if time.timestamp() <= self.dependency {
+            return Err(error(sto::Error::StaleCommitTime));
+        }
+        let Phase::Prepared(prepared) = &mut self.phase else {
             return Err(api::Error::invalid("participant not prepared"));
         };
+        prepared.admit_distributed(time).map_err(error)
+    }
+    fn rows(
+        &mut self,
+        id: Option<TransactionId>,
+        commit_time: CommitTime,
+        shared: &Shared,
+    ) -> api::Result<Vec<api::RedoRow>> {
+        self.bind(commit_time)?;
+        if let Some(vote) = &self.vote {
+            if id.is_some_and(|id| id != vote.id) {
+                return Err(api::Error::invalid("changed participant identity"));
+            }
+            return Ok(vote.rows.to_vec());
+        }
+        let Phase::Prepared(prepared) = &mut self.phase else {
+            unreachable!()
+        };
         if prepared.is_read_only() {
-            return Ok((Vec::new(), Vec::new()));
+            if let Some(id) = id {
+                self.vote = Some(shared.votes.register(id, Vec::new())?);
+            }
+            return Ok(Vec::new());
         }
         let command = sto::Command::decode(prepared.bytes().map_err(error)?).map_err(error)?;
         let sto::CommandBody::Transaction { mutations, .. } = command.body else {
             return Err(api::Error::invalid("nontransaction intent"));
         };
-        let mut physical = Vec::new();
         let mut logical = Vec::new();
         for m in mutations {
             let table = *self
                 .tables
                 .get(&m.table)
                 .ok_or_else(|| api::Error::invalid("unbound prepared table"))?;
+            // Test/local tables may use caller-supplied logical IDs. A
+            // persistent vote must name the very row whose lock we hold.
+            if id.is_some() && u64::from(table) != m.table {
+                return Err(api::Error::invalid(
+                    "journal table differs from locked table",
+                ));
+            }
             let row = api::RedoRow {
                 table,
-                key: m.key.clone(),
-                value: m.value.clone(),
+                key: m.key,
+                value: m.value,
                 commit_time,
             };
             row.validate()
                 .map_err(|e| api::Error::invalid(e.to_string()))?;
             logical.push(row);
-            physical.push(sto::distributed::Row {
-                table: m.table,
-                key: m.key,
-                value: m.value,
-                commit_time,
-            });
         }
-        Ok((physical, logical))
+        if let Some(id) = id {
+            let vote = shared.votes.register(id, logical)?;
+            // The certified row vector replaces the temporary command bytes.
+            // STO retains the original intents until finish or rollback.
+            prepared.take_bytes().map_err(error)?;
+            let rows = vote.rows.to_vec();
+            self.vote = Some(vote);
+            return Ok(rows);
+        }
+        Ok(logical)
     }
     fn apply(&mut self, op: Op, shared: &Shared) -> api::Result<Response> {
         match op {
@@ -260,27 +289,24 @@ impl<'a> Attempt<'a> {
                 }
                 Ok(Response::Unit)
             }
-            Op::Rows(time) => Ok(Response::Rows(self.rows(time)?.1)),
+            Op::Rows(id, time) => Ok(Response::Rows(self.rows(id, time, shared)?)),
             Op::Install(timestamp) => {
                 let commit_time = CommitTime::new(
                     timestamp,
                     sto_core::clock::distributed::DistributedTerm::new(self.term)
                         .map_err(|e| api::Error::invalid(e.to_string()))?,
                 );
-                let (physical, _) = self.rows(commit_time)?;
+                // Local transactions have no Prepare record. For 2PC this
+                // only matches the immutable vote, even after publication.
+                self.bind(commit_time)?;
+                self.vote.take();
                 let Phase::Prepared(prepared) = &mut self.phase else {
                     unreachable!()
                 };
                 if prepared.is_read_only() {
                     prepared.complete_read_only().map_err(error)?;
                 } else {
-                    // Production log application has already done this batch.
-                    // Equal logical rows are a no-op; MemoryLog applies here.
-                    shared
-                        .db
-                        .apply_distributed(None, &physical, &Vec::new())
-                        .map_err(error)?;
-                    prepared.complete_distributed(commit_time).map_err(error)?;
+                    prepared.install_distributed(commit_time).map_err(error)?;
                 }
                 sto_core::clock::distributed::global_distributed().observe(timestamp);
                 self.installed = Some(commit_time);

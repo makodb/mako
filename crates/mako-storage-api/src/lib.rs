@@ -9,6 +9,7 @@
 
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
+use sto_core::protocol::journal::TransactionId;
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
 #[cfg(any(test, feature = "test-support"))]
@@ -195,6 +196,9 @@ pub trait PersistentApplication: Send + Sync {
     fn ensure_tables(&self, ids: &[u16]) -> Result<()>;
     /// Caller holds publication stable across all pages. Tombstones are included.
     fn page(&self, table: u16, after: Option<&[u8]>, limit: usize) -> Result<CheckpointPage>;
+    /// Check a first-time Prepare against the live direct participant before
+    /// proposing it. Decided application and authenticated retries bypass this.
+    fn check_prepare(&self, id: TransactionId, rows: &[RedoRow]) -> Result<()>;
     /// Initial image only, before any authoritative log position is applied.
     fn bootstrap(&self, rows: &[RedoRow]) -> Result<()>;
     /// Atomic contiguous-prefix materialization. After a successful batch, every
@@ -298,6 +302,14 @@ pub trait ParticipantBackend {
     fn timestamp(&mut self) -> Result<MakoTimestamp>;
     fn validate(&mut self) -> Result<()>;
     fn prepared_rows(&mut self, commit_time: CommitTime) -> Result<Vec<RedoRow>>;
+    /// Direct persistent engines also bind these rows to the journal identity.
+    fn prepared_rows_for(
+        &mut self,
+        _id: TransactionId,
+        commit_time: CommitTime,
+    ) -> Result<Vec<RedoRow>> {
+        self.prepared_rows(commit_time)
+    }
     fn install(&mut self, timestamp: MakoTimestamp) -> Result<()>;
     fn finish(self: Box<Self>, committed: bool) -> Result<ParticipantReport>;
     fn retain(self: Box<Self>);

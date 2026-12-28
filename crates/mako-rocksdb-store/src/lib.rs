@@ -17,6 +17,7 @@ pub use mako_rocksdb_cloud::Simulator;
 
 mod bytes;
 pub use bytes::{BlobError, BlobOp, Blobs, BoundedEntryVisitor, EntryVisitor};
+pub mod versioned;
 
 fn error(error: rocksdb::Error) -> BlobError {
     BlobError(format!("rocksdb: {error}"))
@@ -143,15 +144,7 @@ impl RocksBlobs {
         Self::open_with_recovery(path, durability, true, false, layout)
     }
 
-    fn open_with_recovery(
-        path: &Path,
-        durability: Durability,
-        strict: bool,
-        create: bool,
-        layout: BlockLayout,
-    ) -> Result<Self, BlobError> {
-        let path = std::path::absolute(path)
-            .map_err(|error| BlobError(format!("database absolute path: {error}")))?;
+    fn open_options(durability: Durability, strict: bool, create: bool) -> (Options, WriteOptions) {
         // Keep the existing buffer, cache and background-thread defaults.
         let mut options = Options::default();
         options.create_if_missing(create);
@@ -167,6 +160,19 @@ impl RocksBlobs {
         let mut write = WriteOptions::default();
         write.set_sync(durability == Durability::Sync);
         write.disable_wal(durability == Durability::None);
+        (options, write)
+    }
+
+    fn open_with_recovery(
+        path: &Path,
+        durability: Durability,
+        strict: bool,
+        create: bool,
+        layout: BlockLayout,
+    ) -> Result<Self, BlobError> {
+        let path = std::path::absolute(path)
+            .map_err(|error| BlobError(format!("database absolute path: {error}")))?;
+        let (options, write) = Self::open_options(durability, strict, create);
         let families = if path.join("CURRENT").exists() {
             DB::list_cf(&options, &path).map_err(error)?
         } else {
@@ -305,9 +311,13 @@ impl RocksBlobs {
 
     /// Serialize creation with flush so every family belongs to this generation.
     pub fn ensure_family(&self, name: &str) -> Result<(), BlobError> {
+        self.ensure_family_with(name, &self.family_options)
+    }
+
+    fn ensure_family_with(&self, name: &str, options: &Options) -> Result<(), BlobError> {
         let mut families = self.families.lock().unwrap();
         if !self.has_family(name) {
-            let result = self.db.create_cf(name, &self.family_options);
+            let result = self.db.create_cf(name, options);
             #[cfg(feature = "s3-sim")]
             if result.is_err() {
                 if let Some(lease) = &self.cloud {
@@ -334,6 +344,10 @@ impl RocksBlobs {
                 BlobOp::Delete { key } => batch.delete_cf(&cf, key),
             }
         }
+        self.submit_batch(batch)
+    }
+
+    fn submit_batch(&self, batch: WriteBatch) -> Result<(), BlobError> {
         #[cfg(feature = "test-hooks")]
         self.observe_write_batch(WriteBatchHookPoint::BatchConstructed);
         #[cfg(feature = "test-hooks")]
@@ -530,10 +544,32 @@ impl Snapshot {
         if limit == 0 || end.is_some_and(|end| end <= start) {
             return Ok(());
         }
+        self.scan_cf_opt(
+            family,
+            (start, end),
+            reverse,
+            limit,
+            |key, value, _| visitor(key, value),
+            ReadOptions::default(),
+        )
+    }
+
+    fn scan_cf_opt<E: From<BlobError>>(
+        &self,
+        family: &str,
+        (start, end): (&[u8], Option<&[u8]>),
+        reverse: bool,
+        limit: usize,
+        mut visitor: impl FnMut(
+            &[u8],
+            &[u8],
+            &rocksdb::DBRawIteratorWithThreadMode<'_, DB>,
+        ) -> Result<bool, E>,
+        mut options: ReadOptions,
+    ) -> Result<(), E> {
         let cf = self.lease.borrow_owner().family(family)?;
         // Bind the range before seeking. This lets RocksDB skip unrelated
         // blocks and makes reverse iteration start below the exclusive end.
-        let mut options = ReadOptions::default();
         options.set_iterate_lower_bound(start);
         if let Some(end) = end {
             options.set_iterate_upper_bound(end);
@@ -550,7 +586,7 @@ impl Snapshot {
         let mut visited = 0;
         while let Some((key, value)) = iterator.item() {
             visited += 1;
-            if !visitor(key, value)? || visited == limit {
+            if !visitor(key, value, &iterator)? || visited == limit {
                 break;
             }
             if reverse {
@@ -559,6 +595,7 @@ impl Snapshot {
                 iterator.next();
             }
         }
-        iterator.status().map_err(error)
+        iterator.status().map_err(error)?;
+        Ok(())
     }
 }

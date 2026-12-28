@@ -341,7 +341,7 @@ impl Effects for One<'_, '_> {
         let participant = self.participant.as_mut().unwrap();
         participant.validate().map_err(engine)?;
         let rows = participant
-            .prepared_rows(transaction.commit_time)
+            .prepared_rows_for(transaction.id, transaction.commit_time)
             .map_err(engine)?;
         self.apply(&Record::Prepare {
             transaction: transaction.clone(),

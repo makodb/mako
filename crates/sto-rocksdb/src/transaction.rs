@@ -1,14 +1,13 @@
 use crate::command::{encode_transaction, MutationRef};
-use crate::database::{data_key, optional_u64, required_u64, table_key, version_key, GENERATION};
+use crate::database::{required_u64, GENERATION};
 use crate::layout::Snapshot;
 use crate::{core, Database, Error, Position, RequestId, Result, MAX_COMMAND_BYTES, MAX_KEY_BYTES};
-use mako_rocksdb_store::Blobs;
 use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
 };
-use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::distributed::{global_distributed, CommitTime};
 use sto_core::clock::MakoTimestamp;
 use sto_core::{
     AcquireContext, AcquireError, Active, CapacityError, CheckError, CleanupContext,
@@ -71,7 +70,68 @@ impl RangeState {
             reservations: AtomicU64::new(0),
         }
     }
+
+    fn reserve_writer(&self) -> std::result::Result<(), AcquireError> {
+        // One reservation per owning STO worker and at most one raw replay
+        // under the apply gate. The checked OwnerId domain bounds this count
+        // far below EXCLUSIVE. Fetch-add avoids spurious point conflicts.
+        let before = self.reservations.fetch_add(1, Ordering::AcqRel);
+        if before & EXCLUSIVE != 0 {
+            self.reservations.fetch_sub(1, Ordering::Release);
+            return Err(Conflict::LockBusy.into());
+        }
+        if self
+            .generation
+            .load(Ordering::Acquire)
+            .checked_add(before + 1)
+            .is_none()
+        {
+            self.reservations.fetch_sub(1, Ordering::Release);
+            return Err(CapacityError::VersionExhausted.into());
+        }
+        Ok(())
+    }
 }
+/// Bootstrap and unpositioned replay are not decided log entries. They must
+/// not write through another participant's lock. The apply gate prevents a
+/// new KeyMeta from being created while this guard protects existing ones.
+pub(crate) struct ReplayGuard<'a> {
+    range: &'a RangeState,
+    keys: Vec<Arc<KeyMeta>>,
+}
+impl<'a> ReplayGuard<'a> {
+    pub fn acquire(range: &'a RangeState) -> Result<Self> {
+        range.reserve_writer().map_err(|err| match err {
+            AcquireError::Conflict(_) => Error::Conflict,
+            AcquireError::Capacity(_) => Error::VersionExhausted,
+            AcquireError::Fault(_) => core(err),
+        })?;
+        Ok(Self {
+            range,
+            keys: Vec::new(),
+        })
+    }
+    pub fn lock(&mut self, meta: Arc<KeyMeta>, observed: u64) -> Result<()> {
+        meta.held
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| Error::Conflict)?;
+        let current = meta.generation.load(Ordering::Acquire);
+        self.keys.push(meta);
+        if current != observed {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+}
+impl Drop for ReplayGuard<'_> {
+    fn drop(&mut self) {
+        for key in &self.keys {
+            key.held.store(false, Ordering::Release);
+        }
+        self.range.reservations.fetch_sub(1, Ordering::Release);
+    }
+}
+
 pub(crate) struct RangeLock {
     state: Arc<RangeState>,
     exclusive: bool,
@@ -89,25 +149,7 @@ impl TransactionLock for RangeLock {
                 .compare_exchange(0, EXCLUSIVE, Ordering::AcqRel, Ordering::Acquire)
                 .map_err(|_| AcquireError::from(Conflict::LockBusy))?;
         } else {
-            // One reservation per owning STO worker; OwnerId's checked 16-bit
-            // domain bounds this count far below EXCLUSIVE, including failed
-            // contenders while a scanner holds the high bit. Fetch-add avoids
-            // spurious point-writer conflicts under concurrent admission.
-            let before = self.state.reservations.fetch_add(1, Ordering::AcqRel);
-            if before & EXCLUSIVE != 0 {
-                self.state.reservations.fetch_sub(1, Ordering::Release);
-                return Err(Conflict::LockBusy.into());
-            }
-            if self
-                .state
-                .generation
-                .load(Ordering::Acquire)
-                .checked_add(before + 1)
-                .is_none()
-            {
-                self.state.reservations.fetch_sub(1, Ordering::Release);
-                return Err(CapacityError::VersionExhausted.into());
-            }
+            self.state.reserve_writer()?;
         }
         Ok(())
     }
@@ -148,6 +190,7 @@ pub(crate) struct Local {
     snapshot: Option<Arc<Snapshot>>,
     meta: Option<Arc<KeyMeta>>,
     value: Option<Vec<u8>>,
+    time: CommitTime,
     version: u64,
     epoch: u64,
     scan: bool,
@@ -191,6 +234,7 @@ impl TObject for Adapter {
             snapshot: None,
             meta: None,
             value: None,
+            time: CommitTime::ZERO,
             version: 0,
             epoch: 0,
             scan: false,
@@ -243,10 +287,7 @@ impl TObject for Adapter {
                     self.identity(meta.identity),
                     Arc::clone(meta),
                 ))?;
-                let next = item
-                    .local()
-                    .version
-                    .checked_add(1)
+                let next = crate::history_core::next_generation(item.local().version)
                     .ok_or(CapacityError::VersionExhausted)?;
                 if let Some(Intent::Row { generation, .. }) = item.intent_mut() {
                     *generation = next;
@@ -439,10 +480,7 @@ impl Database {
             return Err(Error::TooLarge);
         }
         let (snapshot, position, epoch) = self.snapshot()?;
-        if snapshot.get(&table_key(table))?.is_none() {
-            return Err(Error::UnknownTable(table));
-        }
-        let value = snapshot.get(&data_key(table, marker))?;
+        let value = snapshot.read(table, marker, MakoTimestamp::MAX)?.value;
         let view = ReadSnapshot {
             db: Arc::clone(self),
             snapshot,
@@ -553,19 +591,10 @@ impl<'worker> Transaction<'worker> {
         if loaded {
             return Ok(logical);
         }
-        if self.snapshot.get(&table_key(table))?.is_none() {
-            return Err(Error::UnknownTable(table));
-        }
-        let value = self.snapshot.get(&data_key(table, key))?;
-        let version = optional_u64(
-            self.snapshot.get(&version_key(table, key))?,
-            "snapshot version",
-        )?;
-        if value.is_some() && version == 0 {
-            return Err(Error::Corruption(
-                "live row has no durable generation".into(),
-            ));
-        }
+        let row = self.snapshot.read(table, key, MakoTimestamp::MAX)?;
+        let value = row.value;
+        let time = row.time;
+        let version = row.generation;
         let meta = self.db.key_meta(&logical)?;
         self.core
             .with_item(&self.db.resource, logical.clone(), |item| {
@@ -579,6 +608,7 @@ impl<'worker> Transaction<'worker> {
                     snapshot: Some(Arc::clone(&self.snapshot)),
                     meta: Some(meta),
                     value,
+                    time,
                     version,
                     epoch: self.epoch,
                     scan: false,
@@ -598,6 +628,7 @@ impl<'worker> Transaction<'worker> {
                         snapshot: Some(Arc::clone(&self.snapshot)),
                         meta: None,
                         value: None,
+                        time: CommitTime::ZERO,
                         version: generation,
                         epoch: self.epoch,
                         scan: false,
@@ -634,11 +665,10 @@ impl<'worker> Transaction<'worker> {
     /// Logical time comes from the same snapshot as the STO observation.
     pub fn distributed_time(&mut self, table: u64, key: &[u8]) -> Result<CommitTime> {
         self.db.ensure_distributed()?;
-        self.ensure_row(table, key)?;
-        crate::distributed::decode_time(
-            self.snapshot
-                .get(&crate::distributed::time_key(table, key))?,
-        )
+        let logical = self.ensure_row(table, key)?;
+        self.core
+            .with_item(&self.db.resource, logical, |item| Ok(item.local().time))
+            .map_err(core)
     }
     /// Conservative predicate dependency includes tombstones and omitted rows.
     pub fn distributed_range_dependency(
@@ -649,30 +679,19 @@ impl<'worker> Transaction<'worker> {
     ) -> Result<MakoTimestamp> {
         self.db.ensure_distributed()?;
         self.range(true, false)?;
-        let start = crate::distributed::time_key(table, start);
-        let end = end
-            .map(|key| crate::distributed::time_key(table, key))
-            .unwrap_or_else(|| {
-                if table == u64::MAX {
-                    vec![0, 10]
-                } else {
-                    crate::distributed::time_key(table + 1, b"")
-                }
-            });
         let mut dependency = MakoTimestamp::ZERO;
-        let mut failure = None;
-        self.snapshot
-            .scan(&start, Some(&end), false, usize::MAX, &mut |_, value| {
-                match crate::distributed::decode_time(Some(value.to_vec())) {
-                    Ok(time) => dependency = dependency.max(time.timestamp()),
-                    Err(error) => {
-                        failure = Some(error);
-                        return Ok(false);
-                    }
-                }
+        let scan = self.snapshot.visit(
+            table,
+            start,
+            end,
+            false,
+            MakoTimestamp::MAX,
+            |_, version| {
+                dependency = dependency.max(version.time.timestamp());
                 Ok(true)
-            })?;
-        if let Some(error) = failure {
+            },
+        );
+        if let Err(error) = scan {
             self.failed = true;
             return Err(error);
         }
@@ -750,11 +769,8 @@ impl<'worker> Transaction<'worker> {
                 return Err(Error::TooLarge);
             }
             let snapshot = self.streaming_snapshot();
-            if snapshot.get(&table_key(table))?.is_none() {
-                return Err(Error::UnknownTable(table));
-            }
             self.range(true, false)?;
-            snapshot.get(&data_key(table, key)).map_err(Into::into)
+            Ok(snapshot.read(table, key, MakoTimestamp::MAX)?.value)
         })();
         if result.is_err() {
             self.failed = true;
@@ -780,28 +796,21 @@ impl<'worker> Transaction<'worker> {
                     "streaming scan requires no staged writes",
                 ));
             }
-            if start.len() > MAX_KEY_BYTES || end.is_some_and(|end| end.len() > MAX_KEY_BYTES) {
+            if !crate::history::valid_bound(start)
+                || end.is_some_and(|end| !crate::history::valid_bound(end))
+            {
                 return Err(Error::TooLarge);
             }
             let snapshot = self.streaming_snapshot();
-            if snapshot.get(&table_key(table))?.is_none() {
-                return Err(Error::UnknownTable(table));
-            }
             self.range(true, false)?;
-            if end.is_some_and(|end| end <= start) {
-                return Ok(());
-            }
-            let from = data_key(table, start);
-            let to = end.map(|end| data_key(table, end)).unwrap_or_else(|| {
-                if table == u64::MAX {
-                    vec![2]
-                } else {
-                    data_key(table + 1, b"")
-                }
-            });
-            snapshot.scan(&from, Some(&to), reverse, usize::MAX, &mut |key, value| {
-                Ok(visitor(&key[9..], value))
-            })?;
+            snapshot.visit(
+                table,
+                start,
+                end,
+                reverse,
+                MakoTimestamp::MAX,
+                |key, row| Ok(row.value.is_none_or(|value| visitor(key, value))),
+            )?;
             Ok(())
         })();
         if result.is_err() {
@@ -844,12 +853,12 @@ impl<'worker> Transaction<'worker> {
         if self.failed {
             return Err(Error::InvalidState("poisoned transaction"));
         }
-        if start.len() > MAX_KEY_BYTES || end.is_some_and(|end| end.len() > MAX_KEY_BYTES) {
+        if !crate::history::valid_bound(start)
+            || end.is_some_and(|end| !crate::history::valid_bound(end))
+        {
             return Err(Error::TooLarge);
         }
-        if self.snapshot.get(&table_key(table))?.is_none() {
-            return Err(Error::UnknownTable(table));
-        }
+        self.snapshot.name(table)?;
         self.range(true, false)?;
         if limit == 0 || end.is_some_and(|end| end <= start) {
             return Ok(Vec::new());
@@ -871,35 +880,30 @@ impl<'worker> Transaction<'worker> {
                 }
             })
             .map_err(core)?;
-        let from = data_key(table, start);
-        let to = end.map(|end| data_key(table, end)).unwrap_or_else(|| {
-            if table == u64::MAX {
-                vec![2]
-            } else {
-                data_key(table + 1, b"")
-            }
-        });
         let mut rows = BTreeMap::new();
         let mut bytes = 0usize;
-        let mut too_large = false;
-        self.snapshot
-            .scan(&from, Some(&to), reverse, usize::MAX, &mut |key, value| {
-                let key = &key[9..];
+        self.snapshot.visit(
+            table,
+            start,
+            end,
+            reverse,
+            MakoTimestamp::MAX,
+            |key, row| {
+                let Some(value) = row.value else {
+                    return Ok(true);
+                };
                 if !staged.contains_key(key) {
                     bytes = bytes.saturating_add(key.len()).saturating_add(value.len());
                     if bytes > MAX_COMMAND_BYTES {
-                        too_large = true;
-                        return Ok(false);
+                        return Err(Error::TooLarge);
                     }
                     rows.insert(key.to_vec(), value.to_vec());
                 }
                 // At most limit unstaged rows are needed; staged values can only
                 // displace these, while tombstones have already been filtered.
                 Ok(rows.len() < limit)
-            })?;
-        if too_large {
-            return Err(Error::TooLarge);
-        }
+            },
+        )?;
         for (key, value) in staged {
             if let Some(value) = value {
                 rows.insert(key, value);
@@ -939,6 +943,7 @@ impl<'worker> Transaction<'worker> {
             read_only: !self.writes,
             bytes: None,
             command_hash: None,
+            vote: None,
             submitted: false,
             certified: false,
         })
@@ -954,6 +959,7 @@ pub struct Prepared<'worker> {
     submitted: bool,
     certified: bool,
     command_hash: Option<[u8; 32]>,
+    vote: Option<CommitTime>,
 }
 impl Prepared<'_> {
     pub fn is_read_only(&self) -> bool {
@@ -973,37 +979,92 @@ impl Prepared<'_> {
     fn certify_with_limit(&mut self, limit: usize) -> Result<()> {
         self.db.ensure_serving()?;
         self.core.certify().map_err(commit_error)?;
-        if !self.read_only {
-            let mut mutations = Vec::new();
-            self.core
-                .visit_sealed(&self.db.resource, |item| {
-                    if let (Key::Row(table, key), Some(Intent::Row { value, generation })) =
-                        (item.key, item.intent)
-                    {
-                        mutations.push(MutationRef {
-                            table: *table,
-                            key,
-                            value: value.as_deref(),
-                            generation: *generation,
-                            was_present: item.local.value.is_some(),
-                        });
-                    }
-                })
-                .map_err(core)?;
-            mutations.sort_unstable_by(|a, b| (a.table, a.key).cmp(&(b.table, b.key)));
-            let bytes = encode_transaction(
-                self.db.group,
-                self.request,
-                mutations.iter().copied(),
-                None,
-                limit,
-            )?;
-            self.command_hash = Some(crate::command::digest(&bytes));
-            self.bytes = Some(bytes);
+        if !self.read_only && !self.db.distributed {
+            // Under the retained locks, before submission. The durable floor
+            // survives restart and a backwards wall-clock step.
+            let timestamp = global_distributed()
+                .reserve_after(self.db.row_clock()?)
+                .map_err(|_| Error::VersionExhausted)?;
+            self.seal(CommitTime::new(timestamp, Default::default()), limit)?;
         }
         self.certified = true;
         Ok(())
     }
+
+    /// Freeze the coordinator's final time before returning redo for a vote.
+    /// A retry must use the identical descriptor. In particular the install
+    /// after a durable decision must not try to admit the same write again.
+    pub fn admit_distributed(&mut self, time: CommitTime) -> Result<()> {
+        self.db.ensure_distributed()?;
+        if !self.certified || !time.is_valid() {
+            return Err(Error::InvalidState("uncertified or invalid vote"));
+        }
+        match self.vote {
+            Some(prior) if prior == time => return Ok(()),
+            Some(_) => return Err(Error::InvalidState("changed prepared time")),
+            None => {}
+        }
+        if !self.read_only {
+            self.seal(time, MAX_COMMAND_BYTES)?;
+        }
+        self.vote = Some(time);
+        Ok(())
+    }
+
+    fn seal(&mut self, time: CommitTime, limit: usize) -> Result<()> {
+        let mut mutations = Vec::new();
+        let mut failure = None;
+        self.core
+            .visit_sealed(&self.db.resource, |item| {
+                if let (Key::Row(table, key), Some(Intent::Row { value, generation })) =
+                    (item.key, item.intent)
+                {
+                    let meta = item.local.meta.as_ref().expect("locked row");
+                    // STO already matched the guard to this observation. The
+                    // generation and HLC were decoded from the very same row.
+                    let locked = meta.held.load(Ordering::Acquire);
+                    let current = meta.generation.load(Ordering::Acquire);
+                    if !crate::history_core::can_vote(
+                        locked,
+                        current,
+                        item.local.version,
+                        crate::history::stamp(item.local.time.timestamp()),
+                        crate::history::stamp(time.timestamp()),
+                    ) {
+                        failure = Some(if !locked || current != item.local.version {
+                            Error::Conflict
+                        } else {
+                            Error::StaleCommitTime
+                        });
+                        return;
+                    }
+                    mutations.push(MutationRef {
+                        table: *table,
+                        key,
+                        value: value.as_deref(),
+                        generation: *generation,
+                        was_present: item.local.value.is_some(),
+                    });
+                }
+            })
+            .map_err(core)?;
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        mutations.sort_unstable_by(|a, b| (a.table, a.key).cmp(&(b.table, b.key)));
+        let bytes = encode_transaction(
+            self.db.group,
+            self.request,
+            time,
+            mutations.iter().copied(),
+            None,
+            limit,
+        )?;
+        self.command_hash = Some(crate::command::digest(&bytes));
+        self.bytes = Some(bytes);
+        Ok(())
+    }
+
     pub fn bytes(&self) -> Result<&[u8]> {
         self.bytes
             .as_deref()
@@ -1041,11 +1102,36 @@ impl Prepared<'_> {
         self.core.complete_read_only().map_err(core)?;
         Ok(self.position)
     }
+    /// A persistent completion already installed the rows, so this is an
+    /// exact replay. With an in-memory decision this is the first installation.
+    pub fn install_distributed(&mut self, time: CommitTime) -> Result<()> {
+        if self.vote != Some(time) || self.read_only {
+            return Err(Error::InvalidState("install without matching vote"));
+        }
+        let mut rows = Vec::new();
+        self.core
+            .visit_sealed(&self.db.resource, |item| {
+                if let (Key::Row(table, key), Some(Intent::Row { value, .. })) =
+                    (item.key, item.intent)
+                {
+                    rows.push(crate::distributed::Row {
+                        table: *table,
+                        key: key.clone(),
+                        value: value.clone(),
+                        commit_time: time,
+                    });
+                }
+            })
+            .map_err(core)?;
+        self.db.apply_reserved(&rows)?;
+        self.complete_distributed(time)
+    }
+
     /// Finish a certified distributed write after the caller atomically applied
     /// the authoritative decision. This checks installation, never recertifies.
     pub fn complete_distributed(&mut self, commit_time: CommitTime) -> Result<()> {
         self.db.ensure_distributed()?;
-        if !self.certified || self.read_only {
+        if !self.certified || self.read_only || self.vote != Some(commit_time) {
             return Err(Error::InvalidState("not a certified distributed write"));
         }
         let result = (|| {
@@ -1058,14 +1144,10 @@ impl Prepared<'_> {
                         (item.key, item.intent)
                     {
                         let check = (|| {
-                            if rocks.get(&data_key(*table, key))? != *value
-                                || crate::distributed::decode_time(
-                                    rocks.get(&crate::distributed::time_key(*table, key))?,
-                                )? != commit_time
-                                || optional_u64(
-                                    rocks.get(&version_key(*table, key))?,
-                                    "installed generation",
-                                )? != *generation
+                            let row = rocks.read(*table, key, commit_time.timestamp())?;
+                            if row.value != *value
+                                || row.time != commit_time
+                                || row.generation != *generation
                             {
                                 return Err(Error::Corruption(
                                     "distributed installation mismatch".into(),

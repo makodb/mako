@@ -1,5 +1,5 @@
 //! Stable logical redo records, independent of native WriteBatch layout.
-use crate::{Error, Result};
+use crate::{CommitTime, Error, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -54,6 +54,8 @@ impl<'a> From<&'a Mutation> for MutationRef<'a> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CommandBody {
     Transaction {
+        /// Sealed under the write locks, covered by the redo digest.
+        commit_time: CommitTime,
         mutations: Vec<Mutation>,
         count_deltas: BTreeMap<u64, i64>,
     },
@@ -106,10 +108,12 @@ impl Command {
                 }
             }
             CommandBody::Transaction {
+                commit_time,
                 mutations,
                 count_deltas,
             } => {
                 transaction_layout(
+                    *commit_time,
                     mutations.iter().map(MutationRef::from),
                     Some(count_deltas),
                     limit,
@@ -128,11 +132,13 @@ impl Command {
                 Ok(out)
             }
             CommandBody::Transaction {
+                commit_time,
                 mutations,
                 count_deltas,
             } => encode_transaction(
                 self.group,
                 self.request,
+                *commit_time,
                 mutations.iter().map(MutationRef::from),
                 Some(count_deltas),
                 MAX_COMMAND_BYTES,
@@ -161,6 +167,10 @@ impl Command {
                     .map_err(|_| Error::InvalidCommand("table name UTF-8"))?,
             },
             2 => {
+                let commit_time = CommitTime::from_be_bytes(
+                    input.take(CommitTime::ENCODED_LEN)?.try_into().unwrap(),
+                )
+                .ok_or(Error::InvalidCommand("invalid commit time"))?;
                 let count = input.u32()? as usize;
                 if count == 0 || count > MAX_OPERATIONS || count > input.0.len() / 22 {
                     return Err(Error::InvalidCommand("mutation count"));
@@ -200,6 +210,7 @@ impl Command {
                     count_deltas.insert(table, delta);
                 }
                 CommandBody::Transaction {
+                    commit_time,
                     mutations,
                     count_deltas,
                 }
@@ -224,13 +235,16 @@ impl Command {
 pub(crate) fn encode_transaction<'a>(
     group: u64,
     request: RequestId,
+    commit_time: CommitTime,
     mutations: impl ExactSizeIterator<Item = MutationRef<'a>> + Clone,
     expected_deltas: Option<&BTreeMap<u64, i64>>,
     limit: usize,
 ) -> Result<Vec<u8>> {
-    let (deltas, length) = transaction_layout(mutations.clone(), expected_deltas, limit)?;
+    let (deltas, length) =
+        transaction_layout(commit_time, mutations.clone(), expected_deltas, limit)?;
     let mut out = encode_header(group, request, length);
     out.push(2);
+    out.extend_from_slice(&commit_time.to_be_bytes());
     put_u32(&mut out, mutations.len())?;
     for mutation in mutations {
         put_u64(&mut out, mutation.table);
@@ -260,17 +274,21 @@ fn encode_header(group: u64, request: RequestId, capacity: usize) -> Vec<u8> {
 }
 
 fn transaction_layout<'a>(
+    commit_time: CommitTime,
     mutations: impl ExactSizeIterator<Item = MutationRef<'a>>,
     expected_deltas: Option<&BTreeMap<u64, i64>>,
     limit: usize,
 ) -> Result<(BTreeMap<u64, i64>, usize)> {
+    if !commit_time.is_valid() {
+        return Err(Error::InvalidCommand("invalid commit time"));
+    }
     if mutations.len() == 0 || mutations.len() > MAX_OPERATIONS {
         return Err(Error::InvalidCommand("mutation count"));
     }
     let mut previous = None;
     let mut deltas = BTreeMap::<u64, i64>::new();
-    // Header, command tag, mutation count and count-delta count.
-    let mut length = 41usize;
+    // Header, command tag, commit time, mutation count and count-delta count.
+    let mut length = 41usize + CommitTime::ENCODED_LEN;
     for mutation in mutations {
         let key = (mutation.table, mutation.key);
         if mutation.table == 0

@@ -586,6 +586,7 @@ fn decided_replay_dedup_outcomes_and_applied_noops_survive_reopen() {
     let CommandBody::Transaction {
         mutations,
         count_deltas,
+        ..
     } = decoded.body
     else {
         panic!("transaction")
@@ -707,23 +708,36 @@ fn checkpoint_staging_is_not_publication_and_old_snapshots_are_fenced() {
 
 #[test]
 fn durable_tombstone_generation_exhaustion_is_checked_not_wrapped() {
-    use mako_rocksdb_store::BlobOp;
-    use mako_rocksdb_store::{Durability, RocksBlobs};
+    use mako_rocksdb_store::{versioned::Put, BlockLayout, Durability, RocksBlobs};
     let directory = tempfile::tempdir().unwrap();
     let db = Database::open(directory.path(), 7, true).unwrap();
     let (table, _) = table(&db, 1, "rows");
     drop(db);
-    let raw = RocksBlobs::open_existing_strict(directory.path(), Durability::Sync).unwrap();
-    let mut key = vec![0, 6];
-    key.extend_from_slice(&table.to_be_bytes());
-    key.extend_from_slice(b"spent");
-    raw.write_families(&[(
+    let raw = RocksBlobs::open_rows(
+        directory.path(),
         sto_rocksdb::METADATA_COLUMN_FAMILY,
-        BlobOp::Put {
-            key: &key,
-            val: &u64::MAX.to_be_bytes(),
-        },
-    )])
+        Durability::Sync,
+        BlockLayout::Default,
+        false,
+    )
+    .unwrap();
+    let time = sto_rocksdb::CommitTime::new(
+        sto_rocksdb::MakoTimestamp::new(1, 0, 1).unwrap(),
+        Default::default(),
+    );
+    let mut bytes = time.to_be_bytes().to_vec();
+    bytes.extend_from_slice(&u64::MAX.to_be_bytes());
+    bytes.push(0);
+    raw.write_versioned(
+        &[Put {
+            family: "rows",
+            key: b"spent",
+            timestamp: time.timestamp().to_be_bytes(),
+            value: &bytes,
+        }],
+        sto_rocksdb::METADATA_COLUMN_FAMILY,
+        &[],
+    )
     .unwrap();
     drop(raw);
     let db = Database::open(directory.path(), 7, true).unwrap();
@@ -893,10 +907,15 @@ fn delayed_owner_completion_cannot_regress_newer_replica_publication() {
     let CommandBody::Transaction {
         mutations,
         count_deltas,
+        commit_time,
     } = &mut successor.body
     else {
         panic!("transaction command");
     };
+    *commit_time = sto_rocksdb::CommitTime::new(
+        commit_time.timestamp().checked_successor(2).unwrap(),
+        commit_time.term(),
+    );
     mutations[0].generation += 1;
     mutations[0].was_present = true;
     mutations[0].value = Some(b"successor".to_vec());

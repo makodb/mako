@@ -136,10 +136,10 @@ native code; stable Rust has no UBSan compiler mode. See
   have a separate 32 MiB encoded limit per participant, including metadata.
   Oversized transactions fail without partial writes. See
   [value and transport limits](docs/mako-book.md#larger-native-values).
-- Both data engines store raw user keys and values in native RocksDB column
-  families, with transaction metadata in a separate family. The Rust API can
-  adopt a stopped ordinary RocksDB database after scanning its rows. Existing
-  Mako prefixed-key databases are unsupported. See
+- Each RocksDB data family stores timestamped versions of raw user keys,
+  including deletions. Protocol metadata uses a separate plain family.
+  A stopped seed must already use the Mako timestamp comparator and row
+  encoding. Plain RocksDB and old Mako directories cannot be opened in place. See
   [native directories and adoption](docs/mako-book.md#native-rocksdb-directories-and-adoption)
   for options, replica seeding and backup requirements.
 

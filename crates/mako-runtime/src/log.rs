@@ -1057,14 +1057,24 @@ impl<C: Into<Mode>> Log<C> {
             .binding
             .get()
             .ok_or_else(|| storage("transaction log not started"))?;
-        {
+        let first_vote = {
             let index = binding.state.index.lock();
             let prior = index.transactions.get(&record.transaction().id);
             journal::preflight(binding.state.owner, self.durable(), prior, record)?;
-        }
+            prior.is_none_or(|entry| entry.participant.is_none())
+        };
         if let Record::Prepare { rows, .. } = record {
             for row in rows {
                 binding.state.schema.key_for_log(row.table)?;
+            }
+            // Only the original direct voter has live locks. A saved Prepare
+            // already matched its exact descriptor and payload in preflight.
+            if first_vote && !binding.state.accelerated {
+                binding
+                    .state
+                    .persistent
+                    .check_prepare(record.transaction().id, rows)
+                    .map_err(engine)?;
             }
         }
         let sequence = self

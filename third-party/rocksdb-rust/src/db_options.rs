@@ -1892,7 +1892,7 @@ impl Options {
         &mut self,
         name: impl CStrLike,
         timestamp_size: usize,
-        compare_fn: Box<CompareFn>,
+        compare_fn: Box<CompareTsFn>,
         compare_ts_fn: Box<CompareTsFn>,
         compare_without_ts_fn: Box<CompareWithoutTsFn>,
     ) {
