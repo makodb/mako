@@ -431,7 +431,10 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
     .enumerate()
     {
         let request = GatewayRequest {
-            client: (1 << 63) + 400 + index as u64,
+            client: GatewayClient::connect(first.address.clone(), Duration::from_secs(10))
+                .unwrap()
+                .session_id()
+                .unwrap(),
             sequence: 1,
             session: 0,
             kind,
@@ -532,8 +535,12 @@ fn local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft_engin
             sync_writes: true,
         }),
     };
+    let mut server = Process::start(config.clone());
     let request = GatewayRequest {
-        client: (1 << 63) + 305,
+        client: GatewayClient::connect(server.address.clone(), Duration::from_secs(5))
+            .unwrap()
+            .session_id()
+            .unwrap(),
         sequence: 1,
         session: 0,
         kind: core::INSERT,
@@ -543,7 +550,6 @@ fn local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft_engin
         forwarded: false,
     };
     let network = Network::default();
-    let mut server = Process::start(config.clone());
     let expected = match network
         .call(
             &server.address,

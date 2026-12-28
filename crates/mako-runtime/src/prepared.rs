@@ -281,6 +281,9 @@ impl NativeEngine {
             }
             self.retained = false;
             self.prepared_rows = None;
+            // Retry evidence now belongs to the journal. An idle lane must
+            // not keep a second copy after acknowledgement or expiry.
+            self.receipt = None;
             // A Preparing state can resolve a saved Prepare whose reply was lost.
             self.phase = core::prepared(self.phase, true);
             self.phase = core::finish(self.phase, outcome.decision(), true, true);

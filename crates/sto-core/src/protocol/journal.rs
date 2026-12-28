@@ -4,6 +4,7 @@
 use crate::protocol::verified::{journal as policy, two_phase::Decision};
 use crate::protocol::{
     redo::Row,
+    sessions::{self, Sessions},
     wire::{Error, ErrorCode, GatewayReceipt, Result},
 };
 use bincode::Options;
@@ -185,7 +186,7 @@ pub struct Entry {
     pub participant: Option<Participant>,
 }
 impl Entry {
-    fn policy_state(&self) -> policy::State {
+    pub(crate) fn policy_state(&self) -> policy::State {
         let has_rows = self.participant.as_ref().is_some_and(|p| p.rows.is_some());
         let has_digest = self
             .participant
@@ -466,13 +467,28 @@ pub trait Journal: Send + Sync {
 /// a persistent backend; native test fixtures explicitly opt into volatile mode.
 pub struct MemoryLog {
     owner: u32,
-    entries: Mutex<BTreeMap<TransactionId, Entry>>,
+    running: Option<sessions::Running>,
+    state: Mutex<Volatile>,
 }
+#[derive(Default)]
+struct Volatile {
+    entries: BTreeMap<TransactionId, Entry>,
+    sessions: sessions::Book,
+    position: u64,
+}
+mod memory;
 impl MemoryLog {
     pub fn new(owner: u32) -> Self {
+        Self::for_database(owner, false)
+    }
+    pub fn for_database(owner: u32, single: bool) -> Self {
         Self {
             owner,
-            entries: Mutex::new(BTreeMap::new()),
+            running: single.then(sessions::Running::default),
+            state: Mutex::new(Volatile {
+                sessions: sessions::Book::for_database(single),
+                ..Volatile::default()
+            }),
         }
     }
 }
@@ -481,21 +497,46 @@ impl Journal for MemoryLog {
         false
     }
     fn apply(&self, record: &Record) -> Result<Entry> {
-        let mut entries = self.entries.lock();
+        let mut state = self.state.lock();
         let id = record.transaction().id;
-        let next = transition(self.owner, false, entries.get(&id), record)?;
-        entries.insert(id, next.entry.clone());
+        let staged = if let Some(running) = &self.running {
+            let position = state.next()?;
+            let stamp = running.stamp(id, sessions::now_ms()?);
+            let delta = state
+                .sessions
+                .record(&state.entries, record, stamp, position)?;
+            Some((position, delta))
+        } else {
+            None
+        };
+        let next = transition(self.owner, false, state.entries.get(&id), record)?;
+        if let Some((position, delta)) = staged {
+            state.publish(position, delta, Some(id));
+        }
+        state.entries.insert(id, next.entry.clone());
         Ok(next.entry)
     }
     fn lookup(&self, id: TransactionId) -> Result<Option<Entry>> {
-        Ok(self.entries.lock().get(&id).cloned())
+        let mut state = self.state.lock();
+        if let Some(running) = &self.running {
+            state.expire(running, id.incarnation, sessions::now_ms()?)?;
+            state.sessions.check_lookup(id)?;
+        }
+        Ok(state.entries.get(&id).cloned())
     }
     fn entries(&self) -> Result<Vec<Entry>> {
-        Ok(self.entries.lock().values().cloned().collect())
+        if self.running.is_some() {
+            self.expire_idle()?;
+        }
+        Ok(self.state.lock().entries.values().cloned().collect())
     }
 }
 
 impl crate::protocol::contracts::CommitLog for MemoryLog {
+    fn sessions(&self) -> Option<&dyn Sessions> {
+        self.running.as_ref()?;
+        Some(self)
+    }
     fn append(&self, _: &[u8], _: CommitTime) -> Result<()> {
         Ok(())
     }

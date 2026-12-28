@@ -9,12 +9,15 @@ use std::collections::BTreeMap;
 use sto_core::protocol::{
     journal::{self, Entry, Record, TransactionId},
     redo::Row,
+    sessions,
 };
+use sto_core::clock::MakoTimestamp;
+mod session;
 
 // Identify the journal representation even on a cut with only Begin records
 // or no-ops. Keep this local to persistent application metadata, independent
 // of the RPC and command encodings and the native database format number.
-const JOURNAL_LAYOUT: [u8; 4] = *b"TXNH";
+const JOURNAL_LAYOUT: [u8; 4] = *b"TXNS";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Position {
@@ -43,6 +46,8 @@ pub(crate) struct Index {
     pub fingerprints: BTreeMap<u64, (u64, [u8; 32])>,
     pub transactions: BTreeMap<TransactionId, Entry>,
     pub receipts: BTreeMap<(u64, u64), GatewayReceipt>,
+    pub sessions: sessions::Book,
+    pub clock_floor: Option<MakoTimestamp>,
 }
 fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::Fatal, message)
@@ -53,6 +58,8 @@ pub(crate) struct Change {
     pub rows: Vec<Row>,
     entry: Option<Entry>,
     receipt: Option<GatewayReceipt>,
+    session: sessions::Change,
+    clock_floor: Option<MakoTimestamp>,
     duplicate: bool,
 }
 impl Change {
@@ -94,6 +101,8 @@ impl Index {
             rows: Vec::new(),
             entry: None,
             receipt: None,
+            session: self.sessions.unchanged(),
+            clock_floor: self.clock_floor,
             duplicate,
         })
     }
@@ -107,11 +116,21 @@ impl Index {
         owner: u32,
         durable: bool,
         record: &Record,
+        stamp: sessions::Stamp,
     ) -> Result<Change> {
         let mut change = self.next(position, source)?;
         if change.duplicate {
             return Ok(change);
         }
+        change.session =
+            match self
+                .sessions
+                .record(&self.transactions, record, stamp, position.index)
+            {
+                Ok(delta) => delta,
+                Err(e) if session::lost_race(&e) => return Ok(change),
+                Err(e) => return Err(e),
+            };
         let prior = self.transactions.get(&record.transaction().id);
         let next = match journal::transition(owner, durable, prior, record) {
             Ok(next) => next,
@@ -135,6 +154,9 @@ impl Index {
             }
         }
         change.rows = next.rows;
+        change.clock_floor = self
+            .clock_floor
+            .max(Some(next.entry.transaction.commit_time.timestamp()));
         change.entry = Some(next.entry);
         Ok(change)
     }
@@ -156,6 +178,11 @@ impl Index {
         if change.duplicate {
             return;
         }
+        self.clock_floor = change.clock_floor;
+        self.publish_session(
+            change.session,
+            change.entry.as_ref().map(|entry| entry.transaction.id),
+        );
         if let Some(entry) = change.entry {
             sto_core::clock::distributed::global_distributed()
                 .observe(entry.transaction.commit_time.timestamp());
@@ -190,6 +217,9 @@ impl Index {
         }
         for (id, entry) in &self.transactions {
             entry.validate(owner, durable)?;
+            if self.clock_floor < Some(entry.transaction.commit_time.timestamp()) {
+                return Err(invalid("clock floor behind saved transaction"));
+            }
             if id != &entry.transaction.id {
                 return Err(invalid("checkpoint transaction identity mismatch"));
             }
@@ -206,6 +236,7 @@ impl Index {
         }
         for (key, receipt) in &self.receipts {
             receipt.validate()?;
+            self.validate_receipt(receipt)?;
             if *key != (receipt.request.client, receipt.request.sequence) {
                 return Err(invalid("checkpoint receipt key mismatch"));
             }
@@ -246,7 +277,12 @@ impl Change {
         let mut metadata = vec![
             (
                 vec![0],
-                crate::wire::encode(&(JOURNAL_LAYOUT, self.position))?,
+                crate::wire::encode(&(
+                    JOURNAL_LAYOUT,
+                    self.position,
+                    self.session.header,
+                    self.clock_floor,
+                ))?,
             ),
             (
                 metadata_key(1, &self.position.index)?,
@@ -265,6 +301,7 @@ impl Change {
                 crate::wire::encode(receipt)?,
             ));
         }
+        self.session_metadata(&mut metadata)?;
         Ok(metadata)
     }
 }
@@ -274,18 +311,26 @@ impl Index {
         position: mako_storage_api::LogPosition,
         owner: u32,
         durable: bool,
+        single: bool,
     ) -> Result<Self> {
         if position.index == 0 && !metadata.is_empty() {
             return Err(invalid("transaction metadata without an applied position"));
         }
-        let mut result = Self::default();
+        let mut result = Self {
+            sessions: sessions::Book::for_database(single),
+            ..Self::default()
+        };
         for (key, value) in metadata {
             match key.first() {
                 Some(0) if key.len() == 1 => {
-                    let (layout, head): ([u8; 4], Position) =
-                        crate::wire::decode(&value).map_err(|_| {
-                            invalid("unsupported or corrupt transaction journal layout")
-                        })?;
+                    let (layout, head, header, clock): (
+                        [u8; 4],
+                        Position,
+                        sessions::Header,
+                        Option<MakoTimestamp>,
+                    ) = crate::wire::decode(&value).map_err(|_| {
+                        invalid("unsupported or corrupt transaction journal layout")
+                    })?;
                     if layout != JOURNAL_LAYOUT {
                         return Err(invalid("unsupported transaction journal layout"));
                     }
@@ -293,6 +338,8 @@ impl Index {
                         return Err(invalid("invalid or repeated transaction journal head"));
                     }
                     result.position = head;
+                    result.sessions.header = header;
+                    result.clock_floor = clock;
                 }
                 Some(1) => {
                     let id: u64 = crate::wire::decode(&key[1..])?;
@@ -324,6 +371,27 @@ impl Index {
                         return Err(invalid("invalid persistent receipt key"));
                     }
                 }
+                Some(4) => {
+                    let id: u64 = crate::wire::decode(&key[1..])?;
+                    if key != metadata_key(4, &id)?
+                        || result
+                            .sessions
+                            .live
+                            .insert(id, crate::wire::decode(&value)?)
+                            .is_some()
+                    {
+                        return Err(invalid("invalid persistent session key"));
+                    }
+                }
+                Some(5) => {
+                    let reply: GatewayReceipt = crate::wire::decode(&value)?;
+                    let id = (reply.request.client, reply.request.sequence);
+                    if key != metadata_key(5, &id)?
+                        || result.sessions.replies.insert(id, reply).is_some()
+                    {
+                        return Err(invalid("invalid persistent gateway reply key"));
+                    }
+                }
                 _ => return Err(invalid("unknown protocol metadata key")),
             }
         }
@@ -332,6 +400,9 @@ impl Index {
                 "rows and protocol metadata have different applied positions",
             ));
         }
+        result
+            .sessions
+            .restore(&result.transactions, result.position.index)?;
         result.validate(owner, durable)?;
         Ok(result)
     }

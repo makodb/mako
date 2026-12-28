@@ -18,6 +18,8 @@ use std::{
 
 #[path = "../../mako-runtime/tests/support/manager_process.rs"]
 mod manager_process;
+#[path = "support/sessions.rs"]
+mod sessions;
 
 struct Directory(PathBuf);
 impl Directory {
@@ -173,7 +175,8 @@ fn transaction_contract(mut reopen: impl FnMut() -> DB) {
         db.get_cf(db.cf_handle("other").unwrap(), b"key").unwrap(),
         Some(b"updated".to_vec())
     );
-    assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+    // Later requests acknowledged this delivered commit before close.
+    assert_eq!(db.resolve(id).unwrap_err().kind(), ErrorKind::OldNumber);
 }
 
 #[test]

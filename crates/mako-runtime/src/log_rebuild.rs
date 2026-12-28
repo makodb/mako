@@ -225,6 +225,7 @@ pub fn recovery_identity_with_placements(
         crate::application::Position::from(committed).into(),
         config.owner,
         true,
+        schema.nodes == 1 && !config.migration,
     )?;
     let token = source.capture(config.owner, &identity, seed, committed, &index)?;
     if token.journal != journal {
@@ -273,6 +274,7 @@ fn restore(
         return Err(storage("recovered state differs from trusted history"));
     }
     state.persistent.complete_bootstrap().map_err(engine)?;
+    let state_is_single = state.running.is_some();
     cut("replay");
     // A successful replay in the process that built the image does not prove
     // a strict, cold reopen. Drop all workers and reopen before publication.
@@ -298,6 +300,7 @@ fn restore(
         crate::application::Position::from(committed).into(),
         config.owner,
         true,
+        state_is_single,
     )?;
     if prefix(&index, token.floor)? != token.prefix {
         return Err(storage("reopened database differs from trusted history"));

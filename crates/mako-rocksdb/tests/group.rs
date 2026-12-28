@@ -184,6 +184,8 @@ fn one_checkpoint_recovers_active_and_idle_databases_after_process_exit() {
             let b = group.database(22).unwrap();
             let ids = vec![write(&a, b"first"), write(&b, b"second")];
             let (index, _) = group.checkpoint().unwrap();
+            assert_eq!(a.resolve(ids[0]).unwrap(), Outcome::Commit);
+            assert_eq!(b.resolve(ids[1]).unwrap(), Outcome::Commit);
             a.put(b"key", b"suffix").unwrap();
             b.delete(b"key").unwrap();
             (index, ids)
@@ -197,8 +199,9 @@ fn one_checkpoint_recovers_active_and_idle_databases_after_process_exit() {
     let b = group.database(22).unwrap();
     verify(&a, Some(b"suffix"), b"first");
     verify(&b, None, b"second");
-    assert_eq!(a.resolve(ids[0]).unwrap(), Outcome::Commit);
-    assert_eq!(b.resolve(ids[1]).unwrap(), Outcome::Commit);
+    // The replayed suffix acknowledges the two checkpointed transactions.
+    assert_eq!(a.resolve(ids[0]).unwrap_err().kind(), ErrorKind::OldNumber);
+    assert_eq!(b.resolve(ids[1]).unwrap_err().kind(), ErrorKind::OldNumber);
     let idle = group.database(33).unwrap();
     assert_eq!(idle.get(b"key").unwrap(), None);
     idle.put(b"key", b"awake").unwrap();
@@ -386,11 +389,17 @@ fn recover_two_dirty_cloud_databases_from_their_original_group_journal() {
         "recover_two_dirty_cloud_databases_from_their_original_group_journal",
         |path| (options(path, true), cloud_apps(path)),
         |group| {
-            let ids = [11, 22, 33]
+            let ids: Vec<_> = [11, 22, 33]
                 .into_iter()
                 .map(|id| write(&group.database(id).unwrap(), &[id as u8]))
                 .collect();
             let (cut, _) = group.checkpoint().unwrap();
+            for (id, tx) in [11, 22, 33].into_iter().zip(&ids) {
+                assert_eq!(
+                    group.database(id).unwrap().resolve(*tx).unwrap(),
+                    Outcome::Commit
+                );
+            }
             group.database(11).unwrap().put(b"key", b"local").unwrap();
             group.database(22).unwrap().put(b"key", b"cloud").unwrap();
             group.database(33).unwrap().delete(b"key").unwrap();
@@ -445,8 +454,8 @@ fn recover_two_dirty_cloud_databases_from_their_original_group_journal() {
     verify(&group.database(33).unwrap(), None, &[33]);
     for (id, tx) in [11, 22, 33].into_iter().zip(ids) {
         assert_eq!(
-            group.database(id).unwrap().resolve(tx).unwrap(),
-            Outcome::Commit
+            group.database(id).unwrap().resolve(tx).unwrap_err().kind(),
+            ErrorKind::OldNumber
         );
     }
     drop(group);

@@ -268,6 +268,15 @@ impl Worker<'_> {
                 }
                 Ok(())
             }
+            Err(error)
+                if matches!(
+                    error.code,
+                    ErrorCode::OldNumber | ErrorCode::SessionExpired | ErrorCode::SessionBusy
+                ) =>
+            {
+                connection.error(&error.to_string());
+                Ok(())
+            }
             Err(error) if matches!(error.code, ErrorCode::Capacity | ErrorCode::Invalid) => {
                 connection.error("transaction exceeds storage limits");
                 Ok(())

@@ -25,6 +25,9 @@ use std::{
 };
 use sto_core::clock::distributed::CommitTime;
 use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
+use sto_core::protocol::sessions::{self, Sessions, Stamp};
+#[path = "log_session.rs"]
+mod session;
 
 #[cfg(feature = "rocksdb-engine")]
 pub(crate) mod group;
@@ -37,13 +40,20 @@ pub use rebuild::{
     recovery_identity_with_placement, recovery_identity_with_placements, RecoveryIdentity,
 };
 const _: () = assert!(raft_host::MAX_COMMAND_BYTES >= crate::wire::MAX_BYTES);
+const COMMAND_VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct JournalCommand {
-    pub(crate) version: u32,
-    pub(crate) incarnation: u64,
-    pub(crate) sequence: u64,
-    pub(crate) record: Record,
+struct JournalCommand {
+    version: u32,
+    incarnation: u64,
+    sequence: u64,
+    stamp: Stamp,
+    operation: Operation,
+}
+#[derive(Serialize, Deserialize)]
+enum Operation {
+    Record(Box<Record>),
+    Session(sessions::Command),
 }
 fn storage(error: impl std::fmt::Display) -> Error {
     Error::new(ErrorCode::Fatal, error.to_string())
@@ -248,6 +258,7 @@ struct State {
     faulted: Arc<AtomicBool>,
     persistent: Arc<dyn mako_storage_api::PersistentApplication>,
     index: Mutex<Index>,
+    running: Option<sessions::Running>,
     identity: Vec<u8>,
     accelerated: bool,
     limits: MaterializationOptions,
@@ -275,6 +286,7 @@ impl State {
             owner: store.owner,
             durable_transactions: sync_writes,
             index: Mutex::new(Index::default()),
+            running: (schema.nodes == 1 && !store.migration).then(sessions::Running::default),
             identity,
             accelerated: store.database.persistent().is_none(),
             limits,
@@ -297,6 +309,7 @@ impl State {
             application.position().map_err(engine)?,
             self.owner,
             self.durable_transactions,
+            self.running.is_some(),
         )?;
         let ids = application
             .table_ids()
@@ -337,9 +350,8 @@ impl State {
         }
         // Include empty/read-only transactions and retained prepares, whose
         // timestamps may exceed every materialized user row.
-        for entry in index.transactions.values() {
-            sto_core::clock::distributed::global_distributed()
-                .observe(entry.transaction.commit_time.timestamp());
+        if let Some(floor) = index.clock_floor {
+            sto_core::clock::distributed::global_distributed().observe(floor);
         }
         *self.index.lock() = index;
 
@@ -357,10 +369,18 @@ impl State {
                 &self.identity,
             )
             .map_err(engine)?;
-        Index::from_metadata(metadata, position, self.owner, self.durable_transactions)
+        Index::from_metadata(
+            metadata,
+            position,
+            self.owner,
+            self.durable_transactions,
+            self.running.is_some(),
+        )
     }
     fn transaction(&self, id: TransactionId) -> Result<Option<Entry>> {
-        Ok(self.index.lock().transactions.get(&id).cloned())
+        let index = self.index.lock();
+        index.sessions.check_lookup(id)?;
+        Ok(index.transactions.get(&id).cloned())
     }
     fn transactions(&self) -> Result<Vec<Entry>> {
         Ok(self.index.lock().transactions.values().cloned().collect())
@@ -370,6 +390,11 @@ impl State {
         request: &wire::GatewayRequest,
     ) -> Result<Option<wire::GatewayResponse>> {
         let index = self.index.lock();
+        if index.sessions.managed(request.client) {
+            index
+                .sessions
+                .check_request(request.client, request.sequence)?;
+        }
         match index.receipts.get(&(request.client, request.sequence)) {
             Some(receipt) if &receipt.request == request => Ok(Some(receipt.response.clone())),
             Some(_) => Err(storage("gateway request identity reused")),
@@ -389,12 +414,12 @@ impl State {
         gate.fault = Some(error.to_string());
         self.faulted.store(true, Ordering::Release);
     }
-}
-impl StateMachine for State {
-    fn applied_position(&self) -> std::result::Result<Position, String> {
-        self.position().map_err(|error| error.to_string())
-    }
-    fn apply(&self, p: Position, bytes: Option<&[u8]>) -> std::result::Result<(), String> {
+    fn apply_at_host(
+        &self,
+        p: Position,
+        bytes: Option<&[u8]>,
+        host_index: u64,
+    ) -> std::result::Result<(), String> {
         let mut gate = self.gate.lock();
         let result = (|| {
             self.ensure(&gate)?;
@@ -406,40 +431,59 @@ impl StateMachine for State {
                 return Ok(());
             };
             let command: JournalCommand = wire::decode(bytes)?;
-            if command.version != 2
+            if command.version != COMMAND_VERSION
                 || command.incarnation == 0
                 || command.sequence == 0
-                || command.record.transaction().durable != self.durable_transactions
+                || (self.running.is_some() && command.stamp.now_ms == 0)
             {
                 return Err(storage("invalid transaction log record"));
-            }
-            if let Record::Prepare { rows, .. } = &command.record {
-                for row in rows {
-                    self.schema.key_for_log(row.table)?;
-                }
             }
             let local = gate
                 .pending
                 .get(&(command.incarnation, command.sequence))
                 .is_some_and(|pending| pending == bytes);
-            if !local && gate.active != 0 {
+            if !local && gate.active != 0 && matches!(command.operation, Operation::Record(_)) {
                 return Err(storage(
                     "leadership changed with active prepared transactions; recovery required",
                 ));
             }
             let mut index = self.index.lock();
-            let change = index.journal(
-                p.into(),
-                bytes,
-                self.owner,
-                self.durable_transactions,
-                &command.record,
-            )?;
+            let change = match &command.operation {
+                Operation::Record(record) => {
+                    if record.transaction().durable != self.durable_transactions {
+                        return Err(storage("invalid transaction log durability"));
+                    }
+                    if let Record::Prepare { rows, .. } = &**record {
+                        for row in rows {
+                            self.schema.key_for_log(row.table)?;
+                        }
+                    }
+                    index.journal(
+                        p.into(),
+                        bytes,
+                        self.owner,
+                        self.durable_transactions,
+                        record,
+                        command.stamp,
+                    )?
+                }
+                Operation::Session(op) if self.running.is_some() => {
+                    index.session_command(p.into(), bytes, host_index, op, command.stamp)?
+                }
+                _ => return Err(storage("session command on a multi-owner journal")),
+            };
             self.persist(&mut gate, index.position, &change)?;
             if self.accelerated && !local && !change.rows.is_empty() {
                 self.replay.apply(change.rows.clone())?;
             }
             index.publish(change);
+            if let Operation::Session(sessions::Command::Expire { session, .. }) = command.operation
+            {
+                self.running
+                    .as_ref()
+                    .expect("session journal")
+                    .end_expiry(session, p.term);
+            }
             // A proposal waiter may have timed out. Release the owned Prepare
             // bytes on authenticated application even when no waiter remains.
             if local {
@@ -459,6 +503,14 @@ impl StateMachine for State {
             self.fail(&mut gate, error);
         }
         result.map_err(|error| error.to_string())
+    }
+}
+impl StateMachine for State {
+    fn applied_position(&self) -> std::result::Result<Position, String> {
+        self.position().map_err(|error| error.to_string())
+    }
+    fn apply(&self, p: Position, bytes: Option<&[u8]>) -> std::result::Result<(), String> {
+        self.apply_at_host(p, bytes, p.index)
     }
     fn create_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         let mut gate = self.gate.lock();
@@ -620,6 +672,7 @@ struct Binding {
     state: Arc<State>,
     group: Option<u64>,
     flusher: Mutex<Option<materialization::Flusher>>,
+    expiry: Mutex<Option<Arc<session::Timer>>>,
 }
 /// Shared implementation behind the typed local and replicated logs.
 pub struct Log<C> {
@@ -756,6 +809,11 @@ impl<C: Into<Mode>> Log<C> {
         } else {
             None
         };
+        let expiry = state
+            .running
+            .as_ref()
+            .map(|_| session::Timer::start([&store.log]))
+            .transpose()?;
         self.binding
             .set(Binding {
                 host,
@@ -763,6 +821,7 @@ impl<C: Into<Mode>> Log<C> {
                 state,
                 group,
                 flusher: Mutex::new(flusher),
+                expiry: Mutex::new(expiry),
             })
             .map_err(|_| storage("transaction log already started"))
     }
@@ -807,6 +866,7 @@ impl<C: Into<Mode>> Log<C> {
     }
     pub fn shutdown(&self) {
         if let Some(binding) = self.binding.get() {
+            binding.expiry.lock().take();
             binding.host.shutdown();
             binding.flusher.lock().take();
             let _ = binding.state.flush();
@@ -864,6 +924,10 @@ impl Drop for Permit {
     }
 }
 impl<C: Into<Mode>> CommitLog for Log<C> {
+    fn sessions(&self) -> Option<&dyn Sessions> {
+        self.binding.get()?.state.running.as_ref()?;
+        Some(self)
+    }
     fn storage_property(&self, name: &str) -> Result<Option<u64>> {
         self.health()?;
         self.binding
@@ -1057,8 +1121,15 @@ impl<C: Into<Mode>> Log<C> {
             .binding
             .get()
             .ok_or_else(|| storage("transaction log not started"))?;
+        let stamp = match &binding.state.running {
+            Some(running) => running.stamp(record.transaction().id, sessions::now_ms()?),
+            None => Stamp::default(),
+        };
         {
             let index = binding.state.index.lock();
+            index
+                .sessions
+                .record(&index.transactions, record, stamp, index.position.index)?;
             let prior = index.transactions.get(&record.transaction().id);
             journal::preflight(binding.state.owner, self.durable(), prior, record)?;
         }
@@ -1067,6 +1138,41 @@ impl<C: Into<Mode>> Log<C> {
                 binding.state.schema.key_for_log(row.table)?;
             }
         }
+        self.propose(
+            binding,
+            authority,
+            Operation::Record(Box::new(record.clone())),
+            stamp,
+        )?;
+        let entry = binding
+            .state
+            .transaction(record.transaction().id)?
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Unknown,
+                    "applied journal record has no transaction",
+                )
+            })?;
+        journal::acknowledge(record, &entry)?;
+        Ok(entry)
+    }
+
+    fn propose(
+        &self,
+        binding: &Binding,
+        authority: u64,
+        operation: Operation,
+        stamp: Stamp,
+    ) -> Result<u64> {
+        let expiry = match &operation {
+            Operation::Session(sessions::Command::Expire { session, .. }) => Some(*session),
+            _ => None,
+        };
+        let rejected = || {
+            if let (Some(id), Some(running)) = (expiry, &binding.state.running) {
+                running.end_expiry(id, authority);
+            }
+        };
         let sequence = self
             .next
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
@@ -1074,10 +1180,11 @@ impl<C: Into<Mode>> Log<C> {
             })
             .map_err(|_| storage("transaction log identity exhausted"))?;
         let command = wire::encode(&JournalCommand {
-            version: 2,
+            version: COMMAND_VERSION,
             incarnation: self.incarnation,
             sequence,
-            record: record.clone(),
+            operation,
+            stamp,
         })?;
         #[cfg(feature = "rocksdb-engine")]
         if matches!(binding.scope, Scope::Database(_))
@@ -1108,6 +1215,7 @@ impl<C: Into<Mode>> Log<C> {
         };
         let proposal = binding.host.propose(authority, command).map_err(|error| {
             if !matches!(error, raft_host::AdmissionError::Unknown) {
+                rejected();
                 binding
                     .state
                     .gate
@@ -1118,16 +1226,10 @@ impl<C: Into<Mode>> Log<C> {
             Error::new(ErrorCode::Unknown, format!("journal admission: {error:?}"))
         })?;
         match proposal.wait(self.timeout) {
-            ProposalStatus::Applied => {
-                let entry = binding
-                    .state
-                    .transaction(record.transaction().id)?
-                    .ok_or_else(|| storage("applied journal record has no transaction"))?;
-                journal::acknowledge(record, &entry)?;
-                Ok(entry)
-            }
+            ProposalStatus::Applied => Ok(proposal.position.index),
             outcome => {
                 if matches!(outcome, ProposalStatus::Discarded) {
+                    rejected();
                     binding
                         .state
                         .gate

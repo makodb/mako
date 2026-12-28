@@ -46,17 +46,40 @@ ADAPTERS = {
         'mako_row_lock(', 'mako_write_prepare(', 'mako_row_install(', 'mako_row_unlock('],
     'crates/sto-core/src/protocol/admission.rs': [
         'core::admit(', 'core::claim(', 'core::completed(',
+        'sessions::claim_attempt(', 'sessions::on_lease(',
         'self.last.as_ref() == Some(request) && self.response.is_some()'],
+    'crates/sto-core/src/protocol/remote.rs': [
+        'Message::OpenNumberedStream(self.transaction_id())', 'Message::OpenStream {'],
     'crates/sto-core/src/protocol/participant.rs': ['crate::protocol::verified::admission::release_protection(', 'self.engine.execute(', 'self.engine.retain_uncertain()'],
     'crates/sto-core/src/protocol/journal.rs': [
+        'state.sessions.record(', 'state.sessions.check_lookup(',
         'policy::transition(', 'policy::valid(state)', 'checked_change(owner, durable, prior, record)',
         'self.receipt != *receipt', 'self.rows.as_deref() == Some(rows)',
         'saved == rows_digest(rows)', 'policy::matches_prepare(entry.policy_state(), p.compare(rows, receipt))',
         'participant.rows.take()', 'participant.rows_digest = Some(rows_digest(rows))',
         'if change.publish {', 'debug_assert_eq!(entry.policy_state(), change.next)'],
+    'crates/sto-core/src/protocol/sessions.rs': [
+        'policy::allocate(', 'policy::admit(', 'policy::advance(', 'policy::allow_record(',
+        'policy::terminal(', 'policy::expire(', 'policy::discard(', 'policy::discard_reply(',
+        'policy::execute_body(', 'policy::compatible(', 'self.replies.remove('],
+    'crates/sto-core/src/protocol/journal/memory.rs': [
+        'self.sessions.command(', 'self.sessions.publish(', 'running.reserve('],
+    'crates/mako-runtime/src/application/session.rs': [
+        'self.sessions.command(', 'self.sessions.publish(', 'self.transactions.remove(',
+        'self.receipts.remove(', 'delete(metadata_key(2,', 'delete(metadata_key(3,',
+        'delete(metadata_key(5,'],
+    'crates/mako-runtime/src/client/session.rs': [
+        'sessions.open(Kind::Client)', 'sessions.reserve(', 'state.delivered.remove('],
+    'crates/mako-runtime/src/gateway/numbered.rs': [
+        'sessions.reserve(', 'self.replay(', 'core::Gateway::numbered(', 'sessions.respond('],
+    'crates/mako-runtime/src/gateway_protocol.rs': [
+        'Message::NumberedGateway {', 'acknowledged: prepared.sequence - 1,'],
+    'crates/mako-runtime/src/log_session.rs': [
+        'running.reserve(', 'running.begin_expiry(', 'running.command_stamp(', 'self.propose(', 'sessions::issued_id('],
     'crates/sto-core/src/protocol/epoch.rs': ['Epochs::new(1)', 'state.enter()', '.cut()', '.drained(cut)', 'state.release(self.epoch)'],
     'crates/sto-core/src/protocol/range_lock.rs': ['policy::ordinary_access(', 'policy::current(', 'policy::enter_io(', 'policy::exit_io(', 'policy::finishable(', 'policy::reset('],
-    'crates/mako-runtime/src/receiver.rs': ['Lane::new(', 'prepared::transaction(&mut lane, request)', 'entry.unresolved()'],
+    'crates/mako-runtime/src/receiver.rs': ['Lane::new(', 'prepared::transaction(&mut lane, request)', 'entry.unresolved()',
+        'lane.claimed_id(', 'sessions.check_packet(', 'lane.claim_attempt('],
     'crates/mako-runtime/src/prepared.rs': ['impl ParticipantEngine for NativeEngine', 'admission::historical_prepare(', 'admission::historical_operation(', 'core::begin_prepare(', 'core::prepared(', 'core::finish(', 'Record::Prepare', 'Record::Complete', 'participant.prepared_rows('],
     'crates/mako-storage-masstree/src/lib.rs': ['impl api::ParticipantBackend for Participant', 'self.0.prepared_rows(', 'self.0.validate()', 'self.0.install('],
     'crates/sto-core/src/protocol/commit.rs': ['driver::coordinate(&mut adapter, count)', 'impl<E: Effects> driver::Effects for Adapter', 'self.effects.lock(', 'self.effects.register()', 'self.effects.prepare(', 'self.effects.decide(', 'self.effects.complete(', 'self.effects.abort_unprepared('],
@@ -65,10 +88,12 @@ ADAPTERS = {
     'crates/mako-runtime/src/gateway.rs': ['client.run(', 'transaction.gateway_receipt('],
     'crates/mako-runtime/src/log.rs': ['impl<C: Into<Mode>> Journal for Log<C>', 'Mode::Local', 'Mode::Raft', 'journal::preflight(', 'index.journal(', 'binding.host.propose(', 'ProposalStatus::Applied', 'journal::acknowledge(', 'recovery::materialized_replay(', 'recovery::materialized_checkpoint(', 'self.flush_locked('],
     'crates/mako-runtime/src/log/materialization.rs': ['recovery::materialization_batch(', 'application.apply_batches(', 'gate.materialization.clear()'],
-    'crates/mako-runtime/src/application.rs': ['result.validate(owner, durable)?', 'entry.validate(owner, durable)?', 'journal::transition('],
+    'crates/mako-runtime/src/application.rs': ['result.validate(owner, durable)?', 'entry.validate(owner, durable)?', 'journal::transition(',
+        'self.sessions.record(', 'result.sessions.restore(', 'self.session_metadata(', 'self.publish_session('],
     'crates/sto-rocksdb/src/checkpoint.rs': ['rocks.checkpoint(', 'sync_tree(', 'crate::directory::publish(', 'file.sync_all()', 'fs::rename('],
     'crates/sto-rocksdb/src/history.rs': ['crate::history_core::compatible_version(', 'crate::history_core::at_or_before(', 'snapshot.scan(&start, Some(&end), true, 1,', 'encoded_key != key(table, raw, time.timestamp())'],
-    'crates/sto-rocksdb/src/distributed.rs': ['crate::history::stage(', 'crate::history_core::install(', 'crate::history_core::Install::HistoryOnly => continue', 'shadow.insert('],
+    'crates/sto-rocksdb/src/distributed.rs': ['crate::history::stage(', 'crate::history_core::install(', 'crate::history_core::Install::HistoryOnly => continue', 'shadow.insert(',
+        'key.strip_prefix(&[0xff])', 'batch.push((physical, value))'],
     'crates/sto-rocksdb/src/directory.rs': ['file.sync_all()', 'fs::rename(', 'publish_link('],
     'crates/raft-host/src/durable.rs': ['self.log.journal.persist(raw)?'],
     'crates/raft-host/src/local.rs': ['disk.journal.persist(', 'ProposalStatus::Applied', 'self.0.machine.apply(', 'raft_core::retention::may_trim('],
@@ -120,7 +145,7 @@ def audit_configuration():
     if root.count('mod protocol') != 1 or parent.count('pub mod verified;') != 1:
         raise SystemExit('STO verified module mapping changed')
     # Module declarations cannot replace the canonical files via cfg/path/include.
-    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','redo','remote','wire','verified'}
+    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','redo','remote','sessions','wire','verified'}
     stripped = parent.replace('#![forbid(unsafe_code)]','')
     stripped = stripped.replace('#[allow(clippy::too_many_arguments)]\npub mod verified;', 'pub mod verified;')
     if set(re.findall(r'pub mod (\w+);',stripped)) != expected or re.sub(r'pub mod \w+;', '', stripped).strip():
@@ -273,6 +298,33 @@ CONTROLS = [
      'after.has_rows = matches!(s.outcome, Decision::Pending);', 'after.has_rows = true;', 'journal', 'transition'),
     ('journal overwrites a saved decision', 'journal.rs', '|| !agrees(s.decision, d) || !agrees(s.outcome, d) { return None; }', '|| !agrees(s.outcome, d) { return None; }', 'journal', 'transition'),
     ('journal rejects all valid operations', 'journal.rs', 'if !valid(s) { return None; }', 'if true { return None; }', 'journal', 'transition'),
+    ('session reissues a previous ID', 'sessions.rs', 'high < proposed && active < limit as usize', 'high <= proposed && active < limit as usize', 'sessions', 'allocate'),
+    ('session repeats a lease for another attempt', 'sessions.rs',
+     'Some((_, lease)) if previous != number', 'Some((_, lease)) if false', 'sessions', 'claim_attempt'),
+    ('session lets a packet borrow another attempt lease', 'sessions.rs',
+     '    bound == 0 || bound == attempt\n}', '    true\n}', 'sessions', 'on_lease'),
+    ('session admits a late body under a pending acknowledgement', 'sessions.rs',
+     'n != other && n > prefix && other > ack', 'n != other && other > ack', 'sessions', 'compatible'),
+    ('session executes another body after registration', 'sessions.rs',
+     'pinned && !(registered || control)', 'pinned && !control', 'sessions', 'execute_body'),
+    ('session restarts an acknowledged number', 'sessions.rs', 'else if n <= ack { Admission::Old }\n    else if retained { Admission::Retry }\n    else if n - ack > window as u64', 'else if n < ack { Admission::Old }\n    else if retained { Admission::Retry }\n    else if n - ack > window as u64', 'sessions', 'admit'),
+    ('session starts again instead of replaying', 'sessions.rs', 'else if retained { Admission::Retry }\n    else if n - ack > window as u64', 'else if retained { Admission::Start }\n    else if n - ack > window as u64', 'sessions', 'admit'),
+    ('session deletes before acknowledgement or expiry', 'sessions.rs',
+     'terminal(s) && discard_reply(n, ack, expired)', 'terminal(s)', 'sessions', 'discard'),
+    ('session deletes a live prepare', 'sessions.rs',
+     'terminal(s) && discard_reply(n, ack, expired)', 'discard_reply(n, ack, expired)', 'sessions', 'discard'),
+    ('session drops an unacknowledged control reply', 'sessions.rs',
+     'expired || ack >= n', 'true', 'sessions', 'discard_reply'),
+    ('session starts a transaction over a control reply', 'sessions.rs',
+     '!control && (matches!(choice, Admission::Retry)', '(matches!(choice, Admission::Retry)', 'sessions', 'allow_record'),
+    ('session publishes on a duplicate Begin', 'sessions.rs',
+     '=> j::emits(prior(s), c),', '=> j::emits(prior(s), c) || c == j::Command::Begin,', 'sessions', 'retention_step'),
+    ('session enables a write after removal', 'sessions.rs',
+     'writable(choice, command == j::Command::Begin, s.control)',
+     '(writable(choice, command == j::Command::Begin, s.control) || !s.live)', 'sessions', 'retention_step'),
+    ('session regresses a prefix', 'sessions.rs', 'if sent <= ack { Some(ack) }', 'if sent <= ack { Some(sent) }', 'sessions', 'advance'),
+    ('session skips an unfinished number', 'sessions.rs', 'else if crosses_unfinished { None }', 'else if crosses_unfinished { Some(sent) }', 'sessions', 'advance'),
+    ('session expires a running or undecided transaction', 'sessions.rs', 'current && !running && !unresolved && last <= now && now - last >= idle\n}\n\npub open spec fn finished', 'current && last <= now && now - last >= idle\n}\n\npub open spec fn finished', 'sessions', 'expire'),
     ('journal completes before coordinator decision', 'journal.rs', 'matches!(d, Decision::Pending) || (coordinator && !same_decision(s.decision, d))', 'matches!(d, Decision::Pending)', 'journal', 'transition'),
     ('materialization skips a log position', 'recovery.rs', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last && last <= applied\n}', '    materialized < u64::MAX\n        && first <= last && last <= applied\n}', 'recovery', 'materialization_batch'),
     ('materialization publishes unapplied effects', 'recovery.rs', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last && last <= applied\n}', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last\n}', 'recovery', 'materialization_batch'),

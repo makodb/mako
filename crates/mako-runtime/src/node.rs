@@ -564,6 +564,12 @@ impl RunningNode {
             .as_ref()
             .map(|_| crate::log::ReplicatedLog::with_placement(log_timeout, &journal))
             .transpose()?;
+        let volatile = || {
+            Arc::new(MemoryLog::for_database(
+                config.owner,
+                config.nodes == 1 && !config.migration,
+            ))
+        };
         let log: Arc<dyn CommitLog> = {
             #[cfg(feature = "logging")]
             if let Some(log) = &local_log {
@@ -571,11 +577,11 @@ impl RunningNode {
             } else if let Some(log) = &replicated_log {
                 log.clone()
             } else {
-                Arc::new(MemoryLog::new(config.owner))
+                volatile()
             }
             #[cfg(not(feature = "logging"))]
             {
-                Arc::new(MemoryLog::new(config.owner))
+                volatile()
             }
         };
         #[cfg(feature = "logging")]

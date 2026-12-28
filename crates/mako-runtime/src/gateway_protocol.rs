@@ -3,6 +3,7 @@
 use sto_core::protocol::{contracts::Transport, wire::*};
 use mako_sharding::{gateway as core, types::NO_SNAPSHOT};
 use std::{sync::Arc, time::Duration};
+use sto_core::protocol::sessions::{numbered, Limits};
 
 pub fn intent(request: &GatewayRequest) -> Result<core::Request> {
     if request.key.len() > 64 || request.value.len() > 8000 {
@@ -99,16 +100,43 @@ fn request(prepared: &core::Request) -> Result<GatewayRequest> {
     })
 }
 
+#[derive(Clone, Copy)]
+enum Connection {
+    Open,
+    Resume(u64),
+    Numbered,
+    MultiOwner,
+}
+
 pub struct GatewayClient {
     network: Arc<dyn Transport>,
     endpoint: String,
     replicas: Option<(u32, ReplicaSet)>,
     sequencer: core::Client,
+    identity: u64,
+    connection: Connection,
     session: u64,
     session_endpoint: Option<String>,
     timeout: Duration,
 }
 impl GatewayClient {
+    /// Open lazily so the first operation can use replica discovery.
+    pub fn connect(
+        network: Arc<dyn Transport>,
+        endpoint: String,
+        timeout: Duration,
+    ) -> Result<Self> {
+        use std::io::Read;
+        let mut nonce = [0; 8];
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut file| file.read_exact(&mut nonce))
+            .map_err(|e| Error::new(ErrorCode::Fatal, e.to_string()))?;
+        let fallback = (u64::from_ne_bytes(nonce) & (u64::MAX >> 2)) | (1 << 63);
+        let mut client = Self::with_identity(network, endpoint, fallback, 1, timeout)?;
+        client.connection = Connection::Open;
+        Ok(client)
+    }
+    /// Resume an issued identity. `first` is the next unacknowledged sequence.
     pub fn with_identity(
         network: Arc<dyn Transport>,
         endpoint: String,
@@ -126,10 +154,71 @@ impl GatewayClient {
             endpoint,
             replicas: None,
             sequencer,
+            identity: client,
+            connection: if numbered(client) {
+                Connection::Resume(first)
+            } else {
+                Connection::MultiOwner
+            },
             session: 0,
             session_endpoint: None,
             timeout,
         })
+    }
+    /// Save this ID with the pending sequence before sending a request whose
+    /// reply must be recoverable through a new connection.
+    pub fn session_id(&mut self) -> Result<u64> {
+        let resume = match self.connection {
+            Connection::Open => None,
+            Connection::Resume(first) => Some((self.identity, first)),
+            Connection::Numbered | Connection::MultiOwner => return Ok(self.identity),
+        };
+        match self.network.call(
+            &self.endpoint()?,
+            Message::OpenSession(resume),
+            self.timeout,
+        )? {
+            Reply::Session(Ok(Some(opened)))
+                if numbered(opened.client) && resume.is_none_or(|(id, _)| id == opened.client) =>
+            {
+                if resume.is_none() {
+                    self.sequencer =
+                        core::Client::new(opened.client, 1).expect("valid gateway identity");
+                    self.identity = opened.client;
+                }
+                self.session = opened.group;
+                self.connection = Connection::Numbered;
+            }
+            Reply::Session(Ok(None)) => self.connection = Connection::MultiOwner,
+            Reply::Session(Err(e)) | Reply::Error(e) => return Err(e),
+            _ => {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "invalid session open reply",
+                ))
+            }
+        }
+        Ok(self.identity)
+    }
+    pub fn session_limits(&self) -> Result<Limits> {
+        self.limits(None)
+    }
+    pub fn set_session_limits(&self, limits: Limits) -> Result<Limits> {
+        self.limits(Some(limits))
+    }
+    fn limits(&self, limits: Option<Limits>) -> Result<Limits> {
+        match self.network.call(
+            &self.endpoint()?,
+            Message::SessionLimits(limits),
+            self.timeout,
+        )? {
+            Reply::SessionLimits(result) => result,
+            Reply::Error(e) => Err(e),
+            _ => Err(Error::new(
+                ErrorCode::Transport,
+                "invalid session settings reply",
+            )),
+        }
     }
     pub fn resolve(&self, request: RouteRequest) -> Result<Target> {
         let endpoint = self.endpoint()?;
@@ -178,6 +267,7 @@ impl GatewayClient {
         key: &[u8],
         value: &[u8],
     ) -> Result<GatewayResponse> {
+        self.session_id()?;
         let proposed = GatewayRequest {
             client: 0,
             sequence: 0,
@@ -200,11 +290,23 @@ impl GatewayClient {
             .clone();
         let request = request(&prepared)?;
         let endpoint = self.endpoint()?;
-        let reply = match self
-            .network
-            .call(&endpoint, Message::Gateway(request), self.timeout)?
-        {
+        let message = if matches!(self.connection, Connection::Numbered) {
+            // This SDK keeps exactly one request pending. Pipelined callers
+            // of the wire protocol supply their own contiguous prefix.
+            Message::NumberedGateway {
+                acknowledged: prepared.sequence - 1,
+                request,
+            }
+        } else {
+            Message::Gateway(request)
+        };
+        let reply = match self.network.call(&endpoint, message, self.timeout)? {
             Reply::Gateway(reply) => reply,
+            // A transport rejection can follow a previously committed
+            // attempt. Keep its identity pending until the journal answers.
+            Reply::Error(error) if matches!(self.connection, Connection::Numbered) => {
+                return Err(error)
+            }
             Reply::Error(error)
                 if matches!(
                     error.code,
@@ -248,7 +350,9 @@ impl GatewayClient {
             match kind {
                 core::BEGIN => {
                     self.session = prepared.session;
-                    self.session_endpoint = Some(endpoint);
+                    // Numbered grouping state is in the replicated journal.
+                    self.session_endpoint =
+                        matches!(self.connection, Connection::MultiOwner).then_some(endpoint);
                 }
                 core::COMMIT | core::ROLLBACK => {
                     self.session = 0;

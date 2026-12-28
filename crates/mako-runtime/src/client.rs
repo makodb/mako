@@ -14,6 +14,8 @@ use sto_core::protocol::{
 };
 
 pub use crate::wire::Target;
+mod session;
+pub use session::ClientSession;
 
 pub struct Client {
     network: Arc<Network>,
@@ -25,6 +27,7 @@ pub struct Client {
     term: u32,
     timeout: Duration,
     fenced: bool,
+    allocation: session::Allocation,
 }
 impl Client {
     pub fn new(
@@ -44,7 +47,7 @@ impl Client {
         std::fs::File::open("/dev/urandom")
             .and_then(|mut file| file.read_exact(&mut nonce))
             .map_err(|e| Error::new(ErrorCode::Fatal, format!("client incarnation: {e}")))?;
-        let incarnation = u64::from_ne_bytes(nonce).max(1);
+        let incarnation = (u64::from_ne_bytes(nonce) & (u64::MAX >> 1)).max(1);
         Ok(Self {
             network,
             endpoints: Arc::new(endpoints),
@@ -55,6 +58,7 @@ impl Client {
             term,
             timeout,
             fenced: false,
+            allocation: session::Allocation::Local(ClientSession::default()),
         })
     }
     /// Identity of the last begin attempt, including an uncertain begin failure.
@@ -91,7 +95,18 @@ impl Client {
                 "transaction does not identify this client's last attempt",
             ));
         }
-        let outcome = resolve_transaction(self.network.clone(), store, id, self.timeout)?;
+        let outcome = resolve_transaction(self.network.clone(), store, id, self.timeout)
+            .inspect_err(|e| {
+                if e.code == ErrorCode::SessionExpired {
+                    if let session::Allocation::Local(session) = &self.allocation {
+                        session.expired(id);
+                    }
+                    self.fenced = false;
+                }
+            })?;
+        if let session::Allocation::Local(session) = &self.allocation {
+            session.acknowledge(id);
+        }
         self.fenced = false;
         Ok(outcome)
     }
@@ -118,10 +133,6 @@ impl Client {
                 "worker belongs to another database",
             ));
         }
-        self.attempt = self
-            .attempt
-            .checked_add(1)
-            .ok_or_else(|| Error::new(ErrorCode::Capacity, "transaction attempt exhausted"))?;
         let protection = store.protect_coordinator()?;
         let service = crate::receiver::ParticipantService::for_store(&store, self.network.clone())?;
         let endpoint = service.endpoint(&store)?;
@@ -139,6 +150,7 @@ impl Client {
             .as_ref()
             .map_or_else(|| self.replicas.clone(), |r| r.replicas());
         endpoints.insert(store.owner, endpoint);
+        let ticket = self.take_number(&store, &protection)?;
         let mut remotes = Remotes::new(
             transport,
             Arc::new(endpoints),
@@ -157,6 +169,9 @@ impl Client {
             if remotes.abort().is_err() {
                 self.fenced = true;
             }
+            if let Some(ticket) = ticket {
+                ticket.finish(!self.fenced, false);
+            }
             return Err(error);
         }
         Ok(Transaction {
@@ -166,6 +181,7 @@ impl Client {
             store,
             protection: Some(protection),
             client_fenced: &mut self.fenced,
+            ticket,
             failed: None,
             receipt: None,
             retain_snapshot: false,
@@ -213,6 +229,11 @@ pub fn resolve_transaction(
     }
     let service = crate::receiver::ParticipantService::for_store(&store, network.clone())?;
     service.recover()?;
+    if sto_core::protocol::sessions::numbered(id.incarnation) {
+        if let Some(sessions) = store.log.sessions() {
+            sessions.touch(id.incarnation, id.attempt)?;
+        }
+    }
     let transaction = store
         .journal
         .lookup(id)?
@@ -274,6 +295,12 @@ pub fn resolve_transaction(
         }
     }
     if let Some(error) = failure {
+        if matches!(
+            error.code,
+            ErrorCode::OldNumber | ErrorCode::SessionExpired | ErrorCode::SessionBusy
+        ) {
+            return Err(error);
+        }
         if let Some(membership) = store.membership.get() {
             let _ = membership.refresh(&store);
         }
@@ -292,6 +319,7 @@ pub struct Transaction<'client, 'worker> {
     store: Arc<Store>,
     protection: Option<Protection>,
     client_fenced: &'client mut bool,
+    ticket: Option<session::Ticket>,
     // A failed operation cannot be ignored to publish a partial transaction.
     failed: Option<Error>,
     receipt: Option<GatewayReceipt>,
@@ -721,6 +749,9 @@ impl Transaction<'_, '_> {
 impl Drop for Transaction<'_, '_> {
     fn drop(&mut self) {
         let _ = self.abort_inner();
+        if let Some(ticket) = self.ticket.take() {
+            ticket.finish(!*self.client_fenced && !std::thread::panicking(), true);
+        }
         if self.retain_snapshot {
             if let Some(protection) = self.protection.take() {
                 self.store.quarantine(protection);

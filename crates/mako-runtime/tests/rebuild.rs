@@ -95,12 +95,21 @@ fn start(root: &Path, create: bool, raft: bool) -> (Arc<Log<Mode>>, Arc<Store>) 
     (log, store)
 }
 fn prepare(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64) -> Transaction {
+    prepare_number(log, key, value, 23, id)
+}
+fn prepare_number(
+    log: &Log<Mode>,
+    key: &[u8],
+    value: Option<&[u8]>,
+    incarnation: u64,
+    id: u64,
+) -> Transaction {
     let transaction = Transaction {
         version: VERSION,
         id: TransactionId {
             coordinator: 0,
             worker: 1,
-            incarnation: 23,
+            incarnation,
             attempt: id,
         },
         commit_time: CommitTime::new(
@@ -299,6 +308,80 @@ fn killed_after_decision_rebuilds_checkpoint_and_committed_suffix() {
     }
     log.shutdown();
 }
+#[test]
+fn rebuild_from_a_prepared_checkpoint_restores_sessions_and_retired_numbers() {
+    use sto_core::protocol::sessions::{Kind, Limits};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (log, store) = start(root, true, false);
+    let sessions = log.sessions().unwrap();
+    let expired = sessions.open(Kind::Client).unwrap();
+    sessions
+        .configure(Limits {
+            idle_ms: 1,
+            ..Limits::default()
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    sessions.expire_idle().unwrap();
+    let limits = Limits {
+        window: 1,
+        max_sessions: 2,
+        ..Limits::default()
+    };
+    sessions.configure(limits).unwrap();
+    let id = sessions.open(Kind::Client).unwrap();
+    let first = prepare_number(&log, b"key", Some(b"one"), id, 1);
+    let token = log.recovery_identity().unwrap();
+    let commit = |tx: &Transaction| {
+        log.apply(&Record::Decide {
+            transaction: tx.clone(),
+            outcome: Outcome::Commit,
+        })
+        .unwrap();
+        complete(&log, tx);
+    };
+    commit(&first);
+    let permit = log.admit().unwrap();
+    let next = TransactionId {
+        attempt: 2,
+        ..first.id
+    };
+    let ticket = sessions
+        .reserve(next, 1, Kind::Client, permit.authority().unwrap())
+        .unwrap();
+    let second = prepare_number(&log, b"key", Some(b"two"), id, 2);
+    commit(&second);
+    drop((ticket, permit));
+    let expected = log.entries().unwrap();
+    assert_eq!(expected.len(), 1);
+    log.shutdown();
+    drop((store, log));
+    remove_data(root);
+    log::rebuild(&config(root), &token, &root.join("data")).unwrap();
+
+    let (log, _store) = start(root, false, false);
+    assert_eq!(log.sessions().unwrap().limits().unwrap(), limits);
+    assert_eq!(log.entries().unwrap(), expected);
+    assert_eq!(read(&log, b"key", 2), Some(b"two".to_vec()));
+    assert_eq!(
+        log.lookup(first.id).unwrap_err().code,
+        wire::ErrorCode::OldNumber
+    );
+    assert_eq!(
+        log.lookup(TransactionId {
+            incarnation: expired,
+            ..first.id
+        })
+        .unwrap_err()
+        .code,
+        wire::ErrorCode::SessionExpired
+    );
+    complete(&log, &second);
+    assert!(log.sessions().unwrap().open(Kind::Client).unwrap() > id);
+    log.shutdown();
+}
+
 #[test]
 fn offline_enrollment_and_foreign_history_refusal() {
     let a = tempfile::tempdir().unwrap();

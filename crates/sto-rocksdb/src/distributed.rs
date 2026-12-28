@@ -33,6 +33,7 @@ pub struct Prefix {
     pub position: Position,
     pub fingerprint: [u8; 32],
 }
+/// A key prefixed by 0xff and an empty value request atomic metadata deletion.
 pub type Metadata = Vec<(Vec<u8>, Vec<u8>)>;
 /// Consecutive, already decided log effects. One native batch publishes every
 /// effect and its replay identity, ending at the final position. The caller
@@ -378,12 +379,18 @@ impl Database {
                 if bytes > MAX_COMMAND_BYTES {
                     return Err(Error::TooLarge);
                 }
+                let (key, value) = match key.strip_prefix(&[0xff]) {
+                    Some([]) => return Err(Error::InvalidCommand("empty metadata delete")),
+                    Some(key) if value.is_empty() && key[0] != 0xff => (key, None),
+                    Some(_) => return Err(Error::InvalidCommand("invalid metadata delete")),
+                    None => (key.as_slice(), Some(value.clone())),
+                };
                 if !keys.insert(key) {
                     return Err(Error::InvalidCommand("duplicate protocol metadata"));
                 }
                 let mut physical = METADATA.to_vec();
                 physical.extend_from_slice(key);
-                batch.push((physical, Some(value.clone())));
+                batch.push((physical, value));
             }
         }
         batch.extend(history.into_iter().map(|(key, value)| (key, Some(value))));

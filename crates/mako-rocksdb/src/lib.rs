@@ -42,6 +42,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
+pub use sto_core::protocol::sessions::Limits as SessionLimits;
 use sto_core::protocol::wire::{Bound, Row, MAX_KEY, MAX_VALUE};
 
 pub const DEFAULT_COLUMN_FAMILY_NAME: &str = "default";
@@ -205,12 +206,27 @@ impl OptimisticTransactionDB {
             marker: PhantomData,
         }
     }
+    /// Applied limits of this database. Each group member has its own settings.
+    pub fn session_limits(&self) -> Result<SessionLimits> {
+        self.backend.session_limits()
+    }
+    /// Order a live change with the journal. Lowering a limit preserves
+    /// outstanding results and permits completion of admitted work.
+    pub fn set_session_limits(&self, limits: SessionLimits) -> Result<()> {
+        self.backend.set_session_limits(limits)
+    }
     /// Resolve an identity returned by an unknown result, including after reopening
     /// this coordinator. Success means all participants acknowledged the decision.
-    /// Use the same database that issued the identity.
+    /// Use the same database that issued the identity. Later ordinary requests
+    /// acknowledge delivered results. OldNumber and SessionExpired do not imply
+    /// an abort and never authorize replay of the transaction body.
     pub fn resolve(&self, id: TransactionId) -> Result<Outcome> {
         let result = self.backend.resolve(id);
-        if result.is_ok() {
+        if result.is_ok()
+            || matches!(&result, Err(error) if matches!(
+                error.kind(), ErrorKind::OldNumber | ErrorKind::SessionExpired
+            ))
+        {
             self.pending
                 .lock()
                 .expect("pending transactions")

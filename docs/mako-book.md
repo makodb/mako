@@ -1057,8 +1057,45 @@ listener teardown cannot discard Preparing or Prepared work.
 `Transaction::id()` exposes the stable ID. `Client::resolve(store, id)` resolves
 the client's last registered attempt, reads or establishes the authoritative
 decision, and retries completion without running the transaction body again.
-It clears the client's fence only after every participant acknowledges that
-outcome. A missing registration or unavailable authority remains Unknown.
+The client can resume after every participant acknowledges the outcome or
+the database confirms session expiry. A missing registration above the
+acknowledged prefix or an unavailable authority remains Unknown. A delayed
+registration can still arrive.
+
+### Numbered transactions
+
+For one database and its replicas, the first transaction opens a session
+through the log. An external gateway also makes one open RPC. Each session
+numbers transactions starting at one. Workers sharing the session may finish
+in any order. A later request acknowledges the contiguous prefix of delivered
+results and unused numbers. The database deletes those results and their
+gateway receipts in the same operation. A retry above the prefix returns the
+saved result or joins the original request. The sequential gateway SDK sends
+the preceding sequence as its prefix. Pipelined clients send their own prefix
+in `Message::NumberedGateway`. A bare `Message::Gateway` acknowledges nothing.
+To resume a gateway request, save
+`GatewayClient::session_id()` and its sequence and use `with_identity` with
+that exact request. On reconnect the SDK makes one RPC to recover the original
+group token. It can then retry even a closing request whose reply was lost.
+Gateway `begin` and `commit` still group operations that commit individually.
+
+Use `DB::session_limits` and `DB::set_session_limits`, the corresponding
+gateway methods, or these JSON lines in `mako_client` to read and change the
+limits while the database runs.
+
+```json
+{"op":"session_limits"}
+{"op":"session_limits","limits":{"idle_ms":1800000,"window":128,"max_sessions":4096}}
+```
+
+These are the defaults. All three values must be positive. The window can
+reach 65,536. At 128, a stalled number 1 permits numbers 2 through 128.
+`SessionBusy` means the session or database cannot admit more work yet.
+Lowering a limit preserves admitted work. Idle expiry frees sessions with
+no running transaction or outstanding decision or completion. The leader
+records expiry through the log. The settings and the highest issued ID
+survive restarts and leader changes. Multiple owners and migration keep their
+existing transaction records and reject changes to these settings.
 
 ## Durability and recovery
 
@@ -1623,9 +1660,12 @@ unavailable authority. An UnknownCommit error carries `transaction_id()` when an
 attempt exists. Save that identity and call `db.resolve(id)` against its
 coordinator. Resolution completes the recorded Commit or Abort at every
 participant and never reruns application code. It also works after reopening
-the coordinator with the same durable data. A missing registration stays unknown;
-it does not authorize treating the attempt as aborted. A lost commit reply keeps
-its stream unavailable until resolution succeeds.
+the coordinator with the same durable data while the result is retained. An
+unseen number stays unknown. A lost commit reply holds its stream until
+resolution or confirmed retirement. `OldNumber` means the session acknowledged
+the number. `SessionExpired` means the database retired the session. Neither
+error tells you whether the transaction committed. Never repeat the body on
+the strength of either answer.
 
 `pending_transactions()` lists uncertain results and failed Drop cleanup seen by
 this DB handle. The list itself is not persistent. Keep returned identities in

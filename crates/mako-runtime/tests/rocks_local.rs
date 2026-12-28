@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::distributed::DistributedTerm;
 use sto_core::clock::MakoTimestamp;
+#[path = "support/local_sessions.rs"]
+mod sessions;
 fn target() -> Target {
     Target {
         owner: 0,

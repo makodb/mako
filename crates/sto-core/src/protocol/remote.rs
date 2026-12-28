@@ -98,14 +98,17 @@ impl Remotes {
                     .cloned()
                     .ok_or_else(|| Error::new(ErrorCode::Invalid, "missing shard endpoint"))?
             };
-            let incarnation = match self.network.call(
-                &endpoint,
+            let claim = if self.log.sessions().is_some()
+                && crate::protocol::sessions::numbered(self.identity.incarnation)
+            {
+                Message::OpenNumberedStream(self.transaction_id())
+            } else {
                 Message::OpenStream {
                     stream: self.stream,
                     nonce: self.identity.incarnation,
-                },
-                self.timeout,
-            )? {
+                }
+            };
+            let incarnation = match self.network.call(&endpoint, claim, self.timeout)? {
                 Reply::OpenStream(result) => result?,
                 Reply::Error(error) => return Err(error),
                 _ => {

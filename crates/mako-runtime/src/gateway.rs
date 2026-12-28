@@ -1,6 +1,7 @@
-//! External sequential auto-commit gateway. Session tokens retain the existing
+//! External auto-commit gateway. Session tokens retain the existing
 //! API's grouping behavior; each storage operation commits independently.
-//! The existing verified Gateway owns sequencing and terminal deduplication.
+//! The numbered journal owns deduplication for a single database. The existing
+//! verified Gateway still owns multi-shard sequencing and grouping policy.
 use crate::{
     migration::Schema,
     rpc::{Network, Respond},
@@ -10,6 +11,8 @@ use crate::{
 use mako_sharding::{gateway as core, types::NO_SNAPSHOT};
 use mako_storage_api as sto;
 use parking_lot::Mutex;
+use sto_core::protocol::sessions;
+mod numbered;
 use std::{
     collections::BTreeMap,
     sync::{
@@ -28,9 +31,10 @@ pub struct Config {
     pub workers: usize,
 }
 enum Work {
-    Operation(GatewayRequest, Respond),
+    Operation(GatewayRequest, Option<u64>, Respond),
     Route(RouteRequest, Respond),
 }
+type InFlight = BTreeMap<(u64, u64), Arc<Mutex<()>>>;
 struct State {
     store: Arc<Store>,
     schema: Arc<Schema>,
@@ -38,13 +42,19 @@ struct State {
     replicas: BTreeMap<u32, ReplicaSet>,
     network: Arc<Network>,
     admission: Mutex<core::Gateway>,
+    // Present only while a worker owns an operation or joins its retry.
+    joins: Mutex<InFlight>,
 }
 #[derive(Clone)]
 pub(crate) struct Sender(SyncSender<Work>);
 impl Sender {
     pub(crate) fn dispatch(&self, message: Message, respond: Respond) {
         let work = match message {
-            Message::Gateway(request) => Work::Operation(request, respond),
+            Message::Gateway(request) => Work::Operation(request, None, respond),
+            Message::NumberedGateway {
+                request,
+                acknowledged,
+            } => Work::Operation(request, Some(acknowledged), respond),
             Message::Route(request) => Work::Route(request, respond),
             _ => {
                 respond(Reply::Error(Error::new(
@@ -59,7 +69,7 @@ impl Sender {
                 mpsc::TrySendError::Full(work) | mpsc::TrySendError::Disconnected(work) => work,
             };
             let respond = match work {
-                Work::Operation(_, respond) | Work::Route(_, respond) => respond,
+                Work::Operation(_, _, respond) | Work::Route(_, respond) => respond,
             };
             respond(Reply::Error(Error::new(
                 ErrorCode::Busy,
@@ -79,6 +89,7 @@ impl RunningGateway {
         network: Arc<Network>,
         config: Config,
         capacity: usize,
+        accepts_forwarded: bool,
     ) -> Result<Self> {
         if config.workers == 0 || config.workers > 64 {
             return Err(Error::new(
@@ -91,6 +102,7 @@ impl RunningGateway {
         let stopped = Arc::new(AtomicBool::new(false));
         let state = Arc::new(State {
             admission: Mutex::new(core::Gateway::new(store.owner)),
+            joins: Mutex::default(),
             store,
             schema: config.schema,
             endpoints: config.endpoints,
@@ -132,14 +144,44 @@ impl RunningGateway {
                                 Work::Route(request, respond) => {
                                     respond(Reply::Route(state.route(request)))
                                 }
-                                Work::Operation(request, respond) => respond(Reply::Gateway(
-                                    state.operation(&mut worker, index as u32, request),
-                                )),
+                                Work::Operation(request, acknowledged, respond) => {
+                                    let lane = index as u32;
+                                    let reply = match state.store.log.sessions() {
+                                        Some(log) if !request.forwarded => state
+                                            .numbered(
+                                                log,
+                                                &mut worker,
+                                                lane,
+                                                request,
+                                                acknowledged.unwrap_or(0),
+                                            )
+                                            .map_or_else(Reply::Error, Reply::Gateway),
+                                        _ if acknowledged.is_some() => Reply::Error(Error::new(
+                                            ErrorCode::Invalid,
+                                            "numbered gateway requires one local owner",
+                                        )),
+                                        Some(_)
+                                            if !accepts_forwarded
+                                                || sessions::numbered(request.client) =>
+                                        {
+                                            Reply::Error(Error::new(
+                                                ErrorCode::Invalid,
+                                                "wrong session domain",
+                                            ))
+                                        }
+                                        _ => Reply::Gateway(state.operation(
+                                            &mut worker,
+                                            lane,
+                                            request,
+                                        )),
+                                    };
+                                    respond(reply);
+                                }
                             }
                         }
                         for work in receive.lock().try_iter() {
                             let respond = match work {
-                                Work::Operation(_, respond) | Work::Route(_, respond) => respond,
+                                Work::Operation(_, _, respond) | Work::Route(_, respond) => respond,
                             };
                             respond(Reply::Error(Error::new(
                                 ErrorCode::Closed,
@@ -276,7 +318,8 @@ impl State {
                 {
                     self.forward(&request)
                 } else {
-                    self.local(worker, lane, &request)
+                    self.local(worker, lane, &request, false)
+                        .unwrap_or_else(|error| failed(error, false))
                 };
                 self.admission
                     .lock()
@@ -346,20 +389,20 @@ impl State {
             _ => terminal(1, core::UNKNOWN, false, Vec::new()),
         }
     }
-    fn local(&self, worker: &mut sto::Worker, lane: u32, request: &GatewayRequest) -> core::Reply {
+    fn local(
+        &self,
+        worker: &mut sto::Worker,
+        lane: u32,
+        request: &GatewayRequest,
+        numbered: bool,
+    ) -> Result<core::Reply> {
         let Some(target) = &request.target else {
-            return rejected();
+            return Ok(rejected());
         };
         let service =
-            match crate::receiver::ParticipantService::for_store(&self.store, self.network.clone())
-            {
-                Ok(service) => service,
-                Err(error) => return failed(error, false),
-            };
-        if let Err(error) = service.recover() {
-            return failed(error, false);
-        }
-        let mut client = match crate::client::Client::new(
+            crate::receiver::ParticipantService::for_store(&self.store, self.network.clone())?;
+        service.recover()?;
+        let mut client = crate::client::Client::new(
             self.network.clone(),
             self.endpoints.clone(),
             Stream {
@@ -368,22 +411,25 @@ impl State {
             },
             self.store.term.load(Ordering::Acquire),
             Duration::from_secs(5),
-        ) {
-            Ok(client) => client,
-            Err(error) => return failed(error, false),
-        };
+        )?;
+        if numbered {
+            client.gateway_number(request);
+        } else {
+            client.multi_owner();
+        }
         for (&owner, replicas) in &self.replicas {
-            if let Err(error) = client.set_replicas(owner, replicas.clone()) {
-                return failed(error, false);
-            }
+            client.set_replicas(owner, replicas.clone())?;
         }
         for _ in 0..16 {
-            match self.store.gateway_receipt(request) {
-                Ok(Some(reply)) => {
-                    return terminal(reply.status, reply.outcome, reply.op_result, reply.value)
+            if !numbered {
+                if let Some(reply) = self.store.gateway_receipt(request)? {
+                    return Ok(terminal(
+                        reply.status,
+                        reply.outcome,
+                        reply.op_result,
+                        reply.value,
+                    ));
                 }
-                Ok(None) => (),
-                Err(error) => return failed(error, false),
             }
             let result = client.run(self.store.clone(), worker, |transaction| {
                 let (changed, value) = match request.kind {
@@ -446,12 +492,21 @@ impl State {
                 Ok(success)
             });
             match result {
-                Ok(success) => return success,
-                Err(error) if error.code == ErrorCode::Conflict => continue,
-                Err(error) => return failed(error, false),
+                Ok(success) => return Ok(success),
+                Err(error)
+                    if matches!(
+                        error.code,
+                        ErrorCode::SessionBusy | ErrorCode::OldNumber | ErrorCode::SessionExpired
+                    ) =>
+                {
+                    return Err(error)
+                }
+                Err(error) if numbered && client.is_fenced() => return Ok(failed(error, true)),
+                Err(error) if !numbered && error.code == ErrorCode::Conflict => continue,
+                Err(error) => return Err(error),
             }
         }
-        terminal(4, core::ABORTED, false, Vec::new())
+        Ok(terminal(4, core::ABORTED, false, Vec::new()))
     }
 }
 fn failed(error: Error, uncertain: bool) -> core::Reply {

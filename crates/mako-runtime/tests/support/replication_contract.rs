@@ -15,6 +15,8 @@ use std::{
 };
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::distributed::DistributedTerm;
+#[path = "replicated_sessions.rs"]
+mod sessions;
 
 struct Replica {
     log: Arc<ReplicatedLog>,
@@ -470,7 +472,14 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
         })
     };
     wait(|| leader(&replicas).is_some());
-    let identity = (1 << 63) + 999;
+    let mut opener =
+        GatewayClient::connect(group.endpoints[0].clone(), Duration::from_secs(5)).unwrap();
+    opener.set_replicas(0, group.clone()).unwrap();
+    let identity = resolve_gateway(|| opener.session_id());
+    let mut grouped =
+        GatewayClient::connect(group.endpoints[0].clone(), Duration::from_secs(5)).unwrap();
+    grouped.set_replicas(0, group.clone()).unwrap();
+    resolve_gateway(|| grouped.begin_session());
     let sdk = || {
         let mut sdk = GatewayClient::with_identity(
             network.clone(),
@@ -595,6 +604,12 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     drop(replicas[first].take());
     wait(|| leader(&replicas).is_some());
     let mut resumed = sdk();
+    resolve_gateway(|| grouped.put(target(), b"grouped", b"after failover"));
+    resolve_gateway(|| grouped.end_session(false));
+    assert_eq!(
+        resolve_gateway(|| grouped.get(target(), b"grouped")),
+        Some(b"after failover".to_vec())
+    );
     assert_eq!(
         resolve_gateway(|| forwarded.get(target(), b"forwarded")).as_deref(),
         Some(b"before failover".as_slice())
@@ -715,12 +730,21 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
         wait(|| leader(&replicas).is_some());
         let first = leader(&replicas).unwrap();
         let endpoint = servers[first].as_ref().unwrap().address();
+        let session = replicas[first]
+            .as_ref()
+            .unwrap()
+            .store
+            .log
+            .sessions()
+            .unwrap()
+            .open(sto_core::protocol::sessions::Kind::Client)
+            .unwrap();
         let Reply::OpenStream(Ok(lease)) = network
             .call(
                 endpoint,
                 Message::OpenStream {
                     stream: Stream { node: 0, worker: 0 },
-                    nonce: 892,
+                    nonce: session,
                 },
                 Duration::from_secs(5),
             )
@@ -731,9 +755,24 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
         let id = TransactionId {
             coordinator: 0,
             worker: 0,
-            incarnation: 892,
+            incarnation: session,
             attempt: 1,
         };
+        let authority = replicas[first].as_ref().unwrap().store.log.admit().unwrap();
+        let ticket = replicas[first]
+            .as_ref()
+            .unwrap()
+            .store
+            .log
+            .sessions()
+            .unwrap()
+            .reserve(
+                id,
+                0,
+                sto_core::protocol::sessions::Kind::Client,
+                authority.authority().unwrap(),
+            )
+            .unwrap();
         let Reply::Participant(response) = network
             .call(
                 endpoint,
@@ -828,6 +867,7 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
                 })
                 .unwrap();
         }
+        drop((ticket, authority));
         let checkpoint = original.log.host().unwrap().checkpoint().unwrap();
         wait(|| {
             replicas.iter().all(|replica| {

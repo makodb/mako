@@ -5,6 +5,7 @@ use crate::protocol::wire::{Action, Error, ErrorCode, Request, Response, Result,
 use crate::protocol::verified::admission::{
     self as core, Claim, Decision, Header, Operation, Refusal,
 };
+use crate::protocol::verified::sessions;
 pub use core::Phase;
 
 fn operation(action: &Action) -> Operation {
@@ -32,6 +33,8 @@ pub enum Admission {
 }
 pub struct Session {
     binding: Option<(u64, u64)>,
+    // Zero preserves the unnumbered, monotone stream contract.
+    number: u64,
     phase: Phase,
     last: Option<Request>,
     response: Option<Response>,
@@ -40,6 +43,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             binding: None,
+            number: 0,
             phase: Phase::Idle,
             last: None,
             response: None,
@@ -47,6 +51,12 @@ impl Default for Session {
     }
 }
 impl Session {
+    pub(crate) fn nonce(&self, lease: u64) -> Option<u64> {
+        self.binding
+            .filter(|(_, current)| *current == lease)
+            .map(|(nonce, _)| nonce)
+    }
+
     pub fn owns_transaction(&self, request: &crate::protocol::wire::TransactionRequest) -> bool {
         self.binding == Some((request.id.incarnation, request.lease))
             && self.last.as_ref().is_some_and(|last| {
@@ -70,7 +80,27 @@ impl Session {
     /// lease, so a delayed OPEN cannot make its old data packets current again.
     /// Repeating the current OPEN returns the same lease after a lost reply.
     pub fn claim(&mut self, nonce: u64, fresh_lease: u64) -> Result<u64> {
-        match core::claim(self.phase, self.binding, nonce, fresh_lease) {
+        self.claim_attempt(nonce, 0, fresh_lease)
+    }
+    pub(crate) fn claim_attempt(
+        &mut self,
+        nonce: u64,
+        number: u64,
+        fresh_lease: u64,
+    ) -> Result<u64> {
+        let decision = if self.number == 0 && number == 0 {
+            core::claim(self.phase, self.binding, nonce, fresh_lease)
+        } else {
+            sessions::claim_attempt(
+                self.phase,
+                self.binding,
+                self.number,
+                nonce,
+                number,
+                fresh_lease,
+            )
+        };
+        match decision {
             Claim::Existing(lease) => return Ok(lease),
             Claim::Invalid => return Err(Error::new(ErrorCode::Invalid, "invalid stream claim")),
             Claim::Unknown => {
@@ -91,6 +121,7 @@ impl Session {
             Claim::New => (),
         }
         self.binding = Some((nonce, fresh_lease));
+        self.number = number;
         self.phase = Phase::Idle;
         self.last = None;
         self.response = None;
@@ -107,7 +138,9 @@ impl Session {
     pub fn admit(&self, request: &Request, minimum_term: u32) -> Admission {
         let decision = core::admit(
             self.phase,
-            self.binding.map(|(_, lease)| lease),
+            self.binding
+                .filter(|_| sessions::on_lease(self.number, request.identity.attempt))
+                .map(|(_, lease)| lease),
             self.last.as_ref().map(header),
             header(request),
             operation(&request.action),
@@ -216,6 +249,37 @@ mod tests {
             result: Ok(Value::Done),
         };
         session.record(request, response);
+    }
+    #[test]
+    fn numbered_claims_allow_inverted_attempts_only_on_a_fresh_lease() {
+        let mut session = Session::default();
+        assert_eq!(session.claim_attempt(100, 2, 7).unwrap(), 7);
+        assert_eq!(session.claim_attempt(100, 2, 8).unwrap(), 7);
+        // A packet for a different attempt cannot borrow the same lease.
+        assert!(matches!(session.admit(&read(1), 0), Admission::Reply(r) if r.result.is_err()));
+        let mut two = read(1);
+        two.identity.attempt = 2;
+        assert!(matches!(session.admit(&two, 0), Admission::Begin));
+        record(&mut session, two.clone());
+        assert_eq!(
+            session.claim_attempt(100, 1, 8).unwrap_err().code,
+            ErrorCode::Busy
+        );
+        session.seal_external();
+        assert_eq!(
+            session.claim_attempt(100, 1, 8).unwrap_err().code,
+            ErrorCode::Busy
+        );
+        session.finish_external(crate::protocol::journal::Outcome::Commit);
+        assert_eq!(
+            session.claim_attempt(100, 1, 7).unwrap_err().code,
+            ErrorCode::Capacity
+        );
+        assert_eq!(session.claim_attempt(100, 1, 8).unwrap(), 8);
+        assert!(matches!(session.admit(&two, 0), Admission::Reply(r) if r.result.is_err()));
+        let mut one = read(1);
+        one.identity.incarnation = 8;
+        assert!(matches!(session.admit(&one, 0), Admission::Begin));
     }
     #[test]
     fn duplicates_require_identical_payload_and_stale_packets_cannot_adopt_a_new_attempt() {

@@ -356,8 +356,11 @@ fn native_gateway_cli_roundtrips_binary_values_and_session_contract() {
         serde_json::json!({"op":"remove","table":"records","warehouse":1,"key":[0,255]}),
         serde_json::json!({"op":"remove","table":"records","warehouse":1,"key":[0,255]}),
         serde_json::json!({"op":"begin"}),
+        serde_json::json!({"op":"session_limits"}),
+        serde_json::json!({"op":"session_limits","limits":{"idle_ms":60000,"window":1,"max_sessions":20}}),
         serde_json::json!({"op":"put","table":"records","warehouse":1,"key":[0,255],"value":[255,0]}),
         serde_json::json!({"op":"rollback"}),
+        serde_json::json!({"op":"session_limits"}),
         serde_json::json!({"op":"get","table":"records","warehouse":1,"key":[0,255]}),
     ];
     let mut child = Command::new(env!("CARGO_BIN_EXE_mako_client"))
@@ -392,8 +395,11 @@ fn native_gateway_cli_roundtrips_binary_values_and_session_contract() {
             serde_json::json!({"removed":true}),
             serde_json::json!({"removed":false}),
             serde_json::json!({"ok":true}),
+            serde_json::json!({"limits":{"idle_ms":1800000,"window":128,"max_sessions":4096}}),
+            serde_json::json!({"limits":{"idle_ms":60000,"window":1,"max_sessions":20}}),
             serde_json::json!({"ok":true}),
             serde_json::json!({"ok":true}),
+            serde_json::json!({"limits":{"idle_ms":60000,"window":1,"max_sessions":20}}),
             serde_json::json!({"value":[255,0]})
         ]
     );

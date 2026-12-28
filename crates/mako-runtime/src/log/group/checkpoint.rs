@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn group_checkpoint_keeps_live_rows_and_completed_digests_separate() {
         use crate::application::tests::{commit_records, transaction};
-        use crate::log::{group::envelope, JournalCommand};
+        use crate::log::{group::envelope, JournalCommand, Operation, Stamp, COMMAND_VERSION};
         use sto_core::protocol::redo::Row;
 
         let root = tempfile::tempdir().unwrap();
@@ -338,10 +338,14 @@ mod tests {
         for (i, (id, record)) in commands.into_iter().enumerate() {
             let sequence = i as u64 + 1;
             let body = wire::encode(&JournalCommand {
-                version: 2,
+                version: COMMAND_VERSION,
                 incarnation: 1,
                 sequence,
-                record,
+                stamp: Stamp {
+                    now_ms: sequence,
+                    ..Default::default()
+                },
+                operation: Operation::Record(Box::new(record)),
             })
             .unwrap();
             // Simulate a proposal whose waiter timed out before apply.
@@ -361,10 +365,14 @@ mod tests {
         // A lost waiter on the old leader can also be overtaken by a
         // snapshot, with no per-command apply to release the Prepare.
         let pending = wire::encode(&JournalCommand {
-            version: 2,
+            version: COMMAND_VERSION,
             incarnation: 1,
             sequence: 3,
-            record: prepare.clone(),
+            stamp: Stamp {
+                now_ms: 3,
+                ..Default::default()
+            },
+            operation: Operation::Record(Box::new(prepare.clone())),
         })
         .unwrap();
         let state = &target.states[&7];

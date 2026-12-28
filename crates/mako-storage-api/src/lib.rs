@@ -130,6 +130,8 @@ pub struct LogPosition {
     pub index: u64,
     pub term: u64,
 }
+/// On apply, an empty value with key `0xff || key` deletes `key` in
+/// the same batch. The operation marker never appears in saved metadata.
 pub type Metadata = Vec<(Vec<u8>, Vec<u8>)>;
 /// One already decided application effect. Several consecutive effects may be
 /// materialized atomically. Prepare changes protocol metadata only.

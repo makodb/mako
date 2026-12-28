@@ -90,7 +90,7 @@ impl StateMachine for Machine {
                 false
             };
             if !present {
-                state.apply(local, Some(body))?;
+                state.apply_at_host(local, Some(body), p.index)?;
             }
             cursor.local.insert(id, local);
         }
@@ -155,6 +155,7 @@ pub(crate) fn start(
     applications: &BTreeMap<u64, Application>,
 ) -> Result<()> {
     let machine = prepare(catalog, applications)?;
+    let expiry = session::Timer::start(applications.values().map(|app| &app.handle.store.log))?;
     let (host, group) = Driver::start(config, catalog, machine.clone(), journal)?;
     let result = applications.iter().try_for_each(|(&id, app)| {
         if let Driver::Raft(raft) = &host {
@@ -178,6 +179,7 @@ pub(crate) fn start(
                 group,
                 scope: Scope::Database(id),
                 flusher: Mutex::new(flusher),
+                expiry: Mutex::new(Some(expiry.clone())),
             })
             .map_err(|_| storage("database log already started"))
     });

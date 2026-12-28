@@ -294,6 +294,7 @@ impl DB {
             owner,
             config,
             lanes: Mutex::new(lanes),
+            session: client::ClientSession::default(),
             recovered_term: Mutex::new(None),
             replica_peers,
         });
@@ -319,6 +320,7 @@ struct Shared {
     owner: Owner,
     config: Config,
     lanes: Mutex<Vec<Lane>>,
+    session: client::ClientSession,
     recovered_term: Mutex<Option<u64>>,
     replica_peers: Vec<ReplicaPeer>,
 }
@@ -420,6 +422,26 @@ impl Drop for NodeOwner {
 }
 struct Native(Arc<Shared>);
 impl Backend for Native {
+    fn session_limits(&self) -> Result<SessionLimits> {
+        self.0
+            .node
+            .store
+            .log
+            .sessions()
+            .ok_or_else(|| Error::unsupported("numbered sessions require one database"))?
+            .limits()
+            .map_err(convert)
+    }
+    fn set_session_limits(&self, limits: SessionLimits) -> Result<()> {
+        self.0
+            .node
+            .store
+            .log
+            .sessions()
+            .ok_or_else(|| Error::unsupported("numbered sessions require one database"))?
+            .configure(limits)
+            .map_err(convert)
+    }
     fn replica_status(&self) -> Result<ReplicaStatus> {
         let observed = self.0.node.store.log.replica_status(self.0.config.owner);
         let healthy = self.0.node.health().is_ok();
@@ -596,37 +618,61 @@ impl Backend for Native {
             ));
         }
         let store = &self.0.node.store;
-        let unresolved =
-            |e: w::Error| Error::new(ErrorKind::UnknownCommit, e.to_string()).with_transaction(id);
+        let unresolved = |e: w::Error| {
+            if matches!(
+                e.code,
+                w::ErrorCode::OldNumber | w::ErrorCode::SessionExpired | w::ErrorCode::SessionBusy
+            ) {
+                convert(e).with_transaction(id)
+            } else {
+                Error::new(ErrorKind::UnknownCommit, e.to_string()).with_transaction(id)
+            }
+        };
         // Stream numbers repeat across databases. An unknown identity from
         // another member must never reserve a coordinator lane here.
-        if matches!(self.0.owner, Owner::Group(_))
-            && store.journal.lookup(id).map_err(unresolved)?.is_none()
-        {
-            return Err(Error::new(
-                ErrorKind::UnknownCommit,
-                "transaction registration unavailable in this database",
-            )
-            .with_transaction(id));
+        if matches!(self.0.owner, Owner::Group(_)) {
+            // A saved pending ID is already bound here. In particular, run
+            // its expiry response through the normal lane release below.
+            let saved_here = matches!(self.0.lanes.lock().expect("coordinator lanes")[id.worker as usize],
+                Lane::Pending(saved) if saved == id);
+            if !saved_here && store.journal.lookup(id).map_err(unresolved)?.is_none() {
+                return Err(Error::new(
+                    ErrorKind::UnknownCommit,
+                    "transaction registration unavailable in this database",
+                )
+                .with_transaction(id));
+            }
         }
-        {
+        let previously_pending = {
             let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
-            match lanes[id.worker as usize] {
-                Lane::Free => (),
-                Lane::Pending(saved) if saved == id => (),
+            let pending = match lanes[id.worker as usize] {
+                Lane::Free => false,
+                Lane::Pending(saved) if saved == id => true,
                 _ => {
                     return Err(Error::new(
                         ErrorKind::Busy,
                         "stream has a live or different pending transaction",
                     ))
                 }
-            }
+            };
             lanes[id.worker as usize] = Lane::Resolving;
-        }
+            pending
+        };
         let result =
             client::resolve_transaction(self.0.node.network.clone(), store.clone(), id, TIMEOUT)
                 .map_err(unresolved);
-        self.0.lanes.lock().expect("coordinator lanes")[id.worker as usize] = if result.is_ok() {
+        // Asking about an unseen number is not evidence that this lane
+        // has sent a commit. A real lost reply still fences its own lane.
+        let pending = matches!(&result, Err(e) if e.kind() == ErrorKind::UnknownCommit)
+            && (previously_pending
+                || store.log.sessions().is_none()
+                || !matches!(store.journal.lookup(id), Ok(None)));
+        if result.is_ok() {
+            self.0.session.acknowledge(id);
+        } else if matches!(&result, Err(e) if e.kind() == ErrorKind::SessionExpired) {
+            self.0.session.expired(id);
+        }
+        self.0.lanes.lock().expect("coordinator lanes")[id.worker as usize] = if !pending {
             Lane::Free
         } else {
             Lane::Pending(id)
@@ -689,6 +735,7 @@ impl NativeSession {
         {
             Lane::Pending(self.id)
         } else {
+            self.shared.session.acknowledge(self.id);
             Lane::Free
         };
         result
@@ -775,6 +822,7 @@ fn lane(
             0,
             TIMEOUT,
         )?;
+        client = client.with_handoff(shared.session.clone());
         for (owner, replicas) in &shared.config.replica_groups {
             client.set_replicas(*owner, replicas.clone())?;
         }
@@ -906,6 +954,9 @@ fn convert(error: w::Error) -> Error {
         w::ErrorCode::Invalid | w::ErrorCode::Capacity => ErrorKind::InvalidArgument,
         w::ErrorCode::Unknown | w::ErrorCode::CommittedFailure => ErrorKind::UnknownCommit,
         w::ErrorCode::Corruption => ErrorKind::Corruption,
+        w::ErrorCode::OldNumber => ErrorKind::OldNumber,
+        w::ErrorCode::SessionExpired => ErrorKind::SessionExpired,
+        w::ErrorCode::SessionBusy => ErrorKind::SessionBusy,
         _ => ErrorKind::IOError,
     };
     Error::new(kind, error.to_string())
@@ -952,11 +1003,96 @@ mod tests {
         assert_eq!(db.get(b"committed").unwrap_err().kind(), ErrorKind::Busy);
         assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
         assert!(db.pending_transactions().is_empty());
+        // Resolution alone has no extra acknowledgement round trip.
+        assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
         assert_eq!(db.get(b"committed").unwrap(), Some(b"once".to_vec()));
+        assert_eq!(db.resolve(id).unwrap_err().kind(), ErrorKind::OldNumber);
+        let tx = db.transaction();
+        tx.put(b"second", b"recover").unwrap();
+        let pending = tx.transaction_id().unwrap();
+        DROP_COMMIT_REPLY.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::UnknownCommit);
         drop(db);
         let db = DB::open(&Options::default(), &root).unwrap();
-        assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+        assert_eq!(db.resolve(id).unwrap_err().kind(), ErrorKind::OldNumber);
+        assert_eq!(db.resolve(pending).unwrap(), Outcome::Commit);
+        assert_eq!(db.get(b"second").unwrap(), Some(b"recover".to_vec()));
         drop(db);
+        // Share the single fault hook with the other lost replies above.
+        // Group lookups normally preflight the registration before taking a
+        // lane. This pending transaction still needs to release its lane if
+        // the result has expired by the time the caller asks.
+        let mut options = GroupOptions::new(root.join("group"));
+        options.create = true;
+        let mut app = ApplicationOptions::new(11);
+        app.max_transactions = 1;
+        let mut parallel = ApplicationOptions::new(22);
+        parallel.max_transactions = 2;
+        let group = DatabaseGroup::open(options, vec![app, parallel]).unwrap();
+        let db = group.database(11).unwrap();
+        let tx = db.transaction();
+        tx.put(b"lost", b"applied").unwrap();
+        let id = tx.transaction_id().unwrap();
+        DROP_COMMIT_REPLY.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::UnknownCommit);
+        assert_eq!(db.pending_transactions(), [id]);
+        db.set_session_limits(SessionLimits {
+            idle_ms: 1,
+            ..SessionLimits::default()
+        })
+        .unwrap();
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            db.resolve(id).unwrap_err().kind(),
+            ErrorKind::SessionExpired
+        );
+        assert!(db.pending_transactions().is_empty());
+        db.set_session_limits(SessionLimits::default()).unwrap();
+        assert_eq!(db.get(b"lost").unwrap(), Some(b"applied".to_vec()));
+        drop(db);
+        unacknowledged_reply_bounds_the_other_worker(&group);
+        drop(group);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn unacknowledged_reply_bounds_the_other_worker(group: &DatabaseGroup) {
+        let db = group.database(22).unwrap();
+        let tx = db.transaction();
+        tx.put(b"uncertain", b"once").unwrap();
+        let missing = tx.transaction_id().unwrap();
+        assert_eq!(missing.attempt, 1);
+        DROP_COMMIT_REPLY.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::UnknownCommit);
+
+        let mut ids = vec![missing];
+        for n in 2..=128u64 {
+            let tx = db.transaction();
+            tx.put(b"overwrites", n.to_be_bytes()).unwrap();
+            let id = tx.transaction_id().unwrap();
+            assert_eq!((id.incarnation, id.attempt), (missing.incarnation, n));
+            assert_ne!(id.worker, missing.worker);
+            tx.commit().unwrap();
+            ids.push(id);
+            if n == 64 {
+                group.checkpoint().unwrap();
+            }
+        }
+        assert_eq!(db.pending_transactions(), [missing]);
+        assert_eq!(
+            db.put(b"full", b"blocked").unwrap_err().kind(),
+            ErrorKind::SessionBusy
+        );
+        assert_eq!(db.resolve(ids[127]).unwrap(), Outcome::Commit);
+        assert_eq!(db.resolve(missing).unwrap(), Outcome::Commit);
+        assert!(db.pending_transactions().is_empty());
+        let tx = db.transaction();
+        tx.put(b"after", b"known").unwrap();
+        assert_eq!(tx.transaction_id().unwrap().attempt, 129);
+        tx.commit().unwrap();
+        for id in ids {
+            assert_eq!(db.resolve(id).unwrap_err().kind(), ErrorKind::OldNumber);
+        }
+        assert_eq!(db.get(b"uncertain").unwrap(), Some(b"once".to_vec()));
+        assert_eq!(db.get(b"full").unwrap(), None);
     }
 }
