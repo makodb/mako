@@ -28,6 +28,9 @@ fn internal(p: Position) -> super::Position {
         term: p.term,
     }
 }
+fn receipt(index: &Index, p: super::Position, data: Option<&[u8]>) -> Result<[u8; 32]> {
+    index.ordered_fingerprint(p, p.into(), raft_host::OrderedEntry::local(data))
+}
 impl Fixture {
     fn open(path: &Path, group: u64, durable: bool, identity: &[u8]) -> Result<Self> {
         let application = mako_storage_rocksdb::backing(path, group, durable).map_err(engine)?;
@@ -66,11 +69,7 @@ impl Fixture {
         Ok(change.rows)
     }
     fn receipt(&self, p: Position, data: Option<&[u8]>) -> Result<[u8; 32]> {
-        self.index()?.ordered_fingerprint(
-            internal(p),
-            internal(p).into(),
-            raft_host::OrderedEntry::local(data),
-        )
+        receipt(&self.index()?, internal(p), data)
     }
     fn advance(&self, p: Position) -> Result<()> {
         self.save(self.index()?.no_op(internal(p), self.receipt(p, None)?)?)
@@ -412,7 +411,9 @@ fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
 fn open_rejects_legacy_layout_and_invalid_journal_evidence() {
     let position = position(1);
     let index = Index::default();
-    let metadata = index.no_op(internal(position)).unwrap().metadata().unwrap();
+    let p = internal(position);
+    let change = index.no_op(p, receipt(&index, p, None).unwrap()).unwrap();
+    let metadata = change.metadata().unwrap();
     let restore = |data| Index::from_metadata(data, external(position), 0, true);
     restore(metadata.clone()).unwrap();
     assert!(restore(metadata[1..].to_vec()).is_err());
@@ -483,7 +484,8 @@ fn overwrites_keep_only_fixed_size_evidence_for_completed_intents() {
         for record in commit_records(&tx, write) {
             let p = internal(position(index.position.index + 1));
             let bytes = crate::wire::encode(&record).unwrap();
-            let change = index.journal(p, &bytes, 0, true, &record).unwrap();
+            let fingerprint = receipt(&index, p, Some(&bytes)).unwrap();
+            let change = index.journal(p, fingerprint, 0, true, &record).unwrap();
             metadata.extend(change.metadata().unwrap());
             for row in &change.rows {
                 latest.insert(row.key.clone(), row.commit_time);
