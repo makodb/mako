@@ -39,6 +39,7 @@ fn config(root: &Path, raft: bool) -> Config {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let listen = socket.local_addr().unwrap().to_string();
         cfg.replication = Some(node::ReplicaConfig {
+            promotion: Default::default(),
             group: 77,
             id: 7,
             listen: listen.clone(),

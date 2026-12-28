@@ -266,6 +266,8 @@ fn replica_commands_preserve_registry_and_raft_cas() {
                         voters: vec![],
                         learners: vec![],
                         removed: vec![],
+                        promotion: Default::default(),
+                        learner_status: vec![],
                     })?
                 }
                 manager::registry::CHANGE => {

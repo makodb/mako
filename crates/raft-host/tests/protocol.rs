@@ -12,6 +12,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "test-hooks")]
+#[path = "protocol/promotion.rs"]
+mod promotion;
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 fn change(host: &Host, request: MembershipChange) -> raft_host::Proposal {
@@ -19,7 +23,7 @@ fn change(host: &Host, request: MembershipChange) -> raft_host::Proposal {
     loop {
         match host.change_membership(host.status().term, request.clone()) {
             Ok(proposal) => return proposal,
-            Err(AdmissionError::MembershipPending | AdmissionError::LearnerNotCaughtUp) => {
+            Err(AdmissionError::MembershipPending | AdmissionError::LearnerNotCaughtUp(_)) => {
                 assert!(
                     Instant::now() < deadline,
                     "membership admission timed out: {:?}",
@@ -63,7 +67,8 @@ fn live_membership_growth_shrink_snapshot_and_restart() {
     assert_eq!(host.status().membership.learners.len(), 1);
     assert!(matches!(
         host.change_membership(host.status().term, MembershipChange::Promote(4)),
-        Err(AdmissionError::LearnerNotCaughtUp)
+        Err(AdmissionError::LearnerNotCaughtUp(gap))
+            if gap.id == 4 && gap.offline && gap.entries_behind > 0 && gap.bytes_behind > 0
     ));
     let write = host
         .propose(host.status().term, b"before-join".to_vec())
@@ -1879,10 +1884,14 @@ fn late_learner(compact: bool) {
     first.shutdown();
     second.read_barrier(second.status().term,Duration::from_secs(5)).unwrap();
     assert_eq!(change(&second,MembershipChange::AddLearner(all[2].clone())).wait(Duration::from_secs(5)),ProposalStatus::Applied);
+    let added_at = second.status().membership.index;
     if compact {second.checkpoint().unwrap();}
     let third=start(3);
     assert_eq!(change(&second,MembershipChange::Promote(3)).wait(Duration::from_secs(5)),ProposalStatus::Applied);
     until(||third.status().membership.is_voter(3));
     assert_eq!(third.status().membership.removed,vec![1]);
+    let installed = third.status().checkpoint.index;
+    assert!(installed > 0);
+    assert_eq!(installed >= added_at, compact);
     second.shutdown();third.shutdown();
 }

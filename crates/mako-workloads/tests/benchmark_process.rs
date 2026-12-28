@@ -100,6 +100,7 @@ fn two_replicated_shards_run_native_tpcc_and_retain_committed_order_counts() {
                 volatile: false,
                 replica_groups: groups.clone(),
                 replication: Some(ReplicaConfig {
+                    promotion: Default::default(),
                     group: owner as u64 + 700,
                     id: replica as u16 + 1,
                     listen: addresses[index + 6].clone(),

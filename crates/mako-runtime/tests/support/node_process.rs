@@ -78,6 +78,15 @@ impl Process {
             self.address
         );
     }
+    #[cfg(all(unix, feature = "logging"))]
+    pub fn reload_promotion(&self, config: &Config) {
+        std::fs::write(&self.config, serde_json::to_vec(config).unwrap()).unwrap();
+        // SAFETY: signal only the child owned by this fixture.
+        assert_eq!(
+            unsafe { libc::kill(self.child.id() as i32, libc::SIGHUP) },
+            0
+        );
+    }
     pub fn stop(&mut self) {
         self.child.stdin.take();
         let deadline = Instant::now() + Duration::from_secs(10);

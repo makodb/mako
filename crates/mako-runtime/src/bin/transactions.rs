@@ -28,7 +28,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown argument: {argument}").into()),
         }
     }
-    let file: transactions::File = configuration::read(path.ok_or("provide --config FILE")?)?;
+    let path = path.ok_or("provide --config FILE")?;
+    let file: transactions::File = configuration::read(&path)?;
     let encoded = print
         .then(|| serde_json::to_string_pretty(&file))
         .transpose()?;
@@ -37,7 +38,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("{encoded}");
         return Ok(());
     }
-    process::run(
+    process::run_with_reload(
         configs,
         Options {
             startup_timeout_seconds: settings.timeout_seconds,
@@ -47,6 +48,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             owner: Some(0),
             done_marker: "MAKO_TRANSACTIONS_DONE",
         },
+        Some(&|| {
+            let file: transactions::File = configuration::read(&path)?;
+            Ok(file.node.into_iter().chain(file.nodes).collect())
+        }),
         |host, config, stop| {
             let stats = transactions::run(host, config, &settings, stop)?;
             println!(

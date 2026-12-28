@@ -285,6 +285,7 @@ struct Mode {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RaftFile {
+    promotion: Option<mako_runtime::replication::PromotionLimits>,
     site: RaftSites,
     process: BTreeMap<String, String>,
     host: BTreeMap<String, String>,
@@ -308,9 +309,23 @@ pub fn convert(
     let owners = topology.owners(options.owners.as_deref(), options.site.as_deref())?;
     let selected = topology.replica(options.site.as_deref())?;
     let mut fragments: BTreeMap<u32, RaftFile> = BTreeMap::new();
+    let mut promotions = BTreeMap::new();
     let mut notices = Vec::new();
     for (owner, path) in options.raft_files {
         let document: RaftFile = read(&path)?;
+        if let Some(limits) = document.promotion {
+            if !options.replicated || owner.is_some_and(|id| !owners.contains(&id)) {
+                return Err(invalid("promotion limits require a local Raft group"));
+            }
+            for &id in owners.iter().filter(|&&id| owner.is_none_or(|o| o == id)) {
+                if promotions
+                    .insert(id, limits)
+                    .is_some_and(|old| old != limits)
+                {
+                    return Err(invalid("conflicting Raft promotion limits"));
+                }
+            }
+        }
         if let Some(mode) = document.mode {
             if mode.ab != "raft" {
                 return Err(invalid("native replication supports only Raft"));
@@ -458,6 +473,7 @@ pub fn convert(
         });
         let replication = if let Some(peers) = raft.remove(&owner) {
             Some(ReplicaConfig {
+                promotion: promotions.remove(&owner).unwrap_or_default(),
                 group: u64::from(owner) + 1,
                 id: selected as u16 + 1,
                 listen: peers[selected].address.clone(),

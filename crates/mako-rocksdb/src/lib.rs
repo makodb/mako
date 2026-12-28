@@ -12,6 +12,8 @@ mod batch;
 mod error;
 mod options;
 mod replication;
+#[cfg(feature = "rocksdb-engine")]
+pub use mako_runtime::replication::{LearnerStatus, PromotionLimits};
 pub use replication::{
     MembershipChange, ReplicaPeer, ReplicaStatus, ReplicaWatch, ReplicationOptions,
 };
@@ -116,7 +118,14 @@ impl OptimisticTransactionDB {
         }
         self.backend.check_authority(timeout)
     }
-    /// Compare committed membership and term before admission. A timeout is
+    /// Replace the local promotion limits. For a shared journal use
+    /// `DatabaseGroup::set_promotion_limits` on the group owner.
+    #[cfg(feature = "rocksdb-engine")]
+    pub fn set_promotion_limits(&self, limits: PromotionLimits) -> Result<()> {
+        self.backend.set_promotion_limits(limits)
+    }
+    /// Compare committed membership and term before admission. A promotion
+    /// waits for its learner within the same timeout. A timeout after admission is
     /// uncertain: inspect membership before retrying the same desired change.
     /// Grouped application handles cannot change shared Raft membership.
     pub fn change_membership(

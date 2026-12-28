@@ -222,6 +222,7 @@ pub enum Replica {
         #[command(flatten)]
         mutation: Mutation,
     },
+    /// Wait for promotion until --timeout-ms. Interrupting the wait leaves the durable intent pending.
     Promote {
         owner: u32,
         id: u16,

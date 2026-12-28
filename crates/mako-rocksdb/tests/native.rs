@@ -18,6 +18,8 @@ use std::{
 
 #[path = "../../mako-runtime/tests/support/manager_process.rs"]
 mod manager_process;
+#[path = "native/promotion.rs"]
+mod promotion;
 
 struct Directory(PathBuf);
 impl Directory {
@@ -287,6 +289,7 @@ fn config(
         let address = addresses(1).remove(0);
         cfg.persistence = None;
         cfg.replication = Some(ReplicaConfig {
+            promotion: Default::default(),
             group: 700 + owner as u64,
             id: 1,
             listen: address.clone(),
@@ -688,6 +691,7 @@ fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
         }
         cfg.persistence = None;
         cfg.replication = Some(ReplicaConfig {
+            promotion: Default::default(),
             group: 777,
             id: i as u16 + 1,
             listen: rafts[i].clone(),

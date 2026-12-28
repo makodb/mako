@@ -387,6 +387,7 @@ fn stopped_raft_replica_replays_its_own_log_and_rejoins() {
     let mut c = config(root);
     c.persistence = None;
     c.replication = Some(mako_runtime::node::ReplicaConfig {
+        promotion: Default::default(),
         directory: root.to_owned(),
         group: 91,
         id: 3,

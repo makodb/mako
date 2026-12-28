@@ -404,6 +404,7 @@ fn daemon_cli_replicated_follower_status_and_leader_failover() {
             create: true,
             manifest: manifest.clone(),
             replication: Some(manager::Replication {
+                promotion: Default::default(),
                 group: 7788,
                 id: i as u16 + 1,
                 listen: rafts[i].clone(),

@@ -10,6 +10,8 @@ pub use raft_store::journal::JournalPlacement;
 mod membership;
 mod membership_core;
 pub use membership::{Membership, MembershipChange};
+mod promotion;
+pub use promotion::{LearnerStatus, PromotionLimits};
 mod runtime;
 mod snapshot;
 mod transport;
@@ -81,6 +83,7 @@ pub struct Config {
     pub election_timeout: Duration,
     pub heartbeat_interval: Duration,
     pub rpc_timeout: Duration,
+    pub promotion: PromotionLimits,
     pub max_command_bytes: usize,
     pub snapshot_chunk_bytes: usize,
     pub queue_capacity: usize,
@@ -101,6 +104,7 @@ impl Default for Config {
             election_timeout: Duration::from_secs(3),
             heartbeat_interval: Duration::from_millis(40),
             rpc_timeout: Duration::from_secs(1),
+            promotion: PromotionLimits::default(),
             max_command_bytes: MAX_COMMAND_BYTES,
             snapshot_chunk_bytes: 1 << 20,
             queue_capacity: 1024,
@@ -111,6 +115,9 @@ impl Default for Config {
 #[derive(Clone, Debug, Default)]
 pub struct Status {
     pub membership: Membership,
+    pub promotion: PromotionLimits,
+    /// Only the leader has current-term observations about learner replication.
+    pub learners: Vec<LearnerStatus>,
     pub term: u64,
     pub leader: Option<u16>,
     pub is_leader: bool,
@@ -146,7 +153,7 @@ pub enum AdmissionError {
     Unavailable(String),
     TooLarge,
     MembershipPending,
-    LearnerNotCaughtUp,
+    LearnerNotCaughtUp(LearnerStatus),
     InvalidMembership(String),
     /// The event reached admission but its result was lost. It is not abortable.
     Unknown,
@@ -416,7 +423,7 @@ impl Host {
         expected_term: u64,
         change: MembershipChange,
     ) -> Result<Proposal, AdmissionError> {
-        self.submit_membership(expected_term, None, change)
+        self.submit_membership(expected_term, None, change, None)
     }
     /// Compare the committed configuration index at serialized admission.
     pub fn change_membership_at(
@@ -425,13 +432,14 @@ impl Host {
         expected_index: u64,
         change: MembershipChange,
     ) -> Result<Proposal, AdmissionError> {
-        self.submit_membership(expected_term, Some(expected_index), change)
+        self.submit_membership(expected_term, Some(expected_index), change, None)
     }
     fn submit_membership(
         &self,
         expected_term: u64,
         expected_index: Option<u64>,
         change: MembershipChange,
+        deadline: Option<Instant>,
     ) -> Result<Proposal, AdmissionError> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.shared
@@ -440,10 +448,17 @@ impl Host {
                 term: expected_term,
                 expected_index,
                 change,
+                deadline,
                 reply,
             })
             .map_err(|_| AdmissionError::Unavailable("admission queue unavailable".into()))?;
-        receiver.recv().unwrap_or(Err(AdmissionError::Unknown))
+        if let Some(deadline) = deadline {
+            receiver
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or(Err(AdmissionError::Unknown))
+        } else {
+            receiver.recv().unwrap_or(Err(AdmissionError::Unknown))
+        }
     }
 
     /// Confirms a fresh current-term quorum after this invocation, then waits

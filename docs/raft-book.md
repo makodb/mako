@@ -1143,9 +1143,18 @@ and [host details](dev/raft_live_membership.md). The separate RocksDB/Raft servi
 and C++ shell are retired.
 
 One configuration change commits under the old voters before it activates.
-Learners must catch up before promotion. Changes clear old read/quorum evidence,
-retire removed IDs and survive checkpoint/restart. Original bootstrap membership
-is part of the atomic RocksDB log identity. A newer-configuration admission path
+A new learner starts from a snapshot. It must acknowledge at least the entry
+that added it. The leader must receive that acknowledgement in its current
+term and within the last election timeout. The remaining log, including
+uncommitted entries, must fit both
+[promotion limits](mako-book.md#promotion-limits-and-status). By default
+these are 10,000 entries and 16 MiB of payloads. Setting either to zero
+requires the exact tip. The new voter copies any remaining entries.
+When one voter grows to two, the next commit needs both replicas.
+
+Changes clear old read/quorum evidence, retire removed IDs and survive
+checkpoint/restart. Original bootstrap membership is part of the atomic
+RocksDB log identity. A newer-configuration admission path
 lets later replicas catch up after all original voters have left.
 
 The fixed-membership refinement retains its original API contracts. Core

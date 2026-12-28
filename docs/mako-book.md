@@ -288,6 +288,10 @@ changes, learner promotion, delayed/repeated messages, snapshots and restart.
 The bridges use permanent server identities, preserve configuration payloads and
 bind acknowledgements to earlier sends. Learner/outgoing-peer batches are captured
 by executable verified code. Term-only replies confer no log-prefix credit.
+Promotion carries over the prefix the learner actually acknowledged. The
+safety argument permits a shorter prefix and counts only confirmed voter
+matches toward later commits. Separate admission checks bound the remaining
+work and the age of the last acknowledgement.
 Membership-history recovery preserves a durable vote after the candidate leaves
 the voter set. The original fixed-membership theorem remains verified.
 
@@ -303,10 +307,13 @@ The isolated gate is `python3 scripts/raft_membership_proof.py --cpus 32` after
 source baseline plus reviewed patches and verifies the pure specification before
 importing it. No unverified export cache or access to a private repository is
 required. CI selects this gate on Raft changes, independently of the five-minute
-upper check. Qualification on four CPUs took 157.134 seconds: 617 specification,
+upper check. The original four-CPU qualification took 157.134 seconds with 617 specification,
 543 concrete-core and 18 host obligations, plus 33 semantic negative controls.
-The controls include fabricated delivery, wrong routing, false no-op histories,
-incorrect learner copies and a reject-all capture. No new trusted body was added.
+The current gate requires at least 19 host obligations and checks 44 semantic
+negative controls. These include fabricated delivery, wrong routing, false
+no-op histories, incorrect learner copies and a reject-all capture. Promotion
+controls reject stale terms, absent or expired replies, incomplete snapshots,
+ignored gaps and off-by-one limits. No new trusted body was added.
 The
 [qualification record](testing/protocol-composition-2026-11-30/README.md) identifies
 the source snapshot and checks for each completed proof batch.
@@ -1969,14 +1976,83 @@ joining process listens before it becomes ready to serve transactions.
 Startup checks the reserved replica ID and Raft listener before opening local
 files. A new learner whose seed list makes itself a bootstrap voter is rejected.
 
-Issue a new nonce with current versions and `"change": {"Promote": 4}`.
-Promotion remains pending until Raft confirms catch-up. The manager retries it
-after outages or restart. `"change": {"Remove": 2}` removes replica ID 2.
+The leader sends a snapshot to a new learner, creating the first checkpoint
+if necessary. The learner installs the image and replays the retained log,
+including the change that added it. If compaction overtakes the learner, the
+leader sends a newer image. A partial transfer earns no replication credit.
+
+Issue a new nonce with current versions and `"change": {"Promote": 4}`, or use
+the CLI to observe the current versions and submit the promotion.
+
+```sh
+export MAKO_CLUSTER=example MAKO_ENDPOINTS=127.0.0.1:7000
+mako_admin replica list 0
+mako_admin replica promote 0 4 --request-id 90:2 --timeout-ms 60000
+mako_admin request show 90:2
+```
+
+Promotion waits by default. The CLI prints changes in the learner's gap on
+standard error. Once the manager has accepted the request, a deadline with an
+incomplete receipt gives exit 6. Ctrl-C stops the wait. The manager keeps the
+durable intent and retries it even across restart. Use `request wait 90:2` or
+resubmit the same request ID and contents. `"change": {"Remove": 2}` removes replica ID 2.
 A pending operation blocks other lifecycle or replica operations on that shard;
 independent shards continue. Nonce reuse with changed contents, stale versions,
 reused IDs/endpoints and removing the final voter are rejected. Raft requires
 the old quorum for each change; there is no force-remove path. Learners do not
 raise the quorum. Use separate add/promote steps when increasing replication.
+
+### Promotion limits and status
+
+The leader checks all of the following together when admitting a promotion.
+
+- The learner confirmed a usable prefix in the current term less than one
+  election timeout ago. A new leader needs its own confirmation.
+- The gap from `matched` to the leader's `last` index, including uncommitted
+  entries, is at most `max_entries` (default **10,000**).
+- The payloads in that gap total at most `max_bytes` (default **16 MiB**,
+  16,777,216 bytes). Data commands count their encoded payload, membership
+  changes count the encoded descriptor and no-ops count zero bytes.
+
+Both limits are inclusive. Setting either to zero requires the exact tip
+even for empty entries. Freshness still applies. The new voter copies the
+remaining entries as a voter. Growing one voter to two requires both voters
+for the next commit, so writes can pause while the new voter catches up.
+The voter currently receives one entry per replication RPC. A large number
+of small rows can therefore cause a long pause even when the byte gap is
+small. Lower the entry limit for small rows and the byte limit for large
+rows if the pause matters. A peer can still fail just after replying.
+
+`replica list OWNER` reports `promotion` and one `learner_status` record per
+learner on the leader. Inspect `entries_behind`, `bytes_behind`, `offline`,
+`snapshot_required`, `installing_snapshot` and `ready`. Offline means there
+is no recent qualifying response. A snapshot in flight can overlap this
+state. The byte count is a lower bound if the missing prefix was already
+compacted before the leader started tracking it. Promotion waits for that
+snapshot to finish.
+
+Set the limits under each replica's existing `replication` section. For
+example, to permit at most 500 entries and 4 MiB, use the following fields.
+
+```yaml
+replication:
+  promotion:
+    max_entries: 500
+    max_bytes: 4194304
+```
+
+The active leader applies its local settings. Update every replica so a
+leadership change keeps the same policy. After editing the startup file,
+send SIGHUP to each replicated `mako_node`, `mako_manager`, `mako_transactions`,
+`mako_redis` or `mako_bench` process to reload the two limits. Group and
+replica IDs must still match. Other startup options stay unchanged. A
+benchmark Raft fragment supplied with `-F` accepts the same `promotion`
+mapping at the top level. MongoDB's fixed groups accept
+`makoRaftPromotionMaxEntries` and `makoRaftPromotionMaxBytes` through
+`--setParameter` and `setParameter`. Manager and MongoDB groups retain
+their fixed voter lists.
+
+### Replica identity and recovery
 
 The data endpoint directory has at most 256 lifetime entries per shard, matching
 the transaction descriptor limit. It grows monotonically and retains historical endpoints
@@ -1991,7 +2067,7 @@ Bootstrap membership is created atomically with the common RocksDB log identity.
 Configuration changes use that replicated log. Snapshots and offline engine
 conversion retain membership at their exact committed cut. Restart uses durable
 membership even when the seed file names only removed voters. A later learner
-can join after every original voter has left, through either replay or snapshots.
+can join after every original voter has left using a snapshot and log replay.
 For native RocksDB adoption, all replicas must share the original seed identity;
 copy the original seed user database to a joining replica before opening it.
 Groups originally created empty can join with empty directories.
@@ -2004,10 +2080,10 @@ network assumption.
 Upper-layer Verus checks that reconfiguration admission requires a participating
 shard, no pending operation and the expected configuration index. Completion
 requires a newer committed configuration matching the intended change. Semantic
-negative controls reject stale-index admission and false completion. Raft core
-invariants and the fixed-membership refinement remain separate from these proofs;
-dynamic consensus safety is covered by host tests, not claimed as a new full
-Raft refinement proof. See [host details](dev/raft_live_membership.md) and the
+negative controls reject stale-index admission and false completion. Separate
+Raft proofs cover dynamic consensus safety under the documented host and
+transport contracts. Host tests exercise the adapters. See
+[host details](dev/raft_live_membership.md) and the
 [integration plan](plans/live-replica-membership.md).
 
 
@@ -2261,9 +2337,10 @@ budget to return after Ctrl-C; interrupting a client does not cancel server work
 | `shard list` / `shard show ID` | Inspect durable membership and lifecycle state |
 | `shard add ID ADDRESS [--group GROUP --replica ADDRESS…]` | Reserve a new shard identity and endpoints; the shard process is launched separately |
 | `shard activate ID` / `shard drain ID` / `shard remove ID` | Request lifecycle transitions under the existing manager rules |
-| `replica list OWNER` | Inspect a data shard's authoritative Raft membership and configuration index |
+| `replica list OWNER` | Inspect membership, configuration index, promotion limits and each learner's gap |
 | `replica add-learner OWNER ID RAFT_ADDRESS DATA_ADDRESS` | Reserve and add a learner; launch its process with the matching identity/configuration |
-| `replica promote OWNER ID` / `replica remove OWNER ID` | Request a safe Raft membership transition; catch-up and quorum rules remain server enforced |
+| `replica promote OWNER ID` | Wait up to `--timeout-ms` for promotion and report the gap. Ctrl-C stops waiting |
+| `replica remove OWNER ID` | Request removal under the existing voter quorum |
 | `migration begin TABLE LO_HEX HI_HEX SOURCE DESTINATION` | Move a half-open range; `inf` is the unbounded upper limit and `''` is the empty lower bound |
 | `migration list [--after GENERATION --limit N]` / `migration status CLIENT:SEQUENCE` | Read retained migration state without recording administrative delivery; `next` gives the next page cursor |
 | `migration abort CLIENT:SEQUENCE` | Request abort before publication; a committed migration cannot be undone |
@@ -2552,9 +2629,10 @@ transaction listeners. `Options::set_replication` enables this mode on the norma
 There is no database client connection or child-process launcher.
 
 ```rust,ignore
-use mako_rocksdb::{Options, ReplicaPeer, ReplicationOptions, DB};
+use mako_rocksdb::{Options, PromotionLimits, ReplicaPeer, ReplicationOptions, DB};
 let mut options = Options::default();
 options.create_if_missing(true);
+options.set_promotion_limits(PromotionLimits::default());
 options.set_replication(ReplicationOptions {
     group_id: 42,
     replica_id: 1,
@@ -2589,11 +2667,21 @@ retain the application's durable claim and idempotency protocol. Resolve an
 unknown commit by its saved transaction ID, never by submitting its body again.
 
 `change_membership(term, membership_index, change, timeout)` uses compare-and-set
-admission for an unmanaged embedded group. Add a learner, wait for catch-up,
-promote it, then remove the old voter. Promotion requires the existing Raft
-catch-up checks. Removed IDs cannot be reused. A timeout can mean an uncertain
-outcome: inspect committed membership before retrying. Manager-owned shards
-continue using manager membership intents and cannot bypass them through this API.
+admission for an unmanaged embedded group. Add a learner, call `Promote` with
+the new membership index and remove the old voter only after promotion. The
+call shares one deadline across readiness and application. A readiness timeout
+returns `Busy` with the gap. A term change requires a new authority check.
+`Incomplete` means the proposal may have taken effect. Inspect committed
+membership before retrying. Removed IDs cannot be reused. Manager-owned
+shards continue using manager membership intents.
+
+On the leader, `db.replica_status()?.learner_status` shows the current gaps.
+Use `db.set_promotion_limits(PromotionLimits { max_entries: 500, max_bytes: 4 << 20 })?`
+to change both limits live. For a shared journal use `GroupOptions::promotion`
+at open and `DatabaseGroup::set_promotion_limits` on the group owner. Individual
+database handles cannot change the group's limits. The
+[promotion rules](#promotion-limits-and-status) apply on every path. Set the
+new limits in the opening options too if they should survive restart.
 
 New empty groups may bootstrap directly. Existing native RocksDB images must
 have identical original rows on every replica. Existing **local Mako journals

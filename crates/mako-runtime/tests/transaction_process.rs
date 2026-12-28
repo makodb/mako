@@ -194,6 +194,7 @@ fn replicated_shards_run_transaction_example() {
             config.replica_groups = groups.clone();
             config.volatile = false;
             config.replication = Some(ReplicaConfig {
+                promotion: Default::default(),
                 group: owner as u64 + 900,
                 id: replica as u16 + 1,
                 listen: addresses[index + 6].clone(),

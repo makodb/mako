@@ -149,6 +149,8 @@ impl LocalHost {
         .map_err(storage)?;
         let status = Status {
             membership: Default::default(),
+            promotion: Default::default(),
+            learners: Vec::new(),
             term: 1,
             leader: Some(0),
             is_leader: true,

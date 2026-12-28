@@ -41,9 +41,35 @@ CONTROLS = [
     ('current-term-commit', 'host', 'src/membership_core.rs',
      'a.committed_term != a.current || a.pending', 'a.pending', 'membership_core', 'admit'),
     ('promotion-term', 'host', 'src/membership_core.rs',
-     '{ current == captured && matched >= last }', '{ matched >= last }', 'membership_core', 'learner_ready'),
+     'p.captured != p.current || ', '', 'membership_core', 'learner_ready'),
     ('promotion-prefix', 'host', 'src/membership_core.rs',
-     '{ current == captured && matched >= last }', '{ current == captured }', 'membership_core', 'learner_ready'),
+     'p.last - p.matched <= p.max_entries', 'true', 'membership_core', 'learner_ready'),
+    ('promotion-bytes', 'host', 'src/membership_core.rs',
+     'p.bytes <= p.max_bytes as u128', 'true', 'membership_core', 'learner_ready'),
+    ('promotion-unanswered', 'host', 'src/membership_core.rs',
+     'None => return false,', 'None => 0,', 'membership_core', 'learner_ready'),
+    ('promotion-offline', 'host', 'src/membership_core.rs',
+     'age < p.timeout_ns', 'true', 'membership_core', 'learner_ready'),
+    ('promotion-snapshot', 'host', 'src/membership_core.rs',
+     'p.snapshot_required || ', '', 'membership_core', 'learner_ready'),
+    ('promotion-before-admission', 'host', 'src/membership_core.rs',
+     'p.matched < p.admitted || ', '', 'membership_core', 'learner_ready'),
+    ('promotion-expired-at-timeout', 'host', 'src/membership_core.rs',
+     'age < p.timeout_ns', 'age <= p.timeout_ns', 'membership_core', 'learner_ready'),
+    ('promotion-entry-boundary', 'host', 'src/membership_core.rs',
+     'p.last - p.matched <= p.max_entries', 'p.last - p.matched < p.max_entries',
+     'membership_core', 'learner_ready'),
+    ('promotion-byte-boundary', 'host', 'src/membership_core.rs',
+     'p.bytes <= p.max_bytes as u128', 'p.bytes < p.max_bytes as u128',
+     'membership_core', 'learner_ready'),
+    ('promotion-entry-over-limit', 'host', 'src/membership_core.rs',
+     'p.last - p.matched <= p.max_entries', '(p.last - p.matched) as u128 <= p.max_entries as u128 + 1',
+     'membership_core', 'learner_ready'),
+    ('promotion-byte-over-limit', 'host', 'src/membership_core.rs',
+     'p.bytes <= p.max_bytes as u128', 'p.bytes <= p.max_bytes as u128 + 1',
+     'membership_core', 'learner_ready'),
+    ('promotion-zero-byte-limit', 'host', 'src/membership_core.rs',
+     '&& (p.max_bytes > 0 || p.last == p.matched)', '', 'membership_core', 'learner_ready'),
     ('learner-reply-term', 'host', 'src/membership_core.rs',
      '{ leader && captured == current && reply == current && accepted && end <= last }',
      '{ leader && captured == current && accepted && end <= last }', 'membership_core', 'learner_reply'),
@@ -146,6 +172,10 @@ def audit(manifest):
     callsites = {
         'src/lib.rs': ('mod membership_core;',),
         'src/runtime_membership.rs': ('policy::admit(', 'policy::learner_ready(', 'policy::learner_reply(',
+            'if !status.ready {', 'reply_age_ns: age.map(|a| a.as_nanos())',
+            'timeout_ns: self.cfg.election_timeout.as_nanos()', 'admitted: p.admitted,',
+            'max_entries: self.cfg.promotion.max_entries,', 'max_bytes: self.cfg.promotion.max_bytes,',
+            'self.learner_log.update(&self.core)?;', 'progress.answered = Some(received);',
             'policy::install(', 'self.core.install_voters(', 'raft_core::send_capture::capture(',
             'raft_core::send_capture::notice(', 'self.membership.successor(&next, position)?;',
             'for index in first..=self.core.commit_index_'),
@@ -294,7 +324,7 @@ def main():
             if core.returncode or problems:
                 raise RuntimeError(str(problems))
             result = invoke('host', verify + ['--no-cheating', str(HOST/'verification/membership.rs'), *imports])
-            upper.validate_proof(result, minimum=18)
+            upper.validate_proof(result, minimum=19)
 
             def control(item):
                 label, component, file, old, new, module, function = item

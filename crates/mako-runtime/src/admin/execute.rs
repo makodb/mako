@@ -125,9 +125,49 @@ fn pending(e: Failure, data: Value) -> Failure {
 }
 fn wait_receipt(client: &Client<'_>, id: Id, mut receipt: Receipt) -> Result<Value, Failure> {
     let original = receipt.request.clone();
+    let mut last_gap = None;
+    let mut next_probe = std::time::Instant::now();
     while !receipt.complete {
-        client.pause().map_err(|e| pending(e, json!(receipt)))?;
-        let registry = client.registry().map_err(|e| pending(e, json!(receipt)))?;
+        if let Action::Replica {
+            id: owner,
+            change: ReplicaChange::Promote(peer),
+            ..
+        } = original.action
+        {
+            // A status lookup needs a fresh Raft barrier. Keep time for the
+            // manager receipt even during a shard election or lost reply.
+            let now = std::time::Instant::now();
+            if now >= next_probe {
+                let budget = client.deadline.saturating_duration_since(now) / 2;
+                let probe = Client {
+                    deadline: now + budget.min(std::time::Duration::from_secs(1)),
+                    ..*client
+                };
+                if let Ok(report) = probe.replicas(owner) {
+                    if let Some(gap) = report.learner_status.into_iter().find(|p| p.id == peer) {
+                        if last_gap != Some(gap) {
+                            let _ = writeln!(
+                                std::io::stderr(),
+                                "learner {peer} is {} entries and {}{} bytes behind (offline={}, snapshot_required={}, installing_snapshot={})",
+                                gap.entries_behind, if gap.snapshot_required { "at least " } else { "" },
+                                gap.bytes_behind, gap.offline, gap.snapshot_required, gap.installing_snapshot
+                            );
+                            last_gap = Some(gap);
+                        }
+                    }
+                }
+                next_probe = now + std::time::Duration::from_millis(500);
+            }
+        }
+        let on_error = |error| {
+            let mut data = json!(receipt);
+            if let Some(gap) = last_gap {
+                data["learner_status"] = json!(gap);
+            }
+            pending(error, data)
+        };
+        client.pause().map_err(on_error)?;
+        let registry = client.registry().map_err(on_error)?;
         receipt = registry
             .receipts
             .get(&(id.client, id.sequence))
@@ -236,7 +276,15 @@ fn submit(client: &Client<'_>, cli: &Cli, request: Intent) -> Result<Value, Fail
                 )
                 .with_data(json!({"request_id":id.to_string(),"retry":saved})));
             }
-            if cli.wait {
+            if cli.wait
+                || matches!(
+                    expected.action,
+                    Action::Replica {
+                        change: ReplicaChange::Promote(_),
+                        ..
+                    }
+                )
+            {
                 wait_receipt(client, id, receipt)
             } else {
                 value(receipt)

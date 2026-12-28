@@ -389,6 +389,7 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
         migration: false,
         initial: Vec::new(),
         replication: Some(ReplicaConfig {
+            promotion: Default::default(),
             group: 40,
             id: 1,
             listen: raft_address.clone(),

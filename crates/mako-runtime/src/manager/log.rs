@@ -160,6 +160,13 @@ pub(super) struct Log {
     machine: Arc<Machine>,
 }
 impl Log {
+    pub fn set_promotion_limits(&self, limits: crate::replication::PromotionLimits) -> Result<()> {
+        match &self.host {
+            Host::Raft(host) => host.set_promotion_limits(limits.into()).map_err(host_error),
+            Host::Local(_) => Err(invalid("manager has no Raft group")),
+        }
+    }
+
     pub fn start(config: &Config) -> Result<Arc<Self>> {
         let identity =
             crate::wire::encode(&(b"MAKO-MANAGER-2", &config.cluster, &config.manifest))?;
@@ -179,6 +186,7 @@ impl Log {
             Host::Raft(
                 raft_host::Host::start(
                     raft_host::Config {
+                        promotion: replica.promotion.into(),
                         group: replica.group,
                         initial_state,
                         node: replica.id,

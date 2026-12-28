@@ -138,10 +138,12 @@ impl Peers {
         &self,
         path: &Path,
         name: &str,
+        promotion: raft_host::PromotionLimits,
     ) -> Result<Arc<Store>, Box<dyn std::error::Error>> {
         let group = self.identity(path, name)?;
         let config = raft_host::Config {
             group,
+            promotion,
             node: self.local,
             peers: self
                 .endpoints

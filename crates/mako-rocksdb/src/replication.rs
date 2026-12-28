@@ -79,6 +79,11 @@ pub struct ReplicaStatus {
     pub membership_index: u64,
     pub voters: Vec<u16>,
     pub learners: Vec<u16>,
+    /// Observed by the current leader. Follower observations are empty.
+    #[cfg(feature = "rocksdb-engine")]
+    pub learner_status: Vec<crate::LearnerStatus>,
+    #[cfg(feature = "rocksdb-engine")]
+    pub promotion: Option<crate::PromotionLimits>,
     pub removed: Vec<u16>,
 }
 impl ReplicaStatus {

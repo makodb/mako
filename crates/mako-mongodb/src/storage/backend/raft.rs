@@ -178,6 +178,12 @@ impl Database {
 }
 
 impl Group {
+    pub(crate) fn set_promotion_limits(&self, limits: raft_host::PromotionLimits) -> Result<()> {
+        self.host
+            .set_promotion_limits(limits)
+            .map_err(|e| Error::Storage(e.to_string()))
+    }
+
     pub(super) fn read_generation(&self) -> Result<RwLockReadGuard<'_, ()>> {
         self.machine
             .generation

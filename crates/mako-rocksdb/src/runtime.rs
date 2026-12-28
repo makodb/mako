@@ -214,6 +214,7 @@ impl DB {
                 .expect("validated local replica");
             config.persistence = None;
             config.replication = Some(mako_runtime::node::ReplicaConfig {
+                promotion: options.promotion,
                 group: replication.group_id,
                 id: replication.replica_id,
                 listen: peer.raft_address.clone(),
@@ -420,6 +421,15 @@ impl Drop for NodeOwner {
 }
 struct Native(Arc<Shared>);
 impl Backend for Native {
+    fn set_promotion_limits(&self, limits: PromotionLimits) -> Result<()> {
+        if matches!(self.0.owner, Owner::Group(_)) {
+            return Err(Error::unsupported(
+                "use the group owner to set shared promotion limits",
+            ));
+        }
+        self.0.node.set_promotion_limits(limits).map_err(convert)
+    }
+
     fn replica_status(&self) -> Result<ReplicaStatus> {
         let observed = self.0.node.store.log.replica_status(self.0.config.owner);
         let healthy = self.0.node.health().is_ok();
@@ -444,6 +454,8 @@ impl Backend for Native {
             membership_index: status.membership.index,
             voters: status.membership.voters.iter().map(|p| p.id).collect(),
             learners: status.membership.learners.iter().map(|p| p.id).collect(),
+            learner_status: status.learners.into_iter().map(Into::into).collect(),
+            promotion: Some(status.promotion.into()),
             removed: status.membership.removed,
         })
     }

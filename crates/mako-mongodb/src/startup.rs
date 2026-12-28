@@ -29,7 +29,11 @@ impl Startup {
         &self,
     ) -> Result<std::sync::Arc<crate::storage::Store>, Box<dyn std::error::Error>> {
         match (&self.peers, &self.replica_set) {
-            (Some(peers), Some(name)) => peers.open(std::path::Path::new(&self.dbpath), name),
+            (Some(peers), Some(name)) => peers.open(
+                std::path::Path::new(&self.dbpath),
+                name,
+                self.limits.promotion(),
+            ),
             (None, Some(name)) if self.router.is_some() => Ok(
                 crate::storage::Store::open_config_server(&self.dbpath, name)?,
             ),

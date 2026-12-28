@@ -16,12 +16,37 @@ persistence; wait for `ProposalStatus::Applied` to establish successful completi
 A timeout or Unknown does not cancel a proposal. Inspect membership before retry.
 
 `status().membership` reports voters, learners, removed IDs and the committed
-configuration index. The majority contains voters only. Promotion requires the
-learner to acknowledge the leader's whole log in the current term. One
+configuration index. The majority contains voters only. One
 configuration entry may be uncommitted, and a new leader must commit its
 current-term no-op before admitting a change. The old configuration commits the
 change; it activates before the next protocol event. These rules follow the
 single-member approach in [etcd Raft's implementation notes](https://github.com/etcd-io/raft/blob/main/README.md).
+
+The leader exposes `status().learners` and `status().promotion`. A learner needs
+an accepted current-term reply through its addition less than one configured
+election timeout ago. Its missing suffix, through the last uncommitted entry,
+must fit both inclusive `Config::promotion` limits. Defaults are 10,000 entries
+and 16 MiB of command payloads. Either zero requires an exact match.
+`Host::set_promotion_limits` updates the pair locally in the serialized loop.
+Each leader uses its own limits. A refusal includes the gap, freshness and
+snapshot state. `change_membership_at_until` waits for known admission
+refusals on promotion and preserves the requested term and index. Use the
+remaining time on the same deadline to wait for application.
+
+On a managed replica, status reads use a separate bounded worker and the
+same fresh Raft read barrier. A manager awaiting a status reply can therefore
+finish the read while a membership change is calling back into that manager
+to check the durable receipt. All membership changes and lifecycle requests
+stay on the serialized worker.
+
+During a leadership term with learners, a deque of cumulative payload sizes
+indexes the retained log. The host initializes it once, extends it on append,
+trims it on compaction and discards it on stepdown or removal of the last
+learner. Acknowledgements retain the byte total captured at send time.
+Subtracting two totals gives the gap without rescanning the log. A 128-bit
+total accommodates up to `u64::MAX` entries of at most `u64::MAX` bytes each.
+Missing bytes from before the initial checkpoint are unknown, so a learner
+below that checkpoint reports a lower bound and needs a snapshot.
 
 Every transition clears previous heartbeat/read evidence and transport
 correlations. Old worker replies carry the old configuration index and cannot
@@ -35,6 +60,11 @@ learns the committed removal can leave that survivor waiting for the old quorum.
 
 Start a new replica with a fresh permanent ID and directory. Supply the original
 bootstrap voter seeds, excluding the new ID. It cannot campaign before promotion.
+An empty learner rejects the leader's tip probe. The leader reuses a checkpoint
+or creates the first one, then sends the retained suffix. A completed snapshot
+confirms only its own cut. A newer cut overtaking the learner triggers another
+installation. Replies before replaying the learner's addition cannot authorize
+promotion. Only the confirmed prefix enters voter progress upon promotion.
 Learners receive entries and snapshots without contributing to quorum. Inbound
 traffic carries the sender's committed configuration index. A replica may accept
 a leader/candidate from a newer configuration even when its bootstrap list never
@@ -65,13 +95,15 @@ wire versions are not upgraded. The current development contract requires fresh
 compatible logs; ordinary native RocksDB user-file adoption remains supported.
 For a group adopted from preexisting user rows, joining replicas need the same
 original seed data so their initial-state identity matches. Empty-created groups
-can add empty replicas and catch up entirely through the log or snapshots.
+can add empty replicas and catch up through snapshot installation and log replay.
 
 ## Verification scope
 
-Core invariant verification covers the explicit admission methods. The existing
-Raft refinement proves fixed membership; it does not prove the dynamic host
-protocol. Its original fixed-membership API contracts and tests remain intact.
+Core invariant verification covers the explicit admission methods. The
+[dynamic-history theorem](../developer/upper-layer-contracts.md#dynamic-raft-histories-and-production-correspondence)
+uses authenticated match evidence and serialized one-voter changes. It permits
+promotion short of the tip. The verified host policy checks readiness separately.
+The fixed-membership API contracts and tests remain intact.
 Separate host tests cover growth, shrink, loss of quorum, failover, stale read
 authority, removed nodes, CAS, late joins after all original voters leave,
 checkpoint transfer, restart and offline conversion. Upper-layer Verus targets

@@ -587,7 +587,11 @@ The remaining boundary contracts are explicit:
 - **Bootstrap.** Every group uses one initial configuration and data identity;
   nodes start from the corresponding initial state or a previously durable cut.
   Admission/descriptor checks enforce serialized one-member transitions, valid
-  nonempty voter sets, caught-up current-term promotion and no identity reuse.
+  nonempty voter sets, current-term learner acknowledgements within the election
+  timeout, bounded entry and byte gaps at promotion, and no identity reuse.
+  Promotion preserves only the acknowledged prefix. The safety theorem permits
+  a prefix shorter than the leader's log. The host supplies the observation
+  time, prefix payload totals and snapshot state to the verified policy.
 
 The theorem is consensus safety under these contracts. It does not verify RocksDB,
 SRPC, the host queue/codec implementation, state-machine row application, dynamic

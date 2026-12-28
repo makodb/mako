@@ -214,7 +214,12 @@ pub(crate) fn peer_thread(
                 }
                 if let Some(tag) = tag {
                     if tx
-                        .send(Message::Network(membership_index, tag, result))
+                        .send(Message::Network(
+                            membership_index,
+                            tag,
+                            result,
+                            std::time::Instant::now(),
+                        ))
                         .is_err()
                     {
                         break;

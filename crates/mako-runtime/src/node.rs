@@ -28,6 +28,8 @@ pub struct ReplicaPeer {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplicaConfig {
+    #[serde(default)]
+    pub promotion: crate::replication::PromotionLimits,
     pub group: u64,
     pub id: u16,
     pub listen: String,
@@ -153,6 +155,7 @@ impl Config {
                 sync_writes: c.sync_writes,
             })),
             (None, Some(c)) => Ok(crate::log::Mode::Raft(raft_host::Config {
+                promotion: c.promotion.into(),
                 group: c.group,
                 node: c.id,
                 listen: c.listen.clone(),
@@ -354,6 +357,9 @@ impl Handle {
         change: crate::replication::ReplicaChange,
         timeout: std::time::Duration,
     ) -> Result<()> {
+        let deadline = std::time::Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "membership deadline overflow"))?;
         if self.store.membership.get().is_some() || self.store.migration || timeout.is_zero() {
             return Err(Error::new(
                 ErrorCode::Invalid,
@@ -378,16 +384,16 @@ impl Handle {
             }
         };
         let proposal = host
-            .change_membership_at(term, index, change)
+            .change_membership_at_until(term, index, change, deadline)
             .map_err(|error| {
-                let code = if matches!(error, raft_host::AdmissionError::Unknown) {
-                    ErrorCode::Unknown
-                } else {
-                    ErrorCode::Busy
+                let code = match error {
+                    raft_host::AdmissionError::Unknown => ErrorCode::Unknown,
+                    raft_host::AdmissionError::NotLeader { .. } => ErrorCode::RouteChanged,
+                    _ => ErrorCode::Busy,
                 };
-                Error::new(code, format!("membership admission: {error:?}"))
+                Error::new(code, format!("membership admission: {error}"))
             })?;
-        match proposal.wait(timeout) {
+        match proposal.wait(deadline.saturating_duration_since(std::time::Instant::now())) {
             raft_host::ProposalStatus::Applied => Ok(()),
             raft_host::ProposalStatus::Discarded => Err(Error::new(
                 ErrorCode::Conflict,

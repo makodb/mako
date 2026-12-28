@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 #[path = "runtime_membership.rs"]
 mod membership_runtime;
+use membership_runtime::{LearnerLog, LearnerProgress};
 
 type AdmissionReply = mpsc::SyncSender<Result<Proposal, AdmissionError>>;
 type CheckpointReply = mpsc::SyncSender<Result<Position, HostError>>;
@@ -27,10 +28,15 @@ pub(crate) enum Message {
     Pause(Weak<()>, CheckpointReply),
     Election(ElectionControl, mpsc::SyncSender<Result<(), HostError>>),
     Inspect(mpsc::Sender<crate::PeerStatus>),
+    PromotionLimits(
+        crate::PromotionLimits,
+        mpsc::SyncSender<Result<(), HostError>>,
+    ),
     Membership {
         term: u64,
         expected_index: Option<u64>,
         change: MembershipChange,
+        deadline: Option<Instant>,
         reply: AdmissionReply,
     },
     Propose {
@@ -45,7 +51,7 @@ pub(crate) enum Message {
         reply: CheckpointReply,
     },
     Inbound(Envelope, ReplyToken),
-    Network(u64, Tag, Result<Response, String>),
+    Network(u64, Tag, Result<Response, String>, Instant),
     Applied(Position, Result<(), String>),
     Created(Result<Image, String>, CheckpointReply),
     Staged(Result<Image, String>, u16, u64, ReplyToken),
@@ -143,16 +149,11 @@ fn next_election_delay(
     base + sample % base
 }
 
-struct LearnerProgress {
-    next: u64,
-    matched: u64,
-    term: u64,
-    inflight: bool,
-}
 struct Group {
     membership: Membership,
     membership_scanned: u64,
     learners: BTreeMap<u16, LearnerProgress>,
+    learner_log: LearnerLog,
     events: mpsc::SyncSender<Message>,
     poll: Arc<srpc::reactor::PollThread>,
     peer_threads: Vec<std::thread::JoinHandle<()>>,
@@ -275,6 +276,7 @@ pub(crate) fn start(
                 membership_scanned: core.commit_index_,
                 membership,
                 learners: BTreeMap::new(),
+                learner_log: LearnerLog::default(),
                 events: tx.clone(),
                 poll: poll.clone(),
                 peer_threads: Vec::new(),
@@ -737,6 +739,8 @@ impl Group {
     fn publish_status(&self) {
         *self.status.lock() = Status {
             membership: self.membership.clone(),
+            promotion: self.cfg.promotion,
+            learners: self.learner_statuses(),
             term: self.core.current_term_,
             leader: (self.core.current_leader_id_ != u16::MAX)
                 .then_some(self.core.current_leader_id_),
@@ -773,13 +777,27 @@ impl Group {
                 let result = self.control_election(control)?;
                 let _ = reply.send(result);
             }
+            Message::PromotionLimits(limits, reply) => {
+                if let Some(error) = &self.failure {
+                    let _ = reply.send(Err(HostError::Storage(error.clone())));
+                } else {
+                    self.cfg.promotion = limits;
+                    self.publish_status();
+                    let _ = reply.send(Ok(()));
+                }
+            }
             Message::Membership {
                 term,
                 expected_index,
                 change,
+                deadline,
                 reply,
             } => {
-                if expected_index.is_some_and(|index| index != self.membership.index) {
+                if deadline.is_some_and(|end| Instant::now() >= end) {
+                    let _ = reply.send(Err(AdmissionError::Unavailable(
+                        "membership deadline elapsed".into(),
+                    )));
+                } else if expected_index.is_some_and(|index| index != self.membership.index) {
                     let _ = reply.send(Err(AdmissionError::InvalidMembership(
                         "stale membership index".into(),
                     )));
@@ -881,9 +899,9 @@ impl Group {
                 }
             }
             Message::Inbound(envelope, token) => self.inbound(envelope, token)?,
-            Message::Network(index, tag, response) => {
+            Message::Network(index, tag, response, received) => {
                 if self.failure.is_none() && index == self.membership.index {
-                    self.network(tag, response)?;
+                    self.network(tag, response, received)?;
                 }
             }
             Message::Applied(position, result) => {
@@ -1372,7 +1390,7 @@ impl Group {
                     Job::Inspect(_) => return,
                 };
                 // Called by the group itself: never block its bounded inbox.
-                let _ = self.network(tag, Err("peer transport queue busy".into()));
+                let _ = self.network(tag, Err("peer transport queue busy".into()), Instant::now());
             }
         }
     }
@@ -1644,7 +1662,12 @@ impl Group {
         self.reset_timer();
         Ok(())
     }
-    fn network(&mut self, tag: Tag, result: Result<Response, String>) -> Result<(), String> {
+    fn network(
+        &mut self,
+        tag: Tag,
+        result: Result<Response, String>,
+        received: Instant,
+    ) -> Result<(), String> {
         let result = if self.isolation.active() {
             Err("Raft peer isolated by test hook".into())
         } else {
@@ -1677,13 +1700,13 @@ impl Group {
         }
         match tag {
             Tag::LearnerAppend { peer, term, end } => {
-                self.learner_reply(peer, term, end, result, false)
+                self.learner_reply(peer, term, end, result, false, received)
             }
             Tag::LearnerSnapshot {
                 peer,
                 term,
                 position,
-            } => self.learner_reply(peer, term, position.index, result, true),
+            } => self.learner_reply(peer, term, position.index, result, true, received),
             Tag::Retired => {}
             Tag::Vote { campaign, peer } => {
                 if let Some(current) = &mut self.campaign {
