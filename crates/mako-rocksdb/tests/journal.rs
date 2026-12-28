@@ -364,9 +364,20 @@ fn config(root: &Path) -> mako_runtime::node::Config {
     .unwrap()
 }
 
-fn checkpoint(root: &Path) {
+fn checkpoint(root: &Path) -> (u64, u64) {
     let node = mako_runtime::node::RunningNode::start(config(root)).unwrap();
-    assert!(node.store.log.checkpoint().unwrap().0 > 0);
+    let cut = node.store.log.checkpoint().unwrap();
+    assert!(cut.0 > 0);
+    cut
+}
+
+fn only_checkpoint(journal: &Path) -> PathBuf {
+    let generations = fs::read_dir(journal.join("checkpoints"))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(generations.len(), 1);
+    generations[0].path()
 }
 
 #[cfg(feature = "native-fixtures")]
@@ -434,12 +445,7 @@ fn corrupt_checkpoint_with_a_retained_head_is_refused_before_recovery() {
     create(&root, Some(b"prefix"));
     checkpoint(&root);
     create(&root, Some(b"suffix"));
-    let generations = fs::read_dir(log(&root).join("checkpoints"))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert_eq!(generations.len(), 1);
-    let marker = generations[0].path().join("STO-CHECKPOINT");
+    let marker = only_checkpoint(&log(&root)).join("STO-CHECKPOINT");
     let original = fs::read(&marker).unwrap();
     fs::write(&marker, b"damaged").unwrap();
     check(&dir, &root, "checkpoint file STO-CHECKPOINT corrupt");
@@ -781,24 +787,110 @@ fn pending_install_must_match_the_selected_journal_image() {
     let a = dir.0.join("a");
     let b = dir.0.join("b");
     create(&old, Some(b"common"));
-    for (root, value) in [(&a, b"A"), (&b, b"B")] {
+    let branch = |root: &Path, value: &[u8]| {
         copy(&old, root);
         create(root, Some(value));
-        checkpoint(root);
-    }
+        checkpoint(root)
+    };
+    let (index, term) = branch(&a, b"A");
+    assert_eq!(branch(&b, b"B"), (index, term));
     // Both snapshot positions cover the selected data. Simulate a completed
     // staging copy of A with B's snapshot authority durable before selection.
-    let staging = fs::read_dir(a.join("data.mako"))
-        .unwrap()
-        .map(Result::unwrap)
-        .find(|e| e.file_name().as_encoded_bytes().starts_with(b"install-"))
-        .expect("a staged checkpoint");
+    let name = format!("install-{index}-{term}");
+    assert!(!a.join("data.mako").join(&name).exists());
     copy(
-        &staging.path(),
-        &old.join("data.mako").join(staging.file_name()),
+        &only_checkpoint(&log(&a)),
+        &old.join("data.mako").join(&name),
     );
     replace(&old, &b);
     check(&dir, &old, "staged checkpoint history mismatch");
+
+    let unused = a.join("data.mako").join(name);
+    copy(&only_checkpoint(&log(&a)), &unused);
+    fs::remove_file(unused.join("CURRENT")).unwrap();
+    let db = DB::open_default(data(&a)).unwrap();
+    assert_eq!(db.get(b"shared").unwrap().unwrap(), b"A");
+    assert!(!unused.join("CURRENT").exists());
+}
+
+#[test]
+fn group_only_uses_an_installation_that_can_advance_its_member() {
+    let dir = Directory::new();
+    let old = dir.0.join("old");
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    drop(group(&old, true).unwrap());
+    let branch = |root: &Path, value: &[u8]| {
+        copy(&old, root);
+        let group = group(root, false).unwrap();
+        group.database(11).unwrap().put(b"key", value).unwrap();
+        group.checkpoint().unwrap()
+    };
+    // The first member owns the initial control and all application entries.
+    let (index, term) = branch(&a, b"A");
+    assert_eq!(branch(&b, b"B"), (index, term));
+    let name = format!("install-{index}-{term}");
+    let image = only_checkpoint(&a.join("log"));
+    let first = image.join("db-000000000000000b");
+    // Give the lagging receiver a complete copy before A retires this image.
+    let pending = old.join("databases/11.mako").join(&name);
+    copy(&first, &pending);
+    let active = a.join("databases/11.mako").join(&name);
+    let idle = a.join("databases/22.mako/install-0-0");
+    assert!(!active.exists() && !idle.exists());
+    // Older binaries could leave a partial copy under a reusable name.
+    copy(&first, &active);
+    fs::remove_file(active.join("STO-CHECKPOINT")).unwrap();
+    copy(&image.join("db-0000000000000016"), &idle);
+    fs::remove_file(idle.join("CURRENT")).unwrap();
+    for value in [b"A".as_slice(), b"suffix"] {
+        let group = group(&a, false).unwrap();
+        let db = group.database(11).unwrap();
+        assert_eq!(db.get(b"key").unwrap().unwrap(), value);
+        assert_eq!(group.database(22).unwrap().get(b"key").unwrap(), None);
+        assert!(!active.join("STO-CHECKPOINT").exists());
+        assert!(!idle.join("CURRENT").exists());
+        if value == b"A" {
+            db.put(b"key", b"suffix").unwrap();
+        } else {
+            group.checkpoint().unwrap();
+            assert!(!active.exists() && !idle.exists());
+        }
+    }
+
+    // The old receiver still needs this cut. Refuse a complete but divergent
+    // installation without even sweeping an interrupted deletion on a sibling.
+    let discard = old.join("databases/22.mako/.mako-reclaim");
+    fs::create_dir(&discard).unwrap();
+    fs::write(discard.join("leftover"), b"partial").unwrap();
+    fs::rename(old.join("log"), old.join("saved")).unwrap();
+    fs::rename(b.join("log"), old.join("log")).unwrap();
+    refused(
+        &dir,
+        ErrorKind::Corruption,
+        "staged checkpoint history mismatch",
+        || group(&old, false),
+    );
+    fs::rename(&pending, dir.0.join("divergent")).unwrap();
+    copy(
+        &only_checkpoint(&old.join("log")).join("db-000000000000000b"),
+        &pending,
+    );
+    let recovered = group(&old, false).unwrap();
+    assert_eq!(
+        recovered
+            .database(11)
+            .unwrap()
+            .get(b"key")
+            .unwrap()
+            .unwrap(),
+        b"B"
+    );
+    assert!(!discard.exists());
+    assert_eq!(
+        fs::read_to_string(old.join("databases/11.mako/CURRENT")).unwrap(),
+        name
+    );
 }
 
 /// Start identical stopped copies with one voter. Change only the learner,

@@ -415,6 +415,12 @@ fn recover_two_dirty_cloud_databases_from_their_original_group_journal() {
     );
     let generations = || [11, 22, 33].map(|id| generation(&dir.0, id));
     let old = generations();
+    // Repair only inspects the clean sibling. Its interrupted local deletion
+    // belongs to the next writer, even when the other two images are replaced.
+    let discard = control(&dir.0, 11).join(".mako-reclaim");
+    fs::create_dir(&discard).unwrap();
+    let leftover = discard.join("CURRENT");
+    fs::write(&leftover, b"partial").unwrap();
     let reopen = || DatabaseGroup::open(options(&dir.0, false), cloud_apps(&dir.0));
     let rebuild = || DatabaseGroup::rebuild_dirty(options(&dir.0, false), cloud_apps(&dir.0));
     assert!(reopen().is_err());
@@ -445,6 +451,7 @@ fn recover_two_dirty_cloud_databases_from_their_original_group_journal() {
     fs::rename(other.0.join("log"), &log).unwrap();
     assert!(rebuild().is_err());
     assert_eq!(generations(), old);
+    assert_eq!(fs::read(&leftover).unwrap(), b"partial");
     fs::rename(&log, other.0.join("log")).unwrap();
     fs::rename(saved, &log).unwrap();
 
@@ -454,7 +461,9 @@ fn recover_two_dirty_cloud_databases_from_their_original_group_journal() {
     assert_eq!(new[0], old[0]);
     assert_ne!(new[1], old[1]);
     assert_ne!(new[2], old[2]);
+    assert_eq!(fs::read(&leftover).unwrap(), b"partial");
     let group = reopen().unwrap();
+    assert!(!discard.exists());
     assert!(rebuild().is_err(), "a live group cannot be rebuilt");
     verify(&group.database(11).unwrap(), Some(b"local"), &[11]);
     verify(&group.database(22).unwrap(), Some(b"cloud"), &[22]);

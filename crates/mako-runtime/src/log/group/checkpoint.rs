@@ -182,17 +182,18 @@ impl Machine {
         if cursor.local.keys().ne(self.states.keys()) {
             return Err(ownership::corrupt("incomplete database cursor"));
         }
-        // Stage and verify every native image before selecting any generation.
-        // A retry may find a selected image with a suffix already materialized.
+        // Verify every member before selecting any generation. The native
+        // adapter stages only a missing prefix. A covered member reads the
+        // immutable image even when its selected data already has a suffix.
         for member in &cut.members {
             let state = &self.states[&member.id];
-            let staged = state.checkpoint_index(&image(path, member.id), member.position)?;
+            let checkpoint = state.checkpoint_index(&image(path, member.id), member.position)?;
             member
-                .verify(&staged, cursor.recovering)
+                .verify(&checkpoint, cursor.recovering)
                 .map_err(ownership::corrupt)?;
             let current = state.index.lock();
             let common = current.position.index.min(member.position.index);
-            if !staged
+            if !checkpoint
                 .fingerprints
                 .range(..=common)
                 .eq(current.fingerprints.range(..=common))
