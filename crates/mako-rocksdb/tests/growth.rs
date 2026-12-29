@@ -1819,6 +1819,76 @@ fn configured_singletons_resolve_their_own_group_on_creation_and_reopen() {
 }
 
 #[test]
+fn duplicate_founder_addresses_are_refused_before_the_first_add() {
+    let root = Directory::new();
+    let [raft, transactions, other_raft, other_transactions] =
+        [(); 4].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let founder = ReplicaPeer {
+        id: 1,
+        raft_address: raft.local_addr().unwrap().to_string(),
+        transaction_address: transactions.local_addr().unwrap().to_string(),
+    };
+    let learner = ReplicaPeer {
+        id: 2,
+        raft_address: other_raft.local_addr().unwrap().to_string(),
+        transaction_address: other_transactions.local_addr().unwrap().to_string(),
+    };
+    let mut options = Options::default();
+    options.create_if_missing(true);
+    options.set_history_window(mako_rocksdb::HistoryWindow::KeepAll);
+    options
+        .set_replication(mako_rocksdb::ReplicationOptions {
+            group_id: 123,
+            replica_id: 1,
+            initial_voters: vec![1],
+            peers: vec![founder.clone()],
+        })
+        .unwrap();
+    drop(transactions);
+    let db = DB::open(&options, root.path(1)).unwrap();
+    db.put(b"key", b"before").unwrap();
+    let before = db.check_authority(WAIT).unwrap();
+    let add = |peer| {
+        db.change_membership(
+            before.term,
+            before.membership_index,
+            MembershipChange::AddPeer(peer),
+            WAIT,
+        )
+    };
+    let refuse = |address: &str| {
+        for conflict in [
+            ReplicaPeer { raft_address: address.to_owned(), ..learner.clone() },
+            ReplicaPeer { transaction_address: address.to_owned(), ..learner.clone() },
+        ] {
+            let error = add(conflict).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidArgument, "{error}");
+            let message = error.to_string();
+            assert!(message.contains("founder") && message.contains(address), "{error}");
+            let after = db.check_authority(WAIT).unwrap();
+            assert!(after.healthy && after.serving);
+            assert_eq!(after.peers, before.peers);
+            assert_eq!(after.membership_index, before.membership_index);
+            assert_eq!(after.committed_index, before.committed_index);
+            assert_eq!(after.applied_index, before.applied_index);
+        }
+    };
+    // A configuration conflict must be reported even if a bind would fail.
+    refuse(&founder.raft_address);
+    drop(raft);
+    refuse(&founder.raft_address);
+    refuse(&founder.transaction_address);
+    assert_eq!(db.get(b"key").unwrap().unwrap(), b"before");
+    db.put(b"key", b"after refusal").unwrap();
+    drop((other_raft, other_transactions));
+    // Reuse the term, index and learner ID with just the conflict corrected.
+    let added = add(learner.clone()).unwrap();
+    assert_eq!(added.peers, [founder, learner]);
+    assert_eq!(added.learners, [2]);
+    assert_eq!(db.get(b"key").unwrap().unwrap(), b"after refusal");
+}
+
+#[test]
 fn identical_singleton_bootstrap_labels_allocate_different_groups() {
     let root = Directory::new();
     let mut options = Options::default();
@@ -1838,17 +1908,77 @@ fn identical_singleton_bootstrap_labels_allocate_different_groups() {
     assert_eq!(before.term, 1);
     // Supplying a pair of sockets up front does not need a live Raft server.
     let reserved = TcpListener::bind(&before.peers[0].raft_address).unwrap();
-    assert!(first.change_membership(before.term, 0, MembershipChange::AddPeer(peer(2)), WAIT).is_err());
+    let learner = peer(2);
+    let request = || {
+        first.change_membership(before.term, 0, MembershipChange::AddPeer(learner.clone()), WAIT)
+    };
+    let error = request().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::IOError, "{error}");
+    assert!(error.to_string().contains(&before.peers[0].raft_address), "{error}");
     assert_eq!(first.replica_status().unwrap().membership_index, 0);
+    let after = first.check_authority(WAIT).unwrap();
+    assert!(after.healthy && after.serving);
+    assert_eq!(after.peers, before.peers);
+    assert_eq!(after.term, before.term);
+    assert_eq!(after.committed_index, before.committed_index);
     first.put(b"key", b"after failed bind").unwrap();
+    assert_eq!(first.get(b"key").unwrap().unwrap(), b"after failed bind");
     drop(reserved);
-    let added = add(&first, 2);
+    let tip = first.replica_status().unwrap();
+    let added = request().unwrap();
+    assert_eq!(added.learners, [2]);
+    assert_eq!(added.group_id, tip.group_id);
+    assert!(added.membership_index > tip.committed_index);
+    assert_eq!(added.peers[1], learner);
     assert_eq!(added.group_id, Some(a));
     assert_eq!(added.term, 2);
     assert_eq!(added.peers[0], before.peers[0]);
     let second = join(&added, &root.path(3), 2);
     caught_up(&first, &second, added.membership_index);
     assert_eq!(first.get(b"key").unwrap().unwrap(), b"after failed bind");
+}
+
+#[test]
+fn refused_first_add_can_retry_the_same_peer_after_reopening_on_another_socket() {
+    let root = Directory::new();
+    let path = root.path(1);
+    let [shared, endpoint, next] = [(); 3].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let learner = ReplicaPeer {
+        id: 2,
+        raft_address: shared.local_addr().unwrap().to_string(),
+        transaction_address: endpoint.local_addr().unwrap().to_string(),
+    };
+    let moved = next.local_addr().unwrap().to_string();
+    drop(shared);
+    // The direct writer has a live transaction socket and no published pair.
+    let db = open_session_founder(&path, &learner.raft_address, true);
+    let before = db.check_authority(WAIT).unwrap();
+    let add = |db: &DB| {
+        db.change_membership(
+            before.term,
+            before.membership_index,
+            MembershipChange::AddPeer(learner.clone()),
+            WAIT,
+        )
+    };
+    let error = add(&db).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidArgument, "{error}");
+    assert!(error.to_string().contains(&learner.raft_address), "{error}");
+    assert_eq!(db.check_authority(WAIT).unwrap().peers, before.peers);
+    db.put(b"key", b"after conflict").unwrap();
+    drop(db);
+
+    // Only the caller changes the transaction listener. The original add
+    // must still be valid with exactly the same term, index and peer.
+    drop(next);
+    let db = open_session_founder(&path, &moved, false);
+    drop(endpoint);
+    let added = add(&db).unwrap();
+    assert_eq!(added.group_id, before.group_id);
+    assert_eq!(added.learners, [2]);
+    assert_eq!(added.peers[0].transaction_address, moved);
+    assert_eq!(added.peers[1], learner);
+    assert_eq!(db.get(b"key").unwrap().unwrap(), b"after conflict");
 }
 
 // Only this subprocess sees the requested abort point. The parent requires

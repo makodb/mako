@@ -85,6 +85,10 @@ pub struct Store {
     pub(crate) raft: OnceLock<raft_host::Host>,
     #[cfg(feature = "logging")]
     pub(crate) local: OnceLock<Arc<crate::log::Log<crate::log::Mode>>>,
+    // A first add takes this before pausing coordinators and holds it
+    // through replay, even if the caller times out. Cleanup never needs it.
+    #[cfg(feature = "logging")]
+    pub(crate) journal_owner: RwLock<()>,
     // Pause new coordinators during a history advance or the first add.
     // Protected participants must still be able to finish their log operations.
     #[cfg(feature = "logging")]
@@ -129,6 +133,8 @@ impl Store {
             raft: OnceLock::new(),
             #[cfg(feature = "logging")]
             local: OnceLock::new(),
+            #[cfg(feature = "logging")]
+            journal_owner: RwLock::new(()),
             #[cfg(feature = "logging")]
             coordinators: RwLock::new(()),
             database,

@@ -364,10 +364,31 @@ impl LocalHost {
             cfg.listen = if saved.is_empty() { listen } else { saved.clone() };
         }
         cfg.endpoint = endpoint;
+        // The saved address and the local listener can differ behind a port
+        // mapping. Neither can take an address the caller has already named.
+        let avoid = [&learner.address, &learner.endpoint, &cfg.endpoint]
+            .map(|s| crate::membership::address_key(s));
+        if !cfg.endpoint.is_empty() && avoid[..2].contains(&avoid[2]) {
+            return Err(HostError::Unavailable(format!(
+                "learner duplicates founder transaction address {}",
+                cfg.endpoint
+            )));
+        }
+        for address in [&saved, &cfg.listen] {
+            if !address.is_empty() && avoid.contains(&crate::membership::address_key(address)) {
+                return Err(HostError::Unavailable(format!(
+                    "duplicate founder Raft address {address}"
+                )));
+            }
+        }
+        let bind = crate::runtime::FirstBind {
+            avoid,
+            deadline: deadline.as_ref().map(|limit| limit.expires),
+        };
         let this = self.clone();
         let taken = Arc::new(AtomicBool::new(false));
         let started = taken.clone();
-        let result = crate::runtime::handoff(cfg, self.0.machine.clone(), move |cfg| {
+        let result = crate::runtime::handoff(cfg, self.0.machine.clone(), bind, move |cfg| {
             let mut slot = match &deadline {
                 Some(limit) => this
                     .0

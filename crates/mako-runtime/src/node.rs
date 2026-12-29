@@ -403,15 +403,30 @@ impl Handle {
         if timeout.is_zero() {
             return Err(Error::new(ErrorCode::Invalid, "zero authority timeout"));
         }
-        let _guard = self.store.coordinators.try_read()
+        let deadline = std::time::Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "authority deadline overflow"))?;
+        // Use the transfer's lock order. Only a real handoff can exclude us
+        // here. While the owner is pinned, a coordinator pause is for history.
+        let _owner = self
+            .store
+            .journal_owner
+            .try_read()
             .ok_or_else(|| Error::new(ErrorCode::Busy, "Raft handoff in progress"))?;
+        // Wait out the current cutoff, but never hold up a collector or
+        // transactions behind it while waiting for a fresh quorum.
+        let admission = self.store.coordinators.try_read_until(deadline).ok_or_else(|| {
+            Error::new(ErrorCode::Busy, "authority deadline expired waiting for history collection")
+        })?;
+        drop(admission);
         self.store.health()?;
         let observed = self.store.log.replica_status(self.store.owner);
         if !observed.leader {
             return Err(Error::new(ErrorCode::RouteChanged, "replica is not leader"));
         }
         if let Some(host) = self.store.raft.get() {
-            host.read_barrier(observed.term, timeout)
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            host.read_barrier(observed.term, remaining)
                 .map_err(|e| Error::new(ErrorCode::RouteChanged, e.to_string()))?;
         }
         self.store.health()?;

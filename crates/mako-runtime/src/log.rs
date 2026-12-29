@@ -1368,8 +1368,8 @@ impl Log<Mode> {
         }
     }
 
-    /// This worker owns both admission guards until the journal has one
-    /// settled owner again. Replay needs the state gate, so release it first.
+    /// The worker pins journal ownership and pauses admission until replay
+    /// finishes. Replay needs the state gate, so release it first.
     fn transfer(
         &self,
         store: &Store,
@@ -1395,6 +1395,10 @@ impl Log<Mode> {
             return Err(Error::new(ErrorCode::Invalid, "founder must advertise a reachable transaction address"));
         }
         listen.set_port(0);
+        let _owner = store
+            .journal_owner
+            .try_write_until(deadline)
+            .ok_or_else(add_expired)?;
         let _coordinators = store
             .coordinators
             .try_write_until(deadline)
@@ -1943,28 +1947,160 @@ mod handoff_tests {
     };
     use std::{net::TcpListener, thread};
 
+    fn singleton(root: &Path, window: Option<wire::HistoryWindow>) -> RunningNode {
+        RunningNode::start(serde_json::from_value(serde_json::json!({
+            "engine":{"kind":"rocksdb","directory":root.join("rows"),"history":{"window":window}},
+            "persistence":{"directory":root,"create":true},
+            "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+            "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+        })).unwrap()).unwrap()
+    }
+
+    fn learner() -> ReplicaChange {
+        let [raft, endpoint] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+        ReplicaChange::AddLearner {
+            id: 2,
+            raft: raft.local_addr().unwrap().to_string(),
+            endpoint: endpoint.local_addr().unwrap().to_string(),
+        }
+    }
+
+    fn wait_for_pause(store: &Store) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !store.coordinators.is_locked_exclusive() {
+            assert!(Instant::now() < deadline, "coordinator admission never paused");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn authority_waits_for_the_history_proposal_within_its_deadline() {
+        let root = tempfile::tempdir().unwrap();
+        let node = singleton(root.path(), Some(wire::HistoryWindow::KeepAll));
+        let handle = Handle::from(&node);
+        let store = &node.store;
+        let log = store.local.get().unwrap();
+        let mut worker = store.database.worker().unwrap();
+        let mut client = crate::client::Client::new(
+            node.network.clone(), Default::default(), wire::Stream { node: 0, worker: 1 },
+            0, Duration::from_secs(5),
+        ).unwrap();
+        client.run(store.clone(), &mut worker, |tx| {
+            tx.mutate_routed(
+                &node.schema, wire::TableKey { table: 1, warehouse: 0 },
+                wire::Mutation::Put, b"key", b"value",
+            )
+        }).unwrap();
+        let before = log.status().unwrap();
+        thread::scope(|scope| {
+            // The real collector has to take admission exclusively inside
+            // propose_history, after pausing coordinators. No add is running.
+            let proposal = log.admission.read();
+            store.history.configure(crate::history::Scope::Single, wire::HistoryOptions {
+                window: Some(wire::HistoryWindow::Seconds(0)),
+                ..Default::default()
+            });
+            wait_for_pause(store);
+            let (send, receive) = mpsc::channel();
+            let check = &handle;
+            let long = scope.spawn(move || check.check_authority(Duration::from_secs(10)));
+            let short = Duration::from_millis(100);
+            scope.spawn(move || {
+                let start = Instant::now();
+                send.send((check.check_authority(short), start.elapsed())).unwrap();
+            });
+            let timed = receive.recv_timeout(Duration::from_secs(2));
+            let early = long.is_finished();
+            drop(proposal);
+            let (reply, elapsed) = timed.expect("authority ignored its deadline");
+            let error = reply.unwrap_err();
+            assert_eq!(error.code, ErrorCode::Busy, "{error}");
+            assert!(error.message.contains("history"), "{error}");
+            assert!(elapsed >= short, "{elapsed:?}");
+            assert!(!early, "authority did not wait for the cutoff");
+            assert_eq!(long.join().unwrap().unwrap(), before.term);
+        });
+        assert!(!log.history(None).unwrap().cutoff.is_zero());
+        assert_eq!(log.status().unwrap().membership, before.membership);
+        store.protect_coordinator().unwrap();
+    }
+
+    #[test]
+    fn authority_reports_handoff_while_the_first_add_drains_a_transaction() {
+        let root = tempfile::tempdir().unwrap();
+        let node = singleton(root.path(), Some(wire::HistoryWindow::KeepAll));
+        let handle = Handle::from(&node);
+        let before = handle.raft_status().unwrap();
+        let wait = Duration::from_secs(10);
+        thread::scope(|scope| {
+            let held = node.store.protect_coordinator().unwrap();
+            let add = scope.spawn(|| handle.change_embedded_membership(
+                before.term, before.membership.index, learner(), wait,
+            ));
+            wait_for_pause(&node.store);
+            let (send, receive) = mpsc::channel();
+            let check = &handle;
+            scope.spawn(move || send.send(check.check_authority(wait)).unwrap());
+            let reply = receive.recv_timeout(Duration::from_secs(2));
+            drop(held);
+            let error = reply.expect("authority waited for the add").unwrap_err();
+            assert_eq!(error.code, ErrorCode::Busy);
+            assert_eq!(error.message, "Raft handoff in progress");
+            add.join().unwrap().unwrap();
+        });
+        assert!(handle.check_authority(wait).unwrap() > before.term);
+    }
+
+    #[test]
+    fn slow_raft_authority_does_not_hold_coordinator_admission() {
+        let root = tempfile::tempdir().unwrap();
+        let node = singleton(root.path(), Some(wire::HistoryWindow::KeepAll));
+        let handle = Handle::from(&node);
+        let before = handle.raft_status().unwrap();
+        let wait = Duration::from_secs(10);
+        handle.change_embedded_membership(
+            before.term, before.membership.index, learner(), wait,
+        ).unwrap();
+        let host = node.store.raft.get().unwrap();
+        let term = host.status().term;
+        // A committed but unapplied entry must hold the read barrier.
+        let paused = host.pause_application(wait).unwrap();
+        let pending = host.change_membership(term, raft_host::MembershipChange::Remove(2)).unwrap();
+        let deadline = Instant::now() + wait;
+        while !pending.is_committed() {
+            assert!(Instant::now() < deadline, "removal did not commit");
+            thread::sleep(Duration::from_millis(1));
+        }
+        thread::scope(|scope| {
+            let check = scope.spawn(|| handle.check_authority(wait));
+            while !node.store.journal_owner.is_locked() {
+                assert!(Instant::now() < deadline && !check.is_finished());
+                thread::sleep(Duration::from_millis(1));
+            }
+            // The collector can still take its exclusive guard, then a new
+            // coordinator can enter, all before the read barrier returns.
+            drop(node.store.coordinators.try_write_for(Duration::from_secs(1))
+                .expect("authority blocked the collector"));
+            assert_eq!(handle.coordinator_term(), Some(term));
+            assert_eq!(host.status().applied, paused.position);
+            assert!(!check.is_finished());
+            drop(paused);
+            assert_eq!(check.join().unwrap().unwrap(), term);
+        });
+        assert_eq!(pending.wait(wait), ProposalStatus::Applied);
+    }
+
     // Block a real checkpoint before the transfer, or the first replay after
     // the journal has changed hands. Neither operation can finish until we
     // release the application index. No disk timing or test hooks required.
     fn held_index(checkpoint: bool) {
         let root = tempfile::tempdir().unwrap();
-        let node = RunningNode::start(serde_json::from_value(serde_json::json!({
-            "engine":{"kind":"rocksdb","directory":root.path().join("rows")},
-            "persistence":{"directory":root.path(),"create":true},
-            "owner":0,"nodes":1,"listen":"127.0.0.1:0",
-            "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
-        })).unwrap()).unwrap();
+        let node = singleton(root.path(), None);
         let handle = Handle::from(&node);
         let log = node.store.local.get().unwrap();
         let state = &log.binding.get().unwrap().state;
         let status = log.status().unwrap();
-        let [raft, endpoint] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
-        let change = ReplicaChange::AddLearner {
-            id: 2,
-            raft: raft.local_addr().unwrap().to_string(),
-            endpoint: endpoint.local_addr().unwrap().to_string(),
-        };
-        drop((raft, endpoint));
+        let change = learner();
         let error = thread::scope(|scope| {
             let held = state.index.lock();
             let cut = checkpoint.then(|| scope.spawn(|| log.checkpoint().unwrap()));

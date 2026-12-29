@@ -2,6 +2,13 @@ use crate::{Peer, Position};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub(super) fn address_key(address: &str) -> String {
+    address
+        .parse::<std::net::SocketAddr>()
+        .map(|a| a.to_string())
+        .unwrap_or_else(|_| address.to_owned())
+}
+
 /// A committed configuration. IDs are permanent; removed IDs cannot be reused.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Membership {
@@ -96,8 +103,7 @@ impl Membership {
                 if address.is_empty() {
                     continue; // No transaction service on control-only hosts.
                 }
-                let key = address.parse::<std::net::SocketAddr>()
-                    .map(|a| a.to_string()).unwrap_or_else(|_| address.clone());
+                let key = address_key(address);
                 if address.contains('\0') || address.len() > 4096 || !addresses.insert(key) {
                     return Err("invalid or duplicate membership address".into());
                 }
