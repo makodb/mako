@@ -465,6 +465,102 @@ fn repeatedly_lost_multi_entry_batches_shrink_and_recover_for_learners_and_voter
     second.shutdown();
 }
 
+#[test]
+fn a_full_voter_can_confirm_an_election_entry_batched_with_a_new_write() {
+    let root = Directory::new();
+    let voters = peers(2);
+    let open = |create| {
+        [1, 2].map(|id| {
+            let mut cfg = config(&root.0, 460, id, &voters, create);
+            cfg.election_timeout = Duration::from_secs(3);
+            Host::start(cfg, Machine::open(root.0.join(format!("app-{id}")))).unwrap()
+        })
+    };
+    let [first, second] = open(true);
+    first.campaign().unwrap();
+    until(|| first.status().is_leader);
+    let term = first.status().term;
+    first.set_checkpoint_bytes(64 << 10).unwrap();
+    let prefix = first.propose(term, vec![7; 32 << 10]).unwrap();
+    assert_eq!(prefix.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    until(|| second.status().applied == prefix.position);
+    // Only the leader cuts the prefix. Losing the next reply leaves both
+    // journals with the same uncommitted write, but only the voter is full.
+    assert_eq!(first.checkpoint().unwrap(), prefix.position);
+    first.set_replication_hook(|_, _, _, reply| !reply);
+    let inherited = first
+        .propose(term, vec![8; (1 << 20) + (48 << 10)])
+        .unwrap();
+    until(|| second.status().log.full());
+    assert!(!first.status().log.full());
+    assert_eq!(first.status().committed, prefix.position);
+    assert!(!inherited.is_committed());
+    first.shutdown();
+    second.shutdown();
+    drop((first, second));
+
+    let [first, second] = open(false);
+    let (lose, sent, release) = pause();
+    let (hold, retrying, retry) = pause();
+    let initial = AtomicBool::new(true);
+    let offers = Arc::new(Mutex::new(Vec::new()));
+    let seen = offers.clone();
+    first.set_replication_hook(move |_, _, rpc, reply| {
+        if let ReplicationRpc::Append {
+            previous, entries, ..
+        } = rpc
+        {
+            if !reply && entries > 0 {
+                if initial.swap(false, Ordering::SeqCst) {
+                    lose();
+                    return false;
+                }
+                if !seen.lock().is_empty() {
+                    hold();
+                }
+                seen.lock().push((previous, entries));
+            }
+        }
+        true
+    });
+    first.campaign().unwrap();
+    wait_for_worker(&sent);
+    let term = first.status().term;
+    let before = first.voter_match_index(2).unwrap();
+    let tail = first.propose(term, b"new term".to_vec()).unwrap();
+    release.send(()).unwrap();
+    wait_for_worker(&retrying);
+    assert_eq!(&*offers.lock(), &[(inherited.position, 2)]);
+    let stalled = first.status();
+    assert!(
+        stalled
+            .peer_errors
+            .get(&2)
+            .is_some_and(|s| s.contains("log limit")),
+        "{stalled:?}"
+    );
+    assert_eq!(stalled.committed, prefix.position);
+    assert_eq!(first.voter_match_index(2), Some(before));
+    assert!(first.voter_match_index(2).unwrap() <= inherited.position.index);
+    // The full voter saved the no-op, but its pressure response did not
+    // acknowledge it. A shorter retry must commit it to unblock the cut.
+    retry.send(()).unwrap();
+    assert_eq!(
+        tail.wait(Duration::from_secs(5)),
+        ProposalStatus::Applied,
+        "leader {:?}, follower {:?}, attempts {:?}",
+        first.status(),
+        second.status(),
+        offers.lock()
+    );
+    assert_eq!(offers.lock()[1], (inherited.position, 1));
+    until(|| second.status().applied == tail.position);
+    assert!(second.status().checkpoint.index >= inherited.position.index);
+    assert_eq!(first.status().term, term);
+    first.shutdown();
+    second.shutdown();
+}
+
 fn two_voters_and_learner(root: &Path, group: u64) -> [Host; 3] {
     let all = peers(3);
     let hosts = [1, 2, 3].map(|node| {
@@ -777,3 +873,6 @@ fn one_outbound_window_covers_voters_and_learners_but_still_sends_heartbeats() {
     voter.shutdown();
     joining.shutdown();
 }
+
+#[path = "promotion_checkpoints.rs"]
+mod checkpoints;

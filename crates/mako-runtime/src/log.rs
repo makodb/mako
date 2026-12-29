@@ -25,6 +25,9 @@ use std::{
 };
 use sto_core::clock::distributed::CommitTime;
 use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
+use sto_core::protocol::sessions::{self, Sessions, Stamp};
+#[path = "log_session.rs"]
+mod session;
 
 #[cfg(feature = "rocksdb-engine")]
 pub(crate) mod group;
@@ -42,13 +45,20 @@ pub use rebuild::{
     recovery_identity_with_placement, recovery_identity_with_placements, RecoveryIdentity,
 };
 const _: () = assert!(raft_host::MAX_COMMAND_BYTES >= crate::wire::MAX_BYTES);
+const COMMAND_VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct JournalCommand {
-    pub(crate) version: u32,
-    pub(crate) incarnation: u64,
-    pub(crate) sequence: u64,
-    pub(crate) record: Record,
+struct JournalCommand {
+    version: u32,
+    incarnation: u64,
+    sequence: u64,
+    stamp: Stamp,
+    operation: Operation,
+}
+#[derive(Serialize, Deserialize)]
+enum Operation {
+    Record(Box<Record>),
+    Session(sessions::Command),
 }
 fn storage(error: impl std::fmt::Display) -> Error {
     Error::new(ErrorCode::Fatal, error.to_string())
@@ -261,6 +271,7 @@ struct State {
     /// Owner of the live rows and their locks, volatile when accelerated.
     engine: mako_storage_api::Database,
     index: Mutex<Index>,
+    running: Option<sessions::Running>,
     identity: Vec<u8>,
     accelerated: bool,
     limits: MaterializationOptions,
@@ -288,6 +299,7 @@ impl State {
             owner: store.owner,
             durable_transactions: sync_writes,
             index: Mutex::new(Index::default()),
+            running: (schema.nodes == 1 && !store.migration).then(sessions::Running::default),
             identity,
             accelerated: store.database.persistent().is_none(),
             limits,
@@ -311,6 +323,7 @@ impl State {
             application.position().map_err(engine)?,
             self.owner,
             self.durable_transactions,
+            self.running.is_some(),
         )
         .map_err(ownership::corrupt)?;
         let ids = application
@@ -352,9 +365,8 @@ impl State {
         }
         // Include empty/read-only transactions and retained prepares, whose
         // timestamps may exceed every materialized user row.
-        for entry in index.transactions.values() {
-            sto_core::clock::distributed::global_distributed()
-                .observe(entry.transaction.commit_time.timestamp());
+        if let Some(floor) = index.clock_floor {
+            sto_core::clock::distributed::global_distributed().observe(floor);
         }
         *self.index.lock() = index;
 
@@ -372,20 +384,30 @@ impl State {
                 &self.identity,
             )
             .map_err(engine)?;
-        Index::from_metadata(metadata, position, self.owner, self.durable_transactions)
-            .map_err(ownership::corrupt)
+        Index::from_metadata(
+            metadata,
+            position,
+            self.owner,
+            self.durable_transactions,
+            self.running.is_some(),
+        )
+        .map_err(ownership::corrupt)
     }
     fn transaction(&self, id: TransactionId) -> Result<Option<Entry>> {
-        Ok(self.index.lock().transactions.get(&id).cloned())
+        let index = self.index.lock();
+        index.sessions.check_lookup(id)?;
+        Ok(index.transactions.get(&id).cloned())
     }
     fn transactions(&self) -> Result<Vec<Entry>> {
         Ok(self.index.lock().transactions.values().cloned().collect())
     }
     fn gateway_receipt(
         &self,
+        session: sessions::SessionKey,
         request: &wire::GatewayRequest,
     ) -> Result<Option<wire::GatewayResponse>> {
         let index = self.index.lock();
+        index.sessions.check_receipt(session, request)?;
         match index.receipts.get(&(request.client, request.sequence)) {
             Some(receipt) if &receipt.request == request => Ok(Some(receipt.response.clone())),
             Some(_) => Err(storage("gateway request identity reused")),
@@ -429,48 +451,77 @@ impl State {
                 return Ok(());
             };
             let command: JournalCommand = wire::decode(bytes).map_err(ownership::corrupt)?;
-            if command.version != 2
+            if command.version != COMMAND_VERSION
                 || command.incarnation == 0
                 || command.sequence == 0
-                || command.record.transaction().durable != self.durable_transactions
+                || (self.running.is_some() && command.stamp.now_ms == 0)
             {
                 return Err(ownership::corrupt("invalid transaction log record"));
-            }
-            if let Record::Prepare { rows, .. } = &command.record {
-                for row in rows {
-                    self.schema
-                        .key_for_log(row.table)
-                        .map_err(ownership::corrupt)?;
-                }
             }
             let local = gate
                 .pending
                 .get(&(command.incarnation, command.sequence))
                 .is_some_and(|pending| pending == bytes);
-            if !local && gate.active != 0 {
-                return Err(storage(
-                    "leadership changed with active prepared transactions; recovery required",
-                ));
+            let foreign = !local && gate.active != 0;
+            let changed_leader = || {
+                storage("leadership changed with active prepared transactions; recovery required")
+            };
+            if foreign && matches!(command.operation, Operation::Record(_)) {
+                return Err(changed_leader());
             }
             let mut index = self.index.lock();
             // Client preflight is separate. A pure validation failure in a
             // committed record cannot be fixed by retrying the disk read.
-            let change = index
-                .journal(
-                    p.into(),
-                    index
-                        .ordered_fingerprint(p.into(), shared, entry)
-                        .map_err(ownership::corrupt)?,
-                    self.owner,
-                    self.durable_transactions,
-                    &command.record,
-                )
-                .map_err(ownership::corrupt)?;
+            let fingerprint = index.ordered_fingerprint(p.into(), shared, entry).map_err(ownership::corrupt)?;
+            let change = match &command.operation {
+                Operation::Record(record) => {
+                    if record.transaction().durable != self.durable_transactions {
+                        return Err(ownership::corrupt("invalid transaction log durability"));
+                    }
+                    if let Record::Prepare { rows, .. } = &**record {
+                        for row in rows {
+                            self.schema.key_for_log(row.table).map_err(ownership::corrupt)?;
+                        }
+                    }
+                    index.journal(
+                        p.into(),
+                        fingerprint,
+                        self.owner,
+                        self.durable_transactions,
+                        record,
+                        command.stamp,
+                    ).map_err(ownership::corrupt)?
+                }
+                Operation::Session(op) if self.running.is_some() => {
+                    index.session_command(p.into(), fingerprint, shared.index, op, command.stamp).map_err(ownership::corrupt)?
+                }
+                _ => {
+                    return Err(ownership::corrupt(
+                        "session command on a multi-owner journal",
+                    ))
+                }
+            };
+            // A replacement leader may retire a completed number before our
+            // worker released its rows. Fence before discarding its decision.
+            if foreign
+                && self
+                    .running
+                    .as_ref()
+                    .is_some_and(|running| change.removes_participant(running))
+            {
+                return Err(changed_leader());
+            }
             self.persist(&mut gate, index.position, &change)?;
             if self.accelerated && !local && !change.rows.is_empty() {
                 self.replay.apply(change.rows.clone())?;
             }
             index.publish(change);
+            if let Some(session) = command.operation.ends_session() {
+                self.running
+                    .as_ref()
+                    .expect("session journal")
+                    .end_expiry(session, p.term);
+            }
             // A proposal waiter may have timed out. Release the owned Prepare
             // bytes on authenticated application even when no waiter remains.
             if local {
@@ -549,18 +600,50 @@ impl StateMachine for State {
         })();
         result.map_err(|e| e.to_string())
     }
+    fn seal_checkpoint(&self, path: &Path, p: Position, fingerprint: [u8; 32]) -> std::result::Result<(), String> {
+        self.persistent.seal_checkpoint(path, crate::application::Position::from(p).into(), fingerprint)
+            .map_err(|e| e.to_string())
+    }
+    fn validate_frozen(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
+        let image = self.checkpoint_index(path, p).map_err(|e| e.to_string())?;
+        if image.base != p.index || image.fingerprints.get(&p.index) != self.index.lock().fingerprints.get(&p.index) {
+            return Err("frozen checkpoint receipt does not match the working prefix".into());
+        }
+        Ok(())
+    }
+    fn install_keys(&self) -> std::result::Result<Vec<[u8; 32]>, String> {
+        Ok(self.install_key(0)?.into_iter().collect())
+    }
+    fn checkpoint_committed(&self, _: &Path, p: Position) -> std::result::Result<(), String> {
+        if p.index == 0 { return Ok(()); }
+        let gate = self.gate.lock();
+        self.ensure(&gate).map_err(|e| e.to_string())?;
+        let mut index = self.index.lock();
+        let present = index.fingerprints.get(&p.index).is_some_and(|r| r.0 == p.term);
+        if !raft_host::retention::collapse(index.base, p.index, index.position.index, p.index, present) {
+            return Err("journal checkpoint outside materialized receipt history".into());
+        }
+        if index.base != p.index {
+            self.persistent.compact_receipts(crate::application::Position::from(p).into())
+                .map_err(|e| e.to_string())?;
+            let retained = index.fingerprints.split_off(&p.index);
+            let obsolete = std::mem::replace(&mut index.fingerprints, retained);
+            index.base = p.index;
+            drop(index);
+            drop(gate);
+            drop(obsolete);
+        }
+        Ok(())
+    }
     fn validate_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         self.checkpoint_index(path, p)
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
     fn validate_origin(
-        &self,
-        path: &Path,
-        p: Position,
-        origin: [u8; 32],
+        &self, path: &Path, p: Position, origin: [u8; 32], fingerprint: [u8; 32],
     ) -> std::result::Result<(), String> {
-        self.recovery_origin(path, p, origin)
+        self.recovery_origin(path, p, origin, fingerprint)
             .map_err(|e| e.to_string())
     }
     fn recovery_origin(
@@ -568,6 +651,7 @@ impl StateMachine for State {
         path: &Path,
         p: Position,
         origin: [u8; 32],
+        fingerprint: [u8; 32],
     ) -> std::result::Result<(), raft_host::HostError> {
         let image = ownership::checkpoint(
             path,
@@ -587,6 +671,9 @@ impl StateMachine for State {
                 "application checkpoint baseline differs from Raft manifest".into(),
             ));
         }
+        if ownership::receipt(&image, p.index).map_err(ownership::application_error)? != (p.term, fingerprint) {
+            return Err(raft_host::HostError::Corruption("application checkpoint history differs from Raft manifest".into()));
+        }
         Ok(())
     }
     fn publish_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
@@ -594,6 +681,17 @@ impl StateMachine for State {
     }
 }
 impl State {
+    fn install_key(&self, id: u64) -> std::result::Result<Option<[u8; 32]>, String> {
+        self.flush().map_err(|e| e.to_string())?;
+        let index = self.index.lock();
+        let p: Position = index.position.into();
+        if p.index == 0 {
+            return Ok(None);
+        }
+        let digest = rebuild::prefix(&index, p).map_err(|e| e.to_string())?;
+        Ok(Some(raft_host::install_key(id, p, digest)))
+    }
+
     fn publish(&self, path: &Path, p: Position) -> Result<()> {
         let mut gate = self.gate.lock();
         let result = (|| {
@@ -704,6 +802,12 @@ impl Driver {
             Self::Raft(host) => host.status(),
         }
     }
+    fn leader_term(&self) -> Option<u64> {
+        match self {
+            Self::Local(host) => host.leader_term(),
+            Self::Raft(host) => host.leader_term(),
+        }
+    }
     fn propose(
         &self,
         term: u64,
@@ -742,6 +846,7 @@ struct Binding {
     state: Arc<State>,
     group: Option<u64>,
     flusher: Mutex<Option<materialization::Flusher>>,
+    expiry: Mutex<Option<Arc<session::Timer>>>,
 }
 pub(crate) struct Backing {
     pub application: Arc<dyn mako_storage_api::PersistentApplication>,
@@ -767,6 +872,12 @@ pub struct Log<C> {
     timeout: Duration,
     incarnation: u64,
     next: AtomicU64,
+    #[cfg(feature = "test-hooks")]
+    isolate_next: AtomicBool,
+    #[cfg(feature = "test-hooks")]
+    before_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(feature = "test-hooks")]
+    after_session_admission: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 impl<C: Into<Mode>> Log<C> {
     pub fn new(timeout: Duration) -> Result<Arc<Self>> {
@@ -790,7 +901,33 @@ impl<C: Into<Mode>> Log<C> {
             timeout,
             incarnation: u64::from_ne_bytes(nonce).max(1),
             next: AtomicU64::new(1),
+            #[cfg(feature = "test-hooks")]
+            isolate_next: AtomicBool::new(false),
+            #[cfg(feature = "test-hooks")]
+            before_close: Mutex::new(None),
+            #[cfg(feature = "test-hooks")]
+            after_session_admission: Mutex::new(None),
         }))
+    }
+    /// Break quorum between a successful admission barrier and the append.
+    #[cfg(feature = "test-hooks")]
+    pub fn isolate_next_proposal(&self) {
+        self.isolate_next.store(true, Ordering::Release);
+    }
+    /// Run once after the authority barrier and before reserving a close.
+    #[cfg(feature = "test-hooks")]
+    pub fn before_next_close(&self, run: impl FnOnce() + Send + 'static) {
+        *self.before_close.lock() = Some(Box::new(run));
+    }
+    /// Pause a gateway lookup or an idle abort after its authority barrier.
+    #[cfg(feature = "test-hooks")]
+    pub fn after_next_session_admission(&self, run: impl FnOnce() + Send + 'static) {
+        *self.after_session_admission.lock() = Some(Box::new(run));
+    }
+    #[cfg(feature = "test-hooks")]
+    pub fn pending_bytes(&self) -> usize {
+        let state = &self.binding.get().expect("started").state;
+        state.gate.lock().pending.values().map(Vec::len).sum()
     }
     pub fn start_engine(
         &self,
@@ -889,6 +1026,7 @@ impl<C: Into<Mode>> Log<C> {
             &*persistent,
             store.owner,
             &identity,
+            schema.nodes == 1 && !store.migration,
         )?;
         let recovery = rebuild::Source::new(&config, store.owner);
         let state = State::prepare(
@@ -932,6 +1070,11 @@ impl<C: Into<Mode>> Log<C> {
         } else {
             None
         };
+        let expiry = state
+            .running
+            .as_ref()
+            .map(|_| session::Timer::start([&store.log]))
+            .transpose()?;
         if let Some(host) = host.raft() {
             store
                 .raft
@@ -945,6 +1088,7 @@ impl<C: Into<Mode>> Log<C> {
                 state,
                 group,
                 flusher: Mutex::new(flusher),
+                expiry: Mutex::new(expiry),
             })
             .map_err(|_| storage("transaction log already started"))
     }
@@ -965,6 +1109,19 @@ impl<C: Into<Mode>> Log<C> {
             .get()
             .and_then(|binding| binding.host.raft())
             .ok_or_else(|| storage("Raft is not configured or started"))
+    }
+    /// Order a new byte threshold for this journal, including all of its
+    /// member databases. The effective value survives a driver handoff.
+    pub fn set_checkpoint_bytes(&self, limit: u64) -> Result<()> {
+        if limit == 0 {
+            return Err(Error::new(ErrorCode::Invalid, "checkpoint bytes must be positive"));
+        }
+        let _admission = self.admission.read();
+        let binding = self.binding.get().ok_or_else(|| storage("log not started"))?;
+        match &binding.host {
+            Driver::Local(host) => host.set_checkpoint_bytes(limit),
+            Driver::Raft(host) => host.set_checkpoint_bytes(limit),
+        }.map_err(ownership::setting_error)
     }
     /// Checkpoint the applied engine/protocol cut and durably retire its log
     /// prefix. Failure does not authorize discarding any recovery artifact.
@@ -1002,6 +1159,7 @@ impl<C: Into<Mode>> Log<C> {
             let _ = previous.task.join();
         }
         if let Some(binding) = self.binding.get() {
+            binding.expiry.lock().take();
             binding.host.shutdown();
             binding.flusher.lock().take();
             let _ = binding.state.flush();
@@ -1199,8 +1357,7 @@ impl CommitPermit for Permit {
     }
     fn check(&self) -> Result<()> {
         self.state.ensure(&self.state.gate.lock())?;
-        let status = self.host.status();
-        if status.is_leader && status.term == self.term && status.failure.is_none() {
+        if self.host.leader_term() == Some(self.term) {
             Ok(())
         } else {
             Err(Error::new(
@@ -1216,6 +1373,10 @@ impl Drop for Permit {
     }
 }
 impl<C: Into<Mode>> CommitLog for Log<C> {
+    fn sessions(&self) -> Option<&dyn Sessions> {
+        self.binding.get()?.state.running.as_ref()?;
+        Some(self)
+    }
     fn storage_property(&self, name: &str) -> Result<Option<u64>> {
         self.health()?;
         self.binding
@@ -1336,16 +1497,15 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
     fn retains_gateway_receipts(&self) -> bool {
         true
     }
-    fn gateway_receipt(
+    fn gateway_receipt_for(
         &self,
+        session: sessions::SessionKey,
         request: &wire::GatewayRequest,
     ) -> Result<Option<wire::GatewayResponse>> {
-        let binding = self
-            .binding
-            .get()
-            .ok_or_else(|| storage("transaction log not started"))?;
-        binding.state.ensure(&binding.state.gate.lock())?;
-        binding.state.gateway_receipt(request)
+        let (binding, term) = self.authority()?;
+        let answer = binding.state.gateway_receipt(session, request)?;
+        binding.leads(&binding.state.gate.lock(), term)?;
+        Ok(answer)
     }
     fn append_gateway(
         &self,
@@ -1360,6 +1520,45 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
     }
     fn admit(&self) -> Result<Box<dyn CommitPermit>> {
         let _enter = self.admission.read();
+        let (binding, term) = self.authority()?;
+        let mut gate = binding.state.gate.lock();
+        binding.leads(&gate, term)?;
+        gate.active = gate
+            .active
+            .checked_add(1)
+            .ok_or_else(|| storage("replica admission count exhausted"))?;
+        Ok(Box::new(Permit {
+            state: binding.state.clone(),
+            host: binding.host.clone(),
+            term,
+        }))
+    }
+    fn append(&self, _bytes: &[u8], _commit_time: CommitTime) -> Result<()> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "transaction logs require Prepare/Complete records",
+        ))
+    }
+}
+
+impl Binding {
+    fn leads(&self, gate: &Gate, term: u64) -> Result<()> {
+        self.state.ensure(gate)?;
+        if self.host.leader_term() != Some(term) {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "transaction log authority changed",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl<C: Into<Mode>> Log<C> {
+    /// The current term, after a read barrier in it. This is enough for work
+    /// that leaves everything to its proposal under the same term. Work which
+    /// also holds locks or rows in memory needs the permit of `admit`.
+    fn authority(&self) -> Result<(&Binding, u64)> {
         let binding = self
             .binding
             .get()
@@ -1373,36 +1572,21 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             .host
             .read_barrier(status.term, self.timeout)
             .map_err(|error| Error::new(ErrorCode::RouteChanged, error.to_string()))?;
-        let mut gate = binding.state.gate.lock();
-        binding.state.ensure(&gate)?;
-        let now = binding.host.status();
-        if !now.is_leader || now.term != status.term || now.failure.is_some() {
-            return Err(Error::new(
-                ErrorCode::RouteChanged,
-                "transaction log authority changed",
-            ));
-        }
-        gate.active = gate
-            .active
-            .checked_add(1)
-            .ok_or_else(|| storage("replica admission count exhausted"))?;
-        Ok(Box::new(Permit {
-            state: binding.state.clone(),
-            host: binding.host.clone(),
-            term: status.term,
-        }))
+        binding.leads(&binding.state.gate.lock(), status.term)?;
+        Ok((binding, status.term))
     }
-    fn append(&self, _bytes: &[u8], _commit_time: CommitTime) -> Result<()> {
-        Err(Error::new(
-            ErrorCode::Invalid,
-            "transaction logs require Prepare/Complete records",
-        ))
-    }
-}
 
-impl<C: Into<Mode>> Log<C> {
     fn apply_record(&self, record: &Record, expected: Option<u64>) -> Result<Entry> {
         let permit = <Self as CommitLog>::admit(self)?;
+        self.apply_admitted(record, &*permit, expected)
+    }
+
+    fn apply_admitted(
+        &self,
+        record: &Record,
+        permit: &dyn CommitPermit,
+        expected: Option<u64>,
+    ) -> Result<Entry> {
         let authority = permit.authority().expect("persistent log permit");
         if expected.is_some_and(|term| term != authority) {
             return Err(Error::new(
@@ -1414,9 +1598,17 @@ impl<C: Into<Mode>> Log<C> {
             .binding
             .get()
             .ok_or_else(|| storage("transaction log not started"))?;
+        let stamp = match &binding.state.running {
+            Some(running) => running.stamp(record.transaction().id, sessions::now_ms()?),
+            None => Stamp::default(),
+        };
         let first_vote = {
             let index = binding.state.index.lock();
-            let prior = index.transactions.get(&record.transaction().id);
+            let change =
+                index
+                    .sessions
+                    .record(&index.transactions, record, stamp, index.position.index)?;
+            let prior = change.prior(&index.transactions, record.transaction().id);
             journal::preflight(binding.state.owner, self.durable(), prior, record)?;
             let first_vote = prior.is_none_or(|entry| entry.participant.is_none());
             if let (Record::Prepare { rows, .. }, true) = (record, first_vote) {
@@ -1441,6 +1633,41 @@ impl<C: Into<Mode>> Log<C> {
                     .map_err(engine)?;
             }
         }
+        self.propose(
+            binding,
+            authority,
+            Operation::Record(Box::new(record.clone())),
+            stamp,
+        )?;
+        let entry = binding
+            .state
+            .transaction(record.transaction().id)?
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Unknown,
+                    "applied journal record has no transaction",
+                )
+            })?;
+        journal::acknowledge(record, &entry)?;
+        Ok(entry)
+    }
+
+    fn propose(
+        &self,
+        binding: &Binding,
+        authority: u64,
+        operation: Operation,
+        stamp: Stamp,
+    ) -> Result<u64> {
+        let expiry = operation.ends_session();
+        // Controls hold no transaction permit. Keep the direct-to-Raft
+        // handoff out until this proposal is in the gate or has failed.
+        let submitting = matches!(operation, Operation::Session(_)).then(|| self.admission.read());
+        let rejected = || {
+            if let (Some(id), Some(running)) = (expiry, &binding.state.running) {
+                running.end_expiry(id, authority);
+            }
+        };
         let sequence = self
             .next
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
@@ -1448,10 +1675,11 @@ impl<C: Into<Mode>> Log<C> {
             })
             .map_err(|_| storage("transaction log identity exhausted"))?;
         let command = wire::encode(&JournalCommand {
-            version: 2,
+            version: COMMAND_VERSION,
             incarnation: self.incarnation,
             sequence,
-            record: record.clone(),
+            operation,
+            stamp,
         })?;
         #[cfg(feature = "rocksdb-engine")]
         if matches!(binding.scope, Scope::Database(_))
@@ -1462,8 +1690,7 @@ impl<C: Into<Mode>> Log<C> {
                 "database command too large",
             ));
         }
-        let status = binding.host.status();
-        if !status.is_leader || status.term != authority || status.failure.is_some() {
+        if binding.host.leader_term() != Some(authority) {
             return Err(Error::new(
                 ErrorCode::RouteChanged,
                 "journal authority changed",
@@ -1480,8 +1707,13 @@ impl<C: Into<Mode>> Log<C> {
             Scope::Single(_) => command,
             Scope::Database(id) => group::envelope(id, &command),
         };
+        #[cfg(feature = "test-hooks")]
+        if self.isolate_next.swap(false, Ordering::AcqRel) {
+            binding.host.raft().expect("replicated log").set_isolated(true);
+        }
         let proposal = binding.host.propose(authority, command).map_err(|error| {
             if !matches!(error, raft_host::AdmissionError::Unknown) {
+                rejected();
                 binding
                     .state
                     .gate
@@ -1491,23 +1723,21 @@ impl<C: Into<Mode>> Log<C> {
             }
             Error::new(ErrorCode::Unknown, format!("journal admission: {error:?}"))
         })?;
+        drop(submitting);
         match proposal.wait(self.timeout) {
-            ProposalStatus::Applied => {
-                let entry = binding
-                    .state
-                    .transaction(record.transaction().id)?
-                    .ok_or_else(|| storage("applied journal record has no transaction"))?;
-                journal::acknowledge(record, &entry)?;
-                Ok(entry)
-            }
+            ProposalStatus::Applied => Ok(proposal.position.index),
             outcome => {
-                if matches!(outcome, ProposalStatus::Discarded) {
-                    binding
-                        .state
-                        .gate
-                        .lock()
-                        .pending
-                        .remove(&(self.incarnation, sequence));
+                if matches!(outcome, ProposalStatus::Discarded | ProposalStatus::Unknown) {
+                    let state = Arc::downgrade(&binding.state);
+                    let key = (self.incarnation, sequence);
+                    proposal.on_discard(move || {
+                        if let Some(state) = state.upgrade() {
+                            state.gate.lock().pending.remove(&key);
+                            if let (Some(id), Some(running)) = (expiry, &state.running) {
+                                running.end_expiry(id, authority);
+                            }
+                        }
+                    });
                 }
                 Err(Error::new(
                     ErrorCode::Unknown,

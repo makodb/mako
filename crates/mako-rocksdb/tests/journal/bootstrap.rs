@@ -47,10 +47,15 @@ impl Case {
     }
 
     fn open(&self, root: &Path) -> Result<DB, Error> {
+        self.open_with_limit(root, None)
+    }
+
+    fn open_with_limit(&self, root: &Path, limit: Option<u64>) -> Result<DB, Error> {
         if self.shared {
             let mut options = GroupOptions::new(root);
             options.create = !root.join("GROUP").exists() && !root.join("GROUP.creating").exists();
             options.replication = self.replica.clone();
+            options.checkpoint_bytes = limit;
             let mut apps = [11, 22, 33].map(ApplicationOptions::new).to_vec();
             apps[0].masstree = self.accelerated;
             return DatabaseGroup::open(options, apps)?.database(11);
@@ -58,6 +63,9 @@ impl Case {
         let mut options = Options::default();
         options.create_if_missing(true);
         options.set_masstree(self.accelerated);
+        if let Some(bytes) = limit {
+            options.set_checkpoint_bytes(bytes)?;
+        }
         if let Some(r) = &self.replica {
             options.set_replication(r.clone())?;
         }
@@ -194,6 +202,74 @@ fn committed_first_entry_survives_opening_again() {
     let db = DB::open_default(data(&dir.0)).unwrap();
     assert_eq!(db.replica_status().unwrap().group_id, s.group_id);
     assert_eq!(db.get(b"k").unwrap().as_deref(), Some(b"v".as_slice()));
+}
+
+#[test]
+fn pending_creation_requires_an_intact_data_wal() {
+    for shared in [false, true] {
+        let dir = Directory::new();
+        let case = Case {
+            shared,
+            ..Case::default()
+        };
+        case.stop(&dir.0, "bootstrap.applied");
+        let member = if shared { "databases/11" } else { "data" };
+        assert!(dir.0.join(format!("{member}.mako/ADOPTING")).is_file());
+        let wal = last_wal(&dir.0.join(member));
+        cut_wal(&wal, wal.metadata().unwrap().len() as usize - 1);
+        refused(&dir, ErrorKind::Corruption, "truncated", || {
+            case.open(&dir.0)
+        });
+    }
+}
+
+#[test]
+fn a_resumed_founder_finishes_publication_before_its_first_automatic_cut() {
+    for shared in [false, true] {
+        let case = Case {
+            shared,
+            ..Case::default()
+        };
+        for point in ["store/renamed", "bootstrap.first", "before-remove"] {
+            let dir = Directory::new();
+            let root = &dir.0;
+            case.stop(root, point);
+            let db = case.open_with_limit(root, Some(1)).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let group = loop {
+                let s = db.replica_status().unwrap();
+                assert!(s.healthy && s.checkpoint_error.is_none(), "{point}: {s:?}");
+                // Only the founding no-op and the setting can precede this cut.
+                assert_eq!(
+                    (s.committed_index, s.applied_index, s.checkpoint_bytes),
+                    (2, 2, 1)
+                );
+                if s.checkpoint_index == 2 && !s.checkpointing {
+                    assert_eq!(s.retained_log_bytes, 0);
+                    break s.group_id.unwrap();
+                }
+                assert!(std::time::Instant::now() < deadline, "{point}: {s:?}");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            if shared {
+                assert!(root.join("GROUP").is_file());
+                assert!(!root.join("GROUP.creating").exists());
+                for id in [11, 22, 33] {
+                    assert!(!root.join(format!("databases/{id}.mako/ADOPTING")).exists());
+                }
+            } else {
+                assert!(!root.join("data.mako/ADOPTING").exists());
+            }
+            db.put(b"k", b"after bootstrap").unwrap();
+            drop(db);
+            let db = case.open(root).unwrap();
+            let s = db.replica_status().unwrap();
+            assert_eq!(s.group_id, Some(group));
+            assert_eq!(s.checkpoint_bytes, 1);
+            assert!(s.checkpoint_index >= 2);
+            assert_eq!(db.get(b"k").unwrap().unwrap(), b"after bootstrap");
+        }
+    }
 }
 
 #[test]

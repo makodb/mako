@@ -17,6 +17,8 @@ pub struct GroupOptions {
     pub replication: Option<ReplicationOptions>,
     pub promotion: crate::PromotionLimits,
     pub journal: StoragePlacement,
+    /// One threshold for the shared journal. None retains its saved setting.
+    pub checkpoint_bytes: Option<u64>,
 }
 
 impl GroupOptions {
@@ -28,10 +30,14 @@ impl GroupOptions {
             replication: None,
             promotion: crate::PromotionLimits::default(),
             journal: StoragePlacement::Local,
+            checkpoint_bytes: None,
         }
     }
 
     fn members(&self, applications: Vec<ApplicationOptions>) -> Result<Vec<Member>> {
+        if self.checkpoint_bytes == Some(0) {
+            return Err(Error::invalid("checkpoint bytes must be positive"));
+        }
         if let Some(replication) = &self.replication {
             replication.validate()?;
         }
@@ -123,6 +129,11 @@ impl DatabaseGroup {
         let mut databases = BTreeMap::new();
         for (id, config) in configs {
             let node = owner.handle(id).map_err(convert)?;
+            if databases.is_empty() {
+                if let Some(limit) = group.checkpoint_bytes {
+                    node.checkpoint_bytes_on_open(limit).map_err(convert)?;
+                }
+            }
             let db = DB::from_running(Owner::Group(owner.clone()), node, config, Vec::new())?;
             // Each handle checks the entire group. Wait just once on local open.
             if databases.is_empty() && group.replication.is_none() {
@@ -167,5 +178,9 @@ impl DatabaseGroup {
     /// Checkpoint all applications at a common journal (index, term).
     pub fn checkpoint(&self) -> Result<(u64, u64)> {
         self.owner.checkpoint().map_err(convert)
+    }
+    /// A setting change applies to all member databases.
+    pub fn set_checkpoint_bytes(&self, limit: u64) -> Result<()> {
+        self.databases.values().next().expect("nonempty group").set_checkpoint_bytes(limit)
     }
 }

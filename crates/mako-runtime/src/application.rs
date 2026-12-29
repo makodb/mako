@@ -8,12 +8,15 @@ use std::collections::{BTreeMap, HashMap};
 use sto_core::protocol::{
     journal::{self, Entry, Record, TransactionId},
     redo::Row,
+    sessions,
 };
+use sto_core::clock::MakoTimestamp;
+mod session;
 
 // Identify the journal representation even on a cut with only Begin records
 // or no-ops. Keep this local to persistent application metadata, independent
 // of the RPC and command encodings and the native database format number.
-const JOURNAL_LAYOUT: [u8; 4] = *b"TXNH";
+const JOURNAL_LAYOUT: [u8; 4] = *b"TXNS";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Position {
@@ -39,12 +42,17 @@ impl From<Position> for raft_host::Position {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Index {
     pub position: Position,
+    /// Zero for the original untrimmed log, otherwise the cumulative receipt
+    /// at this position is the first retained entry.
+    pub base: u64,
     pub fingerprints: BTreeMap<u64, (u64, [u8; 32])>,
     pub transactions: BTreeMap<TransactionId, Entry>,
     pub receipts: BTreeMap<(u64, u64), GatewayReceipt>,
     /// Rows of saved, unfinished transactions. Derived from `transactions`.
     #[serde(skip)]
     owned: HashMap<u16, HashMap<Vec<u8>, TransactionId>>,
+    pub sessions: sessions::Book,
+    pub clock_floor: Option<MakoTimestamp>,
 }
 fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::Fatal, message)
@@ -55,6 +63,8 @@ pub(crate) struct Change {
     pub rows: Vec<Row>,
     entry: Option<Entry>,
     receipt: Option<GatewayReceipt>,
+    session: sessions::Change,
+    clock_floor: Option<MakoTimestamp>,
     duplicate: bool,
 }
 impl Change {
@@ -83,9 +93,16 @@ impl Index {
         shared: raft_host::Position,
         entry: raft_host::OrderedEntry<'_>,
     ) -> Result<[u8; 32]> {
-        let previous = if entry.data().is_none() && local.index > 1 {
-            self.fingerprints
-                .get(&(local.index - 1))
+        let previous = if local.index > 1 {
+            let predecessor = local.index - 1;
+            let prior = if self.position.index == predecessor {
+                self.fingerprints.last_key_value()
+                    .filter(|(&i, _)| i == predecessor)
+                    .map(|(_, v)| v)
+            } else {
+                self.fingerprints.get(&predecessor)
+            };
+            prior
                 .ok_or_else(|| invalid("missing preceding application receipt"))?
                 .1
         } else {
@@ -114,6 +131,8 @@ impl Index {
             rows: Vec::new(),
             entry: None,
             receipt: None,
+            session: self.sessions.unchanged(),
+            clock_floor: self.clock_floor,
             duplicate,
         })
     }
@@ -127,12 +146,24 @@ impl Index {
         owner: u32,
         durable: bool,
         record: &Record,
+        stamp: sessions::Stamp,
     ) -> Result<Change> {
         let mut change = self.next(position, fingerprint)?;
         if change.duplicate {
             return Ok(change);
         }
-        let prior = self.transactions.get(&record.transaction().id);
+        change.session =
+            match self
+                .sessions
+                .record(&self.transactions, record, stamp, position.index)
+            {
+                Ok(delta) => delta,
+                Err(e) if session::lost_race(&e) => return Ok(change),
+                Err(e) => return Err(e),
+            };
+        let prior = change
+            .session
+            .prior(&self.transactions, record.transaction().id);
         let next = match journal::transition(owner, durable, prior, record) {
             Ok(next) => next,
             // A losing compare-and-set is still an applied log record. Its
@@ -155,6 +186,9 @@ impl Index {
             }
         }
         change.rows = next.rows;
+        change.clock_floor = self
+            .clock_floor
+            .max(Some(next.entry.transaction.commit_time.timestamp()));
         change.entry = Some(next.entry);
         Ok(change)
     }
@@ -176,6 +210,8 @@ impl Index {
         if change.duplicate {
             return;
         }
+        self.clock_floor = change.clock_floor;
+        self.publish_session(change.session, change.entry.as_ref());
         if let Some(entry) = change.entry {
             sto_core::clock::distributed::global_distributed()
                 .observe(entry.transaction.commit_time.timestamp());
@@ -233,13 +269,16 @@ impl Index {
         if (self.position.index == 0) != (self.position.term == 0) {
             return Err(invalid("invalid checkpoint position"));
         }
-        if self.fingerprints.len() as u64 != self.position.index {
+        if !raft_host::retention::valid_span(self.base, self.position.index, self.fingerprints.len() as u64) {
             return Err(invalid("incomplete checkpoint replay identities"));
         }
+        let mut previous_term = 0;
         for (offset, (index, (term, _))) in self.fingerprints.iter().enumerate() {
-            if *index != offset as u64 + 1 || *term == 0 || *term > self.position.term {
+            if *index != self.base.max(1) + offset as u64 || *term == 0
+                || *term < previous_term || *term > self.position.term {
                 return Err(invalid("invalid checkpoint replay prefix"));
             }
+            previous_term = *term;
         }
         if self.position.index != 0
             && self.fingerprints.get(&self.position.index).map(|v| v.0) != Some(self.position.term)
@@ -248,6 +287,9 @@ impl Index {
         }
         for (id, entry) in &self.transactions {
             entry.validate(owner, durable)?;
+            if self.clock_floor < Some(entry.transaction.commit_time.timestamp()) {
+                return Err(invalid("clock floor behind saved transaction"));
+            }
             if id != &entry.transaction.id {
                 return Err(invalid("checkpoint transaction identity mismatch"));
             }
@@ -264,6 +306,7 @@ impl Index {
         }
         for (key, receipt) in &self.receipts {
             receipt.validate()?;
+            self.validate_receipt(receipt)?;
             if *key != (receipt.request.client, receipt.request.sequence) {
                 return Err(invalid("checkpoint receipt key mismatch"));
             }
@@ -288,6 +331,11 @@ impl From<mako_storage_api::LogPosition> for Position {
         }
     }
 }
+/// Receipt keys sort in application order for atomic DeleteRange. The value
+/// and the other key kinds continue to use the ordinary wire encoding.
+pub(crate) fn receipt_key(index: u64) -> Vec<u8> {
+    [&[1][..], &index.to_be_bytes()].concat()
+}
 pub(crate) fn metadata_key<T: Serialize>(kind: u8, key: &T) -> Result<Vec<u8>> {
     let mut result = vec![kind];
     result.extend(crate::wire::encode(key)?);
@@ -304,10 +352,15 @@ impl Change {
         let mut metadata = vec![
             (
                 vec![0],
-                crate::wire::encode(&(JOURNAL_LAYOUT, self.position))?,
+                crate::wire::encode(&(
+                    JOURNAL_LAYOUT,
+                    self.position,
+                    self.session.header,
+                    self.clock_floor,
+                ))?,
             ),
             (
-                metadata_key(1, &self.position.index)?,
+                receipt_key(self.position.index),
                 crate::wire::encode(&(self.position.term, self.fingerprint))?,
             ),
         ];
@@ -323,18 +376,26 @@ impl Change {
                 crate::wire::encode(receipt)?,
             ));
         }
+        self.session_metadata(&mut metadata)?;
         Ok(metadata)
     }
 }
 /// Both read-only ownership checks and full recovery authenticate the
 /// same layout tag before interpreting the applied position.
-pub(crate) fn decode_head(value: &[u8]) -> Result<Position> {
-    let (layout, head): ([u8; 4], Position) = crate::wire::decode(value)
+pub(crate) fn decode_head(
+    value: &[u8],
+) -> Result<(Position, sessions::Header, Option<MakoTimestamp>)> {
+    let (layout, head, sessions, floor): (
+        [u8; 4],
+        Position,
+        sessions::Header,
+        Option<MakoTimestamp>,
+    ) = crate::wire::decode(value)
         .map_err(|_| invalid("unsupported or corrupt transaction journal layout"))?;
     if layout != JOURNAL_LAYOUT {
         return Err(invalid("unsupported transaction journal layout"));
     }
-    Ok(head)
+    Ok((head, sessions, floor))
 }
 
 impl Index {
@@ -343,24 +404,37 @@ impl Index {
         position: mako_storage_api::LogPosition,
         owner: u32,
         durable: bool,
+        single: bool,
     ) -> Result<Self> {
         if position.index == 0 && !metadata.is_empty() {
             return Err(invalid("transaction metadata without an applied position"));
         }
-        let mut result = Self::default();
+        let mut result = Self {
+            sessions: sessions::Book::for_database(single),
+            ..Self::default()
+        };
         for (key, value) in metadata {
             match key.first() {
                 Some(0) if key.len() == 1 => {
-                    let head = decode_head(&value)?;
+                    let (head, header, clock) = decode_head(&value)?;
                     if head.index == 0 || result.position.index != 0 {
                         return Err(invalid("invalid or repeated transaction journal head"));
                     }
                     result.position = head;
+                    result.sessions.header = header;
+                    result.clock_floor = clock;
+                }
+                Some(6) if key.len() == 1 && result.base == 0 => {
+                    result.base = u64::from_be_bytes(value.as_slice().try_into()
+                        .map_err(|_| invalid("invalid checkpoint receipt boundary"))?);
+                    if result.base == 0 {
+                        return Err(invalid("empty checkpoint receipt boundary"));
+                    }
                 }
                 Some(1) => {
-                    let id: u64 = crate::wire::decode(&key[1..])?;
-                    if key != metadata_key(1, &id)?
-                        || result
+                    let id = u64::from_be_bytes(key[1..].try_into()
+                        .map_err(|_| invalid("invalid persistent prefix key"))?);
+                    if result
                             .fingerprints
                             .insert(id, crate::wire::decode(&value)?)
                             .is_some()
@@ -387,6 +461,27 @@ impl Index {
                         return Err(invalid("invalid persistent receipt key"));
                     }
                 }
+                Some(4) => {
+                    let id: u64 = crate::wire::decode(&key[1..])?;
+                    if key != metadata_key(4, &id)?
+                        || result
+                            .sessions
+                            .live
+                            .insert(id, crate::wire::decode(&value)?)
+                            .is_some()
+                    {
+                        return Err(invalid("invalid persistent session key"));
+                    }
+                }
+                Some(5) => {
+                    let id: (u64, u64) = crate::wire::decode(&key[1..])?;
+                    let reply = crate::wire::decode(&value)?;
+                    if key != metadata_key(5, &id)?
+                        || result.sessions.replies.insert(id, reply).is_some()
+                    {
+                        return Err(invalid("invalid persistent gateway reply key"));
+                    }
+                }
                 _ => return Err(invalid("unknown protocol metadata key")),
             }
         }
@@ -395,6 +490,9 @@ impl Index {
                 "rows and protocol metadata have different applied positions",
             ));
         }
+        result
+            .sessions
+            .restore(&result.transactions, result.position.index)?;
         result.validate(owner, durable)?;
         let unfinished = result.transactions.iter().filter(|(_, e)| e.unresolved());
         for id in unfinished.map(|(id, _)| *id).collect::<Vec<_>>() {

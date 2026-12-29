@@ -218,15 +218,13 @@ impl RocksBlobs {
 
     fn open_options(
         durability: Durability,
-        strict_wal: bool,
+        recovery: DBRecoveryMode,
         create: bool,
     ) -> (Options, WriteOptions) {
         // Keep the existing buffer, cache and background-thread defaults.
         let mut options = strict();
         options.create_if_missing(create);
-        if !strict_wal {
-            options.set_wal_recovery_mode(DBRecoveryMode::PointInTime);
-        }
+        options.set_wal_recovery_mode(recovery);
         let mut write = WriteOptions::default();
         write.set_sync(durability == Durability::Sync);
         write.disable_wal(durability == Durability::None);
@@ -242,7 +240,12 @@ impl RocksBlobs {
     ) -> Result<Self, BlobError> {
         let path = std::path::absolute(path)
             .map_err(|error| BlobError::storage(format!("database absolute path: {error}")))?;
-        let (options, write) = Self::open_options(durability, strict_wal, create);
+        let mode = if strict_wal {
+            DBRecoveryMode::AbsoluteConsistency
+        } else {
+            DBRecoveryMode::PointInTime
+        };
+        let (options, write) = Self::open_options(durability, mode, create);
         let families = if path.join("CURRENT").try_exists()? {
             DB::list_cf(&options, &path).map_err(error)?
         } else {

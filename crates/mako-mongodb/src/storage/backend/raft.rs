@@ -28,8 +28,6 @@ const SEED: RequestId = RequestId {
 pub(crate) const LOST: &str = "replica group is not the confirmed primary";
 pub(crate) const UNKNOWN: &str = "cannot confirm the outcome of the replicated write";
 const PROPOSAL_TIMEOUT: Duration = Duration::from_secs(10);
-const SNAPSHOT_ENTRIES: u64 = 8192;
-const SNAPSHOT_BYTES: u64 = 64 << 20;
 
 struct Machine {
     db: Arc<sto_rocksdb::Database>,
@@ -83,7 +81,7 @@ impl StateMachine for Machine {
             .map_err(|e| e.to_string())
     }
     fn apply_ordered(&self, p: Position, entry: OrderedEntry<'_>) -> Result<(), HostError> {
-        let previous = if entry.data().is_none() && p.index > 1 {
+        let previous = if p.index > 1 {
             self.db
                 .entry_fingerprint(p.index - 1)
                 .map_err(application_error)?
@@ -114,8 +112,51 @@ impl StateMachine for Machine {
 
     fn create_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
         self.db
-            .create_checkpoint(path, storage_position(at))
+            .freeze_checkpoint(path, storage_position(at))
             .map_err(|e| e.to_string())
+    }
+
+    fn seal_checkpoint(
+        &self,
+        path: &Path,
+        at: Position,
+        fingerprint: [u8; 32],
+    ) -> Result<(), String> {
+        self.db
+            .seal_checkpoint(path, storage_position(at), fingerprint)
+            .map_err(|e| e.to_string())
+    }
+
+    fn checkpoint_committed(&self, _: &Path, at: Position) -> Result<(), String> {
+        self.db
+            .compact_receipts(storage_position(at))
+            .map_err(|e| e.to_string())
+    }
+    fn install_keys(&self) -> Result<Vec<[u8; 32]>, String> {
+        let at = self.applied_position()?;
+        if at.index == 0 {
+            return Ok(Vec::new());
+        }
+        let digest = self
+            .db
+            .entry_fingerprint(at.index)
+            .map_err(|e| e.to_string())?;
+        Ok(vec![raft_host::install_key(0, at, digest)])
+    }
+
+    fn validate_origin(
+        &self,
+        path: &Path,
+        at: Position,
+        _origin: [u8; 32],
+        fingerprint: [u8; 32],
+    ) -> Result<(), String> {
+        let image = Evidence::checkpoint(path, self.db.group(), true, storage_position(at), false)
+            .map_err(|e| e.to_string())?;
+        if image.fingerprint(at.index).map_err(|e| e.to_string())? != (at.term, fingerprint) {
+            return Err("document checkpoint history differs from Raft manifest".into());
+        }
+        Ok(())
     }
 
     fn validate_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
@@ -283,7 +324,29 @@ pub(in crate::storage) fn inspect(
                     ));
                 }
             }
-            Ok(move |index| image.fingerprint(index))
+            let earlier = if p.index != 0 && p.index < cut.index {
+                let old = data.evidence.fingerprint(p.index)?;
+                if !journal.replacing(
+                    0,
+                    Position {
+                        index: p.index,
+                        term: p.term,
+                    },
+                    old.1,
+                ) && !image.continues(p, old.1)?
+                {
+                    return Err(Error::Corruption(
+                        "journal history mismatch before checkpoint".into(),
+                    ));
+                }
+                Some(old)
+            } else {
+                None
+            };
+            Ok(move |index| match earlier {
+                Some(old) if index == p.index => Ok(old),
+                _ => image.fingerprint(index),
+            })
         },
         journal_error,
     )?;
@@ -409,15 +472,14 @@ impl Group {
         status
     }
 
+    // The host now schedules automatic checkpoints at the ordered byte
+    // limit. These diagnostics force particular cuts in failover tests.
+    #[cfg(test)]
     fn checkpoint_due(&self, entries: u64, bytes: u64) -> bool {
         let state = self.status();
         state.failure.is_none()
             && (state.applied.index.saturating_sub(state.checkpoint.index) >= entries
                 || state.applied_bytes_since_checkpoint >= bytes)
-    }
-
-    pub(in crate::storage) fn needs_checkpoint(&self) -> bool {
-        self.checkpoint_due(SNAPSHOT_ENTRIES, SNAPSHOT_BYTES)
     }
 
     pub(in crate::storage) fn pause_application(
@@ -429,6 +491,7 @@ impl Group {
             .map_err(|e| Error::Storage(format!("failed to pause replica application: {e}")))
     }
 
+    #[cfg(test)]
     pub(in crate::storage) fn checkpoint(&self) -> Result<()> {
         match self.host.checkpoint() {
             Ok(_) => Ok(()),

@@ -4,6 +4,7 @@
 use crate::protocol::verified::{journal as policy, two_phase::Decision};
 use crate::protocol::{
     redo::Row,
+    sessions::{self, Sessions},
     wire::{Error, ErrorCode, GatewayReceipt, Result},
 };
 use bincode::Options;
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const MAX_VOLATILE_PREPARE_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -21,6 +22,16 @@ pub struct TransactionId {
     pub worker: u32,
     pub incarnation: u64,
     pub attempt: u64,
+    /// Zero unless the incarnation is a database session.
+    pub token: sessions::Token,
+}
+impl TransactionId {
+    pub fn session(&self) -> sessions::SessionKey {
+        sessions::SessionKey {
+            id: self.incarnation,
+            token: self.token,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -185,7 +196,7 @@ pub struct Entry {
     pub participant: Option<Participant>,
 }
 impl Entry {
-    fn policy_state(&self) -> policy::State {
+    pub(crate) fn policy_state(&self) -> policy::State {
         let has_rows = self.participant.as_ref().is_some_and(|p| p.rows.is_some());
         let has_digest = self
             .participant
@@ -474,13 +485,28 @@ pub trait Journal: Send + Sync {
 /// a persistent backend; native test fixtures explicitly opt into volatile mode.
 pub struct MemoryLog {
     owner: u32,
-    entries: Mutex<BTreeMap<TransactionId, Entry>>,
+    running: Option<sessions::Running>,
+    state: Mutex<Volatile>,
 }
+#[derive(Default)]
+struct Volatile {
+    entries: BTreeMap<TransactionId, Entry>,
+    sessions: sessions::Book,
+    position: u64,
+}
+mod memory;
 impl MemoryLog {
     pub fn new(owner: u32) -> Self {
+        Self::for_database(owner, false)
+    }
+    pub fn for_database(owner: u32, single: bool) -> Self {
         Self {
             owner,
-            entries: Mutex::new(BTreeMap::new()),
+            running: single.then(sessions::Running::default),
+            state: Mutex::new(Volatile {
+                sessions: sessions::Book::for_database(single),
+                ..Volatile::default()
+            }),
         }
     }
 }
@@ -489,21 +515,83 @@ impl Journal for MemoryLog {
         false
     }
     fn apply(&self, record: &Record) -> Result<Entry> {
-        let mut entries = self.entries.lock();
+        let mut state = self.state.lock();
         let id = record.transaction().id;
-        let next = transition(self.owner, false, entries.get(&id), record)?;
-        entries.insert(id, next.entry.clone());
+        let staged = if let Some(running) = &self.running {
+            let position = state.next()?;
+            let stamp = running.stamp(id, sessions::now_ms()?);
+            let delta = state
+                .sessions
+                .record(&state.entries, record, stamp, position)?;
+            Some((position, delta))
+        } else {
+            None
+        };
+        let prior = match &staged {
+            Some((_, delta)) => delta.prior(&state.entries, id),
+            None => state.entries.get(&id),
+        };
+        let next = transition(self.owner, false, prior, record)?;
+        if let Some((position, delta)) = staged {
+            state.publish(position, delta, Some(&next.entry));
+        }
+        state.entries.insert(id, next.entry.clone());
         Ok(next.entry)
     }
     fn lookup(&self, id: TransactionId) -> Result<Option<Entry>> {
-        Ok(self.entries.lock().get(&id).cloned())
+        let mut state = self.state.lock();
+        if let Some(running) = &self.running {
+            state.expire(
+                running,
+                id.incarnation,
+                sessions::EndSession::Idle(sessions::now_ms()?),
+            )?;
+            state.sessions.check_lookup(id)?;
+        }
+        Ok(state.entries.get(&id).cloned())
     }
     fn entries(&self) -> Result<Vec<Entry>> {
-        Ok(self.entries.lock().values().cloned().collect())
+        if self.running.is_some() {
+            self.expire_idle()?;
+        }
+        Ok(self.state.lock().entries.values().cloned().collect())
     }
 }
 
 impl crate::protocol::contracts::CommitLog for MemoryLog {
+    fn sessions(&self) -> Option<&dyn Sessions> {
+        self.running.as_ref()?;
+        Some(self)
+    }
+    fn gateway_receipt_for(
+        &self,
+        session: sessions::SessionKey,
+        request: &super::wire::GatewayRequest,
+    ) -> Result<Option<super::wire::GatewayResponse>> {
+        let mut state = self.state.lock();
+        if let Some(running) = &self.running {
+            state.expire(
+                running,
+                session.id,
+                sessions::EndSession::Idle(sessions::now_ms()?),
+            )?;
+        }
+        state.sessions.check_receipt(session, request)?;
+        // Volatile logs have no separate receipt cache. Look up the checked
+        // number directly, never by scanning for a matching bare ID.
+        let receipt = state
+            .sessions
+            .registered(session.id, request.sequence)
+            .and_then(|id| state.entries.get(&id))
+            .and_then(|entry| entry.participant.as_ref())
+            .filter(|p| p.outcome == Some(Outcome::Commit))
+            .and_then(|p| p.receipt.as_ref());
+        match receipt {
+            Some(saved) if &saved.request == request => Ok(Some(saved.response.clone())),
+            Some(_) => Err(invalid("gateway request identity reused")),
+            None => Ok(None),
+        }
+    }
     fn append(&self, _: &[u8], _: CommitTime) -> Result<()> {
         Ok(())
     }

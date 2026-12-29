@@ -6,6 +6,34 @@ use std::{
     time::Duration,
 };
 
+#[test]
+fn a_resumed_gateway_key_cannot_fall_back_to_a_bare_identity() {
+    use sto_core::protocol::sessions::SessionKey;
+    struct Legacy;
+    impl Transport for Legacy {
+        fn call(&self, _: &str, message: Message, _: Duration) -> Result<Reply> {
+            assert!(matches!(message, Message::OpenSession(Some(_))));
+            Ok(Reply::Session(Ok(None)))
+        }
+    }
+    let resume = |key: SessionKey| {
+        GatewayClient::with_identity(
+            Arc::new(Legacy),
+            "node".into(),
+            key,
+            1,
+            Duration::from_secs(1),
+        )
+        .unwrap()
+        .session_id()
+    };
+    // Legacy IDs can have the same two high bits as a numbered ID.
+    let id = u64::MAX;
+    assert_eq!(resume(id.into()).unwrap(), id.into());
+    let key = SessionKey { id, token: [1, 2] };
+    assert_eq!(resume(key).unwrap_err().code, ErrorCode::Transport);
+}
+
 #[derive(Default)]
 struct Receipts(Mutex<(Vec<GatewayRequest>, usize)>);
 impl Transport for Receipts {

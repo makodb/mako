@@ -345,29 +345,29 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 42 accounting units across 4,783 owned source files:
-**844,463 nonblank lines**
-and 913,957 physical lines including blanks. Excluded
+Counted 42 accounting units across 4,803 owned source files:
+**857,961 nonblank lines**
+and 927,904 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-mongodb` | 195,507 | 178,318 | 16,949 | 0 | 240 | 0 | 6 / 0 | 1,131 |
+| `mako-mongodb` | 195,635 | 178,367 | 17,028 | 0 | 240 | 0 | 6 / 0 | 1,131 |
 | `mako-mongodb-calendar` | 1,417 | 1,369 | 0 | 0 | 48 | 0 | 0 / 1 | 29 |
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 10,084 | 2,914 | 7,141 | 0 | 29 | 0 | 3 / 0 | 179 |
+| `mako-rocksdb` | 11,302 | 3,156 | 8,117 | 0 | 29 | 0 | 3 / 0 | 185 |
 | `mako-rocksdb-cloud` | 1,892 | 938 | 650 | 0 | 304 | 0 | 0 / 2 | 11 |
-| `mako-rocksdb-store` | 2,495 | 1,479 | 1,016 | 0 | 0 | 0 | 1 / 1 | 61 |
-| `mako-runtime` | 34,316 | 20,374 | 13,365 | 0 | 577 | 0 | 9 / 2 | 351 |
-| `mako-sharding` | 31,737 | 16,003 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,020 |
+| `mako-rocksdb-store` | 2,569 | 1,553 | 1,016 | 0 | 0 | 0 | 1 / 1 | 64 |
+| `mako-runtime` | 39,993 | 22,233 | 17,168 | 0 | 592 | 0 | 9 / 2 | 378 |
+| `mako-sharding` | 31,759 | 16,025 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,022 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
-| `mako-storage-api` | 1,515 | 495 | 1,020 | 0 | 0 | 0 | 1 / 5 | 57 |
+| `mako-storage-api` | 1,521 | 501 | 1,020 | 0 | 0 | 0 | 1 / 5 | 57 |
 | `mako-storage-masstree` | 362 | 362 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 1,198 | 1,198 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
+| `mako-storage-rocksdb` | 1,205 | 1,205 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
 | `mako-workloads` | 4,313 | 2,955 | 1,285 | 0 | 73 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
@@ -377,24 +377,24 @@ and 913,957 physical lines including blanks. Excluded
 | `native-masstree-rows` | 783 | 783 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
-| `raft-core` | 17,179 | 10,114 | 1,110 | 5,955 | 0 | 0 | 0 / 2 | 504 |
-| `raft-host` | 12,823 | 8,763 | 3,485 | 575 | 0 | 0 | 3 / 2 | 175 |
+| `raft-core` | 17,332 | 10,267 | 1,110 | 5,955 | 0 | 0 | 0 / 2 | 518 |
+| `raft-host` | 15,903 | 10,716 | 4,612 | 575 | 0 | 0 | 3 / 2 | 218 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 5,473 | 4,059 | 1,414 | 0 | 0 | 0 | 1 / 1 | 202 |
-| `repository-tooling` | 22,660 | 0 | 1,634 | 0 | 21,026 | 0 | 0 / 0 | 0 |
+| `raft-store` | 5,912 | 4,392 | 1,520 | 0 | 0 | 0 | 1 / 1 | 210 |
+| `repository-tooling` | 22,911 | 0 | 1,634 | 0 | 21,277 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 37,526 | 22,980 | 12,347 | 1,294 | 905 | 0 | 0 / 9 | 802 |
+| `sto-core` | 39,773 | 24,912 | 12,662 | 1,294 | 905 | 0 | 0 / 9 | 902 |
 | `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 9,088 | 5,791 | 2,998 | 299 | 0 | 0 | 2 / 3 | 200 |
+| `sto-rocksdb` | 9,284 | 5,943 | 3,042 | 299 | 0 | 0 | 2 / 3 | 204 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **844,463** | **349,158** | **322,917** | **50,695** | **121,577** | **116** | | |
+| **Total** | **857,961** | **355,940** | **329,367** | **50,695** | **121,843** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -447,17 +447,17 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/cluster/host.rs`](../src/cluster/host.rs) | `ManagerClient` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeLocks` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeGuard` | 3 |
-| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 11 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 14 |
 | [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 10 |
 | [`crates/sto-core/src/protocol/commit.rs`](../crates/sto-core/src/protocol/commit.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/verified/driver.rs`](../crates/sto-core/src/protocol/verified/driver.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
-| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 16 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 18 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 2 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 5 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 20 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 22 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 3 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `WorkerBackend` | 7 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `LocalTransaction` | 7 |
@@ -468,7 +468,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelConnectionBase` | 9 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelListenerBase` | 6 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelFactoryBase` | 3 |
-| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 13 |
+| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 17 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Source` | 1 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Store` | 4 |
 | [`src/cluster/transfer.rs`](../src/cluster/transfer.rs) | `RawStore` | 3 |
@@ -480,14 +480,14 @@ This table uses the Source category, so inline tests and proofs remain included.
 
 | File | Nonblank lines |
 | --- | ---: |
-| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,744 |
+| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,733 |
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
-| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,817 |
+| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,816 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 3,219 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,004 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,794 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
@@ -497,8 +497,8 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,974 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 1,880 |
 | [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,835 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 1,655 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
 
 <!-- component-inventory:end -->
@@ -1075,8 +1075,76 @@ listener teardown cannot discard Preparing or Prepared work.
 `Transaction::id()` exposes the stable ID. `Client::resolve(store, id)` resolves
 the client's last registered attempt, reads or establishes the authoritative
 decision, and retries completion without running the transaction body again.
-It clears the client's fence only after every participant acknowledges that
-outcome. A missing registration or unavailable authority remains Unknown.
+The client can resume after every participant acknowledges the outcome or
+the database confirms session expiry. If a numbered transaction never reached
+the log, resolving it closes the number there and returns Abort. A start which
+arrives later is refused. An unavailable authority remains Unknown, and so
+does a missing registration of a transaction without a number.
+
+### Numbered transactions
+
+For one database and its replicas, the first transaction opens a session
+through the log. The gateway SDK opens a session by RPC. Each session
+numbers transactions starting at one. Workers sharing the session may finish
+in any order. A later request acknowledges the contiguous prefix of delivered
+results and unused numbers. The database deletes those results and their
+gateway receipts in the same operation. A retry above the prefix returns the
+saved result or joins the original request. The sequential gateway SDK sends
+the preceding sequence as its prefix. Pipelined clients send their own prefix
+in `Message::NumberedGateway`. A session is named by its ID and a random
+128-bit token from the open reply. Requests with another token, or a bare
+`Message::Gateway` with a session ID, get `SessionExpired`.
+Before sending a recoverable gateway request, save the pair returned by
+`GatewayClient::request_id()` along with the exact operation. This finishes
+any implicit `begin` needed to reopen a group before returning the session
+key and sequence. The next operation uses that pair. Asking for the pair
+again returns the same one until the operation finishes. A separate call to
+`session_id()` explicitly refreshes the key if no request is pending.
+On reconnect, pass the saved pair to `with_identity` and repeat the exact
+operation. The SDK recovers the original group token by RPC. It can then
+retry even a closing request whose reply was lost.
+Gateway `begin` and `commit` still group operations that commit individually.
+
+The gateway server repeats an operation which conflicts, up to 16 times, under
+the same number. Only its final answer is saved.
+
+A session ends after `idle_ms` without a transaction. A new transaction
+can open another session before it gets a number. The gateway SDK checks
+its own session before assigning that number. A resumed session or an
+already numbered request can report `SessionExpired` even on its first
+delivery over this connection. Another copy may have committed. The caller
+decides whether to start new work.
+
+Dropping the last `DB` handle closes its session, except
+during a panic, and so does `mako_client` at the end of its input. Call
+`GatewayClient::close` or `Client::close` in other programs. Closing is
+refused while a transaction has no known result. Dropping a `GatewayClient`
+only disconnects, so that its key can still be resumed.
+
+Use `DB::session_limits` and `DB::set_session_limits`, the corresponding
+gateway methods, or these JSON lines in `mako_client` to read and change the
+limits while the database runs.
+
+```json
+{"op":"session_limits"}
+{"op":"session_limits","limits":{"idle_ms":1800000,"window":128,"max_sessions":4096,"result_bytes":1048576}}
+```
+
+These are the defaults. All four values must be positive. The window can
+reach 65,536. At 128, a stalled number 1 permits numbers 2 through 128.
+`result_bytes` limits the saved results of one session. The database first
+subtracts results acknowledged by the request. At or above the limit it
+admits retries and the missing number immediately after the acknowledged
+prefix. For example, if number 2 fills the budget before 1 arrives, 1 can
+still run so the client can acknowledge both. Only one new request at a
+time can use this exception in a session. Its result, the result that fills
+the budget and work already running can take the session over the limit.
+`SessionBusy` means the session or database cannot admit more work yet.
+Lowering a limit preserves admitted work. Idle expiry frees sessions with
+no running transaction or outstanding decision or completion. The leader
+records expiry through the log. The settings and the highest issued ID
+survive restarts and leader changes. Multiple owners and migration keep their
+existing transaction records and reject changes to these settings.
 
 ## Durability and recovery
 
@@ -1133,8 +1201,9 @@ The common keys are `f` (format version), `a` (exact authority and sync policy),
 `i` (store identity), `h` (term, vote and committed index), `c` (durable transition
 sequence), `s` (snapshot boundary/reference), and `e` followed by a big-endian
 index (entry). Entry values contain a little-endian term and a tagged payload.
-Tag `0` means no-op, `1` precedes application bytes and `2` precedes the
-membership. The founding voter starts with a self vote and a committed term-1
+Tag `0` means no-op, `1` precedes application bytes, `2` precedes the
+membership and `3` precedes the checkpoint threshold in big-endian bytes.
+The founding voter starts with a self vote and a committed term-1
 no-op. Both drivers recover the same terms, receipts, checkpoint and membership
 history.
 
@@ -1182,11 +1251,52 @@ adapter, not a second way to choose transaction outcomes.
 Closing an RPC listener preserves prepared workers in the `Store`. Explicit
 shard shutdown joins those workers and closes their native scopes. Durable
 records survive and must be recovered before serving again. Volatile mode loses
-its state on process shutdown. Terminal journal entries currently have no
-reclamation policy; removing them without a stale-request fence is unsafe.
-Both local and Raft logs trim a covered prefix after durable checkpoint
-publication. Protocol records and receipts remain in that checkpoint until a
-separate safe reclamation protocol exists.
+its state on process shutdown. The [session rules](#numbered-transactions)
+determine which results and gateway receipts must survive a checkpoint.
+
+### Automatic checkpoints and log size
+
+Each server starts a checkpoint after applying 256 MiB of log by default.
+Use `Options::set_checkpoint_bytes` at open or `DB::set_checkpoint_bytes`
+while serving. A database group shares one limit through
+`GroupOptions::checkpoint_bytes` and `DatabaseGroup::set_checkpoint_bytes`.
+The value must be positive. The leader records a change in the log. Omitting
+the option on reopen keeps the saved limit.
+
+The counter includes entry keys, terms, tags and payloads. Physical disk use
+also depends on RocksDB compaction and checkpoint files. Use
+`DB::replica_status` to compare `applied_log_bytes` and `retained_log_bytes`
+with `checkpoint_bytes` and `hard_log_limit_bytes`. The retained count also
+includes unapplied and uncommitted entries. New writes pause at the threshold
+plus the larger of the threshold and 1 MiB. An admitted write can cross that
+limit. Admission uses the smallest of the applied setting and all pending
+changes. A full voter can still campaign and replicate a new leader's inherited
+suffix through its first entry. Each election win adds one 18-byte no-op.
+If the voter saves only part of a batch, it reports log pressure. The leader
+retries a shorter prefix so the voter can confirm the election entry even
+when it cannot yet accept a new write. Only a successful reply earns credit.
+The 64 KiB reserve for singleton address changes never gates elections.
+If preparation fails, the server reports `checkpoint_error` and retries without waiting for
+another write. An uncertain journal update requires recovery.
+
+The host freezes the exact applied state. Later writes can proceed while a
+worker validates and syncs that private copy. One journal batch names the
+durable image and removes the covered log prefix. A replica that needs entries
+below the new boundary installs a snapshot and then copies the rest of the log.
+While replicas catch up, the leader can resend up to 512 MiB or 2,097,152
+committed entries across newer cuts, whichever limit comes first. This
+in-memory window is shared by all transfers. A receiver that falls outside
+the window needs a newer snapshot. Resends and ordinary transfers share the
+same outbound byte limit. A server defers automatic cuts while two old
+snapshots are awaiting or undergoing deletion.
+
+Each fingerprint covers the preceding digest, index, term and tagged command.
+The checkpoint keeps one cumulative fingerprint for its prefix. The working
+database drops older fingerprints once the journal durably selects the image.
+Opening checks the data against the journal history. Keep data and journal
+together when restoring a database. Explicit rebuild descriptors are enrolled
+separately so that an older descriptor can still be checked after truncation.
+Each distinct descriptor adds one journal key.
 
 The shared log directory format is `mako-rocks-log/1`. Only the current native
 RocksDB row layout and transaction-journal commands are supported. Retired row
@@ -1198,11 +1308,10 @@ operation is unsupported.
 
 Local logs reclaim obsolete checkpoint generations and abandoned attempts only
 after validating recovered authority or flushing the replacement snapshot
-reference. The current checkpoint remains intact. Raft retirement separately
-waits for outgoing snapshot streams to release their image leases. Both
-transaction adapters use the same native RocksDB checkpoint format. Protocol decisions, receipts and replay fingerprints
-remain retained until a separate stale-request-safe garbage collection protocol
-exists.
+reference. The current checkpoint remains intact. After the last outgoing
+stream releases the old image, a dedicated worker removes it and syncs both
+directories. Shutdown joins this worker before releasing the journal. Both
+transaction adapters use the same native RocksDB checkpoint format.
 
 ## RocksDB with optional Masstree
 
@@ -1236,8 +1345,9 @@ Let C be the committed log position, A the applied application position and D th
 materialized RocksDB position. Healthy application cuts satisfy D <= A <= C. Direct mode
 keeps D = A; Masstree can have D < A. Each RocksDB batch atomically saves its rows,
 tombstones, logical versions, protocol metadata, receipts, replay identities and
-D. A checkpoint pauses committed publication, flushes D to A, then creates and
-publishes the native RocksDB snapshot before the host trims covered log entries.
+D. A checkpoint pauses committed publication to flush D to A and take a native
+RocksDB snapshot. The host can trim only through that frozen position once it
+has published the image, even if A has advanced in the meantime.
 This includes a saved Complete even if its affine worker has not installed yet.
 
 Recovery loads the RocksDB base and replays the committed log suffix above D.
@@ -1664,9 +1774,13 @@ unavailable authority. An UnknownCommit error carries `transaction_id()` when an
 attempt exists. Save that identity and call `db.resolve(id)` against its
 coordinator. Resolution completes the recorded Commit or Abort at every
 participant and never reruns application code. It also works after reopening
-the coordinator with the same durable data. A missing registration stays unknown;
-it does not authorize treating the attempt as aborted. A lost commit reply keeps
-its stream unavailable until resolution succeeds.
+the coordinator with the same durable data while the result is retained. If the
+transaction never reached the log, resolution makes that final and returns
+Abort. A number which this handle has not used yet stays unknown. A lost commit reply holds its stream until
+resolution or confirmed retirement. `OldNumber` means the session acknowledged
+the number. `SessionExpired` means the database retired the session. Neither
+error tells you whether the transaction committed. Never repeat the body on
+the strength of either answer.
 
 `pending_transactions()` lists uncertain results and failed Drop cleanup seen by
 this DB handle. The list itself is not persistent. Keep returned identities in
@@ -2139,7 +2253,12 @@ state. The byte count is a lower bound if the missing prefix was already
 compacted before the leader started tracking it. Promotion waits for that
 snapshot to finish. A checkpoint that would discard entries still needed by
 a pending promotion returns `Busy`. Retry after the learner catches up to the
-cut or the change commits. Safe cuts and unrelated changes can proceed.
+cut or the change commits. During a bounded promotion wait, automatic cuts
+also give an online learner time to copy the retained suffix. This wait ends
+on loss of contact or at the request deadline. If the learner restarts empty
+and needs a newer admission snapshot, the leader can make that snapshot
+even while the promotion is pending. The cut must cover the current committed
+membership. The learner still has to confirm installation.
 
 Set the limits under each replica's existing `replication` section. For
 example, to permit at most 500 entries and 1 MiB, use the following fields.

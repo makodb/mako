@@ -64,6 +64,7 @@ pub struct JournalInspection {
 }
 
 pub(crate) struct Verified {
+    pub history: crate::history::History,
     pub image: Option<snapshot::Image>,
     pub header: durable::Header,
     pub membership: Membership,
@@ -197,6 +198,9 @@ impl JournalInspection {
     pub fn committed_index(&self) -> u64 {
         self.reader.state().hard.commit
     }
+    pub fn enrolled(&self, descriptor: [u8; 32]) -> io::Result<bool> {
+        self.reader.enrolled(descriptor)
+    }
 
     pub fn checkpoint(&self) -> Option<(Position, &Path)> {
         self.verified
@@ -204,12 +208,15 @@ impl JournalInspection {
             .as_ref()
             .map(|image| (image.reference.position, image.directory.as_path()))
     }
+    pub fn replacing(&self, member: u64, at: Position, digest: [u8; 32]) -> bool {
+        self.verified.image.as_ref().is_some_and(|image| {
+            image.reference.replaced.contains(&crate::install_key(member, at, digest))
+        })
+    }
 
-    /// Compare the applied position and the last application command. A Raft
-    /// election or membership entry advances the position but carries no
-    /// application bytes. Verify these receipts too, then continue back to
-    /// the command they would otherwise hide. At a compacted boundary the
-    /// application supplies the receipt from the authenticated checkpoint.
+    /// The retained journal is folded forward from the authenticated cut
+    /// independently of the data. Check the cumulative head and the receipts
+    /// of trailing controls back to the last application command or the cut.
     pub fn verify_applied<E, R>(
         &self,
         applied: Position,
@@ -239,23 +246,22 @@ impl JournalInspection {
         let cut = self.checkpoint().map_or(0, |(p, _)| p.index);
         for index in (cut + 1..=applied.index).rev() {
             let (p, entry) = self.command(index).map_err(&error)?;
-            let previous = if entry.data().is_none() && index > 1 {
-                receipt(index - 1)?.1
-            } else {
-                [0; 32]
-            };
-            compare(index, p.term, entry.fingerprint(p, previous))?;
+            compare(index, p.term, self.prefix(p).map_err(&error)?)?;
             if entry.data().is_some() {
                 return Ok(());
             }
         }
         if let Some((p, path)) = self.checkpoint() {
             let image = checkpoint(p, path)?;
+            // Even an empty or older receiver must authenticate the image
+            // it is about to select, in addition to checking the overlap.
+            let boundary = image(cut)?;
+            if boundary != (p.term, self.prefix(p).map_err(&error)?) {
+                return Err(error(invalid("journal history mismatch at checkpoint boundary")));
+            }
             let index = applied.index.min(cut);
             if index != 0 {
-                // A control receipt includes its predecessor. The common
-                // boundary therefore covers the whole trimmed control tail.
-                let (term, digest) = image(index)?;
+                let (term, digest) = if index == cut { boundary } else { image(index)? };
                 compare(index, term, digest)?;
             }
         }
@@ -263,6 +269,13 @@ impl JournalInspection {
             compare(0, 0, [0; 32])?;
         }
         Ok(())
+    }
+
+    pub fn prefix(&self, p: Position) -> io::Result<[u8; 32]> {
+        if term(self.reader.state(), p.index) != Some(p.term) {
+            return Err(invalid("journal history mismatch at prefix term"));
+        }
+        Ok(self.verified.history.seal(p.index).map_err(invalid)?.fingerprint)
     }
 
     pub fn command(&self, index: u64) -> io::Result<(Position, crate::OrderedEntry<'_>)> {
@@ -294,6 +307,7 @@ impl Verified {
         let joining = !header.bootstrap.is_voter(header.node);
         let mut origin = header.initial_state;
         let mut membership = header.bootstrap.clone();
+        let mut seal = crate::history::Seal::default();
         let image = if let Some(name) = &state.image {
             let position = Position {
                 index: state.snap_index,
@@ -310,6 +324,7 @@ impl Verified {
                 return Err(invalid("checkpoint initial state differs from journal authority"));
             }
             origin = manifest.initial_state;
+            seal = manifest.seal;
             membership = image.read_membership(&manifest)?;
             if membership.index == 0 && membership != header.bootstrap {
                 return Err(invalid("checkpoint bootstrap disagreement"));
@@ -359,7 +374,8 @@ impl Verified {
                 }
             }
         }
-        Ok(Self { image, header, membership, origin, recovery })
+        let history = crate::history::History::recover(state, seal).map_err(invalid)?;
+        Ok(Self { image, header, membership, origin, recovery, history })
     }
 }
 
@@ -375,7 +391,8 @@ pub(crate) fn term(state: &SavedState<Vec<u8>>, index: u64) -> Option<u64> {
 impl Verified {
     /// The direct writer, Raft and offline restoration consume exactly the
     /// same authenticated checkpoint, tagged bytes and committed suffix.
-    pub(crate) fn replay(&self, state: &SavedState<Vec<u8>>, machine: &dyn StateMachine)
+    pub(crate) fn replay(&self, state: &SavedState<Vec<u8>>, history: &crate::history::History,
+                         machine: &dyn StateMachine)
         -> Result<Position, HostError>
     {
         let mut applied = machine.recovery_position()?;
@@ -387,13 +404,17 @@ impl Verified {
         if let Some(image) = &self.image {
             let expected = image.reference.position;
             if applied.index <= expected.index {
-                machine.recovery_origin(&image.directory, expected, self.origin)?;
+                // A direct writer may have advanced the checkpoint before
+                // handoff. Use the current authenticated journal boundary.
+                let fingerprint = history.seal(expected.index).map_err(HostError::Corruption)?.fingerprint;
+                machine.recovery_origin(&image.directory, expected, self.origin, fingerprint)?;
                 machine.restore_checkpoint(&image.directory, expected)?;
                 applied = machine.recovery_position()?;
                 if applied != expected {
                     return Err(HostError::Corruption("checkpoint publication mismatch".into()));
                 }
             }
+            machine.checkpoint_committed(&image.directory, expected).map_err(HostError::Storage)?;
         }
         if term(state, applied.index) != Some(applied.term) {
             return Err(HostError::Corruption("application prefix differs from journal authority".into()));

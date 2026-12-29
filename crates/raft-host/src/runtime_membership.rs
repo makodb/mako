@@ -10,6 +10,7 @@ pub(super) struct LearnerProgress {
     admitted: u64,
     next: u64,
     minimum_snapshot: u64,
+    wait_until: Option<Instant>,
     matched: u64,
     matched_bytes: u128,
     term: u64,
@@ -110,10 +111,10 @@ impl Group {
             .confirmed_since
             .map(|at| now.saturating_duration_since(at));
         let installing_snapshot = p.inflight.as_ref().is_some_and(|t| t.snapshot);
-        // Nothing is applied while a checkpoint is created, so its cut is the
-        // applied index. Entries through it leave the log when it completes.
+        // The core's execute watermark stays at the frozen cut even as
+        // application advances through the suffix on its own worker.
         let compacted = if self.creating {
-            self.core.snapidx_.max(self.applied.index)
+            self.core.snapidx_.max(self.core.execute_index_)
         } else {
             self.core.snapidx_
         };
@@ -164,6 +165,7 @@ impl Group {
         self.peers.clear();
         self.snapshot_peers.clear();
         self.snapshot_sending.clear();
+        self.catch_up = catchup::CatchUp::default();
         self.peer_errors.retain(|id, _| self.membership.peers().any(|p| p.id == *id));
         self.learners
             .retain(|id, _| self.membership.learners.iter().any(|p| p.id == *id));
@@ -186,13 +188,17 @@ impl Group {
             }
         }
         for peer in &self.membership.learners {
-            self.learners
+            let progress = self.learners
                 .entry(peer.id)
                 .or_insert_with(|| LearnerProgress {
                     admitted: self.membership.index,
                     ..Default::default()
-                })
-                .inflight = None;
+                });
+            progress.inflight = None;
+            progress.wait_until = None;
+            if progress.next == 0 && progress.minimum_snapshot != 0 {
+                progress.minimum_snapshot = progress.minimum_snapshot.max(self.membership.index);
+            }
         }
         // Reap finished workers so repeated changes do not retain thread handles.
         let mut slot = 0;
@@ -233,12 +239,15 @@ impl Group {
     /// The uncommitted suffix itself is always above the applied cut. Only a
     /// newly admitted voter can depend on retaining earlier entries. Once it
     /// confirms this cut, even an uncommitted promotion no longer pins it.
+    /// A blank replacement cannot use any suffix until it gets an image
+    /// covering its admission. Permit that image, never an earlier cut.
     pub(super) fn checkpoint_pinned(&self, cut: u64) -> bool {
         self.pending_change().is_some_and(|next| {
             next.voters.iter().any(|peer| {
-                self.learners
-                    .get(&peer.id)
-                    .is_some_and(|p| p.term != self.core.current_term_ || p.matched < cut)
+                self.learners.get(&peer.id).is_some_and(|p| {
+                    (p.term != self.core.current_term_ || p.matched < cut)
+                        && !self.image_request(p).is_some_and(|floor| cut >= floor)
+                })
             })
         })
     }
@@ -247,6 +256,7 @@ impl Group {
         &mut self,
         term: u64,
         change: MembershipChange,
+        deadline: Option<Instant>,
         reply: AdmissionReply,
     ) -> Result<(), String> {
         let result = (|| {
@@ -274,9 +284,12 @@ impl Group {
                 .map_err(AdmissionError::InvalidMembership)?;
             if let MembershipChange::Promote(id) = &change {
                 let status = self.learner_status(*id, &self.learners[id], Instant::now());
+                let progress = self.learners.get_mut(id).expect("validated learner");
                 if !status.ready {
+                    progress.wait_until = progress.wait_until.max(deadline);
                     return Err(AdmissionError::LearnerNotCaughtUp(status));
                 }
+                progress.wait_until = None;
             }
             Ok(next)
         })();
@@ -395,6 +408,38 @@ impl Group {
         Ok(())
     }
 
+    // Only a current-term request that the existing image cannot satisfy
+    // can release the pin. A missing or stale reply never does so.
+    fn image_request(&self, p: &LearnerProgress) -> Option<u64> {
+        (p.term == self.core.current_term_ && p.next == 0
+            && (self.image.is_none() || self.core.snapidx_ < p.minimum_snapshot))
+            .then_some(p.admitted.max(p.minimum_snapshot).max(self.membership.index))
+    }
+
+    /// Coalesce first-image requests once their committed admissions are
+    /// applied. An established learner can reuse an older image and replay.
+    pub(super) fn learner_checkpoint_floor(&self) -> Option<u64> {
+        if !self.core.is_leader_ {
+            return None;
+        }
+        self.learners.iter()
+            .filter(|(peer, _)| **peer != self.cfg.node)
+            .filter_map(|(_, p)| self.image_request(p))
+            .min()
+    }
+
+    // A bounded promotion retry should be able to catch the retained tail.
+    // Never pin a missing first image, or wait past the request deadline.
+    pub(super) fn waiting_for_promotion(&self, cut: u64) -> bool {
+        let now = Instant::now();
+        self.core.is_leader_ && self.learners.values().any(|p| {
+            p.term == self.core.current_term_ && p.wait_until.is_some_and(|end| now < end)
+                && p.matched < cut && p.next > 0 && p.matched >= self.core.snapidx_
+                && p.confirmed_since.is_some_and(|time|
+                    now.saturating_duration_since(time) < self.cfg.election_timeout)
+        })
+    }
+
     pub(super) fn reserve_sends(&mut self) -> outbound::Grants {
         let mut waiting = self.outbound.start_round();
         let base = self.core.raft_log_.base();
@@ -411,7 +456,12 @@ impl Group {
             if next < base && (self.image.is_none() || self.snapshot_sending.contains(&peer)) {
                 continue;
             }
-            waiting.add(peer, next, Some(ordinal));
+            let cached = if next < base {
+                self.catch_up.payload(peer, self.core.current_term_, self.core.peers_.match_index(ordinal))
+            } else {
+                None
+            };
+            waiting.add(peer, next, Some(ordinal), cached);
         }
         for (&peer, p) in &self.learners {
             if p.term != self.core.current_term_
@@ -422,7 +472,12 @@ impl Group {
             {
                 continue;
             }
-            waiting.add(peer, p.next, None);
+            let cached = if p.next != 0 && p.next < base {
+                self.catch_up.payload(peer, p.term, p.matched)
+            } else {
+                None
+            };
+            waiting.add(peer, p.next, None, cached);
         }
         self.outbound
             .reserve(&mut self.core, self.cfg.snapshot_chunk_bytes, waiting)
@@ -432,13 +487,13 @@ impl Group {
         let term = self.core.current_term_;
         let last = self.core.raft_log_.last_index();
         let mut jobs = Vec::new();
-        let mut capture = false;
         for (&peer, progress) in &mut self.learners {
             if peer == self.cfg.node {
                 continue;
             }
             if progress.term != term {
                 progress.term = term;
+                progress.wait_until = None;
                 progress.next = last + 1;
                 progress.minimum_snapshot = 0;
                 progress.matched = 0;
@@ -454,12 +509,33 @@ impl Group {
             // may reuse an older image and replay the retained history.
             if next == 0 && (self.image.is_none() || self.core.snapidx_ < progress.minimum_snapshot)
             {
-                // A new learner must receive an image authorizing its add.
-                // Coalesce captures and wait for the required cut to apply.
-                capture |= self.applied.index >= progress.admitted.max(progress.minimum_snapshot);
+                // schedule_apply handles this request alongside log pressure.
                 continue;
             }
             if next < self.core.raft_log_.base() {
+                if next != 0 && self.catch_up.payload(peer, term, progress.matched).is_some() {
+                    if let Some(permit) = grants.take(peer) {
+                        let (request, end) = self.catch_up.append(peer, term, progress.matched)
+                            .expect("reserved catch-up batch");
+                        let Request::Append { previous, batch, .. } = &request else { unreachable!() };
+                        // An offered batch can overlap an already confirmed
+                        // prefix. Count only the newly acknowledged payload.
+                        let skip = (progress.matched - previous.index) as usize;
+                        let bytes = batch.0[skip..].iter()
+                            .map(|(_, command)| u128::from(command.size())).sum::<u128>();
+                        progress.inflight = Some(Transfer {
+                            snapshot: false,
+                            entries: batch.0.len() as u64,
+                            deferred: false,
+                            bytes: progress.matched_bytes + bytes,
+                        });
+                        jobs.push((peer, Job::Rpc {
+                            request, permit: Some(permit),
+                            tag: Tag::LearnerAppend { peer, term, end },
+                        }));
+                    }
+                    continue;
+                }
                 if let (Some(image), Some(permit)) = (self.image.clone(), grants.take(peer)) {
                     progress.inflight = Some(Transfer {
                         snapshot: true,
@@ -521,13 +597,6 @@ impl Group {
                 },
             ));
         }
-        if capture && self.applied.index >= self.membership.index
-            && !self.creating && !self.maintenance && !self.paused() && self.checkpoint_waiter.is_none()
-        {
-            // The same path as an explicit checkpoint, including the fatal
-            // error and crash contracts. No caller is waiting on this reply.
-            self.checkpoint_waiter = Some(mpsc::sync_channel(1).0);
-        }
         for (peer, job) in jobs {
             self.send(peer, job);
         }
@@ -562,7 +631,7 @@ impl Group {
         let probe = match &result {
             Ok(Response::Append {
                 accepted: false,
-                compacted: Some(compacted),
+                compacted: Some((compacted, _)),
                 last,
                 ..
             }) if !snapshot => self.learners.get(&peer).and_then(|p| {
@@ -581,6 +650,7 @@ impl Group {
         };
         self.outbound.observe(peer, transfer.entries, &result);
         if matches!(result, Ok(Response::NeedsSnapshot)) {
+            self.catch_up.finish(peer);
             // A blank learner cannot use an older image or log entries alone.
             // Zero next forces the snapshot path through the same byte budget.
             progress.next = 0;
@@ -603,7 +673,12 @@ impl Group {
             Ok(Response::Snapshot { term, accepted }) if snapshot => (term, accepted, 0),
             // A transport failure says nothing about the durable prefix.
             // Retry on the next heartbeat instead of spinning while offline.
-            _ => return,
+            _ => {
+                if snapshot {
+                    self.catch_up.finish(peer);
+                }
+                return;
+            }
         };
         if policy::learner_reply(self.core.is_leader_, term, self.core.current_term_,
             reply_term, accepted, end, self.core.raft_log_.last_index()) {
@@ -613,7 +688,9 @@ impl Group {
             }
             progress.next = progress.matched + 1;
             progress.confirmed_since = Some(started);
+            self.catch_up.matched(peer, end, self.core.commit_index_);
         } else if !snapshot && !accepted && reply_term == term && !transfer.deferred {
+            self.catch_up.finish(peer);
             // A returning learner can have compacted past our image. Its last
             // index is only a probe hint, never a match or a fresh answer.
             if let Some(next) = probe {
@@ -637,6 +714,9 @@ impl Group {
             progress.matched_bytes = 0;
             progress.confirmed_since = None;
         } else {
+            if snapshot {
+                self.catch_up.finish(peer);
+            }
             return;
         }
         if progress.matched < self.core.raft_log_.last_index() {

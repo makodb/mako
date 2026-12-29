@@ -15,6 +15,7 @@ use sto_core::protocol::{
     contracts::ParticipantEngine,
     journal::{Outcome, Record, Transaction, TransactionId},
     participant::Lane,
+    sessions::{self, ParticipantPin},
 };
 
 pub(crate) struct NativeEngine {
@@ -22,6 +23,7 @@ pub(crate) struct NativeEngine {
     store: Weak<Store>,
     network: Arc<Network>,
     protection: Option<Protection>,
+    participant_pin: Option<ParticipantPin>,
     retained: bool,
     phase: Phase,
     id: Option<TransactionId>,
@@ -43,6 +45,7 @@ impl NativeEngine {
             store: Arc::downgrade(store),
             network,
             protection: None,
+            participant_pin: None,
             retained: false,
             phase: Phase::Executing,
             id: None,
@@ -74,8 +77,19 @@ impl NativeEngine {
         self.retained = false;
         self.phase = Phase::Aborted;
         self.protection.take();
+        self.participant_pin.take();
         Ok(())
     }
+
+    fn pin_participant(&mut self, store: &Store, id: TransactionId) -> Result<()> {
+        if self.participant_pin.is_none() && sessions::numbered(id.incarnation) {
+            if let Some(sessions) = store.log.sessions() {
+                self.participant_pin = Some(sessions.retain_participant(id)?);
+            }
+        }
+        Ok(())
+    }
+
     fn lock(&mut self, id: TransactionId, lease: u64, term: u32) -> Result<TransactionValue> {
         if !sto_core::protocol::verified::admission::historical_prepare(self.snapshot_only) {
             return Err(Error::new(
@@ -105,6 +119,7 @@ impl NativeEngine {
             ));
         }
         self.protection.as_ref().expect("executing epoch").check()?;
+        self.pin_participant(&store, id)?;
         let mut participant = self.worker.resume_participant().map_err(engine)?;
         let result = participant
             .lock()
@@ -224,11 +239,11 @@ impl NativeEngine {
         {
             return Err(Error::new(ErrorCode::Invalid, "transaction ID reused"));
         }
-        if let Some(saved) = saved
+        let completed = saved
             .as_ref()
             .and_then(|e| e.participant.as_ref())
-            .and_then(|p| p.outcome)
-        {
+            .and_then(|p| p.outcome);
+        if let Some(saved) = completed {
             if saved != outcome {
                 return Err(Error::new(
                     ErrorCode::Conflict,
@@ -251,10 +266,12 @@ impl NativeEngine {
         }
         // Persistent adapters atomically save completion with committed rows.
         // Volatile receipts remain private to this serial worker until install.
-        store.journal.apply(&Record::Complete {
-            transaction: transaction.clone(),
-            outcome,
-        })?;
+        if completed.is_none() {
+            store.journal.apply(&Record::Complete {
+                transaction: transaction.clone(),
+                outcome,
+            })?;
+        }
         if current && self.retained {
             let result = store.log.publish(transaction.id, &mut || {
                 if outcome == Outcome::Commit {
@@ -281,10 +298,14 @@ impl NativeEngine {
             }
             self.retained = false;
             self.prepared_rows = None;
+            // Retry evidence now belongs to the journal. An idle lane must
+            // not keep a second copy after acknowledgement or expiry.
+            self.receipt = None;
             // A Preparing state can resolve a saved Prepare whose reply was lost.
             self.phase = core::prepared(self.phase, true);
             self.phase = core::finish(self.phase, outcome.decision(), true, true);
             self.protection.take();
+            self.participant_pin.take();
         }
         self.last_progress = Instant::now();
         Ok(TransactionValue::Completed(outcome))
@@ -317,6 +338,7 @@ impl NativeEngine {
             self.abort_unprepared()?;
         }
         self.protection = Some(store.protect_recovered()?);
+        self.pin_participant(&store, id)?;
         let prepared = entry.participant.expect("unresolved participant");
         let rows = prepared.rows.expect("unresolved intent");
         let mut participant = self

@@ -622,3 +622,48 @@ fn zero_time_bootstrap_rejects_different_bytes_without_publishing_the_page() {
         (vec![seed], true)
     );
 }
+
+#[test]
+fn staged_checkpoint_must_match_offered_history_before_metadata_or_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let position = Position { index: 1, term: 3 };
+    let image = |name, byte| {
+        let path = root.path().join(name);
+        let db = Database::open_distributed(&path, 7, true).unwrap();
+        db.bind_distributed_identity(b"schema").unwrap();
+        db.apply_distributed(
+            Some(&Prefix {
+                position,
+                fingerprint: [byte; 32],
+            }),
+            &[],
+            &vec![(b"decision".to_vec(), vec![byte])],
+        )
+        .unwrap();
+        let artifact = path.with_extension("image");
+        db.create_checkpoint(&artifact, position).unwrap();
+        artifact
+    };
+    let first = image("first", 1);
+    let next = image("next", 2);
+    let path = root.path().join("target");
+    let target = Database::open_distributed(&path, 7, true).unwrap();
+    target.validate_checkpoint(&first, position).unwrap();
+    target.validate_checkpoint(&first, position).unwrap();
+    let selector = sto_rocksdb::control_path(&path).join("CURRENT");
+    let original = std::fs::read(&selector).unwrap();
+    let error = target
+        .distributed_checkpoint_state(&next, position, b"schema")
+        .unwrap_err();
+    assert!(
+        matches!(error, sto_rocksdb::Error::Corruption(_)),
+        "{error}"
+    );
+    assert_eq!(target.applied().unwrap(), Position::default());
+    assert!(target.publish_checkpoint(&next, position).is_err());
+    assert_eq!(std::fs::read(selector).unwrap(), original);
+    drop(target);
+    let reopened = Database::open_distributed(&path, 7, true).unwrap();
+    reopened.publish_checkpoint(&first, position).unwrap();
+    assert_eq!(reopened.entry_fingerprint(position.index).unwrap(), [1; 32]);
+}

@@ -37,7 +37,8 @@ ADAPTERS = {
     'crates/mako-runtime/src/manager/log.rs': ['impl StateMachine for Machine', 'batch.revision == state.revision',
         'state.registry_write != proposal.position', '.filter(|r| r.pending())',
         'host.read_barrier(', 'ProposalStatus::Applied', 'file.sync_all()'],
-    'crates/mako-runtime/src/gateway_protocol.rs': ['core::Request', 'core::COMMITTED'],
+    'crates/mako-runtime/src/gateway_protocol.rs': ['core::Request', 'core::COMMITTED',
+        'Message::NumberedGateway {', 'acknowledged: prepared.sequence - 1,'],
     'crates/mako-runtime/src/migration_ranges.rs': ['impl contract::RangeLocks for Provider', 'impl contract::RangeGuard for Guard', 'self.inner.enter()', 'active.io.point(', 'active.io.range('],
     'crates/mako-runtime/src/migration_storage.rs': ['crate::migration_ranges::scan(', 'crate::migration_ranges::point(', 'commit::coordinate(&mut effects)', '.prepared_rows_for(transaction.id, transaction.commit_time)'],
     'src/cluster/runtime.rs': ['self.host.acquire_range(plan)', 'self.host.reset_ranges()', 'guard.drained()', 'guard.finish()'],
@@ -57,18 +58,56 @@ ADAPTERS = {
         'mako_row_lock(', 'mako_write_prepare(', 'mako_row_install(', 'mako_row_unlock('],
     'crates/sto-core/src/protocol/admission.rs': [
         'core::admit(', 'core::claim(', 'core::completed(',
+        'sessions::claim_attempt(', 'sessions::on_lease(',
         'self.last.as_ref() == Some(request) && self.response.is_some()'],
+    'crates/sto-core/src/protocol/remote.rs': [
+        'Message::OpenNumberedStream {', 'Message::OpenStream {'],
     'crates/sto-core/src/protocol/participant.rs': ['crate::protocol::verified::admission::release_protection(', 'self.engine.execute(', 'self.engine.retain_uncertain()'],
     'crates/sto-core/src/protocol/journal.rs': [
+        'state.sessions.check_receipt(session, request)?',
+        'state.sessions.record(', 'state.sessions.check_lookup(',
         'policy::transition(', 'policy::valid(state)', 'checked_change(owner, durable, prior, record)',
         'self.receipt != *receipt', 'self.rows.as_deref() == Some(rows)',
         'saved == rows_digest(rows)', 'policy::matches_prepare(entry.policy_state(), p.compare(rows, receipt))',
         'participant.rows.take()', 'participant.rows_digest = Some(rows_digest(rows))',
         'if change.publish {', 'debug_assert_eq!(entry.policy_state(), change.next)', 'super::redo::is_sorted(rows)'],
+    'crates/sto-core/src/protocol/sessions.rs': [
+        'session.id != request.client', 'self.active(session, request.sequence)?.kind != Kind::Gateway',
+        'policy::allocate(', 'policy::admit(', 'policy::advance(', 'policy::allow_record(',
+        'policy::terminal(', 'policy::expire(', 'policy::discard(', 'policy::discard_reply(',
+        'policy::execute_body(', 'policy::compatible(', 'self.replies.remove(',
+        'policy::same_token(live.token, session.token)', 'policy::valid_token(*token)',
+        'policy::valid_token(live.token)', 'policy::within_budget(', 'policy::rerun(',
+        'admission == Admission::Retry, live.ack, id.attempt,',
+        'policy::allow_reply(', 'policy::close(', 'book.check_request(key, u64::MAX)?', 'policy::crosses_participant(',
+        'leases.crosses_participant(id.incarnation, live.ack)', 'leases.crosses_participant(session, u64::MAX)',
+        'policy::sealable(logged, number, Limits::MAX_WINDOW)', 'policy::sealable(live.ack, n, Limits::MAX_WINDOW)'],
+    'crates/sto-core/src/protocol/journal/memory.rs': [
+        'self.sessions.command(', 'self.sessions.publish(', 'running.reserve(', 'running.retain_participant(',
+        'pin.pending_prefix(&state.sessions)?'],
+    'crates/mako-runtime/src/application/session.rs': [
+        'self.sessions.command(', 'self.sessions.publish(', 'self.transactions.remove(',
+        'self.receipts.remove(', 'delete(metadata_key(2,', 'delete(metadata_key(3,',
+        'delete(metadata_key(5,'],
+    'crates/mako-runtime/src/client/session.rs': [
+        'sessions.open(Kind::Client)', 'sessions.reserve(', 'state.delivered.remove(',
+        'sessions.close(state.session)'],
+    'crates/mako-runtime/src/gateway/numbered.rs': [
+        'sessions.reserve(', 'self.finish_run(', 'core::Gateway::numbered(', 'sessions.respond(',
+        '.gateway_receipt(request, Some(id.session()))?'],
+    'crates/mako-runtime/src/storage.rs': [
+        'return self.log.gateway_receipt_for(session, request)',
+        'self.log.sessions().is_some() && sto_core::protocol::sessions::numbered(request.client)'],
+    'crates/mako-runtime/src/log_session.rs': [
+        'Kind::Gateway => Some(self.authority()?.1)', 'binding.leads(&binding.state.gate.lock(), term)?',
+        'running.reserve(', 'running.begin_expiry(', 'running.command_stamp(', 'self.propose(', 'sessions::issued_id(',
+        'running.retain_participant(', 'pin.pending_prefix(&index.sessions)?',
+        'pin.pending_prefix(&binding.state.index.lock().sessions)?'],
     'crates/sto-core/src/protocol/epoch.rs': ['Epochs::new(1)', 'state.enter()', '.cut()', '.drained(cut)', 'state.release(self.epoch)'],
     'crates/sto-core/src/protocol/range_lock.rs': ['policy::ordinary_access(', 'policy::current(', 'policy::enter_io(', 'policy::exit_io(', 'policy::finishable(', 'policy::reset('],
-    'crates/mako-runtime/src/receiver.rs': ['Lane::new(', 'prepared::transaction(&mut lane, request)', 'entry.unresolved()', 'lane.engine_mut().restore(id)'],
-    'crates/mako-runtime/src/prepared.rs': ['impl ParticipantEngine for NativeEngine', 'admission::historical_prepare(', 'admission::historical_operation(', 'core::begin_prepare(', 'core::prepared(', 'core::finish(', 'store.journal.lookup(id)?', 'Record::Prepare', 'Record::Complete', '.prepared_rows_for(transaction.id, transaction.commit_time)'],
+    'crates/mako-runtime/src/receiver.rs': ['Lane::new(', 'prepared::transaction(&mut lane, request)', 'entry.unresolved()', 'lane.engine_mut().restore(id)', 'lane.claimed_id(', 'sessions.check_packet(', 'lane.claim_attempt('],
+    'crates/mako-runtime/src/prepared.rs': ['impl ParticipantEngine for NativeEngine', 'admission::historical_prepare(', 'admission::historical_operation(', 'core::begin_prepare(', 'core::prepared(', 'core::finish(', 'store.journal.lookup(id)?', 'Record::Prepare', 'Record::Complete', '.prepared_rows_for(transaction.id, transaction.commit_time)',
+        'sessions.retain_participant(id)?', 'self.pin_participant(&store, id)?', 'self.participant_pin.take()'],
     'crates/mako-storage-masstree/src/lib.rs': ['impl api::ParticipantBackend for Participant', 'self.native.validate()', 'redo::sort(&mut rows)', 'self.certificate.claim.unnamed', '.votes.register(id, commit_time, rows)', 'self.certificate.claim.vote = None', 'self.native.install(', 'self.1.check(id, rows)'],
     'crates/sto-core/src/protocol/commit.rs': ['driver::coordinate(&mut adapter, count)', 'impl<E: Effects> driver::Effects for Adapter', 'self.effects.lock(', 'self.effects.register()', 'self.effects.prepare(', 'self.effects.decide(', 'self.effects.complete(', 'self.effects.abort_unprepared('],
     'crates/mako-runtime/src/rpc.rs': ['impl sto_core::protocol::contracts::Transport for Network'],
@@ -76,7 +115,9 @@ ADAPTERS = {
     'crates/mako-runtime/src/gateway.rs': ['client.run(', 'transaction.gateway_receipt('],
     'crates/mako-runtime/src/log.rs': ['impl<C: Into<Mode>> Journal for Log<C>', 'Mode::Local', 'Mode::Raft', 'journal::preflight(', 'index.check_unowned(rows)?', '.check_prepare(record.transaction().id, rows)', 'index.journal(', 'binding.host.propose(', 'ProposalStatus::Applied', 'journal::acknowledge(', 'recovery::materialized_replay(', 'recovery::materialized_checkpoint(', 'self.flush_locked(',
         'ownership::bind(', 'config.create = binding.creating()', 'self.flush().map_err(ownership::application_error)?',
-        'self.persistent.complete_bootstrap()', 'fn recovery_origin(', 'self.checkpoint_index(path, p)?'],
+        'self.persistent.complete_bootstrap()', 'fn recovery_origin(', 'self.checkpoint_index(path, p)?',
+        'index.sessions.check_receipt(session, request)?', 'let (binding, term) = self.authority()?; let answer = binding.state.gateway_receipt(session, request)?; binding.leads(&binding.state.gate.lock(), term)?',
+        'raft_host::retention::collapse(', 'index.fingerprints.split_off(&p.index)'],
     'crates/mako-runtime/src/log_ownership.rs': ['JournalInspection::check_allocation(', 'JournalInspection::check_local_allocation(',
         'decide(Disk {', 'journal.plan_open(', 'require_new_journal(', 'head.verify(', 'journal.verify_applied('],
     'crates/mako-runtime/src/node.rs': ['let open = inspect(', 'config.storage_identity()?', 'log.start_backing('],
@@ -101,22 +142,29 @@ ADAPTERS = {
     'src/deptran/raft/store/src/base.rs': ['Op::Put(KEY_HARD.to_vec(), v)', 'Op::Put(entry_key(from + k as u64), v)',
         'Op::Put(KEY_C.to_vec(), seq.to_le_bytes().to_vec())', 'base.scan(b"e")?', 'if index != expect'],
     'src/deptran/raft/store/src/rocks.rs': ['wopts.disable_wal(sync_writes && !journal)', 'wopts.set_sync(sync_writes && journal)',
-        'self.db.write_opt(batch, &self.wopts)', 'options.set_wait(self.sync_writes || self.journal)', 'iterator.status().map_err(read_error)?'],
+        'self.db.write_opt(batch, &self.wopts)', 'options.set_wait(self.sync_writes || self.journal)', 'iterator.status().map_err(read_error)?',
+        'fn checkpoint_barrier(', 'self.db.flush_wal(true)'],
     'src/deptran/raft/store/src/journal/placement.rs': ['fn publish(', 'f.write_all(FORMAT)?', 'publish_file(path, BINDING, &marker)?', 'file.sync_all()?', 'fs::rename(tmp, root.join(name))?'],
     'crates/raft-host/src/lib.rs': ['fn complete_bootstrap(', 'fn recovery_origin('],
     'crates/raft-host/src/inspection.rs': ['durable::NewGroup::pending(config, Some(database), Some(&verified.header))?',
         'bootstrap_core::decide(Disk {', 'direct != header.direct_founder()', 'entries: state.entries.len()', 'e.1.as_slice() == [0]', 'if config.create && reader.sequence() != 0', 'machine.recovery_origin('],
     'crates/raft-host/src/runtime.rs': ['Opened::start(cfg, &placement, binding)?',
-        'machine.complete_bootstrap()?', 'opened.readdress(cfg)?'],
+        'machine.complete_bootstrap()?', 'opened.readdress(cfg)?',
+        'crate::retention::publish_cut(', 'crate::retention::may_trim(',
+        'raft_core::retention::discarded(', 'crate::retention::covered_reply(',
+        'crate::retention::admit('],
     'crates/mako-runtime/src/log/materialization.rs': ['recovery::materialization_batch(', 'application.apply_batches(', 'gate.materialization.clear()'],
-    'crates/mako-runtime/src/application.rs': ['result.validate(owner, durable)?', 'entry.validate(owner, durable)?', 'journal::transition(', 'self.own(id)', 'result.own(id)'],
+    'crates/mako-runtime/src/application.rs': ['result.validate(owner, durable)?', 'entry.validate(owner, durable)?', 'journal::transition(', 'self.own(id)', 'result.own(id)', 'self.sessions.record(', 'result.sessions.restore(', 'self.session_metadata(', 'self.publish_session(', 'raft_host::retention::valid_span('],
     'crates/sto-rocksdb/src/checkpoint.rs': ['rocks.checkpoint(', 'sync_tree(', 'crate::directory::publish(', 'file.sync_all()', 'fs::rename('],
     'crates/sto-rocksdb/src/history.rs': ['snapshot.read(table, key, at)', 'snapshot.visit(table, start, end, reverse, at,', 'if let Some(value) = version.value'],
     'crates/sto-rocksdb/src/row.rs': ['crate::history_core::at_or_before(', 'suffix != &bytes[..16]', '0 if payload.is_empty() => None', 'bytes.extend_from_slice(&self.generation.to_be_bytes())'],
     'crates/sto-rocksdb/src/layout.rs': ['.read_at(', '.scan_at::<Error>(', 'Version::from_entry(bytes, at, suffix)', 'self.native.write_versioned(&puts, META, ops)'],
-    'crates/mako-rocksdb-store/src/versioned.rs': ['rows.set_comparator_with_ts(', 'batch.put_cf_with_ts(', 'options.set_timestamp(time)', 'bt.cmp(at)'],
+    'crates/mako-rocksdb-store/src/versioned.rs': ['rows.set_comparator_with_ts(', 'batch.put_cf_with_ts(', 'options.set_timestamp(time)', 'bt.cmp(at)',
+        'options.set_wal_recovery_mode(DBRecoveryMode::TolerateCorruptedTailRecords)',
+        'layout, false, DBRecoveryMode::TolerateCorruptedTailRecords,', 'layout, create, DBRecoveryMode::AbsoluteConsistency,'],
     'crates/sto-rocksdb/src/distributed.rs': ['history_core::install(', 'Install::Repeat => continue', 'Install::Stale => return Err(Error::StaleCommitTime)', 'shadow.insert(', 'history_core::next_generation(old_version)', 'rocks.write_rows(&writes, &ops)',
-        'std::fs::remove_file(self.root.join("ADOPTING"))?', 'std::fs::File::open(&self.root)?.sync_all()?'],
+        'std::fs::remove_file(self.root.join("ADOPTING"))?', 'std::fs::File::open(&self.root)?.sync_all()?',
+        'key.strip_prefix(&[0xff])', 'batch.push((physical, value))'],
     'crates/sto-rocksdb/src/database.rs': ['history_core::at_or_before(', 'history_core::next_generation(old)', 'rocks.write_rows(&writes, &ops)',
         'crate::directory::open(', 'if sync_writes { Durability::Sync } else { Durability::Wal }',
         'bytes.extend_from_slice(mako_rocksdb_store::versioned::COMPARATOR_NAME.as_bytes())'],
@@ -125,15 +173,84 @@ ADAPTERS = {
     'crates/mako-storage-api/src/votes.rs': ['.entry(id)', 'expected.as_deref() != Some(rows)', 'remove(&self.id)'],
     'crates/mako-storage-rocksdb/src/lib.rs': ['self.0.votes.check(id, rows)'],
     'crates/sto-rocksdb/src/directory.rs': ['check_adoption(root, group, true, tables.is_some(), tables)?', 'check_private_generation(&root.join("generation-0"),', 'check_private_generation(&generation,', 'crate::recovery::database_id(&db)?', 'format != format_bytes(group, durable)', 'check_adoption(&root, group, durable, distributed, tables)?',
+        'if pending(root)? { Ok(RocksBlobs::inspect_rows(path, META, layout)?) } else { Ok(RocksBlobs::inspect_working_rows(path, META, layout)?) }',
+        'Placement::Local if resuming => { Store::open_existing_strict(', 'Placement::Local => Store::from_native(Arc::new(RocksBlobs::reopen_working_rows(',
         'file.sync_all()', 'fs::rename(', 'publish_link(',
         'write(&pending, &identity)?', 'native.ensure_metadata(META, block_layout)?', 'key: crate::recovery::DATABASE_ID', 'write(&root.join("CURRENT"), name.as_bytes())?'],
     'crates/raft-host/src/durable.rs': ['NewGroup::reserve(cfg, database.as_deref())', 'Self::pending(cfg, database, None)?', 'Self::allocate()?', 'fs::rename(&temp, &path)?', 'fs::remove_file(&path)?', 'sync_parent(&path)?',
         'self.log.journal.persist(raw)?', 'Membership::bootstrap(cfg.peers.clone())?', 'NewGroup::allocate()', 'random.read_exact(&mut bytes)?', 'membership.readdress('],
     'crates/raft-host/src/local.rs': ['Opened::start(&cfg, placement, binding)?',
-        'disk.journal.persist(', 'ProposalStatus::Applied', 'self.0.machine.apply(', 'raft_core::retention::may_trim(',
-        'Some(Step::CreateJournal | Step::AppendFirst)', 'entries: vec![(1, encode_command(None))]', 'machine.complete_bootstrap()?', 'opened.readdress(&cfg)?'],
+        'disk.journal.persist(', 'ProposalStatus::Applied', 'raft_core::retention::may_trim(',
+        'Some(Step::CreateJournal | Step::AppendFirst)', 'entries: vec![(1, encode_command(None))]', 'machine.complete_bootstrap()?', 'opened.readdress(&cfg)?',
+        'saved.ordered()', '.apply_ordered(position, entry)',
+        'raft_core::retention::publish_cut(', '.checkpoint_barrier()'],
+    'crates/raft-host/src/wire.rs': [
+        'entry.fingerprint(at, previous)', 'cache.at == position && cache.previous == previous'],
+    'crates/raft-host/src/history.rs': [
+        'crate::retention::checkpoint_due(', 'crate::retention::admit(', 'crate::retention::drain_count(',
+        'self.suffix.drain(..count as usize)'],
     'crates/mako-runtime/src/gateway_client.rs': ['crate::gateway_protocol::GatewayClient'],
 }
+
+
+# The native adapters provide the evidence for may_trim. Check the order
+# inside each adapter in addition to the regular call-site inventory.
+CHECKPOINT_STEPS = [
+    ('src/deptran/raft/store/src/base.rs', (
+        'ops.push(Op::Put(KEY_SNAP.to_vec(), snapshot_bytes(s)))',
+        'ops.push(Op::DeleteRange(entry_key(0), entry_key(s.index + 1)))')),
+    ('src/deptran/raft/store/src/journal.rs', (
+        'base::ops_for(&record, sequence, &mut top, &mut ops)',
+        'checkpoint_order(&ops, cut)', 'self.base.persist(&ops)', 'self.state.apply(record)?')),
+    ('src/deptran/raft/store/src/journal.rs', (
+        'self.barrier(true)?', 'self.read_selection(order)', 'self.base.get(base::KEY_SNAP)',
+        'Ok(SelectedCheckpoint {')),
+    ('crates/raft-host/src/local.rs', (
+        'disk.journal.persist(Record { snapshot: Some(SnapRef',
+        'let selected = disk.journal.checkpoint_barrier().inspect_err(fence)?',
+        'if !raft_core::retention::may_trim(cut.index, manifest.position.index, validated, '
+        'selected.names(manifest.position.term, &name), selected.index(), '
+        'selected.select_op(), selected.trim_op(),)',
+        'opened.checked.history.compact(cut.index, seal, true)?',
+        'self.machine.checkpoint_committed(&image.directory, cut)?',
+        'collect_artifacts(&self.config.directory, Some(&name)')),
+    ('crates/raft-host/src/durable.rs', (
+        'self.log.journal.persist(raw)?',
+        'crate::runtime::confirm_checkpoint(&mut self.log.journal, at, &manifest, &name)?',
+        'self.history.compact(at.index, manifest.seal, keep)?', 'self.state.apply(record)?')),
+    ('crates/raft-host/src/runtime.rs', (
+        'let selected = journal.checkpoint_barrier()?',
+        'if !crate::retention::may_trim(requested.index, manifest.position.index, '
+        'requested == manifest.position, selected.names(manifest.position.term, name), '
+        'selected.index(), selected.select_op(), selected.trim_op(),)')),
+    ('crates/raft-host/src/runtime.rs', (
+        'Event::CreateSnapshot {', '.into_created()',
+        'self.application.send(Application::Compact(image.clone(), reply.clone()))',
+        'self.retired_images.push(old); } self.applied_bytes')),
+]
+for adapter, steps in CHECKPOINT_STEPS:
+    ADAPTERS.setdefault(adapter, []).extend(steps)
+
+
+def audit_checkpoint_order():
+    for name, steps in CHECKPOINT_STEPS:
+        code = re.sub(r'\s+', '', host.core_code((ROOT/name).read_text()))
+        sites = [re.sub(r'\s+', '', step) for step in steps]
+
+        def ordered(source):
+            return (all(source.count(site) == 1 for site in sites)
+                    and all(source.index(a) < source.index(b) for a, b in zip(sites, sites[1:])))
+
+        if not ordered(code):
+            raise SystemExit(f'Checkpoint selection/cleanup order changed: {name}')
+        # Negative control for each edge, including the actual atomic batch
+        # and both host paths. The same call sites remain present.
+        for a, b in zip(sites, sites[1:]):
+            start, end = code.index(a), code.index(b)
+            reversed_pair = code[:start] + b + code[start + len(a):end] + a + code[end + len(b):]
+            if ordered(reversed_pair):
+                raise SystemExit(f'Checkpoint order audit accepted swapped steps: {name}: {a}, {b}')
+
 
 def audit_file(path, source):
     code = host.core_code(source)
@@ -180,7 +297,7 @@ def audit_configuration():
     if root.count('mod protocol') != 1 or parent.count('pub mod verified;') != 1:
         raise SystemExit('STO verified module mapping changed')
     # Module declarations cannot replace the canonical files via cfg/path/include.
-    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','redo','remote','wire','verified'}
+    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','redo','remote','sessions','wire','verified'}
     stripped = parent.replace('#![forbid(unsafe_code)]','')
     stripped = stripped.replace('#[allow(clippy::too_many_arguments)]\npub mod verified;', 'pub mod verified;')
     if set(re.findall(r'pub mod (\w+);',stripped)) != expected or re.sub(r'pub mod \w+;', '', stripped).strip():
@@ -201,6 +318,7 @@ def audit():
     for name in ('src/bootstrap_core.rs', 'verification/bootstrap_proofs.rs'):
         path = BOOTSTRAP_ROOT/name
         audit_file(path, path.read_text())
+    audit_checkpoint_order()
     if tomllib.loads((HISTORY_ROOT/'Cargo.toml').read_text())['dependencies']['vstd'] != '='+host.CRATES_VERSION:
         raise SystemExit('Historical version policy pin drift')
     if (ROOT/HISTORY_ENTRY).read_text() != '#[path = "../src/history_core.rs"]\npub mod history_core;\npub mod history_proofs;\n':
@@ -349,6 +467,67 @@ CONTROLS = [
      'after.has_rows = matches!(s.outcome, Decision::Pending);', 'after.has_rows = true;', 'journal', 'transition'),
     ('journal overwrites a saved decision', 'journal.rs', '|| !agrees(s.decision, d) || !agrees(s.outcome, d) { return None; }', '|| !agrees(s.outcome, d) { return None; }', 'journal', 'transition'),
     ('journal rejects all valid operations', 'journal.rs', 'if !valid(s) { return None; }', 'if true { return None; }', 'journal', 'transition'),
+    ('session reissues a previous ID', 'sessions.rs', 'high < proposed && active < limit as usize', 'high <= proposed && active < limit as usize', 'sessions', 'allocate'),
+    ('session repeats a lease for another attempt', 'sessions.rs',
+     'Some((_, lease)) if previous != number', 'Some((_, lease)) if false', 'sessions', 'claim_attempt'),
+    ('session lets a packet borrow another attempt lease', 'sessions.rs',
+     '    bound == 0 || bound == attempt\n}', '    true\n}', 'sessions', 'on_lease'),
+    ('session admits a late body under a pending acknowledgement', 'sessions.rs',
+     'n != other && n > prefix && other > ack', 'n != other && other > ack', 'sessions', 'compatible'),
+    ('session acknowledges a retained participant', 'sessions.rs',
+     'Some(number) => number <= prefix,', 'Some(number) => number < prefix,', 'sessions', 'crosses_participant'),
+    ('session issues a number beyond the seal window', 'sessions.rs',
+     'logged < n && n - logged <= maximum as u64', 'logged < n', 'sessions', 'sealable'),
+    ('session executes another body after registration', 'sessions.rs',
+     'pinned && !(registered || control)', 'pinned && !control', 'sessions', 'execute_body'),
+    ('session restarts an acknowledged number', 'sessions.rs', 'else if n <= ack { Admission::Old }\n    else if retained { Admission::Retry }\n    else if n - ack > window as u64', 'else if n < ack { Admission::Old }\n    else if retained { Admission::Retry }\n    else if n - ack > window as u64', 'sessions', 'admit'),
+    ('session starts again instead of replaying', 'sessions.rs', 'else if retained { Admission::Retry }\n    else if n - ack > window as u64', 'else if retained { Admission::Start }\n    else if n - ack > window as u64', 'sessions', 'admit'),
+    ('session deletes before acknowledgement or expiry', 'sessions.rs',
+     'terminal(s) && discard_reply(n, ack, expired)', 'terminal(s)', 'sessions', 'discard'),
+    ('session deletes a live prepare', 'sessions.rs',
+     'terminal(s) && discard_reply(n, ack, expired)', 'discard_reply(n, ack, expired)', 'sessions', 'discard'),
+    ('session drops an unacknowledged control reply', 'sessions.rs',
+     'expired || ack >= n', 'true', 'sessions', 'discard_reply'),
+    ('session starts a transaction over a control reply', 'sessions.rs',
+     '!control && (matches!(choice, Admission::Retry)', '(matches!(choice, Admission::Retry)', 'sessions', 'allow_record'),
+    ('session publishes on a duplicate Begin', 'sessions.rs',
+     '=> j::emits(prior(s), c),', '=> j::emits(prior(s), c) || c == j::Command::Begin,', 'sessions', 'retention_step'),
+    ('session accepts another client with the same ID', 'sessions.rs',
+     'saved[0] == sent[0] && saved[1] == sent[1] && !(sent[0] == 0 && sent[1] == 0)\n', 'saved[0] == sent[0] && !(sent[0] == 0 && sent[1] == 0)\n', 'sessions', 'same_token'),
+    ('session accepts a request without a token', 'sessions.rs',
+     'saved[0] == sent[0] && saved[1] == sent[1] && !(sent[0] == 0 && sent[1] == 0)\n', 'saved[0] == sent[0] && saved[1] == sent[1]\n', 'sessions', 'same_token'),
+    ('session opens with a zero token', 'sessions.rs',
+     '    same_token(token, token)\n', '    true\n', 'sessions', 'valid_token'),
+    ('session byte limit refuses a retry', 'sessions.rs',
+     '    retained || stored < limit ||', '    stored < limit ||', 'sessions', 'within_budget'),
+    ('session byte limit is ignored', 'sessions.rs',
+     '    retained || stored < limit || (ack < n && n - ack == 1)\n', '    true\n', 'sessions', 'within_budget'),
+    ('session full of later replies blocks the first gap', 'sessions.rs',
+     ' || (ack < n && n - ack == 1)\n', '\n', 'sessions', 'within_budget'),
+    ('session admits a second gap over budget', 'sessions.rs',
+     'ack < n && n - ack == 1', 'ack < n && n - ack <= 2', 'sessions', 'within_budget'),
+    ('session runs a committed gateway request again', 'sessions.rs',
+     'gateway && terminal(s) && matches!(s.decision, Decision::Abort)', 'gateway && terminal(s)', 'sessions', 'rerun'),
+    ('session runs a request again before its abort completed', 'sessions.rs',
+     'gateway && terminal(s) && matches!(s.decision, Decision::Abort)', 'gateway && matches!(s.decision, Decision::Abort)', 'sessions', 'rerun'),
+    ('session runs an aborted embedded transaction again', 'sessions.rs',
+     'gateway && terminal(s) && matches!(s.decision, Decision::Abort)', 'terminal(s) && matches!(s.decision, Decision::Abort)', 'sessions', 'rerun'),
+    ('session reruns an unfinished or committed number', 'sessions.rs',
+     's.saved is Some && abandoned(s.gateway, prior(s))\n            && t == Slot { saved: Some(j::next(vacant()', 's.saved is Some\n            && t == Slot { saved: Some(j::next(vacant()', 'sessions', 'retention_step'),
+    ('session overwrites a final answer', 'sessions.rs',
+     '!control && (abandoned || matches!(choice, Admission::Start))', 'abandoned || matches!(choice, Admission::Start)', 'sessions', 'allow_reply'),
+    ('session replaces a registered transaction with a reply', 'sessions.rs',
+     '!control && (abandoned || matches!(choice, Admission::Start))', '!control && (abandoned || matches!(choice, Admission::Start | Admission::Retry))', 'sessions', 'allow_reply'),
+    ('session closes over an undecided transaction', 'sessions.rs',
+     '    !(running || unresolved)\n', '    !running\n', 'sessions', 'close'),
+    ('session closes under a running transaction', 'sessions.rs',
+     '    !(running || unresolved)\n', '    !unresolved\n', 'sessions', 'close'),
+    ('session enables a write after removal', 'sessions.rs',
+     'writable(choice, command == j::Command::Begin, s.control)',
+     '(writable(choice, command == j::Command::Begin, s.control) || !s.live)', 'sessions', 'retention_step'),
+    ('session regresses a prefix', 'sessions.rs', 'if sent <= ack { Some(ack) }', 'if sent <= ack { Some(sent) }', 'sessions', 'advance'),
+    ('session skips an unfinished number', 'sessions.rs', 'else if crosses_unfinished { None }', 'else if crosses_unfinished { Some(sent) }', 'sessions', 'advance'),
+    ('session expires a running or undecided transaction', 'sessions.rs', 'current && !running && !unresolved && last <= now && now - last >= idle\n}\n\npub open spec fn finished', 'current && last <= now && now - last >= idle\n}\n\npub open spec fn finished', 'sessions', 'expire'),
     ('journal completes before coordinator decision', 'journal.rs', 'matches!(d, Decision::Pending) || (coordinator && !same_decision(s.decision, d))', 'matches!(d, Decision::Pending)', 'journal', 'transition'),
     ('materialization skips a log position', 'recovery.rs', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last && last <= applied\n}', '    materialized < u64::MAX\n        && first <= last && last <= applied\n}', 'recovery', 'materialization_batch'),
     ('materialization publishes unapplied effects', 'recovery.rs', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last && last <= applied\n}', '    materialized < u64::MAX && first == materialized + 1\n        && first <= last\n}', 'recovery', 'materialization_batch'),
@@ -357,7 +536,45 @@ CONTROLS = [
     ('checkpoint ignores row cut', 'recovery.rs', '    paused && row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', '    paused && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', 'recovery', 'checkpoint_ready'),
     ('checkpoint forgets prepared obligations', 'recovery.rs', '    paused && row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', '    paused && row_cut == applied && metadata_cut == applied\n}', 'recovery', 'checkpoint_ready'),
     ('checkpoint runs across publication', 'recovery.rs', '    paused && row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', '    row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', 'recovery', 'checkpoint_ready'),
-    ('trim precedes checkpoint publication', 'recovery.rs', '    files_validated && files_published && requested <= checkpoint\n}', '    files_validated && requested <= checkpoint\n}', 'recovery', 'may_trim'),
+    ('checkpoint cuts beyond application', 'retention.rs',
+     'same_prefix && base < cut && cut <= applied && applied <= committed',
+     'same_prefix && base < cut && applied <= committed', 'retention', 'publish_cut'),
+    ('checkpoint switches to a different history', 'retention.rs',
+     'same_prefix && base < cut && cut <= applied && applied <= committed',
+     'base < cut && cut <= applied && applied <= committed', 'retention', 'publish_cut'),
+    ('checkpoint drains a later command', 'retention.rs',
+     'else { Some(cut - base) }', 'else if cut - base < len { Some(len) } else { Some(cut - base) }',
+     'retention', 'drain_count'),
+    ('receipt deletion before journal publication', 'retention.rs',
+     'base <= cut && cut <= head && cut <= authorized', 'base <= cut && cut <= head', 'retention', 'collapse'),
+    ('receipt deletion without boundary', 'retention.rs',
+     'boundary_present && cut != 0', 'cut != 0', 'retention', 'collapse'),
+    ('receipt span accepts a gap', 'retention.rs',
+     'count == head - base + 1 }', 'count <= head - base + 1 }', 'retention', 'valid_span'),
+    ('unknown proposal treated as discarded', 'retention.rs',
+     'last < index || (saved_term != 0 && saved_term != term))\n}',
+     'last < index || saved_term != term)\n}', 'retention', 'discarded'),
+    ('checkpoint does not start at threshold', 'retention.rs',
+     'threshold != 0 && applied_bytes >= threshold', 'threshold != 0 && applied_bytes > threshold', 'retention', 'checkpoint_due'),
+    ('writes bypass hard byte limit', 'retention.rs',
+     '    retained < hard_limit\n}', '    true\n}', 'retention', 'admit'),
+    ('covered RPC accepts an unrelated cut', 'retention.rs',
+     '    same_prefix && sent_end <= cut\n}', '    sent_end <= cut\n}', 'retention', 'covered_reply'),
+    ('restart loses last retry', 'retention.rs',
+     'let new = replay(image, log.skip(count), 0, end - cut, step);',
+     'let new = replay(image, log.skip(count), 0, end - cut - 1, step);', 'retention', 'checkpoint_preserves'),
+    ('trim precedes checkpoint publication', 'retention.rs',
+     '    files_validated && files_published && requested <= checkpoint\n',
+     '    files_validated && requested <= checkpoint\n', 'retention', 'may_trim'),
+    ('trim trusts an unvalidated image', 'retention.rs',
+     '    files_validated && files_published && requested <= checkpoint\n',
+     '    files_published && requested <= checkpoint\n', 'retention', 'may_trim'),
+    ('trim uses an unselected checkpoint', 'retention.rs',
+     '        && selected == checkpoint && select_op < trim_op\n}',
+     '        && select_op < trim_op\n}', 'retention', 'may_trim'),
+    ('journal deletes before selecting the image', 'retention.rs',
+     '        && selected == checkpoint && select_op < trim_op\n}',
+     '        && selected == checkpoint && trim_op < select_op\n}', 'retention', 'may_trim'),
     ('recovery trusts lost RAM progress', 'recovery.rs', '    checkpoint\n}', '    previous_ram\n}', 'recovery', 'replay_start'),
     ('stale sequence executes', 'admission.rs', 'request.sequence <= prior.sequence', 'request.sequence < prior.sequence', 'admission', 'admit'),
     ('install bypasses validation', 'admission.rs', 'if matches!(operation, Operation::Install) && !matches!(phase, Phase::Sealed)', 'if false && matches!(operation, Operation::Install) && !matches!(phase, Phase::Sealed)', 'admission', 'admit'),
@@ -386,10 +603,10 @@ def controls(run_proof, workers=1):
                 (dest/'src').mkdir()
                 shutil.copy2(LEGACY/'legacy_coordinator.rs', dest/'src/coordinator.rs')
                 (dest/'src/mod.rs').write_text('pub mod coordinator;\n')
-            elif function == 'may_trim':
+            elif filename == 'retention.rs':
                 (dest/'src').mkdir()
-                shutil.copy2(RETENTION, dest/'src/recovery.rs')
-                (dest/'src/mod.rs').write_text('pub mod recovery;\n')
+                shutil.copy2(RETENTION, dest/'src/retention.rs')
+                (dest/'src/mod.rs').write_text('pub mod retention;\n')
             else:
                 shutil.copytree(CORE, dest/'src')
             path = dest/'src'/filename

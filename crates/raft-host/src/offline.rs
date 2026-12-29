@@ -71,6 +71,12 @@ impl Log {
     pub fn checkpoint_position(&self) -> Option<Position> {
         self.checked.image.as_ref().map(|image| image.reference.position)
     }
+    pub fn committed_digest(&self) -> Result<[u8; 32], HostError> {
+        Ok(self.checked.history.seal(self.committed().index).map_err(HostError::Corruption)?.fingerprint)
+    }
+    pub fn enroll(&mut self, key: [u8; 32]) -> Result<(), HostError> {
+        self.disk.journal.enroll(key).map_err(HostError::Storage)
+    }
 
     /// The immutable image was authenticated before opening the writer, or
     /// at open for an unbound offline user. This handle owns the same lease.
@@ -81,7 +87,7 @@ impl Log {
 
     /// Restore the published checkpoint and the committed suffix only.
     pub fn recover(&self, machine: &dyn StateMachine) -> Result<Position, HostError> {
-        self.checked.replay(&self.disk.journal.state, machine)
+        self.checked.replay(&self.disk.journal.state, &self.checked.history, machine)
     }
     /// The destination must be fresh and private to the converter. It is not
     /// usable until this returns success and the caller publishes its data/config.
@@ -110,16 +116,15 @@ impl Log {
             self.mode.config().sync_writes,
         )?;
         self.disk.journal.copy_to(&mut target.journal)?;
-        let image = snapshot::create(
+        let image = snapshot::freeze(
             destination,
             self.checked.header.group,
             position,
             machine,
-            true,
             &self.checked.membership,
             self.checked.origin,
-        )?;
-        machine.validate_checkpoint(&image.directory, position)?;
+            self.checked.history.seal(position.index)?,
+        )?.finish(machine)?;
         let name = raft_store::images::write(
             &RealFs::with_sync_writes(true),
             &destination.join("images"),
@@ -153,13 +158,13 @@ impl Log {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use parking_lot::Mutex;
     use raft_store::{journal::encode_command, Hard};
     use std::{fs, io::Write};
     #[derive(Default)]
-    struct Machine(Mutex<(Position, Vec<u8>)>);
+    pub(crate) struct Machine(Mutex<(Position, Vec<u8>)>);
     impl StateMachine for Machine {
         fn applied_position(&self) -> Result<Position, String> {
             Ok(self.0.lock().0)

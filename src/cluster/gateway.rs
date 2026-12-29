@@ -371,6 +371,23 @@ pub proof fn retained_callback_result(before: Map<u64, StreamView>, after: Map<u
             ==> after[other] == before[other],
 {}
 impl Gateway {
+    /// The database log already checked the number and retained the exact
+    /// reply. Only the grouping transition is needed on a first request.
+    pub fn numbered(request: Request, session: Option<u64>) -> (out: (Admission, Option<u64>))
+        ensures
+            valid(request@) ==> out.0@ == response(initial(request@, session))
+                && out.1 == initial(request@, session).session,
+            !valid(request@) ==> out.0@ == AdmissionView::Reply(rejected()) && out.1 == session,
+    {
+        if request.client < 0x8000_0000_0000_0000u64 || request.sequence == 0
+            || (!request.storage() && !matches!(request.kind, BEGIN | COMMIT | ROLLBACK))
+            || (request.storage() && !request.route_known) {
+            return (Admission::Reply(Reply::rejected()), session);
+        }
+        let stream = Stream::new(request, session);
+        (stream.response(), stream.session)
+    }
+
     pub open spec fn wf(&self) -> bool {
         forall|client: u64| self@.contains_key(client) ==>
             stream_wf(self@[client]) && self@[client].request.client == client
@@ -513,6 +530,12 @@ impl Client {
     {
         if client < 0x8000_0000_0000_0000u64 || first == 0 { return None; }
         Some(Self { client, next: Some(first), pending: None })
+    }
+    /// The sequence prepare will use, including when repeating a pending request.
+    pub fn next_sequence(&self) -> (out: Option<u64>)
+        ensures out == self@.next,
+    {
+        self.next
     }
     pub fn prepare(&mut self, mut intent: Request) -> (out: Result<&Request, ()>)
         requires old(self).wf(),

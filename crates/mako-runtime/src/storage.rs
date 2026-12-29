@@ -304,8 +304,18 @@ impl Store {
     pub(crate) fn gateway_receipt(
         &self,
         request: &GatewayRequest,
+        session: Option<sto_core::protocol::sessions::SessionKey>,
     ) -> Result<Option<GatewayResponse>> {
         self.health()?;
+        if let Some(session) = session {
+            return self.log.gateway_receipt_for(session, request);
+        }
+        if self.log.sessions().is_some() && sto_core::protocol::sessions::numbered(request.client) {
+            return Err(Error::new(
+                ErrorCode::SessionExpired,
+                "session key required",
+            ));
+        }
         // Also recognizes receipts written by the preceding row-log format.
         if let Some(response) = self.log.gateway_receipt(request)? {
             return Ok(Some(response));

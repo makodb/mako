@@ -103,6 +103,7 @@ pub(super) fn acquire(
 }
 
 pub struct Inspection {
+    base: RocksBase,
     database: Vec<u8>,
     checked: Checked,
 }
@@ -149,6 +150,7 @@ impl Inspection {
             return Err(invalid("invalid journal checkpoint authority"));
         }
         Ok(Self {
+            base,
             database,
             checked: Checked {
                 path,
@@ -158,6 +160,10 @@ impl Inspection {
         })
     }
 
+    pub fn enrolled(&self, descriptor: [u8; 32]) -> io::Result<bool> {
+        let key = [b"r".as_slice(), &descriptor].concat();
+        Ok(self.base.get(&key)?.as_deref() == Some(&[1]))
+    }
     pub fn sequence(&self) -> u64 {
         self.checked.recovered.sequence
     }

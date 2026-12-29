@@ -140,8 +140,25 @@ fn quorum_replicates_documents_across_failover_and_restart() {
     verify(&nodes, 2);
     // Compact every surviving voter's log, so the returning peer must
     // install a real document-store checkpoint before applying the suffix.
+    let untrimmed = promoted
+        .group()
+        .unwrap()
+        .machine
+        .db
+        .entry_history()
+        .unwrap();
     for survivor in nodes.iter().flatten() {
         let group = survivor.group().unwrap();
+        for entry in &untrimmed {
+            assert_eq!(
+                group
+                    .machine
+                    .db
+                    .entry_fingerprint(entry.position.index)
+                    .unwrap(),
+                entry.fingerprint
+            );
+        }
         assert!(group.checkpoint_due(u64::MAX, 1));
         group.checkpoint().unwrap();
         assert!(!group.checkpoint_due(1, 1));
@@ -163,9 +180,21 @@ fn quorum_replicates_documents_across_failover_and_restart() {
     });
     assert_eq!(group.status().checkpoint, cut);
     let reference = group.machine.db.entry_history().unwrap();
+    assert_eq!(reference[0].position, storage_position(cut));
+    assert_eq!(
+        reference[0].fingerprint,
+        untrimmed[cut.index as usize - 1].fingerprint
+    );
     for node in nodes.iter().flatten() {
         let db = &node.group().unwrap().machine.db;
-        for entry in &reference[..cut.index as usize] {
+        assert_eq!(
+            db.entry_history().unwrap()[0].position,
+            storage_position(cut)
+        );
+        if cut.index > 1 {
+            assert!(db.entry_fingerprint(cut.index - 1).is_err());
+        }
+        for entry in &reference {
             assert_eq!(
                 db.entry_fingerprint(entry.position.index).unwrap(),
                 entry.fingerprint
@@ -517,4 +546,55 @@ fn interrupted_document_journal_resumes_before_table_bootstrap() {
     let restored = Store::open_group(path, cfg).unwrap();
     assert_eq!(Some(restored.group().unwrap().status().group), allocated);
     verify(&[Some(restored)], 1);
+}
+
+#[test]
+fn live_install_rejects_an_existing_copy_from_another_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let open = |name: &str| Machine {
+        db: sto_rocksdb::Database::open_with_layout(
+            root.join(name),
+            47,
+            true,
+            BlockLayout::LargeValues,
+        )
+        .unwrap(),
+        generation: RwLock::new(()),
+        snapshots: Mutex::default(),
+    };
+    let at = Position { index: 1, term: 1 };
+    let make = |name: &str| {
+        let source = open(name);
+        let command = Command::create_table(47, BOOTSTRAP, name.to_owned())
+            .unwrap()
+            .encode()
+            .unwrap();
+        source.apply(at, Some(&command)).unwrap();
+        let path = root.join(format!("{name}-image"));
+        source.create_checkpoint(&path, at).unwrap();
+        let fingerprint = source.db.entry_fingerprint(at.index).unwrap();
+        source.seal_checkpoint(&path, at, fingerprint).unwrap();
+        (path, fingerprint)
+    };
+    let (a, old) = make("old");
+    let (b, offered) = make("offered");
+    assert_ne!(old, offered);
+    let receiver = open("receiver");
+    receiver.validate_origin(&b, at, [0; 32], offered).unwrap();
+    assert!(receiver.validate_origin(&b, at, [0; 32], old).is_err());
+    receiver.validate_checkpoint(&a, at).unwrap();
+    receiver.validate_checkpoint(&a, at).unwrap();
+    let error = receiver.validate_checkpoint(&b, at).unwrap_err();
+    assert!(
+        error.contains("staged checkpoint history mismatch"),
+        "{error}"
+    );
+    assert_eq!(receiver.applied_position().unwrap(), Position::default());
+    assert!(receiver.publish_checkpoint(&b, at).is_err());
+    drop(receiver);
+    let receiver = open("receiver");
+    assert_eq!(receiver.applied_position().unwrap(), Position::default());
+    receiver.restore_checkpoint(&a, at).unwrap();
+    assert_eq!(receiver.db.entry_fingerprint(at.index).unwrap(), old);
 }

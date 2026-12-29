@@ -1,6 +1,9 @@
 //! Real application images and one durable journal per group.
 #![cfg(feature = "rocksdb-engine")]
 
+#[path = "support/client_loss.rs"]
+mod client_loss;
+use client_loss::crash_handle;
 use mako_rocksdb::{
     ApplicationOptions, DatabaseGroup, ErrorKind, GroupOptions, MembershipChange, Outcome,
     PromotionLimits, ReadOptions, ReplicaPeer, ReplicationOptions, TransactionId, WriteBatch, DB,
@@ -64,6 +67,120 @@ fn verify(db: &DB, value: Option<&[u8]>, other: &[u8]) {
     assert_eq!(db.get(b"key").unwrap().as_deref(), value);
     let cf = db.cf_handle("other").unwrap();
     assert_eq!(db.get_cf(cf, b"key").unwrap().as_deref(), Some(other));
+}
+
+#[test]
+fn single_server_orders_the_open_setting_then_persists_live_changes() {
+    let dir = Directory::new();
+    let root = dir.0.join("single");
+    let mut opts = mako_rocksdb::Options::default();
+    opts.create_if_missing(true);
+    assert!(opts.set_checkpoint_bytes(0).is_err());
+    opts.set_checkpoint_bytes(512).unwrap();
+    let db = DB::open(&opts, &root).unwrap();
+    assert_eq!(db.replica_status().unwrap().checkpoint_bytes, 512);
+    assert!(db.set_checkpoint_bytes(0).is_err());
+    db.put(b"key", [9; 2048]).unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let s = db.replica_status().unwrap();
+        assert!(s.healthy && s.checkpoint_error.is_none(), "{s:?}");
+        if s.checkpoint_index > 0 && !s.checkpointing {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{s:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    db.set_checkpoint_bytes(8192).unwrap();
+    drop(db);
+    let db = DB::open_default(&root).unwrap();
+    let saved = db.replica_status().unwrap();
+    assert_eq!(saved.checkpoint_bytes, 8192);
+    assert_eq!(saved.hard_log_limit_bytes, (1 << 20) + 8192);
+    assert_eq!(db.get(b"key").unwrap().unwrap(), [9; 2048]);
+}
+
+#[test]
+fn automatic_group_cuts_retain_active_and_idle_members() {
+    let dir = Directory::new();
+    let mut opts = options(&dir.0, true);
+    opts.checkpoint_bytes = Some(4096);
+    let group = DatabaseGroup::open(opts, catalog()).unwrap();
+    let a = group.database(11).unwrap();
+    let b = group.database(22).unwrap();
+    assert_eq!(a.replica_status().unwrap().checkpoint_bytes, 4096);
+    assert!(group.set_checkpoint_bytes(0).is_err());
+    let keep = write(&b, b"unchanged");
+    let mut latest = write(&a, b"start");
+    let first = a.replica_status().unwrap().applied_index;
+    for n in 1..=12 {
+        latest = write(&a, &[n; 512]);
+    }
+    let deadline = Instant::now() + TIMEOUT;
+    let wait = |through| loop {
+        let s = a.replica_status().unwrap();
+        assert!(s.healthy && s.checkpoint_error.is_none(), "{s:?}");
+        if s.checkpoint_index >= through && !s.checkpointing {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "automatic group checkpoint stalled at {s:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    wait(first + 1);
+    group.set_checkpoint_bytes(1).unwrap();
+    let position = b.replica_status().unwrap().applied_index;
+    let status = wait(position);
+    assert_eq!(status.retained_log_bytes, 0);
+    assert_eq!(a.resolve(latest).unwrap(), Outcome::Commit);
+    assert_eq!(b.resolve(keep).unwrap(), Outcome::Commit);
+    group.set_checkpoint_bytes(32768).unwrap();
+    drop((group, a, b));
+    let group = DatabaseGroup::open(options(&dir.0, false), catalog()).unwrap();
+    let a = group.database(11).unwrap();
+    let b = group.database(22).unwrap();
+    let c = group.database(33).unwrap();
+    assert_eq!(b.replica_status().unwrap().checkpoint_bytes, 32768);
+    assert!(b.replica_status().unwrap().checkpoint_index >= position);
+    verify(&a, Some(&[12; 512]), &[12; 512]);
+    verify(&b, Some(b"unchanged"), b"unchanged");
+    assert_eq!(c.get(b"key").unwrap(), None);
+    let next = write(&c, b"new");
+    assert!(next.incarnation > sto_core::protocol::sessions::issued_id(position).unwrap());
+    assert_eq!(c.resolve(next).unwrap(), Outcome::Commit);
+}
+
+#[test]
+fn the_group_timer_expires_idle_sessions_in_the_right_database() {
+    let dir = Directory::new();
+    let group = DatabaseGroup::open(options(&dir.0, true), catalog()).unwrap();
+    let a = group.database(11).unwrap();
+    let b = group.database(22).unwrap();
+    let keep = write(&a, b"keep");
+    let expire = write(&b, b"expire");
+    let mut limits = b.session_limits().unwrap();
+    limits.idle_ms = 1;
+    let at = b.replica_status().unwrap().applied_index;
+    b.set_session_limits(limits).unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    // One command for the change and another, unsolicited, for expiry.
+    while b.replica_status().unwrap().applied_index < at + 2 {
+        assert!(Instant::now() < deadline, "group expiry stalled");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        b.resolve(expire).unwrap_err().kind(),
+        ErrorKind::SessionExpired
+    );
+    assert_eq!(a.resolve(keep).unwrap(), Outcome::Commit);
+    group.checkpoint().unwrap();
+    drop((group, a, b));
+    let group = DatabaseGroup::open(options(&dir.0, false), catalog()).unwrap();
+    let b = group.database(22).unwrap();
+    assert_eq!(
+        b.resolve(expire).unwrap_err().kind(),
+        ErrorKind::SessionExpired
+    );
+    assert_eq!(b.get(b"key").unwrap().unwrap(), b"expire");
 }
 
 #[test]
@@ -198,6 +315,8 @@ fn one_checkpoint_recovers_active_and_idle_databases_after_process_exit() {
             let b = group.database(22).unwrap();
             let ids = vec![write(&a, b"first"), write(&b, b"second")];
             let (index, _) = group.checkpoint().unwrap();
+            assert_eq!(a.resolve(ids[0]).unwrap(), Outcome::Commit);
+            assert_eq!(b.resolve(ids[1]).unwrap(), Outcome::Commit);
             a.put(b"key", b"suffix").unwrap();
             b.delete(b"key").unwrap();
             (index, ids)
@@ -211,8 +330,9 @@ fn one_checkpoint_recovers_active_and_idle_databases_after_process_exit() {
     let b = group.database(22).unwrap();
     verify(&a, Some(b"suffix"), b"first");
     verify(&b, None, b"second");
-    assert_eq!(a.resolve(ids[0]).unwrap(), Outcome::Commit);
-    assert_eq!(b.resolve(ids[1]).unwrap(), Outcome::Commit);
+    // The replayed suffix acknowledges the two checkpointed transactions.
+    assert_eq!(a.resolve(ids[0]).unwrap_err().kind(), ErrorKind::OldNumber);
+    assert_eq!(b.resolve(ids[1]).unwrap_err().kind(), ErrorKind::OldNumber);
     let idle = group.database(33).unwrap();
     assert_eq!(idle.get(b"key").unwrap(), None);
     idle.put(b"key", b"awake").unwrap();
@@ -505,11 +625,17 @@ fn recover_two_dirty_cloud_databases_from_their_original_group_journal() {
         "recover_two_dirty_cloud_databases_from_their_original_group_journal",
         |path| (options(path, true), cloud_apps(path)),
         |group| {
-            let ids = [11, 22, 33]
+            let ids: Vec<_> = [11, 22, 33]
                 .into_iter()
                 .map(|id| write(&group.database(id).unwrap(), &[id as u8]))
                 .collect();
             let (cut, _) = group.checkpoint().unwrap();
+            for (id, tx) in [11, 22, 33].into_iter().zip(&ids) {
+                assert_eq!(
+                    group.database(id).unwrap().resolve(*tx).unwrap(),
+                    Outcome::Commit
+                );
+            }
             group.database(11).unwrap().put(b"key", b"local").unwrap();
             group.database(22).unwrap().put(b"key", b"cloud").unwrap();
             group.database(33).unwrap().delete(b"key").unwrap();
@@ -573,8 +699,8 @@ fn recover_two_dirty_cloud_databases_from_their_original_group_journal() {
     verify(&group.database(33).unwrap(), None, &[33]);
     for (id, tx) in [11, 22, 33].into_iter().zip(ids) {
         assert_eq!(
-            group.database(id).unwrap().resolve(tx).unwrap(),
-            Outcome::Commit
+            group.database(id).unwrap().resolve(tx).unwrap_err().kind(),
+            ErrorKind::OldNumber
         );
     }
     drop(group);
@@ -618,6 +744,7 @@ fn leader(groups: &[Option<DatabaseGroup>], after: u64) -> (usize, u64) {
     }
 }
 
+
 #[test]
 fn a_single_voter_database_group_allocates_one_id_for_the_whole_catalog() {
     let dir = Directory::new();
@@ -651,6 +778,7 @@ fn a_single_voter_database_group_allocates_one_id_for_the_whole_catalog() {
             );
             let tx = write(&a, b"before checkpoint");
             group.checkpoint().unwrap();
+            crash_handle((a, group));
             (id, tx)
         };
         for label in [784, id] {
@@ -741,7 +869,7 @@ fn replica_installs_every_database_and_keeps_its_own_journal_on_failover() {
     for (before, after) in old.iter().zip(generations()) {
         assert_ne!(before, &after, "missing snapshot installation");
     }
-    drop(groups[first].take());
+    crash_handle(groups[first].take());
     let (second, _) = leader(&groups, term);
     let group = groups[second].as_ref().unwrap();
     let a = group.database(11).unwrap();

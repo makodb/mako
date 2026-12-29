@@ -268,10 +268,11 @@ fn durable_decision_without_registration_is_corruption_only_on_replay() {
     let invalid = journal::preflight(0, true, None, &record).unwrap_err();
     assert_eq!(invalid.code, ErrorCode::Invalid);
     let command = JournalCommand {
-        version: 2,
+        version: COMMAND_VERSION,
         incarnation: 1,
         sequence: 1,
-        record,
+        stamp: Stamp::at(1),
+        operation: Operation::Record(Box::new(record)),
     };
     {
         let (_store, log) = start(true).unwrap();

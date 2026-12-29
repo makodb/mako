@@ -115,6 +115,14 @@ pub struct ReplicaStatus {
     pub awaiting_snapshot: bool,
     pub peer_errors: BTreeMap<u16, String>,
     pub checkpoint_index: u64,
+    pub checkpoint_bytes: u64,
+    pub hard_log_limit_bytes: u64,
+    pub retained_log_bytes: u64,
+    pub applied_log_bytes: u64,
+    pub checkpointing: bool,
+    pub checkpoint_error: Option<String>,
+    pub receiving_snapshot_index: Option<u64>,
+    pub installed_snapshot_index: Option<u64>,
 }
 impl ReplicaStatus {
     /// Bootstrap an empty replica after its addition is committed.

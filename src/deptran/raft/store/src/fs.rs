@@ -172,7 +172,27 @@ impl StoreFs for RealFs {
     }
 
     fn remove_file(&self, p: &Path) -> io::Result<()> {
-        fs::remove_file(p)
+        fs::remove_file(p)?;
+        let mut ledger = self.ledger();
+        ledger.lens.remove(p);
+        // A power cut cannot roll back an already unlinked file. In async
+        // mode directory syncs do not drain the create/rename records.
+        // Walk just this file's undo chain back to its original creation.
+        let mut path = p.to_path_buf();
+        for i in (0..ledger.uncovered.len()).rev() {
+            match &ledger.uncovered[i] {
+                DirOp::Created(created) if *created == path => {
+                    ledger.uncovered.remove(i);
+                    break;
+                }
+                DirOp::Renamed { from, to, .. } if *to == path => {
+                    path = from.clone();
+                    ledger.uncovered.remove(i);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn remove_dir_all(&self, p: &Path) -> io::Result<()> {
@@ -182,8 +202,13 @@ impl StoreFs for RealFs {
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         fs::rename(from, to)?;
         let mut l = self.ledger();
-        if let Some(v) = l.lens.remove(from) {
-            l.lens.insert(to.to_path_buf(), v);
+        // The image writer closes the file before renaming it. Only
+        // unsynced bytes can still need truncation on power loss.
+        l.lens.remove(to);
+        if let Some((written, synced)) = l.lens.remove(from) {
+            if written != synced {
+                l.lens.insert(to.to_path_buf(), (written, synced));
+            }
         }
         l.uncovered.push(DirOp::Renamed {
             from: from.to_path_buf(),
@@ -632,6 +657,40 @@ impl StoreFs for MemFs {
 mod policy_tests {
     use super::*;
     use crate::{segment, wal, Identity, Wal, WalOptions};
+
+    #[test]
+    fn retired_images_leave_only_live_powercut_state() {
+        for sync in [true, false] {
+            let dir = std::env::temp_dir().join(format!(
+                "raft-image-ledger-{}-{}",
+                std::process::id(),
+                sync
+            ));
+            fs::create_dir(&dir).unwrap();
+            let disk = RealFs::with_sync_writes(sync);
+            // The removal of old images cannot discard the undo record for
+            // an unrelated, still dirty file.
+            let wal = dir.join("open.wal");
+            fs::write(&wal, b"saved").unwrap();
+            disk.open_append(&wal)
+                .unwrap()
+                .write_all(b"volatile")
+                .unwrap();
+            for index in 1..=32 {
+                crate::images::write(&disk, &dir, index, 7, b"image").unwrap();
+                crate::images::cleanup(&disk, &dir, index).unwrap();
+            }
+            let tracked = {
+                let ledger = disk.ledger();
+                (ledger.lens.len(), ledger.uncovered.len())
+            };
+            disk.powercut().unwrap();
+            assert_eq!(disk.read(&wal).unwrap(), b"saved");
+            assert_eq!(disk.exists(&dir.join("32-7.img")), sync);
+            fs::remove_dir_all(&dir).unwrap();
+            assert!(tracked.0 <= 2 && tracked.1 <= 2, "sync={sync}: {tracked:?}");
+        }
+    }
 
     #[test]
     fn wal_policy_preserves_writes_but_only_sync_survives_powercut() {

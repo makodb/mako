@@ -57,6 +57,11 @@ pub trait ParticipantEngine {
 /// Shared transaction-log contract for MemoryLog, LocalLog and ReplicatedLog.
 /// Every backend owns its journal; callers never synthesize a memory fallback.
 pub trait CommitLog: crate::protocol::journal::Journal {
+    /// Numbered transactions require an authoritative single-database log.
+    /// A multi-owner deployment must retain all 2PC records.
+    fn sessions(&self) -> Option<&dyn crate::protocol::sessions::Sessions> {
+        None
+    }
     fn storage_property(&self, _name: &str) -> Result<Option<u64>> {
         Err(Error::new(
             ErrorCode::Invalid,
@@ -147,7 +152,18 @@ pub trait CommitLog: crate::protocol::journal::Journal {
     fn retains_gateway_receipts(&self) -> bool {
         false
     }
-    fn gateway_receipt(&self, _: &GatewayRequest) -> Result<Option<GatewayResponse>> {
+    /// Legacy requests carry no token. A numbered session must reject this
+    /// lookup even when the request bytes match a committed operation.
+    fn gateway_receipt(&self, request: &GatewayRequest) -> Result<Option<GatewayResponse>> {
+        self.gateway_receipt_for(request.client.into(), request)
+    }
+    /// Read a committed storage answer under current log authority. Check the
+    /// full key and number against the same live prefix as the receipt.
+    fn gateway_receipt_for(
+        &self,
+        _: crate::protocol::sessions::SessionKey,
+        _: &GatewayRequest,
+    ) -> Result<Option<GatewayResponse>> {
         Ok(None)
     }
     fn append_gateway(

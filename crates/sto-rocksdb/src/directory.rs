@@ -175,7 +175,7 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
         if root.join("CURRENT").try_exists()? {
             let name = selector(&root)?;
             if !name.starts_with("s3-") {
-                RocksBlobs::check_rows(&root.join(name), META, BlockLayout::Default)?;
+                inspect_selected(&root, &root.join(name), BlockLayout::Default)?;
             }
         } else if create && public.join("CURRENT").try_exists()? {
             RocksBlobs::check_rows(&public, META, BlockLayout::Default)?;
@@ -193,6 +193,16 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
         lock,
         rebuild_id: None,
     })
+}
+
+// A selected generation can still be part of initial adoption. Only
+// ordinary working data may have an interrupted final WAL batch.
+pub(crate) fn inspect_selected(root: &Path, path: &Path, layout: BlockLayout) -> Result<RocksBlobs> {
+    if pending(root)? {
+        Ok(RocksBlobs::inspect_rows(path, META, layout)?)
+    } else {
+        Ok(RocksBlobs::inspect_working_rows(path, META, layout)?)
+    }
 }
 
 pub(crate) fn pending(root: &Path) -> Result<bool> {
@@ -363,9 +373,15 @@ pub(crate) fn open(
                     "cloud generation requires its explicit placement",
                 ));
             }
-            Placement::Local => {
+            Placement::Local if resuming => {
                 Store::open_existing_strict(&root.join(&name), durability(durable), block_layout)?
             }
+            Placement::Local => Store::from_native(Arc::new(RocksBlobs::reopen_working_rows(
+                &root.join(&name),
+                META,
+                durability(durable),
+                block_layout,
+            )?))?,
             #[cfg(feature = "s3-sim")]
             Placement::Simulation(base) => {
                 Store::from_native(Arc::new(RocksBlobs::reopen_s3(&root, &name, base)?))?

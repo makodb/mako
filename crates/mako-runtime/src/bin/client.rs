@@ -1,6 +1,6 @@
 //! Sequential, binary-safe gateway client. This executable does not link storage.
 use mako_runtime::{
-    gateway_client::GatewayClient,
+    gateway_client::{GatewayClient, SessionLimits},
     wire::{ReplicaSet, RouteRequest},
 };
 use serde::Deserialize;
@@ -19,11 +19,13 @@ enum Operation {
     Begin,
     Commit,
     Rollback,
+    SessionLimits,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     op: Operation,
+    limits: Option<SessionLimits>,
     #[serde(default)]
     table: Option<String>,
     #[serde(default)]
@@ -47,6 +49,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     while let Some(argument) = args.next() {
         if argument == "--help" || argument == "-h" {
             println!("Usage: mako_client --address HOST:PORT [--timeout SECONDS] [--owner N --group N --replica HOST:PORT ...]\nRead one JSON request per stdin line; write one JSON result per line. Keys and values are byte arrays.\nOperations: get, put, insert, remove; supply table by name and warehouse when applicable.\nExample: {{\"op\":\"put\",\"table\":\"records\",\"warehouse\":1,\"key\":[107],\"value\":[118]}}\nSession begin/commit/rollback group auto-commit operations; rollback does not undo earlier writes.\nAn error stops the client without issuing later requests.");
+            println!("Use session_limits to read live limits. Include a limits object with idle_ms, window, max_sessions and result_bytes to set all four.");
             return Ok(());
         }
         let value = args
@@ -107,15 +110,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    // Every result was printed. If this fails, the session expires later.
+    let _ = client.close();
     Ok(())
 }
 fn execute(
     client: &mut GatewayClient,
     request: Request,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    if request.limits.is_some() && !matches!(request.op, Operation::SessionLimits) {
+        return Err("limits are only valid for session_limits".into());
+    }
     if matches!(
         request.op,
-        Operation::Begin | Operation::Commit | Operation::Rollback
+        Operation::Begin | Operation::Commit | Operation::Rollback | Operation::SessionLimits
     ) {
         if request.table.is_some()
             || request.warehouse != 0
@@ -128,6 +136,13 @@ fn execute(
             Operation::Begin => client.begin_session()?,
             Operation::Commit => client.end_session(false)?,
             Operation::Rollback => client.end_session(true)?,
+            Operation::SessionLimits => {
+                let limits = match request.limits {
+                    Some(limits) => client.set_session_limits(limits)?,
+                    None => client.session_limits()?,
+                };
+                return Ok(serde_json::json!({"limits":limits}));
+            }
             _ => unreachable!(),
         }
         return Ok(serde_json::json!({"ok":true}));

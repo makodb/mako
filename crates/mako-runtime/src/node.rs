@@ -356,6 +356,28 @@ impl Handle {
         let status = self.store.log.replica_status(self.store.owner);
         status.leader.then_some(status.term)
     }
+    /// On a live replica the leader orders a setting shared by the group.
+    pub fn set_checkpoint_bytes(&self, limit: u64) -> Result<()> {
+        if limit == 0 {
+            return Err(Error::new(ErrorCode::Invalid, "checkpoint bytes must be positive"));
+        }
+        if let Some(log) = self.store.local.get() {
+            return log.set_checkpoint_bytes(limit);
+        }
+        self.store.raft.get()
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "checkpoint requires a persistent log"))?
+            .set_checkpoint_bytes(limit).map_err(crate::log::ownership::setting_error)
+    }
+    /// Use only on open, when a replicated journal can still be electing.
+    pub fn checkpoint_bytes_on_open(&self, limit: u64) -> Result<()> {
+        if let Some(host) = self.store.raft.get() {
+            return host.checkpoint_bytes_on_open(limit).map_err(crate::log::ownership::setting_error);
+        }
+        if self.raft_status().is_some_and(|s| s.log.checkpoint_bytes == limit) {
+            return Ok(());
+        }
+        self.set_checkpoint_bytes(limit)
+    }
     pub fn check_authority(&self, timeout: std::time::Duration) -> Result<u64> {
         if timeout.is_zero() {
             return Err(Error::new(ErrorCode::Invalid, "zero authority timeout"));
@@ -641,16 +663,22 @@ impl RunningNode {
         let durable = (config.persistence.is_some() || config.replication.is_some())
             .then(|| crate::log::Log::<crate::log::Mode>::with_placement(log_timeout, &journal))
             .transpose()?;
+        let volatile = || {
+            Arc::new(MemoryLog::for_database(
+                config.owner,
+                config.nodes == 1 && !config.migration,
+            ))
+        };
         let log: Arc<dyn CommitLog> = {
             #[cfg(feature = "logging")]
             if let Some(log) = &durable {
                 log.clone()
             } else {
-                Arc::new(MemoryLog::new(config.owner))
+                volatile()
             }
             #[cfg(not(feature = "logging"))]
             {
-                Arc::new(MemoryLog::new(config.owner))
+                volatile()
             }
         };
         #[cfg(feature = "logging")]

@@ -20,7 +20,11 @@ use sto_core::{
         MakoTimestamp,
     },
     protocol::journal::{Journal, Member, Outcome, Record, Transaction, TransactionId, VERSION},
+    protocol::sessions::SessionKey,
 };
+
+#[path = "support/truncation.rs"]
+mod truncation;
 
 fn config(root: &Path) -> Config {
     serde_json::from_value(serde_json::json!({
@@ -95,6 +99,13 @@ fn start(root: &Path, create: bool, raft: bool) -> (Arc<Log<Mode>>, Arc<Store>) 
     (log, store)
 }
 fn transaction<L: CommitLog + ?Sized>(log: &Arc<L>, id: u64) -> Transaction {
+    transaction_number(log, SessionKey::from(23), id)
+}
+fn transaction_number<L: CommitLog + ?Sized>(
+    log: &Arc<L>,
+    session: SessionKey,
+    id: u64,
+) -> Transaction {
     let status = log.replica_status(0);
     assert!(status.healthy && status.leader);
     Transaction {
@@ -102,8 +113,9 @@ fn transaction<L: CommitLog + ?Sized>(log: &Arc<L>, id: u64) -> Transaction {
         id: TransactionId {
             coordinator: 0,
             worker: 1,
-            incarnation: 23,
+            incarnation: session.id,
             attempt: id,
+            token: session.token,
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(id, 0, 1).unwrap(),
@@ -125,7 +137,17 @@ fn prepare<L: CommitLog + ?Sized>(
     value: Option<&[u8]>,
     id: u64,
 ) -> (Transaction, mako_storage_api::Worker) {
-    let transaction = transaction(log, id);
+    prepare_number(log, store, key, value, SessionKey::from(23), id)
+}
+fn prepare_number<L: CommitLog + ?Sized>(
+    log: &Arc<L>,
+    store: &Store,
+    key: &[u8],
+    value: Option<&[u8]>,
+    session: SessionKey,
+    id: u64,
+) -> (Transaction, mako_storage_api::Worker) {
+    let transaction = transaction_number(log, session, id);
     let mut worker = store.database.worker().unwrap();
     let table = store
         .open(
@@ -467,6 +489,84 @@ fn killed_after_decision_rebuilds_checkpoint_and_committed_suffix() {
     }
     log.shutdown();
 }
+#[test]
+fn rebuild_from_a_prepared_checkpoint_restores_sessions_and_retired_numbers() {
+    use sto_core::protocol::sessions::{Kind, Limits};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (log, store) = start(root, true, false);
+    let sessions = log.sessions().unwrap();
+    let expired = sessions.open(Kind::Client).unwrap();
+    sessions
+        .configure(Limits {
+            idle_ms: 1,
+            ..Limits::default()
+        })
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    sessions.expire_idle().unwrap();
+    let limits = Limits {
+        window: 1,
+        max_sessions: 2,
+        ..Limits::default()
+    };
+    sessions.configure(limits).unwrap();
+    let id = sessions.open(Kind::Client).unwrap();
+    let (first, worker) = prepare_number(&log, &store, b"key", Some(b"one"), id, 1);
+    let token = log.recovery_identity().unwrap();
+    let commit = |tx: &Transaction, mut worker: mako_storage_api::Worker| {
+        log.apply(&Record::Decide {
+            transaction: tx.clone(),
+            outcome: Outcome::Commit,
+        })
+        .unwrap();
+        complete(&log, tx);
+        let mut participant = worker.resume_participant().unwrap();
+        participant.install(tx.commit_time.timestamp()).unwrap();
+        participant.finish(true).unwrap();
+    };
+    commit(&first, worker);
+    let permit = log.admit().unwrap();
+    let next = TransactionId {
+        attempt: 2,
+        ..first.id
+    };
+    let ticket = sessions
+        .reserve(next, 1, Kind::Client, permit.authority().unwrap())
+        .unwrap();
+    let (second, worker) = prepare_number(&log, &store, b"key", Some(b"two"), id, 2);
+    commit(&second, worker);
+    drop((ticket, permit));
+    let expected = log.entries().unwrap();
+    assert_eq!(expected.len(), 1);
+    log.shutdown();
+    drop((store, log));
+    remove_data(root);
+    log::rebuild(&config(root), &token, &root.join("data")).unwrap();
+
+    let (log, _store) = start(root, false, false);
+    assert_eq!(log.sessions().unwrap().limits().unwrap(), limits);
+    assert_eq!(log.entries().unwrap(), expected);
+    assert_eq!(read(&log, b"key", 2), Some(b"two".to_vec()));
+    assert_eq!(
+        log.lookup(first.id).unwrap_err().code,
+        wire::ErrorCode::OldNumber
+    );
+    assert_eq!(
+        log.lookup(TransactionId {
+            incarnation: expired.id,
+            token: expired.token,
+            ..first.id
+        })
+        .unwrap_err()
+        .code,
+        wire::ErrorCode::SessionExpired
+    );
+    complete(&log, &second);
+    assert!(log.sessions().unwrap().open(Kind::Client).unwrap().id > id.id);
+    log.shutdown();
+}
+
 #[test]
 fn offline_enrollment_and_foreign_history_refusal() {
     let a = tempfile::tempdir().unwrap();

@@ -1,7 +1,7 @@
 use crate::{
     durable::{Disk, Opened},
     membership_core::{self as policy, Recovery},
-    snapshot::{self, Image, Incoming},
+    snapshot::{self, Image, Incoming, Retirement},
     transport::{self, Job, ReplyToken, Tag},
     wire::{Batch, Command, Envelope, Request, Response, BATCHABLE, BATCH_BYTES, BATCH_ENTRIES},
     AdmissionError, Config, Host, HostError, Membership, MembershipChange, Position, Proposal,
@@ -14,6 +14,8 @@ use std::hash::BuildHasher;
 use std::sync::{mpsc, Arc, Weak};
 use std::time::{Duration, Instant};
 
+#[path = "runtime_catchup.rs"]
+mod catchup;
 #[path = "runtime_membership.rs"]
 mod membership_runtime;
 use membership_runtime::{LearnerLog, LearnerProgress};
@@ -59,16 +61,20 @@ pub(crate) enum Message {
     Network(u64, u16, Tag, Result<Response, String>, Instant),
     Applied(Position, Result<(), String>),
     Created(Result<Image, String>, CheckpointReply),
-    RetirementFailed(String),
+    Retired(Result<(), String>),
+    Compacted(Result<Position, String>, CheckpointReply),
+    Enroll(Position, [u8; 32], [u8; 32], mpsc::SyncSender<Result<(), HostError>>),
+    OpeningLimit(u64),
     Staged(Result<Option<Image>, String>, u16, u64, ReplyToken),
     Published(Image, Result<(), String>, ReplyToken),
     Checkpoint(CheckpointReply),
     Shutdown,
 }
 enum Application {
+    Compact(Image, CheckpointReply),
+    AbandonStream,
     Apply(Position, Command),
-    Create(Position, Membership, [u8; 32], CheckpointReply),
-    Retire(Image, Arc<dyn raft_store::StoreFs>),
+    Create(Position, Membership, [u8; 32], crate::history::Seal, CheckpointReply),
     Begin {
         position: Position,
         digest: [u8; 32],
@@ -162,9 +168,11 @@ struct Transfer {
     position: Position,
     origin: [u8; 32],
     membership_index: u64,
+    fingerprint: Option<[u8; 32]>,
 }
 struct Group {
     incoming: Option<Transfer>,
+    incoming_contact: Instant,
     awaiting_image: bool,
     stalled: Option<String>,
     peer_errors: BTreeMap<u16, String>,
@@ -199,14 +207,21 @@ struct Group {
     // Creating an immutable image pauses application at a precise prefix.
     // Only installing a different generation suspends primary authority.
     creating: bool,
+    frozen_bytes: u64,
+    retry_at: Instant,
+    log_status: crate::CheckpointStatus,
+    opening_limit: Option<u64>,
     maintenance: bool,
     pause: Weak<()>,
     pause_waiter: Option<CheckpointReply>,
     checkpoint_waiter: Option<CheckpointReply>,
     snapshot_sending: BTreeSet<u16>,
     transfers: snapshot::Transfers,
+    catch_up: catchup::CatchUp,
     image: Option<Image>,
     retired_images: Vec<Image>,
+    retire: mpsc::Sender<(Image, Retirement)>,
+    retiring: usize,
     campaign: Option<Campaign>,
     elect_after: Instant,
     recovering: bool,
@@ -342,6 +357,34 @@ fn launch(
             if switching {
                 crash_point(&cfg, "handoff.replayed");
             }
+            // One owner for unlink and directory sync. A slow removal must
+            // not block either the Raft loop or application of the suffix.
+            let (retire, retiring) = mpsc::channel::<(Image, Retirement)>();
+            let root = cfg.directory.clone();
+            let storage = disk.fs.clone();
+            let completion = tx.clone();
+            #[cfg(feature = "test-hooks")]
+            let retirement_hook = machine.clone();
+            let cleanup = match std::thread::Builder::new()
+                .name(format!("raft-retire-{}", cfg.group))
+                .spawn(move || {
+                    while let Ok((image, kind)) = retiring.recv() {
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            #[cfg(feature = "test-hooks")]
+                            retirement_hook.before_retire_checkpoint(image.reference.position);
+                            image.retire(&*storage, &root, kind)
+                        })).unwrap_or_else(|_| Err("checkpoint cleanup worker panicked".into()));
+                        // Drain authorized work even when shutdown dropped the inbox.
+                        let _ = completion.send(Message::Retired(result));
+                    }
+                }) {
+                Ok(worker) => worker,
+                Err(e) => {
+                    let _ = ready.send(Err(HostError::Unavailable(e.to_string())));
+                    poll.shutdown();
+                    return;
+                }
+            };
             let (application, app_rx) = mpsc::channel();
             let app_tx = tx.clone();
             let app_cfg = cfg.clone();
@@ -358,6 +401,7 @@ fn launch(
                 .fold(0u64, u64::saturating_add);
             let mut group = Group {
                 incoming: None,
+                incoming_contact: Instant::now(),
                 awaiting_image,
                 stalled: None,
                 peer_errors: BTreeMap::new(),
@@ -387,6 +431,10 @@ fn launch(
                 applying: false,
                 applied_bytes,
                 creating: false,
+                frozen_bytes: 0,
+                retry_at: Instant::now(),
+                log_status: Default::default(),
+                opening_limit: None,
                 maintenance: false,
                 pause: Weak::new(),
                 pause_waiter: None,
@@ -394,8 +442,11 @@ fn launch(
                 checkpoint_waiter: None,
                 snapshot_sending: BTreeSet::new(),
                 transfers: snapshot::Transfers::default(),
+                catch_up: catchup::CatchUp::default(),
                 image,
                 retired_images: Vec::new(),
+                retire,
+                retiring: 0,
                 campaign: None,
                 elect_after: Instant::now(),
                 recovering: false,
@@ -490,6 +541,14 @@ fn launch(
                 let _ = thread.join();
             }
             let _ = app_thread.join();
+            // Keep the journal lease until no worker can remove an image.
+            for image in group.retired_images {
+                if image.exclusively_retained() {
+                    let _ = group.retire.send((image, Retirement::Superseded));
+                }
+            }
+            drop(group.retire);
+            let _ = cleanup.join();
             poll.shutdown();
         })
         .map_err(|e| HostError::Unavailable(e.to_string()))?;
@@ -594,6 +653,11 @@ fn recover(
     );
     snapshot::cleanup(&cfg.directory, image.as_ref(), cfg.sync_writes)
         .map_err(HostError::Storage)?;
+    // A crash can leave a synced reference before the atomic journal batch
+    // or after authority but before retirement. Nothing is in flight yet.
+    raft_store::images::cleanup_unnamed(
+        &*disk.fs, &cfg.directory.join("images"), saved.image.as_deref(),
+    ).map_err(|e| HostError::Storage(e.to_string()))?;
     Ok(Recovered {
         awaiting_image,
         disk,
@@ -630,7 +694,7 @@ impl Group {
     fn step(
         &mut self,
         event: Event<'_, Command, Batch>,
-        image: Option<String>,
+        image: Option<(String, snapshot::Manifest)>,
     ) -> Result<Reply<Command>, String> {
         let mut output = CoreOutput::new();
         let reply = self
@@ -659,10 +723,13 @@ impl Group {
     fn finish_output(
         &mut self,
         output: &mut CoreOutput,
-        image: Option<String>,
+        image: Option<(String, snapshot::Manifest)>,
     ) -> Result<(), String> {
         // This must precede replies, APPLY_RANGE, role publication and NOOP.
         self.disk.persist(&self.core, output, image)?;
+        if !self.core.is_leader_ {
+            self.catch_up = catchup::CatchUp::default();
+        }
         let mut noop = false;
         let mut reset = false;
         for i in 0..output.len() {
@@ -738,12 +805,10 @@ impl Group {
                 } else {
                     ProposalStatus::Discarded
                 }
-            } else if self
-                .core
-                .raft_log_
-                .get(index)
-                .is_some_and(|e| e.term() as u64 != proposal.position.term)
-            {
+            } else if raft_core::retention::discarded(
+                index, proposal.position.term, self.disk.state.snap_index,
+                self.disk.state.last(), self.position(index).term,
+            ) {
                 ProposalStatus::Discarded
             } else if index <= self.core.commit_index_
                 && self.position(index).term == proposal.position.term
@@ -825,18 +890,50 @@ impl Group {
             let _ = waiter.send(Err(HostError::Storage(why)));
         }
     }
-    fn publish_status(&self) {
+    fn log_usage(&self) -> crate::CheckpointStatus {
+        let mut log = self.log_status.clone();
+        self.disk.history.update(&mut log, self.applied.index);
+        log.checkpointing = self.creating;
+        log.receiving_snapshot = self.incoming.map(|s| s.position);
+        log
+    }
+    fn publish_status(&mut self) {
+        let mut log = self.log_usage();
+        // Neither raising the applied limit nor removing a waiting learner
+        // needs a successful checkpoint to cancel a pending retry.
+        if log.checkpoint_error.is_some() && !log.due() && self.learner_checkpoint_floor().is_none() {
+            self.log_status.checkpoint_error = None;
+            log.checkpoint_error = None;
+            self.retry_at = Instant::now();
+        }
+        let waiting = || {
+            if log.full() && !log.due() && !log.checkpointing && log.checkpoint_error.is_none() {
+                if self.applied.index < self.disk.state.hard.commit {
+                    return Some(format!(
+                        "log limit reached, waiting for application through entry {}",
+                        self.disk.state.hard.commit,
+                    ));
+                }
+                return Some(format!(
+                    "log limit reached, waiting for replication of entries after {}",
+                    self.disk.state.hard.commit,
+                ));
+            }
+            log.stall()
+        };
         *self.status.lock() = Status {
             group: self.cfg.group,
             node: self.cfg.node,
-            awaiting_snapshot: self.awaiting_image,
-            stalled: self.stalled.clone().or_else(|| {
+            awaiting_snapshot: self.awaiting_image || self.maintenance || self.incoming.is_some(),
+            stalled: self.stalled.clone().or_else(waiting).or_else(|| {
                 if self.awaiting_image {
                     Some("waiting for a full snapshot containing this learner".into())
                 } else if self.membership.removed.contains(&self.cfg.node) {
                     Some("server removed from membership".into())
                 } else if self.maintenance {
                     Some("installing a snapshot".into())
+                } else if self.incoming.is_some() {
+                    Some("receiving a snapshot after log truncation".into())
                 } else if self.core.current_leader_id_ == u16::MAX {
                     Some("waiting for a leader".into())
                 } else {
@@ -860,6 +957,7 @@ impl Group {
                 .as_ref()
                 .map_or(Position::default(), |i| i.reference.position),
             applied_bytes_since_checkpoint: self.applied_bytes,
+            log,
             durable_sequence: self.disk.sequence,
             failure: self.failure.clone(),
         };
@@ -910,7 +1008,7 @@ impl Group {
                         "stale membership index".into(),
                     )));
                 } else {
-                    self.admit_membership(term, change, reply)?;
+                    self.admit_membership(term, change, deadline, reply)?;
                 }
             }
             Message::ReadBarrier {
@@ -960,11 +1058,20 @@ impl Group {
                         leader: (self.core.current_leader_id_ != u16::MAX)
                             .then_some(self.core.current_leader_id_),
                     }));
+                } else if self.log_usage().full() && !(self.applied.index == self.disk.state.last()
+                    && matches!(&command, Command::CheckpointBytes(limit)
+                        if *limit > self.disk.history.retained().saturating_add(crate::history::SETTING_BYTES))) {
+                    let _ = reply.send(Err(AdmissionError::Unavailable(
+                        self.log_usage().stall().expect("log pressure"))));
                 } else if self.core.raft_log_.last_index() >= RAFT_INDEX_LIMIT - 2 {
                     let _ = reply.send(Err(AdmissionError::Unavailable(
                         "Raft index exhausted".into(),
                     )));
                 } else {
+                    if matches!(command, Command::CheckpointBytes(_)) {
+                        // A live change supersedes a still-pending open option.
+                        self.opening_limit = None;
+                    }
                     let size = command.size();
                     let promotion = matches!(&command, Command::Membership(next)
                         if next.voters.len() > self.membership.voters.len());
@@ -984,14 +1091,7 @@ impl Group {
                             return Err(e);
                         }
                     };
-                    let proposal = Proposal {
-                        position: Position { index, term },
-                        completion: Arc::new((
-                            Mutex::new(ProposalStatus::Pending),
-                            parking_lot::Condvar::new(),
-                        )),
-                        committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                    };
+                    let proposal = Proposal::new(Position { index, term }, ProposalStatus::Pending);
                     if promotion {
                         self.propagating = Some(proposal.position);
                     }
@@ -1040,18 +1140,24 @@ impl Group {
                     .data()
                     .map_or(0, |b| b.len() as u64);
                 self.applied_bytes = self.applied_bytes.saturating_add(bytes);
-                self.step(
-                    Event::Applied {
-                        index: position.index,
-                        published: self.applied.index,
-                    },
-                    None,
-                )?;
+                // The verified core takes a snapshot at execute_index_. Keep
+                // that published watermark at the frozen cut while the real
+                // application and proposal waiters advance through the suffix.
+                if !self.creating {
+                    self.step(
+                        Event::Applied { index: position.index, published: self.applied.index },
+                        None,
+                    )?;
+                }
                 self.applied = position;
                 self.applying = false;
                 self.publish_status();
                 self.resolve();
             }
+            Message::Enroll(p, digest, key, reply) => {
+                let _ = reply.send(self.disk.enroll(p, digest, key));
+            }
+            Message::OpeningLimit(limit) => self.opening_limit = Some(limit),
             Message::Checkpoint(reply) => {
                 if self.failure.is_some()
                     || self.paused()
@@ -1066,39 +1172,68 @@ impl Group {
                 }
             }
             Message::Created(result, reply) => {
-                let outcome = (|| {
-                    let image = result?;
-                    let position = image.reference.position;
-                    let name = self
-                        .disk
-                        .save_image(position, &crate::wire::encode(&image.reference)?)?;
+                let image = match result {
+                    Ok(image) => image,
+                    Err(error) => return self.retry_checkpoint(error, reply),
+                };
+                let position = image.reference.position;
+                let manifest = image.manifest()?;
+                if !crate::retention::publish_cut(self.disk.state.snap_index, position.index,
+                    self.applied.index, self.disk.state.hard.commit,
+                    self.disk.history.seal(position.index)? == manifest.seal) {
+                    return Err("checkpoint outside applied prefix".into());
+                }
+                let name = match self.disk.save_image(position, &crate::wire::encode(&image.reference)?) {
+                    Ok(name) => name,
+                    Err(error) => {
+                        self.queue_retirement(image, Retirement::Unpublished)?;
+                        return self.retry_checkpoint(error, reply);
+                    }
+                };
+                crash_point(&self.cfg, "checkpoint.reference");
+                let outcome: Result<Position, String> = (|| {
+                    self.catch_up.preserve(
+                        &self.core, &self.disk.history, position.index, BATCH_BYTES,
+                    )?;
                     if !self
                         .step(
                             Event::CreateSnapshot {
                                 index: position.index,
                                 term: position.term as i64,
                             },
-                            Some(name),
+                            Some((name, manifest)),
                         )?
                         .into_created()
                     {
                         return Err("core rejected checkpoint cut".into());
                     }
-                    self.disk.checkpoint_base()?;
                     crash_point(&self.cfg, "snapshot.authority");
+                    self.application.send(Application::Compact(image.clone(), reply.clone()))
+                        .map_err(|_| "application worker stopped")?;
                     if let Some(old) = self.image.replace(image) {
                         self.retired_images.push(old);
                     }
-                    self.creating = false;
-                    self.applied_bytes = 0;
+                    self.applied_bytes = self.applied_bytes.checked_sub(self.frozen_bytes)
+                        .ok_or("checkpoint byte accounting")?;
                     self.publish_status();
                     Ok(position)
                 })();
+                if let Err(error) = outcome {
+                    let _ = reply.send(Err(HostError::Storage(error.clone())));
+                    return Err(error);
+                }
+            }
+            Message::Compacted(outcome, reply) => {
+                self.resume_watermark()?;
+                self.log_status.checkpoint_error = None;
+                crash_point(&self.cfg, "checkpoint.receipts");
+                self.publish_status();
                 let _ = reply.send(outcome.clone().map_err(HostError::Storage));
                 outcome?;
             }
-            Message::RetirementFailed(error) => {
-                return Err(format!("retiring checkpoint: {error}"))
+            Message::Retired(result) => {
+                self.retiring = self.retiring.checked_sub(1).ok_or("unexpected retirement")?;
+                result.map_err(|error| format!("retiring checkpoint: {error}"))?;
             }
             Message::Staged(result, sender, term, token) => {
                 let stream = self.incoming.take().ok_or("missing snapshot stream")?;
@@ -1111,6 +1246,16 @@ impl Group {
                 };
                 crash_point(&self.cfg, "snapshot.staged");
                 let p = image.reference.position;
+                // Append can progress during transfer and while the private
+                // generation is being validated by the application worker.
+                // Check the final durable overlap before selecting an image.
+                if let Err(error) = self.disk.check_snapshot(p, stream.fingerprint) {
+                    self.maintenance = false;
+                    self.queue_retirement(image, Retirement::Unpublished)?;
+                    self.stalled = Some(error.clone());
+                    token.send(Response::Error(error));
+                    return Ok(());
+                }
                 let (_, contact, install) = self
                     .step(
                         Event::RecvInstallSnapshot {
@@ -1135,7 +1280,7 @@ impl Group {
                 }
                 if !contact || !install || self.applying {
                     self.maintenance = false;
-                    std::fs::remove_dir_all(&image.directory).map_err(|e| e.to_string())?;
+                    self.queue_retirement(image, Retirement::Unpublished)?;
                     token.send(Response::Snapshot {
                         term: self.core.current_term_,
                         accepted: false,
@@ -1150,7 +1295,7 @@ impl Group {
                                 index: p.index,
                                 term: p.term,
                             },
-                            Some(name),
+                            Some((name, image.manifest()?)),
                         )?
                         .into_installed()
                         .0
@@ -1187,15 +1332,19 @@ impl Group {
                 )?;
                 self.applied = p;
                 self.awaiting_image = false;
+                self.log_status.last_installed_snapshot = Some(p);
+                self.log_status.checkpoint_error = None;
                 self.stalled = None;
                 self.applied_bytes = 0;
                 self.maintenance = false;
-                self.disk.checkpoint_base()?;
                 if let Some(old) = self.image.replace(image) {
                     self.retired_images.push(old);
                 }
                 self.publish_status();
                 self.resolve();
+                // Replacement of the whole generation consumes every covered
+                // local reservation. It does not resolve Unknown as an abort.
+                self.proposals.retain(|&index, _| index > p.index);
                 token.send(Response::Snapshot {
                     term: self.core.current_term_,
                     accepted: true,
@@ -1209,8 +1358,40 @@ impl Group {
         self.pause.strong_count() != 0
     }
 
+    fn resume_watermark(&mut self) -> Result<(), String> {
+        self.creating = false;
+        self.step(Event::Applied {
+            index: self.applied.index, published: self.core.execute_index_,
+        }, None)?;
+        Ok(())
+    }
+    fn retry_checkpoint(&mut self, error: String, reply: CheckpointReply) -> Result<(), String> {
+        self.resume_watermark()?;
+        self.log_status.checkpoint_error = Some(error.clone());
+        self.retry_at = Instant::now() + Duration::from_secs(1);
+        self.publish_status();
+        let _ = reply.send(Err(HostError::Storage(error)));
+        Ok(())
+    }
     fn schedule_apply(&mut self) -> Result<(), String> {
-        if self.applying || self.maintenance || self.creating {
+        if let Some(limit) = self.opening_limit {
+            if !self.core.is_leader_ && self.core.current_leader_id_ != u16::MAX {
+                self.opening_limit = None;
+            } else if self.core.is_leader_ && self.applied.term == self.core.current_term_
+                && !self.maintenance && (!self.log_usage().full()
+                    || self.applied.index == self.disk.state.last()
+                        && limit > self.disk.history.retained().saturating_add(crate::history::SETTING_BYTES)) {
+                self.opening_limit = None;
+                if self.log_usage().checkpoint_bytes != limit {
+                    self.handle(Message::Propose {
+                        _bytes: None, term: self.core.current_term_,
+                        command: Command::CheckpointBytes(limit),
+                        reply: mpsc::sync_channel(1).0,
+                    })?;
+                }
+            }
+        }
+        if self.applying || self.maintenance {
             return Ok(());
         }
         if let Some(waiter) = self.pause_waiter.take() {
@@ -1218,6 +1399,15 @@ impl Group {
         }
         if self.paused() {
             return Ok(());
+        }
+        // Both automatic triggers must honor the same promotion wait, even
+        // when a second learner requests its first image during the wait.
+        if !self.creating && self.checkpoint_waiter.is_none()
+            && Instant::now() >= self.retry_at && self.incoming.is_none() && self.retirement_available()
+            && (self.log_usage().due()
+                || self.learner_checkpoint_floor().is_some_and(|floor| self.applied.index >= floor))
+            && !self.waiting_for_promotion(self.applied.index) {
+            self.checkpoint_waiter = Some(mpsc::sync_channel(1).0);
         }
         if let Some(reply) = self.checkpoint_waiter.take() {
             if self.applied.index == 0 {
@@ -1234,23 +1424,32 @@ impl Group {
                 let _ = reply.send(Err(HostError::Busy(
                     "checkpoint would discard entries needed by a pending promotion".into(),
                 )));
+            } else if !self.retirement_available() {
+                let _ = reply.send(Err(HostError::Unavailable("checkpoint cleanup in progress".into())));
             } else {
                 self.creating = true;
+                self.frozen_bytes = self.applied_bytes;
                 self.application
                     .send(Application::Create(
                         self.applied,
-                        membership_runtime::membership_at(
-                            &self.disk,
-                            self.image.as_ref(),
-                            self.applied.index,
-                        )
-                        .map_err(|e| e.to_string())?,
+                        // The committed membership normally already describes
+                        // the cut. Only scan history if a newer configuration
+                        // has committed but is not in the frozen image yet.
+                        if self.membership.index <= self.applied.index {
+                            self.membership.clone()
+                        } else {
+                            membership_runtime::membership_at(
+                                &self.disk, self.image.as_ref(), self.applied.index,
+                            ).map_err(|e| e.to_string())?
+                        },
                         self.cfg.initial_state,
+                        self.disk.history.seal(self.applied.index)?,
                         reply,
                     ))
                     .map_err(|_| "application worker stopped")?;
             }
-            return Ok(());
+            // The FIFO application worker will freeze before applying the
+            // next entry. Its file processing runs independently.
         }
         if self.applied.index < self.disk.state.hard.commit {
             let index = self.applied.index + 1;
@@ -1376,10 +1575,10 @@ impl Group {
             }
             Request::Append {
                 term,
-                previous,
+                mut previous,
                 fingerprint,
                 commit,
-                batch,
+                mut batch,
             } => {
                 if term >= RAFT_INDEX_LIMIT
                     || previous.index >= RAFT_INDEX_LIMIT
@@ -1390,20 +1589,35 @@ impl Group {
                     token.send(Response::Error("invalid append bounds".into()));
                     return Ok(());
                 }
-                // D7 compares the same previous (index, term) on both
-                // sides, before RecvAppendEntries can persist or acknowledge.
-                // Missing entries and term conflicts still take Raft's normal
-                // backtracking path.
-                if previous.index >= self.disk.state.snap_index
-                    && previous.index <= self.disk.state.last()
-                    && self.position(previous.index) == previous
-                    && self.disk.cumulative_fingerprint(previous) != fingerprint
-                {
-                    let error = "Raft cumulative prefix fingerprint mismatch";
-                    self.stalled = Some(error.into());
-                    token.send(Response::Error(error.into()));
+                let start = previous.index;
+                let covered = match self.disk.check_append(&mut previous, fingerprint, &mut batch) {
+                    Err(error) => {
+                        self.stalled = Some(error.clone());
+                        token.send(Response::Error(error));
+                        return Ok(());
+                    }
+                    Ok(false) => {
+                        // Observe the leader/term with a heartbeat at our own
+                        // durable cut. No log entries or new commit are accepted.
+                        previous = self.position(self.disk.state.snap_index);
+                        batch.0.clear();
+                        true
+                    }
+                    Ok(true) => false,
+                };
+                // If the receiver compacted into the middle of a batch,
+                // authenticate the overlap but require a new Append at the
+                // boundary. The hint itself grants no credit or read vote.
+                let probe = !covered && start < previous.index && !batch.0.is_empty();
+                if probe {
+                    batch.0.clear();
+                }
+                if (covered || probe) && self.maintenance {
+                    token.send(Response::Error("snapshot publication in progress".into()));
                     return Ok(());
                 }
+                let pressure = self.limit_append(term, previous, &mut batch);
+                let matched = previous.index + batch.0.len() as u64;
                 let (_, accepted, term, last) = self
                     .step_member(
                         Event::RecvAppendEntries {
@@ -1415,13 +1629,29 @@ impl Group {
                             leader_site_id: sender,
                             leader_prev_log_index: previous.index,
                             leader_prev_log_term: previous.term,
-                            leader_commit_index: commit,
+                            leader_commit_index: if covered || probe { 0 } else if pressure.is_some() {
+                                commit.min(matched)
+                            } else { commit },
                             failover: true,
                         },
                         sender,
                     )?
                     .into_append();
-                let accepted = accepted != 0;
+                if covered && accepted != 0 {
+                    token.send(self.covered(term)?);
+                    return Ok(());
+                }
+                if let Some(reason) = pressure {
+                    token.send(Response::Pressure { term, reason });
+                    return Ok(());
+                }
+                let compacted = if probe && accepted != 0 {
+                    let digest = self.disk.history.seal(previous.index)?.fingerprint;
+                    Some((previous, digest))
+                } else {
+                    None
+                };
+                let accepted = accepted != 0 && !probe;
                 let voter = self.membership.is_voter(self.cfg.node);
                 if accepted && !policy::confirms_append(accepted, self.maintenance, voter) {
                     // The entries are saved. The leader asks again.
@@ -1432,8 +1662,7 @@ impl Group {
                     term,
                     accepted,
                     last,
-                    compacted: (!accepted && previous.index < self.core.snapidx_)
-                        .then(|| self.position(self.core.snapidx_)),
+                    compacted,
                     installed: self.membership.index == envelope.membership_index,
                 });
             }
@@ -1455,22 +1684,13 @@ impl Group {
                     });
                     return Ok(());
                 }
-                // SnapshotCurrent can give a sender replication credit
-                // without transferring a file. Check the same prefix there
-                // as for Append, before any contact or acknowledgement.
-                if let Request::SnapshotBegin { fingerprint, .. } = &request {
-                    if self.applied.index >= position.index
-                        && self.disk.cumulative_fingerprint(position) != *fingerprint
-                    {
-                        let error = "Raft cumulative snapshot fingerprint mismatch";
-                        self.stalled = Some(error.into());
-                        token.send(Response::Error(error.into()));
-                        return Ok(());
-                    }
-                }
                 let transfer = Transfer {
                     sender, term, position, origin: envelope.initial_state,
                     membership_index: envelope.membership_index,
+                    fingerprint: match &request {
+                        Request::SnapshotBegin { fingerprint, .. } => *fingerprint,
+                        _ => self.incoming.and_then(|s| s.fingerprint),
+                    },
                 };
                 if self.awaiting_image && (term < self.core.current_term_ || term == 0
                     || position.term == 0 || position.term > term || envelope.membership_index == 0
@@ -1484,6 +1704,15 @@ impl Group {
                 {
                     token.send(Response::Error("snapshot stream identity changed".into()));
                     return Ok(());
+                }
+                // Append may advance the overlap during a transfer. Compare
+                // it again on every chunk and at final publication.
+                if !matches!(request, Request::SnapshotContact { .. }) {
+                    if let Err(error) = self.disk.check_snapshot(position, transfer.fingerprint) {
+                        self.stalled = Some(error.clone());
+                        token.send(Response::Error(error));
+                        return Ok(());
+                    }
                 }
                 // An empty receiver acknowledges private file transfer only.
                 // Defer even the durable term update until the entire image
@@ -1517,6 +1746,9 @@ impl Group {
                     self.reset_timer();
                 }
                 if matches!(request, Request::SnapshotContact { .. }) {
+                    if contact && self.incoming == Some(transfer) {
+                        self.incoming_contact = Instant::now();
+                    }
                     token.send(Response::Snapshot {
                         term: reply_term,
                         accepted: false,
@@ -1526,6 +1758,7 @@ impl Group {
                 if self.maintenance
                     || self.creating
                     || self.paused()
+                    || (install && !self.retirement_available())
                     || !contact
                     || !self
                         .transfers
@@ -1537,14 +1770,17 @@ impl Group {
                     });
                     return Ok(());
                 }
-                // Only Begin checked a prefix fingerprint. A delayed Append
-                // can catch us up during transfer. Decline the remaining
-                // chunks or Finish so the sender retries with a fresh Begin.
+                // Only a checked Begin or successful publication can give
+                // snapshot credit. A catch-up during transfer needs a fresh Begin.
                 if !install
                     && self.applied.index >= position.index
                     && matches!(request, Request::SnapshotBegin { .. })
                 {
-                    token.send(Response::SnapshotCurrent { term: reply_term });
+                    if position.index < self.disk.state.snap_index {
+                        token.send(self.covered(reply_term)?);
+                    } else {
+                        token.send(Response::SnapshotCurrent { term: reply_term });
+                    }
                     return Ok(());
                 }
                 if !install {
@@ -1557,6 +1793,7 @@ impl Group {
                 if matches!(request, Request::SnapshotBegin { .. }) {
                     self.incoming = Some(transfer);
                 }
+                self.incoming_contact = Instant::now();
                 let job = match request {
                     Request::SnapshotBegin { digest, .. } => Application::Begin {
                         position,
@@ -1609,8 +1846,53 @@ impl Group {
         }
         Ok(())
     }
+    /// A slow or failing local checkpoint must bound follower storage too.
+    /// Preserve all matching entries and deliver the commit for that prefix.
+    /// An overwrite is charged only for the part of the log it keeps, so
+    /// backtracking can still remove an uncommitted old leader suffix.
+    fn limit_append(&self, leader_term: u64, previous: Position, batch: &mut Batch) -> Option<String> {
+        if batch.0.is_empty() || self.disk.cumulative_fingerprint(previous).is_none() {
+            return None;
+        }
+        let usage = self.log_usage();
+        if !usage.full() { return None; }
+        let common = batch.0.iter().enumerate().take_while(|(offset, (term, _))| {
+            self.position(previous.index + *offset as u64 + 1).term == *term
+        }).count();
+        if common == batch.0.len() { return None; }
+        let retained = self.disk.history.bytes(previous.index + common as u64);
+        if crate::retention::admit(retained, usage.hard_limit_bytes) {
+            return None;
+        }
+        // The current leader cannot commit its inherited prefix until it
+        // replicates the first entry of its own term. Even a full voter may
+        // be indispensable. Stop at that entry, including in a mixed batch.
+        let mut accepted = common;
+        let mut previous_term = self.position(previous.index + common as u64).term;
+        for (term, command) in &batch.0[common..] {
+            if previous_term >= leader_term {
+                if accepted == common && matches!(command, Command::CheckpointBytes(limit)
+                    if *limit > retained.saturating_add(crate::history::SETTING_BYTES)) {
+                    accepted += 1;
+                }
+                break;
+            }
+            accepted += 1;
+            previous_term = *term;
+        }
+        if accepted == batch.0.len() {
+            return None;
+        }
+        batch.0.truncate(accepted);
+        usage.stall()
+    }
+    fn covered(&self, term: u64) -> Result<Response, String> {
+        let cut = self.position(self.disk.state.snap_index);
+        Ok(Response::Covered { term, cut, fingerprint: self.disk.history.seal(cut.index)?.fingerprint })
+    }
     fn send(&mut self, peer: u16, job: Job) {
-        let sender = if matches!(job, Job::Snapshot { .. }) {
+        let sender = if let Job::Snapshot { offer, .. } = &job {
+            self.catch_up.offer(peer, offer.image.reference.position.index);
             self.snapshot_peers.get(&peer)
         } else {
             self.peers.get(&peer)
@@ -1771,6 +2053,16 @@ impl Group {
     }
 
     fn clock(&mut self) -> Result<(), String> {
+        if !self.maintenance && self.incoming.is_some_and(|stream| {
+            self.core.current_term_ > stream.term ||
+                self.incoming_contact.elapsed() >= self.cfg.election_timeout.saturating_mul(3)
+        }) {
+            // A failed stream cannot pin local checkpoints indefinitely.
+            // FIFO with the next Begin and the local application callbacks.
+            self.incoming = None;
+            self.application.send(Application::AbandonStream)
+                .map_err(|_| "application worker stopped")?;
+        }
         if self
             .campaign
             .as_ref()
@@ -1810,6 +2102,7 @@ impl Group {
                 if !batch.0.is_empty() && permit.is_none() {
                     return Err("unreserved voter payload".into());
                 }
+                let end = previous.index + batch.0.len() as u64;
                 self.send(
                     send.site_id_,
                     Job::Rpc {
@@ -1825,6 +2118,7 @@ impl Group {
                             slot: send.slot_,
                             term: send.term_,
                             round: send.sent_round_,
+                            end,
                         },
                     },
                 );
@@ -1849,8 +2143,15 @@ impl Group {
                     },
                 );
                 if let Some(permit) = grants.take(send.site_id_) {
-                    if let Some(image) = self.image.clone() {
-                        self.snapshot_sending.insert(send.site_id_);
+                    self.snapshot_sending.insert(send.site_id_);
+                    let matched = self.core.peers_.match_index(send.ord_);
+                    if let Some((request, end)) = self.catch_up.append(send.site_id_, send.term_, matched) {
+                        self.send(send.site_id_, Job::Rpc {
+                            permit: Some(permit),
+                            request,
+                            tag: Tag::CatchUp { ordinal: send.ord_, term: send.term_, end },
+                        });
+                    } else if let Some(image) = self.image.clone() {
                         self.send(
                             send.site_id_,
                             Job::Snapshot {
@@ -1926,12 +2227,18 @@ impl Group {
         } else {
             result
         };
+        let expired = matches!(&result, Ok(Response::Covered { cut, .. })
+            if cut.index < self.disk.state.snap_index);
         match &result {
+            Ok(_) if expired => {}
             Err(error) | Ok(Response::Error(error)) => {
                 self.peer_errors.insert(peer, error.clone());
             }
             Ok(Response::NeedsSnapshot) => {
                 self.peer_errors.insert(peer, "learner requires a full snapshot".into());
+            }
+            Ok(Response::Pressure { reason, .. }) => {
+                self.peer_errors.insert(peer, reason.clone());
             }
             Ok(Response::Append { accepted: false, .. }) => {
                 self.peer_errors.insert(peer, "follower is missing the log prefix".into());
@@ -1948,6 +2255,8 @@ impl Group {
                 Response::Vote { term, .. }
                 | Response::Append { term, .. }
                 | Response::Snapshot { term, .. }
+                | Response::Covered { term, .. }
+                | Response::Pressure { term, .. }
                 | Response::SnapshotCurrent { term },
             ) => Some(*term),
             _ => None,
@@ -1965,6 +2274,50 @@ impl Group {
             );
             self.finish_output(&mut output, None)?;
         }
+        let result = if expired {
+            // We no longer have this prefix. Leave the reply unconfirmed:
+            // the normal tag handlers release their slots without awarding
+            // Append or Snapshot credit. Higher terms were handled above.
+            result
+        } else if let Ok(Response::Covered { term, cut, fingerprint }) = result {
+            // Never grant credit beyond the correlated RPC. Compare the
+            // follower's newer boundary against our own independent chain.
+            let (end, snapshot) = match tag {
+                Tag::Append { end, .. } | Tag::LearnerAppend { end, .. }
+                    | Tag::CatchUp { end, .. } => (end, false),
+                Tag::Snapshot { position, .. } | Tag::LearnerSnapshot { position, .. } =>
+                    (position.index, true),
+                _ => return Ok(()),
+            };
+            if !crate::retention::covered_reply(end, cut.index,
+                    self.disk.cumulative_fingerprint(cut) == Some(fingerprint)) {
+                let error = "Raft cumulative covering prefix fingerprint mismatch";
+                self.peer_errors.insert(peer, error.into());
+                Err(error.into())
+            } else if snapshot {
+                Ok(Response::Snapshot { term, accepted: true })
+            } else {
+                Ok(Response::Append {
+                    term, accepted: true, last: end, compacted: None, installed: false,
+                })
+            }
+        } else if let Ok(Response::Append { accepted, compacted: Some((cut, digest)), .. }) = &result {
+            if *accepted {
+                // A probe hint can only redirect the next request. Even a
+                // matching digest cannot attest to a suffix beyond the cut.
+                let error = "Raft compacted prefix hint cannot accept an append";
+                self.peer_errors.insert(peer, error.into());
+                Err(error.into())
+            } else if cut.index < self.disk.state.snap_index {
+                Err("obsolete compacted prefix hint".into())
+            } else if self.disk.cumulative_fingerprint(*cut) != Some(*digest) {
+                let error = "Raft cumulative compacted prefix fingerprint mismatch";
+                self.peer_errors.insert(peer, error.into());
+                Err(error.into())
+            } else {
+                result
+            }
+        } else { result };
         match tag {
             Tag::LearnerAppend { peer, term, end } => {
                 self.learner_reply(peer, term, end, result, false, started)
@@ -1974,6 +2327,24 @@ impl Group {
                 term,
                 position,
             } => self.learner_reply(peer, term, position.index, result, true, started),
+            Tag::CatchUp { ordinal, term, end } => {
+                self.snapshot_sending.remove(&peer);
+                if term == self.core.current_term_ && self.core.is_leader_ {
+                    if matches!(result, Ok(Response::Append { accepted: true, term: t, last, .. })
+                        if t == term && last >= end) {
+                        // Like an image ack this proves only the correlated
+                        // committed prefix. It has no heartbeat round or read vote.
+                        self.step(Event::RecvSnapshotReply {
+                            ord: ordinal, site_id: peer, snap_last_idx: end, send_term: term,
+                            follower_term: term, stopped: false, failover: true,
+                        }, None)?;
+                        self.catch_up.matched(peer, end, self.core.commit_index_);
+                        self.last_tick = Instant::now() - self.cfg.heartbeat_interval;
+                    } else {
+                        self.catch_up.finish(peer);
+                    }
+                }
+            }
             Tag::Retired => {}
             Tag::Vote { campaign, peer } => {
                 if let Some(current) = &mut self.campaign {
@@ -1997,12 +2368,14 @@ impl Group {
                 slot,
                 term: sent_term,
                 round,
+                end: sent_end,
             } => {
                 if slot >= self.core.pending_rpcs_.len()
                     || !self.core.pending_rpcs_.occupied(slot)
                     || self.core.pending_rpcs_.follower(slot) != peer
                     || self.core.pending_rpcs_.sent_term(slot) != sent_term
                     || self.core.pending_rpcs_.sent_round(slot) != round
+                    || self.core.pending_rpcs_.sent_end_index(slot) != sent_end
                 {
                     return Ok(());
                 }
@@ -2024,11 +2397,14 @@ impl Group {
                         compacted,
                         installed,
                     }) if term < RAFT_INDEX_LIMIT && last < RAFT_INDEX_LIMIT => {
-                        (accepted, term, last, compacted, installed)
+                        (accepted && last >= end, term, last, compacted, installed)
                     }
                     _ => (false, 0, 0, None, false),
                 };
                 let before_commit = self.core.commit_index_;
+                if status && term == self.core.current_term_ && last >= end {
+                    self.catch_up.matched(peer, end, before_commit);
+                }
                 let membership_index = self.membership.index;
                 self.step(
                     Event::RecvAppendReply {
@@ -2058,7 +2434,7 @@ impl Group {
                         self.confirmed.insert(peer);
                     } else if !status {
                         if let Some(next) =
-                            cut.and_then(|cut| self.probe_after_rejection(previous, cut, last))
+                            cut.and_then(|(cut, _)| self.probe_after_rejection(previous, cut, last))
                         {
                             // The next append must pass the ordinary prev/term
                             // check. set_next_index preserves every match.
@@ -2099,6 +2475,11 @@ impl Group {
                 position,
             } => {
                 self.snapshot_sending.remove(&peer);
+                if matches!(result, Ok(Response::Snapshot { term: t, accepted: true }) if t == term) {
+                    self.catch_up.matched(peer, position.index, self.core.commit_index_);
+                } else {
+                    self.catch_up.finish(peer);
+                }
                 if let Err(error) = &result {
                     eprintln!("raft-host snapshot group={} node={} peer={} position={:?} send_term={} current_term={} error={}",
                         self.cfg.group,self.cfg.node,peer,position,term,self.core.current_term_,error);
@@ -2163,40 +2544,53 @@ fn application_loop(
     tx: mpsc::SyncSender<Message>,
 ) {
     let mut incoming: Option<Incoming> = None;
-    let mut stopping = false;
+    let mut sealing: Option<std::thread::JoinHandle<()>> = None;
     while let Ok(job) = rx.recv() {
-        // The group drops its receiver before joining this worker. Finish
-        // already authorized removals even if it no longer wants apply replies.
-        if stopping && !matches!(job, Application::Retire(..)) {
-            continue;
-        }
         let message = match job {
+            Application::AbandonStream => {
+                incoming = None;
+                continue;
+            }
+            Application::Compact(image, reply) => {
+                let position = image.reference.position;
+                Message::Compacted(machine.checkpoint_committed(&image.directory, position)
+                    .map(|()| position), reply)
+            }
             Application::Apply(position, command) => Message::Applied(
                 position,
                 command
                     .apply(&*machine, position)
                     .map_err(|e| e.to_string()),
             ),
-            Application::Create(position, membership, origin, reply) => Message::Created(
-                snapshot::create(
-                    &cfg.directory,
-                    cfg.group,
-                    position,
-                    &*machine,
-                    cfg.sync_writes,
-                    &membership,
-                    origin,
-                ),
-                reply,
-            ),
-            Application::Retire(image, fs) => {
-                #[cfg(feature = "test-hooks")]
-                machine.before_retire_checkpoint(image.reference.position);
-                if let Err(error) = image.retire(&cfg.directory, &*fs) {
-                    let _ = tx.send(Message::RetirementFailed(error));
-                    break;
+            Application::Create(position, membership, origin, seal, reply) => {
+                if let Some(previous) = sealing.take() {
+                    let _ = previous.join();
                 }
-                continue;
+                let frozen = snapshot::freeze(&cfg.directory, cfg.group, position,
+                    &*machine, &membership, origin, seal);
+                match frozen {
+                    Err(error) => Message::Created(Err(error), reply),
+                    Ok(frozen) => {
+                        let state = machine.clone();
+                        let completed = tx.clone();
+                        let response = reply.clone();
+                        let thread = std::thread::Builder::new()
+                            .name(format!("raft-checkpoint-{}", cfg.group))
+                            .spawn(move || {
+                                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
+                                    frozen.finish(&*state)))
+                                    .unwrap_or_else(|_| Err("checkpoint worker panicked".into()));
+                                let _ = completed.send(Message::Created(result, response));
+                            });
+                        match thread {
+                            Ok(handle) => {
+                                sealing = Some(handle);
+                                continue;
+                            }
+                            Err(e) => Message::Created(Err(e.to_string()), reply),
+                        }
+                    }
+                }
             }
             Application::Begin {
                 position,
@@ -2204,11 +2598,9 @@ fn application_loop(
                 term,
                 token,
             } => {
-                if let Some(previous) = incoming.take() {
-                    let path = previous.image.directory.clone();
-                    drop(previous);
-                    if let Err(e) = std::fs::remove_dir_all(path) {
-                        token.send(Response::Error(e.to_string()));
+                if let Some(mut previous) = incoming.take() {
+                    if let Err(e) = previous.discard() {
+                        token.send(Response::Error(e));
                         continue;
                     }
                 }
@@ -2256,7 +2648,11 @@ fn application_loop(
                     .take()
                     .filter(|i| i.image.reference.position == transfer.position)
                     .ok_or_else(|| "snapshot staging not found".to_string())
-                    .and_then(|stage| stage.finish(&*machine, cfg.sync_writes, |manifest, members| {
+                    .and_then(|stage| stage.finish(&*machine, |manifest, members| {
+                        if manifest.seal.checkpoint_bytes == 0
+                            || Some(manifest.seal.fingerprint) != transfer.fingerprint {
+                            return false;
+                        }
                         if !joining {
                             return transfer.origin == manifest.initial_state;
                         }
@@ -2293,31 +2689,68 @@ fn application_loop(
         let failed = matches!(
             &message,
             Message::Applied(_, Err(_))
-                | Message::Created(Err(_), _)
+                | Message::Compacted(Err(_), _)
                 | Message::Staged(Err(_), _, _, _)
                 | Message::Published(_, Err(_), _)
         );
-        stopping = tx.send(message).is_err();
-        if failed {
+        if tx.send(message).is_err() || failed {
             break;
         }
     }
+    if let Some(thread) = sealing {
+        let _ = thread.join();
+    }
+}
+
+/// Called for both locally created and incoming Raft checkpoints, after
+/// saving the atomic batch but before releasing history, receipts or files.
+pub(super) fn confirm_checkpoint(
+    journal: &mut raft_store::journal::Journal,
+    requested: Position,
+    manifest: &snapshot::Manifest,
+    name: &str,
+) -> Result<(), String> {
+    checkpoint_point(manifest.group, "checkpoint.trimmed");
+    let selected = journal.checkpoint_barrier()?;
+    if !crate::retention::may_trim(
+        requested.index, manifest.position.index, requested == manifest.position,
+        selected.names(manifest.position.term, name), selected.index(),
+        selected.select_op(), selected.trim_op(),
+    ) {
+        return Err("journal did not select the validated Raft checkpoint".into());
+    }
+    Ok(())
 }
 
 /// Explicit process-crash cutpoints for real-server recovery qualification.
 /// Unset by default; no consensus decision depends on them.
 pub(crate) fn crash_point(cfg: &Config, point: &str) {
+    checkpoint_point(cfg.group, point)
+}
+pub(crate) fn checkpoint_point(group: u64, point: &str) {
     if std::env::var("RAFT_HOST_CRASH_POINT").as_deref() == Ok(point)
-        && std::env::var("RAFT_HOST_CRASH_GROUP").map_or(true, |g| g == cfg.group.to_string())
+        && std::env::var("RAFT_HOST_CRASH_GROUP").map_or(true, |g| g == group.to_string())
     {
-        eprintln!("raft-host group {} crash point {point}", cfg.group);
+        eprintln!("raft-host group {group} crash point {point}");
         std::process::abort();
     }
 }
 
 impl Group {
-    /// A retired image is eligible only after the new authority has reached a
-    /// flushed base, and after every outgoing stream releases its immutable
+    // Count the worker too. A slow filesystem or held stream must not
+    // accumulate an unbounded queue of obsolete full database generations.
+    fn retirement_available(&self) -> bool {
+        self.retired_images.len() + self.retiring < 2
+    }
+
+    fn queue_retirement(&mut self, image: Image, kind: Retirement) -> Result<(), String> {
+        self.retire.send((image, kind)).map_err(|_| "checkpoint cleanup worker stopped")?;
+        self.retiring += 1;
+        Ok(())
+    }
+
+    /// A retired image is eligible only after the new authority has crossed the
+    /// journal durability barrier and every outgoing stream releases its immutable
     /// image lease. Application generations are separately owned by the adapter.
     fn collect_retired(&mut self) -> Result<(), String> {
         let mut index = 0;
@@ -2326,13 +2759,8 @@ impl Group {
                 index += 1;
                 continue;
             }
-            // Removing a large tree and syncing its directories can take
-            // longer than an election timeout. Keep serving peer traffic
-            // while the application worker releases this immutable image.
             let image = self.retired_images.swap_remove(index);
-            self.application
-                .send(Application::Retire(image, self.disk.fs.clone()))
-                .map_err(|_| "application worker stopped")?;
+            self.queue_retirement(image, Retirement::Superseded)?;
         }
         Ok(())
     }

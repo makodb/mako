@@ -146,6 +146,15 @@ impl Opened {
         membership.successor(&members, position).map_err(HostError::Corruption)?;
         let mut bytes = Vec::new();
         CommandCodec.encode(&Command::Membership(members.clone()), &mut bytes);
+        let mut usage = crate::CheckpointStatus::default();
+        self.checked.history.update(&mut usage, state.hard.commit);
+        if !self.checked.history.control_fits(
+            usage.retained_bytes, usage.hard_limit_bytes, crate::history::ENTRY_BYTES - 1 + bytes.len() as u64,
+        ) {
+            return Err(HostError::Unavailable(
+                "log limit reached, reopen at the saved address to finish checkpointing".into()
+            ));
+        }
         crate::runtime::crash_point(cfg, "readdress.before-save");
         self.log.journal.persist(Record {
             hard: Some(Hard { term: next.term, vote: next.vote, commit: next.commit }),
@@ -160,6 +169,7 @@ impl Opened {
 }
 
 pub(crate) struct Disk {
+    pub history: crate::history::History,
     pub bootstrap: Membership,
     pub sequence: u64,
     pub state: SavedState<Command>,
@@ -171,7 +181,7 @@ impl Disk {
     pub(crate) fn replay(&self, checked: &crate::inspection::Verified, machine: &dyn crate::StateMachine)
         -> Result<Position, crate::HostError>
     {
-        checked.replay(&self.log.journal.state, machine)
+        checked.replay(&self.log.journal.state, &self.history, machine)
     }
     #[cfg(test)]
     fn open(cfg: &Config) -> Result<Self, String> {
@@ -200,8 +210,10 @@ impl Disk {
         cfg: &Config,
         opened: Opened,
     ) -> std::io::Result<(Self, crate::inspection::Verified)> {
-        let Opened { log, checked: verified } = opened;
-        let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(cfg.sync_writes));
+        let Opened { log, checked: mut verified } = opened;
+        verified.history.extend(&log.journal.state, None).map_err(crate::inspection::invalid)?;
+        // Image references are recovery authority even with async proposals.
+        let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(true));
         let bootstrap = verified.header.bootstrap.clone();
         let raw = &log.journal.state;
         let mut state = SavedState::new(u16::MAX);
@@ -219,6 +231,7 @@ impl Disk {
         }
         Ok((
             Self {
+                history: std::mem::take(&mut verified.history),
                 bootstrap,
                 sequence: log.journal.sequence,
                 state,
@@ -233,7 +246,7 @@ impl Disk {
         &mut self,
         core: &RaftCore<Command>,
         output: &mut CoreOutput,
-        image: Option<String>,
+        image: Option<(String, crate::snapshot::Manifest)>,
     ) -> Result<(), String> {
         let Some(note) = output.take_persist() else {
             return Ok(());
@@ -246,13 +259,20 @@ impl Disk {
                 commit: note.commit_,
             });
         }
+        let mut cut = None;
         if let Some(s) = note.snap_ {
+            let (name, manifest) = image.ok_or("snapshot lacks durable manifest reference")?;
+            let at = Position { index: s.index_, term: s.term_ as u64 };
+            if at != manifest.position || s.keep_ && self.history.seal(s.index_)? != manifest.seal {
+                return Err("checkpoint cumulative prefix mismatch".into());
+            }
             record.snapshot = Some(SnapRef {
-                index: s.index_,
-                term: s.term_ as u64,
-                image: Some(image.ok_or("snapshot lacks durable manifest reference")?),
+                index: at.index,
+                term: at.term,
+                image: Some(name.clone()),
                 keep: s.keep_,
             });
+            cut = Some((at, manifest, name, s.keep_));
         }
         if note.log_from_ != 0 {
             record.replace_from = Some(note.log_from_);
@@ -270,6 +290,11 @@ impl Disk {
         raft_store::record::encode(&record, &CommandCodec, &mut bytes);
         let raw = raft_store::record::decode(&bytes, &raft_store::BytesCodec)?;
         self.log.journal.persist(raw)?;
+        if let Some((at, manifest, name, keep)) = cut {
+            crate::runtime::confirm_checkpoint(&mut self.log.journal, at, &manifest, &name)?;
+            self.history.compact(at.index, manifest.seal, keep)?;
+        }
+        self.history.extend(&self.log.journal.state, record.replace_from)?;
         self.sequence = self.log.journal.sequence;
         self.state.apply(record)?;
         Ok(())
@@ -284,14 +309,73 @@ impl Disk {
         )
         .map_err(|error| error.to_string())
     }
-    /// D7 supplies cumulative receipts for the retained log and its cut.
-    /// Existing individual command receipts cannot certify a whole prefix.
-    /// Until then both sides explicitly carry the absence of a witness.
-    pub fn cumulative_fingerprint(&self, _at: Position) -> Option<[u8; 32]> {
-        None
+    pub fn cumulative_fingerprint(&self, at: Position) -> Option<[u8; 32]> {
+        if crate::inspection::term(&self.log.journal.state, at.index) != Some(at.term) {
+            return None;
+        }
+        self.history.seal(at.index).ok().map(|s| s.fingerprint)
     }
-    pub fn checkpoint_base(&mut self) -> Result<(), String> {
-        self.log.journal.flush()
+
+    /// Refuse a conflicting committed cut, or keeping a suffix whose
+    /// matching term conceals a different prefix. A different-term
+    /// uncommitted suffix can still be replaced. For an older compacted
+    /// position only Covered is possible, with our own newer witness.
+    pub fn check_snapshot(&self, at: Position, fingerprint: Option<[u8; 32]>) -> Result<(), String> {
+        let local = self.cumulative_fingerprint(at);
+        let state = &self.log.journal.state;
+        if fingerprint.is_none() || at.index >= state.snap_index
+            && (state.hard.commit >= at.index || local.is_some())
+            && local != fingerprint
+        {
+            return Err("Raft cumulative snapshot fingerprint mismatch".into());
+        }
+        Ok(())
+    }
+
+    /// Compare before entering the core. Its normal backtracking handles
+    /// missing entries and different terms. At equal terms it would skip
+    /// an overlapping entry without ever comparing the command bytes.
+    /// Return false when the whole RPC is below our compacted boundary.
+    pub fn check_append(&self, previous: &mut Position, fingerprint: Option<[u8; 32]>,
+                        batch: &mut crate::wire::Batch) -> Result<bool, String> {
+        let mismatch = "Raft cumulative prefix fingerprint mismatch";
+        let mut digest = fingerprint.ok_or(mismatch)?;
+        if previous.index == 0 && (previous.term != 0 || digest != [0; 32]) {
+            return Err(mismatch.into());
+        }
+        let skip = self.state.snap_index.saturating_sub(previous.index);
+        if skip > batch.0.len() as u64 {
+            return Ok(false);
+        }
+        // An RPC straddling our cut supplies its own starting digest.
+        // Reconstruct through the common cut, then pass the suffix alone.
+        for (term, command) in batch.0.drain(..skip as usize) {
+            previous.index += 1;
+            previous.term = term;
+            digest = command.ordered(&mut Vec::new())?.fingerprint(*previous, digest);
+        }
+        let Some(expected) = self.cumulative_fingerprint(*previous) else {
+            if skip != 0 { return Err(mismatch.into()); }
+            return Ok(true);
+        };
+        if expected != digest {
+            return Err(mismatch.into());
+        }
+        for (offset, (term, command)) in batch.0.iter().enumerate() {
+            let at = Position { index: previous.index + offset as u64 + 1, term: *term };
+            let Some(expected) = self.cumulative_fingerprint(at) else { break };
+            digest = command.ordered(&mut Vec::new())?.fingerprint(at, digest);
+            if expected != digest {
+                return Err(mismatch.into());
+            }
+        }
+        Ok(true)
+    }
+    pub fn enroll(&mut self, p: Position, digest: [u8; 32], key: [u8; 32]) -> Result<(), HostError> {
+        if p.index == 0 || p.index > self.state.hard.commit || self.cumulative_fingerprint(p) != Some(digest) {
+            return Err(HostError::Unavailable("recovery floor changed during enrollment".into()));
+        }
+        self.log.journal.enroll(key).map_err(HostError::Storage)
     }
 }
 fn allocation_path(journal: &Path) -> io::Result<PathBuf> {
@@ -507,6 +591,69 @@ impl Header {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matching_last_entry_cannot_hide_a_fork_from_append() {
+        use crate::wire::Batch;
+        let root = std::env::temp_dir().join(format!(
+            "raft-host-fork-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let cfg = crate::LocalConfig {
+            directory: root.clone(), group: 93, initial_state: [0; 32], create: true, sync_writes: true,
+        }.as_raft();
+        let batch = |first: u8| Batch(vec![
+            (1, Command::Data(Arc::from([first]))), (1, Command::Data(Arc::from(*b"same"))),
+            (2, Command::Noop),
+        ]);
+        let pos = |index| Position { index, term: if index == 3 { 2 } else { 1 } };
+        let mut disk = Disk::open(&cfg).unwrap();
+        let saved = &mut disk.log.journal;
+        saved.persist(Record {
+            hard: Some(Hard { term: 2, vote: 1, commit: 3 }),
+            replace_from: Some(1),
+            entries: vec![(1, vec![1, b'a']), (1, b"\x01same".to_vec()), (2, vec![0])],
+            ..Record::default()
+        }).unwrap();
+        disk.history.extend(&saved.state, None).unwrap();
+        let digest = |first| {
+            let mut acc = [0u8; 32];
+            for (i, (_, command)) in batch(first).0.iter().take(2).enumerate() {
+                acc = command.ordered(&mut Vec::new()).unwrap().fingerprint(pos(i as u64 + 1), acc);
+            }
+            acc
+        };
+        let good = digest(b'a');
+        let bad = digest(b'b');
+        assert_ne!(good, bad);
+        let check = |disk: &Disk| {
+            assert!(disk.check_snapshot(pos(2), None).is_err());
+            assert!(disk.check_snapshot(pos(2), Some(bad)).is_err());
+            assert!(disk.check_snapshot(pos(2), Some(good)).is_ok());
+            assert!(disk.check_snapshot(Position { index: 2, term: 2 }, Some(good)).is_err());
+            assert!(disk.check_append(&mut pos(2), None, &mut Batch(vec![])).is_err());
+            assert!(disk.check_append(&mut pos(2), Some(bad), &mut Batch(vec![])).is_err());
+            assert!(disk.check_append(&mut pos(2), Some(good), &mut Batch(vec![])).unwrap());
+            let zero = Position { index: 0, term: 0 };
+            assert!(disk.check_append(&mut Position::default(), Some([0; 32]), &mut batch(b'b')).is_err());
+            let mut incoming = batch(b'a');
+            let mut previous = zero;
+            assert!(disk.check_append(&mut previous, Some([0; 32]), &mut incoming).unwrap());
+            assert_eq!(previous.index, disk.state.snap_index);
+            assert_eq!(incoming.0.len() as u64, 3 - previous.index);
+        };
+        check(&disk);
+        let seal = disk.history.seal(2).unwrap();
+        let snap = SnapRef { index: 2, term: 1, image: Some("test".into()), keep: true };
+        disk.log.journal.persist(Record { snapshot: Some(snap), ..Record::default() }).unwrap();
+        disk.state.snap_index = 2;
+        disk.history.compact(2, seal, true).unwrap();
+        check(&disk);
+        let mut old = Batch(vec![(1, Command::Noop)]);
+        assert!(!disk.check_append(&mut Position::default(), Some([0; 32]), &mut old).unwrap());
+        drop(disk);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn header_is_shared_by_both_drivers_and_rejects_old_authorities() {

@@ -10,6 +10,7 @@ pub struct Options {
     pub(crate) replication: Option<crate::ReplicationOptions>,
     #[cfg(feature = "rocksdb-engine")]
     pub(crate) promotion: crate::PromotionLimits,
+    pub(crate) checkpoint_bytes: Option<u64>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -21,6 +22,7 @@ impl Default for Options {
             replication: None,
             #[cfg(feature = "rocksdb-engine")]
             promotion: crate::PromotionLimits::default(),
+            checkpoint_bytes: None,
         }
     }
 }
@@ -29,6 +31,13 @@ impl Options {
     #[cfg(feature = "rocksdb-engine")]
     pub fn set_promotion_limits(&mut self, limits: crate::PromotionLimits) {
         self.promotion = limits;
+    }
+    /// Checkpoint after this many applied journal bytes. Omit to retain the
+    /// saved threshold (256 MiB at creation). Only the leader orders changes.
+    pub fn set_checkpoint_bytes(&mut self, limit: u64) -> Result<()> {
+        if limit == 0 { return Err(Error::invalid("checkpoint bytes must be positive")); }
+        self.checkpoint_bytes = Some(limit);
+        Ok(())
     }
     /// Run Raft inside the calling process. Replicated open returns before
     /// election; monitor replica_status and check_authority before serving.

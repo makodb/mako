@@ -211,7 +211,14 @@ impl Network {
     pub fn call(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
         let deadline = Instant::now() + timeout;
         let may_commit = matches!(&message, Message::Participant(r) if matches!(r.action, Action::Install { .. }))
-            || matches!(&message, Message::Gateway(_))
+            || matches!(
+                &message,
+                Message::Gateway(_)
+                    | Message::NumberedGateway { .. }
+                    | Message::OpenSession(_)
+                    | Message::CloseSession(_)
+                    | Message::SessionLimits(Some(_))
+            )
             || matches!(&message, Message::Transaction(r) if !matches!(r.action, TransactionAction::Lock))
             || matches!(&message, Message::TransactionOutcome { resolve: true, .. });
         // Oversized local encoding cannot have sent an effect.
@@ -436,6 +443,7 @@ mod tests {
                 worker: 0,
                 incarnation: 7,
                 attempt: 1,
+                token: [0; 2],
             },
             commit_time: CommitTime::new(
                 MakoTimestamp::new(10, 0, 1).unwrap(),

@@ -18,6 +18,7 @@ fn transaction() -> Transaction {
             worker: 0,
             incarnation: 10,
             attempt: 1,
+            token: [0; 2],
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(50, 0, 1).unwrap(),

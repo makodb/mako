@@ -87,38 +87,17 @@ pub(super) fn journal_identity(directory: &Path) -> Result<[u8; 32]> {
     Ok(Sha256::digest(id).into())
 }
 
-fn hash_prefix(
-    floor: Position,
-    receipts: impl Iterator<Item = Result<(Position, [u8; 32])>>,
-) -> Result<[u8; 32]> {
-    let mut digest = Sha256::new();
-    let mut last = Position::default();
-    for receipt in receipts {
-        let (position, fingerprint) = receipt?;
-        if last.index.checked_add(1) != Some(position.index) {
-            return Err(ownership::corrupt("incomplete application recovery prefix"));
-        }
-        digest.update(position.index.to_be_bytes());
-        digest.update(position.term.to_be_bytes());
-        digest.update(fingerprint);
-        last = position;
-    }
-    if floor.index == 0 || last != floor {
-        return Err(ownership::corrupt(
-            "application does not cover recovery identity",
-        ));
-    }
-    Ok(digest.finalize().into())
+pub(super) fn prefix(index: &Index, floor: Position) -> Result<[u8; 32]> {
+    index.fingerprints.get(&floor.index)
+        .filter(|(term, _)| floor.index != 0 && *term == floor.term)
+        .map(|(_, digest)| *digest)
+        .ok_or_else(|| ownership::corrupt("application does not cover recovery identity"))
 }
 
-pub(super) fn prefix(index: &Index, floor: Position) -> Result<[u8; 32]> {
-    hash_prefix(
-        floor,
-        index
-            .fingerprints
-            .range(..=floor.index)
-            .map(|(&index, &(term, fingerprint))| Ok((Position { index, term }, fingerprint))),
-    )
+impl RecoveryIdentity {
+    fn descriptor(&self) -> Result<[u8; 32]> {
+        Ok(Sha256::digest(wire::encode(self)?).into())
+    }
 }
 
 /// An offline token carries a prefix digest instead of a live data head.
@@ -139,22 +118,16 @@ fn verify_source(
         .checkpoint()
         .ok_or_else(|| ownership::corrupt("rebuild requires a published covering checkpoint"))?;
     let image = ownership::checkpoint(path, token.owner, true, cut, schema, None)?;
-    let mut previous = [0; 32];
-    let digest = hash_prefix(
-        token.floor,
-        (1..=token.floor.index).map(|index| {
-            let (position, fingerprint) = if index <= cut.index {
-                let (term, digest) = ownership::receipt(&image, index)?;
-                (Position { index, term }, digest)
-            } else {
-                let (position, entry) = journal.command(index).map_err(ownership::journal_error)?;
-                (position, entry.fingerprint(position, previous))
-            };
-            previous = fingerprint;
-            Ok((position, fingerprint))
-        }),
-    )?;
-    if digest != token.prefix
+    // An older floor cannot be reconstructed from a later cumulative hash.
+    // Its user-issued descriptor must have been enrolled by this journal.
+    // At or after the cut compare the independently recomputed prefix itself.
+    let valid = if token.floor.index < cut.index {
+        journal.enrolled(token.descriptor()?).map_err(ownership::journal_error)?
+    } else {
+        journal.prefix(token.floor).map_err(ownership::journal_error)? == token.prefix
+    };
+    if !valid || ownership::receipt(&image, cut.index)? !=
+        (cut.term, journal.prefix(cut).map_err(ownership::journal_error)?)
         || image.initial_state_id().map_err(ownership::data_error)? != token.seed
     {
         return Err(ownership::corrupt(
@@ -185,15 +158,13 @@ impl<C: Into<Mode>> Log<C> {
         let cut = self.checkpoint()?;
         let seed = state.persistent.initial_state_id().map_err(engine)?;
         let database = state.persistent.database_id().map_err(engine)?;
-        let index = state.index.lock();
-        source.capture(
-            binding.host.status().group,
-            &state.identity,
-            seed,
-            database,
-            cut,
-            &index,
-        )
+        let token = source.capture(binding.host.status().group, &state.identity, seed, database, cut, &state.index.lock())?;
+        let descriptor = token.descriptor()?;
+        match &binding.host {
+            Driver::Local(host) => host.enroll(cut, token.prefix, descriptor),
+            Driver::Raft(host) => host.enroll(cut, token.prefix, descriptor),
+        }.map_err(ownership::host_error)?;
+        Ok(token)
     }
 }
 
@@ -303,6 +274,7 @@ pub fn recovery_identity_with_placements(
         crate::application::Position::from(floor).into(),
         config.owner,
         true,
+        schema.nodes == 1 && !config.migration,
     )
     .map_err(ownership::corrupt)?;
     let token = source.capture(
@@ -327,7 +299,7 @@ pub fn recovery_identity_with_placements(
     {
         return Err(ownership::corrupt("enrollment schema mismatch"));
     }
-    let log = open_log(mode, journal_placement, journal.into_binding())?;
+    let mut log = open_log(mode, journal_placement, journal.into_binding())?;
     let committed = log.committed();
     let applied = db.applied().map_err(ownership::data_error)?;
     if (applied.index, applied.term) != (committed.index, committed.term) {
@@ -344,6 +316,7 @@ pub fn recovery_identity_with_placements(
     }
     let stage = Stage::new(root.parent().ok_or_else(|| storage("invalid log path"))?)?;
     restore(&stage.0.join("verify"), &log, &token, config, schema)?;
+    log.enroll(token.descriptor()?).map_err(ownership::host_error)?;
     Ok(token)
 }
 
@@ -383,13 +356,14 @@ fn restore(
     if state.position()? != committed
         || (durable.index, durable.term) != (committed.index, committed.term)
         || state.persistent.initial_state_id().map_err(engine)? != token.seed
-        || prefix(&state.index.lock(), token.floor)? != token.prefix
+        || prefix(&state.index.lock(), committed)? != log.committed_digest().map_err(ownership::host_error)?
     {
         return Err(ownership::corrupt(
             "recovered state differs from trusted history",
         ));
     }
     state.persistent.complete_bootstrap().map_err(engine)?;
+    let state_is_single = state.running.is_some();
     cut("replay");
     // A successful replay in the process that built the image does not prove
     // a strict, cold reopen. Drop all workers and reopen before publication.
@@ -423,9 +397,10 @@ fn restore(
         crate::application::Position::from(committed).into(),
         config.owner,
         true,
+        state_is_single,
     )
     .map_err(ownership::corrupt)?;
-    if prefix(&index, token.floor)? != token.prefix {
+    if prefix(&index, committed)? != log.committed_digest().map_err(ownership::host_error)? {
         return Err(ownership::corrupt(
             "reopened database differs from trusted history",
         ));

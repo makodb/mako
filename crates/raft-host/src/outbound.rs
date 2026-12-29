@@ -15,6 +15,7 @@ struct Destination {
     peer: u16,
     next: u64,
     ordinal: Option<usize>,
+    cached: Option<(usize, usize)>,
     permit: Option<BytePermit>,
 }
 
@@ -26,11 +27,18 @@ pub(super) struct Grants {
     destinations: Vec<Destination>,
 }
 impl Grants {
-    pub(super) fn add(&mut self, peer: u16, next: u64, ordinal: Option<usize>) {
+    pub(super) fn add(
+        &mut self,
+        peer: u16,
+        next: u64,
+        ordinal: Option<usize>,
+        cached: Option<(usize, usize)>,
+    ) {
         self.destinations.push(Destination {
             peer,
             next,
             ordinal,
+            cached,
             permit: None,
         });
     }
@@ -98,6 +106,14 @@ impl Outbound {
             return;
         }
         match reply {
+            // A full peer can save through the election no-op and refuse a
+            // later write in the same batch. Pressure grants no credit. Send
+            // a shorter prefix so a successful retry can unlock the commit.
+            Ok(Response::Pressure { .. }) if count > 1 => {
+                let limit = self.limits.entry(peer).or_default();
+                limit.entries = count / 2;
+                limit.missed = false;
+            }
             Err(_) if count > 1 => {
                 let limit = self.limits.entry(peer).or_default();
                 if limit.missed {
@@ -152,7 +168,12 @@ impl Outbound {
             .sort_unstable_by_key(|d| d.peer.wrapping_sub(self.first));
         for d in &mut grants.destinations {
             let limit = self.limit(d.peer);
-            let cost = Self::cost(core, d.next, limit, chunk);
+            // A peer below the retained base can receive either a cached
+            // append or a snapshot chunk. Both share this same window.
+            let mut cost = Self::cost(core, d.next, limit, chunk);
+            if let Some((count, payload)) = d.cached {
+                cost = cost.max(HEADER + ENTRY * count + payload);
+            }
             let Some(permit) = self.bytes.reserve(cost) else {
                 self.first = d.peer;
                 break;
@@ -180,7 +201,7 @@ mod tests {
         // Even peers need an image, odd peers need the one retained row.
         let candidates = |mut grants: Grants| {
             for p in 1..=1023u16 {
-                grants.add(p, u64::from(p % 2), None);
+                grants.add(p, u64::from(p % 2), None, None);
             }
             grants
         };
@@ -238,5 +259,19 @@ mod tests {
         }
         assert_eq!(window.limit(7), BATCH_ENTRIES);
         assert!(window.limits.is_empty());
+    }
+
+    #[test]
+    fn pressure_retries_a_shorter_prefix_without_waiting_for_a_timeout() {
+        let mut window = Outbound::default();
+        let pressure = Ok(Response::Pressure {
+            term: 2,
+            reason: "log limit".into(),
+        });
+        for (count, retry) in [(7, 3), (3, 1), (1, 1)] {
+            window.observe(7, count, &pressure);
+            assert_eq!(window.limit(7), retry);
+            assert_eq!(window.limit(8), BATCH_ENTRIES);
+        }
     }
 }

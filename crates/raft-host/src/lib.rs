@@ -4,6 +4,9 @@
 //! leadership after an append yields `Unknown`, never an invented abort.
 pub mod bootstrap_core;
 mod durable;
+mod history;
+pub use history::{CheckpointStatus, DEFAULT_CHECKPOINT_BYTES};
+pub use raft_core::retention;
 mod inspection;
 mod local;
 pub mod offline;
@@ -43,8 +46,18 @@ pub struct Position {
     pub term: u64,
 }
 
-/// Callbacks are ordered on a dedicated application thread, never an SRPC poll
-/// thread or a worker retaining STO guards. `apply(None)` persists a no-op's
+/// Binds the old local selector to one authorized incoming installation. This
+/// value is recorded by the receiver only, never taken from the sending peer.
+pub fn install_key(member: u64, at: Position, digest: [u8; 32]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::new().chain_update(b"install-from")
+        .chain_update(member.to_be_bytes()).chain_update(at.index.to_be_bytes())
+        .chain_update(at.term.to_be_bytes()).chain_update(digest).finalize().into()
+}
+
+/// Except for sealing and validating a private frozen image, callbacks are
+/// ordered on a dedicated application thread or under the direct writer lock.
+/// No callback runs on an SRPC poll thread. `apply(None)` persists a no-op's
 /// exact applied prefix. An error is fatal to this host until recovery.
 ///
 /// Checkpoint destinations belong to the host. Creation/validation must leave
@@ -85,8 +98,9 @@ pub trait StateMachine: Send + Sync + 'static {
         path: &Path,
         at: Position,
         origin: [u8; 32],
+        fingerprint: [u8; 32],
     ) -> Result<(), HostError> {
-        self.validate_origin(path, at, origin)
+        self.validate_origin(path, at, origin, fingerprint)
             .map_err(HostError::Corruption)
     }
     fn restore_checkpoint(&self, path: &Path, at: Position) -> Result<(), HostError> {
@@ -96,10 +110,34 @@ pub trait StateMachine: Send + Sync + 'static {
             .map_err(HostError::Storage)
     }
     fn create_checkpoint(&self, destination: &Path, position: Position) -> Result<(), String>;
+    /// Finish a private frozen copy. May run concurrently with suffix apply.
+    /// Do not change the working generation or consult a mutable cursor here.
+    /// Applications with receipts check their captured prefix against this
+    /// independently computed journal fingerprint before permitting a trim.
+    fn seal_checkpoint(&self, _directory: &Path, _position: Position, _fingerprint: [u8; 32]) -> Result<(), String> {
+        Ok(())
+    }
+    fn validate_frozen(&self, directory: &Path, position: Position) -> Result<(), String> {
+        self.validate_checkpoint(directory, position)
+    }
+    /// Idempotent cleanup after the covering image is durable. Recovery
+    /// repeats this if a crash separated publication from receipt cleanup.
+    fn checkpoint_committed(&self, _directory: &Path, _position: Position) -> Result<(), String> {
+        Ok(())
+    }
     fn validate_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;
-    /// Compare the baseline in an application image with its authenticated
-    /// Raft manifest. Hosts without pre-log application data have no extra ID.
-    fn validate_origin(&self, _directory: &Path, _position: Position, _origin: [u8; 32]) -> Result<(), String> {
+    /// Called only during an authorized incoming snapshot, with apply paused.
+    /// A crash after Raft authority but before a selector swap must be able
+    /// to authenticate that exact old selector at the next open.
+    fn install_keys(&self) -> Result<Vec<[u8; 32]>, String> {
+        Ok(Vec::new())
+    }
+    /// Check the offered baseline and history against the authenticated
+    /// manifest before staging. Composite images check each member's own
+    /// receipt against its frozen catalog during validate_checkpoint.
+    fn validate_origin(
+        &self, _directory: &Path, _position: Position, _origin: [u8; 32], _fingerprint: [u8; 32],
+    ) -> Result<(), String> {
         Ok(())
     }
     fn publish_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;
@@ -219,8 +257,16 @@ pub struct Status {
     pub checkpoint: Position,
     /// Sum of applied command payload sizes after the checkpoint.
     pub applied_bytes_since_checkpoint: u64,
+    /// Encoded log usage, automatic checkpoint work and replica catch-up.
+    pub log: CheckpointStatus,
     pub durable_sequence: u64,
     pub failure: Option<String>,
+}
+
+impl Status {
+    fn leader_term(&self) -> Option<u64> {
+        (self.is_leader && self.failure.is_none()).then_some(self.term)
+    }
 }
 
 /// A remote host's observation at the time of a diagnostic RPC. This is
@@ -279,6 +325,23 @@ impl std::fmt::Display for HostError {
 }
 impl std::error::Error for HostError {}
 
+fn setting_error(error: AdmissionError) -> HostError {
+    match error {
+        AdmissionError::NotLeader { .. } => HostError::NotLeader,
+        AdmissionError::Unknown => HostError::Unknown,
+        _ => HostError::Unavailable(format!("checkpoint setting: {error:?}")),
+    }
+}
+
+fn wait_setting(proposal: Proposal) -> Result<(), HostError> {
+    match proposal.wait(Duration::from_secs(30)) {
+        ProposalStatus::Applied => Ok(()),
+        ProposalStatus::Discarded => Err(HostError::NotLeader),
+        ProposalStatus::StorageFailed(e) => Err(HostError::Storage(e)),
+        _ => Err(HostError::Unknown),
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProposalStatus {
     Pending,
@@ -293,12 +356,43 @@ pub enum ProposalStatus {
 #[derive(Clone)]
 pub struct Proposal {
     pub position: Position,
-    pub(crate) completion: Arc<(Mutex<ProposalStatus>, Condvar)>,
-    pub(crate) committed: Arc<AtomicBool>,
+    completion: Arc<(Mutex<Completion>, Condvar)>,
+    committed: Arc<AtomicBool>,
+}
+struct Completion {
+    status: ProposalStatus,
+    discarded: Vec<Box<dyn FnOnce() + Send>>,
 }
 impl Proposal {
+    fn new(position: Position, status: ProposalStatus) -> Self {
+        Self {
+            position,
+            committed: Arc::new(AtomicBool::new(status == ProposalStatus::Committed)),
+            completion: Arc::new((
+                Mutex::new(Completion { status, discarded: Vec::new() }),
+                Condvar::new(),
+            )),
+        }
+    }
     pub fn status(&self) -> ProposalStatus {
-        self.completion.0.lock().clone()
+        self.completion.0.lock().status.clone()
+    }
+    /// Release application-owned resources if and only if the host learns
+    /// this position was durably replaced. Registration and the decision
+    /// share the same lock, even when the original waiter timed out first.
+    /// This may run on the Raft thread. Do not call back into the host.
+    pub fn on_discard(&self, release: impl FnOnce() + Send + 'static) {
+        let mut completion = self.completion.0.lock();
+        match completion.status {
+            ProposalStatus::Discarded => {
+                drop(completion);
+                release();
+            }
+            ProposalStatus::Pending | ProposalStatus::Unknown => {
+                completion.discarded.push(Box::new(release));
+            }
+            _ => (),
+        }
     }
     /// Monotone decision evidence, retained even if a later storage failure
     /// replaces the progress status. False means unknown, not rejected.
@@ -311,14 +405,14 @@ impl Proposal {
     /// Share the admission deadline with application and voter confirmation.
     pub fn wait_until(&self, deadline: Instant) -> ProposalStatus {
         let mut guard = self.completion.0.lock();
-        while matches!(&*guard, ProposalStatus::Pending | ProposalStatus::Committed) {
+        while matches!(guard.status, ProposalStatus::Pending | ProposalStatus::Committed) {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 break;
             }
             self.completion.1.wait_for(&mut guard, remaining);
         }
-        match &*guard {
+        match &guard.status {
             ProposalStatus::Pending => ProposalStatus::Unknown,
             s => s.clone(),
         }
@@ -327,8 +421,18 @@ impl Proposal {
         if matches!(value, ProposalStatus::Committed | ProposalStatus::Applied) {
             self.committed.store(true, Ordering::Release);
         }
-        *self.completion.0.lock() = value;
+        let mut completion = self.completion.0.lock();
+        completion.status = value;
+        let actions = if completion.status == ProposalStatus::Discarded {
+            std::mem::take(&mut completion.discarded)
+        } else {
+            Vec::new()
+        };
+        drop(completion);
         self.completion.1.notify_all();
+        for release in actions {
+            release();
+        }
     }
 }
 
@@ -414,6 +518,12 @@ impl Host {
     }
     pub fn status(&self) -> Status {
         self.shared.status.lock().clone()
+    }
+
+    /// Observe the same healthy leader term as status() without copying
+    /// membership and diagnostics. This does not replace a read barrier.
+    pub fn leader_term(&self) -> Option<u64> {
+        self.shared.status.lock().leader_term()
     }
 
     /// Drain any already dispatched apply before returning the stable prefix.
@@ -638,6 +748,14 @@ impl Host {
         }
         Ok(position)
     }
+    /// Enroll a user-saved recovery descriptor under this host's journal
+    /// lease only while the requested floor is an authenticated prefix.
+    pub fn enroll(&self, p: Position, digest: [u8; 32], key: [u8; 32]) -> Result<(), HostError> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.shared.tx.send(runtime::Message::Enroll(p, digest, key, tx))
+            .map_err(|_| HostError::Unknown)?;
+        rx.recv().map_err(|_| HostError::Unknown)?
+    }
     pub fn checkpoint(&self) -> Result<Position, HostError> {
         let (tx, rx) = mpsc::sync_channel(1);
         self.shared
@@ -645,6 +763,29 @@ impl Host {
             .send(runtime::Message::Checkpoint(tx))
             .map_err(|_| HostError::Unavailable("stopped".into()))?;
         rx.recv().map_err(|_| HostError::Unknown)?
+    }
+    pub fn set_checkpoint_bytes(&self, limit: u64) -> Result<(), HostError> {
+        if limit == 0 {
+            return Err(HostError::Unavailable("checkpoint bytes must be positive".into()));
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.shared.tx.send(runtime::Message::Propose {
+            _bytes: None,
+            term: self.status().term,
+            command: wire::Command::CheckpointBytes(limit),
+            reply: tx,
+        }).map_err(|_| HostError::Unavailable("host stopped".into()))?;
+        wait_setting(rx.recv().map_err(|_| HostError::Unknown)?.map_err(setting_error)?)
+    }
+    /// A replicated open may return before election. Only the server that
+    /// wins this election orders its explicit open-time preference. Observing
+    /// another leader discards the preference, including across later terms.
+    pub fn checkpoint_bytes_on_open(&self, limit: u64) -> Result<(), HostError> {
+        if limit == 0 {
+            return Err(HostError::Unavailable("checkpoint bytes must be positive".into()));
+        }
+        self.shared.tx.send(runtime::Message::OpeningLimit(limit))
+            .map_err(|_| HostError::Unavailable("host stopped".into()))
     }
     pub fn shutdown(&self) {
         let _ = self.shared.tx.send(runtime::Message::Shutdown);

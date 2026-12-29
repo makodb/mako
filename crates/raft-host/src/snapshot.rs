@@ -73,6 +73,7 @@ pub(crate) struct Manifest {
     pub group: u64,
     pub initial_state: [u8; 32],
     pub position: Position,
+    pub seal: crate::history::Seal,
     pub files: Vec<FileEntry>,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -81,12 +82,17 @@ pub(crate) struct Reference {
     pub position: Position,
     pub generation: String,
     pub digest: [u8; 32],
+    pub replaced: Vec<[u8; 32]>,
 }
 #[derive(Clone)]
 pub(crate) struct Image {
     pub reference: Reference,
     pub directory: PathBuf,
     lease: Arc<()>,
+}
+pub(crate) enum Retirement {
+    Superseded,
+    Unpublished,
 }
 fn invalid(reason: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason.to_string())
@@ -118,13 +124,23 @@ impl Image {
     pub fn exclusively_retained(&self) -> bool {
         Arc::strong_count(&self.lease) == 1
     }
-    pub fn retire(self, root: &Path, storage: &dyn raft_store::StoreFs) -> Result<(), String> {
-        let p = self.reference.position;
-        let images = root.join("images");
-        fs::remove_dir_all(self.directory).map_err(err)?;
-        fs::remove_file(images.join(raft_store::images::name(p.index, p.term))).map_err(err)?;
-        storage.sync_dir(&root.join("checkpoints")).map_err(err)?;
-        storage.sync_dir(&images).map_err(err)
+    pub fn retire(self, fs: &dyn raft_store::StoreFs, root: &Path, kind: Retirement) -> Result<(), String> {
+        if !self.exclusively_retained() {
+            return Err("attempted to retire an image in transit".into());
+        }
+        fs::remove_dir_all(&self.directory).map_err(err)?;
+        // A retry at the same cut can already own the position-based
+        // reference. An unpublished attempt owns only its private directory.
+        if matches!(kind, Retirement::Superseded) {
+            let p = self.reference.position;
+            fs.remove_file(&root.join("images").join(raft_store::images::name(p.index, p.term))).map_err(err)?;
+        }
+        fs.sync_dir(&root.join("checkpoints")).map_err(err)?;
+        if matches!(kind, Retirement::Superseded) {
+            fs.sync_dir(&root.join("images")).map_err(err)?;
+            crate::runtime::checkpoint_point(self.reference.group, "checkpoint.collected");
+        }
+        Ok(())
     }
     pub fn manifest(&self) -> Result<Manifest, String> {
         self.manifest_checked().map_err(err)
@@ -182,20 +198,30 @@ impl Image {
         Ok(manifest)
     }
 }
-pub(crate) fn create(
-    root: &Path,
+pub(crate) struct Frozen {
     group: u64,
     position: Position,
-    machine: &dyn StateMachine,
-    sync_writes: bool,
-    membership: &Membership,
+    seal: crate::history::Seal,
     initial_state: [u8; 32],
-) -> Result<Image, String> {
+    directory: PathBuf,
+    generation: String,
+    membership: Membership,
+    finished: bool,
+}
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        // A private attempt that never reached the reference writer cannot
+        // have an owner. Do not let automatic retries accumulate directories.
+        if !self.finished {
+            let _ = fs::remove_dir_all(&self.directory);
+        }
+    }
+}
+
+fn new_generation(root: &Path, position: Position) -> Result<(String, PathBuf), String> {
     let checkpoints = root.join("checkpoints");
     fs::create_dir_all(&checkpoints).map_err(err)?;
-    if sync_writes {
-        sync_dir(root)?;
-    }
     // A failed attempt may leave a complete or partial unpublished directory.
     // Give every attempt its own name so recovery can retry the same cut without
     // deleting an artifact that might still be referenced by durable authority.
@@ -213,7 +239,36 @@ pub(crate) fn create(
     if directory.exists() {
         return Err("checkpoint generation already exists".into());
     }
-    machine.create_checkpoint(&directory, position)?;
+    Ok((generation, directory))
+}
+
+pub(crate) fn freeze(
+    root: &Path,
+    group: u64,
+    position: Position,
+    machine: &dyn StateMachine,
+    membership: &Membership,
+    initial_state: [u8; 32],
+    seal: crate::history::Seal,
+) -> Result<Frozen, String> {
+    let (generation, directory) = new_generation(root, position)?;
+    let frozen = Frozen { group, position, directory, generation, seal, initial_state,
+        membership: membership.clone(), finished: false };
+    crate::runtime::checkpoint_point(group, "checkpoint.before-freeze");
+    machine.create_checkpoint(&frozen.directory, position)?;
+    crate::runtime::checkpoint_point(group, "checkpoint.frozen");
+    Ok(frozen)
+}
+
+impl Frozen {
+pub fn finish(mut self, machine: &dyn StateMachine) -> Result<Image, String> {
+    let directory = self.directory.clone();
+    let position = self.position;
+    let group = self.group;
+    machine.seal_checkpoint(&directory, position, self.seal.fingerprint)?;
+    crate::runtime::checkpoint_point(group, "checkpoint.sealed");
+    machine.validate_frozen(&directory, position)?;
+    crate::runtime::checkpoint_point(group, "checkpoint.validated");
     {
         let mut membership_file = OpenOptions::new()
             .create_new(true)
@@ -221,7 +276,7 @@ pub(crate) fn create(
             .open(directory.join(MEMBERSHIP))
             .map_err(err)?;
         membership_file
-            .write_all(&crate::wire::encode(membership)?)
+            .write_all(&crate::wire::encode(&self.membership)?)
             .map_err(err)?;
     }
     let mut files = Vec::new();
@@ -229,8 +284,9 @@ pub(crate) fn create(
     files.sort_by(|a, b| a.name.cmp(&b.name));
     let manifest = Manifest {
         group,
-        initial_state,
+        initial_state: self.initial_state,
         position,
+        seal: self.seal,
         files,
     };
     let mut file = OpenOptions::new()
@@ -239,23 +295,34 @@ pub(crate) fn create(
         .open(directory.join(MANIFEST))
         .map_err(err)?;
     bincode::serialize_into(&mut file, &manifest).map_err(err)?;
-    if sync_writes {
-        file.sync_all().map_err(err)?;
-        sync_tree(&directory)?;
-        sync_dir(&checkpoints)?;
-    }
+    crate::runtime::checkpoint_point(group, "checkpoint.manifest");
+    file.sync_all().map_err(err)?;
+    sync_generation(&directory)?;
+    crate::runtime::checkpoint_point(group, "checkpoint.synced");
     let (_, digest) = hash_file(&directory.join(MANIFEST)).map_err(err)?;
+    self.finished = true;
     Ok(Image {
         directory,
         reference: Reference {
             group,
             position,
-            generation,
+            generation: self.generation.clone(),
             digest,
+            replaced: Vec::new(),
         },
         lease: Arc::new(()),
     })
 }
+}
+/// Both locally frozen and received images become restart authority.
+/// Cover the first creation of checkpoints/ too, outside the freeze gate.
+fn sync_generation(directory: &Path) -> Result<(), String> {
+    let checkpoints = directory.parent().ok_or("missing checkpoint root")?;
+    sync_tree(directory)?;
+    sync_dir(checkpoints)?;
+    sync_dir(checkpoints.parent().ok_or("missing journal directory")?)
+}
+
 fn collect(root: &Path, directory: &Path, files: &mut Vec<FileEntry>) -> Result<(), String> {
     for entry in fs::read_dir(directory).map_err(err)? {
         let entry = entry.map_err(err)?;
@@ -327,23 +394,32 @@ pub(crate) struct Incoming {
     pub image: Image,
     open_file: Option<ReceivingFile>,
     received: std::collections::BTreeMap<String, (u64, [u8; 32])>,
+    private: bool,
+}
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        // Each failed transfer may have a different cut. Do not retain an
+        // unbounded number of partial copies until restart.
+        let _ = self.discard();
+    }
 }
 impl Incoming {
+    pub fn discard(&mut self) -> Result<(), String> {
+        if self.private {
+            self.open_file.take();
+            fs::remove_dir_all(&self.image.directory).map_err(err)?;
+            self.private = false;
+        }
+        Ok(())
+    }
     pub fn begin(
         root: &Path,
         group: u64,
         position: Position,
         digest: [u8; 32],
     ) -> Result<Self, String> {
-        let checkpoints = root.join("checkpoints");
-        fs::create_dir_all(&checkpoints).map_err(err)?;
-        let generation = format!("incoming-{}-{}", position.index, position.term);
-        let directory = checkpoints.join(&generation);
-        // The group never starts a transfer at/below its authoritative snapshot.
-        // This path is therefore private and unreferenced, including after restart.
-        if directory.exists() {
-            fs::remove_dir_all(&directory).map_err(err)?;
-        }
+        // An earlier transfer at this cut may still be queued for cleanup.
+        let (generation, directory) = new_generation(root, position)?;
         fs::create_dir(&directory).map_err(err)?;
         Ok(Self {
             image: Image {
@@ -353,11 +429,13 @@ impl Incoming {
                     position,
                     generation,
                     digest,
+                    replaced: Vec::new(),
                 },
                 lease: Arc::new(()),
             },
             open_file: None,
             received: std::collections::BTreeMap::new(),
+            private: true,
         })
     }
     pub fn chunk(
@@ -445,7 +523,7 @@ impl Incoming {
         Ok(())
     }
     pub fn finish(
-        self, machine: &dyn StateMachine, sync_writes: bool,
+        mut self, machine: &dyn StateMachine,
         authorize: impl FnOnce(&Manifest, &Membership) -> bool,
     ) -> Result<Option<Image>, String> {
         // Files remain private and have one writer. Hashing each received
@@ -457,21 +535,18 @@ impl Incoming {
         // No call into the application (including private generation
         // staging) is allowed before validating the committed directory.
         if !authorize(&manifest, &members) {
-            fs::remove_dir_all(&self.image.directory).map_err(err)?;
+            self.discard()?;
             return Ok(None);
         }
-        if sync_writes {
-            sync_tree(&self.image.directory)?;
-            sync_dir(
-                self.image
-                    .directory
-                    .parent()
-                    .ok_or("missing checkpoint root")?,
-            )?;
-        }
-        machine.validate_origin(&self.image.directory, self.image.reference.position, manifest.initial_state)?;
+        sync_generation(&self.image.directory)?;
+        machine.validate_origin(
+            &self.image.directory, self.image.reference.position, manifest.initial_state,
+            manifest.seal.fingerprint,
+        )?;
         machine.validate_checkpoint(&self.image.directory, self.image.reference.position)?;
-        Ok(Some(self.image))
+        self.image.reference.replaced = machine.install_keys()?;
+        self.private = false;
+        Ok(Some(self.image.clone()))
     }
 }
 /// Send one file with a fixed memory bound, even when it exceeds the RPC frame
@@ -497,15 +572,45 @@ pub(crate) fn stream_file(
         }
     }
 }
+/// Names emitted by freeze (including old deterministic names), by
+/// RocksDB while linking a frozen directory, or by Incoming::begin.
+/// Never treat an arbitrary directory ending in .tmp as ours.
+pub(crate) fn checkpoint_artifact(name: &str) -> bool {
+    fn positive(s: &str) -> bool {
+        !s.starts_with(['0', '+']) && s.parse::<u64>().is_ok()
+    }
+    let incoming = name.strip_prefix("incoming-");
+    let generation = incoming.unwrap_or_else(|| name.strip_suffix(".tmp").unwrap_or(name));
+    let mut parts = generation.split('-');
+    if !parts.next().is_some_and(positive) || !parts.next().is_some_and(positive) {
+        return false;
+    }
+    match parts.next() {
+        None => true,
+        Some(nonce) => {
+            incoming.is_none()
+                && parts.next().is_none()
+                && (1..=32).contains(&nonce.len())
+                && (nonce == "0" || !nonce.starts_with('0'))
+                && nonce
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }
+    }
+}
+
 pub(crate) fn cleanup(root: &Path, keep: Option<&Image>, sync_writes: bool) -> Result<(), String> {
     let directory = root.join("checkpoints");
     if !directory.exists() {
         return Ok(());
     }
     for entry in fs::read_dir(&directory).map_err(err)? {
-        let path = entry.map_err(err)?.path();
-        if keep.is_none_or(|image| image.directory != path) {
-            fs::remove_dir_all(path).map_err(err)?;
+        let entry = entry.map_err(err)?;
+        if entry.file_type().map_err(err)?.is_dir()
+            && entry.file_name().to_str().is_some_and(checkpoint_artifact)
+            && keep.is_none_or(|image| image.directory != entry.path())
+        {
+            fs::remove_dir_all(entry.path()).map_err(err)?;
         }
     }
     if sync_writes {
@@ -636,6 +741,7 @@ mod tests {
         };
         let manifest = Manifest {
             group: 1u64 << 50,
+            seal: crate::history::Seal::default(),
             initial_state: [0; 32],
             position,
             files: vec![FileEntry {
@@ -649,6 +755,41 @@ mod tests {
         let mut incoming = Incoming::begin(root, manifest.group, position, digest).unwrap();
         incoming.chunk(MANIFEST.into(), 0, &bytes, true).unwrap();
         incoming
+    }
+    #[test]
+    fn abandoned_transfers_reclaim_their_private_files() {
+        let root = Directory::new();
+        let mut partial = staged(&root.0);
+        partial.chunk("table.sst".into(), 0, b"ro", false).unwrap();
+        let path = partial.image.directory.clone();
+        assert!(path.join("table.sst").is_file());
+        drop(partial);
+        assert!(!path.exists());
+    }
+    #[test]
+    fn retiring_an_unpublished_transfer_cannot_remove_a_retry_at_the_same_cut() {
+        let root = Directory::new();
+        let mut first = staged(&root.0);
+        // As after successful validation, the host owns the private image.
+        first.private = false;
+        let old = first.image.clone();
+        drop(first);
+        let directory = old.directory.clone();
+        let second = staged(&root.0);
+        let p = second.image.reference.position;
+        assert_eq!(p, old.reference.position);
+        assert_ne!(directory, second.image.directory);
+        let images = root.0.join("images");
+        fs::create_dir(&images).unwrap();
+        let storage = raft_store::RealFs::with_sync_writes(true);
+        let name = raft_store::images::write(&storage, &images, p.index, p.term, b"retry").unwrap();
+        // The worker must recheck exclusivity, even for a private attempt.
+        assert!(old.clone().retire(&storage, &root.0, Retirement::Unpublished).is_err());
+        assert!(directory.is_dir());
+        old.retire(&storage, &root.0, Retirement::Unpublished).unwrap();
+        assert!(!directory.exists());
+        assert!(second.image.directory.join(MANIFEST).is_file());
+        assert_eq!(raft_store::images::read_checked(&storage, &images, &name).unwrap(), b"retry");
     }
     #[test]
     fn corrupt_or_unmanifested_files_never_become_eligible_for_publication() {
