@@ -564,10 +564,7 @@ impl Backend for Native {
             None => store.read_snapshot(),
         }
         .map_err(convert)?;
-        Ok(backend::PinnedSnapshot {
-            boundary: *lease,
-            check: Arc::new(move || lease.check().map_err(convert)),
-        })
+        Ok(backend::PinnedSnapshot::Native(lease))
     }
 
     fn ready(&self) -> bool {
@@ -591,56 +588,13 @@ impl Backend for Native {
         Ok(())
     } // All configured logs sync.
     fn begin(&self) -> Result<Box<dyn Session>> {
-        self.0.reserve_recovered_streams()?;
-        let index = {
-            let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
-            let index = lanes
-                .iter()
-                .position(|lane| matches!(lane, Lane::Free))
-                .ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::Busy,
-                        "all coordinator streams are occupied or awaiting resolution",
-                    )
-                })?;
-            lanes[index] = Lane::Starting;
-            index
+        self.start_session(None)
+    }
+    fn begin_snapshot(&self, pin: &backend::PinnedSnapshot) -> Result<Box<dyn Session>> {
+        let backend::PinnedSnapshot::Native(lease) = pin else {
+            return Err(Error::invalid("native reads require a runtime lease"));
         };
-        let (send, receive) = mpsc::sync_channel(1);
-        let (ready, wait) = mpsc::sync_channel(1);
-        let shared = self.0.clone();
-        let thread = match thread::Builder::new()
-            .name(format!("rocks-api-{index}"))
-            .spawn(move || lane(shared, index, receive, ready))
-        {
-            Ok(thread) => thread,
-            Err(error) => {
-                self.0.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
-                return Err(io_error(error));
-            }
-        };
-        match wait.recv() {
-            Ok(Ok((id, authority))) => Ok(Box::new(NativeSession {
-                shared: self.0.clone(),
-                index,
-                id,
-                authority,
-                send,
-                thread: Some(thread),
-            })),
-            failure => {
-                drop(send);
-                let _ = thread.join();
-                Err(failure
-                    .unwrap_or_else(|_| {
-                        Err(Error::new(
-                            ErrorKind::IOError,
-                            "coordinator failed to initialize",
-                        ))
-                    })
-                    .unwrap_err())
-            }
-        }
+        self.start_session(Some(lease.clone()))
     }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
         if id.coordinator != self.0.config.owner
@@ -692,8 +646,67 @@ impl Backend for Native {
     }
 }
 
+impl Native {
+    fn start_session(
+        &self,
+        snapshot: Option<Arc<mako_runtime::history::SnapshotLease>>,
+    ) -> Result<Box<dyn Session>> {
+        self.0.reserve_recovered_streams()?;
+        let index = {
+            let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
+            let index = lanes
+                .iter()
+                .position(|lane| matches!(lane, Lane::Free))
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::Busy,
+                        "all coordinator streams are occupied or awaiting resolution",
+                    )
+                })?;
+            lanes[index] = Lane::Starting;
+            index
+        };
+        let (send, receive) = mpsc::sync_channel(1);
+        let (ready, wait) = mpsc::sync_channel(1);
+        let shared = self.0.clone();
+        let lease = snapshot.clone();
+        let thread = match thread::Builder::new()
+            .name(format!("rocks-api-{index}"))
+            .spawn(move || lane(shared, index, receive, ready, lease))
+        {
+            Ok(thread) => thread,
+            Err(error) => {
+                self.0.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
+                return Err(io_error(error));
+            }
+        };
+        match wait.recv() {
+            Ok(Ok((id, authority))) => Ok(Box::new(NativeSession {
+                shared: self.0.clone(),
+                index,
+                id,
+                authority,
+                snapshot,
+                send,
+                thread: Some(thread),
+            })),
+            failure => {
+                drop(send);
+                let _ = thread.join();
+                Err(failure
+                    .unwrap_or_else(|_| {
+                        Err(Error::new(
+                            ErrorKind::IOError,
+                            "coordinator failed to initialize",
+                        ))
+                    })
+                    .unwrap_err())
+            }
+        }
+    }
+}
+
 enum Command {
-    Snapshot(w::ReadSnapshot),
     Get(u64, Vec<u8>),
     Put(u64, Vec<u8>, Vec<u8>),
     Delete(u64, Vec<u8>),
@@ -713,6 +726,7 @@ struct NativeSession {
     index: usize,
     id: TransactionId,
     authority: Option<u64>,
+    snapshot: Option<Arc<mako_runtime::history::SnapshotLease>>,
     send: SyncSender<Work>,
     thread: Option<JoinHandle<()>>,
 }
@@ -755,8 +769,19 @@ impl Session for NativeSession {
     fn authority(&self) -> Option<u64> {
         self.authority
     }
-    fn set_read_snapshot(&mut self, snapshot: w::ReadSnapshot) -> Result<()> {
-        self.call(Command::Snapshot(snapshot)).map(|_| ())
+    fn bind_snapshot(&mut self, pin: &backend::PinnedSnapshot) -> Result<()> {
+        let backend::PinnedSnapshot::Native(lease) = pin else {
+            return Err(Error::invalid("native reads require a runtime lease"));
+        };
+        if self
+            .snapshot
+            .as_ref()
+            .is_some_and(|bound| Arc::ptr_eq(bound, lease))
+        {
+            Ok(())
+        } else {
+            Err(Error::invalid("session started with a different lease"))
+        }
     }
 
     fn scan_page(
@@ -820,6 +845,7 @@ fn lane(
     index: usize,
     receive: Receiver<Work>,
     ready: SyncSender<Result<(TransactionId, Option<u64>)>>,
+    lease: Option<Arc<mako_runtime::history::SnapshotLease>>,
 ) {
     let setup = (|| {
         let mut client = Client::new(
@@ -851,7 +877,15 @@ fn lane(
             return;
         }
     };
-    let (result, reply) = serve(&shared, index, &mut client, &mut worker, receive, &ready);
+    let (result, reply) = serve(
+        &shared,
+        index,
+        &mut client,
+        &mut worker,
+        receive,
+        &ready,
+        lease,
+    );
     let id = client.last_attempt_id();
     let fenced = client.is_fenced();
     {
@@ -885,8 +919,13 @@ fn serve(
     worker: &mut mako_storage_api::Worker,
     receive: Receiver<Work>,
     ready: &SyncSender<Result<(TransactionId, Option<u64>)>>,
+    lease: Option<Arc<mako_runtime::history::SnapshotLease>>,
 ) -> (w::Result<()>, Option<SyncSender<Result<Response>>>) {
-    let mut tx = match client.begin(shared.node.store.clone(), worker) {
+    let attempt = match lease {
+        Some(pin) => client.begin_snapshot(shared.node.store.clone(), worker, pin),
+        None => client.begin(shared.node.store.clone(), worker),
+    };
+    let mut tx = match attempt {
         Ok(tx) => tx,
         Err(e) => return (Err(e), None),
     };
@@ -901,7 +940,6 @@ fn serve(
             warehouse: 0,
         };
         let result = match command {
-            Command::Snapshot(snapshot) => tx.set_read_snapshot(snapshot).map(|()| Response::Unit),
             Command::Get(t, k) => tx
                 .get_routed(&shared.node.schema, table(t), &k)
                 .map(Response::Value),
@@ -956,7 +994,7 @@ fn serve(
     (tx.abort(), None)
 }
 
-fn convert(error: w::Error) -> Error {
+pub(super) fn convert(error: w::Error) -> Error {
     let kind = match error.code {
         w::ErrorCode::Conflict | w::ErrorCode::Busy => ErrorKind::Busy,
         w::ErrorCode::RouteChanged => ErrorKind::TryAgain,

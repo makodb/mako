@@ -402,6 +402,108 @@ fn wrong_group_and_nonempty_learner_cannot_acquire_the_log() {
     assert_eq!(fresh.replica_status().unwrap().group_id, s.group_id);
 }
 
+fn singleton_checkpoint(root: &Directory, path: &Path) -> u64 {
+    let config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":path},
+        "persistence":{"directory":root.0.join("db-1.mako/node")},
+        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+    }))
+    .unwrap();
+    let node = mako_runtime::node::RunningNode::start(config).unwrap();
+    node.store.log.checkpoint().unwrap().0
+}
+
+#[test]
+fn first_learner_waits_for_a_historical_read_already_in_progress() {
+    use std::sync::{mpsc, Arc, Mutex};
+    let root = Directory::new();
+    let db = DB::open_default(root.path(1)).unwrap();
+    db.put(b"key", b"before").unwrap();
+    let before = db.replica_status().unwrap();
+    let (entered, ready) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let reader = db.with_transaction_admission(Arc::new(move |term| {
+        entered.send(term).unwrap();
+        wait.lock().unwrap().recv_timeout(WAIT).unwrap();
+        Ok(())
+    }));
+    let view = reader.snapshot();
+    let at = view.timestamp().unwrap();
+    db.put(b"key", b"after").unwrap();
+    thread::scope(|scope| {
+        let body = scope.spawn(|| view.get(b"key"));
+        // The worker has captured its immutable permit. Releasing cleanup
+        // admission must not allow the handoff to change that authority.
+        assert_eq!(ready.recv_timeout(WAIT).unwrap(), Some(before.term));
+        let change = db.change_membership(
+            before.term,
+            before.membership_index,
+            MembershipChange::AddPeer(peer(2)),
+            Duration::from_millis(250),
+        );
+        release.send(()).unwrap();
+        let result = body.join().unwrap();
+        assert_eq!(change.unwrap_err().kind(), ErrorKind::Busy);
+        assert_eq!(result.unwrap().unwrap(), b"before");
+    });
+    assert_eq!(
+        db.replica_status().unwrap().membership_index,
+        before.membership_index
+    );
+    add(&db, 2);
+    assert_eq!(view.timestamp().unwrap(), at);
+}
+
+#[test]
+fn first_learner_preserves_snapshots_at_exact_checkpoint_tip() {
+    use mako_rocksdb::{HistoryWindow, ReadOptions};
+    let root = Directory::new();
+    let path = root.path(1);
+    {
+        let db = DB::open_default(&path).unwrap();
+        db.set_history_window(HistoryWindow::KeepAll).unwrap();
+        db.put(b"key", b"before").unwrap();
+    }
+    let cut = singleton_checkpoint(&root, &path);
+    let db = DB::open_default(&path).unwrap();
+    let before = db.replica_status().unwrap();
+    assert_eq!(before.applied_index, cut);
+    assert_eq!(before.checkpoint_index, cut);
+    let view = db.snapshot();
+    let time = view.timestamp().unwrap();
+    let mut options = ReadOptions::default();
+    options.set_snapshot(&view);
+    assert_eq!(db.history_status().unwrap().oldest_snapshot, Some(time));
+    let added = add(&db, 2);
+    assert_eq!(added.membership_index, cut + 1);
+    assert_eq!(view.timestamp().unwrap(), time);
+    assert_eq!(db.history_status().unwrap().oldest_snapshot, Some(time));
+    drop(view);
+    db.put(b"key", b"after").unwrap();
+    assert_eq!(db.get_opt(b"key", &options).unwrap().unwrap(), b"before");
+    db.set_history_window(HistoryWindow::Seconds(0)).unwrap();
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let status = db.history_status().unwrap();
+        assert_eq!(status.oldest_snapshot, Some(time));
+        assert!(status.cutoff <= time);
+        if status.cutoff == time {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{status:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(db.get_opt(b"key", &options).unwrap().unwrap(), b"before");
+    drop(options);
+    while db.history_status().unwrap().cutoff <= time {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(db.get(b"key").unwrap().unwrap(), b"after");
+}
+
 #[test]
 fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
     let root = Directory::new();
@@ -436,16 +538,7 @@ fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
         assert!(matches!(db.snapshot_at(expired), Err(e) if e.kind() == ErrorKind::SnapshotTooOld));
     };
     // Use the normal checkpoint API on the stopped singleton.
-    let cut = {
-        let config = serde_json::from_value(serde_json::json!({
-            "engine":{"kind":"rocksdb","directory":path},
-            "persistence":{"directory":root.0.join("db-1.mako/node")},
-            "owner":0,"nodes":1,"listen":"127.0.0.1:0",
-            "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
-        })).unwrap();
-        let node = mako_runtime::node::RunningNode::start(config).unwrap();
-        node.store.log.checkpoint().unwrap().0
-    };
+    let cut = singleton_checkpoint(&root, &path);
     assert!(cut > 0);
     let first = DB::open_default(&path).unwrap();
     assert_eq!(first.replica_status().unwrap().checkpoint_index, cut);

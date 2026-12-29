@@ -33,7 +33,7 @@ impl api::PersistentApplication for Application {
         metadata: &api::Metadata,
     ) -> api::Result<()> {
         self.0
-            .apply_history(
+            .record_history(
                 &sto::distributed::Prefix {
                     position: position(p),
                     fingerprint,
@@ -43,8 +43,11 @@ impl api::PersistentApplication for Application {
             )
             .map_err(error)
     }
+    fn refresh_history(&self) -> api::Result<()> {
+        self.0.refresh_history().map_err(error)
+    }
     fn flush_history(&self) -> api::Result<()> {
-        self.0.flush(false).map(drop).map_err(error)
+        self.0.flush_history().map_err(error)
     }
     fn snapshot_get(
         &self,

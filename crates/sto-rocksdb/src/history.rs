@@ -198,6 +198,195 @@ mod tests {
     use crate::{distributed::Prefix, CommitTime, Position};
 
     #[test]
+    fn logged_cutoff_protects_reads_and_admission_before_manifest_edits() {
+        let root = tempfile::tempdir().unwrap();
+        let open = || Database::open_distributed(root.path().join("db"), 7, true).unwrap();
+        let db = open();
+        let table = db.distributed_table(1).unwrap();
+        let prefix = |index| Prefix {
+            position: Position { index, term: 1 },
+            fingerprint: [index as u8; 32],
+        };
+        let before = MakoTimestamp::new(10, 0, 1).unwrap();
+        let cut = MakoTimestamp::new(20, 0, 1).unwrap();
+        let next = cut.with_origin(2).unwrap();
+        let row = |key: u8, at, value: Option<u8>| Row {
+            table: 1,
+            key: vec![key],
+            value: value.map(|v| vec![v]),
+            commit_time: CommitTime::new(at, Default::default()),
+        };
+        db.apply_distributed(
+            None,
+            &[row(1, before, Some(1)), row(2, before, Some(2))],
+            &vec![],
+        )
+        .unwrap();
+        let anchor = row(1, cut, Some(3));
+        db.apply_distributed(None, &[anchor.clone(), row(2, cut, None)], &vec![])
+            .unwrap();
+        db.apply_distributed(
+            None,
+            &[row(1, next, Some(4)), row(2, next, Some(5))],
+            &vec![],
+        )
+        .unwrap();
+        db.record_history(&prefix(1), cut, &vec![]).unwrap();
+        let low = |db: &Database| db.rocks().native.history_low(&table.name).unwrap();
+        assert_eq!(db.history_mark(), (cut, 1));
+        assert_eq!(
+            low(&db),
+            None,
+            "ordered apply performed a native MANIFEST edit"
+        );
+        let check = |db: &Database| {
+            assert!(matches!(
+                db.snapshot_get(1, &[1], before),
+                Err(Error::SnapshotTooOld { .. })
+            ));
+            assert_eq!(db.snapshot_get(1, &[1], cut).unwrap(), anchor);
+            assert_eq!(db.snapshot_get(1, &[2], cut).unwrap().value, None);
+            for reverse in [true, false] {
+                assert_eq!(
+                    db.snapshot_scan(1, Bound::Unbounded, Bound::Unbounded, reverse, 3, cut)
+                        .unwrap(),
+                    std::slice::from_ref(&anchor)
+                );
+            }
+        };
+        check(&db);
+        assert!(matches!(
+            db.apply_distributed(None, &[row(3, cut, Some(6))], &vec![]),
+            Err(Error::StaleCommitTime)
+        ));
+        drop(db);
+        // A stop between the two stages must finish the MANIFEST work.
+        let db = open();
+        assert_eq!(low(&db), Some(next.to_be_bytes()));
+        check(&db);
+    }
+
+    #[test]
+    fn background_lows_follow_only_families_with_uncovered_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let open = || Database::open_distributed(root.path().join("db"), 7, true).unwrap();
+        let db = open();
+        let first = db.distributed_table(1).unwrap();
+        let other = db.distributed_table(2).unwrap();
+        let ts = |at| MakoTimestamp::new(at, 0, 1).unwrap();
+        let row = |table, key: u8, at| Row {
+            table,
+            key: vec![key],
+            value: Some(vec![key]),
+            commit_time: CommitTime::new(ts(at), Default::default()),
+        };
+        let advance = |db: &Database, index, at| {
+            db.record_history(
+                &Prefix {
+                    position: Position { index, term: 1 },
+                    fingerprint: [index as u8; 32],
+                },
+                ts(at),
+                &vec![],
+            )
+            .unwrap();
+            db.refresh_history().unwrap();
+        };
+        let lows = |db: &Database| {
+            [&first, &other].map(|t| db.rocks().native.history_low(&t.name).unwrap())
+        };
+        db.apply_distributed(None, &[row(1, 0, 10), row(2, 0, 10)], &vec![])
+            .unwrap();
+        advance(&db, 1, 10);
+        let low = |at| native_low(ts(at));
+        assert_eq!(lows(&db), [low(10), low(10)]);
+
+        // Keep a family pending until the greatest HLC (not the last
+        // element in the batch) is covered, even in the absence of writes.
+        db.apply_distributed(None, &[row(1, 1, 30), row(1, 2, 15)], &vec![])
+            .unwrap();
+        advance(&db, 2, 20);
+        assert_eq!(lows(&db), [low(20), low(10)]);
+        advance(&db, 3, 25);
+        assert_eq!(lows(&db), [low(25), low(10)]);
+        drop(db);
+        // Recovery has only the database clock as a conservative bound.
+        let db = open();
+        advance(&db, 4, 30);
+        assert_eq!(lows(&db), [low(30), low(30)]);
+        db.apply_distributed(None, &[row(2, 0, 40)], &vec![])
+            .unwrap();
+        advance(&db, 5, 40);
+        assert_eq!(lows(&db), [low(30), low(40)]);
+    }
+
+    #[test]
+    fn cold_flush_makes_progress_without_the_application_gate() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open_distributed_with_tables(
+            root.path().join("db"),
+            7,
+            true,
+            &[crate::Table {
+                id: 1,
+                name: "default".into(),
+            }],
+        )
+        .unwrap();
+        let at = MakoTimestamp::new(100, 1, 1).unwrap();
+        db.apply_distributed(
+            None,
+            &[Row {
+                table: 1,
+                key: b"a".to_vec(),
+                value: Some(b"old".to_vec()),
+                commit_time: CommitTime::new(at, Default::default()),
+            }],
+            &vec![],
+        )
+        .unwrap();
+        db.record_history(
+            &Prefix {
+                position: Position { index: 1, term: 1 },
+                fingerprint: [1; 32],
+            },
+            at,
+            &vec![],
+        )
+        .unwrap();
+        let entries = || {
+            db.property_int_value("rocksdb.num-entries-active-mem-table")
+                .unwrap()
+        };
+        assert_eq!(entries(), Some(1));
+        // Hold admission to the serialized application path until the
+        // background flush completes. Neither can wait on the other.
+        std::thread::scope(|scope| {
+            let gate = crate::mutex(&db.apply_gate);
+            let (send, recv) = std::sync::mpsc::channel();
+            let database = &db;
+            scope.spawn(move || {
+                let _ = send.send(
+                    database
+                        .refresh_history()
+                        .and_then(|()| database.flush_history()),
+                );
+            });
+            let result = recv.recv_timeout(std::time::Duration::from_secs(5));
+            drop(gate);
+            result
+                .expect("hourly flush blocked behind foreground apply")
+                .unwrap();
+        });
+        assert_eq!(entries(), Some(0));
+        assert_eq!(
+            db.rocks().native.history_low("default").unwrap(),
+            native_low(at)
+        );
+        assert_eq!(db.snapshot_get(1, b"a", at).unwrap().value.unwrap(), b"old");
+    }
+
+    #[test]
     fn cutoff_passing_a_running_scan_discards_the_page_in_both_directions() {
         for reverse in [false, true] {
             let root = tempfile::tempdir().unwrap();

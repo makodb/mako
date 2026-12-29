@@ -855,7 +855,11 @@ impl RunningNode {
             #[cfg(feature = "logging")]
             collector: match (&durable, history) {
                 (Some(log), Some((crate::history::Scope::Single, _))) => {
-                    Some(crate::log::history::Collector::start(&store, log)?)
+                    Some(crate::log::history::Collector::start(
+                        &store,
+                        log,
+                        std::time::Duration::from_secs(3600),
+                    )?)
                 }
                 _ => None,
             },
@@ -899,4 +903,92 @@ impl Drop for RunningNode {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+#[cfg(all(test, feature = "logging", feature = "rocksdb-engine"))]
+#[test]
+fn cold_flush_requires_a_new_cutoff_and_idle_polls_do_not_grow_the_log() {
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir().unwrap();
+    let config: Config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":root.path().join("data"),"history":{"window":0}},
+        "persistence":{"directory":root.path(),"create":true,"sync_writes":true},
+        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+    }))
+    .unwrap();
+    let mut node = RunningNode::start(config).unwrap();
+    // Use the normal one-second polling loop. Compress only the hour.
+    node.collector.take();
+    let store = &node.store;
+    let log = store.local.get().unwrap();
+    let interval = Duration::from_secs(2);
+    node.collector = Some(crate::log::history::Collector::start(store, log, interval).unwrap());
+    let entries = || {
+        store
+            .log
+            .storage_property("rocksdb.num-entries-active-mem-table")
+            .unwrap()
+    };
+    let mut lane = store.database.worker().unwrap();
+    let mut client = crate::client::Client::new(
+        node.network.clone(),
+        Default::default(),
+        Stream { node: 0, worker: 1 },
+        0,
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let mut write = |value: &[u8]| {
+        client
+            .run(store.clone(), &mut lane, |tx| {
+                tx.mutate_routed(
+                    &node.schema,
+                    TableKey {
+                        table: 1,
+                        warehouse: 0,
+                    },
+                    Mutation::Put,
+                    b"k",
+                    value,
+                )
+            })
+            .unwrap();
+    };
+    let wait_for_flush = || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while entries() != Some(0) {
+            assert!(
+                Instant::now() < deadline,
+                "collector did not flush the idle table"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let window = |value| {
+        store
+            .log
+            .history(Some(HistoryOptions {
+                window: Some(value),
+                ..Default::default()
+            }))
+            .unwrap()
+    };
+
+    write(b"initial");
+    wait_for_flush();
+    let cut = log.history(None).unwrap().cutoff;
+    assert!(!cut.is_zero());
+    let tip = log.status().unwrap().applied;
+    std::thread::sleep(interval + Duration::from_millis(200));
+    assert_eq!(log.status().unwrap().applied, tip);
+    window(HistoryWindow::KeepAll);
+    write(b"next");
+    std::thread::sleep(interval + Duration::from_millis(200));
+    assert_eq!(log.history(None).unwrap().cutoff, cut);
+    assert_eq!(entries(), Some(1), "repeated flush at the same cutoff");
+
+    window(HistoryWindow::Seconds(0));
+    wait_for_flush();
+    assert!(log.history(None).unwrap().cutoff > cut);
 }

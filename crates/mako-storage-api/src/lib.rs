@@ -195,6 +195,11 @@ pub trait PersistentApplication: Send + Sync {
     ) -> Result<()> {
         Err(Error::invalid("history cleanup unavailable"))
     }
+    /// Advance native compaction to the durable mark, outside ordered
+    /// application. A lagging family must retain all permitted reads.
+    fn refresh_history(&self) -> Result<()> {
+        Err(Error::invalid("history compaction unavailable"))
+    }
     /// Hand cold memtables to RocksDB's background compaction scheduler.
     fn flush_history(&self) -> Result<()> {
         Err(Error::invalid("history flush unavailable"))

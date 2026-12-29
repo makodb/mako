@@ -254,6 +254,9 @@ pub enum Action {
         request: Vec<u8>,
         timestamp: MakoTimestamp,
     },
+    /// Irreversibly restrict a new or already begun local participant to
+    /// historical reads and rollback, including before its first read.
+    SnapshotBegin,
 }
 /// A database-bound relaxed snapshot. Routing generation changes invalidate it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

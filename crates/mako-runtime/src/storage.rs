@@ -253,7 +253,7 @@ impl Store {
         Ok(Protection {
             fault: self.fault.clone(),
             permit,
-            _pin: pin,
+            pin: Some(pin),
             ranges: self.ranges.clone(),
             snapshot,
             owner: self.owner,
@@ -339,7 +339,7 @@ impl Drop for Store {
 pub struct Protection {
     fault: Arc<RwLock<Option<Error>>>,
     permit: Box<dyn CommitPermit>,
-    _pin: Pin,
+    pin: Option<Pin>,
     ranges: Arc<mako_storage_api::range_lock::RangeLocks>,
     snapshot: Option<Arc<AdmissionSnapshot>>,
     owner: u32,
@@ -350,6 +350,17 @@ pub(crate) struct ScanSegment {
     pub route: Route,
 }
 impl Protection {
+    pub(crate) fn historical(&mut self) {
+        // Only local, unrouted historical attempts may shed both holds.
+        assert!(self.snapshot.is_none());
+        self.permit.historical();
+        self.pin.take();
+    }
+
+    fn routing_pin(&self) -> &Pin {
+        self.pin.as_ref().expect("routed operation without epoch")
+    }
+
     pub(crate) fn authority(&self) -> Option<u64> {
         self.permit.authority()
     }
@@ -479,7 +490,7 @@ impl Protection {
             };
             check(snapshot.point(access.table.table, &coordinate, route))?;
             self.ranges
-                .point(&self._pin, access.table.table, &coordinate)?;
+                .point(self.routing_pin(), access.table.table, &coordinate)?;
         }
         Ok(())
     }
@@ -499,17 +510,20 @@ impl Protection {
                 Bound::Unbounded => None,
                 Bound::Included(key) => {
                     check(snapshot.point(access.table.table, key, route))?;
-                    self.ranges.point(&self._pin, access.table.table, key)?;
+                    self.ranges
+                        .point(self.routing_pin(), access.table.table, key)?;
                     Some(key.as_slice())
                 }
                 Bound::Excluded(key) => Some(key.as_slice()),
             };
             if hi != Some(lo) {
                 check(snapshot.range(access.table.table, lo, hi, route))?;
-                self.ranges.range(&self._pin, access.table.table, lo, hi)?;
+                self.ranges
+                    .range(self.routing_pin(), access.table.table, lo, hi)?;
             } else {
                 check(snapshot.point(access.table.table, lo, route))?;
-                self.ranges.point(&self._pin, access.table.table, lo)?;
+                self.ranges
+                    .point(self.routing_pin(), access.table.table, lo)?;
             }
         }
         Ok(())

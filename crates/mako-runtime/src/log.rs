@@ -244,6 +244,9 @@ impl Drop for Replay {
 #[derive(Default)]
 struct Gate {
     active: usize,
+    /// Historical attempts no longer participate in cleanup. They still
+    /// own a fixed term until rollback, so a voluntary handoff drains them.
+    handoff_readers: usize,
     /// Permanent once set. Assign only through `State::fail`.
     fault: Option<String>,
     pending: BTreeMap<(u64, u64), (u64, Vec<u8>)>,
@@ -519,8 +522,29 @@ impl StateMachine for State {
         path: &Path,
         p: Position,
     ) -> std::result::Result<(), raft_host::HostError> {
-        self.checkpoint_index(path, p)
+        let image = self
+            .checkpoint_index(path, p)
             .map_err(ownership::application_error)?;
+        // Recovery also runs on the *live* direct writer when adding its
+        // first learner. At the exact tip RocksDB keeps the same generation.
+        // Authenticate the image but don't reload the same state and discard
+        // the sole voter's leases before handoff. A received checkpoint
+        // uses publish_checkpoint, and any real replacement still revokes.
+        if !self.accelerated {
+            let live = self.index.lock();
+            if image.position == live.position {
+                if image.history != live.history
+                    || image.fingerprints != live.fingerprints
+                    || image.transactions != live.transactions
+                    || image.receipts != live.receipts
+                {
+                    return Err(raft_host::HostError::Corruption(
+                        "checkpoint differs from the applied prefix".into(),
+                    ));
+                }
+                return Ok(());
+            }
+        }
         self.publish(path, p).map_err(ownership::application_error)
     }
     fn create_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
@@ -571,13 +595,18 @@ impl State {
         let mut gate = self.gate.lock();
         let result = (|| {
             self.ensure(&gate)?;
+            let image = self.checkpoint_index(path, p)?;
+            // A new direct generation replaces the worker's row store even
+            // if only unrelated transactions advanced the prefix. A rising
+            // cutoff also implies a newer prefix (checked by checkpoint_index).
+            if !self.accelerated && image.position.index > self.position()?.index {
+                self.wait_for_install(&mut gate, true)?;
+            }
             if gate.active != 0 {
                 return Err(storage(
                     "snapshot publication with active transactions requires recovery",
                 ));
             }
-
-            self.checkpoint_index(path, p)?;
             self.persistent
                 .publish_checkpoint(path, crate::application::Position::from(p).into())
                 .map_err(engine)?;
@@ -1007,7 +1036,11 @@ impl Log<Mode> {
             let exclusive = self.admission.try_write_for(remaining()).ok_or_else(busy)?;
             let gate = binding.state.gate.try_lock_for(remaining()).ok_or_else(busy)?;
             binding.state.ensure(&gate)?;
-            if gate.active == 0 && gate.pending.is_empty() && gate.history_pending.is_none() {
+            if gate.active == 0
+                && gate.handoff_readers == 0
+                && gate.pending.is_empty()
+                && gate.history_pending.is_none()
+            {
                 break exclusive;
             }
             drop(gate);
@@ -1052,8 +1085,17 @@ struct Permit {
     state: Arc<State>,
     host: Driver,
     term: u64,
+    historical: bool,
 }
 impl CommitPermit for Permit {
+    fn historical(&mut self) {
+        if !self.historical {
+            let mut gate = self.state.gate.lock();
+            gate.handoff_readers += 1;
+            self.release_active(&mut gate);
+            self.historical = true;
+        }
+    }
     fn authority(&self) -> Option<u64> {
         Some(self.term)
     }
@@ -1073,6 +1115,15 @@ impl CommitPermit for Permit {
 impl Drop for Permit {
     fn drop(&mut self) {
         let mut gate = self.state.gate.lock();
+        if self.historical {
+            gate.handoff_readers -= 1;
+        } else {
+            self.release_active(&mut gate);
+        }
+    }
+}
+impl Permit {
+    fn release_active(&self, gate: &mut Gate) {
         gate.active -= 1;
         if gate.active == 0 {
             self.state.idle.notify_all();
@@ -1082,7 +1133,7 @@ impl Drop for Permit {
 impl<C: Into<Mode>> CommitLog for Log<C> {
     fn history(&self, change: Option<wire::HistoryOptions>) -> Result<wire::HistoryStatus> {
         if let Some(options) = change {
-            self.propose_history(Some(options))?;
+            self.propose_history(self.history_barrier()?, Some(options))?;
         }
         self.history_status().map(|(status, _)| status)
     }
@@ -1261,6 +1312,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             state: binding.state.clone(),
             host: binding.host.clone(),
             term: status.term,
+            historical: false,
         }))
     }
     fn append(&self, _bytes: &[u8], _commit_time: CommitTime) -> Result<()> {

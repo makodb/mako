@@ -5,14 +5,38 @@ use sto_core::protocol::wire::{Bound, Row};
 
 /// A revocable read boundary. The final copy releases its registration.
 #[derive(Clone)]
-pub struct PinnedSnapshot {
-    pub boundary: sto_core::protocol::wire::ReadSnapshot,
-    pub check: std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>,
+pub enum PinnedSnapshot {
+    Custom {
+        boundary: sto_core::protocol::wire::ReadSnapshot,
+        check: std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>,
+    },
+    #[cfg(feature = "rocksdb-engine")]
+    Native(std::sync::Arc<mako_runtime::history::SnapshotLease>),
+}
+
+impl PinnedSnapshot {
+    pub fn check(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
+        match self {
+            Self::Custom { boundary, check } => {
+                check()?;
+                Ok(*boundary)
+            }
+            #[cfg(feature = "rocksdb-engine")]
+            Self::Native(lease) => {
+                lease.check().map_err(crate::runtime::convert)?;
+                Ok(lease.boundary())
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for PinnedSnapshot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.boundary.fmt(f)
+        match self {
+            Self::Custom { boundary, .. } => boundary.fmt(f),
+            #[cfg(feature = "rocksdb-engine")]
+            Self::Native(lease) => lease.boundary().fmt(f),
+        }
     }
 }
 
@@ -27,7 +51,7 @@ pub trait Backend: Send + Sync {
                 "caller-selected snapshot time unavailable",
             ));
         }
-        Ok(PinnedSnapshot {
+        Ok(PinnedSnapshot::Custom {
             boundary: self.snapshot()?,
             check: std::sync::Arc::new(|| Ok(())),
         })
@@ -65,19 +89,30 @@ pub trait Backend: Send + Sync {
     fn validate_write(&self, options: &WriteOptions) -> Result<()>;
     /// Either return one exclusively owned attempt or fail without starting work.
     fn begin(&self) -> Result<Box<dyn Session>>;
+    /// Allow a backend to avoid starting an unused write transaction.
+    /// The caller still checks admission and binds this same lease before
+    /// reading. Other backends can use an ordinary session.
+    fn begin_snapshot(&self, _pin: &PinnedSnapshot) -> Result<Box<dyn Session>> {
+        self.begin()
+    }
     /// Resolve the saved decision and finish every participant before success.
     fn resolve(&self, id: TransactionId) -> Result<Outcome>;
 }
 
 /// Methods record read/range dependencies and see their own writes. Commit must
 /// use global write-lock acquisition followed by read validation and durable 2PC.
-/// A failed/uncertain cleanup retains protection and prevents stream reuse.
+/// Unconfirmed cleanup prevents stream reuse. Keep protection for uncertain
+/// writes. A read that can no longer publish may release its coordinator hold.
 pub trait Session: Send {
     /// Immutable term of the log permit captured at begin. Each effect and
     /// proposal must retain that fence. Backends without term fencing return None;
     /// the persistent local log uses its fixed term.
     fn authority(&self) -> Option<u64> {
         None
+    }
+    /// Keep the lease for the entire attempt, including an idle reader.
+    fn bind_snapshot(&mut self, pin: &PinnedSnapshot) -> Result<()> {
+        self.set_read_snapshot(pin.check()?)
     }
     /// Select committed versions at or below this HLC. This mode rejects writes
     /// and finishes only through rollback. It does not record OCC dependencies.

@@ -1,5 +1,8 @@
 //! Every child is an application linking the public DB API, not mako_node.
-use mako_rocksdb::{MembershipChange, Options, ReplicaPeer, ReplicationOptions, DB};
+use mako_rocksdb::{
+    HistoryOptions, HistoryStatus, HistoryWindow, MakoTimestamp, MembershipChange, Options,
+    ReplicaPeer, ReplicationOptions, DB,
+};
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -23,6 +26,14 @@ fn linked_replica_child() {
         serde_json::from_str(&std::env::var("MAKO_EMBEDDED_PORTS").unwrap()).unwrap();
     let mut options = Options::default();
     options.create_if_missing(true);
+    let history: HistoryOptions =
+        serde_json::from_str(&std::env::var("MAKO_EMBEDDED_HISTORY").unwrap()).unwrap();
+    if let Some(window) = history.window {
+        options.set_history_window(window);
+    }
+    if let Some(age) = history.max_snapshot_age_seconds {
+        options.set_max_snapshot_age_seconds(age);
+    }
     options
         .set_replication(ReplicationOptions {
             group_id: 87001,
@@ -62,6 +73,13 @@ fn linked_replica_child() {
                 }
             }
             "history" => serde_json::to_value(db.history_status().unwrap()).unwrap(),
+            "set_history" => {
+                let options = serde_json::from_value(request["value"].clone()).unwrap();
+                match db.set_history(options) {
+                    Ok(status) => serde_json::to_value(status).unwrap(),
+                    Err(e) => json!({"error":format!("{:?}", e.kind())}),
+                }
+            }
             "window" => {
                 let window = serde_json::from_value(request["value"].clone()).unwrap();
                 json!({"ok": db.set_history_window(window).is_ok()})
@@ -158,12 +176,19 @@ struct Application {
 }
 impl Application {
     fn start(root: &Path, id: usize, ports: &[u16]) -> Self {
+        Self::with_history(root, id, ports, HistoryOptions::default())
+    }
+    fn with_history(root: &Path, id: usize, ports: &[u16], history: HistoryOptions) -> Self {
         let log_path = root.join(format!("replica-{id}.stderr"));
         let log = std::fs::File::create(&log_path).unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "linked_replica_child", "--nocapture"])
             .env("MAKO_EMBEDDED_PATH", root.join(format!("db-{id}")))
             .env("MAKO_EMBEDDED_ID", id.to_string())
+            .env(
+                "MAKO_EMBEDDED_HISTORY",
+                serde_json::to_string(&history).unwrap(),
+            )
             .env("MAKO_EMBEDDED_PORTS", serde_json::to_string(ports).unwrap())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -194,6 +219,12 @@ impl Application {
         };
         assert_eq!(app.receive()["opened"], true, "logs: {}", root.display());
         app
+    }
+    fn history(&mut self) -> HistoryStatus {
+        serde_json::from_value(self.request(json!({"command":"history"}))).unwrap()
+    }
+    fn set_history(&mut self, value: Value) -> Value {
+        self.request(json!({"command":"set_history","value":value}))
     }
     fn receive(&mut self) -> Value {
         let line = self.output.recv_timeout(TIMEOUT).unwrap_or_else(|e| {
@@ -491,39 +522,37 @@ fn expired_requests(
         Reply::Participant(r) if r.result == Ok(wire::Value::Done)));
 }
 
+fn catch_up(apps: &mut [Option<Application>], after: MakoTimestamp) -> MakoTimestamp {
+    let end = Instant::now() + TIMEOUT;
+    loop {
+        let observed: Vec<_> = apps
+            .iter_mut()
+            .flatten()
+            .map(|app| {
+                let status = app.request(json!({"command":"history"}));
+                let cutoff: MakoTimestamp =
+                    serde_json::from_value(status["cutoff"].clone()).unwrap();
+                (status["window"].clone(), cutoff)
+            })
+            .collect();
+        let latest = observed[0].1;
+        if latest > after
+            && observed
+                .iter()
+                .all(|(window, c)| *window == 0 && *c == latest)
+        {
+            return latest;
+        }
+        assert!(
+            Instant::now() < end,
+            "window and cutoff did not converge: {observed:?}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn replicated_history_survives_election_and_restart() {
-    use mako_rocksdb::MakoTimestamp;
-
-    fn catch_up(apps: &mut [Option<Application>], after: MakoTimestamp) -> MakoTimestamp {
-        let end = Instant::now() + TIMEOUT;
-        loop {
-            let observed: Vec<_> = apps
-                .iter_mut()
-                .flatten()
-                .map(|app| {
-                    let status = app.request(json!({"command":"history"}));
-                    let cutoff: MakoTimestamp =
-                        serde_json::from_value(status["cutoff"].clone()).unwrap();
-                    (status["window"].clone(), cutoff)
-                })
-                .collect();
-            let latest = observed[0].1;
-            if latest > after
-                && observed
-                    .iter()
-                    .all(|(window, c)| *window == 0 && *c == latest)
-            {
-                return latest;
-            }
-            assert!(
-                Instant::now() < end,
-                "window and cutoff did not converge: {observed:?}"
-            );
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-
     let (root, ports) = replica_addresses();
     let mut apps: Vec<_> = (1..=3)
         .map(|id| Some(Application::start(&root, id, &ports)))
@@ -586,6 +615,108 @@ fn replicated_history_survives_election_and_restart() {
     let reopened = apps[first].as_mut().unwrap();
     assert_eq!(
         reopened.request(json!({"command":"at","at":cut}))["error"],
+        "SnapshotTooOld"
+    );
+    drop(apps);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn live_history_follows_leadership_and_preserves_unspecified_local_defaults() {
+    let (root, ports) = replica_addresses();
+    let max_window = u64::MAX / 1_000_000;
+    let defaults = |i: usize| HistoryOptions {
+        window: Some(HistoryWindow::Seconds(max_window - i as u64)),
+        max_snapshot_age_seconds: Some(100 + i as u64),
+    };
+    let start = |i| Some(Application::with_history(&root, i + 1, &ports, defaults(i)));
+    let mut apps: Vec<_> = (0..3).map(start).collect();
+    let first = leader(&mut apps);
+    let primary = apps[first].as_mut().unwrap();
+    let initial = primary.history();
+    assert_eq!(Some(initial.window), defaults(first).window);
+    let age = initial.max_snapshot_age_seconds;
+    assert_eq!(Some(age), defaults(first).max_snapshot_age_seconds);
+    // Explicit even when equal to this leader's default. Do not also
+    // replicate the untouched window when logging a partial change.
+    assert_eq!(
+        primary.set_history(json!({"max_snapshot_age_seconds":age}))["max_snapshot_age_seconds"],
+        age
+    );
+    assert_eq!(
+        primary.request(json!({"command":"write","value":"old"}))["ok"],
+        true
+    );
+    let at: MakoTimestamp =
+        serde_json::from_value(primary.request(json!({"command":"capture"}))).unwrap();
+    drop(apps[first].take());
+    let second = leader(&mut apps);
+    let primary = apps[second].as_mut().unwrap();
+    let after = primary.history();
+    assert_eq!(after.cutoff, MakoTimestamp::ZERO);
+    assert_eq!(Some(after.window), defaults(second).window);
+    assert_ne!(after.window, initial.window);
+    assert_eq!(after.max_snapshot_age_seconds, age);
+    for invalid in [
+        json!({}),
+        json!({"window":max_window + 1, "max_snapshot_age_seconds":1}),
+        json!({"window":0, "max_snapshot_age_seconds":0}),
+    ] {
+        assert_eq!(primary.set_history(invalid)["error"], "InvalidArgument");
+        assert_eq!(primary.history(), after);
+    }
+    let full =
+        primary.set_history(json!({"window":max_window, "max_snapshot_age_seconds":u64::MAX}));
+    assert_eq!(full["window"], max_window);
+    assert_eq!(full["max_snapshot_age_seconds"], u64::MAX);
+    assert_eq!(
+        primary.request(json!({"command":"write","value":"new"}))["ok"],
+        true
+    );
+    thread::sleep(Duration::from_millis(1200));
+    assert_eq!(primary.history().cutoff, MakoTimestamp::ZERO);
+    assert_eq!(
+        primary.set_history(json!({"window":"keep_all"}))["window"],
+        "keep_all"
+    );
+    apps[first] = start(first);
+    // Catch the restarted voter up before removing the second leader.
+    let end = Instant::now() + TIMEOUT;
+    while apps[first].as_mut().unwrap().history().window != HistoryWindow::KeepAll {
+        assert!(
+            Instant::now() < end,
+            "restarted voter did not apply settings"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    drop(apps[second].take());
+    let third = leader(&mut apps);
+    let primary = apps[third].as_mut().unwrap();
+    let status = primary.history();
+    assert_eq!(status.window, HistoryWindow::KeepAll);
+    assert_eq!(status.max_snapshot_age_seconds, u64::MAX);
+    assert_eq!(status.cutoff, MakoTimestamp::ZERO);
+    assert_eq!(
+        primary.request(json!({"command":"at","at":at}))["value"],
+        json!(b"old".to_vec())
+    );
+    assert_eq!(primary.set_history(json!({"window":0}))["window"], 0);
+    let cut = catch_up(&mut apps, at);
+    for app in apps.iter_mut().flatten() {
+        assert_eq!(app.history().max_snapshot_age_seconds, u64::MAX);
+        assert_eq!(
+            app.request(json!({"command":"at","at":at}))["error"],
+            "SnapshotTooOld"
+        );
+    }
+    let primary = apps[third].as_mut().unwrap();
+    assert_eq!(
+        primary.set_history(json!({"window":"keep_all"}))["window"],
+        "keep_all"
+    );
+    assert_eq!(primary.history().cutoff, cut);
+    assert_eq!(
+        primary.request(json!({"command":"at","at":at}))["error"],
         "SnapshotTooOld"
     );
     drop(apps);

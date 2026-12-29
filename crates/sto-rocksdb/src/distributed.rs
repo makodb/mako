@@ -202,9 +202,43 @@ impl Database {
         cutoff: MakoTimestamp,
         metadata: &Metadata,
     ) -> Result<()> {
+        self.record_history(prefix, cutoff, metadata)?;
+        // Standalone storage callers have no runtime collector.
+        self.rocks()
+            .refresh_history()
+            .inspect_err(|_| self.fence())?;
+        Ok(())
+    }
+
+    /// Publish the durable mark and invalidate stale observations in the
+    /// ordered path. The runtime collector installs native lows separately.
+    pub fn record_history(
+        &self,
+        prefix: &Prefix,
+        cutoff: MakoTimestamp,
+        metadata: &Metadata,
+    ) -> Result<()> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_distributed()?;
         self.apply_external(Source::History(cutoff), Some(prefix), &[], metadata)
+    }
+
+    /// One MANIFEST sync per family can take much longer than the ordered
+    /// batch. Lease this generation and allow foreground apply to continue.
+    pub fn refresh_history(&self) -> Result<()> {
+        self.ensure_distributed()?;
+        self.rocks()
+            .refresh_changed()
+            .inspect_err(|_| self.fence())?;
+        Ok(())
+    }
+
+    /// A background flush needs only a lease on the current generation.
+    /// It makes no claim about a backup boundary or concurrent writes.
+    pub fn flush_history(&self) -> Result<()> {
+        self.ensure_distributed()?;
+        self.rocks().native.flush_history(crate::layout::META)?;
+        Ok(())
     }
 
     /// Rewrite even a cold family without holding the application gate over
@@ -213,6 +247,7 @@ impl Database {
         self.ensure_distributed()?;
         let rocks = self.rocks();
         if !rocks.cutoff().is_zero() {
+            rocks.refresh_history().inspect_err(|_| self.fence())?;
             for family in rocks.native.row_families(crate::layout::META) {
                 rocks.native.compact_history(&family)?;
             }
@@ -612,7 +647,7 @@ impl Database {
             return Err(Error::Storage("injected ambiguous external batch".into()));
         }
         if let Source::History(next) = source {
-            rocks.activate_history((next, previous.expect("validated history position").index))?;
+            rocks.publish_history((next, previous.expect("validated history position").index))?;
         }
         if let Some((next, epoch)) = advance {
             // Retiring a marker allows the next generation of a missing

@@ -18,6 +18,8 @@ use sto_core::{
 
 #[cfg(feature = "logging")]
 use crate::wire::{HistoryLimit, HistoryStatus, HistoryWindow};
+#[cfg(feature = "logging")]
+use std::time::SystemTime;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Retained {
@@ -205,6 +207,15 @@ impl Drop for SnapshotLease {
 }
 
 impl SnapshotLease {
+    /// The HLC and routing coordinates, without the authority to read.
+    pub fn boundary(&self) -> ReadSnapshot {
+        self.boundary
+    }
+
+    pub(crate) fn belongs_to(&self, store: &Store) -> bool {
+        Arc::ptr_eq(&self.registry, &store.history)
+    }
+
     pub fn check(&self) -> Result<()> {
         let term = self
             .registry
@@ -238,15 +249,28 @@ impl SnapshotLease {
 }
 
 impl Store {
+    // Only a single direct database has local cleanup. Migration and
+    // multi-shard reads keep their ordinary admission and range guards.
+    pub(crate) fn local_history(&self) -> bool {
+        #[cfg(feature = "logging")]
+        {
+            self.history.0.lock().scope == Scope::Single
+        }
+        #[cfg(not(feature = "logging"))]
+        {
+            false
+        }
+    }
+
     pub(crate) fn check_snapshot_time(&self, timestamp: MakoTimestamp) -> Result<()> {
         self.history.0.lock().check_time(timestamp)
     }
 
-    pub fn read_snapshot(&self) -> Result<SnapshotLease> {
+    pub fn read_snapshot(&self) -> Result<Arc<SnapshotLease>> {
         self.register_snapshot(None)
     }
 
-    pub fn read_snapshot_at(&self, at: MakoTimestamp) -> Result<SnapshotLease> {
+    pub fn read_snapshot_at(&self, at: MakoTimestamp) -> Result<Arc<SnapshotLease>> {
         if !at.is_valid() {
             return Err(Error::new(ErrorCode::Invalid, "invalid snapshot timestamp"));
         }
@@ -255,7 +279,7 @@ impl Store {
         self.register_snapshot(Some(at))
     }
 
-    fn register_snapshot(&self, requested: Option<MakoTimestamp>) -> Result<SnapshotLease> {
+    fn register_snapshot(&self, requested: Option<MakoTimestamp>) -> Result<Arc<SnapshotLease>> {
         let protection = self.protect()?;
         let mut book = self.history.0.lock();
         // A caller selects from history already reached by this clock.
@@ -295,7 +319,7 @@ impl Store {
         };
         drop(book);
         protection.check()?;
-        Ok(lease)
+        Ok(Arc::new(lease))
     }
 }
 
@@ -386,7 +410,7 @@ impl Registry {
             _ if !leader => HistoryLimit::Replica,
             _ if window == HistoryWindow::KeepAll => HistoryLimit::KeepAll,
             _ => {
-                let limit = boundary(window).unwrap_or_default();
+                let limit = boundary(window, SystemTime::now()).unwrap_or_default();
                 let pin = oldest.map_or(limit, |p| p.time.min(limit));
                 if unfinished.is_some_and(|t| t <= pin) {
                     HistoryLimit::UnfinishedTransaction
@@ -411,7 +435,12 @@ impl Registry {
         }
     }
 
-    pub fn advance(&self, term: u64, unfinished: Option<MakoTimestamp>) -> Option<Retained> {
+    pub fn advance(
+        &self,
+        term: u64,
+        unfinished: Option<MakoTimestamp>,
+        now: SystemTime,
+    ) -> Option<Retained> {
         let mut book = self.0.lock();
         book.expire();
         book.pins.retain(|_, p| p.term.is_none_or(|t| t >= term));
@@ -421,7 +450,7 @@ impl Registry {
         let old = book.applied;
         let limit = match book.settings().window.unwrap_or_default() {
             HistoryWindow::Seconds(0) => global_distributed().reserve_after(old.cutoff).ok(),
-            window => boundary(window),
+            window => boundary(window, now),
         };
         let pin = book.pins.values().map(|p| p.time).min();
         let cutoff = sto_rocksdb::history::choose_cutoff(old.cutoff, limit, pin, unfinished);
@@ -441,11 +470,7 @@ pub(crate) fn due(status: HistoryStatus, clock: MakoTimestamp) -> bool {
     if clock <= status.cutoff {
         return false;
     }
-    let limit = if seconds == 0 {
-        Some(MakoTimestamp::MAX)
-    } else {
-        boundary(status.window)
-    };
+    let limit = boundary(status.window, SystemTime::now());
     let next = sto_rocksdb::history::choose_cutoff(
         status.cutoff,
         limit,
@@ -459,24 +484,88 @@ pub(crate) fn due(status: HistoryStatus, clock: MakoTimestamp) -> bool {
             || next.physical_us() - status.cutoff.physical_us() >= step_us)
 }
 
-/// Use leader wall time for a positive window. Status uses the whole
-/// microsecond for zero. Only the actual proposal reserves an HLC tick.
+/// Positive windows use leader wall time. A zero window imposes no
+/// wall-clock limit, even after a backward jump. Only the actual proposal
+/// reserves an HLC tick, so the MAX hint can never become a cutoff.
 #[cfg(feature = "logging")]
-fn boundary(window: HistoryWindow) -> Option<MakoTimestamp> {
-    use std::time::{SystemTime, UNIX_EPOCH};
+fn boundary(window: HistoryWindow, now: SystemTime) -> Option<MakoTimestamp> {
     let HistoryWindow::Seconds(seconds) = window else {
         return None;
     };
-    let now = u64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()?
-            .as_micros(),
-    )
-    .ok()?;
     if seconds == 0 {
-        MakoTimestamp::new(now, u32::MAX, u32::MAX)
-    } else {
-        MakoTimestamp::new(now.checked_sub(seconds.checked_mul(1_000_000)?)?, 0, 1)
+        return Some(MakoTimestamp::MAX);
+    }
+    let now = u64::try_from(now.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_micros()).ok()?;
+    MakoTimestamp::new(now.checked_sub(seconds.checked_mul(1_000_000)?)?, 0, 1)
+}
+
+#[cfg(all(test, feature = "logging"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_window_reports_protections_even_if_the_clock_went_back() {
+        let registry = Registry::default();
+        registry.configure(
+            Scope::Single,
+            HistoryOptions {
+                window: Some(HistoryWindow::Seconds(0)),
+                max_snapshot_age_seconds: Some(u64::MAX),
+            },
+        );
+        // An existing registration and vote can be ahead of today's wall
+        // clock after a correction. The zero-window allocator observes both.
+        let future = MakoTimestamp::new(u64::MAX - 1, 0, 1).unwrap();
+        registry.0.lock().pins.insert(
+            1,
+            Pin {
+                time: future,
+                term: Some(1),
+                started: Instant::now(),
+            },
+        );
+        let status = registry.status(true, 1, None, false);
+        assert_eq!(status.open_snapshots, 1);
+        assert_eq!(status.max_snapshot_age_seconds, u64::MAX);
+        assert_eq!(status.held_by, HistoryLimit::OpenSnapshot);
+        assert_eq!(
+            registry.status(true, 1, Some(future), false).held_by,
+            HistoryLimit::UnfinishedTransaction
+        );
+    }
+
+    #[test]
+    fn forward_clock_step_expires_unpinned_history_and_correction_cannot_restore_it() {
+        let registry = Registry::default();
+        registry.configure(Scope::Single, HistoryOptions::default());
+        let wall = |seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        let time = |seconds: u64| MakoTimestamp::new(seconds * 1_000_000, 0, 1).unwrap();
+        let initial = registry.advance(1, None, wall(1000)).unwrap();
+        assert_eq!(initial.cutoff, time(700));
+        registry.apply(initial);
+        registry.0.lock().pins.insert(
+            1,
+            Pin {
+                time: time(950),
+                term: Some(1),
+                started: Instant::now(),
+            },
+        );
+        let pinned = registry.advance(1, None, wall(4600)).unwrap();
+        assert_eq!(pinned.cutoff, time(950));
+        registry.apply(pinned);
+        registry.0.lock().pins.remove(&1);
+        let ahead = registry.advance(1, None, wall(4600)).unwrap();
+        assert_eq!(ahead.cutoff, time(4300));
+        registry.apply(ahead);
+        // A corrected clock or slower successor cannot reverse the advance.
+        for seconds in [1000, 4599, 4600] {
+            assert!(registry.advance(2, None, wall(seconds)).is_none());
+        }
+        assert!(registry.0.lock().check_time(time(1000)).is_err());
+        assert_eq!(
+            registry.advance(2, None, wall(4601)).unwrap().cutoff,
+            time(4301)
+        );
     }
 }

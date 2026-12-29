@@ -15,9 +15,7 @@ impl SnapshotToken {
         })
     }
     pub(crate) fn check(&self) -> Result<ReadSnapshot> {
-        let lease = self.lease.as_ref().map_err(Clone::clone)?;
-        (lease.check)()?;
-        Ok(lease.boundary)
+        self.lease.as_ref().map_err(Clone::clone)?.check()
     }
 }
 /// Newest available committed version at or below one HLC. This does not imply
@@ -202,11 +200,12 @@ impl DB {
                 "snapshot belongs to another database handle",
             ));
         }
-        let boundary = token.check()?;
-        let mut session = self.backend.begin()?;
+        let lease = token.lease.as_ref().map_err(Clone::clone)?;
+        lease.check()?;
+        let mut session = self.backend.begin_snapshot(lease)?;
         let result = self
             .check_admission(&*session)
-            .and_then(|()| session.set_read_snapshot(boundary))
+            .and_then(|()| session.bind_snapshot(lease))
             .and_then(|()| body(&mut *session));
         let cleanup = session.rollback();
         self.remember(&cleanup);

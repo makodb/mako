@@ -12,6 +12,35 @@ impl State {
         gate.active != 0 || !gate.pending.is_empty() || !self.persistent.history_idle()
     }
 
+    /// A successor can order cleanup immediately after Complete. The local
+    /// worker might still need to verify the exact rows at their original
+    /// time. Let publish take the gate before changing the floor or swapping
+    /// the generation. A swap must drain runtime permits as well.
+    pub(super) fn wait_for_install(
+        &self,
+        gate: &mut parking_lot::MutexGuard<'_, Gate>,
+        replacing: bool,
+    ) -> Result<()> {
+        // Five seconds is shorter than a participant RPC. Allow even a
+        // worker delayed through the 30 s idle interval to resume. A stale
+        // reservation may itself need a later log entry, so waiting forever
+        // would deadlock apply and shutdown. Recover *before* crossing it.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !self.persistent.history_idle() || (replacing && gate.active != 0) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(storage(
+                    "leadership changed with active row reservations or transactions; recovery required",
+                ));
+            }
+            // Direct storage workers have no runtime permit to signal.
+            self.idle
+                .wait_for(gate, left.min(Duration::from_millis(50)));
+            self.ensure(gate)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn apply_history(
         &self,
         gate: &mut parking_lot::MutexGuard<'_, Gate>,
@@ -21,27 +50,8 @@ impl State {
         payload: &[u8],
     ) -> Result<()> {
         let retained = Retained::decode(payload).map_err(ownership::corrupt)?;
-        // A former leader may still be verifying the rows of a local
-        // Complete. Its successor can order a cutoff immediately after
-        // that record. Let publish take the gate and finish the install
-        // before changing either the floor or the reservation epoch.
         if retained.cutoff > self.persistent.history_mark().0 {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !self.persistent.history_idle() {
-                let left = deadline.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    // A stale reservation can itself need a later log entry.
-                    // As for a non-local Prepare on leadership change, recover
-                    // the committed prefix without retaining the old worker.
-                    return Err(storage(
-                        "leadership changed with active row reservations; recovery required",
-                    ));
-                }
-                // Direct storage workers have no runtime permit to signal.
-                self.idle
-                    .wait_for(gate, left.min(Duration::from_millis(10)));
-                self.ensure(gate)?;
-            }
+            self.wait_for_install(gate, false)?;
         }
         let mut index = self.index.lock();
         let mut change = index.no_op(
@@ -108,6 +118,10 @@ impl<C: Into<Mode>> Log<C> {
             index.oldest_unfinished(),
             state.history_busy(&gate),
         );
+        // The row clock is a scheduling hint. Do not stall publication
+        // on a cold metadata read. The proposal rechecks all protections.
+        drop(index);
+        drop(gate);
         let clock = if status.is_leader && report.window != HistoryWindow::KeepAll {
             state.persistent.history_clock().map_err(engine)?
         } else {
@@ -119,11 +133,9 @@ impl<C: Into<Mode>> Log<C> {
         Ok((report, clock))
     }
 
-    /// Serialize with snapshot registration and the first-vote barrier.
-    /// Drop the application gate before proposing (the singleton can call
-    /// our apply method inline). The admission guard is never used by apply.
-    pub(super) fn propose_history(&self, settings: Option<HistoryOptions>) -> Result<()> {
-        let _admission = self.admission.write();
+    /// Do the potentially slow quorum round before pausing any clients.
+    /// Recheck leadership under exclusive admission before using this term.
+    pub(super) fn history_barrier(&self) -> Result<u64> {
         let binding = self
             .binding
             .get()
@@ -146,6 +158,29 @@ impl<C: Into<Mode>> Log<C> {
             .host
             .read_barrier(term, self.timeout)
             .map_err(|e| Error::new(ErrorCode::RouteChanged, e.to_string()))?;
+        Ok(term)
+    }
+
+    /// Serialize with snapshot registration and the first-vote barrier.
+    /// Drop the application gate before proposing (the singleton can call
+    /// our apply method inline). The admission guard is never used by apply.
+    pub(super) fn propose_history(
+        &self,
+        term: u64,
+        settings: Option<HistoryOptions>,
+    ) -> Result<()> {
+        let _admission = self.admission.write();
+        let binding = self
+            .binding
+            .get()
+            .ok_or_else(|| storage("log not started"))?;
+        let status = binding.host.status();
+        if !status.is_leader || status.term != term || status.failure.is_some() {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "history authority changed",
+            ));
+        }
         let state = &binding.state;
         let bytes = {
             let mut gate = state.gate.lock();
@@ -165,7 +200,11 @@ impl<C: Into<Mode>> Log<C> {
                         "waiting for active transactions",
                     ));
                 }
-                let Some(next) = state.history.advance(term, index.oldest_unfinished()) else {
+                let Some(next) = state.history.advance(
+                    term,
+                    index.oldest_unfinished(),
+                    std::time::SystemTime::now(),
+                ) else {
                     return Ok(());
                 };
                 next
@@ -200,8 +239,14 @@ impl<C: Into<Mode>> Log<C> {
     }
 }
 
+#[derive(Default)]
+struct Drain {
+    earlier: Option<u64>,
+    previous_position: Option<u64>,
+}
+
 impl Log<Mode> {
-    fn advance(&self, store: &Store, waiting: &mut Option<u64>) -> Result<()> {
+    fn advance(&self, store: &Store, drain: &mut Drain) -> Result<()> {
         let binding = self
             .binding
             .get()
@@ -210,57 +255,100 @@ impl Log<Mode> {
         // Once all existing writes are covered, a new log entry cannot
         // release any more versions. Do not grow an idle journal indefinitely.
         if !crate::history::due(status, clock) {
+            *drain = Drain::default();
             return Ok(());
         }
-        if let Some(cut) = *waiting {
+        let state = &binding.state;
+        // First observe a generation without pausing anyone. An idle
+        // transaction can take minutes to finish. Only try to drain a
+        // moving stream of new work after the initial permits are gone.
+        if state.gate.lock().active != 0 {
+            let Some(cut) = drain.earlier else {
+                drain.earlier = Some(store.epochs.cut()?);
+                return Ok(());
+            };
             if !store.epochs.drained(cut)? {
                 return Ok(());
             }
-            *waiting = None;
+        } else if !state.persistent.history_idle() {
+            return Ok(());
         }
-        let state = &binding.state;
-        // Leave log admission open to participants completing earlier work.
-        // Queue new coordinators while current permits drain, including on a
-        // continuously busy disk. Avoid a new quorum barrier on every poll.
+        let term = self.history_barrier()?;
+        // Keep participant admission open so earlier work can finish.
+        // Only new coordinators need to queue for the final drain.
         let Some(_pause) = store.coordinators.try_write_for(Duration::from_millis(100)) else {
             return Ok(());
         };
         let mut gate = state.gate.lock();
         if gate.active != 0 {
-            let limit = Duration::from_millis(250) * gate.active.min(8) as u32;
-            state
-                .idle
-                .wait_while_for(&mut gate, |g| g.active != 0, limit);
+            if drain.earlier.is_none() {
+                drop(gate);
+                drain.earlier = Some(store.epochs.cut()?);
+                return Ok(());
+            }
+            // Permit turnover alone does not mean a batch is finishing.
+            // Check for real progress before extending the pause. Allow
+            // a slow synced write a longer slice on the next attempt.
+            let mut position = state.index.lock().position.index;
+            let mut slice = if drain.previous_position.is_some_and(|p| p < position) {
+                Duration::from_millis(100)
+            } else {
+                Duration::from_millis(25)
+            };
+            let deadline = Instant::now() + Duration::from_millis(250) * gate.active.min(8) as u32;
+            while gate.active != 0 {
+                let before = gate.active;
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                state
+                    .idle
+                    .wait_while_for(&mut gate, |g| g.active != 0, slice.min(left));
+                let next = state.index.lock().position.index;
+                if gate.active >= before && next == position {
+                    break;
+                }
+                position = next;
+                slice = Duration::from_millis(100);
+            }
             if gate.active != 0 {
                 // A long-lived transaction should block reclamation without
                 // causing the same pause for other clients every second.
                 drop(gate);
-                *waiting = Some(store.epochs.cut()?);
+                drain.earlier = Some(store.epochs.cut()?);
+                drain.previous_position = Some(position);
                 return Ok(());
             }
         }
         drop(gate);
         // Recheck permits and reservations under exclusive admission.
-        self.propose_history(None)
+        *drain = Drain::default();
+        self.propose_history(term, None)
     }
 }
 
-/// Followers only flush cold memtables. File selection and rewriting use
-/// RocksDB's background compaction scheduler at the already-installed low.
+/// Only the leader proposes. All replicas install the applied low and flush
+/// cold memtables. RocksDB selects and rewrites files in the background.
 pub(crate) struct Collector {
     stop: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Collector {
-    pub fn start(store: &Arc<Store>, log: &Arc<Log<Mode>>) -> Result<Self> {
+    pub fn start(
+        store: &Arc<Store>,
+        log: &Arc<Log<Mode>>,
+        flush_interval: Duration,
+    ) -> Result<Self> {
         let (stop, receive) = mpsc::channel();
         let store = Arc::downgrade(store);
         let log = Arc::downgrade(log);
         let thread = std::thread::Builder::new()
             .name("mako-history".into())
             .spawn(move || {
-                let mut waiting = None;
+                let mut drain = Drain::default();
+                let mut installed = MakoTimestamp::ZERO;
                 let mut flushed = MakoTimestamp::ZERO;
                 let mut last = Instant::now();
                 while matches!(
@@ -270,7 +358,7 @@ impl Collector {
                     let (Some(store), Some(log)) = (store.upgrade(), log.upgrade()) else {
                         break;
                     };
-                    if let Err(e) = log.advance(&store, &mut waiting) {
+                    if let Err(e) = log.advance(&store, &mut drain) {
                         if !matches!(
                             e.code,
                             ErrorCode::Busy | ErrorCode::RouteChanged | ErrorCode::Unknown
@@ -284,9 +372,18 @@ impl Collector {
                     };
                     let data = &binding.state.persistent;
                     let (cutoff, _) = data.history_mark();
+                    // Both roles follow the same durable mark. Coalesce
+                    // advances during a slow pass and never queue work.
+                    if cutoff > installed {
+                        if let Err(e) = data.refresh_history() {
+                            store.fence(engine(e));
+                            break;
+                        }
+                        installed = cutoff;
+                    }
                     // Cold memtables might never fill. Hand those to the native
                     // scheduler too, without a periodic whole-database rewrite.
-                    if cutoff > flushed && last.elapsed() >= Duration::from_secs(3600) {
+                    if cutoff > flushed && last.elapsed() >= flush_interval {
                         if let Err(e) = data.flush_history() {
                             store.fence(engine(e));
                             break;

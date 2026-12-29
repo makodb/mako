@@ -140,14 +140,18 @@ impl Driver {
     }
 }
 
+pub enum Source<'a, 'tx> {
+    Current(&'a mut sto::Participant<'tx>),
+    History(MakoTimestamp),
+}
+
 pub fn produce(
     store: &Store,
     protection: &Protection,
-    participant: &mut sto::Participant<'_>,
+    mut source: Source<'_, '_>,
     transaction: Identity,
     access: &Access,
     bytes: &[u8],
-    at: Option<MakoTimestamp>,
 ) -> Result<Value> {
     let request = BoundRequest::decode(bytes).map_err(shard_error)?;
     let expected = identity(
@@ -205,11 +209,11 @@ pub fn produce(
     // One lookahead row bounds memory even if every row is 16 MiB. Preserve
     // the same range dependencies and exclusive binary continuation keys.
     loop {
-        let rows = if let Some(at) = at {
-            sto::VersionedScan {
+        let rows = match &mut source {
+            Source::History(at) => sto::VersionedScan {
                 rows: store
                     .log
-                    .snapshot_scan(table.log_id, lower.clone(), upper.clone(), reverse, 1, at)?
+                    .snapshot_scan(table.log_id, lower.clone(), upper.clone(), reverse, 1, *at)?
                     .into_iter()
                     .map(|row| sto::VersionedRow {
                         key: row.key,
@@ -218,11 +222,10 @@ pub fn produce(
                     })
                     .collect(),
                 read_dependency: MakoTimestamp::ZERO,
-            }
-        } else {
-            participant
+            },
+            Source::Current(participant) => participant
                 .scan(&table.tree, lower.as_ref(), upper.as_ref(), reverse, 1)
-                .map_err(engine)?
+                .map_err(engine)?,
         };
         dependency = dependency.max(rows.read_dependency);
         let Some(row) = rows.rows.into_iter().next() else {
@@ -243,7 +246,7 @@ pub fn produce(
     let mut bytes = vec![0; page.encoded_len()];
     let length = page.finish(&mut bytes).map_err(shard_error)?;
     bytes.truncate(length);
-    if let Some(timestamp) = at {
+    if let Source::History(timestamp) = source {
         store.check_snapshot_time(timestamp)?;
     }
     Ok(Value::Page {

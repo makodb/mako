@@ -517,6 +517,25 @@ fn history_settings_from_config_and_live_admin_survive_restart() {
     assert_eq!(status["max_snapshot_age_seconds"], 7200);
     assert_eq!(status["open_snapshots"], 0);
     assert_eq!(status["cutoff"], "00000000000000000000000000000000");
+    let largest = good(run(
+        &server.address,
+        &[
+            "set",
+            "0",
+            "--window",
+            "18446744073709",
+            "--max-snapshot-age-seconds",
+            "18446744073709551615",
+        ],
+    ));
+    assert_eq!(largest["window"], u64::MAX / 1_000_000);
+    assert_eq!(largest["max_snapshot_age_seconds"], u64::MAX);
+    assert!(
+        !run(&server.address, &["set", "0", "--window", "18446744073710"])
+            .status
+            .success()
+    );
+    assert_eq!(good(run(&server.address, &["status", "0"])), largest);
     let changed = good(run(
         &server.address,
         &[
@@ -587,6 +606,21 @@ fn history_config_and_wire_distinguish_default_zero_and_keep_all() {
             expected
         );
         assert_eq!(history.validate(true).is_err(), window.is_some());
+    }
+    for excess in [0, 1] {
+        let seconds = u64::MAX / 1_000_000 + excess;
+        std::fs::write(&path, format!(
+            "kind: rocksdb\ndirectory: ./data\nhistory:\n  window: {seconds}\n  max_snapshot_age_seconds: {}\n",
+            u64::MAX
+        )).unwrap();
+        let EngineConfig::RocksDb { history, .. } =
+            mako_runtime::configuration::read(&path).unwrap()
+        else {
+            panic!("expected rocksdb")
+        };
+        assert_eq!(history.max_snapshot_age_seconds, Some(u64::MAX));
+        assert_eq!(history.window, Some(HistoryWindow::Seconds(seconds)));
+        assert_eq!(history.validate(false).is_ok(), excess == 0);
     }
     for invalid in ["window: -1", "window: everything", "max_snapshot_age: 10"] {
         std::fs::write(

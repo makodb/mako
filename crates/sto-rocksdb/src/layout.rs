@@ -19,6 +19,11 @@ pub(crate) struct Store {
     pub native: Arc<RocksBlobs>,
     names: RwLock<Arc<BTreeMap<u64, String>>>,
     history: Arc<RwLock<crate::history::Mark>>,
+    // Serialize just one native low edit with table creation or another sweep.
+    low_edit: std::sync::Mutex<()>,
+    // A scheduling hint, never consulted by readers or vote admission.
+    // Keep a table pending until the low covers its greatest write HLC.
+    pending: std::sync::Mutex<BTreeMap<u64, [u8; 16]>>,
 }
 pub(crate) struct Snapshot {
     native: mako_rocksdb_store::Snapshot,
@@ -78,19 +83,25 @@ impl Store {
             Some(bytes) => crate::history::decode_mark(&bytes)?,
         };
         let cutoff = history.0;
-        if !cutoff.is_zero() {
-            let clock =
-                crate::distributed::decode_clock(native.get_cf(META, crate::distributed::CLOCK)?)
-                    .map_err(|e| BlobError::corruption(e.to_string()))?;
-            if clock < cutoff {
-                return Err(BlobError::corruption(
-                    "history cutoff exceeds durable clock".into(),
-                ));
-            }
+        let clock =
+            crate::distributed::decode_clock(native.get_cf(META, crate::distributed::CLOCK)?)
+                .map_err(|e| BlobError::corruption(e.to_string()))?;
+        if clock < cutoff {
+            return Err(BlobError::corruption(
+                "history cutoff exceeds durable clock".into(),
+            ));
+        }
+        // No per-table clock on disk. At open use the database maximum
+        // until this generation has covered every preexisting write.
+        let mut pending = BTreeMap::new();
+        if clock > cutoff {
+            pending.extend(names.keys().map(|&id| (id, clock.to_be_bytes())));
         }
         let store = Self {
             native,
             history: Arc::new(RwLock::new(history)),
+            low_edit: std::sync::Mutex::new(()),
+            pending: std::sync::Mutex::new(pending),
             names: RwLock::new(Arc::new(names)),
         };
         // This also runs on read-only ownership preflight and checkpoints.
@@ -105,24 +116,37 @@ impl Store {
     }
 
     fn reconcile(&self, cutoff: MakoTimestamp, write: bool) -> Result<(), BlobError> {
-        let target = crate::history::native_low(cutoff);
         for name in self.native.row_families(META) {
-            let actual = self.native.history_low(&name)?;
-            if actual > target {
-                return Err(BlobError::corruption(format!(
-                    "history low ahead of replicated cutoff in {name}"
-                )));
-            }
-            if let Some(low) = target.filter(|_| write && actual < target) {
-                self.native.advance_history(&name, low)?;
-            }
+            self.reconcile_family(&name, cutoff, write)?;
+        }
+        Ok(())
+    }
+
+    fn reconcile_family(
+        &self,
+        name: &str,
+        cutoff: MakoTimestamp,
+        write: bool,
+    ) -> Result<(), BlobError> {
+        let _edit = crate::mutex(&self.low_edit);
+        let actual = self.native.history_low(name)?;
+        // A concurrent advance may have published a later, durable mark
+        // and a new family may already have inherited it.
+        if actual > crate::history::native_low(self.cutoff()) {
+            return Err(BlobError::corruption(format!(
+                "history low ahead of replicated cutoff in {name}"
+            )));
+        }
+        let target = crate::history::native_low(cutoff);
+        if let Some(low) = target.filter(|_| write && actual < target) {
+            self.native.advance_history(name, low)?;
         }
         Ok(())
     }
 
     /// The application batch and its clock precede every MANIFEST low. On a
     /// crash any subset of families may need the same edit again.
-    pub fn activate_history(&self, mark: crate::history::Mark) -> Result<(), BlobError> {
+    pub fn publish_history(&self, mark: crate::history::Mark) -> Result<(), BlobError> {
         let (cutoff, _) = mark;
         if !cutoff.is_zero() {
             self.native.sync_wal()?;
@@ -131,10 +155,37 @@ impl Store {
         // FailIfReadCollapsedHistory must already see the typed floor.
         // New snapshots wait for this whole operation at the apply gate.
         *self.history.write().unwrap() = mark;
+        Ok(())
+    }
+
+    pub fn refresh_history(&self) -> Result<(), BlobError> {
+        let cutoff = self.cutoff();
         if !cutoff.is_zero() {
             self.reconcile(cutoff, true)?;
         }
         Ok(())
+    }
+
+    /// Background work after ordered publication. Capture IDs before
+    /// acquiring the immutable catalog and hold neither lock during I/O.
+    /// Concurrent writes are above this cutoff and stay pending.
+    pub fn refresh_changed(&self) -> Result<(), BlobError> {
+        let cutoff = self.cutoff();
+        let ids: Vec<_> = crate::mutex(&self.pending).keys().copied().collect();
+        if !cutoff.is_zero() && !ids.is_empty() {
+            let names = Arc::clone(&self.names.read().unwrap());
+            for id in ids {
+                self.reconcile_family(family(&names, id)?, cutoff, true)?;
+            }
+            let covered = cutoff.to_be_bytes();
+            crate::mutex(&self.pending).retain(|_, last| *last > covered);
+        }
+        Ok(())
+    }
+
+    pub fn activate_history(&self, mark: crate::history::Mark) -> Result<(), BlobError> {
+        self.publish_history(mark)?;
+        self.refresh_history()
     }
 
     pub fn snapshot(&self) -> Result<Snapshot, BlobError> {
@@ -215,11 +266,7 @@ impl Store {
                         ));
                     }
                     self.native.ensure_family(name)?;
-                    if let Some(low) = crate::history::native_low(self.cutoff()) {
-                        if self.native.history_low(name)? != Some(low) {
-                            self.native.advance_history(name, low)?;
-                        }
-                    }
+                    self.reconcile_family(name, self.cutoff(), true)?;
                     Arc::make_mut(&mut names).insert(id, name.to_owned());
                 }
             }
@@ -236,6 +283,13 @@ impl Store {
             })
             .collect::<Result<Vec<_>, BlobError>>()?;
         self.native.write_versioned(&puts, META, ops)?;
+        if !rows.is_empty() {
+            let mut pending = crate::mutex(&self.pending);
+            for row in rows {
+                let last = pending.entry(row.table).or_default();
+                *last = (*last).max(row.timestamp);
+            }
+        }
         *published = names;
         Ok(())
     }

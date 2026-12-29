@@ -173,6 +173,9 @@ pub trait CommitLog: crate::protocol::journal::Journal {
     fn append(&self, bytes: &[u8], commit_time: CommitTime) -> Result<()>;
 }
 pub trait CommitPermit: Send + Sync {
+    /// Only after an irreversible switch to historical reads. Keep the
+    /// authority check, but allow retention to depend on the snapshot pin.
+    fn historical(&mut self) {}
     fn authority(&self) -> Option<u64> {
         None
     }
