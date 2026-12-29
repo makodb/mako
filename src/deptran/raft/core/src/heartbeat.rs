@@ -572,6 +572,9 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
         !r && (!batching || max_batch_entries>0) && final(send).cmds_@.len()==0
             ==> final(send).prev_log_index_==final(core).raft_log_.spec_last_index(),
         !r ==> crate::send_refinement::selected(final(core),final(send)),
+        // the batch bounds: a single entry of any size, or both limits hold
+        !r && batching ==> final(send).cmds_@.len() <= max_batch_entries,
+        !r && batching ==> final(send).cmds_@.len() <= 1 || final(send).sent_bytes_ <= max_batch_bytes,
         final(out).notes() == old(out).notes(),  // [M12] P2
         *final(core) == *old(core),
         // [M12] the payload: none (the heartbeat at prev), or entries of the
@@ -685,6 +688,8 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
                 send.payload_ == AppendPayload::HEARTBEAT,
                 send.sent_end_index_ == old(send).sent_end_index_,
             invariant
+                batched <= max_batch_entries,
+                batched <= 1 || batch_bytes <= max_batch_bytes,
                 send.prev_log_index_==prev_log_index,
                 crate::send_refinement::copied(core,send),
                 out.notes() == old(out).notes(),  // [M12] P2
@@ -705,6 +710,7 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
                 send.payload_!=AppendPayload::RAW_ENTRY ==> send.cmds_@.len()==batched,
                 // [M12] a raw entry, at prev + 1, ends the loop
                 send.payload_ == AppendPayload::RAW_ENTRY ==> {
+                    &&& batched < max_batch_entries
                     &&& batched == 0
                     &&& send.sent_end_index_ as int == prev_log_index as int + 1
                     &&& prev_log_index as int + 1 <= core.raft_log_.spec_last_index()
@@ -1295,12 +1301,18 @@ impl SentAppend {
         self.term_
     }
 
+    // The last index its entries reach (ghost).
+    pub closed spec fn spec_end(&self) -> u64 {
+        self.end_index_
+    }
+
     // [fix, F23] prev_index is F23's.
     pub fn new(follower: u16, term: u64, round: u64, end_index: u64, ordinal: usize,
                prev_index: u64) -> (r: SentAppend)
         ensures
             r.spec_ordinal() == ordinal,
             r.spec_term() == term,  // [M12]
+            r.spec_end() == end_index,
     {
         SentAppend { follower_: follower, term_: term, round_: round,  // [fix, F23] prev_index
                      end_index_: end_index, ordinal_: ordinal,  // [fix, F23]
@@ -1527,6 +1539,11 @@ pub fn heartbeat_apply_append_reply<C: Clone>(
             &&& (final(core).peers_.spec_match(sent.spec_ordinal() as int)
                     == old(core).peers_.spec_match(sent.spec_ordinal() as int)
                 || final(core).peers_.spec_match(sent.spec_ordinal() as int) <= reply.spec_last())
+            // the whole batch was accepted, and credit stops at its end
+            &&& reply.spec_last() >= sent.spec_end()
+            &&& (final(core).peers_.spec_match(sent.spec_ordinal() as int)
+                    == old(core).peers_.spec_match(sent.spec_ordinal() as int)
+                || final(core).peers_.spec_match(sent.spec_ordinal() as int) <= sent.spec_end())
         },
         forall|o: int| 0 <= o < old(core).peers_.spec_len()
             && (r.spec_action() != AppendReplyAction::ACCEPTED || o != sent.spec_ordinal())
@@ -1676,6 +1693,8 @@ pub fn heartbeat_on_reply<C: Clone>(core: &mut RaftCore<C>, ord: usize,
     ensures
         (is_leader ==> old(core).is_leader_) ==> crate::response_refinement::reply_effect(old(core),final(core),
             old(core).pending_rpcs_.spec_follower(ord as int),resp_term,resp_last_log_index,resp_status),
+        crate::voter_batch_refinement::credit_within(old(core),final(core),
+            old(core).pending_rpcs_.spec_follower(ord as int),old(core).pending_rpcs_.spec_sent_end(ord as int)),
         crate::coupling::log_kept(old(core), final(core)),  // [M12] P2
         crate::coupling::log_fold(old(core), final(core), 0, None),  // [M12] P2
         final(out).notes() == old(out).notes(),  // [M12] P2

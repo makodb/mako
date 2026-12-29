@@ -70,6 +70,9 @@ pub mod configuration_replay;
 pub mod send_refinement;
 
 #[cfg(verus_keep_ghost)]
+pub mod voter_batch_refinement;
+
+#[cfg(verus_keep_ghost)]
 pub mod history_composition;
 
 pub mod send_capture;

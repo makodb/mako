@@ -5,6 +5,10 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// Inclusive limits. Set either to zero to require the exact log tip.
+///
+/// Growing one voter to two makes the next write wait while the new voter
+/// copies the gap. The defaults were measured to keep that wait at about
+/// 0.1 s or less. Higher limits promote sooner and can pause writes longer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PromotionLimits {
@@ -14,8 +18,8 @@ pub struct PromotionLimits {
 impl Default for PromotionLimits {
     fn default() -> Self {
         Self {
-            max_entries: 10_000,
-            max_bytes: 16 << 20,
+            max_entries: 5_000,
+            max_bytes: 2 << 20,
         }
     }
 }
@@ -102,7 +106,9 @@ mod tests {
             captured: 11,
             reply_age_ns: Some(299),
             timeout_ns: 300,
-            snapshot_required: false,
+            compacted: 0,
+            next: u64::MAX,
+            installing: false,
             admitted: 0,
             matched: u64::MAX - limits.max_entries,
             last: u64::MAX,
@@ -115,7 +121,7 @@ mod tests {
     #[test]
     fn promotion_limits_are_independent_inclusive_and_do_not_wrap() {
         let p = at_limit();
-        assert_eq!((p.max_entries, p.max_bytes), (10_000, 16 << 20));
+        assert_eq!((p.max_entries, p.max_bytes), (5_000, 2 << 20));
         assert!(learner_ready(p));
         assert!(learner_ready(Readiness {
             matched: p.matched + 1,
@@ -198,8 +204,39 @@ mod tests {
             reply_age_ns: Some(u128::MAX),
             ..p
         }));
+    }
+
+    #[test]
+    fn a_learner_that_needs_a_snapshot_is_not_ready_at_any_gap() {
+        // Every other condition holds, with no gap at all and the widest limits.
+        let p = Readiness {
+            matched: 90,
+            last: 90,
+            next: 91,
+            compacted: 90,
+            bytes: 0,
+            max_entries: u64::MAX,
+            max_bytes: u64::MAX,
+            ..at_limit()
+        };
+        assert!(learner_ready(p));
+        for refused in [
+            Readiness {
+                installing: true,
+                ..p
+            },
+            Readiness { next: 0, ..p },
+            Readiness { next: 90, ..p },
+            Readiness { compacted: 91, ..p },
+            Readiness { matched: 89, ..p },
+        ] {
+            assert!(!learner_ready(refused));
+        }
         assert!(!learner_ready(Readiness {
-            snapshot_required: true,
+            compacted: 0,
+            next: 0,
+            matched: 0,
+            last: 0,
             ..p
         }));
     }

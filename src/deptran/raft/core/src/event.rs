@@ -491,8 +491,10 @@ impl<C: Clone> RaftCore<C> {
                     (*follower_term>=*send_term ==> (r.unwrap() matches Reply::SnapshotReply(taken)
                         && crate::response_refinement::reply_effect(old(self),final(self),*site_id,*follower_term,*snap_last_idx,taken))),
                 Event::RecvAppendReply {ord,status,term,last_log_index,is_leader,..} =>
-                    (*is_leader ==> old(self).is_leader_) ==> crate::response_refinement::reply_effect(old(self),final(self),
-                        old(self).pending_rpcs_.spec_follower(*ord as int),*term,*last_log_index,*status),
+                    crate::voter_batch_refinement::credit_within(old(self),final(self),
+                        old(self).pending_rpcs_.spec_follower(*ord as int),old(self).pending_rpcs_.spec_sent_end(*ord as int))
+                    && ((*is_leader ==> old(self).is_leader_) ==> crate::response_refinement::reply_effect(old(self),final(self),
+                        old(self).pending_rpcs_.spec_follower(*ord as int),*term,*last_log_index,*status)),
                 Event::RecvAppendEntries {wire,leader_site_id,leader_current_term,leader_prev_log_index,
                     leader_prev_log_term,leader_commit_index,..} =>
                     crate::append_refinement::native_wf(old(self)) && *leader_site_id != old(self).site_id_ ==>
@@ -660,8 +662,10 @@ impl<C: Clone> RaftCore<C> {
                     (*follower_term>=*send_term ==> (r matches Reply::SnapshotReply(taken)
                         && crate::response_refinement::reply_effect(old(self),final(self),*site_id,*follower_term,*snap_last_idx,taken))),
                 Event::RecvAppendReply {ord,status,term,last_log_index,is_leader,..} =>
-                    (*is_leader ==> old(self).is_leader_) ==> crate::response_refinement::reply_effect(old(self),final(self),
-                        old(self).pending_rpcs_.spec_follower(*ord as int),*term,*last_log_index,*status),
+                    crate::voter_batch_refinement::credit_within(old(self),final(self),
+                        old(self).pending_rpcs_.spec_follower(*ord as int),old(self).pending_rpcs_.spec_sent_end(*ord as int))
+                    && ((*is_leader ==> old(self).is_leader_) ==> crate::response_refinement::reply_effect(old(self),final(self),
+                        old(self).pending_rpcs_.spec_follower(*ord as int),*term,*last_log_index,*status)),
                 Event::RecvAppendEntries {wire,leader_site_id,leader_current_term,leader_prev_log_index,
                     leader_prev_log_term,leader_commit_index,..} =>
                     crate::append_refinement::native_wf(old(self)) && *leader_site_id != old(self).site_id_ ==>
@@ -928,8 +932,10 @@ impl<C: Clone> RaftCore<C> {
                     (*follower_term>=*send_term ==> (r matches Reply::SnapshotReply(taken)
                         && crate::response_refinement::reply_effect(old(self),final(self),*site_id,*follower_term,*snap_last_idx,taken))),
                 Event::RecvAppendReply {ord,status,term,last_log_index,is_leader,..} =>
-                    (*is_leader ==> old(self).is_leader_) ==> crate::response_refinement::reply_effect(old(self),final(self),
-                        old(self).pending_rpcs_.spec_follower(*ord as int),*term,*last_log_index,*status),
+                    crate::voter_batch_refinement::credit_within(old(self),final(self),
+                        old(self).pending_rpcs_.spec_follower(*ord as int),old(self).pending_rpcs_.spec_sent_end(*ord as int))
+                    && ((*is_leader ==> old(self).is_leader_) ==> crate::response_refinement::reply_effect(old(self),final(self),
+                        old(self).pending_rpcs_.spec_follower(*ord as int),*term,*last_log_index,*status)),
                 Event::RecvAppendEntries {wire,leader_site_id,leader_current_term,leader_prev_log_index,
                     leader_prev_log_term,leader_commit_index,..} =>
                     crate::append_refinement::native_wf(old(self)) && *leader_site_id != old(self).site_id_ ==>

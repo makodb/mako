@@ -500,3 +500,6 @@ lib::snapshot_refinement::replaced_snapshot_refines
 lib::snapshot_refinement::retained_snapshot_refines
 lib::term_refinement::current_term_notice
 lib::term_refinement::observation_refines
+lib::voter_batch_refinement::accepted_batch_is_saved
+lib::voter_batch_refinement::selected_batch
+lib::voter_batch_refinement::tick_batches

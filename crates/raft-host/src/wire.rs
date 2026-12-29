@@ -8,6 +8,18 @@ pub(crate) const RPC: i32 = 0x4d52_4801;
 // Below SRPC's 64 MiB payload ceiling, including its own framing.
 pub(crate) const FRAME_LIMIT: u64 = (64 << 20) - (64 << 10);
 
+// Limits on one AppendEntries, for voters and learners. A replica that is
+// behind gets as many entries as fit. One that keeps up gets new entries as
+// they arrive. A single larger command still travels by itself.
+pub(crate) const BATCH_ENTRIES: u64 = 4096;
+pub(crate) const BATCH_BYTES: u64 = 4 << 20;
+// The send proof needs a positive entry limit, and a full batch must fit in one
+// frame. Each entry adds its term, variant and length, and the header is small.
+const _: () = assert!(BATCH_ENTRIES > 0 && BATCH_BYTES + 32 * BATCH_ENTRIES + 1024 < FRAME_LIMIT);
+// The core batches only entries carrying this flag (`is_tpc_commit` there).
+// Every command here has one codec, so all of them may share a batch.
+pub(crate) const BATCHABLE: bool = true;
+
 // Membership-aware peers use a new wire version. Older peers must not vote
 // or acknowledge entries whose configuration semantics they do not implement.
 pub(crate) fn version(sync_writes: bool) -> u32 {
@@ -50,11 +62,23 @@ impl Command {
 
     pub fn entry(&self, term: u64) -> RaftEntry<Self> {
         // `has_value` describes an existing log entry, including internal no-ops.
-        RaftEntry::new(term as i64, self.clone(), true, false, 0, self.size())
+        RaftEntry::new(term as i64, self.clone(), true, BATCHABLE, 0, self.size())
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Batch(pub Vec<(u64, Command)>);
+impl Batch {
+    /// The commands of one core send in log order, each with its own term.
+    pub fn of(commands: Vec<Command>, terms: &[i64], entry_term: u64) -> Self {
+        Self(
+            commands
+                .into_iter()
+                .enumerate()
+                .map(|(i, c)| (terms.get(i).map_or(entry_term, |t| *t as u64), c))
+                .collect(),
+        )
+    }
+}
 impl InboundBatch<Command> for Batch {
     fn decode_terms(&self, _: u64, terms: &mut Vec<i64>) -> bool {
         terms.clear();

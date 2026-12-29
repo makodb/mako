@@ -287,7 +287,11 @@ term and agreement on interpreted committed entries across serialized one-voter
 changes, learner promotion, delayed/repeated messages, snapshots and restart.
 The bridges use permanent server identities, preserve configuration payloads and
 bind acknowledgements to earlier sends. Learner/outgoing-peer batches are captured
-by executable verified code. Term-only replies confer no log-prefix credit.
+by executable verified code. A voter batch holds consecutive log entries after a
+matching previous entry. An accepted one is covered by the record the follower
+saves before it answers, and the answer earns credit only up to the batch's end.
+Term-only replies confer no log-prefix credit. A learner that still needs a
+snapshot is never ready, whatever its gap.
 Promotion carries over the prefix the learner actually acknowledged. The
 safety argument permits a shorter prefix and counts only confirmed voter
 matches toward later commits. Separate admission checks bound the remaining
@@ -309,11 +313,16 @@ importing it. No unverified export cache or access to a private repository is
 required. CI selects this gate on Raft changes, independently of the five-minute
 upper check. The original four-CPU qualification took 157.134 seconds with 617 specification,
 543 concrete-core and 18 host obligations, plus 33 semantic negative controls.
-The current gate requires at least 19 host obligations and checks 44 semantic
+The current gate requires at least 21 host obligations and checks 61 semantic
 negative controls. These include fabricated delivery, wrong routing, false
 no-op histories, incorrect learner copies and a reject-all capture. Promotion
 controls reject stale terms, absent or expired replies, incomplete snapshots,
-ignored gaps and off-by-one limits. No new trusted body was added.
+ignored gaps and off-by-one limits. Snapshot controls ignore a transfer in
+progress, a rejected probe or a compacted prefix, and let a learner confirm
+entries while it installs a snapshot. Voter batch controls reject a skipped
+entry, a wrong end or previous term, ignored batch limits, an entry the follower
+did not mark for saving, and credit that is early, partial or past the batch.
+No new trusted body was added.
 The
 [qualification record](testing/protocol-composition-2026-11-30/README.md) identifies
 the source snapshot and checks for each completed proof batch.
@@ -334,30 +343,30 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 42 accounting units across 4,761 owned source files:
-**823,842 nonblank lines**
-and 892,536 physical lines including blanks. Excluded
+Counted 42 accounting units across 4,765 owned source files:
+**827,189 nonblank lines**
+and 895,995 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-mongodb` | 194,833 | 178,039 | 16,554 | 0 | 240 | 0 | 6 / 0 | 1,131 |
+| `mako-mongodb` | 194,976 | 178,113 | 16,623 | 0 | 240 | 0 | 6 / 0 | 1,131 |
 | `mako-mongodb-calendar` | 1,417 | 1,369 | 0 | 0 | 48 | 0 | 0 / 1 | 29 |
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 5,506 | 2,582 | 2,895 | 0 | 29 | 0 | 3 / 0 | 174 |
+| `mako-rocksdb` | 5,710 | 2,629 | 3,052 | 0 | 29 | 0 | 3 / 0 | 178 |
 | `mako-rocksdb-cloud` | 1,839 | 887 | 648 | 0 | 304 | 0 | 0 / 2 | 9 |
 | `mako-rocksdb-store` | 2,039 | 1,060 | 979 | 0 | 0 | 0 | 1 / 1 | 43 |
-| `mako-runtime` | 28,896 | 17,121 | 11,240 | 0 | 535 | 0 | 9 / 2 | 332 |
+| `mako-runtime` | 29,868 | 17,551 | 11,740 | 0 | 577 | 0 | 9 / 2 | 343 |
 | `mako-sharding` | 31,737 | 16,003 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,020 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,421 | 411 | 1,010 | 0 | 0 | 0 | 1 / 5 | 51 |
 | `mako-storage-masstree` | 254 | 254 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 1,041 | 1,041 | 0 | 0 | 0 | 0 | 3 / 1 | 7 |
-| `mako-workloads` | 4,247 | 2,924 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
+| `mako-workloads` | 4,285 | 2,940 | 1,272 | 0 | 73 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
 | `mongodb-tests` | 215,706 | 0 | 215,706 | 0 | 0 | 0 | 0 / 0 | 0 |
@@ -366,24 +375,24 @@ and 892,536 physical lines including blanks. Excluded
 | `native-masstree-rows` | 783 | 783 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
-| `raft-core` | 16,902 | 10,004 | 1,110 | 5,788 | 0 | 0 | 0 / 2 | 496 |
-| `raft-host` | 7,585 | 5,487 | 1,848 | 250 | 0 | 0 | 3 / 2 | 84 |
+| `raft-core` | 17,062 | 10,039 | 1,110 | 5,913 | 0 | 0 | 0 / 2 | 499 |
+| `raft-host` | 8,843 | 6,246 | 2,347 | 250 | 0 | 0 | 3 / 2 | 94 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 5,113 | 3,699 | 1,414 | 0 | 0 | 0 | 1 / 1 | 189 |
-| `repository-tooling` | 22,109 | 0 | 1,617 | 0 | 20,492 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 22,298 | 0 | 1,617 | 0 | 20,681 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 37,075 | 22,812 | 12,174 | 1,184 | 905 | 0 | 0 / 9 | 794 |
+| `sto-core` | 37,458 | 22,952 | 12,307 | 1,294 | 905 | 0 | 0 / 9 | 799 |
 | `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
 | `sto-rocksdb` | 6,965 | 4,783 | 2,066 | 116 | 0 | 0 | 2 / 3 | 154 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **823,842** | **339,522** | **313,297** | **49,910** | **120,997** | **116** | | |
+| **Total** | **827,189** | **341,023** | **314,673** | **50,145** | **121,232** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -436,7 +445,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/cluster/host.rs`](../src/cluster/host.rs) | `ManagerClient` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeLocks` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeGuard` | 3 |
-| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 10 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 11 |
 | [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 10 |
 | [`crates/sto-core/src/protocol/commit.rs`](../crates/sto-core/src/protocol/commit.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/verified/driver.rs`](../crates/sto-core/src/protocol/verified/driver.rs) | `Effects` | 7 |
@@ -471,20 +480,20 @@ This table uses the Source category, so inline tests and proofs remain included.
 | --- | ---: |
 | [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,735 |
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
-| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,816 |
+| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,817 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,004 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,468 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
 | [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,211 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
-| [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,930 |
+| [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,948 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,835 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
@@ -2008,20 +2017,26 @@ The leader checks all of the following together when admitting a promotion.
 
 - The learner confirmed a usable prefix in the current term less than one
   election timeout ago. A new leader needs its own confirmation.
+- The learner needs no snapshot and is not installing one, whatever the gap.
+  Entries that a checkpoint in progress will compact count as compacted. A
+  learner confirms no entries while it installs a snapshot, so this also holds
+  for a leader elected during the installation.
 - The gap from `matched` to the leader's `last` index, including uncommitted
-  entries, is at most `max_entries` (default **10,000**).
-- The payloads in that gap total at most `max_bytes` (default **16 MiB**,
-  16,777,216 bytes). Data commands count their encoded payload, membership
+  entries, is at most `max_entries` (default **5,000**).
+- The payloads in that gap total at most `max_bytes` (default **2 MiB**,
+  2,097,152 bytes). Data commands count their encoded payload, membership
   changes count the encoded descriptor and no-ops count zero bytes.
 
 Both limits are inclusive. Setting either to zero requires the exact tip
 even for empty entries. Freshness still applies. The new voter copies the
 remaining entries as a voter. Growing one voter to two requires both voters
 for the next commit, so writes can pause while the new voter catches up.
-The voter currently receives one entry per replication RPC. A large number
-of small rows can therefore cause a long pause even when the byte gap is
-small. Lower the entry limit for small rows and the byte limit for large
-rows if the pause matters. A peer can still fail just after replying.
+A voter or learner that is behind receives up to 4,096 entries or 4 MiB per
+replication RPC, or one larger entry. One that keeps up receives new entries as
+they arrive. The defaults keep the pause typically below 100 ms on the machine they were
+measured on. Higher limits promote sooner and can pause writes longer. Lower
+them on slower disks if the pause matters. A peer can still fail just after
+replying.
 
 `replica list OWNER` reports `promotion` and one `learner_status` record per
 learner on the leader. Inspect `entries_behind`, `bytes_behind`, `offline`,
@@ -2029,16 +2044,17 @@ learner on the leader. Inspect `entries_behind`, `bytes_behind`, `offline`,
 is no recent qualifying response. A snapshot in flight can overlap this
 state. The byte count is a lower bound if the missing prefix was already
 compacted before the leader started tracking it. Promotion waits for that
-snapshot to finish.
+snapshot to finish. The leader starts no checkpoint while a membership change
+is uncommitted.
 
 Set the limits under each replica's existing `replication` section. For
-example, to permit at most 500 entries and 4 MiB, use the following fields.
+example, to permit at most 500 entries and 1 MiB, use the following fields.
 
 ```yaml
 replication:
   promotion:
     max_entries: 500
-    max_bytes: 4194304
+    max_bytes: 1048576
 ```
 
 The active leader applies its local settings. Update every replica so a

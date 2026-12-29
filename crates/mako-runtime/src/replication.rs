@@ -17,8 +17,8 @@ pub struct PromotionLimits {
 impl Default for PromotionLimits {
     fn default() -> Self {
         Self {
-            max_entries: 10_000,
-            max_bytes: 16 << 20,
+            max_entries: 5_000,
+            max_bytes: 2 << 20,
         }
     }
 }
@@ -428,11 +428,11 @@ mod tests {
         assert_eq!(
             limits,
             PromotionLimits {
-                max_entries: 10_000,
+                max_entries: 5_000,
                 max_bytes: 0
             }
         );
-        assert_eq!(PromotionLimits::default().max_bytes, 16 << 20);
+        assert_eq!(PromotionLimits::default().max_bytes, 2 << 20);
         assert!(serde_json::from_str::<PromotionLimits>(r#"{"max_entries":-1}"#).is_err());
         assert!(serde_json::from_str::<PromotionLimits>(r#"{"max_byte":5}"#).is_err());
         #[cfg(feature = "logging")]

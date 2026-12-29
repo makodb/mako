@@ -108,6 +108,15 @@ impl PendingTable {
             None => 0,
         }
     }
+
+    // The last index an in-flight slot's entries reach (0 when empty)
+    // (ghost).
+    pub closed spec fn spec_sent_end(&self, ordinal: int) -> u64 {
+        match self.slots_@[ordinal] {
+            Some(p) => p.sent_end_index_,
+            None => 0,
+        }
+    }
 }
 
 #[allow(clippy::new_without_default)]
@@ -205,8 +214,9 @@ impl PendingTable {
         self.slots_[ordinal].as_ref().unwrap().sent_round_
     }
 
-    pub fn sent_end_index(&self, ordinal: usize) -> u64
+    pub fn sent_end_index(&self, ordinal: usize) -> (r: u64)
         requires ordinal < self.spec_len(),
+        ensures r == self.spec_sent_end(ordinal as int),
      {
         if self.slots_[ordinal].is_none() {
             return 0;

@@ -2,6 +2,15 @@ use super::*;
 use raft_host::{LearnerStatus, PromotionLimits};
 
 fn pair(root: &Path, group: u64, timeout: Duration) -> (Host, Host, Arc<Machine>) {
+    let (first, second, [_, learner]) = pair_with_machines(root, group, timeout);
+    (first, second, learner)
+}
+
+fn pair_with_machines(
+    root: &Path,
+    group: u64,
+    timeout: Duration,
+) -> (Host, Host, [Arc<Machine>; 2]) {
     let all = peers(2);
     let start = |node, machine| {
         let mut cfg = config(root, group, node, &all, true);
@@ -9,9 +18,9 @@ fn pair(root: &Path, group: u64, timeout: Duration) -> (Host, Host, Arc<Machine>
         cfg.election_timeout = timeout;
         Host::start(cfg, machine).unwrap()
     };
-    let first = start(1, Machine::open(root.join("app-1")));
-    let machine = Machine::open(root.join("app-2"));
-    let second = start(2, machine.clone());
+    let machines = [1, 2].map(|n| Machine::open(root.join(format!("app-{n}"))));
+    let first = start(1, machines[0].clone());
+    let second = start(2, machines[1].clone());
     until(|| first.status().is_leader);
     let addition = change(&first, MembershipChange::AddLearner(all[1].clone()));
     assert_eq!(
@@ -20,7 +29,7 @@ fn pair(root: &Path, group: u64, timeout: Duration) -> (Host, Host, Arc<Machine>
     );
     until(|| first.status().learners.first().is_some_and(|p| p.ready));
     assert!(second.status().checkpoint.index >= addition.position.index);
-    (first, second, machine)
+    (first, second, machines)
 }
 
 fn learner(host: &Host) -> LearnerStatus {
@@ -176,6 +185,159 @@ fn compacted_gap_needs_another_snapshot_and_chunks_are_not_acknowledgements() {
     until(|| machine.bytes() == b"covered-tail");
     first.shutdown();
     second.shutdown();
+}
+
+/// The leader compacts to a cut that it fixed before the promotion request.
+/// The learner still lacks an entry below that cut, so it is about to need a
+/// snapshot although its gap is one entry and it answered a moment ago.
+#[test]
+fn a_checkpoint_in_progress_blocks_a_learner_that_lacks_entries_below_its_cut() {
+    let root = Directory::new();
+    let (first, second, machines) = pair_with_machines(&root.0, 428, Duration::from_secs(3));
+    let term = first.status().term;
+    let (release, paused) = std::sync::mpsc::channel();
+    *machines[0].pause_checkpoint.lock() = Some(paused);
+    second.set_isolated(true);
+    let write = first.propose(term, b"covered".to_vec()).unwrap();
+    assert_eq!(write.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    std::thread::scope(|scope| {
+        let checkpoint = scope.spawn(|| first.checkpoint().unwrap());
+        until(|| machines[0].pause_checkpoint.lock().is_none());
+        let refusal = first
+            .change_membership(term, MembershipChange::Promote(2))
+            .err();
+        release.send(()).unwrap();
+        assert!(
+            matches!(refusal, Some(AdmissionError::LearnerNotCaughtUp(s))
+                if !s.offline && s.entries_behind == 1 && s.snapshot_required && !s.ready),
+            "{refusal:?}"
+        );
+        assert_eq!(checkpoint.join().unwrap(), write.position);
+    });
+    second.set_isolated(false);
+    let promotion = change(&first, MembershipChange::Promote(2));
+    assert_eq!(
+        promotion.wait(Duration::from_secs(5)),
+        ProposalStatus::Applied
+    );
+    until(|| machines[1].bytes() == b"covered");
+    assert_eq!(second.status().checkpoint, write.position);
+    first.shutdown();
+    second.shutdown();
+}
+
+/// The admitted learner may trail the tip. Until its promotion commits, a new
+/// cut could remove what it lacks, so the leader refuses to start one.
+#[test]
+fn no_checkpoint_starts_while_a_promotion_is_uncommitted() {
+    let root = Directory::new();
+    let all = peers(3);
+    let hosts = [1, 2, 3].map(|node| {
+        let mut cfg = config(&root.0, 430, node, &all, true);
+        cfg.peers = all[..2].to_vec();
+        cfg.election_timeout = Duration::from_secs(3);
+        Host::start(cfg, Machine::open(root.0.join(format!("app-{node}")))).unwrap()
+    });
+    until(|| hosts[..2].iter().any(|h| h.status().is_leader));
+    let old = usize::from(!hosts[0].status().is_leader);
+    let (leader, voter) = (&hosts[old], &hosts[1 - old]);
+    let addition = change(leader, MembershipChange::AddLearner(all[2].clone()));
+    assert_eq!(
+        addition.wait(Duration::from_secs(10)),
+        ProposalStatus::Applied
+    );
+    until(|| learner(leader).ready);
+    let term = leader.status().term;
+    let write = leader.propose(term, b"row".to_vec()).unwrap();
+    assert_eq!(write.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    until(|| learner(leader).entries_behind == 0);
+    voter.set_isolated(true);
+    let promotion = leader
+        .change_membership(term, MembershipChange::Promote(3))
+        .unwrap();
+    let refusal = leader.checkpoint().err();
+    let committed = promotion.is_committed();
+    voter.set_isolated(false);
+    assert!(!committed);
+    assert!(
+        matches!(&refusal, Some(raft_host::HostError::Unavailable(why)) if why.contains("pending")),
+        "{refusal:?}"
+    );
+    assert_eq!(
+        promotion.wait(Duration::from_secs(5)),
+        ProposalStatus::Applied
+    );
+    assert_eq!(leader.checkpoint().unwrap(), promotion.position);
+    for host in &hosts {
+        host.shutdown();
+    }
+}
+
+/// A new leader knows nothing of the installation its predecessor started. The
+/// learner's log may already reach the tip while its application does not.
+#[test]
+fn a_learner_installing_a_snapshot_is_not_ready_for_a_new_leader() {
+    let root = Directory::new();
+    let all = peers(4);
+    let machine = Machine::open(root.0.join("app-4"));
+    let start = |node, machine| {
+        let mut cfg = config(&root.0, 429, node, &all, true);
+        cfg.peers = all[..3].to_vec();
+        cfg.election_timeout = Duration::from_secs(2);
+        Host::start(cfg, machine).unwrap()
+    };
+    let hosts = (1..=3)
+        .map(|n| Some(start(n, Machine::open(root.0.join(format!("app-{n}"))))))
+        .collect::<Vec<_>>();
+    let fourth = start(4, machine.clone());
+    let original = leader(&hosts);
+    let old = hosts[original].as_ref().unwrap();
+    let addition = change(old, MembershipChange::AddLearner(all[3].clone()));
+    applied(&addition, &hosts);
+    until(|| learner(old).ready);
+    fourth.set_isolated(true);
+    let term = old.status().term;
+    let write = old.propose(term, b"covered".to_vec()).unwrap();
+    applied(&write, &hosts);
+    // Only this leader compacts. Its successor could serve the whole log.
+    assert_eq!(old.checkpoint().unwrap(), write.position);
+    let guard = machine.state.lock();
+    fourth.set_isolated(false);
+    // The snapshot is in the learner's log, but not in its application.
+    until(|| fourth.status().committed.index >= write.position.index);
+    assert!(fourth.status().applied.index < write.position.index);
+    old.step_down(term, Instant::now() + Duration::from_secs(30))
+        .unwrap();
+    let elected = leader(&hosts);
+    assert_ne!(elected, original);
+    let current = hosts[elected].as_ref().unwrap();
+    until(|| {
+        let s = current.status();
+        s.is_leader && s.term > term && s.committed.term == s.term
+    });
+    let term = current.status().term;
+    let watch = Instant::now();
+    while watch.elapsed() < Duration::from_secs(1) {
+        let refusal = current
+            .change_membership(term, MembershipChange::Promote(4))
+            .err();
+        assert!(
+            matches!(refusal, Some(AdmissionError::LearnerNotCaughtUp(s)) if !s.ready),
+            "{refusal:?} {:?}",
+            fourth.status()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(fourth.status().applied.index < write.position.index);
+    drop(guard);
+    until(|| learner(current).ready);
+    let promotion = change(current, MembershipChange::Promote(4));
+    applied(&promotion, &hosts);
+    until(|| fourth.status().membership.is_voter(4) && machine.bytes() == b"covered");
+    fourth.shutdown();
+    for host in hosts.iter().flatten() {
+        host.shutdown();
+    }
 }
 
 #[test]

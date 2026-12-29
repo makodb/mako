@@ -1,8 +1,9 @@
+use crate::membership_core as policy;
 use crate::{
     durable::Disk,
     snapshot::{self, Image, Incoming, Reference},
     transport::{self, Job, ReplyToken, Tag},
-    wire::{Batch, Command, Envelope, Request, Response},
+    wire::{Batch, Command, Envelope, Request, Response, BATCHABLE, BATCH_BYTES, BATCH_ENTRIES},
     AdmissionError, Config, Host, HostError, Membership, MembershipChange, Position, Proposal,
     ProposalStatus, Shared, StateMachine, Status,
 };
@@ -612,7 +613,7 @@ impl Group {
                 Event::Propose {
                     cmd: Command::Noop,
                     has_value: true,
-                    is_tpc_commit: false,
+                    is_tpc_commit: BATCHABLE,
                     kind: 0,
                     payload_bytes: 0,
                 },
@@ -862,7 +863,7 @@ impl Group {
                         Event::Propose {
                             cmd: command,
                             has_value: true,
-                            is_tpc_commit: false,
+                            is_tpc_commit: BATCHABLE,
                             kind: 0,
                             payload_bytes: size,
                         },
@@ -1094,6 +1095,12 @@ impl Group {
                 .is_some_and(|i| i.reference.position == self.applied)
             {
                 let _ = reply.send(Ok(self.applied));
+            } else if self.core.is_leader_ && self.membership_pending() {
+                // A new cut could drop entries that an admitted learner still
+                // lacks before its promotion commits.
+                let _ = reply.send(Err(HostError::Unavailable(
+                    "membership change pending".into(),
+                )));
             } else {
                 self.creating = true;
                 self.application
@@ -1249,9 +1256,16 @@ impl Group {
                         sender,
                     )?
                     .into_append();
+                let accepted = accepted != 0;
+                let voter = self.membership.is_voter(self.cfg.node);
+                if accepted && !policy::confirms_append(accepted, self.maintenance, voter) {
+                    // The entries are saved. The leader asks again.
+                    token.send(Response::Error("installing a snapshot".into()));
+                    return Ok(());
+                }
                 token.send(Response::Append {
                     term,
-                    accepted: accepted != 0,
+                    accepted,
                     last,
                 });
             }
@@ -1535,9 +1549,9 @@ impl Group {
                     Event::TickHeartbeat {
                         is_leader: true,
                         snapshot_configured: self.image.is_some(),
-                        batching: false,
-                        max_batch_entries: 1,
-                        max_batch_bytes: self.cfg.max_command_bytes as u64,
+                        batching: true,
+                        max_batch_entries: BATCH_ENTRIES,
+                        max_batch_bytes: BATCH_BYTES,
                         now_us: self.now(),
                         pipeline_after_us: 0,
                     },
@@ -1548,22 +1562,7 @@ impl Group {
                 return Ok(());
             }
             for send in tick.sends_ {
-                let entries = if send.cmds_.is_empty() {
-                    Vec::new()
-                } else {
-                    send.cmds_
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, c)| {
-                            let term = send
-                                .terms_
-                                .get(i)
-                                .copied()
-                                .map_or(send.entry_term_, |t| t as u64);
-                            (term, c)
-                        })
-                        .collect()
-                };
+                let batch = Batch::of(send.cmds_, &send.terms_, send.entry_term_);
                 self.send(
                     send.site_id_,
                     Job::Rpc {
@@ -1574,7 +1573,7 @@ impl Group {
                                 term: send.prev_log_term_,
                             },
                             commit: send.commit_index_,
-                            batch: Batch(entries),
+                            batch,
                         },
                         tag: Tag::Append {
                             slot: send.slot_,
@@ -2246,5 +2245,245 @@ mod read_tests {
             read.ready(Position { index: 12, term: 7 }, authority, 11),
             Some(commit)
         );
+    }
+}
+
+/// The host's codec and limits around the verified core, without a network.
+#[cfg(test)]
+mod voter_batch_tests {
+    use super::*;
+    use crate::wire::{decode, encode};
+
+    fn step(
+        core: &mut RaftCore<Command>,
+        event: Event<'_, Command, Batch>,
+    ) -> (Reply<Command>, u64) {
+        let mut output = CoreOutput::new();
+        let reply = core.step_checked(event, &mut output).expect("core refused");
+        (
+            reply,
+            output.take_persist().map_or(0, |note| note.log_from_),
+        )
+    }
+    fn node(id: u16) -> RaftCore<Command> {
+        let mut core = RaftCore::new();
+        let identity = Event::SetIdentity {
+            loc_id: id.into(),
+            site_id: id,
+            partition_id: 0,
+        };
+        step(&mut core, identity);
+        step(&mut core, Event::Configure { members: &[1, 2] });
+        let gates = Event::EnterGates {
+            unsaved_restart: false,
+            failover: true,
+        };
+        assert!(step(&mut core, gates).0.into_gates());
+        core
+    }
+    fn elected() -> RaftCore<Command> {
+        let mut core = node(1);
+        let start = Event::StartElection {
+            timer_guarded: false,
+            expected_generation: 0,
+            now: 0,
+            stopped: false,
+        };
+        let term = step(&mut core, start).0.into_campaign().term_;
+        let settle = Event::SettleElection {
+            term,
+            loc_id: 1,
+            voters: &[2],
+            granted: &[true],
+            reply_terms: &[term as i64],
+            n_total: 2,
+            timed_out: false,
+            stopped: false,
+            looping: true,
+            failover: true,
+            election_debug: false,
+        };
+        assert!(step(&mut core, settle).0.into_settled());
+        core
+    }
+    fn propose(core: &mut RaftCore<Command>, cmd: Command) {
+        let payload_bytes = cmd.size();
+        step(
+            core,
+            Event::Propose {
+                cmd,
+                has_value: true,
+                is_tpc_commit: BATCHABLE,
+                kind: 0,
+                payload_bytes,
+            },
+        );
+    }
+    struct Sent {
+        slot: usize,
+        previous: Position,
+        commit: u64,
+        batch: Batch,
+    }
+    fn tick(core: &mut RaftCore<Command>) -> Sent {
+        let event = Event::TickHeartbeat {
+            is_leader: true,
+            snapshot_configured: false,
+            batching: true,
+            max_batch_entries: BATCH_ENTRIES,
+            max_batch_bytes: BATCH_BYTES,
+            now_us: 0,
+            pipeline_after_us: 0,
+        };
+        let mut sends = step(core, event).0.into_tick().sends_;
+        assert_eq!(sends.len(), 1);
+        let send = sends.pop().unwrap();
+        let previous = Position {
+            index: send.prev_log_index_,
+            term: send.prev_log_term_,
+        };
+        let batch = Batch::of(send.cmds_, &send.terms_, send.entry_term_);
+        Sent {
+            slot: send.slot_,
+            previous,
+            commit: send.commit_index_,
+            batch,
+        }
+    }
+    /// Returns the follower's answer and the first index it must save.
+    fn receive(core: &mut RaftCore<Command>, term: u64, sent: &Sent) -> ((bool, u64), u64) {
+        let wire: Batch = decode(&encode(&sent.batch).unwrap()).unwrap();
+        let event = Event::RecvAppendEntries {
+            wire: &wire,
+            stopped: false,
+            sender_is_current_voter: true,
+            has_cmd: !wire.0.is_empty(),
+            leader_current_term: term,
+            leader_site_id: 1,
+            leader_prev_log_index: sent.previous.index,
+            leader_prev_log_term: sent.previous.term,
+            leader_commit_index: sent.commit,
+            failover: true,
+        };
+        let (reply, save) = step(core, event);
+        let (_, accepted, _, last) = reply.into_append();
+        ((accepted != 0, last), save)
+    }
+    fn answer(core: &mut RaftCore<Command>, slot: usize, term: u64, reply: (bool, u64)) {
+        step(
+            core,
+            Event::RecvAppendReply {
+                ord: slot,
+                status: reply.0,
+                term,
+                last_log_index: reply.1,
+                is_leader: true,
+                stopped: false,
+                failover: true,
+            },
+        );
+        step(core, Event::RoundEnd { is_leader: true });
+    }
+
+    #[test]
+    fn a_voter_behind_gets_ordered_batches_and_nothing_commits_before_its_answer() {
+        let (mut leader, mut follower) = (elected(), node(2));
+        let term = leader.current_term_;
+        let total = BATCH_ENTRIES + 10;
+        let membership = Membership {
+            index: 7,
+            ..Default::default()
+        };
+        for i in 1..=total {
+            propose(
+                &mut leader,
+                match i % 5 {
+                    0 => Command::Noop,
+                    1 => Command::Data(Arc::from([])),
+                    2 => Command::Membership(membership.clone()),
+                    _ => Command::Data(Arc::from(i.to_le_bytes())),
+                },
+            );
+        }
+        for (first, last) in [(1, BATCH_ENTRIES), (BATCH_ENTRIES + 1, total)] {
+            let sent = tick(&mut leader);
+            assert_eq!(sent.previous.index, first - 1);
+            assert_eq!(sent.previous.term, if first == 1 { 0 } else { term });
+            assert_eq!(sent.batch.0.len() as u64, last - first + 1);
+            // Losing the answer, or not saving, must leave the batch uncommitted.
+            assert_eq!(leader.commit_index_, first - 1);
+            step(&mut leader, Event::RoundEnd { is_leader: true });
+            assert_eq!(leader.commit_index_, first - 1);
+            let (reply, save_from) = receive(&mut follower, term, &sent);
+            assert_eq!((reply, save_from), ((true, last), first));
+            // The same batch again changes nothing that needs saving.
+            assert_eq!(receive(&mut follower, term, &sent), ((true, last), 0));
+            answer(&mut leader, sent.slot, term, reply);
+            assert_eq!(leader.commit_index_, last);
+        }
+        for i in 1..=total {
+            let (a, b) = (
+                leader.raft_log_.get(i).unwrap(),
+                follower.raft_log_.get(i).unwrap(),
+            );
+            assert_eq!(a.term(), b.term());
+            assert_eq!(encode(a.cmd()).unwrap(), encode(b.cmd()).unwrap());
+        }
+        // A voter that keeps up gets just the new entry.
+        propose(&mut leader, Command::Noop);
+        let sent = tick(&mut leader);
+        assert_eq!((sent.previous.index, sent.batch.0.len()), (total, 1));
+    }
+
+    #[test]
+    fn a_batch_without_the_matching_previous_entry_is_refused_and_not_counted() {
+        let mut leader = elected();
+        let term = leader.current_term_;
+        for _ in 0..4 {
+            propose(&mut leader, Command::Noop);
+        }
+        let mut full = node(2);
+        let first = tick(&mut leader);
+        let reply = receive(&mut full, term, &first).0;
+        answer(&mut leader, first.slot, term, reply);
+        assert_eq!(leader.commit_index_, 4);
+        for _ in 0..3 {
+            propose(&mut leader, Command::Noop);
+        }
+        let mut second = tick(&mut leader);
+        assert_eq!((second.previous.index, second.batch.0.len()), (4, 3));
+        // An empty log would have a gap. A different previous term is a conflict.
+        let mut empty = node(2);
+        assert_eq!(receive(&mut empty, term, &second), ((false, 0), 0));
+        second.previous.term += 1;
+        assert_eq!(receive(&mut full, term, &second), ((false, 4), 0));
+        answer(&mut leader, second.slot, term, (false, 4));
+        assert_eq!(leader.commit_index_, 4);
+        // The leader steps back behind the disputed entry and sends on from there.
+        let again = tick(&mut leader);
+        assert!(again.previous.index < 4);
+        assert_eq!(again.previous.index + again.batch.0.len() as u64, 7);
+        // An answer that covers only part of the batch counts for nothing.
+        answer(&mut leader, again.slot, term, (true, 6));
+        assert_eq!(leader.commit_index_, 4);
+    }
+
+    #[test]
+    fn the_byte_limit_splits_batches_and_lets_one_larger_command_through() {
+        let (mut leader, mut follower) = (elected(), node(2));
+        let term = leader.current_term_;
+        let quarter = (BATCH_BYTES / 4) as usize;
+        for size in [quarter, quarter, quarter, quarter, 1, 4 * quarter + 1, 1] {
+            propose(&mut leader, Command::Data(Arc::from(vec![3; size])));
+        }
+        for (count, last) in [(4, 4), (1, 5), (1, 6), (1, 7)] {
+            let sent = tick(&mut leader);
+            assert_eq!(sent.batch.0.len(), count);
+            assert!(encode(&sent.batch).unwrap().len() < crate::wire::FRAME_LIMIT as usize);
+            let reply = receive(&mut follower, term, &sent).0;
+            assert_eq!(reply, (true, last));
+            answer(&mut leader, sent.slot, term, reply);
+            assert_eq!(leader.commit_index_, last);
+        }
     }
 }

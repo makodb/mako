@@ -25,8 +25,13 @@ single-member approach in [etcd Raft's implementation notes](https://github.com/
 The leader exposes `status().learners` and `status().promotion`. A learner needs
 an accepted current-term reply through its addition less than one configured
 election timeout ago. Its missing suffix, through the last uncommitted entry,
-must fit both inclusive `Config::promotion` limits. Defaults are 10,000 entries
-and 16 MiB of command payloads. Either zero requires an exact match.
+must fit both inclusive `Config::promotion` limits. Defaults are 5,000 entries
+and 2 MiB of command payloads. Either zero requires an exact match.
+A learner that needs a snapshot, or is receiving or installing one, is never
+ready. The leader counts entries as compacted from the moment it starts the
+checkpoint that will drop them, and refuses to start a checkpoint while a
+membership change is uncommitted. An installing learner saves new entries but
+answers with an error, so a newly elected leader cannot count it as caught up.
 `Host::set_promotion_limits` updates the pair locally in the serialized loop.
 Each leader uses its own limits. A refusal includes the gap, freshness and
 snapshot state. `change_membership_at_until` waits for known admission

@@ -101,13 +101,23 @@ impl Group {
             };
         let age = p.answered.map(|at| now.saturating_duration_since(at));
         let installing_snapshot = p.inflight.as_ref().is_some_and(|t| t.snapshot);
-        let snapshot_required = matched < self.core.snapidx_ || p.next == 0 || installing_snapshot;
+        // Nothing is applied while a checkpoint is created, so its cut is the
+        // applied index. Entries through it leave the log when it completes.
+        let compacted = if self.creating {
+            self.core.snapidx_.max(self.applied.index)
+        } else {
+            self.core.snapidx_
+        };
+        let snapshot_required =
+            policy::snapshot_required(compacted, p.next, matched, installing_snapshot);
         let ready = policy::learner_ready(policy::Readiness {
             current,
             captured: p.term,
             reply_age_ns: age.map(|a| a.as_nanos()),
             timeout_ns: self.cfg.election_timeout.as_nanos(),
-            snapshot_required,
+            compacted,
+            next: p.next,
+            installing: installing_snapshot,
             admitted: p.admitted,
             matched,
             last,
@@ -185,6 +195,15 @@ impl Group {
         }
     }
 
+    pub(super) fn membership_pending(&self) -> bool {
+        (self.core.commit_index_ + 1..=self.core.raft_log_.last_index()).any(|index| {
+            self.core
+                .raft_log_
+                .get(index)
+                .is_some_and(|e| matches!(e.cmd(), Command::Membership(_)))
+        })
+    }
+
     pub(super) fn admit_membership(
         &mut self,
         term: u64,
@@ -192,15 +211,13 @@ impl Group {
         reply: AdmissionReply,
     ) -> Result<(), String> {
         let result = (|| {
-            let pending = (self.core.commit_index_ + 1..=self.core.raft_log_.last_index()).any(|index| {
-                self.core.raft_log_.get(index).is_some_and(|e| matches!(e.cmd(), Command::Membership(_)))
-            });
             // The event loop supplies one stable observation. Descriptor checks
             // below preserve their existing priority over learner readiness.
             let admission = policy::Admission {
                 healthy: self.failure.is_none(), maintenance: self.maintenance,
                 leader: self.core.is_leader_, current: self.core.current_term_, requested: term,
-                committed_term: self.position(self.core.commit_index_).term, pending,
+                committed_term: self.position(self.core.commit_index_).term,
+                pending: self.membership_pending(),
                 last: self.core.raft_log_.last_index(),
             };
             match policy::admit(admission) {
@@ -378,7 +395,10 @@ impl Group {
                 continue;
             }
             let Some(batch) = raft_core::send_capture::capture(
-                &self.core, next, 64, self.cfg.max_command_bytes as u64,
+                &self.core,
+                next,
+                BATCH_ENTRIES as usize,
+                BATCH_BYTES,
             ) else {
                 continue;
             };

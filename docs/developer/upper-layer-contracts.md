@@ -392,8 +392,10 @@ The separate component target now verifies physical send selection and the
 stable-identity snapshot/recovery transitions. Its command interpretation is
 parametric: cloning and encoding/decoding must preserve the same value and voter
 change on every replica; the snapshot prefix must be the durable committed
-prefix at the selected boundary. The host currently sends unbatched entries with
-a limit of one; the general batched send theorem requires a positive entry limit.
+prefix at the selected boundary. The host sends voters and learners batches
+bounded by `BATCH_ENTRIES` and `BATCH_BYTES`. Voters used a limit of one before,
+which kept them on the unconditional branch of the send theorem. The batched
+branch requires a positive entry limit, asserted at compile time.
 The physical commit rule uses current voter identities and authenticated reply
 credit. These local correspondence results do not yet complete the arbitrary
 message-history composition; that remains an open obligation in the proof plan.
@@ -546,6 +548,8 @@ adapter into a verified function.
 | `start_election`, `election_settle` | `election_refinement`; distinct permanent-ID grants, winning quorum, higher-term or failed settlement |
 | `append_entries_effect`, `append_scan::first_conflict` | `concrete_batch_refines`, `concrete_empty_or_rejected`; contiguous payloads, committed-prefix preservation and bounded acknowledgement |
 | `heartbeat_tick` entry copies | `send_refinement::concrete_send_refines`; actual source positions, header, term and command meaning |
+| Voter batches of any length | `voter_batch_refinement::tick_batches`: consecutive entries, exact end, matching previous term. `accepted_batch_is_saved`: the persistence note covers every entry the follower did not already hold. `credit_within`: one answer raises only its sender, up to the batch's end. The audit checks that the host saves the note before it answers |
+| Promotion readiness | `membership_core::learner_ready`: never ready when `needs_snapshot` holds, at any gap. The host supplies the compacted index, including the cut of a checkpoint in progress. `confirms_append` keeps an installing learner silent |
 | Learner catch-up and outgoing-peer notification | Executable `send_capture::capture` and `notice`, then `capture_refines`; successful capture is required when eligible |
 | Append/snapshot replies and commit advance | `response_refinement`; only current-term accepted prefixes earn credit, and actual current-voter quorum establishes commit |
 | Global `observe_term` before tag handling | `term_refinement::observation_refines`; higher terms step down even after a request tag retires |

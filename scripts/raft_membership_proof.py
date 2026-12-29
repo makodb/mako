@@ -51,7 +51,19 @@ CONTROLS = [
     ('promotion-offline', 'host', 'src/membership_core.rs',
      'age < p.timeout_ns', 'true', 'membership_core', 'learner_ready'),
     ('promotion-snapshot', 'host', 'src/membership_core.rs',
-     'p.snapshot_required || ', '', 'membership_core', 'learner_ready'),
+     'if snapshot_required(p.compacted, p.next, p.matched, p.installing) { return false; }', '',
+     'membership_core', 'learner_ready'),
+    ('snapshot-installing', 'host', 'src/membership_core.rs',
+     '{ installing || next <= compacted || matched < compacted }',
+     '{ next <= compacted || matched < compacted }', 'membership_core', 'snapshot_required'),
+    ('snapshot-rejected-probe', 'host', 'src/membership_core.rs',
+     '{ installing || next <= compacted || matched < compacted }',
+     '{ installing || matched < compacted }', 'membership_core', 'snapshot_required'),
+    ('snapshot-compacted-prefix', 'host', 'src/membership_core.rs',
+     '{ installing || next <= compacted || matched < compacted }',
+     '{ installing || next <= compacted }', 'membership_core', 'snapshot_required'),
+    ('learner-confirms-while-installing', 'host', 'src/membership_core.rs',
+     '{ accepted && (voter || !installing) }', '{ accepted }', 'membership_core', 'confirms_append'),
     ('promotion-before-admission', 'host', 'src/membership_core.rs',
      'p.matched < p.admitted || ', '', 'membership_core', 'learner_ready'),
     ('promotion-expired-at-timeout', 'host', 'src/membership_core.rs',
@@ -129,6 +141,46 @@ CONTROLS = [
     ('history-false-stutter', 'core', 'history_composition.rs',
      'None=>a.after==a.before && a.sent.len()==0 && a.received is None,',
      'None=>a.sent.len()==0 && a.received is None,', 'history_composition', 'concrete_component_step'),
+    ('voter-batch-gap', 'core', 'heartbeat.rs',
+     'if !raft_server_log_index_has_successor(idx) {\n                break;\n            }\n            idx += 1;',
+     'if !raft_server_log_index_has_successor(idx) {\n                break;\n            }\n            idx += 2;',
+     'heartbeat', 'heartbeat_select_payload'),
+    ('voter-batch-end', 'core', 'heartbeat.rs',
+     'raft_server_append_sent_end(prev_log_index,\n                                                           batched);',
+     'raft_server_append_sent_end(prev_log_index, 1);', 'heartbeat', 'heartbeat_select_payload'),
+    ('voter-batch-entry-limit', 'core', 'heartbeat.rs',
+     'idx <= core.raft_log_.last_index() && batched < max_batch_entries',
+     'idx <= core.raft_log_.last_index()', 'heartbeat', 'heartbeat_select_payload'),
+    ('voter-batch-byte-limit', 'core', 'heartbeat.rs',
+     '&& batch_bytes.saturating_add(entry_bytes) > max_batch_bytes', '&& false',
+     'heartbeat', 'heartbeat_select_payload'),
+    ('voter-batch-previous-term', 'core', 'heartbeat.rs',
+     'send.prev_log_term_ = instance.unwrap().term() as u64;', '',
+     'heartbeat', 'heartbeat_tick'),
+    ('voter-batch-credit-at-send', 'core', 'heartbeat.rs',
+     'send.slot_ = slot;  // [fix, F23]',
+     'send.slot_ = slot; core.peers_.accept_through(ord, send.sent_end_index_, false, 0);',
+     'heartbeat', 'heartbeat_tick'),
+    ('voter-batch-credit-past-end', 'core', 'heartbeat.rs',
+     'raft_server_append_acknowledged_through(\n        reply.last_log_index_, sent.end_index_, log_last_index);',
+     'raft_server_append_acknowledged_through(\n        reply.last_log_index_, reply.last_log_index_, log_last_index);',
+     'heartbeat', 'heartbeat_apply_append_reply'),
+    ('voter-batch-partial-credit', 'core', 'heartbeat.rs',
+     'if reply.last_log_index_ < sent.end_index_ {', 'if false {',
+     'heartbeat', 'heartbeat_apply_append_reply'),
+    ('voter-batch-refused-credit', 'core', 'heartbeat.rs',
+     'if !reply.status_ {', 'if false {', 'heartbeat', 'heartbeat_apply_append_reply'),
+    ('follower-previous-entry', 'core', 'node.rs',
+     'let prev_term_ok = leader_prev_log_index == 0 || local_prev_term == leader_prev_log_term;',
+     'let prev_term_ok = true;', 'node', 'append_entries_effect'),
+    ('follower-previous-gap', 'core', 'node.rs',
+     'leader_prev_log_index <= core.raft_log_.last_index() && !compacted_prefix_miss;',
+     '!compacted_prefix_miss;', 'node', 'append_entries_effect'),
+    ('follower-unsaved-entry', 'core', 'output.rs',
+     'self.log_from_ = index;', 'self.log_from_ = if index<u64::MAX {index+1} else {index};',
+     'output', 'CoreOutput::note_log_write'),
+    ('follower-unsaved-batch', 'core', 'output.rs',
+     'log_from_: self.log_from_,', 'log_from_: 0,', 'output', 'CoreOutput::finish_persist'),
     ('term-notice-false-credit', 'core', 'term_refinement.rs',
      'ActionLabel::ShareCommit {commit:0,commit_term:0}', 'ActionLabel::ShareCommit {commit:1,commit_term:0}',
      'term_refinement', 'current_term_notice'),
@@ -148,6 +200,43 @@ def inputs():
                                'scripts/verus/verus_gate.py', 'scripts/upper_check.py',
                                'scripts/upper_protocol_proof.py')]
     return {str(p.relative_to(ROOT)): digest(p) for p in sorted(paths)}
+
+
+# The host half of "no entry counts before its follower saved it". The core
+# proves that the persistence note covers every entry an accepted batch adds
+# (voter_batch_refinement::accepted_batch_is_saved). These functions must write that note
+# to the journal before the reply, in this order.
+SAVE_ORDER = [
+    ('src/durable.rs', 'persist',
+     ('output.take_persist()', 'record.replace_from = Some(note.log_from_);',
+      'for i in note.log_from_..=core.raft_log_.last_index()', 'self.log.journal.persist(raw)?;', 'Ok(())\n')),
+    ('src/runtime.rs', 'finish_output',
+     ('self.disk.persist(&self.core, output, image)?;', 'self.apply_committed_membership()?;', 'self.resolve();')),
+    ('src/runtime.rs', 'step',
+     ('.step_checked(event, &mut output)', 'self.finish_output(&mut output, image)?;', 'Ok(reply)')),
+    ('src/runtime.rs', 'step_member',
+     ('return self.step(event, None);', '.step_from_member(event, &mut output)',
+      'self.finish_output(&mut output, None)?;', 'Ok(reply)')),
+    ('src/runtime.rs', 'inbound',
+     ('Event::RecvAppendEntries {', '.into_append();', 'token.send(Response::Append {')),
+]
+
+
+def function_body(source, name):
+    # Unit test helpers after the first test module may reuse these names.
+    production = source.split('\n#[cfg(test)]\n')[0]
+    found = re.findall(r'^    (?:pub )?fn '+name+r'\(.*?^    }$', production, re.M | re.S)
+    if len(found) != 1:
+        raise RuntimeError('review save order: function '+name)
+    return found[0]
+
+
+def save_order(sources):
+    for name, function, steps in SAVE_ORDER:
+        body = function_body(sources[name], function)
+        places = [body.find(step) for step in steps]
+        if -1 in places or places != sorted(places) or any(body.count(step) != 1 for step in steps[:-1]):
+            raise RuntimeError('review save order: '+name+': '+function)
 
 
 def audit(manifest):
@@ -172,7 +261,10 @@ def audit(manifest):
     callsites = {
         'src/lib.rs': ('mod membership_core;',),
         'src/runtime_membership.rs': ('policy::admit(', 'policy::learner_ready(', 'policy::learner_reply(',
-            'if !status.ready {', 'reply_age_ns: age.map(|a| a.as_nanos())',
+            'if !status.ready {', 'policy::snapshot_required(compacted, p.next, matched, installing_snapshot);',
+            'self.core.snapidx_.max(self.applied.index)', 'compacted,\n            next: p.next,',
+            'installing: installing_snapshot,', '&self.core,\n                next,\n                BATCH_ENTRIES as usize,\n                BATCH_BYTES,',
+            'reply_age_ns: age.map(|a| a.as_nanos())',
             'timeout_ns: self.cfg.election_timeout.as_nanos()', 'admitted: p.admitted,',
             'max_entries: self.cfg.promotion.max_entries,', 'max_bytes: self.cfg.promotion.max_bytes,',
             'self.learner_log.update(&self.core)?;', 'progress.answered = Some(received);',
@@ -181,18 +273,44 @@ def audit(manifest):
             'for index in first..=self.core.commit_index_'),
         'src/runtime.rs': ('.restore_with_membership_history(', 'self.core.observe_term(',
             'self.core.step::<Batch>(', 'output.finish_persist(', 'self.finish_output(&mut output, None)?;',
-            'batching: false,', 'max_batch_entries: 1,'),
+            # Voter batches. The core's send theorem holds for any batch, but
+            # only with a positive entry limit, which wire.rs asserts when it
+            # is compiled. The host keeps the order of the copies and takes each
+            # term as voter_batch_refinement::sent_term describes.
+            'batching: true,', 'max_batch_entries: BATCH_ENTRIES,',
+            'max_batch_bytes: BATCH_BYTES,', 'is_tpc_commit: BATCHABLE,',
+            'Batch::of(send.cmds_, &send.terms_, send.entry_term_);',
+            # A learner does not vouch for its log during an installation, and
+            # no new cut starts between a promotion's admission and its commit.
+            '!policy::confirms_append(accepted, self.maintenance, voter)',
+            'self.core.is_leader_ && self.membership_pending()'),
+        'src/wire.rs': ('BATCH_ENTRIES > 0 && BATCH_BYTES + 32 * BATCH_ENTRIES + 1024 < FRAME_LIMIT',
+            'const BATCHABLE: bool = true;', 'true, BATCHABLE, 0, self.size())',
+            '.map(|(i, c)| (terms.get(i).map_or(entry_term, |t| *t as u64), c))'),
     }
     for name, sites in callsites.items():
         source = (HOST/name).read_text()
         for site in sites:
             if site not in source:
                 raise RuntimeError('review adapter mapping drift: '+name+': '+site)
+    sources = {name: (HOST/name).read_text() for name, _, _ in SAVE_ORDER}
+    save_order(sources)
+    # Negative controls for the order check itself: answering or counting
+    # before the save must be noticed.
+    for name, function, steps in SAVE_ORDER:
+        for step in steps[:-1]:
+            body = function_body(sources[name], function)
+            moved = body.replace(step, '', 1).rstrip()[:-1] + step + '\n    }'
+            try:
+                save_order({**sources, name: sources[name].replace(body, moved, 1)})
+            except RuntimeError:
+                continue
+            raise RuntimeError('save order control was not rejected: '+function+': '+step)
     core_entry = (CORE/'lib.rs').read_text()
     for module in ('membership', 'membership_coupling', 'append_scan', 'append_refinement',
                    'batch_refinement', 'election_refinement', 'response_refinement',
                    'snapshot_refinement', 'configuration_replay', 'send_refinement',
-                   'send_capture', 'term_refinement', 'history_composition'):
+                   'send_capture', 'term_refinement', 'history_composition', 'voter_batch_refinement'):
         if not re.search(r'^pub mod '+module+r';$', core_entry, re.M):
             raise RuntimeError('core proof module omitted: '+module)
     return callsites
@@ -324,7 +442,7 @@ def main():
             if core.returncode or problems:
                 raise RuntimeError(str(problems))
             result = invoke('host', verify + ['--no-cheating', str(HOST/'verification/membership.rs'), *imports])
-            upper.validate_proof(result, minimum=19)
+            upper.validate_proof(result, minimum=21)
 
             def control(item):
                 label, component, file, old, new, module, function = item
