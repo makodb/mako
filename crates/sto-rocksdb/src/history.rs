@@ -1,6 +1,7 @@
 //! Historical reads share the native point and ordered range paths with STO.
 use crate::{distributed::Row, history_core, Database, Error, MakoTimestamp, Result};
 use std::ops::Bound;
+use std::sync::{Arc, Mutex, Weak};
 
 pub(crate) fn stamp(time: MakoTimestamp) -> crate::history_core::Hlc {
     (time.physical_us(), time.logical(), time.origin())
@@ -17,6 +18,46 @@ pub(crate) const CUTOFF_RECEIPT: &[u8] = &[0, 17];
 pub type Mark = (MakoTimestamp, u64);
 pub type Evidence = (Mark, Option<(u64, [u8; 32])>);
 
+/// Only explicitly retained native reads have a pin. Current reads use
+/// their RocksDB sequence, historical ones need that sequence *and* a
+/// timestamp. Cloning a cursor shares its pin until the last reader exits.
+pub(crate) struct Pin {
+    pub time: MakoTimestamp,
+    pub read_at: Option<MakoTimestamp>,
+    pub epoch: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct Pins(Mutex<Vec<Weak<Pin>>>);
+
+impl Pins {
+    pub fn register(&self, pin: Pin, check: impl FnOnce() -> Result<()>) -> Result<Arc<Pin>> {
+        let mut pins = crate::mutex(&self.0);
+        check()?;
+        if pins.len() == pins.capacity() {
+            pins.retain(|p| p.strong_count() != 0);
+        }
+        let pin = Arc::new(pin);
+        pins.push(Arc::downgrade(&pin));
+        Ok(pin)
+    }
+
+    fn oldest(&self, epoch: u64) -> Option<MakoTimestamp> {
+        let mut pins = crate::mutex(&self.0);
+        let mut oldest: Option<MakoTimestamp> = None;
+        pins.retain(|weak| {
+            let Some(pin) = weak.upgrade() else {
+                return false;
+            };
+            if epoch == pin.epoch {
+                oldest = Some(oldest.map_or(pin.time, |t| t.min(pin.time)));
+            }
+            true
+        });
+        oldest
+    }
+}
+
 pub(crate) fn evidence(rocks: &crate::layout::Store) -> Result<Evidence> {
     use mako_rocksdb_store::Blobs;
     let mark = rocks.history_mark();
@@ -29,6 +70,25 @@ pub(crate) fn evidence(rocks: &crate::layout::Store) -> Result<Evidence> {
         _ => return Err(Error::Corruption("missing or invalid native history receipt".into())),
     };
     Ok((mark, receipt))
+}
+
+/// A native marker precedes every physical low, including on restart and
+/// on the recipient of a checkpoint. Compare the original entry whenever
+/// it has not already been folded into an authenticated checkpoint.
+pub(crate) fn validate_native(rocks: &crate::layout::Store, head: crate::Position) -> Result<()> {
+    let ((cutoff, index), receipt) = evidence(rocks)?;
+    if let Some((term, hash)) = receipt {
+        if cutoff.is_zero()
+            || index > head.index
+            || term == 0
+            || term > head.term
+            || (index >= crate::recovery::receipt_base(rocks, head, false)?
+                && crate::recovery::fingerprint(rocks, index)? != (term, hash))
+        {
+            return Err(Error::Corruption("invalid native history authority".into()));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn decode_mark(
@@ -106,6 +166,26 @@ pub(crate) fn valid_bound(key: &[u8]) -> bool {
 }
 
 impl Database {
+    pub fn oldest_native_read(&self) -> Option<MakoTimestamp> {
+        let epoch = self.read_epoch.load(std::sync::atomic::Ordering::Acquire);
+        self.pins.oldest(epoch)
+    }
+
+    // The leader accounts for its pins in the ordered decision. A follower
+    // may already be serving an older view. Record the same logical cutoff,
+    // but keep the physical low strictly below the first timestamp it needs
+    // (the native low is the successor of the logical cutoff). Read the
+    // published mark *before* inspecting pins. Registration rechecks that
+    // mark under the same lock, so a late arrival cannot miss an advance.
+    pub(crate) fn native_refresh_limit(&self, cutoff: MakoTimestamp) -> MakoTimestamp {
+        choose_cutoff(
+            MakoTimestamp::ZERO,
+            Some(cutoff),
+            None,
+            self.oldest_native_read(),
+        )
+    }
+
     pub fn history_mark(&self) -> Mark {
         self.rocks().history_mark()
     }

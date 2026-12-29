@@ -279,6 +279,9 @@ impl Startup {
             parsed.insert("sharding", doc! {"clusterRole":"shardsvr"});
         }
         if let Some(peer) = &shard_peer {
+            if parameters.contains_key(crate::parameters::HISTORY) {
+                return Err(crate::parameters::SHARDED_HISTORY.into());
+            }
             if peer.config != shard_server || (!shard_server && router.is_none()) {
                 return Err("use --makoConfig on a shard server or --makoShard on a router".into());
             }

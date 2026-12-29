@@ -51,7 +51,7 @@ pub struct Batch<'a> {
 enum Source {
     /// Only new positions emit rows. Earlier receipts are checked first.
     Log,
-    History(MakoTimestamp),
+    History(MakoTimestamp, Option<u64>),
     /// Participant that already owns the certified STO locks.
     Reserved,
     /// Direct replay and initial page loads take their own reservations.
@@ -299,6 +299,15 @@ impl Database {
         decode_clock(self.rocks().get(CLOCK)?)
     }
 
+    /// Current upper bound for a native state machine's history command.
+    pub fn native_clock(&self) -> Result<MakoTimestamp> {
+        self.ensure_serving()?;
+        if self.distributed {
+            return Err(Error::InvalidState("expected a native database"));
+        }
+        self.row_clock()
+    }
+
     /// Called with new admissions paused. A worker can retain its original
     /// reservation past the durable Complete record until its exact install.
     pub fn history_idle(&self) -> bool {
@@ -334,15 +343,41 @@ impl Database {
         // A settings-only entry also consumes the first log position.
         // Leave it available until the whole source has been verified.
         self.ensure_import_complete()?;
-        self.apply_external(Source::History(cutoff), Some(prefix), &[], metadata)
+        self.apply_external(Source::History(cutoff, None), Some(prefix), &[], metadata)
+    }
+
+    /// Native ordered redo. The owner serializes admissions and uses request
+    /// sequence numbers drawn from the next log index for this one client.
+    /// Its old installation receipts are private, not client retry records.
+    pub fn record_native_history(
+        &self,
+        prefix: &Prefix,
+        cutoff: MakoTimestamp,
+        client: u64,
+    ) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        if cutoff.is_zero() || cutoff > self.native_clock()? {
+            return Err(Error::Corruption("invalid native history cutoff".into()));
+        }
+        self.apply_external(
+            Source::History(cutoff, Some(client)),
+            Some(prefix),
+            &[],
+            &vec![],
+        )
     }
 
     /// One MANIFEST sync per family can take much longer than the ordered
     /// batch. Lease this generation and allow foreground apply to continue.
     pub fn refresh_history(&self) -> Result<()> {
-        self.ensure_distributed()?;
-        self.rocks()
-            .refresh_changed()
+        self.ensure_serving()?;
+        let rocks = self.rocks();
+        let mut cutoff = rocks.cutoff();
+        if !self.distributed {
+            cutoff = self.native_refresh_limit(cutoff);
+        }
+        rocks
+            .refresh_changed(cutoff)
             .inspect_err(|_| self.fence())?;
         Ok(())
     }
@@ -350,7 +385,7 @@ impl Database {
     /// A background flush needs only a lease on the current generation.
     /// It makes no claim about a backup boundary or concurrent writes.
     pub fn flush_history(&self) -> Result<()> {
-        self.ensure_distributed()?;
+        self.ensure_serving()?;
         self.rocks().native.flush_history(crate::layout::META)?;
         Ok(())
     }
@@ -547,7 +582,7 @@ impl Database {
         }
         let cutoff = rocks.cutoff();
         if duplicate == Some(true) {
-            if let Source::History(next) = source {
+            if let Source::History(next, _) = source {
                 if next > cutoff || (previous == Some(old) && next != cutoff) {
                     return Err(Error::Corruption("conflicting repeated cutoff".into()));
                 }
@@ -587,7 +622,7 @@ impl Database {
         let mut published = Vec::new();
         let mut clock = decode_clock(rocks.get(CLOCK)?)?;
         let mut advance = None;
-        if let Source::History(next) = source {
+        if let Source::History(next, _) = source {
             if !crate::history::accept_cutoff(cutoff, next, None) {
                 return Err(Error::Corruption(
                     "invalid or regressing history cutoff".into(),
@@ -778,12 +813,31 @@ impl Database {
         if fault == crate::ApplyFault::BeforeBatch as u8 {
             return Err(Error::Storage("injected before external batch".into()));
         }
-        rocks.write_rows(&writes, &ops)?;
+        if let Source::History(_, Some(client)) = source {
+            // The serialized submitter draws its next sequence from the
+            // log head. Bootstrap and other clients have distinct IDs.
+            self.retain_pending_receipt()?;
+            let sequence = previous.expect("validated history position").index;
+            let start = outcome_key(crate::RequestId {
+                client,
+                sequence: 0,
+            });
+            let end = outcome_key(crate::RequestId { client, sequence });
+            let markers = batch
+                .iter()
+                .map(|(k, v)| (k.as_slice(), v.as_deref().expect("native history marker")))
+                .collect::<Vec<_>>();
+            rocks
+                .native
+                .prune_metadata(crate::layout::META, &[(&start, &end)], &markers)?;
+        } else {
+            rocks.write_rows(&writes, &ops)?;
+        }
         #[cfg(feature = "test-hooks")]
         if fault == crate::ApplyFault::AfterBatch as u8 {
             return Err(Error::Storage("injected ambiguous external batch".into()));
         }
-        if let Source::History(next) = source {
+        if let Source::History(next, _) = source {
             rocks.publish_history((next, previous.expect("validated history position").index))?;
         }
         if let Some((next, epoch)) = advance {

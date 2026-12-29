@@ -17,6 +17,7 @@ const VERSION: u8 = 1;
 // Rebuilding a legacy _id tree must never visit the live record, locator,
 // incarnation or revision prefixes that share its storage namespace.
 const INDEX_ONLY: u8 = 2;
+const RETRY_ONLY: u8 = 3;
 
 pub(super) fn trees(meta: &Collection) -> impl Iterator<Item = &[u8; 12]> {
     std::iter::once(&meta.id)
@@ -34,6 +35,14 @@ fn invalid() -> Error {
 }
 
 impl DocumentTransaction<'_> {
+    pub(super) fn retire_statements(&mut self, id: &[u8; 12]) -> Result<()> {
+        let mut start = vec![RETRY_ONLY];
+        start.extend(identifier_index::prefix(retry::STATEMENT, id));
+        self.inner
+            .put(self.table, &identifier_index::prefix(2, id), &start)?;
+        Ok(())
+    }
+
     pub(super) fn retire_identifier_tree(&mut self, id: &[u8; 12]) -> Result<()> {
         let mut start = vec![INDEX_ONLY];
         start.extend(identifier_index::prefix(INDEX_KINDS[0], id));
@@ -56,6 +65,7 @@ impl DocumentTransaction<'_> {
         let kinds = match version {
             VERSION => KINDS.as_slice(),
             INDEX_ONLY => INDEX_KINDS.as_slice(),
+            RETRY_ONLY => &[retry::STATEMENT],
             _ => return Err(invalid()),
         };
         let mut start = if resume.is_empty() {

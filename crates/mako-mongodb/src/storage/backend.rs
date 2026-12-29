@@ -1,6 +1,7 @@
 //! Storage handles used by document execution. The production implementation
 //! retains STO certification and durable application; the optional memory
 //! implementation exercises the same callers without filesystem I/O.
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{path::Path, sync::Arc};
 use sto_rocksdb::{BlockLayout, Command, Error, Position, RequestId, Result};
 
@@ -13,7 +14,7 @@ pub(super) use overlay::View;
 mod tests;
 
 const TABLE: &str = "mako.mongodb.v1";
-const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
+pub(super) const LOCAL_CLIENT: u64 = 0x4d4f4e474f303031;
 
 pub(crate) enum Database {
     Rocks(Arc<Rocks>),
@@ -24,6 +25,30 @@ pub(crate) enum Database {
 pub(crate) struct Rocks {
     db: Arc<sto_rocksdb::Database>,
     group: Option<raft::Group>,
+    redo_bytes: Arc<AtomicU64>,
+}
+
+impl Rocks {
+    // The small metadata family can pin shared WALs for many full row
+    // memtables. Use the applied redo size as a local pressure signal.
+    // Quiet databases get the periodic flush instead of many tiny SSTs.
+    pub(super) fn flush_history_if_due(&self, periodic: bool) -> Result<()> {
+        const FLUSH_BYTES: u64 = 128 << 20;
+        if periodic || self.redo_bytes.load(Ordering::Relaxed) >= FLUSH_BYTES {
+            if self.group.is_none() {
+                // A standalone store has no journal checkpoint worker. Fold
+                // up to the durable mark even if the process stopped just
+                // after publishing it and has had no new writes since.
+                let (_, index) = self.db.history_mark();
+                self.db.compact_receipts(Position { index, term: 1 })?;
+            }
+            let bytes = self.redo_bytes.swap(0, Ordering::Relaxed);
+            self.db.flush_history().inspect_err(|_| {
+                self.redo_bytes.fetch_add(bytes, Ordering::Relaxed);
+            })?;
+        }
+        Ok(())
+    }
 }
 
 impl std::ops::Deref for Rocks {
@@ -113,6 +138,7 @@ impl Database {
             Self::Rocks(Arc::new(Rocks {
                 db: database,
                 group: None,
+                redo_bytes: Default::default(),
             })),
             table,
         ))
@@ -439,9 +465,10 @@ impl Transaction<'_> {
 
     pub(crate) fn capture_read_snapshot(&mut self) -> Result<ReadSnapshot> {
         match &mut self.inner {
-            TransactionKind::Rocks { transaction, .. } => {
-                transaction.capture_read_snapshot().map(ReadSnapshot::Rocks)
-            }
+            TransactionKind::Rocks { transaction, .. } => transaction
+                .capture_read_snapshot()?
+                .pin_native()
+                .map(ReadSnapshot::Rocks),
             #[cfg(any(test, feature = "test-memory"))]
             TransactionKind::Memory(transaction) => transaction
                 .capture_read_snapshot()
@@ -548,6 +575,9 @@ impl Transaction<'_> {
                         return Err(error);
                     }
                     prepared.complete_applied()?;
+                    database
+                        .redo_bytes
+                        .fetch_add(bytes.len() as u64, Ordering::Relaxed);
                 }
                 Ok::<(), Error>(())
             }

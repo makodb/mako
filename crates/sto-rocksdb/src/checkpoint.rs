@@ -456,6 +456,7 @@ impl Database {
                     "checkpoint regresses history cutoff".into(),
                 ));
             }
+            self.retain_pending_receipt()?;
             rocks.activate_history(rocks.history_mark())?;
             self.retain_database_id(&rocks)?;
             let generation = required_u64(rocks.get(GENERATION)?, "checkpoint generation")?;
@@ -476,6 +477,7 @@ impl Database {
             );
             mutex(&self.retired).push(old);
             self.epoch.store(epoch, Ordering::Release);
+            self.read_epoch.store(epoch, Ordering::Release);
             self.opened_at.store(expected.index, Ordering::Relaxed);
             self.range.generation.store(generation, Ordering::Release);
             mutex(&self.metadata).clear();
@@ -625,6 +627,9 @@ pub(crate) fn validate_contents(
     }
     required_u64(rocks.get(GENERATION)?, "checkpoint generation")?;
     crate::recovery::database_id(rocks)?;
+    if !distributed {
+        crate::history::validate_native(rocks, position)?;
+    }
     if distributed && crate::distributed::read_import(rocks)?.is_some() {
         return Err(Error::Corruption(
             "checkpoint contains an incomplete initial import".into(),

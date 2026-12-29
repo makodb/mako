@@ -103,7 +103,8 @@ pub(crate) struct Node {
     log_term: std::sync::atomic::AtomicI64,
     pub(crate) oplog: oplog::State,
     pub(crate) participants: participant::Registry,
-    pub(crate) history: Arc<crate::storage::history::History>,
+    #[cfg(any(test, feature = "test-memory"))]
+    pub(crate) history: crate::storage::history::History,
     pub(crate) metrics: metrics::Metrics,
     defaults: Mutex<defaults::Defaults>,
     pub(crate) query_settings: crate::query_settings::Catalog,
@@ -228,7 +229,8 @@ impl Node {
             log_term: std::sync::atomic::AtomicI64::new(0),
             oplog: oplog::State::new(store, oplog),
             participants: participant::Registry::default(),
-            history: store.replica_history(&limits),
+            #[cfg(any(test, feature = "test-memory"))]
+            history: Default::default(),
             metrics: metrics::Metrics::default(),
             defaults: Mutex::default(),
             query_settings: Default::default(),

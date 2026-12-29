@@ -23,7 +23,9 @@ const LOG_LEVEL: &str = "logLevel";
 const COMPONENTS: &str = "logComponentVerbosity";
 const NO_TABLE_SCAN: &str = "notablescan";
 const LIFETIME: &str = "transactionLifetimeLimitSeconds";
-const HISTORY: &str = "minSnapshotHistoryWindowInSeconds";
+pub(crate) const HISTORY: &str = "minSnapshotHistoryWindowInSeconds";
+pub(crate) const SHARDED_HISTORY: &str =
+    "minSnapshotHistoryWindowInSeconds requires a single database or replica set";
 const DRIFT: &str = "maxAcceptableLogicalClockDriftSecs";
 const PROMOTION_BYTES: &str = "makoRaftPromotionMaxBytes";
 const PROMOTION_ENTRIES: &str = "makoRaftPromotionMaxEntries";
@@ -702,6 +704,16 @@ impl Parameters {
                     format!("attempted to set unrecognized parameter [{name}], use help:true to see options "),
                 ));
             };
+            if key == HISTORY
+                && self.store.upgrade().is_some_and(|store| {
+                    store
+                        .replica
+                        .get()
+                        .is_some_and(|node| node.shard_peer.is_some())
+                })
+            {
+                return Err(Error::new(72, "InvalidOptions", SHARDED_HISTORY));
+            }
             if let Some(old) = settings.insert(key, field.value.as_ref()) {
                 let mut message = format!(
                     "attempted to set parameter [{name}] twice in the same setParameter command, once to value: ["

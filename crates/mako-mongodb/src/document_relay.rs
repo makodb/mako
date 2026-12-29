@@ -1,7 +1,7 @@
-//! Send the already-evaluated terminal output to the current primary.
+//! Send terminal output or session activity to the current primary.
 //! Only Linux voters with a fixed loopback mapping share this local socket.
-//! It accepts a new anonymous snapshot and a single $merge or $out stage,
-//! never a client command or an arbitrary pathname.
+//! It accepts a new anonymous snapshot and a single $merge or $out stage
+//! or a bounded session refresh, never a client command or arbitrary path.
 use super::{
     out::{Destination, Target},
     Engine,
@@ -10,7 +10,7 @@ use crate::{
     catalog::Snapshot,
     error::{Error, Result},
     replica::Node,
-    storage::{DocumentTransaction, Store},
+    storage::{DocumentTransaction, Store, Worker},
 };
 use bson::{doc, Document};
 use std::{
@@ -119,6 +119,41 @@ fn serve(stream: &UnixStream, engine: &Engine) -> Result<()> {
         if request.get_i64("term") != Ok(node.log_term()) {
             return Err(unavailable(io::ErrorKind::NotConnected.into()));
         }
+        if let Some(uses) = request.get("sessionUses") {
+            let batch = uses
+                .as_array()
+                .filter(|rows| {
+                    request.len() == 2
+                        && (1..=crate::session_cache::RELAY_BATCH).contains(&rows.len())
+                })
+                .ok_or_else(invalid)?;
+            // Only the primary assigns lastUse. Acknowledge the batch
+            // after the parent TTL rows have committed through Raft.
+            store.ensure_sessions_index(&mut worker, engine.parameters.sessions.timeout_minutes)?;
+            store.transaction(&mut worker, |tx| {
+                node.check_writable_term()?;
+                let now = bson::DateTime::now();
+                for record in batch {
+                    let r = record
+                        .as_document()
+                        .filter(|d| d.len() == 2)
+                        .ok_or_else(invalid)?;
+                    let source = r.get("_id").ok_or_else(invalid)?;
+                    let id = crate::session::Id::parse_at(source, "_id")?.parent();
+                    if source.as_document() != Some(&id.to_document()) {
+                        return Err(invalid());
+                    }
+                    let user = match r.get("user") {
+                        Some(bson::Bson::Null) => None,
+                        Some(bson::Bson::String(s)) => Some(s.as_str()),
+                        _ => return Err(invalid()),
+                    };
+                    tx.refresh_session(&id, now, user)?;
+                }
+                Ok(())
+            })?;
+            return Ok(doc! {"ok":1.0});
+        }
         if let Ok(nanos) = request.get_i64("budget") {
             let budget = Duration::from_nanos(u64::try_from(nanos).map_err(|_| invalid())?);
             crate::operation::set_deadline(Instant::now().checked_add(budget));
@@ -138,6 +173,24 @@ fn serve(stream: &UnixStream, engine: &Engine) -> Result<()> {
         Err(error) => error.response(),
     };
     transport::send(stream, &reply)
+}
+
+pub(super) fn refresh_sessions(
+    store: &Store,
+    worker: &mut Worker,
+    batch: Vec<Document>,
+) -> Result<()> {
+    let node = store.replica.get().ok_or_else(invalid)?;
+    let _term = crate::replica::Scope::enter(node);
+    let (endpoint, term) = node.output_primary()?;
+    Prepared {
+        endpoint,
+        term,
+        key: store.read_transaction(worker, |tx| tx.primary_output_key())?,
+        request: doc! {"term":term, "sessionUses":batch},
+    }
+    .exchange(None)?;
+    Ok(())
 }
 
 pub(super) struct Prepared {
@@ -212,7 +265,11 @@ impl Prepared {
         if let Some(file) = file {
             transport::send_file(&stream, file).map_err(unavailable)?;
         }
-        transport::wait(&stream)?;
+        // Maintenance has no client deadline. Keep the socket's own
+        // bounded read timeout so a paused peer cannot stop shutdown.
+        if !self.request.contains_key("sessionUses") {
+            transport::wait(&stream)?;
+        }
         let reply = transport::receive(&stream)?;
         if reply.get_f64("ok") != Ok(1.0) {
             return Err(Error::from_primary(reply));

@@ -52,6 +52,11 @@ impl DocumentTransaction<'_> {
         let metadata = self.metadata("config", "system.sessions", true)?.unwrap();
         if let Some((key, previous)) = self.lookup_record(&metadata, &identifier)? {
             let old = decode_document(previous)?;
+            // A member refresh may have committed while the local periodic
+            // pass waited for the write gate. Never move lastUse backwards.
+            if old.get_datetime("lastUse").is_ok_and(|last| *last >= now) {
+                return Ok(());
+            }
             let mut new = old.clone();
             new.insert("lastUse", now);
             let bytes = crate::codec::encode(&new)?;

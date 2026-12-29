@@ -351,16 +351,16 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 42 accounting units across 4,816 owned source files:
-**872,149 nonblank lines**
-and 942,699 physical lines including blanks. Excluded
+Counted 42 accounting units across 4,817 owned source files:
+**874,241 nonblank lines**
+and 944,853 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-mongodb` | 196,205 | 178,626 | 17,339 | 0 | 240 | 0 | 6 / 0 | 1,131 |
+| `mako-mongodb` | 197,993 | 179,268 | 18,485 | 0 | 240 | 0 | 6 / 0 | 1,131 |
 | `mako-mongodb-calendar` | 1,417 | 1,369 | 0 | 0 | 48 | 0 | 0 / 1 | 29 |
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
@@ -397,10 +397,10 @@ and 942,699 physical lines including blanks. Excluded
 | `sto-core` | 39,914 | 25,053 | 12,662 | 1,294 | 905 | 0 | 0 / 9 | 911 |
 | `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 11,735 | 7,516 | 3,804 | 415 | 0 | 0 | 2 / 3 | 275 |
+| `sto-rocksdb` | 12,039 | 7,820 | 3,804 | 415 | 0 | 0 | 2 / 3 | 284 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **872,149** | **362,828** | **335,904** | **51,009** | **122,292** | **116** | | |
+| **Total** | **874,241** | **363,774** | **337,050** | **51,009** | **122,292** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -486,9 +486,9 @@ This table uses the Source category, so inline tests and proofs remain included.
 
 | File | Nonblank lines |
 | --- | ---: |
-| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,717 |
+| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,718 |
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
-| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,816 |
+| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,880 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
 | [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 3,383 |
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |

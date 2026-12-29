@@ -170,10 +170,20 @@ pub(crate) struct Adapter {
     pub lock_class: LockClass,
     pub range: Arc<RangeState>,
     pub epoch: Arc<AtomicU64>,
+    pub read_epoch: Arc<AtomicU64>,
     pub writers: Arc<RangeLock>,
     pub scanner: Arc<RangeLock>,
 }
 impl Adapter {
+    fn epoch(&self, snapshot_read: bool) -> u64 {
+        let epoch = if snapshot_read {
+            &self.read_epoch
+        } else {
+            &self.epoch
+        };
+        epoch.load(Ordering::Acquire)
+    }
+
     pub(crate) fn range_locks(range: &Arc<RangeState>) -> (Arc<RangeLock>, Arc<RangeLock>) {
         (
             Arc::new(RangeLock {
@@ -251,7 +261,7 @@ impl TObject for Adapter {
         mut item: PreflightItem<'_, Self>,
         cx: &mut LockContext<'_>,
     ) -> std::result::Result<Held, PrepareError> {
-        if item.local().epoch != self.epoch.load(Ordering::Acquire) {
+        if item.local().epoch != self.epoch(item.local().snapshot_read) {
             return Err(Conflict::ReadValidation.into());
         }
         // Snapshot readers serialize at begin(), when the committed native
@@ -328,7 +338,7 @@ impl TObject for Adapter {
         if let Held::Range(token) = held {
             cx.guard(token)?;
         }
-        if observed.epoch != self.epoch.load(Ordering::Acquire)
+        if observed.epoch != self.epoch(observed.snapshot_read)
             || (!observed.snapshot_read
                 && self.range.generation.load(Ordering::Acquire) != observed.version)
         {
@@ -348,7 +358,7 @@ impl TObject for Adapter {
         held: &Held,
         cx: &ValidationContext<'_>,
     ) -> std::result::Result<(), CheckError> {
-        if observed.epoch != self.epoch.load(Ordering::Acquire) {
+        if observed.epoch != self.epoch(observed.snapshot_read) {
             return Err(Conflict::ReadValidation.into());
         }
         match (&observed.meta, held) {
@@ -403,7 +413,7 @@ impl TObject for Adapter {
 }
 impl Adapter {
     fn validate_unlocked(&self, observed: &Observation) -> std::result::Result<(), CheckError> {
-        let valid = observed.epoch == self.epoch.load(Ordering::Acquire)
+        let valid = observed.epoch == self.epoch(observed.snapshot_read)
             && if observed.snapshot_read {
                 true
             } else if let Some(meta) = &observed.meta {
@@ -442,7 +452,7 @@ impl Worker {
     }
 
     fn begin_mode(&mut self, snapshot_read: bool) -> Result<Transaction<'_>> {
-        let (snapshot, position, epoch) = self.db.snapshot()?;
+        let (snapshot, position, epoch) = self.db.snapshot_for(snapshot_read)?;
         let data_generation = required_u64(snapshot.get(GENERATION)?, "snapshot generation")?;
         let txn = self.core.begin().map_err(core)?;
         Ok(Transaction {
@@ -468,6 +478,88 @@ pub struct ReadSnapshot {
     snapshot: Arc<Snapshot>,
     position: Position,
     epoch: u64,
+    pin: Option<Arc<crate::history::Pin>>,
+}
+
+impl ReadSnapshot {
+    /// Register the committed sequence for an application retaining a
+    /// native read between requests. Nested readers share the same lease.
+    pub fn pin_native(mut self) -> Result<Self> {
+        if self.db.distributed {
+            return Err(Error::InvalidState("expected a native database"));
+        }
+        if self.pin.is_none() {
+            let time =
+                crate::distributed::decode_clock(self.snapshot.get(crate::distributed::CLOCK)?)?;
+            let pin = crate::history::Pin {
+                time,
+                read_at: None,
+                epoch: self.epoch,
+            };
+            self.pin = Some(self.db.pins.register(pin, || Ok(()))?);
+        }
+        Ok(self)
+    }
+
+    /// Select the most recent retained version of an application marker
+    /// matching the predicate. Subsequent streaming reads use that commit's
+    /// HLC for *every* key, including metadata stored in the row family.
+    pub fn select_version(
+        &mut self,
+        table: u64,
+        marker: &[u8],
+        limit: usize,
+        mut select: impl FnMut(MakoTimestamp, &[u8]) -> Result<bool>,
+    ) -> Result<bool> {
+        if self.db.distributed || marker.len() > MAX_KEY_BYTES || limit == 0 || self.historical() {
+            return Err(Error::InvalidState("invalid native snapshot selection"));
+        }
+        let mut upper = marker.to_vec();
+        upper.push(0);
+        let (native, name) = self.snapshot.native_family(table)?;
+        let mut found = None;
+        let mut remaining = limit;
+        native.scan_versions::<Error>(name, marker, Some(&upper), |_, bytes, suffix| {
+            let row = self
+                .snapshot
+                .decode_entry(bytes, MakoTimestamp::MAX, suffix)?;
+            let time = row.time.timestamp();
+            if time < self.snapshot.cutoff {
+                return Ok(false);
+            }
+            if let Some(value) = row.value {
+                if select(time, value)? {
+                    found = Some(time);
+                    return Ok(false);
+                }
+            }
+            remaining -= 1;
+            Ok(remaining != 0)
+        })?;
+        let Some(time) = found else {
+            return Ok(false);
+        };
+        let pin = crate::history::Pin {
+            time,
+            read_at: Some(time),
+            epoch: self.epoch,
+        };
+        self.pin = Some(self.db.pins.register(pin, || {
+            let current = self.db.history_cutoff();
+            crate::history::check_read(current, time)?;
+            if current == time && self.snapshot.cutoff != current {
+                // The anchor now needs the exact-cutoff read path. Reacquire
+                // a snapshot whose boundary reflects that publication.
+                return Err(Error::Conflict);
+            }
+            Ok(())
+        })?);
+        Ok(true)
+    }
+
+    pub fn historical(&self) -> bool {
+        self.pin.as_ref().is_some_and(|pin| pin.read_at.is_some())
+    }
 }
 
 impl Database {
@@ -483,13 +575,14 @@ impl Database {
         if marker.len() > MAX_KEY_BYTES {
             return Err(Error::TooLarge);
         }
-        let (snapshot, position, epoch) = self.snapshot()?;
+        let (snapshot, position, epoch) = self.snapshot_for(true)?;
         let value = snapshot.read(table, marker, MakoTimestamp::MAX)?.value;
         let view = ReadSnapshot {
             db: Arc::clone(self),
             snapshot,
             position,
             epoch,
+            pin: None,
         };
         Ok((view, position, value))
     }
@@ -524,6 +617,7 @@ impl<'worker> Transaction<'worker> {
             snapshot: Arc::clone(&self.snapshot),
             position: self.position,
             epoch: self.epoch,
+            pin: None,
         }))
     }
 
@@ -564,12 +658,13 @@ impl<'worker> Transaction<'worker> {
         self.read_snapshot.is_some()
     }
 
-    fn streaming_snapshot(&self) -> Arc<Snapshot> {
-        Arc::clone(
-            self.read_snapshot
-                .as_ref()
-                .map_or(&self.snapshot, |view| &view.snapshot),
-        )
+    fn streaming_snapshot(&self) -> (Arc<Snapshot>, MakoTimestamp) {
+        if let Some(view) = &self.read_snapshot {
+            let at = view.pin.as_ref().and_then(|pin| pin.read_at);
+            (Arc::clone(&view.snapshot), at.unwrap_or(MakoTimestamp::MAX))
+        } else {
+            (Arc::clone(&self.snapshot), MakoTimestamp::MAX)
+        }
     }
     fn ensure_row(&mut self, table: u64, key: &[u8]) -> Result<Key> {
         let result = self.load_row(table, key);
@@ -772,9 +867,9 @@ impl<'worker> Transaction<'worker> {
             if key.len() > MAX_KEY_BYTES {
                 return Err(Error::TooLarge);
             }
-            let snapshot = self.streaming_snapshot();
+            let (snapshot, at) = self.streaming_snapshot();
             self.range(true, false)?;
-            Ok(snapshot.read(table, key, MakoTimestamp::MAX)?.value)
+            Ok(snapshot.read(table, key, at)?.value)
         })();
         if result.is_err() {
             self.failed = true;
@@ -805,16 +900,11 @@ impl<'worker> Transaction<'worker> {
             {
                 return Err(Error::TooLarge);
             }
-            let snapshot = self.streaming_snapshot();
+            let (snapshot, at) = self.streaming_snapshot();
             self.range(true, false)?;
-            snapshot.visit(
-                table,
-                start,
-                end,
-                reverse,
-                MakoTimestamp::MAX,
-                |key, row| Ok(row.value.is_none_or(|value| visitor(key, value))),
-            )?;
+            snapshot.visit(table, start, end, reverse, at, |key, row| {
+                Ok(row.value.is_none_or(|value| visitor(key, value)))
+            })?;
             Ok(())
         })();
         if result.is_err() {
@@ -947,6 +1037,7 @@ impl<'worker> Transaction<'worker> {
             read_only: !self.writes,
             bytes: None,
             command_hash: None,
+            receipt: None,
             vote: None,
             submitted: false,
             certified: false,
@@ -963,6 +1054,7 @@ pub struct Prepared<'worker> {
     submitted: bool,
     certified: bool,
     command_hash: Option<[u8; 32]>,
+    receipt: Option<Arc<crate::database::Receipt>>,
     vote: Option<CommitTime>,
 }
 impl Prepared<'_> {
@@ -1018,9 +1110,7 @@ impl Prepared<'_> {
     fn seal(&mut self, time: CommitTime, limit: usize) -> Result<()> {
         // A retired deletion no longer supplies its own dependency. This
         // check still runs under the original row locks before the first vote.
-        if self.db.distributed
-            && !crate::history::above_cutoff(self.db.history_cutoff(), time.timestamp())
-        {
+        if !crate::history::above_cutoff(self.db.history_cutoff(), time.timestamp()) {
             return Err(Error::StaleCommitTime);
         }
         let mut mutations = Vec::new();
@@ -1112,6 +1202,27 @@ impl Prepared<'_> {
     pub fn mark_submitted(&mut self) -> Result<()> {
         self.core.mark_submitted().map_err(core)?;
         self.submitted = true;
+        Ok(())
+    }
+
+    /// Native ordered history assumes a single submitting writer. Hold the
+    /// confirmed installation evidence until that writer completes, even if
+    /// a subsequent leader has already advanced history in the meantime.
+    pub fn retain_native_receipt(&mut self) -> Result<()> {
+        let mut pending = crate::mutex(&self.db.pending_receipt);
+        if self.db.distributed
+            || self.command_hash.is_none()
+            || self.submitted
+            || pending.strong_count() != 0
+        {
+            return Err(Error::InvalidState("expected one certified native writer"));
+        }
+        let held = Arc::new(crate::database::Receipt {
+            request: self.request,
+            bytes: Default::default(),
+        });
+        *pending = Arc::downgrade(&held);
+        self.receipt = Some(held);
         Ok(())
     }
     pub fn mark_unknown(&mut self) -> Result<()> {
@@ -1216,7 +1327,7 @@ impl Prepared<'_> {
             .ok_or(Error::InvalidState("missing decided command"))?;
         let outcome = self
             .db
-            .matching_outcome(self.request, hash)?
+            .matching_outcome(self.request, hash, self.receipt.as_deref())?
             .ok_or(Error::InvalidState("request not applied"))?;
         self.core.complete_applied().map_err(core)?;
         self.submitted = false;

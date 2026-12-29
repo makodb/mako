@@ -173,7 +173,10 @@ impl Store {
         let view = &pending.view;
         let mut tx = worker.begin_snapshot_read()?;
         tx.replace_read_snapshot(Some(view.snapshot.clone()))?;
-        if !view.writes.is_empty() && tx.position() != view.position {
+        // A time-selected view can have been acquired at this very
+        // position and still expose an older generation of every key.
+        let historical = matches!(&view.snapshot, backend::ReadSnapshot::Rocks(snapshot) if snapshot.historical());
+        if !view.writes.is_empty() && (historical || tx.position() != view.position) {
             for key in view.writes.keys().chain(&view.catalogs) {
                 crate::session_cache::check_interrupt()?;
                 // Each collection's revision is a publication stamp. Two

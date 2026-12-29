@@ -13,6 +13,7 @@ pub(crate) struct Registry {
 
 pub(crate) struct Participant {
     highest: Option<i64>,
+    term: i64,
     state: State,
     touched: Instant,
 }
@@ -61,6 +62,7 @@ impl Registry {
         Ok(Arc::clone(entries.entry(id.clone()).or_insert_with(|| {
             Arc::new(Mutex::new(Participant {
                 highest: None,
+                term: 0,
                 state: State::Retryable,
                 touched: Instant::now(),
             }))
@@ -101,11 +103,19 @@ impl Registry {
             .map_err(|_| poisoned())?
             .retain(|_, entry| {
                 Arc::strong_count(entry) > 1
-                    || entry
-                        .try_lock()
-                        .map_or(true, |p| p.touched.elapsed() < timeout)
+                    || entry.try_lock().map_or(true, |p| {
+                        matches!(p.state, State::Open(_)) || p.touched.elapsed() < timeout
+                    })
             });
         Ok(())
+    }
+
+    pub(crate) fn contains(&self, id: &Id) -> Result<bool> {
+        Ok(self
+            .entries
+            .lock()
+            .map_err(|_| poisoned())?
+            .contains_key(id))
     }
 }
 
@@ -132,18 +142,18 @@ impl Participant {
         }
     }
 
-    fn load(&mut self, store: &Store, worker: &mut Worker, id: &Id) -> Result<()> {
-        if self.highest.is_none() {
-            if let Some((number, committed)) =
-                store.read_transaction(worker, |tx| tx.last_transaction(id))?
-            {
-                self.highest = Some(number);
-                self.state = if committed {
-                    State::Committed(None)
-                } else {
-                    State::Retryable
-                };
-            }
+    fn load(&mut self, store: &Store, worker: &mut Worker, attempt: Attempt<'_>) -> Result<()> {
+        // A different primary may have advanced or expired this session
+        // while this member was a secondary. The last locally checked out
+        // number is only authoritative within the same primary term.
+        if self.highest.is_none() || (store.group().is_some() && self.term != attempt.term) {
+            let saved = store.read_transaction(worker, |tx| tx.last_transaction(attempt.id))?;
+            self.highest = saved.map(|(number, _)| number);
+            self.term = attempt.term;
+            self.state = match saved {
+                Some((_, true)) => State::Committed(None),
+                _ => State::Retryable,
+            };
         }
         self.expire();
         Ok(())
@@ -161,7 +171,7 @@ impl Participant {
             .expect("replica set member")
             .check_writable_term()?;
         let Attempt { id, number, .. } = attempt;
-        self.load(store, worker, id)?;
+        self.load(store, worker, attempt)?;
         if let Some(old) = self.highest.filter(|old| *old > number) {
             let kind = if matches!(self.state, State::Retryable) {
                 "retryable write"
@@ -207,7 +217,7 @@ impl Participant {
                     .is_ok_and(|id| !id.is_empty())
             }))
         .then(Instant::now);
-        self.load(store, worker, id)?;
+        self.load(store, worker, attempt)?;
         let active = self.highest.unwrap_or(-1);
         if number < active {
             let newer = if matches!(self.state, State::Retryable) {

@@ -844,6 +844,8 @@ impl Engine {
         let mut expiration = crate::storage::ttl::Monitor::new();
         let mut periodic = crate::replica::Periodic::default();
         let mut next_round = Instant::now();
+        let mut next_history = next_round + Duration::from_secs(1);
+        let mut last_flush = next_round;
         let mut bootstrap = self
             .store
             .replica
@@ -892,6 +894,16 @@ impl Engine {
             } else {
                 true
             };
+            if Instant::now() >= next_history {
+                let window = self.parameters.limits.window();
+                let flush = last_flush.elapsed() >= Duration::from_secs(60);
+                if let Err(error) = self.store.maintain_history(window, writable, flush) {
+                    eprintln!("MongoDB history maintenance failed: {error}");
+                } else if flush {
+                    last_flush = Instant::now();
+                }
+                next_history = Instant::now() + Duration::from_secs(1);
+            }
             let mut reclaimed = (writable || self.store.group().is_none())
                 && self.store.reclaim_batch(&mut worker)?;
             if let (Some(private), Some(worker)) = (self.store.member_local(), &mut local) {
@@ -924,11 +936,13 @@ impl Engine {
         let mut worker = self.store.attach_worker()?;
         let mut next = Instant::now();
         let mut reap = next;
+        let mut secondary = next;
         while !shutdown.load(Ordering::Acquire) {
             let started = Instant::now();
             if started >= reap {
                 if let Some(node) = self.store.replica.get() {
                     node.participants.reap()?;
+                    #[cfg(any(test, feature = "test-memory"))]
                     node.history.expire(node.limits.window());
                 }
                 reap = started + Duration::from_secs(1);
@@ -940,6 +954,14 @@ impl Engine {
                     .get()
                     .is_some_and(|node| !node.writable_primary())
             {
+                if !disabled && started >= secondary {
+                    secondary = started + self.parameters.sessions.refresh_interval;
+                    if let Err(error) = self.expire_secondary_sessions(&mut worker, shutdown) {
+                        if !shutdown.load(Ordering::Acquire) {
+                            eprintln!("MongoDB secondary session expiry: {error}");
+                        }
+                    }
+                }
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }
@@ -955,6 +977,63 @@ impl Engine {
                 next.saturating_duration_since(Instant::now())
                     .min(Duration::from_millis(50)),
             );
+        }
+        Ok(())
+    }
+
+    fn cursor_sessions(&self) -> Result<std::collections::BTreeSet<crate::session::Id>> {
+        let cursors = self
+            .cursors
+            .lock()
+            .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
+        Ok(cursors
+            .active
+            .values()
+            .filter_map(|cursor| cursor.session.as_ref())
+            .chain(
+                cursors
+                    .pinned
+                    .values()
+                    .filter_map(|cursor| cursor.session.as_ref()),
+            )
+            .map(crate::session::Id::parent)
+            .collect())
+    }
+
+    pub(crate) fn expire_secondary_sessions(
+        &self,
+        worker: &mut Worker,
+        shutdown: &AtomicBool,
+    ) -> Result<()> {
+        let timeout = i64::from(self.parameters.sessions.timeout_minutes) * 60_000;
+        let now = bson::DateTime::now().timestamp_millis();
+        let check = || {
+            if shutdown.load(Ordering::Acquire) {
+                return Err(Error::new(
+                    11600,
+                    "InterruptedAtShutdown",
+                    "interrupted at shutdown",
+                ));
+            }
+            Ok(())
+        };
+        let expired = self.sessions.expire_secondary(
+            &self.store,
+            worker,
+            bson::DateTime::from_millis(now.saturating_sub(timeout)),
+            self.cursor_sessions()?,
+            check,
+        )?;
+        self.cursors
+            .lock()
+            .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?
+            .kill_sessions(|id| expired.contains(id));
+        #[cfg(target_os = "linux")]
+        if self.store.group().is_some() {
+            self.sessions.forward_secondary(|batch| {
+                check()?;
+                relay::refresh_sessions(&self.store, worker, batch)
+            })?;
         }
         Ok(())
     }
@@ -986,20 +1065,7 @@ impl Engine {
                 }
                 Ok(())
             },
-            || {
-                let cursors = self
-                    .cursors
-                    .lock()
-                    .map_err(|_| Error::new(1, "InternalError", "cursor registry is poisoned"))?;
-                Ok(cursors
-                    .active
-                    .values()
-                    .filter_map(|cursor| cursor.session.as_ref().map(crate::session::Id::parent))
-                    .chain(cursors.pinned.values().filter_map(|cursor| {
-                        cursor.session.as_ref().map(crate::session::Id::parent)
-                    }))
-                    .collect())
-            },
+            || self.cursor_sessions(),
         )?;
         if let Some(node) = self.store.replica.get() {
             node.participants
