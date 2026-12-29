@@ -42,6 +42,8 @@ pub(super) struct Pending {
     records: Vec<ApplicationBatch>,
     bytes: usize,
     rows: usize,
+    /// Include committed rows even while their RocksDB batch is deferred.
+    pub(super) row_clock: MakoTimestamp,
 }
 impl Pending {
     pub fn full(&self, limits: Options) -> bool {
@@ -95,6 +97,13 @@ impl State {
         // flushed by itself immediately after publishing the application cut.
         gate.materialization.bytes = gate.materialization.bytes.saturating_add(bytes);
         gate.materialization.rows += record.rows.len();
+        // A single effect contains rows of one decision, all at its HLC.
+        if let Some(row) = record.rows.first() {
+            gate.materialization.row_clock = gate
+                .materialization
+                .row_clock
+                .max(row.commit_time.timestamp());
+        }
         gate.materialization.records.push(record);
         Ok(())
     }

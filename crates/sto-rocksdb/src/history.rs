@@ -2,6 +2,10 @@
 use crate::{distributed::Row, history_core, Database, Error, MakoTimestamp, Result};
 use std::ops::Bound;
 
+pub use crate::history_core::{
+    installations_idle, latest_change, publication, routed_receipt, Publication,
+};
+
 pub(crate) fn stamp(time: MakoTimestamp) -> crate::history_core::Hlc {
     (time.physical_us(), time.logical(), time.origin())
 }
@@ -75,6 +79,24 @@ pub fn accept_cutoff(
 
 pub fn readable(cutoff: MakoTimestamp, at: MakoTimestamp) -> bool {
     history_core::readable(stamp(cutoff), stamp(at))
+}
+
+pub fn can_close(
+    cutoff: MakoTimestamp,
+    at: MakoTimestamp,
+    pending: Option<MakoTimestamp>,
+    vote: Option<MakoTimestamp>,
+) -> bool {
+    history_core::can_close(
+        stamp(cutoff),
+        stamp(at),
+        pending.map(stamp),
+        vote.map(stamp),
+    )
+}
+
+pub fn grant_readable(generation: u64, ready: Option<MakoTimestamp>, at: MakoTimestamp) -> bool {
+    history_core::grant_readable(generation, ready.map(stamp), stamp(at))
 }
 
 pub fn above_cutoff(cutoff: MakoTimestamp, proposed: MakoTimestamp) -> bool {

@@ -61,7 +61,12 @@ fn peer(id: u16) -> ReplicaPeer {
 }
 
 fn join(status: &ReplicaStatus, path: &Path, id: u16) -> DB {
+    join_engine(status, path, id, false)
+}
+
+fn join_engine(status: &ReplicaStatus, path: &Path, id: u16, masstree: bool) -> DB {
     let mut options = Options::default();
+    options.set_masstree(masstree);
     options.create_if_missing(true);
     options.set_replication(status.learner_options(id).unwrap()).unwrap();
     DB::open(&options, path).unwrap()
@@ -657,8 +662,12 @@ fn session_founder(root: &Directory) -> (DB, String) {
 }
 
 fn open_session_founder(path: &Path, address: &str, create: bool) -> DB {
+    open_founder_engine(path, address, create, false)
+}
+
+fn open_founder_engine(path: &Path, address: &str, create: bool, masstree: bool) -> DB {
     let config = serde_json::from_value(serde_json::json!({
-        "engine":{"kind":"rocksdb","directory":path},
+        "engine":{"kind":"rocksdb","directory":path,"masstree":masstree},
         "persistence":{"directory":path.with_extension("mako").join("node"),"create":create},
         "owner":0,"nodes":1,"listen":address,
         "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
@@ -1111,6 +1120,16 @@ fn first_learner_waits_for_a_historical_read_already_in_progress() {
 
 #[test]
 fn first_learner_preserves_snapshots_at_exact_checkpoint_tip() {
+    first_learner_at_tip(false);
+}
+
+#[cfg(feature = "masstree-engine")]
+#[test]
+fn masstree_handoff_preserves_snapshots_at_exact_checkpoint_tip() {
+    first_learner_at_tip(true);
+}
+
+fn first_learner_at_tip(masstree: bool) {
     use mako_rocksdb::{HistoryWindow, ReadOptions};
     let root = Directory::new();
     let path = root.path(1);
@@ -1120,7 +1139,9 @@ fn first_learner_preserves_snapshots_at_exact_checkpoint_tip() {
         db.put(b"key", b"before").unwrap();
     }
     let cut = singleton_checkpoint(&root, &path);
-    let db = DB::open_default(&path).unwrap();
+    let mut reopen = Options::default();
+    reopen.set_masstree(masstree);
+    let db = DB::open(&reopen, &path).unwrap();
     let before = db.replica_status().unwrap();
     assert_eq!(before.applied_index, cut);
     assert_eq!(before.checkpoint_index, cut);

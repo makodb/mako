@@ -23,7 +23,7 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use sto_core::clock::distributed::CommitTime;
+use sto_core::clock::{distributed::CommitTime, MakoTimestamp};
 use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 use sto_core::protocol::sessions::{self, Sessions, Stamp};
 #[path = "log_session.rs"]
@@ -79,6 +79,7 @@ fn stored_table(schema: &Schema, id: u16) -> Result<wire::TableKey> {
 }
 
 enum ReplayWork {
+    ResetAccelerator(mpsc::SyncSender<Result<()>>),
     Tables(Vec<u16>, mpsc::SyncSender<Result<()>>),
     Apply(Vec<redo::Row>, mpsc::SyncSender<Result<()>>),
     Bootstrap(
@@ -112,6 +113,14 @@ impl Replay {
                 let _ = ready.send(Ok(()));
                 while let Ok(work) = recv.recv() {
                     let (rows, reply) = match work {
+                        ReplayWork::ResetAccelerator(reply) => {
+                            let result = weak
+                                .upgrade()
+                                .ok_or_else(|| storage("shard store stopped"))
+                                .and_then(|store| store.reset_accelerator(&mut worker));
+                            let _ = reply.send(result);
+                            continue;
+                        }
                         ReplayWork::Tables(ids, reply) => {
                             let result = (|| {
                                 let store = weak
@@ -203,6 +212,15 @@ impl Replay {
             .map_err(storage)?;
         receive.recv().map_err(storage)?
     }
+    fn reset_accelerator(&self) -> Result<()> {
+        let (send, receive) = mpsc::sync_channel(1);
+        self.sender
+            .as_ref()
+            .expect("live replay")
+            .send(ReplayWork::ResetAccelerator(send))
+            .map_err(storage)?;
+        receive.recv().map_err(storage)?
+    }
     fn bootstrap(
         &self,
         application: Arc<dyn mako_storage_api::PersistentApplication>,
@@ -234,6 +252,12 @@ impl Drop for Replay {
         }
     }
 }
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PendingCommand {
+    term: u64,
+    bytes: Vec<u8>,
+    vote: Option<MakoTimestamp>,
+}
 #[derive(Default)]
 struct Gate {
     active: usize,
@@ -242,7 +266,10 @@ struct Gate {
     handoff_readers: usize,
     /// Permanent once set. Assign only through `State::fail`.
     fault: Option<String>,
-    pending: BTreeMap<(u64, u64), (u64, Vec<u8>)>,
+    pending: BTreeMap<(u64, u64), PendingCommand>,
+    /// Volatile read barrier. A new process discards all snapshot leases.
+    /// Only first votes are fenced, never replay or completion.
+    closed: MakoTimestamp,
     materialization: materialization::Pending,
     history_pending: Option<u64>,
 }
@@ -260,6 +287,10 @@ struct State {
     index: Mutex<Index>,
     running: Option<sessions::Running>,
     history: Arc<crate::history::Registry>,
+    // On a moving shard the range epoch outlives the ability to vote.
+    // Track writer turnover separately so a routed scan cannot hold the
+    // collector back after its registration expires.
+    writer_epochs: Option<Arc<crate::epoch::EpochDomain>>,
     identity: Vec<u8>,
     accelerated: bool,
     limits: MaterializationOptions,
@@ -286,6 +317,7 @@ impl State {
             index: Mutex::new(Index::default()),
             running: (schema.nodes == 1 && !store.migration).then(sessions::Running::default),
             history: store.history.clone(),
+            writer_epochs: store.migration.then(Arc::default),
             identity,
             accelerated: store.database.persistent().is_none(),
             limits,
@@ -457,6 +489,7 @@ impl State {
         shared: Position,
         entry: OrderedEntry<'_>,
         bytes: Option<&[u8]>,
+        member: Option<u64>,
     ) -> Result<()> {
         let mut gate = self.gate.lock();
         let result = (|| {
@@ -474,10 +507,10 @@ impl State {
                 return Ok(());
             };
             if let Some(command) = bytes.strip_prefix(crate::history::Retained::TAG) {
-                if p != shared || entry.data() != Some(bytes) {
-                    return Err(ownership::corrupt("history command in a shared database log"));
+                if member.is_none() && (p != shared || entry.data() != Some(bytes)) {
+                    return Err(ownership::corrupt("history command outside its database"));
                 }
-                return self.apply_history(&mut gate, p, shared, entry, command);
+                return self.apply_history(&mut gate, p, shared, entry, command, member);
             }
             let command: JournalCommand = wire::decode(bytes).map_err(ownership::corrupt)?;
             if command.version != COMMAND_VERSION
@@ -490,7 +523,7 @@ impl State {
             let local = gate
                 .pending
                 .get(&(command.incarnation, command.sequence))
-                .is_some_and(|(_, pending)| pending == bytes);
+                .is_some_and(|pending| pending.bytes == bytes);
             let foreign = !local && gate.active != 0;
             let changed_leader = || {
                 storage("leadership changed with active prepared transactions; recovery required")
@@ -597,7 +630,7 @@ impl StateMachine for State {
         p: Position,
         entry: OrderedEntry<'_>,
     ) -> std::result::Result<(), raft_host::HostError> {
-        self.apply_payload(p, p, entry, entry.data())
+        self.apply_payload(p, p, entry, entry.data(), None)
             .map_err(ownership::application_error)
     }
     fn restore_checkpoint(
@@ -737,13 +770,19 @@ impl State {
             // the exact tip restore keeps its generation and snapshot leases.
             // Authenticate once under the gate, including the history receipt.
             // Received images still go through normal publication.
-            if restoring && !self.accelerated && image.position == self.index.lock().position {
+            use sto_rocksdb::history::Publication;
+            let publication = sto_rocksdb::history::publication(
+                restoring,
+                image.position == self.index.lock().position,
+                self.accelerated,
+            );
+            if publication == Publication::Reuse {
                 return Ok(());
             }
-            // A new direct generation replaces the worker's row store even
+            // A new generation replaces the worker's row store even
             // if only unrelated transactions advanced the prefix. A rising
             // cutoff also implies a newer prefix (checked by checkpoint_index).
-            if !self.accelerated && image.position.index > self.position()?.index {
+            if image.position.index > self.position()?.index {
                 self.wait_for_install(&mut gate, true)?;
             }
             if gate.active != 0 {
@@ -755,6 +794,9 @@ impl State {
                 .publish_checkpoint(path, crate::application::Position::from(p).into())
                 .map_err(engine)?;
             gate.materialization.clear();
+            if publication == Publication::Rebuild {
+                self.replay.reset_accelerator()?;
+            }
             self.load_persistent()?;
             // No local permits survived this replacement. A snapshot may
             // cover a timed-out Prepare without its apply callback. Any
@@ -982,7 +1024,13 @@ impl<C: Into<Mode>> Log<C> {
     #[cfg(feature = "test-hooks")]
     pub fn pending_bytes(&self) -> usize {
         let state = &self.binding.get().expect("started").state;
-        state.gate.lock().pending.values().map(|(_, bytes)| bytes.len()).sum()
+        state
+            .gate
+            .lock()
+            .pending
+            .values()
+            .map(|p| p.bytes.len())
+            .sum()
     }
     pub fn start_engine(
         &self,
@@ -1349,7 +1397,7 @@ impl Log<Mode> {
         }
     }
 
-    /// This worker owns both admission guards until the journal has one
+    /// This worker owns the admission guards until the journal has one
     /// settled owner again. Replay needs the state gate, so release it first.
     fn transfer(
         &self,
@@ -1376,6 +1424,10 @@ impl Log<Mode> {
             return Err(Error::new(ErrorCode::Invalid, "founder must advertise a reachable transaction address"));
         }
         listen.set_port(0);
+        let _owner = store
+            .journal_owner
+            .try_write_until(deadline)
+            .ok_or_else(add_expired)?;
         let _coordinators = store
             .coordinators
             .try_write_until(deadline)
@@ -1452,13 +1504,18 @@ struct Permit {
     host: Driver,
     term: u64,
     historical: bool,
+    writer: Option<crate::epoch::Pin>,
 }
 impl CommitPermit for Permit {
+    fn close_history(&self, at: MakoTimestamp) -> Result<()> {
+        self.close_sharded_history(at)
+    }
     fn historical(&mut self) {
         if !self.historical {
             let mut gate = self.state.gate.lock();
             gate.handoff_readers += 1;
             self.release_active(&mut gate);
+            self.writer.take();
             self.historical = true;
         }
     }
@@ -1662,6 +1719,11 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             host: binding.host.clone(),
             term,
             historical: false,
+            writer: binding
+                .state
+                .writer_epochs
+                .as_ref()
+                .map(|epochs| epochs.enter()),
         }))
     }
     fn append(&self, _bytes: &[u8], _commit_time: CommitTime) -> Result<()> {
@@ -1673,6 +1735,14 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
 }
 
 impl Binding {
+    fn route(&self, command: Vec<u8>) -> Vec<u8> {
+        match self.scope {
+            Scope::Single(_) => command,
+            #[cfg(feature = "rocksdb-engine")]
+            Scope::Database(id) => group::envelope(id, &command),
+        }
+    }
+
     fn leads(&self, gate: &Gate, term: u64) -> Result<()> {
         self.state.ensure(gate)?;
         if self.host.leader_term() != Some(term) {
@@ -1800,6 +1870,13 @@ impl<C: Into<Mode>> Log<C> {
         stamp: Stamp,
     ) -> Result<u64> {
         let expiry = operation.ends_session();
+        let vote = match &operation {
+            Operation::Record(record) if matches!(**record, Record::Prepare { .. }) => {
+                let tx = record.transaction();
+                Some((tx.id, tx.commit_time.timestamp()))
+            }
+            _ => None,
+        };
         // Controls hold no transaction permit. Keep the direct-to-Raft
         // handoff out until this proposal is in the gate or has failed.
         let submitting = matches!(operation, Operation::Session(_)).then(|| self.admission.read());
@@ -1839,14 +1916,34 @@ impl<C: Into<Mode>> Log<C> {
         {
             let mut gate = binding.state.gate.lock();
             binding.state.ensure(&gate)?;
-            gate.pending
-                .insert((self.incarnation, sequence), (authority, command.clone()));
+            if let Some((id, time)) = vote {
+                // A snapshot can close this HLC after preflight, but never
+                // between this check and publishing the pending vote.
+                if !sto_rocksdb::history::above_cutoff(gate.closed, time)
+                    && binding
+                        .state
+                        .index
+                        .lock()
+                        .transactions
+                        .get(&id)
+                        .is_none_or(|entry| entry.participant.is_none())
+                {
+                    return Err(Error::new(
+                        ErrorCode::Conflict,
+                        "snapshot already closed this time",
+                    ));
+                }
+            }
+            gate.pending.insert(
+                (self.incarnation, sequence),
+                PendingCommand {
+                    term: authority,
+                    bytes: command.clone(),
+                    vote: vote.map(|(_, time)| time),
+                },
+            );
         }
-        #[cfg(feature = "rocksdb-engine")]
-        let command = match binding.scope {
-            Scope::Single(_) => command,
-            Scope::Database(id) => group::envelope(id, &command),
-        };
+        let command = binding.route(command);
         #[cfg(feature = "test-hooks")]
         if self.isolate_next.swap(false, Ordering::AcqRel) {
             binding.host.raft().expect("replicated log").set_isolated(true);

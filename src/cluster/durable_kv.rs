@@ -241,7 +241,7 @@ fn encode_record(payload: &[u8]) -> (out: Result<Vec<u8>,JournalError>)
     if !matches!(w.write_bytes(payload), Status::Ok) { return Err(JournalError::Exhausted); }
     Ok(w.into_bytes())
 }
-fn decode_record(bytes: &[u8]) -> (out: Result<&[u8],JournalError>)
+pub(crate) fn decode_record(bytes: &[u8]) -> (out: Result<&[u8],JournalError>)
     ensures out is Ok ==> bytes@ == record_wire(out->Ok_0@),
 {
     let mut r = Reader::new(bytes);

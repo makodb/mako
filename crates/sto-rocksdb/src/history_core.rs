@@ -128,9 +128,76 @@ pub fn accept_cutoff(old: Hlc, next: Hlc, vote: Option<Hlc>) -> (ok: bool)
     }
 }
 
+/// Each shared entry belongs to exactly one database. Its dense local
+/// receipt cannot be ahead of the shared position or the enclosing cut.
+pub fn routed_receipt(owner: u64, member: u64, local: u64, shared: u64, through: u64) -> (ok: bool)
+    ensures ok <==> owner != 0 && owner == member && 0 < local <= shared <= through,
+{
+    owner != 0 && owner == member && local != 0 && local <= shared && shared <= through
+}
+
+/// The checkpoint authenticates the earlier prefix. Check each routed
+/// suffix entry against the last saved command, including settings at zero.
+pub fn latest_change(saved: u64, local: u64, change: bool, same_route: bool) -> (ok: bool)
+    ensures ok <==> (local == saved ==> change && same_route) && (change ==> local <= saved),
+{
+    if local == saved { change && same_route } else { local < saved || !change }
+}
+
+/// Complete is durable before the original worker installs the row. Check
+/// the store that owns the lock, including an optional volatile accelerator.
+pub fn installations_idle(backing: bool, accelerated: bool, votes: bool) -> (ok: bool)
+    ensures ok <==> backing && (accelerated ==> votes),
+{
+    backing && (!accelerated || votes)
+}
+
+/// Only authenticated recovery of the live tip can reuse its generation.
+/// Publishing a different image must discard every old accelerated row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Publication { Reuse, Direct, Rebuild }
+
+pub fn publication(restoring: bool, same: bool, accelerated: bool) -> (p: Publication)
+    ensures
+        (p == Publication::Reuse <==> restoring && same),
+        (p == Publication::Rebuild <==> !(restoring && same) && accelerated),
+        (p == Publication::Direct <==> !(restoring && same) && !accelerated),
+{
+    if restoring && same { Publication::Reuse }
+    else if accelerated { Publication::Rebuild }
+    else { Publication::Direct }
+}
+
 pub fn readable(cut: Hlc, at: Hlc) -> (ok: bool)
     ensures ok == le(cut, at),
 { at_or_before(cut, at) }
+
+/// Every participant must have either applied a local Complete or still
+/// be able to refuse the first vote. Include proposals awaiting application.
+pub open spec fn closable(cut: Hlc, at: Hlc, pending: Option<Hlc>, vote: Option<Hlc>) -> bool {
+    le(cut, at) && safe_cut(at, None, pending) && safe_cut(at, None, vote)
+}
+
+pub fn can_close(cut: Hlc, at: Hlc, pending: Option<Hlc>, vote: Option<Hlc>) -> (ok: bool)
+    ensures ok <==> closable(cut, at, pending, vote),
+{
+    accept_cutoff(cut, at, pending) && accept_cutoff(cut, at, vote)
+}
+
+/// Only the initial grant has complete history back to the shard cutoff.
+/// A later grant also needs the recorded time of its successful final copy.
+pub open spec fn grant_visible(generation: u64, ready: Option<Hlc>, at: Hlc) -> bool {
+    generation == 0 || (ready is Some && ready->Some_0.2 != 0 && le(ready->Some_0, at))
+}
+
+pub fn grant_readable(generation: u64, ready: Option<Hlc>, at: Hlc) -> (ok: bool)
+    ensures ok <==> grant_visible(generation, ready, at),
+{
+    generation == 0 || match ready {
+        Some(time) => time.2 != 0 && at_or_before(time, at),
+        None => false,
+    }
+}
 
 /// After a tombstone has gone there need be no per-key time left. The
 /// database floor still strictly dominates every retired key for new writes.

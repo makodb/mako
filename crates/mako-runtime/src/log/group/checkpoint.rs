@@ -34,6 +34,16 @@ struct Member {
 }
 
 impl Member {
+    fn verify_history(&self, index: &Index, shared: Position) -> Result<(), String> {
+        if !index.history.belongs_to(self.id, shared.index) {
+            return Err(format!(
+                "database {} checkpoint history route mismatch",
+                self.id
+            ));
+        }
+        Ok(())
+    }
+
     fn verify(&self, index: &Index, recovering: bool) -> Result<(), String> {
         if (!recovering && index.position != self.position.into())
             || prefix(index, self.position)? != self.prefix
@@ -141,6 +151,9 @@ pub(super) fn inspect_cut(
         )
         .map_err(ownership::corrupt)?;
         member.verify(&index, false).map_err(ownership::corrupt)?;
+        member
+            .verify_history(&index, p)
+            .map_err(ownership::corrupt)?;
         if let Some(current) = data.get(&member.id) {
             ownership::verify_overlap(&current.evidence, &evidence, &index, member.id, journal)?;
         }
@@ -176,6 +189,7 @@ impl Machine {
                 return Err(format!("database {} has an unsealed checkpoint receipt", member.id));
             }
             member.verify(&index, false)?;
+            member.verify_history(&index, p)?;
             member.verify(&state.index.lock(), true)?;
         }
         Ok(())
@@ -220,6 +234,9 @@ impl Machine {
         for member in &cut.members {
             let state = &self.states[&member.id];
             let checkpoint = state.checkpoint_index(&image(path, member.id), member.position)?;
+            member
+                .verify_history(&checkpoint, p)
+                .map_err(ownership::corrupt)?;
             member
                 .verify(&checkpoint, cursor.recovering)
                 .map_err(ownership::corrupt)?;
@@ -408,7 +425,9 @@ mod tests {
     #[test]
     fn group_checkpoint_keeps_live_rows_and_completed_digests_separate() {
         use crate::application::tests::{commit_records, transaction};
-        use crate::log::{group::envelope, JournalCommand, Operation, Stamp, COMMAND_VERSION};
+        use crate::log::{
+            group::envelope, JournalCommand, Operation, PendingCommand, Stamp, COMMAND_VERSION,
+        };
         use sto_core::protocol::redo::Row;
 
         let root = tempfile::tempdir().unwrap();
@@ -434,6 +453,7 @@ mod tests {
         let cut = position(commands.len() as u64);
         for (i, (id, record)) in commands.into_iter().enumerate() {
             let sequence = i as u64 + 1;
+            let vote = (record == prepare).then_some(tx.commit_time.timestamp());
             let body = wire::encode(&JournalCommand {
                 version: COMMAND_VERSION,
                 incarnation: 1,
@@ -447,11 +467,14 @@ mod tests {
             .unwrap();
             // Simulate a proposal whose waiter timed out before apply.
             let state = &source.states[&id];
-            state
-                .gate
-                .lock()
-                .pending
-                .insert((1, sequence), (position(sequence).term, body.clone()));
+            state.gate.lock().pending.insert(
+                (1, sequence),
+                PendingCommand {
+                    term: position(sequence).term,
+                    bytes: body.clone(),
+                    vote,
+                },
+            );
             source
                 .apply(position(sequence), Some(&envelope(id, &body)))
                 .unwrap();
@@ -461,17 +484,21 @@ mod tests {
         let (target, _target_stores) = open(&root.path().join("target"));
         // A lost waiter on the old leader can also be overtaken by a
         // snapshot, with no per-command apply to release the Prepare.
-        let pending = (position(3).term, wire::encode(&JournalCommand {
-            version: COMMAND_VERSION,
-            incarnation: 1,
-            sequence: 3,
-            stamp: Stamp {
-                now_ms: 3,
-                ..Default::default()
-            },
-            operation: Operation::Record(Box::new(prepare.clone())),
-        })
-        .unwrap());
+        let pending = PendingCommand {
+            term: position(3).term,
+            vote: Some(tx.commit_time.timestamp()),
+            bytes: wire::encode(&JournalCommand {
+                version: COMMAND_VERSION,
+                incarnation: 1,
+                sequence: 3,
+                stamp: Stamp {
+                    now_ms: 3,
+                    ..Default::default()
+                },
+                operation: Operation::Record(Box::new(prepare.clone())),
+            })
+            .unwrap(),
+        };
         let state = &target.states[&7];
         {
             let mut gate = state.gate.lock();
@@ -501,6 +528,25 @@ mod tests {
                 assert_eq!(p.rows_digest.is_some(), id == 7);
             }
         }
+        // The same transaction ID is finished at 7 and still prepared at 9.
+        // Only the latter must prevent an advance to this exact HLC.
+        let at = tx.commit_time.timestamp();
+        let command = crate::history::Retained {
+            cutoff: at,
+            ..Default::default()
+        }
+        .command()
+        .unwrap();
+        target
+            .apply(position(cut.index + 1), Some(&envelope(7, &command)))
+            .unwrap();
+        assert_eq!(target.states[&7].persistent.history_mark().0, at);
+        assert_eq!(target.states[&9].index.lock().oldest_unfinished(), Some(at));
+        assert!(target
+            .apply(position(cut.index + 2), Some(&envelope(9, &command)))
+            .is_err());
+        assert!(target.states[&9].persistent.history_mark().0.is_zero());
+        assert!(target.states[&11].persistent.history_mark().0.is_zero());
     }
 
     #[test]

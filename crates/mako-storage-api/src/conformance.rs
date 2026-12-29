@@ -169,6 +169,37 @@ pub fn replay_preserves_tombstones_and_versions(db: &Database) {
     );
 }
 
+/// Each collision gets a fresh database because corrupt replay can fence it.
+pub fn replay_collisions(mut fresh: impl FnMut() -> Database) {
+    let stamp = time(10);
+    let changed_epoch = CommitTime::new(
+        stamp.timestamp(),
+        sto_core::clock::distributed::DistributedTerm::new(101).unwrap(),
+    );
+    let live = Some(b"first".as_slice());
+    for (original, conflicting, at) in [
+        (live, Some(b"second".as_slice()), stamp),
+        (live, None, stamp),
+        (None, Some(b"".as_slice()), stamp),
+        (live, live, changed_epoch),
+    ] {
+        for behind_head in [false, true] {
+            let db = fresh();
+            let t = table(&db);
+            let mut w = Session::new(&db);
+            w.replay(&t, b"k", original, stamp).unwrap();
+            if behind_head {
+                w.replay(&t, b"k", Some(b"later"), time(20)).unwrap();
+            }
+            w.replay(&t, b"k", original, stamp).unwrap();
+            assert_eq!(
+                w.replay(&t, b"k", conflicting, at).unwrap_err().kind,
+                ErrorKind::Corruption
+            );
+        }
+    }
+}
+
 pub fn run(db: &Database) {
     private_writes_and_ordered_scans(db);
     absence_and_range_dependencies(db);
@@ -436,14 +467,12 @@ pub fn replay_orders_all_hlc_fields_independently_of_epoch(db: &Database) {
     p.prepared_rows(time).unwrap();
     p.install(next).unwrap();
     p.finish(true).unwrap();
-    // A persistent engine can check the historical bytes even after a delete.
-    // Corrupt replay fences it, so do this after verifying the live head.
-    if db.persistent().is_some() {
-        let error = worker
-            .replay(&table, b"key", Some(b"stale"), older)
-            .unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Corruption);
-    }
+    // The history must identify the exact bytes even after a delete. Do
+    // this last because corrupt replay can fence the whole engine.
+    let error = worker
+        .replay(&table, b"key", Some(b"stale"), older)
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Corruption);
 }
 
 #[cfg(test)]
@@ -451,5 +480,9 @@ mod tests {
     #[test]
     fn model_contract() {
         super::run(&crate::model::database());
+    }
+    #[test]
+    fn model_replay_collisions() {
+        super::replay_collisions(crate::model::database);
     }
 }

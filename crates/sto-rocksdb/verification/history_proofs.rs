@@ -447,4 +447,334 @@ pub proof fn installed_vote_survives(s: State, cut: Hlc, anchor: Option<Hlc>, t:
         compact(s, cut, anchor).versions[t] == s.versions[t],
 {}
 
+/// The native chain can retain a deletion as an internal visibility
+/// boundary. Keep its predecessor hidden even when cut falls in a gap.
+pub open spec fn native_chain(s: State, cut: Hlc, anchor: Option<Hlc>) -> State {
+    State { versions: s.versions.filter_keys(|t: Hlc|
+        !le(t, cut) || anchor == Some(t)), current: s.current }
+}
+
+pub proof fn native_selection(s: State, cut: Hlc, anchor: Option<Hlc>, at: Hlc, seen: Option<Hlc>)
+    requires le(cut, at), selected(s, cut, anchor), selected(s, at, seen),
+    ensures selected(native_chain(s, cut, anchor), at, seen),
+        seen is Some ==> native_chain(s, cut, anchor).versions[seen->Some_0]
+            == s.versions[seen->Some_0],
+        forall|t: Hlc| #[trigger] native_chain(s, cut, anchor).versions.contains_key(t)
+            && le(t, cut) ==> anchor == Some(t),
+{
+    hlc_total_order();
+    let after = native_chain(s, cut, anchor);
+    if let Some(t) = seen {
+        if le(t, cut) {
+            assert forall|u: Hlc| #[trigger] s.versions.contains_key(u) && le(u, cut)
+                implies le(u, t) by { assert(le(u, at)); }
+            selection_unique(s, cut, anchor, Some(t));
+        }
+        assert(after.versions.contains_key(t));
+        assert forall|u: Hlc| #[trigger] after.versions.contains_key(u) && le(u, at)
+            implies le(u, t) by { assert(s.versions.contains_key(u)); }
+    } else {
+        assert forall|u: Hlc| #[trigger] after.versions.contains_key(u)
+            implies !le(u, at) by { assert(s.versions.contains_key(u)); }
+    }
+}
+
+/// Model the durable prefix plus an arbitrary ordered batch of committed
+/// effects. A snapshot can use the backing row only after the whole batch
+/// through its chosen prefix has been materialized.
+pub open spec fn flushed(rows: Seq<Row>) -> State {
+    rows.last().state
+}
+
+pub proof fn accelerated_snapshot(rows: Seq<Row>, events: Seq<Event>,
+    cut: Hlc, anchor: Option<Hlc>, at: Hlc, seen: Option<Hlc>)
+    requires rows.len() == events.len() + 1, row_invariant(rows[0]),
+        forall|i: int| 0 <= i < events.len() ==> step(rows[i], #[trigger] events[i], rows[i+1]),
+        le(cut, at), selected(rows.last().state, cut, anchor), selected(rows.last().state, at, seen),
+    ensures wf(compact(flushed(rows), cut, anchor)),
+        seen is None ==> selected(compact(flushed(rows), cut, anchor), at, None),
+        seen is Some && (rows.last().state.versions[seen->Some_0].value is Some
+            || !le(seen->Some_0, cut)) ==> selected(compact(flushed(rows), cut, anchor), at, seen)
+            && compact(flushed(rows), cut, anchor).versions[seen->Some_0]
+                == rows.last().state.versions[seen->Some_0],
+        seen is Some && rows.last().state.versions[seen->Some_0].value is None
+            && le(seen->Some_0, cut) ==> selected(compact(flushed(rows), cut, anchor), at, None),
+{
+    certified_trace(rows[0], events, rows);
+    compact_preserves_wf(rows.last().state, cut, anchor);
+    permitted_selection(rows.last().state, cut, anchor, at, seen);
+}
+
+/// Apply one ordered command to a catalog. A member can be idle for
+/// arbitrarily many other commands. Its cutoff and protections stay local.
+pub struct Member {
+    pub cutoff: Hlc,
+    pub pin: Option<Hlc>,
+    pub unfinished: Option<Hlc>,
+}
+
+pub open spec fn group_safe(group: Map<u64, Member>) -> bool {
+    forall|id: u64| #[trigger] group.contains_key(id) ==>
+        safe_cut(group[id].cutoff, group[id].pin, group[id].unfinished)
+}
+
+pub open spec fn route(group: Map<u64, Member>, id: u64, cut: Hlc) -> Map<u64, Member> {
+    group.insert(id, Member { cutoff: cut, ..group[id] })
+}
+
+pub proof fn member_advance(group: Map<u64, Member>, id: u64, cut: Hlc)
+    requires group_safe(group), group.contains_key(id), le(group[id].cutoff, cut),
+        safe_cut(cut, group[id].pin, group[id].unfinished),
+    ensures group_safe(route(group, id, cut)),
+        route(group, id, cut)[id].cutoff == cut,
+        route(group, id, cut).dom() == group.dom(),
+        forall|other: u64| #[trigger] group.contains_key(other) && other != id ==>
+            route(group, id, cut)[other] == group[other],
+{
+    let after = route(group, id, cut);
+    assert(after.dom() =~= group.dom());
+    assert forall|other: u64| #[trigger] after.contains_key(other) implies
+        safe_cut(after[other].cutoff, after[other].pin, after[other].unfinished) by {
+        assert(group.contains_key(other));
+    }
+}
+
+/// Participant clocks issue origin 1 with a strictly later physical/logical
+/// pair than the observed floor. The coordinator only changes the origin on
+/// the maximum proposal. Include read-only members of a write transaction.
+pub proof fn commit_above_all_shards(cuts: Map<u32, Hlc>, proposals: Map<u32, Hlc>,
+    high: Hlc, origin: u32)
+    requires
+        cuts.dom() == proposals.dom(), origin != 0, high.2 == 1,
+        forall|i: u32| #[trigger] cuts.contains_key(i) ==>
+            !le(proposals[i], cuts[i]) && le(proposals[i], high),
+    ensures
+        forall|i: u32| #[trigger] cuts.contains_key(i) ==>
+            !le((high.0, high.1, origin), cuts[i]),
+{
+    hlc_total_order();
+    assert(le(high, (high.0, high.1, origin)));
+}
+
+/// Consider any one transaction that ultimately commits at t. Its first
+/// vote is either after the read barrier, pending at the barrier, in the
+/// unfinished set, or already completed. An abort has no visible payload.
+pub enum AtBarrier { Later, Pending, Unfinished, Complete }
+pub struct ShardRead {
+    pub cutoff: Hlc,
+    pub pending: Option<Hlc>,
+    pub unfinished: Option<Hlc>,
+    pub closed: Hlc,
+    pub phase: AtBarrier,
+}
+
+pub open spec fn commit_order(s: ShardRead, t: Hlc) -> bool {
+    match s.phase {
+        AtBarrier::Later => !le(t, s.closed),
+        AtBarrier::Pending => s.pending is Some && le(s.pending->Some_0, t),
+        AtBarrier::Unfinished => s.unfinished is Some && le(s.unfinished->Some_0, t),
+        AtBarrier::Complete => true,
+    }
+}
+
+pub open spec fn pinned(s: ShardRead, at: Hlc) -> bool {
+    closable(s.cutoff, at, s.pending, s.unfinished) && le(at, s.closed)
+}
+
+/// Every touched participant sees the same side of every committed
+/// transaction. The barriers may be taken at different real times. This
+/// concerns inclusion in the prefix, before subsequent overwrites.
+pub proof fn complete_sharded_read(shards: Map<u32, ShardRead>, at: Hlc, t: Hlc)
+    requires
+        forall|i: u32| #[trigger] shards.contains_key(i) ==>
+            pinned(shards[i], at) && commit_order(shards[i], t),
+    ensures
+        forall|i: u32| #[trigger] shards.contains_key(i) ==> le(shards[i].cutoff, at)
+            && ((shards[i].phase is Complete && le(t, at)) <==> le(t, at)),
+{
+    hlc_total_order();
+    assert forall|i: u32| #[trigger] shards.contains_key(i) && le(t, at)
+        implies shards[i].phase is Complete by {
+        let s = shards[i];
+        assert(commit_order(s, t));
+        assert(pinned(s, at));
+        match s.phase {
+            AtBarrier::Later => { assert(le(t, s.closed)); }
+            AtBarrier::Pending => { assert(le(s.pending->Some_0, at)); }
+            AtBarrier::Unfinished => { assert(le(s.unfinished->Some_0, at)); }
+            AtBarrier::Complete => {}
+        }
+    }
+}
+
+/// Expiry or losing any one required registration prevents returning even
+/// a successful prefix of a batch. Leases name a registration in one term.
+pub struct Registration { pub time: Hlc, pub term: u64, pub lease: u64 }
+pub open spec fn whole_batch(request: Map<u32, Registration>, active: Map<u32, Registration>,
+    at: Hlc) -> bool {
+    forall|i: u32| #[trigger] request.contains_key(i) ==>
+        active.contains_key(i) && active[i].time == at && request[i].time == at
+            && active[i].term == request[i].term && active[i].lease == request[i].lease
+}
+
+pub proof fn missing_shard_discards_batch(request: Map<u32, Registration>,
+    active: Map<u32, Registration>, i: u32, at: Hlc)
+    requires request.contains_key(i),
+        !active.contains_key(i) || active[i] != request[i] || request[i].time != at,
+    ensures !whole_batch(request, active, at),
+{}
+
+/// Every checked grant returns its current limit in whole seconds. Only
+/// the coordinator can measure the full interval from capture to delivery,
+/// including time in flight before the first registration reached a shard.
+pub open spec fn timely(caps: Seq<u64>, ceiling: u64, elapsed: u64) -> bool
+    decreases caps.len(),
+{
+    if caps.len() == 0 { elapsed < ceiling } else {
+        timely(caps.drop_first(), if caps[0] < ceiling { caps[0] } else { ceiling }, elapsed)
+    }
+}
+
+pub proof fn every_age_limit(caps: Seq<u64>, ceiling: u64, elapsed: u64)
+    ensures timely(caps, ceiling, elapsed) <==> elapsed < ceiling
+        && forall|i: int| 0 <= i < caps.len() ==> elapsed < #[trigger] caps[i],
+    decreases caps.len(),
+{
+    if caps.len() > 0 {
+        let next = if caps[0] < ceiling { caps[0] } else { ceiling };
+        every_age_limit(caps.drop_first(), next, elapsed);
+        if timely(caps, ceiling, elapsed) {
+            assert forall|i: int| 0 <= i < caps.len() implies elapsed < #[trigger] caps[i] by {
+                if i > 0 { assert(caps.drop_first()[i-1] == caps[i]); }
+            }
+        } else if elapsed < ceiling
+            && forall|i: int| 0 <= i < caps.len() ==> elapsed < #[trigger] caps[i] {
+            assert(elapsed < caps[0]);
+            assert forall|i: int| 0 <= i < caps.drop_first().len()
+                implies elapsed < #[trigger] caps.drop_first()[i] by {
+                assert(caps[i+1] == caps.drop_first()[i]);
+            }
+        }
+    }
+}
+
+pub open spec fn value(s: State, selected: Option<Hlc>) -> Option<Seq<u8>> {
+    match selected { Some(t) => s.versions[t].value, None => None }
+}
+
+/// Project a successful sharded barrier onto one row. A reservation that
+/// has not voted may predate the barrier. A saved vote, even one with a
+/// decision that has yet to install, must be strictly above the read.
+pub open spec fn closed_row(r: Row, at: Hlc) -> bool {
+    match r.vote { Some(v) => !v.saved || !le(v.time, at), None => true }
+}
+
+pub enum PinnedAction { Journal(Event), Collect(Hlc, Option<Hlc>) }
+
+/// The first Save is serialized with closure by the log gate. A submitted
+/// vote still awaiting apply was already checked as pending at the barrier.
+pub open spec fn pinned_step(r: Row, action: PinnedAction, next: Row, at: Hlc) -> bool {
+    match action {
+        PinnedAction::Journal(e) => step(r, e, next) && match e {
+            Event::Save(_, t, _) => (r.vote is Some && r.vote->Some_0.saved) || !le(t, at),
+            _ => true,
+        },
+        PinnedAction::Collect(cut, anchor) => le(cut, at)
+            && selected(r.state, cut, anchor) && next == recovered_row(r, cut, anchor),
+    }
+}
+
+pub proof fn pinned_selection_step(r: Row, action: PinnedAction, next: Row, at: Hlc, seen: Option<Hlc>)
+    requires row_invariant(r), closed_row(r, at), pinned_step(r, action, next, at),
+        selected(r.state, at, seen),
+    ensures row_invariant(next), closed_row(next, at),
+        exists|out: Option<Hlc>| #[trigger] selected(next.state, at, out)
+            && value(next.state, out) == value(r.state, seen),
+{
+    hlc_total_order();
+    match action {
+        PinnedAction::Journal(e) => {
+            reservation_survives_decision(r, e, next);
+            if e == Event::Apply {
+                let v = r.vote->Some_0;
+                assert(v.saved && !le(v.time, at));
+                assert forall|t: Hlc| #[trigger] next.state.versions.contains_key(t) && le(t, at)
+                    implies r.state.versions.contains_key(t) by { assert(t != v.time); }
+                if let Some(t) = seen {
+                    assert(next.state.versions.contains_key(t));
+                    assert forall|u: Hlc| #[trigger] next.state.versions.contains_key(u) && le(u, at)
+                        implies le(u, t) by { assert(r.state.versions.contains_key(u)); }
+                }
+            }
+            assert(selected(next.state, at, seen));
+            assert(value(next.state, seen) == value(r.state, seen));
+        },
+        PinnedAction::Collect(cut, anchor) => {
+            compact_preserves_wf(r.state, cut, anchor);
+            assert(le(head(next.state), head(r.state)));
+            assert(row_invariant(next));
+            permitted_selection(r.state, cut, anchor, at, seen);
+            if seen is Some && r.state.versions[seen->Some_0].value is None && le(seen->Some_0, cut) {
+                assert(selected(next.state, at, None));
+                assert(value(next.state, None) == value(r.state, seen));
+            } else {
+                assert(selected(next.state, at, seen));
+                assert(value(next.state, seen) == value(r.state, seen));
+            }
+        },
+    }
+}
+
+/// Between two pages, arbitrary new writes, replays and repeated compactions
+/// may interleave. The physical version of an absence may disappear, but the
+/// selected bytes of every registered row stay fixed for the whole read.
+pub proof fn pinned_selection_trace(rows: Seq<Row>, actions: Seq<PinnedAction>,
+    at: Hlc, first: Option<Hlc>, last: Option<Hlc>)
+    requires rows.len() == actions.len() + 1, row_invariant(rows[0]), closed_row(rows[0], at),
+        selected(rows[0].state, at, first), selected(rows.last().state, at, last),
+        forall|i: int| 0 <= i < actions.len() ==> pinned_step(rows[i], #[trigger] actions[i], rows[i+1], at),
+    ensures value(rows[0].state, first) == value(rows.last().state, last),
+    decreases actions.len(),
+{
+    if actions.len() == 0 {
+        selection_unique(rows[0].state, at, first, last);
+    } else {
+        pinned_selection_step(rows[0], actions[0], rows[1], at, first);
+        let seen = choose|out: Option<Hlc>| #[trigger] selected(rows[1].state, at, out)
+            && value(rows[1].state, out) == value(rows[0].state, first);
+        assert forall|i: int| 0 <= i < actions.drop_first().len() implies
+            pinned_step(rows.drop_first()[i], #[trigger] actions.drop_first()[i], rows.drop_first()[i+1], at) by {
+            assert(pinned_step(rows[i+1], actions[i+1], rows[i+2], at));
+        }
+        assert(rows.drop_first().last() == rows.last());
+        pinned_selection_trace(rows.drop_first(), actions.drop_first(), at, seen, last);
+    }
+}
+
+/// A successful frozen copy transfers the latest value or absence, including
+/// destination-only deletes. Its durable receipt follows the source clock
+/// and every installation. Show that a later eligible read agrees up to the
+/// first new write, even after independent destination compaction.
+pub proof fn moved_grant_selection(generation: u64, source: State, dest: State,
+    frozen: Hlc, ready: Hlc, at: Hlc, cut: Hlc, anchor: Option<Hlc>,
+    last: Option<Hlc>, copied: Option<Hlc>, seen: Option<Hlc>)
+    requires
+        generation != 0, grant_visible(generation, Some(ready), at),
+        le(frozen, ready), le(cut, at), selected(source, frozen, last),
+        selected(dest, ready, copied), value(source, last) == value(dest, copied),
+        forall|t: Hlc| #[trigger] dest.versions.contains_key(t) && le(t, at) ==> le(t, ready),
+        selected(dest, cut, anchor), selected(compact(dest, cut, anchor), at, seen),
+    ensures le(frozen, at), value(compact(dest, cut, anchor), seen) == value(source, last),
+{
+    hlc_total_order();
+    assert(le(ready, at));
+    assert(selected(dest, at, copied));
+    permitted_selection(dest, cut, anchor, at, copied);
+    if selected(compact(dest, cut, anchor), at, copied) {
+        selection_unique(compact(dest, cut, anchor), at, copied, seen);
+    } else {
+        selection_unique(compact(dest, cut, anchor), at, None, seen);
+    }
+}
+
 } // verus!

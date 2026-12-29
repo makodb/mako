@@ -214,6 +214,12 @@ impl ReadVisibility {
         }
     }
 }
+/// An ordered decision that disagrees with an installed version cannot be
+/// retried. As with the durable backend, fence the inconsistent database.
+pub const CONFLICTING_REPLAY: AccessError = AccessError::Fault(AdapterFault::new(
+    AdapterPhase::Execute,
+    AdapterFaultKind::Other("conflicting replay at the same row timestamp"),
+));
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedRead {
     pub value: Option<Value>,
@@ -868,11 +874,29 @@ impl Table {
         }
         let row = self.resolve(txn, worker, key)?;
         txn.with_item(&self.resource, Key::Row(row.token()), |entry| {
-            let old = self.resource.adapter().read(&row, entry, None)?;
+            let adapter = self.resource.adapter();
+            let old = adapter.read(&row, entry, None)?;
             if old
                 .metadata
                 .is_some_and(|m| source.timestamp() <= m.timestamp())
             {
+                // Match the full HLC, not just the head or the epoch. A
+                // missing older version is never evidence of a replay.
+                let prior = if old.metadata.unwrap().timestamp() == source.timestamp() {
+                    old
+                } else {
+                    let visibility = ReadVisibility::latest(source.term()).native();
+                    adapter.read_with(entry, || {
+                        row.read_through(None, Some(visibility), false, source.timestamp())
+                            .map_err(access)
+                    })?
+                };
+                if prior.metadata.map(|m| m.timestamp()) != Some(source.timestamp()) {
+                    return Err(Conflict::ReadValidation.into());
+                }
+                if prior.metadata != Some(source) || prior.value != value {
+                    return Err(CONFLICTING_REPLAY);
+                }
                 return Ok(false);
             }
             let value = match value {

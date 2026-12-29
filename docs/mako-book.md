@@ -347,9 +347,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 42 accounting units across 4,816 owned source files:
-**870,764 nonblank lines**
-and 941,271 physical lines including blanks. Excluded
+Counted 42 accounting units across 4,821 owned source files:
+**874,748 nonblank lines**
+and 945,401 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -361,42 +361,42 @@ and 941,271 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 13,869 | 3,360 | 10,480 | 0 | 29 | 0 | 3 / 0 | 196 |
+| `mako-rocksdb` | 15,053 | 3,378 | 11,646 | 0 | 29 | 0 | 3 / 0 | 196 |
 | `mako-rocksdb-cloud` | 1,933 | 979 | 650 | 0 | 304 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,160 | 2,144 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
-| `mako-runtime` | 44,636 | 24,391 | 19,653 | 0 | 592 | 0 | 9 / 2 | 402 |
-| `mako-sharding` | 31,759 | 16,025 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,022 |
+| `mako-runtime` | 46,503 | 25,378 | 20,533 | 0 | 592 | 0 | 9 / 2 | 405 |
+| `mako-sharding` | 31,777 | 16,043 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,023 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
-| `mako-storage-api` | 1,568 | 548 | 1,020 | 0 | 0 | 0 | 1 / 5 | 59 |
-| `mako-storage-masstree` | 362 | 362 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 1,303 | 1,303 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
+| `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
+| `mako-storage-masstree` | 376 | 376 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
+| `mako-storage-rocksdb` | 1,312 | 1,312 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
 | `mako-workloads` | 4,313 | 2,955 | 1,285 | 0 | 73 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
 | `mongodb-tests` | 215,721 | 0 | 215,721 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mtree-sys` | 495 | 495 | 0 | 0 | 0 | 0 | 0 / 1 | 133 |
 | `native-masstree` | 33,943 | 24,931 | 7,989 | 0 | 1,023 | 0 | 0 / 0 | 0 |
-| `native-masstree-rows` | 783 | 783 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
+| `native-masstree-rows` | 807 | 807 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
 | `raft-core` | 17,332 | 10,267 | 1,110 | 5,955 | 0 | 0 | 0 / 2 | 518 |
 | `raft-host` | 16,954 | 11,677 | 4,612 | 665 | 0 | 0 | 3 / 2 | 239 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,062 | 4,542 | 1,520 | 0 | 0 | 0 | 1 / 1 | 211 |
-| `repository-tooling` | 23,364 | 0 | 1,761 | 0 | 21,603 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 23,567 | 0 | 1,761 | 0 | 21,806 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 39,914 | 25,053 | 12,662 | 1,294 | 905 | 0 | 0 / 9 | 911 |
-| `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
-| `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 11,735 | 7,516 | 3,804 | 415 | 0 | 0 | 2 / 3 | 275 |
+| `sto-core` | 39,967 | 25,106 | 12,662 | 1,294 | 905 | 0 | 0 / 9 | 914 |
+| `sto-masstree` | 5,970 | 2,572 | 3,081 | 0 | 317 | 0 | 2 / 1 | 115 |
+| `sto-masstree-api` | 2,054 | 1,130 | 913 | 0 | 11 | 0 | 3 / 1 | 57 |
+| `sto-rocksdb` | 12,118 | 7,593 | 3,804 | 721 | 0 | 0 | 2 / 3 | 287 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **870,764** | **362,163** | **335,415** | **50,901** | **122,169** | **116** | | |
+| **Total** | **874,748** | **363,427** | **337,626** | **51,207** | **122,372** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -456,11 +456,11 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 19 |
-| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 3 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 4 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 5 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 6 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 35 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 3 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `WorkerBackend` | 7 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `LocalTransaction` | 7 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `ParticipantBackend` | 11 |
@@ -497,7 +497,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,016 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,112 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,974 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,835 |
@@ -1592,7 +1592,7 @@ conversion work.
 | `multi_get` on DB or transaction | Preserve key order, duplicates and missing values. DB multi-get returns errors for all keys if final certification fails. |
 | `WriteBatch`, `write`, `write_opt` | Ordered puts and deletes commit atomically across families and shards. A foreign handle or invalid batch rejects the batch. |
 | `iterator`, `iterator_opt`, `iterator_cf`, `iterator_cf_opt` | Bytewise Start, End and From seek modes, forward or reverse. ReadOptions provide inclusive lower and exclusive upper bounds. |
-| `snapshot`, `SnapshotWithThreadMode`, `Snapshot` | Read-only HLC snapshots with gets, CF reads, multi-gets and iterators. The boundary is relaxed, not globally closed. |
+| `snapshot`, `SnapshotWithThreadMode`, `Snapshot` | Read-only HLC snapshots with gets, CF reads, multi-gets and iterators. Each touched shard must admit the selected timestamp. |
 | `snapshot_at`, `history_status` | Select a retained HLC or inspect the current cutoff and its limits. |
 | `set_history_window`, `set_max_snapshot_age_seconds` | Set startup values on `Options` or change them live on the leader's `DB`. Use `DB::set_history` to change both together. |
 | `ReadOptions::set_snapshot` | Applies a DB-bound snapshot to DB gets and iterators. Using it inside a transaction returns NotSupported. |
@@ -1636,11 +1636,12 @@ key prefix for a shared database. A dedicated project gets its own ID.
 Each ID has its own working image, transaction history and column families.
 
 ```rust
-use mako_rocksdb::{ApplicationOptions, DatabaseGroup, GroupOptions};
+use mako_rocksdb::{ApplicationOptions, DatabaseGroup, GroupOptions, HistoryWindow};
 
 let mut node = GroupOptions::new("/var/lib/mako/group-a");
 node.create = true; // First bootstrap into an empty directory only.
-let pooled = ApplicationOptions::new(11);
+let mut pooled = ApplicationOptions::new(11);
+pooled.history.window = Some(HistoryWindow::Seconds(600));
 let dedicated = ApplicationOptions::new(22);
 let group = DatabaseGroup::open(node, vec![pooled, dedicated])?;
 let db = group.database(22)?;
@@ -1656,6 +1657,14 @@ leader. Check authority after election and resolve uncertain commits on
 the originating database ID. Each transaction or batch uses one database.
 A group checkpoint advances the internal recovery boundary for every
 member. It does not export a backup.
+
+Each member has its own history window (300 seconds by default), maximum
+snapshot age and cutoff. Set startup values in `ApplicationOptions.history`.
+To change a running member, call `set_history` on its leader's database
+handle. The shared log orders the change for that ID alone. The collector
+visits idle members too. A reader or unfinished transaction in one member
+can hold back only that member's cutoff. The shared checkpoint records
+all members' settings changes and cutoffs at the same log position.
 
 Reopen with `create = false`, the full catalog and the same root. Keep the
 root and original journal. Existing standalone opens retain their current
@@ -1703,11 +1712,19 @@ rows.status()?;
 
 Each read selects the newest available committed version whose HLC is at or
 below the captured boundary. Updates add versions and deletes add tombstones.
-Uncommitted private writes are invisible. An HLC is not a globally closed
-commit boundary: a delayed commit with an earlier HLC may become visible on a
-later read. Multi-gets and scans can therefore reflect publication at different
-moments, and no atomic cross-shard view or repeatable read is promised. Iterator
-rows are buffered once and remain unchanged while that iterator is traversed.
+Uncommitted private writes are invisible. On a single shard a delayed commit
+with an earlier HLC on another key may become visible on a later read.
+Iterator rows are buffered once and remain unchanged during traversal.
+
+With several logged shards, the coordinating shard pins the HLC at capture.
+Each additional shard pins that same HLC on first use. A shard whose cutoff
+has passed it, or that still has an unfinished vote at or below it, returns
+`SnapshotTooOld`. A successful registration prevents a late first vote
+through that time. A batch cannot return just one side of a transaction.
+If a shard is unreachable, all rows in the batch report the connection error.
+Scans check every participating range before returning the first page.
+Each shard enforces its own snapshot age, measured from the original capture.
+If any check fails, discard the entire read and restart with a fresh snapshot.
 
 Historical reads use the same timestamped rows as current reads. A tombstone
 hides all previous values at or after its commit HLC until a later put.
@@ -1715,21 +1732,34 @@ Masstree snapshot reads flush pending committed materialization, then read
 this same RocksDB history. History survives local/Raft recovery and checkpoints.
 An adopted seed supplies the initial version of each key.
 
+Masstree serves current reads from memory. A historical point read or scan
+uses its pinned timestamp even if the in-memory head has already changed.
+Cleanup first brings the backing store through the entry before the cutoff.
+The background worker then reclaims older in-memory versions, including
+those on idle rows. On checkpoint replacement the cache starts from the
+new image's heads. A key whose delete marker has disappeared stays absent.
+Replay at an existing timestamp requires the original value or deletion
+and the original epoch. A different payload is corruption.
+
 Snapshot handles do not reserve transaction lanes or migration pins between
 reads. Each read obtains normal authority/range protection and releases its
 read-only attempt with rollback. Historical requests cannot acquire a 2PC vote
 or join writes. `OptimisticTransactionOptions::set_snapshot(true)` remains
 unsupported. `ReadOptions` owns its snapshot boundary, so it remains usable
 after the snapshot object is dropped, but a different or reopened DB handle
-rejects it. Migration currently transfers latest rows only. A routing generation
-change invalidates existing handles with TryAgain; create a new snapshot.
+rejects it. A routing generation change invalidates existing handles with
+`TryAgain`. Create a new snapshot after a move. Migration transfers only the
+current rows. The two shards keep their own cutoffs. On the new owner a read
+of the moved range before its final copy completed returns `SnapshotTooOld`,
+even for an empty range or with `KeepAll`. Other ranges can still be read at
+that time if their history permits it.
 
 Raw iterators retain one checked protocol page at a time, using the same HLC
 and routing generation throughout. Short pages can have a continuation.
 Forward and reverse continuation exclude the last binary key. Iterators
 start invalid until a seek. Always check `status()` after traversal.
 
-#### Retention on a direct RocksDB database and its replicas
+#### History retention on RocksDB
 
 The history window defaults to **300 seconds**. Set it to zero to keep the
 latest state and the versions still needed by active readers and unfinished
@@ -1773,14 +1803,19 @@ db.set_max_snapshot_age_seconds(600)?;
 ```
 
 The requested boundary is a full `MakoTimestamp` including origin. A future
-timestamp or zero is invalid. A read at a nonzero cutoff succeeds. Reads
-below that cutoff and reads through expired handles return
+timestamp or zero is invalid. Equality with a nonzero cutoff satisfies
+that shard's history check. A moved range still requires its final copy
+to have completed by that time. Reads below the cutoff and reads through
+expired handles return
 `ErrorKind::SnapshotTooOld`. A raw iterator becomes invalid and reports the
 error from `status()`. A failed page returns no rows. Discard earlier pages
 if the traversal reports an error. Capture a new handle after losing leadership.
 
 Set the same startup defaults under the engine in the node configuration.
 Use `keep_all` for unlimited history.
+The settings apply with and without `masstree: true`. A logged node using
+the short `kind: masstree` form starts with the defaults. To customize them
+at open, use `kind: rocksdb`, its backing directory and `masstree: true`.
 
 ```yaml
 engine:
@@ -1813,10 +1848,10 @@ digits in big-endian order. Replicas report their locally applied cutoff.
 Only the leader uses its startup defaults and the logged overrides to choose
 the next cutoff.
 
-With several shards or dynamic shard migration, Mako keeps all history and
-rejects any explicit window. Snapshot age still applies. The settings
-require a logged, direct RocksDB database on local storage. Database groups
-and Masstree-backed stores do not have their own cleanup policy yet.
+These settings require a logged RocksDB database, with or without Masstree.
+Each shard and each [group member](#embedded-database-groups) can set its own
+policy. A transaction's commit timestamp must exceed every participating
+shard's cutoff, including shards that only supplied reads.
 
 The leader orders each advance through the log, including on a single server.
 The cutoff can wait for existing transactions to release locks and must stay
@@ -2644,14 +2679,14 @@ ID of `u32::MAX` cannot mint an origin and fails explicitly.
 
 The all-zero HLC is reserved for adopted/bootstrap rows and absent dependencies.
 Live transactions require a nonzero origin. RPC envelope version 3, journal
-version 2, native row ABI 6 and timestamped RocksDB entries use HLC metadata.
+version 2, native row ABI 7 and timestamped RocksDB entries use HLC metadata.
 Old Mako timestamp formats and ordinary bytewise RocksDB families are rejected.
 
-An HLC is an ordering boundary, not a closed timestamp. It does not prove that
-all earlier transactions have committed or become visible. The implemented
-[read-only snapshot API](#read-only-snapshots) selects available committed
-versions at or below its HLC; late publication may change a repeated read.
-Historical versions are retained indefinitely in this first version.
+An HLC orders commits. On a single shard, late publication may change a
+repeated read on another key. The [read-only snapshot API](#read-only-snapshots)
+also checks each touched shard for outstanding votes when coordinating a
+sharded read. The [history window](#history-retention-on-rocksdb) governs
+how long an earlier HLC remains available.
 
 Clock tests cover physical rollback, logical carry, concurrent allocation,
 recovery floors and exhaustion. Wire and storage-contract tests exercise all

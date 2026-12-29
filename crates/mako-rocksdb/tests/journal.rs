@@ -991,6 +991,78 @@ fn group(root: &Path, create: bool) -> Result<DatabaseGroup, Error> {
     DatabaseGroup::open(options, [11, 22, 33].map(ApplicationOptions::new).to_vec())
 }
 
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn routed_history_cannot_hide_a_later_setting_or_change_members() {
+    let dir = Directory::new();
+    for trimmed in [false, true] {
+        let root = dir.0.join(format!("routed-{trimmed}"));
+        let path = root.join("databases/22");
+        let keys: [&[u8]; 3] = [&[0, 16], &[0, 17], &[0, 10, 7]];
+        let read = || {
+            let db = layout::reopen(&path, true);
+            let meta = db.cf_handle("__mako_internal_v2").unwrap();
+            keys.map(|k| db.get_cf(meta, k).unwrap().unwrap())
+        };
+        let replace = |values: &[Vec<u8>; 3]| {
+            let db = layout::reopen(&path, false);
+            let meta = db.cf_handle("__mako_internal_v2").unwrap();
+            for (key, value) in keys.iter().zip(values) {
+                db.put_cf(meta, key, value).unwrap();
+            }
+        };
+        group(&root, true)
+            .unwrap()
+            .database(22)
+            .unwrap()
+            .set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+            .unwrap();
+        let older = read();
+        {
+            let g = group(&root, false).unwrap();
+            g.database(11).unwrap().put(b"key", b"sibling").unwrap();
+            g.database(22)
+                .unwrap()
+                .set_max_snapshot_age_seconds(1800)
+                .unwrap();
+            g.database(22).unwrap().put(b"key", b"later").unwrap();
+            if trimmed {
+                g.checkpoint().unwrap();
+            }
+        }
+        let current = read();
+        assert_eq!(&older[0][..16], &current[0][..16]);
+        assert_ne!(older[1], current[1]);
+        // All three older records still agree with each other, but this
+        // prefix contained a later history command for the same database.
+        replace(&older);
+        refused(&dir, ErrorKind::Corruption, "history", || {
+            group(&root, false)
+        });
+        let mut wrong = current.clone();
+        assert_eq!(&wrong[2][8..16], &22u64.to_be_bytes());
+        wrong[2][8..16].copy_from_slice(&11u64.to_be_bytes());
+        replace(&wrong);
+        refused(&dir, ErrorKind::Corruption, "history", || {
+            group(&root, false)
+        });
+        replace(&current);
+        let g = group(&root, false).unwrap();
+        assert_eq!(
+            g.database(22)
+                .unwrap()
+                .history_status()
+                .unwrap()
+                .max_snapshot_age_seconds,
+            1800
+        );
+        assert_eq!(
+            g.database(11).unwrap().get(b"key").unwrap().unwrap(),
+            b"sibling"
+        );
+    }
+}
+
 #[test]
 fn group_and_offline_inspection_preserve_lock_and_selector_errors() {
     use mako_runtime::{log::recovery_identity, wire::ErrorCode};

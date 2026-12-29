@@ -606,7 +606,14 @@ fn history_config_and_wire_distinguish_default_zero_and_keep_all() {
             wire::decode::<HistoryOptions>(&wire::encode(&history).unwrap()).unwrap(),
             expected
         );
-        assert_eq!(history.validate(true).is_err(), window.is_some());
+        for sharded in [false, true] {
+            assert_eq!(history.validate(sharded), Ok(()));
+            let invalid = HistoryOptions {
+                max_snapshot_age_seconds: Some(0),
+                ..history
+            };
+            assert!(invalid.validate(sharded).is_err());
+        }
     }
     for excess in [0, 1] {
         let seconds = u64::MAX / 1_000_000 + excess;
@@ -622,6 +629,7 @@ fn history_config_and_wire_distinguish_default_zero_and_keep_all() {
         assert_eq!(history.max_snapshot_age_seconds, Some(u64::MAX));
         assert_eq!(history.window, Some(HistoryWindow::Seconds(seconds)));
         assert_eq!(history.validate(false).is_ok(), excess == 0);
+        assert_eq!(history.validate(true).is_ok(), excess == 0);
     }
     for invalid in ["window: -1", "window: everything", "max_snapshot_age: 10"] {
         std::fs::write(

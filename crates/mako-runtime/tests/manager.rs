@@ -981,6 +981,7 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         manager::registry::{Action, Change},
         node::{ReplicaConfig, ReplicaPeer},
         replication::ReplicaChange,
+        wire::{HistoryLimit, HistoryOptions, HistoryWindow, Message, Reply},
     };
     let root = tempfile::tempdir().unwrap();
     let endpoints: Vec<_> = (0..3)
@@ -1017,7 +1018,10 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         let mut config = template.clone();
         config.listen = endpoints[i].clone();
         config.engine = EngineConfig::RocksDb {
-            history: Default::default(),
+            history: HistoryOptions {
+                window: Some(HistoryWindow::Seconds(0)),
+                ..Default::default()
+            },
             directory: root.path().join(format!("replica-{i}/rows")),
             masstree: false,
         };
@@ -1109,6 +1113,27 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
     client
         .put(route.clone(), b"key", b"while learner offline")
         .unwrap();
+    // The two learner reports below must describe the exact same log
+    // prefix. Let cleanup order its entry for the offline write first.
+    let network = Network::default();
+    wait_registry(|| {
+        let reply = network
+            .call(
+                &endpoints[0],
+                Message::History {
+                    owner: 0,
+                    change: None,
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let Reply::History { owner: 0, status } = reply else {
+            panic!("history: {reply:?}");
+        };
+        let status = status.unwrap();
+        assert_eq!(status.window, HistoryWindow::Seconds(0));
+        !status.cutoff.is_zero() && status.held_by == HistoryLimit::CaughtUp
+    });
     let abandoned = submit(8, ReplicaChange::Promote(2));
     let withdraw = |connection: &Connection, target: &str, request: &str| {
         replica_cli(connection, "15000")

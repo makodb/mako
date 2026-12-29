@@ -233,6 +233,7 @@ impl Worker {
             },
             &*permit,
         )
+        .map(|_| ())
     }
 }
 
@@ -242,7 +243,7 @@ pub(crate) fn commit_participant(
     term: u32,
     id: TransactionId,
     permit: &dyn CommitPermit,
-) -> Result<()> {
+) -> Result<CommitTime> {
     let mut effects = One {
         participant: Some(participant),
         store,
@@ -252,7 +253,7 @@ pub(crate) fn commit_participant(
     };
     match commit::coordinate(&mut effects) {
         Ok(completion) if completion.acknowledged && completion.outcome == Outcome::Commit => {
-            Ok(())
+            Ok(completion.transaction.commit_time)
         }
         Ok(completion) if completion.acknowledged && completion.outcome == Outcome::Abort => {
             Err(completion

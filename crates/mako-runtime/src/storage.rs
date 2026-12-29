@@ -85,10 +85,14 @@ pub struct Store {
     pub(crate) raft: OnceLock<raft_host::Host>,
     #[cfg(feature = "logging")]
     pub(crate) local: OnceLock<Arc<crate::log::Log<crate::log::Mode>>>,
-    // Pause new coordinators during a history advance or the first add.
-    // Protected participants must still be able to finish their log operations.
+    // Pause new coordinators and first arrivals from other shards during
+    // a history advance or the first add. Existing attempts must drain.
     #[cfg(feature = "logging")]
     pub(crate) coordinators: RwLock<()>,
+    // Only a driver transfer can invalidate an authority check. A history
+    // drain also pauses coordinators, but leaves the journal owner intact.
+    #[cfg(feature = "logging")]
+    pub(crate) journal_owner: RwLock<()>,
     pub(crate) history: Arc<crate::history::Registry>,
     pub database: sto::Database,
     pub owner: u32,
@@ -131,6 +135,8 @@ impl Store {
             local: OnceLock::new(),
             #[cfg(feature = "logging")]
             coordinators: RwLock::new(()),
+            #[cfg(feature = "logging")]
+            journal_owner: RwLock::new(()),
             database,
             history: Arc::default(),
             owner,
@@ -214,8 +220,32 @@ impl Store {
             .map(|(key, table)| (*key, table.clone()))
             .collect()
     }
+    /// Called by the replay worker under the publication gate after draining
+    /// live transactions. A compacted image can omit a formerly live key
+    /// entirely, so applying its heads over the old trees would resurrect it.
+    #[cfg(feature = "logging")]
+    pub(crate) fn reset_accelerator(&self, worker: &mut sto::Worker) -> Result<()> {
+        for table in self.tables.write().values_mut() {
+            table.tree = worker
+                .create_table(sto::TableConfig {
+                    id: u64::from(table.log_id),
+                })
+                .map_err(engine)?;
+        }
+        Ok(())
+    }
     pub fn protect(&self) -> Result<Protection> {
         self.protect_inner(false, false)
+    }
+    pub(crate) fn protect_participant(&self, origin: u32) -> Result<Protection> {
+        // A local coordinator has already passed this gate and holds an
+        // active permit. Making its own participant queue here would
+        // prevent that coordinator from completing during the drain.
+        #[cfg(feature = "logging")]
+        let _enter = (origin != self.owner).then(|| self.coordinators.read());
+        #[cfg(not(feature = "logging"))]
+        let _ = origin;
+        self.protect()
     }
     pub(crate) fn protect_coordinator(&self) -> Result<Protection> {
         #[cfg(feature = "logging")]
@@ -367,11 +397,17 @@ pub(crate) struct ScanSegment {
     pub route: Route,
 }
 impl Protection {
+    pub(crate) fn close_history(&self, at: sto_core::clock::MakoTimestamp) -> Result<()> {
+        self.permit.close_history(at)
+    }
+
     pub(crate) fn historical(&mut self) {
-        // Only local, unrouted historical attempts may shed both holds.
-        assert!(self.snapshot.is_none());
+        // Historical attempts can never vote. Routed attempts still need
+        // their membership and range guards through the last page.
         self.permit.historical();
-        self.pin.take();
+        if self.snapshot.is_none() {
+            self.pin.take();
+        }
     }
 
     fn routing_pin(&self) -> &Pin {

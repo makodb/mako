@@ -63,6 +63,176 @@ fn cloud(cfg: Config, spec: &str) -> Process {
     child
 }
 
+#[test]
+fn simulated_shards_recover_independent_history_marks() {
+    use mako_runtime::client::Client;
+    use sto_core::clock::MakoTimestamp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (sim, _) = scope();
+    let start = |create| {
+        [0, 1].map(|owner| {
+            let mut cfg = config(&dir.path().join(format!("shard-{owner}")), false);
+            cfg.owner = owner;
+            cfg.nodes = 2;
+            cfg.persistence.as_mut().unwrap().create = create;
+            cfg.tables.push(mako_runtime::migration::TableSpec {
+                id: 2,
+                name: "remote".into(),
+                initial_owner: 1,
+                ..cfg.tables[0].clone()
+            });
+            let EngineConfig::RocksDb {
+                masstree, history, ..
+            } = &mut cfg.engine
+            else {
+                unreachable!();
+            };
+            *masstree = cfg!(feature = "masstree-engine") && owner == 1 && create;
+            history.window = Some(HistoryWindow::KeepAll);
+            node::RunningNode::start_s3(cfg, sim.clone()).unwrap()
+        })
+    };
+    let [a, b] = start(true);
+    let mut client = Client::new(
+        a.network.clone(),
+        [(1, b.address().to_owned())].into(),
+        Stream { node: 0, worker: 0 },
+        0,
+        TIMEOUT,
+    )
+    .unwrap();
+    let mut worker = a.store.database.worker().unwrap();
+    let key = |table| TableKey {
+        table,
+        warehouse: 0,
+    };
+    let write = |tx: &mut mako_runtime::client::Transaction<'_, '_>, op| {
+        for table in [1, 2] {
+            tx.mutate_routed(
+                &a.schema,
+                key(table),
+                op,
+                b"k",
+                if op == Mutation::Put { b"live" } else { b"" },
+            )?;
+        }
+        Ok(())
+    };
+    client
+        .run(a.store.clone(), &mut worker, |tx| write(tx, Mutation::Put))
+        .unwrap();
+    let pin = a.store.read_snapshot().unwrap();
+    let at = pin.timestamp;
+    let read = |client: &mut Client, worker: &mut mako_storage_api::Worker| {
+        let mut tx = client
+            .begin_snapshot(a.store.clone(), worker, pin.clone())
+            .unwrap();
+        for table in [1, 2] {
+            assert_eq!(
+                tx.get_routed(&a.schema, key(table), b"k").unwrap().unwrap(),
+                b"live"
+            );
+        }
+        tx.abort().unwrap();
+    };
+    read(&mut client, &mut worker);
+    client
+        .run(a.store.clone(), &mut worker, |tx| {
+            write(tx, Mutation::Remove)
+        })
+        .unwrap();
+    let log = &b.store.log;
+    log.history(Some(HistoryOptions {
+        window: Some(HistoryWindow::Seconds(0)),
+        ..Default::default()
+    }))
+    .unwrap();
+    let wait = |pinned| {
+        let deadline = std::time::Instant::now() + TIMEOUT;
+        loop {
+            let status = log.history(None).unwrap();
+            if status.cutoff >= at && (status.cutoff == at) == pinned {
+                break status.cutoff;
+            }
+            assert!(std::time::Instant::now() < deadline, "{status:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    assert_eq!(wait(true), at);
+    read(&mut client, &mut worker);
+    drop((pin, worker, client));
+    let cut = wait(false);
+    a.store.log.checkpoint().unwrap();
+    b.store.log.checkpoint().unwrap();
+    drop((a, b));
+    let [a, b] = start(false);
+    assert_eq!(
+        a.store.log.history(None).unwrap().cutoff,
+        MakoTimestamp::ZERO
+    );
+    assert_eq!(
+        a.store.log.snapshot_get(1, b"k", at).unwrap().unwrap(),
+        b"live"
+    );
+    assert_eq!(b.store.log.history(None).unwrap().cutoff, cut);
+    assert_eq!(b.store.log.snapshot_get(2, b"k", cut).unwrap(), None);
+    assert!(matches!(b.store.read_snapshot_at(at), Err(e) if e.code == ErrorCode::SnapshotTooOld));
+}
+
+#[test]
+fn simulated_history_reopens_after_a_pinned_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sim, _) = scope();
+    let mut cfg = config(dir.path(), false);
+    let EngineConfig::RocksDb {
+        masstree, history, ..
+    } = &mut cfg.engine
+    else {
+        unreachable!();
+    };
+    *masstree = cfg!(feature = "masstree-engine");
+    history.window = Some(HistoryWindow::Seconds(0));
+    let server = node::RunningNode::start_s3(cfg.clone(), sim.clone()).unwrap();
+    let mut client = GatewayClient::connect(server.address().to_owned(), TIMEOUT).unwrap();
+    let target = client
+        .resolve(RouteRequest {
+            table: Some(1),
+            name: None,
+            warehouse: 0,
+            key: b"key".to_vec(),
+        })
+        .unwrap();
+    client.put(target.clone(), b"key", b"old").unwrap();
+    let pin = server.store.read_snapshot().unwrap();
+    let at = pin.timestamp;
+    client.put(target.clone(), b"key", b"new").unwrap();
+    assert!(client.remove(target, b"key").unwrap());
+    let log = &server.store.log;
+    let until = std::time::Instant::now() + TIMEOUT;
+    let wait = |past| loop {
+        let status = log.history(None).unwrap();
+        if status.cutoff >= at && (status.cutoff > at) == past {
+            break status.cutoff;
+        }
+        assert!(std::time::Instant::now() < until, "{status:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(wait(false), at);
+    assert_eq!(log.snapshot_get(1, b"key", at).unwrap().unwrap(), b"old");
+    drop(pin);
+    let cut = wait(true);
+    log.checkpoint().unwrap();
+    drop((client, server));
+    restart(&mut cfg, &dir.path().join("data"), false);
+    let server = node::RunningNode::start_s3(cfg, sim).unwrap();
+    assert_eq!(server.store.log.history(None).unwrap().cutoff, cut);
+    assert_eq!(server.store.log.snapshot_get(1, b"key", cut).unwrap(), None);
+    assert!(
+        matches!(server.store.read_snapshot_at(at), Err(e) if e.code == ErrorCode::SnapshotTooOld)
+    );
+}
+
 fn exercise(child: &Process, expected: Option<&[u8]>, next: &[u8], checkpoint: bool) {
     let mut client = GatewayClient::connect(child.address.clone(), TIMEOUT).unwrap();
     let target = client

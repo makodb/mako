@@ -92,7 +92,7 @@ pub trait Backend: Send + Sync {
     fn ready(&self) -> bool {
         true
     }
-    /// Capture a relaxed HLC and routing generation without retaining a lane.
+    /// Capture an HLC and routing generation without retaining a lane.
     /// A later read must recheck authority and reject a changed generation.
     fn snapshot(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
         Err(crate::Error::unsupported("snapshots unavailable"))

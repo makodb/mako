@@ -406,7 +406,7 @@ impl Change {
             ),
         ];
         if let Some(history) = self.history {
-            metadata.push((vec![HISTORY_KEY], crate::wire::encode(&history)?));
+            metadata.push((vec![HISTORY_KEY], history.encode()?));
         }
         if let Some(entry) = &self.entry {
             metadata.push((

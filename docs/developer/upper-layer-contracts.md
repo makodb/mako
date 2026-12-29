@@ -682,8 +682,7 @@ A snapshot never votes Yes based on uncertified historical observations.
 `CommitLog::snapshot_get/snapshot_scan` delegate to
 `PersistentApplication::snapshot_get/snapshot_scan`. They must return the newest
 available committed version at or below the HLC, excluding private writes and
-uncompleted prepares. There is no closed timestamp, repeatability or atomic
-cross-shard visibility assumption. A commit can still change a read at an
+uncompleted prepares. A single-shard commit can still change a read at an
 earlier captured bound on a key whose head precedes that commit. LocalLog
 and ReplicatedLog flush committed materialization before reading RocksDB.
 
@@ -695,7 +694,7 @@ A tagged deletion participates in selection, count changes and OCC validation.
 Scans filter deletions after selection and before counting output rows. The
 predicate dependency still covers deleted keys and keys beyond the result limit.
 
-On a single direct RocksDB database, including its replicas, the leader orders
+On a logged database backed by RocksDB, including its replicas, the leader orders
 a nondecreasing cutoff through the log. `choose_cutoff` limits advances by
 the history window, the oldest live snapshot and the strict predecessor of
 the oldest unfinished vote. A historical attempt releases ordinary write
@@ -703,6 +702,32 @@ admission once it can only read and roll back. Its lease protects the chosen
 HLC until release, expiry or loss of authority. A read below the applied
 cutoff or through an expired lease returns `SnapshotTooOld`. Discard the
 traversal if any page fails.
+
+Each database in a group chooses its cutoff with this same rule. A shared
+command has one member ID, one position in the shared journal and a dense
+position within that member. The cumulative receipt hashes the envelope
+at the shared position. The data and its native mark use the member's
+position. Before replay, each checkpoint image must name its own member
+and fit the shared prefix. `routed_receipt` checks those coordinates and
+`latest_change` rejects a later command hidden by an older receipt, even
+when only settings changed. Each collector pass releases the member's
+admission gate before proceeding to the next member.
+
+With Masstree, snapshot points and scans flush the committed batch and use
+the timestamped RocksDB rows. The current in-memory value alone cannot
+answer a historical lookup. Ordered cleanup flushes through the predecessor
+before persisting a new mark. Both the durable store and the live worker
+must have released reservations. The collector visits native rows outside
+admission and detaches history strictly behind the anchor, including on a
+cold key. A native deletion can remain as an internal visibility boundary.
+On replacement, rebuild the live trees from the new image. Overlaying its
+rows could leave an old head present after its delete was reclaimed.
+Only an authenticated same-tip restore can reuse live tables and leases.
+
+For all three adapters, including the in-memory model, replay behind the
+head requires evidence of the exact version. Equality covers the HLC,
+writer term and optional bytes. Empty bytes differ from a deletion. A
+conflict at a retained timestamp is corruption.
 
 The row store persists the cutoff with the log receipt and clock. The cutoff
 applies to reads and votes immediately. The background worker can install
@@ -714,13 +739,38 @@ Earlier versions are eligible for compaction. For each key the engine keeps
 every newer version and the newest version at or below the cutoff. If the
 latter is a delete, the marker and its predecessors may all disappear. New
 writes must exceed the database cutoff even when no row remains. See the
-[history window and snapshot age](../mako-book.md#retention-on-a-direct-rocksdb-database-and-its-replicas)
+[history window and snapshot age](../mako-book.md#history-retention-on-rocksdb)
 for clock behavior and the timing of physical cleanup.
 
-Several shards and dynamic migration retain all history. These reads keep
-their per-operation admission and range protection. Migration transfers
-latest rows, so a routing generation change invalidates prior handles. The
-API does not claim to transfer historical retention with a range.
+Each logged shard chooses its own cutoff. A first vote, including a
+read-only participant's vote, must strictly exceed that shard's applied
+cutoff. A successful 2PC commit has such a vote from every participant.
+The final admission pause queues new coordinators and new incoming
+transactions. Existing participants can still prepare and finish.
+
+A sharded historical read registers the same HLC on every shard touched.
+The shard's read barrier settles earlier terms. Under the log gate
+`can_close` checks the floor, submitted prepares and unfinished votes
+(including decided transactions awaiting Complete). If any vote through
+the HLC could still install, the shard refuses the read. Otherwise it
+closes that prefix to new votes and observes the HLC on its allocator.
+The coordinator checks the elapsed time since capture against each
+participant's current age limit again after receiving the replies. This
+includes time spent in transit before a remote pin existed.
+The closure needs only the lifetime of this authority. Subsequent checks
+require the same leader registration and a live lease. Releasing an old
+token cannot remove a new registration after restart. A lost release is
+bounded by maximum age. Batch errors apply to every result and scan
+preflight covers all grants before exposure of the first page.
+
+Range pins still protect each operation. A routing change invalidates
+prior handles. The frozen final copy forwards the source clock even at
+empty EOF. The destination observes it before recording completion. Its
+existing durable completion receipt supplies the earliest eligible HLC
+for that grant, including after recovery. `grant_readable` rejects an
+earlier HLC or a missing receipt. Migration moves current rows only.
+Source history ages out locally under normal deletion rules and neither
+shard imports the other's cutoff.
 
 The executable `history_core` policy covers HLC ordering, lock and generation
 checks, checked successor, first installation, exact replay and rejection.

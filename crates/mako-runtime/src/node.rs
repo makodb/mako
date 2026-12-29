@@ -193,17 +193,14 @@ impl Config {
     }
 
     pub fn schema(&self) -> Result<Arc<Schema>> {
-        if let EngineConfig::RocksDb {
-            history, masstree, ..
-        } = &self.engine
-        {
+        if let EngineConfig::RocksDb { history, .. } = &self.engine {
             history
                 .validate(self.nodes > 1 || self.migration)
                 .map_err(|e| Error::new(ErrorCode::Invalid, e))?;
-            if *history != HistoryOptions::default() && (*masstree || self.volatile) {
+            if *history != HistoryOptions::default() && self.volatile {
                 return Err(Error::new(
                     ErrorCode::Invalid,
-                    "history settings require a logged direct RocksDB engine",
+                    "history settings require a logged RocksDB image",
                 ));
             }
         }
@@ -403,7 +400,10 @@ impl Handle {
         if timeout.is_zero() {
             return Err(Error::new(ErrorCode::Invalid, "zero authority timeout"));
         }
-        let _guard = self.store.coordinators.try_read()
+        let _guard = self
+            .store
+            .journal_owner
+            .try_read()
             .ok_or_else(|| Error::new(ErrorCode::Busy, "Raft handoff in progress"))?;
         self.store.health()?;
         let observed = self.store.log.replica_status(self.store.owner);
@@ -776,33 +776,6 @@ impl RunningNode {
             ));
         }
         #[cfg(feature = "logging")]
-        let history = match &config.engine {
-            EngineConfig::RocksDb {
-                masstree: false,
-                history,
-                ..
-            } => {
-                if matches!(placement, sto_rocksdb::Placement::Local)
-                    && matches!(journal, raft_host::JournalPlacement::Local)
-                {
-                    let scope = if config.nodes > 1 || config.migration {
-                        crate::history::Scope::Multiple
-                    } else {
-                        crate::history::Scope::Single
-                    };
-                    Some((scope, *history))
-                } else if *history != HistoryOptions::default() {
-                    return Err(Error::new(
-                        ErrorCode::Invalid,
-                        "history settings unavailable for simulated storage",
-                    ));
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        #[cfg(feature = "logging")]
         let log_timeout = std::time::Duration::from_secs(10);
         #[cfg(feature = "logging")]
         let durable = (config.persistence.is_some() || config.replication.is_some())
@@ -1013,9 +986,16 @@ impl RunningNode {
             )?;
             // These are local defaults for the finished database. Ordered
             // settings restored by the log take precedence over them.
-            if let Some((scope, options)) = history {
-                store.history.configure(scope, options);
-            }
+            let history = match &config.engine {
+                EngineConfig::Masstree => HistoryOptions::default(),
+                EngineConfig::RocksDb { history, .. } => *history,
+            };
+            let history_scope = if config.nodes > 1 || config.migration {
+                crate::history::Scope::Multiple
+            } else {
+                crate::history::Scope::Single
+            };
+            store.history.configure(history_scope, history);
             if let Some(replica) = &config.replication {
                 let group = log.status()?.group;
                 if let Some(manager) = &config.manager {
@@ -1083,9 +1063,6 @@ impl RunningNode {
         #[cfg(feature = "logging")]
         if let Some(log) = &durable {
             log.start_expiry(&node.store)?;
-        }
-        #[cfg(feature = "logging")]
-        if let (Some(log), Some((crate::history::Scope::Single, _))) = (&durable, history) {
             node.collector = Some(crate::log::history::Collector::start(
                 &node.store,
                 log,
