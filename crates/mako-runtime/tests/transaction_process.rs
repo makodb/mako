@@ -11,6 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(feature = "replication")]
+#[path = "support/manager_process.rs"]
+mod manager_process;
+
 struct Process {
     child: Child,
     output: mpsc::Receiver<String>,
@@ -155,6 +159,83 @@ fn separate_shards_run_transaction_example() {
     verify(&origin.completed(), 2, 0);
     origin.stop();
     remote.stop();
+}
+
+#[test]
+#[cfg(feature = "replication")]
+fn two_managed_founders_discover_each_other_before_loading() {
+    use mako_runtime::{
+        node::{ReplicaConfig, ReplicaPeer},
+        wire::ReplicaSet,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sockets = [(); 4].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let address = |i: usize| sockets[i].local_addr().unwrap().to_string();
+    let peers = BTreeMap::from([(0, address(0)), (1, address(1))]);
+    let groups: BTreeMap<_, _> = peers
+        .iter()
+        .map(|(&owner, endpoint)| {
+            (
+                owner,
+                ReplicaSet {
+                    group: u64::from(owner) + 700,
+                    endpoints: vec![endpoint.clone()],
+                },
+            )
+        })
+        .collect();
+    // The colocated launcher resolves both settings before starting either
+    // node. The first one cannot learn the second ID from that initial read.
+    let mut nodes = Vec::new();
+    for owner in 0..2 {
+        let mut config = node(owner, peers.clone());
+        config.migration = true;
+        config.volatile = false;
+        config.workers = 1;
+        config.replica_groups = groups.clone();
+        let raft = address(owner as usize + 2);
+        config.replication = Some(ReplicaConfig {
+            group: groups[&owner].group,
+            id: 1,
+            listen: raft.clone(),
+            address: None,
+            peers: vec![ReplicaPeer {
+                id: 1,
+                address: raft,
+                endpoint: config.listen.clone(),
+            }],
+            directory: directory.path().join(format!("shard-{owner}")),
+            create: true,
+            sync_writes: true,
+        });
+        nodes.push(config);
+    }
+    let manager = manager_process::Manager::for_node(&nodes[0]);
+    for config in &mut nodes {
+        config.manager = Some(manager.connection.clone());
+    }
+    drop(sockets);
+    let file = File {
+        node: None,
+        nodes,
+        transactions: Settings {
+            rounds_per_worker: 3,
+            ..Settings::default()
+        },
+    };
+    let mut process = Process::start(directory.path(), 0, file, false);
+    let stats = process.completed();
+    assert_eq!(
+        (stats.shards, stats.committed, stats.final_counter),
+        (2, 3, 3)
+    );
+    let registry = manager.connection.registry().unwrap();
+    for (owner, bootstrap) in groups {
+        let group = registry.replicas()[&owner].group;
+        assert_ne!(group, bootstrap.group);
+        assert_eq!(manager.connection.replication(owner).unwrap().group, group);
+    }
+    process.stop();
 }
 
 #[test]

@@ -51,7 +51,8 @@ impl Membership {
             self.learners.len(), self.removed.len())
     }
 
-    /// A removed server is refused at open. Its ID and its log are retired.
+    /// An embedded open refuses a removal saved in this journal. An offline
+    /// server may have missed the notice, so this is only a local check.
     pub fn check_open(&self, node: u16) -> Result<(), String> {
         if self.removed.contains(&node) {
             return Err(format!("server {node} was removed from this group, so this directory cannot be \

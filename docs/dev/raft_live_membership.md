@@ -15,6 +15,11 @@ administration, and the [integration plan](../plans/live-replica-membership.md).
 configuration index inside the serialized Raft loop. Admission means local
 persistence; wait for `ProposalStatus::Applied` to establish successful completion.
 A timeout or Unknown does not cancel a proposal. Inspect membership before retry.
+`change_membership_before` also bounds the wait for serialized admission. A
+missing reply after enqueue returns Unknown. The embedded first add returns
+Busy if its deadline wins before the direct writer releases the journal. After
+that point the transfer must finish or fence the writer, even if the caller
+has already received Incomplete.
 
 `status().membership` reports voters, learners, removed IDs and the committed
 configuration index. The majority contains voters only. Promotion requires the
@@ -31,6 +36,15 @@ cannot be reused, and the last voter cannot be removed. There is no force-remove
 operation without the old quorum. Both voters are needed to shrink a two-voter
 group; prefer removing a follower. Losing a departing leader before the survivor
 learns the committed removal can leave that survivor waiting for the old quorum.
+
+The notice to the departing server is best effort. An offline server can
+reopen with its last local membership. A learner cannot campaign, even if
+its old snapshot makes it look healthy. A former voter can still list itself
+as a voter, but cannot win a quorum from the current group. An embedded open
+rejects a locally recorded removal. Raw `Host::start` can reopen a known retired member as an
+inert host. Use the current leader's committed configuration to determine
+who belongs to the group. Never start a restored copy until the original
+has stopped and cannot restart.
 
 ## Catch-up and persistence
 

@@ -327,56 +327,56 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 42 accounting units across 4,770 owned source files:
-**831,449 nonblank lines**
-and 900,505 physical lines including blanks. Excluded
+Counted 42 accounting units across 4,771 owned source files:
+**835,541 nonblank lines**
+and 904,738 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-mongodb` | 195,087 | 178,162 | 16,685 | 0 | 240 | 0 | 6 / 0 | 1,131 |
+| `mako-mongodb` | 195,089 | 178,163 | 16,686 | 0 | 240 | 0 | 6 / 0 | 1,131 |
 | `mako-mongodb-calendar` | 1,417 | 1,369 | 0 | 0 | 48 | 0 | 0 / 1 | 29 |
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 6,717 | 2,605 | 4,083 | 0 | 29 | 0 | 3 / 0 | 174 |
+| `mako-rocksdb` | 8,337 | 2,704 | 5,604 | 0 | 29 | 0 | 3 / 0 | 175 |
 | `mako-rocksdb-cloud` | 1,892 | 938 | 650 | 0 | 304 | 0 | 0 / 2 | 11 |
 | `mako-rocksdb-store` | 2,414 | 1,398 | 1,016 | 0 | 0 | 0 | 1 / 1 | 59 |
-| `mako-runtime` | 31,079 | 18,156 | 12,388 | 0 | 535 | 0 | 9 / 2 | 334 |
+| `mako-runtime` | 32,143 | 18,907 | 12,701 | 0 | 535 | 0 | 9 / 2 | 335 |
 | `mako-sharding` | 31,737 | 16,003 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,020 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,513 | 493 | 1,020 | 0 | 0 | 0 | 1 / 5 | 57 |
 | `mako-storage-masstree` | 362 | 362 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 1,195 | 1,195 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
-| `mako-workloads` | 4,247 | 2,924 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
+| `mako-workloads` | 4,275 | 2,939 | 1,267 | 0 | 69 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
-| `mongodb-tests` | 215,706 | 0 | 215,706 | 0 | 0 | 0 | 0 / 0 | 0 |
+| `mongodb-tests` | 215,721 | 0 | 215,721 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mtree-sys` | 495 | 495 | 0 | 0 | 0 | 0 | 0 / 1 | 133 |
 | `native-masstree` | 33,943 | 24,931 | 7,989 | 0 | 1,023 | 0 | 0 / 0 | 0 |
 | `native-masstree-rows` | 783 | 783 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
 | `raft-core` | 16,902 | 10,004 | 1,110 | 5,788 | 0 | 0 | 0 / 2 | 496 |
-| `raft-host` | 8,053 | 5,955 | 1,848 | 250 | 0 | 0 | 3 / 2 | 103 |
+| `raft-host` | 9,320 | 6,898 | 2,025 | 397 | 0 | 0 | 3 / 2 | 144 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 5,438 | 4,024 | 1,414 | 0 | 0 | 0 | 1 / 1 | 202 |
-| `repository-tooling` | 22,214 | 0 | 1,617 | 0 | 20,597 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 22,307 | 0 | 1,634 | 0 | 20,673 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 37,523 | 22,977 | 12,347 | 1,294 | 905 | 0 | 0 / 9 | 802 |
+| `sto-core` | 37,526 | 22,980 | 12,347 | 1,294 | 905 | 0 | 0 / 9 | 802 |
 | `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
 | `sto-rocksdb` | 8,796 | 5,499 | 2,998 | 299 | 0 | 0 | 2 / 3 | 195 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **831,449** | **343,110** | **316,918** | **50,203** | **121,102** | **116** | | |
+| **Total** | **835,541** | **344,922** | **318,975** | **50,350** | **121,178** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -450,7 +450,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelConnectionBase` | 9 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelListenerBase` | 6 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelFactoryBase` | 3 |
-| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 9 |
+| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 10 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Source` | 1 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Store` | 4 |
 | [`src/cluster/transfer.rs`](../src/cluster/transfer.rs) | `RawStore` | 3 |
@@ -471,17 +471,17 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,388 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
 | [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,217 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,930 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,835 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
-| [`crates/masstree/src/native.rs`](../crates/masstree/src/native.rs) | 1,572 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 1,589 |
 
 <!-- component-inventory:end -->
 
@@ -1394,22 +1394,27 @@ when backing up. The public symlink alone is insufficient. With Masstree,
 native readers see the materialized prefix. Runtime `flush()` or checkpointing
 drains the committed gap. Recovery uses the journal after interrupted shutdown.
 
-For Raft bootstrap, seed every replica from the same stopped timestamped image
-or a RocksDB checkpoint of that image before starting the group. A digest of initial table
-identities and contents binds peer messages and both local and replicated journal
-identities. Pairing a seed with another database's journal is rejected. Different
-seeds cannot vote or append to each other's group. This version requires
-pre-seeding replicas; it does not distribute a leader-only seed automatically.
-Subsequent replication, snapshots and failover use the normal Raft path. For
+**Stop the original before starting a restored copy.** Keep it stopped and
+disable automatic restarts. A full restore retains the database, group and
+server IDs. The lock on one directory cannot protect another copy. Two copies
+of a sole voter could each acknowledge conflicting writes.
+
+When bootstrapping several voters together from existing rows, give each voter
+the same stopped timestamped seed or a RocksDB checkpoint of that seed before
+starting the group. Each server creates its own journal and private database ID.
+The original table identities and contents must agree across voters. Pairing
+a database with another database's journal is rejected. For a running group,
+[add a learner](#add-a-server-to-a-running-database) with an empty directory.
+Its first snapshot supplies the original row hash and all retained versions. For
 multiple shards, initial rows must belong to the configured shard; bootstrap
 rejects populated families owned by another shard. Adopted rows can later move
 through transactional migration.
 
 This file layout preserves Mako's OCC+2PC semantics. Distributed timestamps,
-ownership and recovery records remain Mako metadata. LocalLog and ReplicatedLog
-keep `mako-rocks-log/1`. Raft peer envelopes now use version 3 for synchronous
-and version 4 for asynchronous groups to bind the initial state; upgrade every
-replica together. See the [implementation plan](plans/native-rocksdb-layout.md).
+ownership and recovery records remain Mako metadata. Both drivers use
+`mako-rocks-log/1` with a `raft-host/3` header. Raft peer envelopes use version
+5 for synchronous groups and version 6 for asynchronous groups. All replicas
+must use the same protocol. See the [implementation plan](plans/native-rocksdb-layout.md).
 The [qualification record](testing/native-rocksdb-layout/README.md) records the
 original storage, recovery and engine-free verification results. The
 [current-format cleanup](plans/drop-old-mako-formats.md) retires its old-format
@@ -1769,7 +1774,9 @@ accepts `--manager ADDRESS --cluster NAME`. The native example launcher starts
 and joins a separate manager automatically and preserves endpoints for restart.
 
 For a replicated manager, run three manager processes with distinct local
-`directory` and client `listen` addresses. Each configuration adds
+`directory` and client `listen` addresses. Generate one random, nonzero 64-bit
+group ID for the manager quorum and use it on all three servers. Each
+configuration adds
 `replication: {group, id, listen, peers: [{id, address}, ...]}`. Managers do not
 use the transaction `endpoint` that data shards list for each peer. Here `listen`
 and peer addresses are Raft endpoints. Cluster name and manifest must match
@@ -1884,9 +1891,15 @@ shard, `Add.replicas` is
 `{"group": 8236140975632508417, "endpoints": ["host1:7101", "host2:7101", "host3:7101"]}`.
 Generate a random group ID for each shard and use the same one in the settings
 of its servers. `mako_admin shard add` generates one if you give replicas alone.
-Start its already configured Raft group through `DB::open_config` or `mako_node`;
-activation finds its current leader. This does not change an existing Raft
-configuration.
+Start its configured Raft group through `DB::open_config` or `mako_node`.
+Activation finds its current leader.
+
+If the shard starts with a single voter, that server generates its group ID
+when it creates the journal. Before serving transactions it publishes this ID
+to the manager. The registry version advances once, `replicas.group` reports
+the journal ID and `founder_label` records the original setting for restarts.
+Use the journal ID for learners. A restart cannot replace that ID or release
+any reserved endpoint.
 
 Use the existing `mako_admin begin|poll|abort` commands to move chosen ranges.
 `{"Drain": 0}` closes new coordination on shard zero. Migrate all its governed
@@ -2496,6 +2509,18 @@ reopening it. Initial durable data is loaded through
 transactions after authority is ready. Colocated shards require explicit ports
 and consistent topology and schema.
 
+With a single initial voter, the journal generates the group ID when it is
+created. You can reuse the original `replication.group` setting on restart.
+The manager publishes each founder's saved ID to other shards. For a fixed
+topology without a manager, create each founder first. Read the ID from
+`db.replica_status()?.group_id` or the running node's `Handle::raft_status`
+before configuring other shards' `replica_groups` or starting learners.
+Use a native `--config` file for these routes. A single `--raft-group` base
+cannot describe several independently generated IDs.
+
+With several initial voters, generate one random, nonzero 64-bit ID per
+shard and give it to every voter before starting them.
+
 Inside the container, a bounded two-shard example is:
 
 ```sh
@@ -2621,13 +2646,17 @@ voter and its real pair of addresses, then add the learner. The group ID, histor
 and transaction results stay the same.
 
 Existing handles, column families and snapshots stay valid during the first add.
-Transactions that are already open keep running and must finish within the
-caller's timeout. New transactions wait until the change is done. None is
-aborted. Waiting transactions count toward `Options::set_max_transactions`, 4 by
-default, and one more than that gets `Busy` as usual. If an open transaction
-outlasts the timeout, the change returns `Busy` and the database stays a group
-of one. `check_authority` reports `Busy` during the change. So finish long
-transactions first, or choose a short timeout.
+Transactions that are already open keep running. New transactions wait for the
+change to finish. Waiting transactions count toward
+`Options::set_max_transactions`, 4 by default, and one more than that gets
+`Busy` as usual. `check_authority` reports `Busy` during the change.
+
+The deadline covers waiting for open transactions, a checkpoint holding the
+journal, and the switch to Raft. A timeout before submission returns `Busy`
+and leaves the direct writer in place. Once the switch has started, a timeout
+returns `Incomplete`. The add may still commit. Writers wait until ownership
+of the journal is settled, even after the caller returns. Check the leader's
+committed membership before retrying.
 
 The first add pauses new coordinator admissions while existing transactions
 finish. It binds the founder's Raft listener, persists the membership entry
@@ -2652,9 +2681,15 @@ different one is refused. Add a replacement server under a new server ID and
 with the new addresses, wait until it has caught up, promote it, then remove the
 old one.
 
-A removed server cannot open its old directory again. The error says so. To
-bring that machine back, add it as a new server with a new ID and an empty
-directory.
+If a server saved its removal, the embedded database refuses to reopen its
+old directory. A server that was offline may have missed the notice. It can
+reopen with stale membership. A former learner may still be waiting for its
+first snapshot or report healthy with its old rows. It cannot serve writes.
+A former voter can still list itself among the voters, even when reopened with
+its original single-server settings. The current group ignores its requests
+for votes. Check the current leader's committed membership to confirm removal.
+Keep the old directory offline. To bring that machine back, add it with a new
+server ID and an empty directory.
 
 A `DatabaseGroup` cannot grow or change its members through its database
 handles. It keeps the voters it was created with. Create it with all its servers
@@ -2664,15 +2699,21 @@ if it needs more than one. A single server can still change its addresses.
 
 The default listener is loopback. For separate machines give the founder a
 reachable pair of private addresses through `Options::set_replication` with
-`initial_voters: vec![1]` and its own `ReplicaPeer`. A sole voter ignores the
-input `group_id` and generates its own. Obtain that ID for joining servers from
-`replica_status()`. The founder binds its Raft port on the first add.
+`initial_voters: vec![1]` and its own `ReplicaPeer`. The options require a
+nonzero `group_id`. A sole voter generates its own random ID at creation.
+You can reuse the original settings to reopen it. Obtain its saved ID for
+joining servers from `replica_status()`. The founder binds its Raft port on
+the first add.
 
 A quorum that is set up in one step shares an assigned group ID and the same
-bootstrap voters. The ID must be random and nonzero, so that servers of two
-different groups can never accept each other's traffic. Generate it once for the
-group, for example with `od -An -N8 -tu8 /dev/urandom`, and give the same value
-to every server. The following example opens server 1 of that group.
+bootstrap voters. Reusing an ID can let unrelated groups accept each other's
+traffic. Generate one random, nonzero ID for the group and give that value to
+every server. For example, set `ORDERS_GROUP_ID` once with the following
+command and share its value before opening server 1.
+
+```sh
+export ORDERS_GROUP_ID=$(python3 -c 'import secrets; print(secrets.randbelow(2**64 - 1) + 1)')
+```
 
 ```rust,ignore
 use mako_rocksdb::{Options, ReplicaPeer, ReplicationOptions, DB};

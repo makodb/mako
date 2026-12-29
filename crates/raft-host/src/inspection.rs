@@ -15,6 +15,7 @@ use std::{io, path::Path};
 pub struct JournalBinding {
     storage: Binding,
     checked: Option<Verified>,
+    allocated: Option<crate::NewGroup>,
 }
 
 impl JournalBinding {
@@ -22,6 +23,14 @@ impl JournalBinding {
         Self {
             storage: Binding::fresh(database),
             checked: None,
+            allocated: None,
+        }
+    }
+
+    pub fn fresh_group(database: Vec<u8>, group: crate::NewGroup) -> Self {
+        Self {
+            allocated: Some(group),
+            ..Self::fresh(database)
         }
     }
 
@@ -29,10 +38,12 @@ impl JournalBinding {
         self.storage.database()
     }
 
-    pub(crate) fn split(binding: Option<Self>) -> (Option<Binding>, Option<Verified>) {
+    pub(crate) fn split(
+        binding: Option<Self>,
+    ) -> (Option<Binding>, Option<Verified>, Option<crate::NewGroup>) {
         match binding {
-            Some(binding) => (Some(binding.storage), binding.checked),
-            None => (None, None),
+            Some(binding) => (Some(binding.storage), binding.checked, binding.allocated),
+            None => (None, None, None),
         }
     }
 }
@@ -92,6 +103,10 @@ impl JournalInspection {
 
     pub fn initial_state(&self) -> [u8; 32] {
         self.verified.origin
+    }
+
+    pub fn group(&self) -> u64 {
+        self.verified.header.group
     }
 
     pub fn committed_index(&self) -> u64 {
@@ -177,6 +192,7 @@ impl JournalInspection {
         JournalBinding {
             storage: self.reader.into_binding(),
             checked: Some(self.verified),
+            allocated: None,
         }
     }
 }

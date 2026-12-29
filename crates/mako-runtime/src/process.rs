@@ -109,12 +109,17 @@ pub fn run(
                     {
                         launched[index] = true;
                         let host = &hosts[index];
-                        let config = &configs[index];
+                        // Other founders may have bound their journal IDs
+                        // while this process was waiting for them to start.
+                        let mut config = configs[index].clone();
+                        if let Some(membership) = host.store.membership.get() {
+                            config.replica_groups = membership.snapshot().replicas();
+                        }
                         let application = &application;
                         let cancelled = cancelled.clone();
                         let completed = completed.clone();
                         tasks.push(Some(scope.spawn(move || {
-                            let task = application(host, config, cancelled);
+                            let task = application(host, &config, cancelled);
                             let _ = completed.send(task);
                         })));
                     }

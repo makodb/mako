@@ -206,6 +206,9 @@ fn base(root: &Path, raft: bool) -> RecoveryIdentity {
     append(&log, &store, b"key", Some(b"base"), 1, true);
     append(&log, &store, b"gone", Some(b"old"), 2, true);
     let token = log.recovery_identity().unwrap();
+    let assigned = log.status().unwrap().group;
+    assert_ne!(assigned, if raft { 91 } else { 0 });
+    assert_eq!(serde_json::to_value(&token).unwrap()["group"], assigned);
     log.shutdown();
     token
 }
@@ -565,8 +568,18 @@ fn stopped_raft_replica_replays_its_own_log_and_rejoins() {
     let EngineConfig::RocksDb { directory, .. } = &c.engine else {
         unreachable!()
     };
+    let mut wrong = serde_json::to_value(&token).unwrap();
+    wrong["group"] = 91.into();
+    let wrong = serde_json::from_value(wrong).unwrap();
+    assert!(log::rebuild(&c, &wrong, directory).is_err());
+    assert!(!directory.exists());
+    assert!(!root.join("data.mako").exists());
     log::rebuild(&c, &token, directory).unwrap();
     let (log, _store) = start(root, false, true);
+    assert_eq!(
+        log.status().unwrap().group,
+        serde_json::to_value(&token).unwrap()["group"]
+    );
     assert_eq!(read(&log, b"key", 3), Some(b"replicated".to_vec()));
     log.shutdown();
 }
@@ -636,6 +649,171 @@ fn rebuilt_local_generation_switches_to_masstree_and_back() {
         );
         child.stop();
     }
+}
+
+#[test]
+fn unfinished_votes_survive_the_first_add_and_the_learners_checkpoint() {
+    use mako_runtime::{
+        node::{Handle, ReplicaConfig, ReplicaPeer, RunningNode},
+        replication::ReplicaChange,
+    };
+    const WAIT: Duration = Duration::from_secs(30);
+    let root = tempfile::tempdir().unwrap();
+    let mut cfg = config(&root.path().join("first"));
+    cfg.persistence.as_mut().unwrap().create = true;
+    let first = RunningNode::start(cfg).unwrap();
+    let founder = Handle::from(&first);
+    let log = &first.store.log;
+    append(log, &first.store, b"k", Some(b"old"), 10, true);
+    append(log, &first.store, b"k", None, 20, true);
+    let (pending, locks) = prepare(log, &first.store, b"k", Some(b"tentative"), 30);
+    let (decided, more_locks) = append(log, &first.store, b"x", Some(b"decided"), 40, false);
+    drop((locks, more_locks));
+    let saved = log.lookup(pending.id).unwrap().unwrap();
+    let committed = log.lookup(decided.id).unwrap().unwrap();
+    assert!(saved.unresolved() && committed.unresolved());
+    assert_eq!(committed.decision, Some(Outcome::Commit));
+    log.checkpoint().unwrap();
+
+    let [raft, endpoint] = [(); 2].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let address = raft.local_addr().unwrap().to_string();
+    let mut second = config(&root.path().join("second"));
+    second.listen = endpoint.local_addr().unwrap().to_string();
+    drop((raft, endpoint));
+    let change = |request| {
+        let s = founder.raft_status().unwrap();
+        founder.change_embedded_membership(s.term, s.membership.index, request, WAIT)
+    };
+    change(ReplicaChange::AddLearner {
+        id: 2,
+        raft: address.clone(),
+        endpoint: second.listen.clone(),
+    })
+    .unwrap();
+    assert_eq!(log.lookup(pending.id).unwrap().unwrap(), saved);
+    assert_eq!(log.lookup(decided.id).unwrap().unwrap(), committed);
+    let added = founder.raft_status().unwrap();
+    let me = &added.membership.voters[0];
+    second.replication = Some(ReplicaConfig {
+        group: added.group,
+        id: 2,
+        listen: address,
+        address: None,
+        peers: vec![ReplicaPeer {
+            id: me.id,
+            address: me.address.clone(),
+            endpoint: me.endpoint.clone(),
+        }],
+        directory: second.persistence.take().unwrap().directory,
+        create: true,
+        sync_writes: true,
+    });
+    let learner = RunningNode::start(second).unwrap();
+    let survivor = Handle::from(&learner);
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let s = survivor.raft_status().unwrap();
+        if s.checkpoint.index >= added.membership.index && s.applied.index >= added.committed.index
+        {
+            match change(ReplicaChange::Promote(2)) {
+                Ok(()) => break,
+                Err(error) => assert_eq!(error.code, wire::ErrorCode::Busy, "{error}"),
+            }
+        }
+        assert!(Instant::now() < deadline, "{s:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if let Err(error) = change(ReplicaChange::Remove(1)) {
+        // A departing leader can step down before replying.
+        assert_eq!(error.code, wire::ErrorCode::Unknown, "{error}");
+    }
+    let deadline = Instant::now() + WAIT;
+    while survivor
+        .check_authority(Duration::from_millis(250))
+        .is_err()
+    {
+        assert!(Instant::now() < deadline, "{:?}", survivor.raft_status());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(survivor.raft_status().unwrap().membership.removed, [1]);
+    drop((founder, first));
+
+    // This engine never held the original locks. Both a pending vote and
+    // a commit awaiting participant completion must still own their rows.
+    let log = &learner.store.log;
+    assert_eq!(log.lookup(pending.id).unwrap().unwrap(), saved);
+    assert_eq!(log.lookup(decided.id).unwrap().unwrap(), committed);
+    assert_eq!(read(log, b"k", 10), Some(b"old".to_vec()));
+    assert_eq!(read(log, b"k", 40), None);
+    assert_eq!(read(log, b"x", 40), None);
+    for (id, key) in [(50, b"k"), (51, b"x")] {
+        let tx = transaction(log, id);
+        let mut worker = learner.store.database.worker().unwrap();
+        let table = learner
+            .store
+            .open(
+                &mut worker,
+                wire::TableKey {
+                    table: 1,
+                    warehouse: 0,
+                },
+                1,
+            )
+            .unwrap();
+        let mut p = worker.begin_participant(0).unwrap();
+        assert!(p
+            .mutate(
+                &table.tree,
+                1,
+                mako_storage_api::Mutation::Put,
+                key,
+                b"late",
+                false
+            )
+            .unwrap());
+        p.lock().unwrap();
+        p.validate().unwrap();
+        let rows = p.prepared_rows_for(tx.id, tx.commit_time).unwrap();
+        log.apply(&Record::Begin(tx.clone())).unwrap();
+        let before = survivor.raft_status().unwrap().applied;
+        let err = log
+            .apply(&Record::Prepare {
+                transaction: tx.clone(),
+                rows,
+                receipt: None,
+            })
+            .unwrap_err();
+        assert_eq!(err.code, wire::ErrorCode::Conflict, "{err}");
+        assert!(err.message.contains("unfinished transaction"), "{err}");
+        assert_eq!(survivor.raft_status().unwrap().applied, before);
+        p.finish(false).unwrap();
+        log.apply(&Record::Decide {
+            transaction: tx,
+            outcome: Outcome::Abort,
+        })
+        .unwrap();
+    }
+    // An exact retry is an existing vote. Completion releases ownership.
+    let retry = Record::Prepare {
+        transaction: pending.clone(),
+        rows: saved.participant.as_ref().unwrap().rows.clone().unwrap(),
+        receipt: None,
+    };
+    assert_eq!(log.apply(&retry).unwrap(), saved);
+    log.apply(&Record::Decide {
+        transaction: pending.clone(),
+        outcome: Outcome::Abort,
+    })
+    .unwrap();
+    log.apply(&Record::Complete {
+        transaction: pending,
+        outcome: Outcome::Abort,
+    })
+    .unwrap();
+    complete(log, &decided);
+    assert_eq!(read(log, b"x", 40), Some(b"decided".to_vec()));
+    append(log, &learner.store, b"k", Some(b"free"), 60, true);
+    assert_eq!(read(log, b"k", 60), Some(b"free".to_vec()));
 }
 
 #[test]

@@ -17,6 +17,27 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def group_ids(directory, shards, create):
+    """Assign one nonzero group ID per shard, shared by all of its voters."""
+    path = directory / "groups.json"
+    if create:
+        rng = random.SystemRandom()
+        ids = []
+        while len(ids) < shards:
+            group = rng.randrange(1, 1 << 64)
+            if group not in ids:
+                ids.append(group)
+        with path.open("x") as out:
+            out.write(json.dumps(ids) + "\n")
+    else:
+        ids = json.loads(path.read_text())
+        if (not isinstance(ids, list) or len(ids) != shards
+                or any(type(n) is not int or not 0 < n < 1 << 64 for n in ids)
+                or len(set(ids)) != shards):
+            raise ValueError("saved Raft group IDs must be distinct nonzero 64-bit numbers, one per shard")
+    return ids
+
+
 def reserve():
     # This band is reserved from ephemeral allocation by the build containers.
     # Also retain sockets until each owning process starts.
@@ -137,13 +158,8 @@ def main():
                 listener.bind((host, int(port)))
                 reservations[key] = listener
         addresses = {key: f"127.0.0.1:{value.getsockname()[1]}" for key, value in reservations.items()}
-        # Every replica of a shard needs the same random group ID, also on reopen.
-        ids_path = directory / "groups.json"
-        if args.replicas > 1 and create:
-            ids = [random.SystemRandom().randrange(1, 1 << 64) for _ in range(args.shards)]
-            ids_path.write_text(json.dumps(ids) + "\n")
-        elif args.replicas > 1:
-            ids = json.loads(ids_path.read_text())
+        if args.replicas > 1:
+            ids = group_ids(directory, args.shards, create)
         groups = {owner: dict(group=ids[owner], endpoints=[addresses[owner, replica, "app"] for replica in range(args.replicas)])
                   for owner in range(args.shards)} if args.replicas > 1 else {}
         if create:

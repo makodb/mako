@@ -6,11 +6,11 @@ use crate::log::{
     ownership::{corrupt, data_error, journal_error},
     Log, Mode,
 };
-use raft_host::JournalPlacement;
+use raft_host::{JournalPlacement, NewGroup};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::Write,
+    io::{Read, Write},
     path::Path,
     time::Duration,
 };
@@ -116,7 +116,8 @@ struct Plan {
     root: PathBuf,
     mode: Mode,
     journal: JournalPlacement,
-    catalog: [u8; 32],
+    catalog: group::Catalog,
+    allocated: Option<NewGroup>,
     members: BTreeMap<u64, Member>,
     lease: File,
     marker: Marker,
@@ -193,17 +194,54 @@ impl Plan {
             locations.insert(id, location);
             sorted.insert(id, member);
         }
-        // Consensus binds the logical catalog. Physical locations and replica
-        // identity are checked only against the local group directory.
-        let catalog: [u8; 32] =
-            Sha256::digest(encode(&(b"MAKO-GROUP-01", group_id, schemas))?).into();
-        let mut marker = encode(&(b"MAKO-GROUP-01", catalog, node, locations))?;
         if create {
             fs::create_dir_all(&root).map_err(journal_error)?;
         }
         let lease = File::open(&root).map_err(journal_error)?;
         lease.try_lock().map_err(|e| journal_error(e.into()))?;
         let manifest = root.join("GROUP");
+        // A learner knows the group ID, never the founder's startup label.
+        // Bind the catalog to this same ID before initializing any member.
+        let founder = match &mode {
+            Mode::Local(_) => true,
+            Mode::Raft(c) => c.peers.len() == 1 && c.peers[0].id == c.node,
+        };
+        let allocated = (create && founder)
+            .then(NewGroup::allocate)
+            .transpose()
+            .map_err(journal_error)?;
+        let (group, manifest_len) = if create {
+            let id = allocated
+                .as_ref()
+                .map(NewGroup::id)
+                .or(group_id)
+                .filter(|id| *id != 0)
+                .ok_or_else(|| invalid("missing assigned group ID"))?;
+            (id, None)
+        } else {
+            let mut saved = [0; 8];
+            let info = fs::metadata(&manifest).map_err(journal_error)?;
+            if !info.is_file() || info.len() < saved.len() as u64 {
+                return Err(corrupt("invalid database group manifest length"));
+            }
+            File::open(&manifest)
+                .map_err(journal_error)?
+                .read_exact(&mut saved)
+                .map_err(journal_error)?;
+            (u64::from_be_bytes(saved), Some(info.len()))
+        };
+        // Physical locations and replica identity are local to this directory.
+        let catalog = group::Catalog {
+            group,
+            digest: Sha256::digest(encode(&(b"MAKO-GROUP-01", group, schemas))?).into(),
+        };
+        let mut marker = group.to_be_bytes().to_vec();
+        marker.extend(encode(&(
+            b"MAKO-GROUP-01",
+            catalog.digest,
+            node,
+            locations,
+        ))?);
         let marker = if create {
             if fs::read_dir(&root)
                 .map_err(journal_error)?
@@ -220,7 +258,7 @@ impl Plan {
         } else {
             marker.extend_from_slice(&group::journal_identity(&root)?);
             let expected_len = marker.len() + 32 * sorted.len();
-            if fs::metadata(&manifest).map_err(journal_error)?.len() != expected_len as u64 {
+            if manifest_len != Some(expected_len as u64) {
                 return Err(corrupt("invalid database group manifest length"));
             }
             let bytes = fs::read(&manifest).map_err(journal_error)?;
@@ -253,6 +291,7 @@ impl Plan {
             mode,
             journal,
             catalog,
+            allocated,
             members: sorted,
             lease,
             marker,
@@ -283,6 +322,7 @@ impl RunningGroup {
             mut mode,
             journal,
             catalog,
+            allocated,
             members: sorted,
             lease,
             marker,
@@ -319,7 +359,14 @@ impl RunningGroup {
                 Ok((id, member.open(network.clone(), &journal, native)?))
             })
             .collect::<Result<BTreeMap<_, _>>>()?;
-        let ids = group::start(mode, &journal, catalog, &applications, checked)?;
+        let ids = group::start(
+            mode,
+            &journal,
+            catalog.digest,
+            &applications,
+            checked,
+            allocated,
+        )?;
         let running = Self {
             handles: applications
                 .into_iter()

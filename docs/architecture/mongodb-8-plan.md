@@ -4423,13 +4423,14 @@ unresolved durable submission fences the database until it is reopened.
 
 Use trusted processes on one machine. The Raft transport is plaintext
 SRPC and both lists are restricted to IPv4 loopback. Pick unused ports,
-three separate empty directories and a fresh positive group number.
+three separate empty directories and one random group number for all voters.
 Start all three processes concurrently. An example for member zero is
 
 ```sh
+group=$(python3 -c 'import secrets; print(secrets.randbelow(2**63-1) + 1)')
 peers=127.0.0.1:27101@127.0.0.1:28101,127.0.0.1:27102@127.0.0.1:28102,127.0.0.1:27103@127.0.0.1:28103
 mako-mongodb --bind 127.0.0.1:27101 --dbpath /tmp/mako-demo-0 \
-  --replSet demo --makoRaftPeers "$peers" --makoRaftBootstrap 713
+  --replSet demo --makoRaftPeers "$peers" --makoRaftBootstrap "$group"
 ```
 
 Use client ports 27102 and 27103 and directories ending in 1 and 2

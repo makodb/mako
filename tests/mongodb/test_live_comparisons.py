@@ -16,6 +16,22 @@ from live_comparisons import run_cases, worker_count
 
 
 class RegistryTests(unittest.TestCase):
+    def test_replica_group_draws_one_number_for_all_fresh_voters(self):
+        from contextlib import ExitStack
+        import replica_group
+
+        with TemporaryDirectory() as temp, ExitStack() as stack, \
+                patch.object(replica_group, "process") as process, \
+                patch.object(replica_group.secrets, "randbelow", side_effect=[12, 98]):
+            for expected in ["13", "99"]:
+                cluster = replica_group.Cluster({}, "mako-mongodb", Path(temp) / expected, stack, None)
+                for i in range(3):
+                    cluster.start(i, fresh=True)
+                    args = process.call_args.args[0]
+                    self.assertEqual(args[args.index("--makoRaftBootstrap") + 1], expected)
+                cluster.start(0)
+                self.assertNotIn("--makoRaftBootstrap", process.call_args.args[0])
+
     def test_all_independent_suites_are_selectable(self):
         suites = integration.independent_suites()
         self.assertGreater(len(suites), 0)

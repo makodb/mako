@@ -32,6 +32,7 @@ pub(crate) enum Message {
         term: u64,
         expected_index: Option<u64>,
         change: MembershipChange,
+        deadline: Option<Instant>,
         reply: AdmissionReply,
     },
     Propose {
@@ -832,9 +833,14 @@ impl Group {
                 term,
                 expected_index,
                 change,
+                deadline,
                 reply,
             } => {
-                if expected_index.is_some_and(|index| index != self.membership.index) {
+                if deadline.is_some_and(|end| Instant::now() >= end) {
+                    let _ = reply.send(Err(AdmissionError::Unavailable(
+                        "membership deadline expired before admission".into(),
+                    )));
+                } else if expected_index.is_some_and(|index| index != self.membership.index) {
                     let _ = reply.send(Err(AdmissionError::InvalidMembership(
                         "stale membership index".into(),
                     )));

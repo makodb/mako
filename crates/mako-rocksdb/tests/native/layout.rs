@@ -7,7 +7,7 @@ type Raw = DBWithThreadMode<SingleThreaded>;
 fn split(key: &[u8]) -> (&[u8], &[u8]) {
     key.split_at(key.len().saturating_sub(16))
 }
-fn options() -> Options {
+pub(super) fn options() -> Options {
     let mut options = Options::default();
     options.set_comparator_with_ts(
         "mako.Hlc128BE.v1",

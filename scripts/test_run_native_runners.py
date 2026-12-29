@@ -12,6 +12,24 @@ SCRIPTS = Path(__file__).resolve().parent
 
 
 class NativeRunnerArtifacts(unittest.TestCase):
+    def test_voter_groups_keep_their_random_ids_across_restarts(self):
+        spec = importlib.util.spec_from_file_location("example", SCRIPTS.parent / "examples/run_native.py")
+        example = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(example)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ids = example.group_ids(root, 3, True)
+            self.assertEqual(len(set(ids)), 3)
+            self.assertTrue(all(0 < n < 1 << 64 for n in ids))
+            self.assertEqual(example.group_ids(root, 3, False), ids)
+            with self.assertRaises(FileExistsError):
+                example.group_ids(root, 3, True)
+            self.assertEqual(example.group_ids(root, 3, False), ids)
+            for invalid in [[0, 2, 3], [1, 2, 2], [1, 2], [1, 2, 1 << 64]]:
+                (root / "groups.json").write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    example.group_ids(root, 3, False)
+
     def test_nested_cargo_layout_supplies_executable_to_both_runners(self):
         for runner in ("run_native_rust_tests.py", "ci/run_native_sanitizer_tests.py"):
             with self.subTest(runner=runner), tempfile.TemporaryDirectory() as directory:

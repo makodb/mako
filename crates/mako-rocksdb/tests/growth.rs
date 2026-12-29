@@ -12,8 +12,12 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use sto_core::clock::distributed::CommitTime;
 
 const WAIT: Duration = Duration::from_secs(45);
+
+#[path = "native/layout.rs"]
+mod layout;
 
 struct Directory(PathBuf);
 impl Directory {
@@ -100,48 +104,205 @@ fn add(db: &DB, id: u16) -> ReplicaStatus {
     next
 }
 
-// Compare actual retained HLC rows and protocol results after loss of the
-// original server, including versions that no longer appear in normal reads.
-fn history(path: &Path) -> BTreeMap<Vec<u8>, Vec<u8>> {
-    let o = rocksdb::Options::default();
-    let families = rocksdb::DB::list_cf(&o, path).unwrap();
-    let db = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf_for_read_only(
-        &o, path, &families, false,
-    ).unwrap();
-    let meta = db.cf_handle(families.iter().find(|name| *name != "default").unwrap()).unwrap();
-    db.iterator_cf(meta, rocksdb::IteratorMode::Start)
-        .map(Result::unwrap)
-        .filter(|(k, _)| k.starts_with(&[0, 15]) || k.starts_with(&[0, 10, 2]))
-        .map(|(k, v)| (k.to_vec(), v.to_vec())).collect()
+fn survivor<'a>(second: &'a DB, third: &'a DB) -> &'a DB {
+    let start = Instant::now();
+    loop {
+        if let Some(db) = [second, third]
+            .into_iter()
+            .find(|db| db.ready() && db.check_authority(Duration::from_millis(500)).is_ok())
+        {
+            return db;
+        }
+        assert!(
+            start.elapsed() < WAIT,
+            "no failover: {:?}, {:?}",
+            second.replica_status(),
+            third.replica_status()
+        );
+        thread::sleep(Duration::from_millis(30));
+    }
 }
 
-fn grow(adopt: bool) {
-    let root = Directory::new();
-    if adopt {
-        let db = rocksdb::DB::open_default(root.path(1)).unwrap();
-        db.put(b"preserved", b"before adoption").unwrap();
-        db.put(b"key", b"before adoption").unwrap();
-        db.put(b"deleted", b"before adoption").unwrap();
+fn seed(path: &Path, rows: &[(&[u8], &[u8])]) {
+    let mut opts = rocksdb::Options::default();
+    opts.create_if_missing(true);
+    let raw = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf_with_opts(
+        &opts, path, [("default", layout::options())],
+    ).unwrap();
+    for (key, value) in rows {
+        layout::seed(&raw, "default", key, value);
     }
+}
+
+// A full timestamp range includes versions and tagged deletes hidden by
+// ordinary reads. Only the native sequence/type trailer is replica-local.
+type RowKey = (String, Vec<u8>, [u8; 16]);
+#[derive(Debug, PartialEq, Eq)]
+struct History {
+    rows: BTreeMap<RowKey, Vec<u8>>,
+    outcomes: BTreeMap<Vec<u8>, Vec<u8>>,
+    database: [u8; 32],
+    origin: Option<Vec<u8>>,
+}
+
+fn history(path: &Path) -> History {
+    let db = layout::reopen(path, true);
+    let mut rows = BTreeMap::new();
+    for family in rocksdb::DB::list_cf(&rocksdb::Options::default(), path).unwrap() {
+        if family == "__mako_internal_v2" {
+            continue;
+        }
+        let mut options = layout::latest();
+        options.set_iter_start_ts([0; 16]);
+        let cf = db.cf_handle(&family).unwrap();
+        for entry in db.iterator_cf_opt(cf, options, rocksdb::IteratorMode::Start) {
+            let (internal, bytes) = entry.unwrap();
+            let (key, trailer) = internal.split_at(internal.len() - 24);
+            let time = CommitTime::from_be_bytes(bytes[..20].try_into().unwrap()).unwrap();
+            assert!(time.is_zero() || time.is_valid());
+            let stamp = time.timestamp().to_be_bytes();
+            assert_eq!(&trailer[..16], &stamp);
+            assert_ne!(&bytes[20..28], &[0; 8]);
+            assert!(bytes[28] == 1 || (bytes[28] == 0 && bytes.len() == 29));
+            let version = (family.clone(), key.to_vec(), stamp);
+            assert!(rows.insert(version, bytes.to_vec()).is_none());
+        }
+    }
+    let meta = db.cf_handle("__mako_internal_v2").unwrap();
+    let outcomes = db
+        .iterator_cf(meta, rocksdb::IteratorMode::Start)
+        .map(Result::unwrap)
+        .filter(|(k, _)| k.starts_with(&[0, 10, 2]))
+        .map(|(k, v)| (k.to_vec(), v.to_vec()))
+        .collect();
+    History {
+        rows,
+        outcomes,
+        database: db
+            .get_cf(meta, [0, b'J'])
+            .unwrap()
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        origin: db.get_cf(meta, [0, 14]).unwrap(),
+    }
+}
+
+// Enroll the stopped learner from the adopted two-family group. Its journal
+// started empty, then learned the original hash from the founder's image.
+fn check_rebuild(root: &Directory, added: &ReplicaStatus, expected: &History) {
+    let data = root.path(3);
+    let directory = mako_runtime::node::native_data_control_path(&data).join("node");
+    let me = added.peers.iter().find(|peer| peer.id == 3).unwrap();
+    let cfg = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":data},
+        "replication":{"directory":directory, "group":added.group_id.unwrap(), "id":3,
+            "listen":me.raft_address, "peers":[], "create":false},
+        "owner":0,"nodes":1,"listen":me.transaction_address,
+        "tables":[
+            {"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0},
+            {"id":2,"name":"other","kind":"governed","warehouse":false,"initial_owner":0}
+        ]
+    }))
+    .unwrap();
+    let token = mako_runtime::log::recovery_identity(&cfg).unwrap();
+    let fields = serde_json::to_value(&token).unwrap();
+    assert_eq!(fields["group"], added.group_id.unwrap());
+    assert_eq!(fields["replica"], 3);
+    assert_eq!(fields["database"], serde_json::json!(expected.database));
+    assert_eq!(
+        fields["seed"],
+        serde_json::json!(expected.origin.as_ref().unwrap())
+    );
+    let destination = root.0.join("rebuilt");
+    let cut = mako_runtime::log::rebuild(&cfg, &token, &destination).unwrap();
+    assert_eq!(fields["floor"]["index"], cut.index);
+    assert_eq!(&history(&destination), expected);
+}
+
+enum InitialRows {
+    Empty,
+    Adopt,
+    AdoptTwoFamilies,
+}
+
+fn grow(initial: InitialRows) {
+    let adopt = !matches!(initial, InitialRows::Empty);
+    let multiple_families = matches!(initial, InitialRows::AdoptTwoFamilies);
+    let root = Directory::new();
+    if multiple_families {
+        let raw = layout::create(&root.path(1));
+        for key in [b"preserved".as_slice(), b"key", b"deleted"] {
+            layout::seed(&raw, "default", key, b"before adoption");
+        }
+        layout::seed(&raw, "other", b"key", b"second seed");
+    } else if adopt {
+        seed(
+            &root.path(1),
+            &[
+                (b"preserved", b"before adoption"),
+                (b"key", b"before adoption"),
+                (b"deleted", b"before adoption"),
+            ],
+        );
+    }
+    let open = |server, added: Option<&ReplicaStatus>| {
+        if server == 1 && !multiple_families {
+            return DB::open_default(root.path(1)).unwrap();
+        }
+        let mut options = Options::default();
+        options.create_if_missing(true);
+        if let Some(s) = added {
+            options
+                .set_replication(s.learner_options(server).unwrap())
+                .unwrap();
+        }
+        if multiple_families {
+            options.set_masstree(cfg!(feature = "masstree-engine") && server == 2);
+            DB::open_cf(&options, root.path(server), ["other"]).unwrap()
+        } else {
+            DB::open(&options, root.path(server)).unwrap()
+        }
+    };
     let (id, group) = {
-        let db = DB::open_default(root.path(1)).unwrap();
+        let db = open(1, None);
         let status = db.replica_status().unwrap();
         assert_eq!(status.voters, [1]);
         assert_eq!(status.replica_id, Some(1));
         let group = status.group_id.unwrap();
         assert_ne!(group, 0);
+        if !adopt {
+            db.put(b"deleted", b"before delete").unwrap();
+        }
         let tx = db.transaction();
         tx.put(b"key", b"retained").unwrap();
         tx.delete(b"deleted").unwrap();
+        if multiple_families {
+            let cf = db.cf_handle("other").unwrap();
+            tx.put_cf(cf, b"key", b"overwritten").unwrap();
+            tx.put_cf(cf, b"\0\xff", b"").unwrap();
+        }
         let id = tx.transaction_id().unwrap();
         tx.commit().unwrap();
         db.put(b"key", b"newer").unwrap();
         (id, group)
     };
     let before = history(&root.path(1));
-    assert!(before.keys().filter(|k| k.starts_with(&[0,15])).count() >= 2);
-    assert!(before.keys().filter(|k| k.starts_with(&[0,10,2])).count() >= 2);
-    let first = DB::open_default(root.path(1)).unwrap();
+    assert!(
+        before
+            .rows
+            .keys()
+            .filter(|(cf, k, t)| cf == "default" && k == b"key" && *t != [0; 16])
+            .count()
+            >= 2
+    );
+    assert!(before
+        .rows
+        .iter()
+        .any(|((_, k, _), v)| k == b"deleted" && v[28] == 0));
+    assert!(before.outcomes.len() >= 2);
+    assert_eq!(before.origin.as_ref().map(Vec::len), adopt.then_some(32));
+    let first = open(1, None);
     let original = first.replica_status().unwrap();
     assert_eq!(original.group_id, Some(group));
     assert_eq!(original.checkpoint_index, 0);
@@ -149,12 +310,24 @@ fn grow(adopt: bool) {
     first.put(b"key", b"latest").unwrap();
     let stop = AtomicBool::new(false);
     let count = AtomicU64::new(0);
-    let (second, third, last) = thread::scope(|scope| {
+    let (second, third, two, three, last) = thread::scope(|scope| {
         let writer = scope.spawn(|| {
             let mut n = 0u64;
             while !stop.load(Ordering::Acquire) {
                 n += 1;
-                first.put(b"stream", n.to_be_bytes()).unwrap();
+                if multiple_families {
+                    let tx = first.transaction();
+                    tx.put(b"stream", n.to_be_bytes()).unwrap();
+                    let cf = first.cf_handle("other").unwrap();
+                    if n.is_multiple_of(2) {
+                        tx.put_cf(cf, b"key", n.to_be_bytes()).unwrap();
+                    } else {
+                        tx.delete_cf(cf, b"key").unwrap();
+                    }
+                    tx.commit().unwrap();
+                } else {
+                    first.put(b"stream", n.to_be_bytes()).unwrap();
+                }
                 count.store(n, Ordering::Release);
                 // Exercise the unchanged exact-match promotion policy.
                 thread::sleep(Duration::from_millis(15));
@@ -180,7 +353,7 @@ fn grow(adopt: bool) {
         assert_eq!(two.term, original.term + 1);
         assert_eq!(two.checkpoint_index, 0);
         assert!(two.peers.iter().all(|p| !p.raft_address.is_empty() && !p.transaction_address.is_empty()));
-        let second = join(&two, &root.path(2), 2);
+        let second = open(2, Some(&two));
         caught_up(&first, &second, two.membership_index);
         let promoted = promote(&first, 2);
         assert_eq!(promoted.voters, [1, 2]);
@@ -188,58 +361,141 @@ fn grow(adopt: bool) {
         advance(count.load(Ordering::Acquire) + 1);
         let three = add(&first, 3);
         assert!(three.checkpoint_index < three.membership_index);
-        let third = join(&three, &root.path(3), 3);
+        let third = open(3, Some(&three));
         caught_up(&first, &third, three.membership_index);
         assert_eq!(promote(&first, 3).voters, [1, 2, 3]);
         advance(count.load(Ordering::Acquire) + 1);
         drop(guard);
-        (second, third, writer.join().unwrap())
+        (second, third, two, three, writer.join().unwrap())
     });
     assert_eq!(view.get(b"key").unwrap().unwrap(), b"newer");
     drop(view);
     drop(first);
-    let start = Instant::now();
-    let elected = loop {
-        if let Some(db) = [&second, &third].into_iter().find(|db| db.ready() &&
-            db.check_authority(Duration::from_millis(500)).is_ok()) {
-            break db;
-        }
-        assert!(start.elapsed() < WAIT, "no failover: {:?}, {:?}", second.replica_status(), third.replica_status());
-        thread::sleep(Duration::from_millis(30));
-    };
+    let elected = survivor(&second, &third);
     assert_eq!(elected.replica_status().unwrap().group_id, Some(group));
     assert_eq!(elected.get(b"stream").unwrap().unwrap(), last.to_be_bytes());
     assert_eq!(elected.get(b"key").unwrap().unwrap(), b"latest");
     assert_eq!(elected.get(b"deleted").unwrap(), None);
     assert_eq!(elected.get(b"preserved").unwrap(), adopt.then(|| b"before adoption".to_vec()));
     assert_eq!(elected.resolve(id).unwrap(), Outcome::Commit);
-    elected.put(b"after", b"failover").unwrap();
-    drop((second, third));
-    for server in [2, 3] {
-        let after = history(&root.path(server));
-        for (key, value) in &before {
-            assert_eq!(after.get(key), Some(value), "server {server}, metadata key {key:?}");
-        }
+    if multiple_families {
+        let cf = elected.cf_handle("other").unwrap();
+        assert_eq!(
+            elected.get_cf(cf, b"key").unwrap(),
+            (last.is_multiple_of(2)).then(|| last.to_be_bytes().to_vec())
+        );
+        assert_eq!(elected.get_cf(cf, b"\0\xff").unwrap(), Some(vec![]));
     }
+    elected.put(b"after", b"failover").unwrap();
+    let committed = elected.check_authority(WAIT).unwrap().committed_index;
+    drop((second, third));
+    let learner_ids = [2, 3].map(|server| {
+        let after = history(&root.path(server));
+        assert_ne!(after.database, before.database);
+        assert_eq!(after.origin, before.origin);
+        for (version, value) in &before.rows {
+            assert_eq!(
+                after.rows.get(version),
+                Some(value),
+                "server {server}, row {version:?}"
+            );
+        }
+        for (key, value) in &before.outcomes {
+            assert_eq!(
+                after.outcomes.get(key),
+                Some(value),
+                "server {server}, metadata key {key:?}"
+            );
+        }
+        after.database
+    });
+    assert_ne!(learner_ids[0], learner_ids[1]);
     // Reopening the founding database by its original, local API must not
     // restore single-voter authority after the other voters go away.
-    let isolated = DB::open_default(root.path(1)).unwrap();
+    let isolated = open(1, None);
     let status = isolated.replica_status().unwrap();
     assert_eq!(status.group_id, Some(group));
     assert_eq!(status.voters, [1, 2, 3]);
     assert!(!status.serving);
     assert!(isolated.check_authority(Duration::from_millis(250)).is_err());
     assert!(isolated.put(b"after", b"isolated").is_err());
+    let reopened = [isolated, open(2, Some(&two)), open(3, Some(&three))];
+    let start = Instant::now();
+    for db in &reopened {
+        loop {
+            let s = db.replica_status().unwrap();
+            assert_eq!(s.group_id, Some(group));
+            if s.applied_index >= committed {
+                assert_eq!(s.voters, [1, 2, 3]);
+                break;
+            }
+            assert!(start.elapsed() < WAIT, "reopened replica behind: {s:?}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    drop(reopened);
+    let complete = history(&root.path(1));
+    assert_eq!(complete.database, before.database);
+    assert_eq!(complete.origin, before.origin);
+    // Verify every acknowledged write against the writer's sequence as well
+    // as checking agreement between replicas. Both sides of a transaction
+    // must carry the same complete CommitTime, including the authority term.
+    let stream = complete
+        .rows
+        .iter()
+        .filter(|((family, key, _), _)| family == "default" && key == b"stream");
+    let mut seen = 0u64;
+    for ((_, _, stamp), row) in stream {
+        seen += 1;
+        assert_ne!(*stamp, [0; 16]);
+        assert_eq!(row[28], 1);
+        assert_eq!(row[29..], seen.to_be_bytes());
+        if multiple_families {
+            let paired = &complete.rows[&("other".into(), b"key".to_vec(), *stamp)];
+            assert_eq!(paired[..20], row[..20]);
+            if seen.is_multiple_of(2) {
+                assert_eq!(paired[28..], row[28..]);
+            } else {
+                assert_eq!(paired[28..], [0]);
+            }
+        }
+    }
+    assert_eq!(seen, last);
+    assert!(complete
+        .rows
+        .iter()
+        .any(|((_, k, _), v)| k == b"after" && &v[29..] == b"failover"));
+    for (server, expected_id) in [2, 3].into_iter().zip(learner_ids) {
+        let after = history(&root.path(server));
+        assert_eq!(after.database, expected_id);
+        assert_eq!(after.origin, complete.origin);
+        assert_eq!(
+            after.rows, complete.rows,
+            "server {server}, all versions with full commit times"
+        );
+        assert_eq!(
+            after.outcomes, complete.outcomes,
+            "server {server}, all transaction results"
+        );
+        if multiple_families && server == 3 {
+            check_rebuild(&root, &three, &after);
+        }
+    }
 }
 
 #[test]
 fn singleton_grows_during_writes_and_survives_founder_loss() {
-    grow(false);
+    grow(InitialRows::Empty);
 }
 
 #[test]
 fn adopted_rows_grow_during_writes_and_survive_founder_loss() {
-    grow(true);
+    grow(InitialRows::Adopt);
+}
+
+#[test]
+fn every_version_and_commit_time_matches_after_growth_failover_and_reopen() {
+    grow(InitialRows::AdoptTwoFamilies);
 }
 
 #[test]
@@ -281,6 +537,65 @@ fn handoff_waits_for_existing_transactions_and_respects_deadlines() {
 }
 
 #[test]
+fn a_waiter_during_the_first_add_counts_toward_the_transaction_limit() {
+    let root = Directory::new();
+    let mut options = Options::default();
+    options.create_if_missing(true);
+    options.set_max_transactions(2);
+    let db = DB::open(&options, root.path(1)).unwrap();
+    let s = db.replica_status().unwrap();
+    let held = db.transaction();
+    held.put(b"held", b"open").unwrap();
+    thread::scope(|scope| {
+        let db = &db;
+        let add = scope.spawn(move || {
+            db.change_membership(
+                s.term,
+                s.membership_index,
+                MembershipChange::AddPeer(peer(2)),
+                WAIT,
+            )
+        });
+        let start = Instant::now();
+        loop {
+            if let Err(error) = db.check_authority(WAIT) {
+                assert_eq!(error.kind(), ErrorKind::Busy);
+                break;
+            }
+            assert!(start.elapsed() < WAIT, "first add did not start draining");
+            thread::sleep(Duration::from_millis(1));
+        }
+        // The held transaction leaves exactly one slot for new arrivals.
+        // One waits for the switch. The other must return before the drain.
+        let (send, receive) = std::sync::mpsc::channel();
+        let arrivals = [b"one", b"two"].map(|key| {
+            let send = send.clone();
+            scope.spawn(move || send.send(db.put(key, b"waiting")).unwrap())
+        });
+        drop(send);
+        let early = receive.recv_timeout(Duration::from_secs(2));
+        let still_waiting = receive.try_recv();
+        held.commit().unwrap();
+        for arrival in arrivals {
+            arrival.join().unwrap();
+        }
+        assert_eq!(
+            early
+                .expect("both arrivals waited past the limit")
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Busy
+        );
+        assert!(matches!(
+            still_waiting,
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        receive.recv_timeout(WAIT).unwrap().unwrap();
+        assert_eq!(add.join().unwrap().unwrap().learners, [2]);
+    });
+}
+
+#[test]
 fn wrong_group_and_nonempty_learner_cannot_acquire_the_log() {
     let root = Directory::new();
     let db = DB::open_default(root.path(1)).unwrap();
@@ -296,6 +611,21 @@ fn wrong_group_and_nonempty_learner_cannot_acquire_the_log() {
     assert!(DB::open(&options, root.path(2)).is_err());
     assert!(!root.path(2).with_extension("mako").exists());
     assert_eq!(rocksdb::DB::open_default(root.path(2)).unwrap().get(b"foreign").unwrap().unwrap(), b"rows");
+    // The refusal must also apply to a valid Mako seed, independently of the
+    // comparator check that rejects a plain database.
+    seed(&root.path(5), &[(b"foreign", b"rows")]);
+    let refusal = DB::open(&options, root.path(5)).err().unwrap();
+    assert!(
+        refusal
+            .to_string()
+            .contains("new learner must start in an empty directory"),
+        "{refusal}"
+    );
+    assert!(!root.path(5).with_extension("mako").exists());
+    assert_eq!(
+        layout::get(&layout::reopen(&root.path(5), true), "default", b"foreign").unwrap(),
+        b"rows"
+    );
     let mut other = s.learner_options(2).unwrap();
     other.group_id = if other.group_id == 1 {2} else {1};
     let mut wrong = Options::default();
@@ -387,12 +717,12 @@ fn a_shared_journal_learner_needs_an_image_of_the_same_catalog() {
     let root = Directory::new();
     let owner = peer(1);
     let learner = peer(2);
-    let start = |path: PathBuf, me: &ReplicaPeer, create: bool, other: u64| {
+    let start = |path: PathBuf, me: &ReplicaPeer, create: bool, other: u64, group: u64| {
         let members = [7, other].into_iter().map(|id| Member {
             id,
             config: serde_json::from_value(serde_json::json!({
                 "engine":{"kind":"rocksdb","directory":path.join("databases").join(id.to_string())},
-                "replication":{"directory":path,"group":9871,"id":me.id,"create":create,
+                "replication":{"directory":path,"group":group,"id":me.id,"create":create,
                     "listen":me.raft_address,
                     "peers":[{"id":owner.id,"address":owner.raft_address,"endpoint":owner.transaction_address}]},
                 "owner":0,"nodes":1,"listen":me.transaction_address,
@@ -402,14 +732,16 @@ fn a_shared_journal_learner_needs_an_image_of_the_same_catalog() {
         }).collect();
         RunningGroup::start(members, StoragePlacement::Local).unwrap()
     };
-    let first = start(root.path(1), &owner, true, 9);
+    let first = start(root.path(1), &owner, true, 9, 9871);
     let h = first.handle(7).unwrap();
     let now = Instant::now();
     while !first.ready() {
         assert!(now.elapsed() < WAIT, "{:?}", h.raft_status());
         thread::sleep(Duration::from_millis(20));
     }
-    let empty = start(root.path(2), &learner, true, 9);
+    let group = h.raft_status().unwrap().group;
+    assert_ne!(group, 9871);
+    let empty = start(root.path(2), &learner, true, 9, group);
     assert!(empty.handle(9).unwrap().raft_status().unwrap().awaiting_snapshot);
     // The status that remote tools read gives the reason too.
     let remote = empty.handle(9).unwrap().store.log.replica_status(0);
@@ -422,7 +754,7 @@ fn a_shared_journal_learner_needs_an_image_of_the_same_catalog() {
     let index = h.raft_status().unwrap().membership.index;
     assert!(index > 0);
 
-    let wrong = start(root.path(3), &learner, true, 10);
+    let wrong = start(root.path(3), &learner, true, 10, group);
     let now = Instant::now();
     loop {
         let s = wrong.handle(7).unwrap().raft_status().unwrap();
@@ -435,7 +767,7 @@ fn a_shared_journal_learner_needs_an_image_of_the_same_catalog() {
     }
     drop(wrong);
     for _ in 0..2 {
-        let second = start(root.path(2), &learner, false, 9);
+        let second = start(root.path(2), &learner, false, 9, group);
         let now = Instant::now();
         loop {
             let s = second.handle(9).unwrap().raft_status().unwrap();
@@ -620,18 +952,87 @@ fn a_database_group_of_one_can_move_but_not_grow() {
     let group = open(&old, true);
     group.database(9).unwrap().put(b"key", b"kept").unwrap();
     let s = group.database(9).unwrap().replica_status().unwrap();
-    assert_eq!((s.group_id, s.membership_index, s.peers), (Some(5150), 0, vec![old]));
+    let assigned = s.group_id.unwrap();
+    assert_ne!(assigned, 5150);
+    assert_eq!((s.membership_index, s.peers), (0, vec![old]));
     drop(group);
     for _ in 0..2 {
         let group = open(&new, false);
         let db = group.database(9).unwrap();
         let s = db.replica_status().unwrap();
-        assert_eq!((s.group_id, &s.peers), (Some(5150), &vec![new.clone()]));
+        assert_eq!((s.group_id, &s.peers), (Some(assigned), &vec![new.clone()]));
         assert_eq!(db.get(b"key").unwrap().unwrap(), b"kept");
         db.put(b"later", b"write").unwrap();
         let refused = db.change_membership(s.term, s.membership_index, MembershipChange::AddPeer(peer(2)), WAIT);
         assert_eq!(refused.unwrap_err().kind(), ErrorKind::NotSupported);
         group.checkpoint().unwrap();
+    }
+}
+
+#[test]
+fn a_learner_removed_while_offline_can_reopen_but_cannot_serve() {
+    for installed in [false, true] {
+        let root = Directory::new();
+        let first = DB::open_default(root.path(1)).unwrap();
+        first.put(b"key", b"before").unwrap();
+        let added = add(&first, 2);
+        let first = if installed {
+            let second = join(&added, &root.path(2), 2);
+            caught_up(&first, &second, added.membership_index);
+            drop(second);
+            first
+        } else {
+            // Open once without a sender, so even the initial snapshot is missing.
+            drop(first);
+            let second = join(&added, &root.path(2), 2);
+            assert!(second.replica_status().unwrap().awaiting_snapshot);
+            drop(second);
+            let first = DB::open_default(root.path(1)).unwrap();
+            first.wait_ready(WAIT).unwrap();
+            first
+        };
+        let s = first.check_authority(WAIT).unwrap();
+        let removed = first
+            .change_membership(
+                s.term,
+                s.membership_index,
+                MembershipChange::Remove(2),
+                WAIT,
+            )
+            .unwrap();
+        assert_eq!(removed.removed, [2]);
+        assert!(removed.learners.is_empty());
+        first.put(b"key", b"after").unwrap();
+
+        // An offline server missed the best-effort retirement notice. Its
+        // observations describe the old directory, not current membership.
+        let stale = join(&added, &root.path(2), 2);
+        let local = stale.replica_status().unwrap();
+        assert_eq!(local.group_id, removed.group_id);
+        assert_eq!(local.replica_id, Some(2));
+        assert_eq!(local.awaiting_snapshot, !installed);
+        assert_eq!(local.healthy, installed);
+        assert!(local.removed.is_empty() && !local.serving, "{local:?}");
+        assert!(local.membership_index < removed.membership_index);
+        if installed {
+            assert_eq!(local.learners, [2]);
+        }
+        assert!(stale.check_authority(WAIT).is_err());
+        assert!(stale.put(b"key", b"stale").is_err());
+        assert!(first
+            .change_membership(
+                removed.term,
+                removed.membership_index,
+                MembershipChange::AddPeer(peer(2)),
+                WAIT
+            )
+            .is_err());
+        assert_eq!(first.get(b"key").unwrap().unwrap(), b"after");
+        let replacement = add(&first, 3);
+        let third = join(&replacement, &root.path(3), 3);
+        caught_up(&first, &third, replacement.membership_index);
+        assert_eq!(third.replica_status().unwrap().removed, [2]);
+        assert!(!stale.replica_status().unwrap().serving);
     }
 }
 
@@ -661,6 +1062,103 @@ fn a_removed_server_is_told_that_it_needs_an_empty_directory() {
         let third = join(&added, &root.path(3), 3);
         caught_up(&db, &third, added.membership_index);
     }
+}
+
+fn configured(root: &Directory, me: &ReplicaPeer, create: bool, label: u64) -> DB {
+    let id = me.id;
+    DB::open_config(serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":root.path(id).join("data")},
+        "replication":{"directory":root.path(id),"group":label,"id":id,"create":create,
+            "listen":me.raft_address,
+            "peers":[{"id":id,"address":me.raft_address,"endpoint":me.transaction_address}]},
+        "replica_groups":{"0":{"group":label,"endpoints":[me.transaction_address]}},
+        "owner":0,"nodes":1,"listen":me.transaction_address,
+        "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+    })).unwrap()).unwrap()
+}
+
+#[test]
+fn a_founder_removed_while_offline_does_not_resume_single_voter_authority() {
+    let root = Directory::new();
+    let me = peer(1);
+    let first = configured(&root, &me, true, 123);
+    first.wait_ready(WAIT).unwrap();
+    first.put(b"key", b"before").unwrap();
+    let two = add(&first, 2);
+    assert_ne!(two.group_id, Some(123));
+    let second = join(&two, &root.path(2), 2);
+    caught_up(&first, &second, two.membership_index);
+    promote(&first, 2);
+    let three = add(&first, 3);
+    let third = join(&three, &root.path(3), 3);
+    caught_up(&first, &third, three.membership_index);
+    let all = promote(&first, 3);
+    let start = Instant::now();
+    for db in [&second, &third] {
+        while db.replica_status().unwrap().applied_index < all.membership_index {
+            assert!(
+                start.elapsed() < WAIT,
+                "promotion not applied: {:?}",
+                db.replica_status()
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    drop(first);
+    let current = survivor(&second, &third);
+    let s = current.check_authority(WAIT).unwrap();
+    let removed = current
+        .change_membership(
+            s.term,
+            s.membership_index,
+            MembershipChange::Remove(1),
+            WAIT,
+        )
+        .unwrap();
+    assert_eq!(removed.removed, [1]);
+    assert_eq!(removed.voters, [2, 3]);
+    current.put(b"key", b"after").unwrap();
+
+    // Even the original one-voter settings cannot roll back the log.
+    let stale = configured(&root, &me, false, 123);
+    let local = stale.replica_status().unwrap();
+    assert_eq!(local.group_id, all.group_id);
+    assert_eq!(local.voters, [1, 2, 3]);
+    assert!(
+        local.removed.is_empty() && local.healthy && !local.serving,
+        "{local:?}"
+    );
+    assert_eq!(local.membership_index, all.membership_index);
+    assert!(stale.check_authority(Duration::from_secs(1)).is_err());
+    assert!(stale.put(b"key", b"stale").is_err());
+    assert_eq!(current.get(b"key").unwrap().unwrap(), b"after");
+    current.put(b"key", b"still serving").unwrap();
+    assert_eq!(current.check_authority(WAIT).unwrap().removed, [1]);
+    assert!(!stale.replica_status().unwrap().serving);
+}
+
+#[test]
+fn configured_singletons_resolve_their_own_group_on_creation_and_reopen() {
+    let root = Directory::new();
+    let create = |id| {
+        let me = peer(id);
+        let open = |create, label| configured(&root, &me, create, label);
+        let db = open(true, 123);
+        db.wait_ready(WAIT).unwrap();
+        let assigned = db.check_authority(WAIT).unwrap().group_id.unwrap();
+        assert_ne!(assigned, 0);
+        assert_ne!(assigned, 123);
+        db.put(b"saved", id.to_be_bytes()).unwrap();
+        drop(db);
+        for label in [123, assigned] {
+            let db = open(false, label);
+            db.wait_ready(WAIT).unwrap();
+            assert_eq!(db.check_authority(WAIT).unwrap().group_id, Some(assigned));
+            assert_eq!(db.get(b"saved").unwrap().unwrap(), id.to_be_bytes());
+        }
+        assigned
+    };
+    assert_ne!(create(5), create(6));
 }
 
 #[test]
@@ -796,7 +1294,7 @@ fn stops_across_direct_add_and_election_preserve_the_same_log() {
 fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
     for point in ["snapshot.receiving", "snapshot.partial", "snapshot.staged", "snapshot.authority", "snapshot.published"] {
         let root = Directory::new();
-        rocksdb::DB::open_default(root.path(1)).unwrap().put(b"original", point).unwrap();
+        seed(&root.path(1), &[(b"original", point.as_bytes())]);
         let first = DB::open_default(root.path(1)).unwrap();
         first.put(b"before", point).unwrap();
         let s = add(&first, 2);
@@ -810,11 +1308,12 @@ fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
         caught_up(&first, &second, cut);
         assert_eq!(second.replica_status().unwrap().group_id, s.group_id);
         drop(second);
-        let o = rocksdb::Options::default();
-        let families = rocksdb::DB::list_cf(&o, root.path(2)).unwrap();
-        let rows = rocksdb::DB::open_cf_for_read_only(&o, root.path(2), families, false).unwrap();
+        let rows = layout::reopen(&root.path(2), true);
         for key in ["original", "before", "suffix"] {
-            assert_eq!(rows.get(key).unwrap().unwrap(), point.as_bytes());
+            assert_eq!(
+                layout::get(&rows, "default", key.as_bytes()).unwrap(),
+                point.as_bytes()
+            );
         }
     }
 }

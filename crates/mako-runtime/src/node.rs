@@ -163,7 +163,8 @@ impl Config {
                 group: c.group,
                 // A founding voter allocates its group ID. A reopen checks its
                 // shard number, whether or not addresses are configured yet.
-                namespace: (c.group == 0).then_some(u64::from(self.owner)),
+                namespace: (c.group == 0 && self.manager.is_none())
+                    .then_some(u64::from(self.owner)),
                 node: c.id,
                 listen: c.listen.clone(),
                 address: c.address.clone().unwrap_or_default(),
@@ -212,6 +213,14 @@ impl Config {
             ));
         }
         let persistent = self.persistence.is_some() || self.replication.is_some();
+        if self.replication.as_ref().is_some_and(|r| {
+            r.create && r.group == 0 && (r.peers.len() != 1 || r.peers[0].id != r.id)
+        }) {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "a learner or initial quorum needs an assigned Raft group ID",
+            ));
+        }
         if !persistent && matches!(self.engine, EngineConfig::RocksDb { masstree: true, .. }) {
             return Err(Error::new(
                 ErrorCode::Invalid,
@@ -336,6 +345,14 @@ impl Handle {
         self.store.raft.get().map(raft_host::Host::status)
             .or_else(|| self.store.local.get()?.status().ok())
     }
+    /// Term hint for reserving recovered coordinator streams. Like coordinator
+    /// admission, wait out the interval between the two journal owners. The
+    /// journal read and transaction admission still check authority themselves.
+    pub fn coordinator_term(&self) -> Option<u64> {
+        let _enter = self.store.coordinators.read();
+        let status = self.store.log.replica_status(self.store.owner);
+        status.leader.then_some(status.term)
+    }
     pub fn check_authority(&self, timeout: std::time::Duration) -> Result<u64> {
         if timeout.is_zero() {
             return Err(Error::new(ErrorCode::Invalid, "zero authority timeout"));
@@ -376,6 +393,9 @@ impl Handle {
                 "membership requires an unmanaged embedded group and deadline",
             ));
         }
+        let deadline = std::time::Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "membership deadline overflow"))?;
         self.store.health()?;
         let change = match change {
             crate::replication::ReplicaChange::AddLearner { id, raft, endpoint } => {
@@ -392,21 +412,21 @@ impl Handle {
             if let (Some(log), raft_host::MembershipChange::AddLearner(learner)) =
                 (self.store.local.get(), change)
             {
-                return log.add_first_learner(&self.store, term, index, learner, timeout);
+                return log.add_first_learner(&self.store, term, index, learner, deadline);
             }
             return Err(Error::new(ErrorCode::Invalid, "add a first learner before changing Raft membership"));
         };
         let proposal = host
-            .change_membership_at(term, index, change)
+            .change_membership_before(term, index, change, deadline)
             .map_err(|error| {
-                let code = if matches!(error, raft_host::AdmissionError::Unknown) {
-                    ErrorCode::Unknown
+                if matches!(error, raft_host::AdmissionError::Unknown) {
+                    Error::new(ErrorCode::Unknown,
+                        "change may have been admitted, inspect committed membership before retrying")
                 } else {
-                    ErrorCode::Busy
-                };
-                Error::new(code, format!("membership admission: {error:?}"))
+                    Error::new(ErrorCode::Busy, format!("membership admission: {error:?}"))
+                }
             })?;
-        match proposal.wait(timeout) {
+        match proposal.wait(deadline.saturating_duration_since(std::time::Instant::now())) {
             raft_host::ProposalStatus::Applied => Ok(()),
             raft_host::ProposalStatus::Discarded => Err(Error::new(
                 ErrorCode::Conflict,
@@ -764,6 +784,17 @@ impl RunningNode {
             let founder = matches!(&mode, crate::log::Mode::Local(_))
                 || matches!(&mode, crate::log::Mode::Raft(c) if c.namespace.is_some());
             log.start_backing(mode, &store, schema.clone(), identity, backing, Default::default())?;
+            if let Some(replica) = &config.replication {
+                let group = log.status()?.group;
+                if let Some(manager) = &config.manager {
+                    if group != replica.group {
+                        manager.bind_founder(config.owner, &config.listen, replica.group, group)?;
+                    }
+                }
+                if let Some(route) = config.replica_groups.get_mut(&config.owner) {
+                    route.group = group;
+                }
+            }
             if founder {
                 let status = log.status()?;
                 let me = status.membership.voters.iter().chain(&status.membership.learners)

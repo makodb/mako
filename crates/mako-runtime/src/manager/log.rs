@@ -246,7 +246,7 @@ impl Log {
             }
             .into(),
             replica_id: config.replication.as_ref().map(|r| r.id),
-            group: config.replication.as_ref().map(|r| r.group),
+            group: config.replication.as_ref().map(|_| status.group),
             leader: status.leader,
             is_leader: status.is_leader,
             term: status.term,
@@ -432,6 +432,56 @@ mod tests {
             replication: None,
         }
     }
+    #[test]
+    fn manager_reports_the_journal_group_and_requires_an_id_for_a_quorum() {
+        let root = tempfile::tempdir().unwrap();
+        let mut cfg = config(root.path());
+        cfg.manifest.tables.push(TableSpec {
+            id: 1,
+            name: "default".into(),
+            kind: Kind::Governed,
+            warehouse: false,
+            initial_owner: 0,
+        });
+        let sockets = [(); 4].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let [app, raft, other_app, other_raft] =
+            sockets.map(|socket| socket.local_addr().unwrap().to_string());
+        cfg.listen = app.clone();
+        cfg.replication = Some(Replication {
+            group: 731,
+            id: 1,
+            listen: raft.clone(),
+            peers: vec![ReplicaPeer {
+                id: 1,
+                address: raft,
+                endpoint: app,
+            }],
+        });
+        let inspect = |cfg: &Config| {
+            cfg.validate().unwrap();
+            let log = Log::start(cfg).unwrap();
+            let status = log.inspect(cfg, std::time::Instant::now(), false);
+            log.shutdown();
+            status.group.unwrap()
+        };
+        let assigned = inspect(&cfg);
+        assert_ne!(assigned, 0);
+        assert_ne!(assigned, 731);
+        cfg.create = false;
+        assert_eq!(inspect(&cfg), assigned);
+
+        cfg.create = true;
+        let replica = cfg.replication.as_mut().unwrap();
+        replica.peers.push(ReplicaPeer {
+            id: 2,
+            address: other_raft,
+            endpoint: other_app,
+        });
+        cfg.validate().unwrap();
+        cfg.replication.as_mut().unwrap().group = 0;
+        assert_eq!(cfg.validate().unwrap_err().code, ErrorCode::Invalid);
+    }
+
     #[test]
     fn replaced_metadata_writer_cannot_overwrite_a_newer_revision() {
         let root = tempfile::tempdir().unwrap();

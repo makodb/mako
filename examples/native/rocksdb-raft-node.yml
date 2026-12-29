@@ -1,6 +1,6 @@
-# One server that can grow into a group. With group 0 it generates a random group
-# ID at creation. If you list several peers, give all of them the same random ID,
-# for example from: od -An -N8 -tu8 /dev/urandom
+# A sole initial voter always generates a random group ID at creation.
+# For several voters, draw one nonzero ID and give the result to all of them.
+# python3 -c 'import secrets; print(secrets.randbelow(2**64 - 1) + 1)'
 owner: 0
 nodes: 1
 listen: 127.0.0.1:7810

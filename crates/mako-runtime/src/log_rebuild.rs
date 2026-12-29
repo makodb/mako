@@ -30,21 +30,21 @@ pub struct RecoveryIdentity {
 }
 
 pub(super) struct Source {
-    group: u64,
+    owner: u32,
     replica: Option<u16>,
     directory: PathBuf,
 }
 
 impl Source {
-    pub(super) fn new(mode: &Mode) -> Self {
+    pub(super) fn new(mode: &Mode, owner: u32) -> Self {
         match mode {
             Mode::Local(c) => Self {
-                group: c.group,
+                owner,
                 replica: None,
                 directory: c.directory.clone(),
             },
             Mode::Raft(c) => Self {
-                group: c.namespace.unwrap_or(c.group),
+                owner,
                 replica: Some(c.node),
                 directory: c.directory.clone(),
             },
@@ -52,7 +52,7 @@ impl Source {
     }
     fn capture(
         &self,
-        owner: u32,
+        group: u64,
         schema: &[u8],
         seed: [u8; 32],
         database: [u8; 32],
@@ -61,8 +61,8 @@ impl Source {
     ) -> Result<RecoveryIdentity> {
         Ok(RecoveryIdentity {
             version: 1,
-            owner,
-            group: self.group,
+            owner: self.owner,
+            group,
             replica: self.replica,
             schema: Sha256::digest(schema).into(),
             seed,
@@ -129,6 +129,9 @@ fn verify_source(
     token: &RecoveryIdentity,
     schema: &[u8],
 ) -> Result<()> {
+    if journal.group() != token.group {
+        return Err(ownership::corrupt("rebuild group differs from journal"));
+    }
     if journal.committed_index() < token.floor.index {
         return Err(ownership::corrupt("journal behind recovery identity"));
     }
@@ -183,7 +186,14 @@ impl<C: Into<Mode>> Log<C> {
         let seed = state.persistent.initial_state_id().map_err(engine)?;
         let database = state.persistent.database_id().map_err(engine)?;
         let index = state.index.lock();
-        source.capture(state.owner, &state.identity, seed, database, cut, &index)
+        source.capture(
+            binding.host.status().group,
+            &state.identity,
+            seed,
+            database,
+            cut,
+            &index,
+        )
     }
 }
 
@@ -249,7 +259,7 @@ pub fn recovery_identity_with_placements(
     // Check before opening RocksDB. A native open can recreate a missing
     // IDENTITY, and enrollment must never bless that as the original history.
     let mut mode = mode(config, [0; 32])?;
-    let source = Source::new(&mode);
+    let source = Source::new(&mode, config.owner);
     let root = &source.directory;
     let data = match &config.engine {
         EngineConfig::RocksDb { directory, .. } => directory.clone(),
@@ -296,7 +306,7 @@ pub fn recovery_identity_with_placements(
     )
     .map_err(ownership::corrupt)?;
     let token = source.capture(
-        config.owner,
+        journal.group(),
         &identity,
         data.evidence
             .initial_state_id()
@@ -539,10 +549,9 @@ pub fn rebuild_with_journal(
 ) -> Result<Position> {
     let schema = config.schema()?;
     let mut mode = mode(config, token.seed)?;
-    let source = Source::new(&mode);
+    let source = Source::new(&mode, config.owner);
     if token.version != 1
         || token.owner != config.owner
-        || token.group != source.group
         || token.replica != source.replica
         || token.schema != <[u8; 32]>::from(Sha256::digest(config.storage_identity()?))
         || source.history()? != token.journal

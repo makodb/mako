@@ -6,8 +6,9 @@ mod durable;
 mod inspection;
 mod local;
 pub mod offline;
+pub use durable::NewGroup;
 pub use inspection::{JournalBinding, JournalInspection};
-pub use local::{LocalConfig, LocalHost};
+pub use local::{HandoffDeadline, LocalConfig, LocalHost};
 pub use raft_store::journal::JournalPlacement;
 mod membership;
 mod membership_core;
@@ -90,7 +91,9 @@ pub struct Peer {
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// Provisioned group ID, or zero to allocate one for a new singleton.
+    /// A sole initial voter always allocates a random group ID. Its original
+    /// number is a local setting accepted on reopen. Other voters must share
+    /// an assigned nonzero random ID. Learners use the ID from leader status.
     pub group: u64,
     /// Local routing namespace, independent of the random group identity.
     pub namespace: Option<u64>,
@@ -497,7 +500,7 @@ impl Host {
         expected_term: u64,
         change: MembershipChange,
     ) -> Result<Proposal, AdmissionError> {
-        self.submit_membership(expected_term, None, change)
+        self.submit_membership(expected_term, None, change, None)
     }
     /// Compare the committed configuration index at serialized admission.
     pub fn change_membership_at(
@@ -506,14 +509,31 @@ impl Host {
         expected_index: u64,
         change: MembershipChange,
     ) -> Result<Proposal, AdmissionError> {
-        self.submit_membership(expected_term, Some(expected_index), change)
+        self.submit_membership(expected_term, Some(expected_index), change, None)
+    }
+    /// Bound admission as well as the caller's subsequent proposal wait.
+    /// After enqueue a missing reply cannot be treated as a refusal.
+    pub fn change_membership_before(
+        &self,
+        expected_term: u64,
+        expected_index: u64,
+        change: MembershipChange,
+        deadline: Instant,
+    ) -> Result<Proposal, AdmissionError> {
+        self.submit_membership(expected_term, Some(expected_index), change, Some(deadline))
     }
     fn submit_membership(
         &self,
         expected_term: u64,
         expected_index: Option<u64>,
         change: MembershipChange,
+        deadline: Option<Instant>,
     ) -> Result<Proposal, AdmissionError> {
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(AdmissionError::Unavailable(
+                "deadline expired, change not submitted".into(),
+            ));
+        }
         let (reply, receiver) = mpsc::sync_channel(1);
         self.shared
             .tx
@@ -521,10 +541,16 @@ impl Host {
                 term: expected_term,
                 expected_index,
                 change,
+                deadline,
                 reply,
             })
             .map_err(|_| AdmissionError::Unavailable("admission queue unavailable".into()))?;
-        receiver.recv().unwrap_or(Err(AdmissionError::Unknown))
+        match deadline {
+            Some(end) => receiver
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+                .unwrap_or(Err(AdmissionError::Unknown)),
+            None => receiver.recv().unwrap_or(Err(AdmissionError::Unknown)),
+        }
     }
 
     /// Confirms a fresh current-term quorum after this invocation, then waits
@@ -578,5 +604,54 @@ impl Host {
         if let Some(thread) = self.shared.thread.lock().take() {
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn membership_deadline_distinguishes_a_refusal_from_a_missing_admission_reply() {
+        // Keep the real admission queue open without letting the owner reply.
+        let (tx, queue) = mpsc::sync_channel(1);
+        let host = Host {
+            shared: Arc::new(Shared {
+                tx,
+                status: Default::default(),
+                thread: Mutex::new(None),
+                max_command_bytes: MAX_COMMAND_BYTES,
+                payloads: srpc::request_queue::ByteBudget::new(MAX_COMMAND_BYTES),
+                #[cfg(feature = "test-hooks")]
+                isolation: Isolation::default(),
+            }),
+        };
+        let change = |end| host.change_membership_before(1, 0, MembershipChange::Promote(2), end);
+        assert!(matches!(
+            change(Instant::now()),
+            Err(AdmissionError::Unavailable(_))
+        ));
+        assert!(matches!(queue.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        std::thread::scope(|scope| {
+            let (done, result) = mpsc::channel();
+            scope.spawn(move || {
+                let end = Instant::now() + Duration::from_millis(250);
+                let outcome = change(end);
+                done.send((end, outcome)).unwrap();
+            });
+            let request = queue.recv_timeout(Duration::from_secs(2)).unwrap();
+            let runtime::Message::Membership {
+                deadline, reply, ..
+            } = request
+            else {
+                panic!("expected membership admission");
+            };
+            let response = result.recv_timeout(Duration::from_secs(2));
+            drop(reply);
+            let (end, outcome) = response.expect("admission blocked on the owner");
+            assert_eq!(deadline, Some(end));
+            assert!(Instant::now() >= end);
+            assert!(matches!(outcome, Err(AdmissionError::Unknown)));
+        });
     }
 }

@@ -8,8 +8,11 @@ use parking_lot::{Condvar, Mutex, RwLock};
 use raft_store::{journal::encode_command, Codec, Hard, RealFs, Record, SnapRef};
 use std::{
     path::PathBuf,
-    sync::{atomic::AtomicBool, Arc, OnceLock},
-    time::Duration,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+    },
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug)]
@@ -45,6 +48,31 @@ struct Inner {
 }
 #[derive(Clone)]
 pub struct LocalHost(Arc<Inner>);
+
+/// Race a caller's timeout against taking the only writable journal.
+/// Once taken, the owner must finish the transfer even if the caller left.
+pub struct HandoffDeadline {
+    expires: Instant,
+    claimed: AtomicBool,
+}
+
+impl HandoffDeadline {
+    pub fn new(expires: Instant) -> Self {
+        Self {
+            expires,
+            claimed: AtomicBool::new(false),
+        }
+    }
+
+    /// Only the winner of this race can guarantee the add was never submitted.
+    pub fn cancel(&self) -> bool {
+        !self.claimed.swap(true, Ordering::AcqRel)
+    }
+
+    fn admit(&self) -> bool {
+        Instant::now() < self.expires && !self.claimed.swap(true, Ordering::AcqRel)
+    }
+}
 
 impl LocalHost {
     pub fn start(config: LocalConfig, machine: Arc<dyn StateMachine>) -> Result<Self, HostError> {
@@ -172,6 +200,27 @@ impl LocalHost {
         endpoint: String,
         learner: Peer,
     ) -> Result<Host, HostError> {
+        self.transfer(
+            expected_term,
+            expected_index,
+            listen,
+            endpoint,
+            learner,
+            None,
+        )
+    }
+
+    /// Called on the worker that owns the admission guards. The waiting
+    /// caller may cancel before take, but must never drop those guards itself.
+    pub fn transfer(
+        &self,
+        expected_term: u64,
+        expected_index: u64,
+        listen: String,
+        endpoint: String,
+        learner: Peer,
+        deadline: Option<Arc<HandoffDeadline>>,
+    ) -> Result<Host, HostError> {
         let mut cfg = self.0.config.clone();
         let status = self.status();
         if self.raft().is_some() || !status.membership.unshared(cfg.node) {
@@ -185,8 +234,17 @@ impl LocalHost {
         }
         cfg.endpoint = endpoint;
         let this = self.clone();
+        let taken = Arc::new(AtomicBool::new(false));
+        let started = taken.clone();
         let result = crate::runtime::handoff(cfg, self.0.machine.clone(), move |cfg| {
-            let mut slot = this.0.disk.lock();
+            let mut slot = match &deadline {
+                Some(limit) => this
+                    .0
+                    .disk
+                    .try_lock_until(limit.expires)
+                    .ok_or(HostError::Timeout)?,
+                None => this.0.disk.lock(),
+            };
             let opened = slot.as_mut().ok_or(HostError::NotLeader)?;
             let status = this.status();
             if !status.is_leader || status.failure.is_some() || status.membership.index != expected_index {
@@ -205,7 +263,18 @@ impl LocalHost {
             let mut bytes = Vec::new();
             crate::wire::CommandCodec.encode(&crate::wire::Command::Membership(members.clone()), &mut bytes);
             crate::runtime::crash_point(cfg, "handoff.before-add");
+            if deadline.is_some_and(|limit| !limit.admit()) {
+                return Err(HostError::Timeout);
+            }
+            started.store(true, Ordering::Release);
             let mut opened = slot.take().expect("direct writer holds the journal");
+            // A caller may time out before the Raft host is ready. Don't
+            // advertise the retired direct writer during that interval.
+            {
+                let mut status = this.0.status.write();
+                status.is_leader = false;
+                status.leader = None;
+            }
             opened.log.journal.persist(Record {
                 hard: Some(Hard { term: next.term, vote: next.vote, commit: next.commit }),
                 replace_from: Some(next.commit),
@@ -222,7 +291,8 @@ impl LocalHost {
                 Ok(host)
             }
             Err(error) => {
-                if self.0.disk.lock().is_none() && self.raft().is_none() {
+                // Never wait for an unrelated checkpoint to report a refusal.
+                if taken.load(Ordering::Acquire) && self.raft().is_none() {
                     let mut status = self.0.status.write();
                     status.is_leader = false;
                     status.failure = Some(format!("Raft handoff requires recovery: {error}"));

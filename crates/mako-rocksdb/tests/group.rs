@@ -516,6 +516,54 @@ fn leader(groups: &[Option<DatabaseGroup>], after: u64) -> (usize, u64) {
 }
 
 #[test]
+fn a_single_voter_database_group_allocates_one_id_for_the_whole_catalog() {
+    let dir = Directory::new();
+    let peers = peers();
+    let start = |node, create, label| {
+        let mut opts = options(&dir.0.join(format!("group-{node}")), create);
+        opts.replication = Some(ReplicationOptions {
+            group_id: label,
+            replica_id: node,
+            initial_voters: vec![node],
+            peers: peers.clone(),
+        });
+        DatabaseGroup::open(opts, catalog()).unwrap()
+    };
+    let create = |node| {
+        let (id, tx) = {
+            let group = start(node, true, 784);
+            let a = group.database(11).unwrap();
+            a.wait_ready(TIMEOUT).unwrap();
+            let id = a.replica_status().unwrap().group_id.unwrap();
+            assert_ne!(id, 0);
+            assert_ne!(id, 784);
+            assert_eq!(
+                group
+                    .database(22)
+                    .unwrap()
+                    .replica_status()
+                    .unwrap()
+                    .group_id,
+                Some(id)
+            );
+            let tx = write(&a, b"before checkpoint");
+            group.checkpoint().unwrap();
+            (id, tx)
+        };
+        for label in [784, id] {
+            let group = start(node, false, label);
+            let db = group.database(11).unwrap();
+            db.wait_ready(TIMEOUT).unwrap();
+            assert_eq!(db.check_authority(TIMEOUT).unwrap().group_id, Some(id));
+            verify(&db, Some(b"before checkpoint"), b"before checkpoint");
+            assert_eq!(db.resolve(tx).unwrap(), Outcome::Commit);
+        }
+        id
+    };
+    assert_ne!(create(1), create(2));
+}
+
+#[test]
 fn replica_installs_every_database_and_keeps_its_own_journal_on_failover() {
     let dir = Directory::new();
     let peers = peers();

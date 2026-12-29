@@ -114,7 +114,7 @@ impl Membership {
             || view.registry.shards.iter().any(|(id, old)| {
                 registry.shards.get(id).is_none_or(|new| {
                     new.endpoint != old.endpoint
-                        || !crate::manager::registry::same_group_expanded(&old.replicas, &new.replicas)
+                        || !crate::manager::registry::same_group_expanded(old, new)
                         || new.phase < old.phase
                 })
             })
@@ -317,6 +317,7 @@ mod tests {
                     id: 0,
                     endpoint: "127.0.0.1:42001".into(),
                     replicas: None,
+                    founder_label: None,
                     phase: core::ACTIVE,
                 },
             )]),

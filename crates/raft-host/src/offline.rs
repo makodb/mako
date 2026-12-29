@@ -29,14 +29,6 @@ impl Mode {
         }
     }
 
-    fn open(&self, destination: Option<&Path>, placement: &JournalPlacement) -> Result<RocksLog, String> {
-        let mut config = self.config();
-        config.create = destination.is_some();
-        if let Some(path) = destination {
-            config.directory = path.into();
-        }
-        Opened::open(&config, placement, None).map(|o| o.log).map_err(|e| e.to_string())
-    }
 }
 
 pub struct Log {
@@ -64,13 +56,7 @@ impl Log {
         let mut config = mode.config();
         config.create = false;
         let Opened { log: disk, checked } = Opened::open(&config, &placement.existing_only(), binding)?;
-        // Logical copies must use exactly the original creation authority,
-        // including a random ID and the pre-install baseline of a learner.
-        config.group = checked.header.group;
-        config.namespace = checked.header.namespace;
-        config.peers = checked.header.bootstrap.voters.clone();
-        config.initial_state = checked.header.initial_state;
-        Ok(Self { mode: Mode::Replicated(config), disk, checked })
+        Ok(Self { mode, disk, checked })
     }
     pub fn committed(&self) -> Position {
         let index = self.disk.journal.state.hard.commit;
@@ -112,10 +98,17 @@ impl Log {
         if position.index == 0 || machine.applied_position()? != position {
             return Err("conversion checkpoint must cover the exact committed cut".into());
         }
-        // Conversion never inherits a source replica's remote namespace.
-        let mut target = self
-            .mode
-            .open(Some(destination), &JournalPlacement::Local)?;
+        // Conversion keeps the original voter, including its random group
+        // ID, startup setting and the pre-install baseline of a learner.
+        // Only the physical placement changes to a fresh local directory.
+        let (identity, authority) = self.checked.header.authority()?;
+        let mut target = RocksLog::open(
+            destination,
+            identity,
+            &authority,
+            true,
+            self.mode.config().sync_writes,
+        )?;
         self.disk.journal.copy_to(&mut target.journal)?;
         let image = snapshot::create(
             destination,
@@ -275,11 +268,10 @@ mod tests {
     fn conversion_preserves_raft_vote_term_and_uncommitted_suffix_without_applying_it() {
         let root = std::env::temp_dir().join(format!("raft-offline-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let source = root.join("source");
         let config = Config {
             group: 900,
             node: 7,
-            directory: source.clone(),
+            directory: root.join("source"),
             peers: vec![7, 9, 11]
                 .into_iter()
                 .map(|id| crate::Peer {
@@ -291,7 +283,16 @@ mod tests {
             ..Default::default()
         };
         let mode = Mode::Replicated(config.clone());
-        let mut disk = mode.open(Some(&source), &JournalPlacement::Local).unwrap();
+        let mut disk = Opened::open(
+            &Config {
+                create: true,
+                ..config.clone()
+            },
+            &JournalPlacement::Local,
+            None,
+        )
+        .unwrap()
+        .log;
         let hard = Hard {
             term: 4,
             vote: 9,

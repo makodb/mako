@@ -33,6 +33,47 @@ fn change(host: &Host, request: MembershipChange) -> raft_host::Proposal {
 }
 
 #[test]
+fn a_sole_voter_allocates_its_own_group_and_reopens_with_its_original_config() {
+    let members = peers(1);
+    let create = || {
+        let root = Directory::new();
+        let machine = Machine::open(root.0.join("rows"));
+        let mut cfg = config(&root.0, 611, 1, &members, true);
+        let host = Host::start(cfg.clone(), machine.clone()).unwrap();
+        let group = host.status().group;
+        assert_ne!(group, 0);
+        assert_ne!(group, cfg.group);
+        host.shutdown();
+        cfg.create = false;
+        for id in [cfg.group, group] {
+            cfg.group = id;
+            let host = Host::start(cfg.clone(), machine.clone()).unwrap();
+            assert_eq!(host.status().group, group);
+            host.shutdown();
+        }
+        cfg.group = if group == 612 { 613 } else { 612 };
+        assert!(Host::start(cfg, machine).is_err());
+        group
+    };
+    assert_ne!(create(), create());
+}
+
+#[test]
+fn a_joiner_or_several_initial_voters_need_an_assigned_group() {
+    let members = peers(2);
+    for joining in [false, true] {
+        let root = Directory::new();
+        let mut cfg = config(&root.0, 0, 2, &members, true);
+        if joining {
+            cfg.peers.truncate(1);
+        }
+        let machine = Machine::open(root.0.join("rows"));
+        let error = Host::start(cfg, machine).err().expect("unassigned group");
+        assert!(error.to_string().contains("group ID"), "{error}");
+    }
+}
+
+#[test]
 fn a_listener_behind_a_port_mapping_survives_restart() {
     let root = Directory::new();
     // TEST-NET-1 is never a local address, so binding it must fail.
@@ -187,7 +228,7 @@ fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
         machines[0].clone(),
     )
     .unwrap();
-    let mut joining = config(&root.0, 402, 2, &all, true);
+    let mut joining = config(&root.0, first.status().group, 2, &all, true);
     joining.peers = all[..1].to_vec();
     let second = Host::start(joining, machines[1].clone()).unwrap();
     let hosts = vec![Some(first.clone()), Some(second.clone())];
@@ -428,14 +469,19 @@ fn live_membership_grows_to_five_during_writes_and_new_nodes_elect() {
     let machines = (1..=5)
         .map(|n| Machine::open(root.0.join(format!("app-{n}"))))
         .collect::<Vec<_>>();
-    let mut hosts = (1..=5)
-        .map(|n| {
-            let mut cfg = config(&root.0, 405, n, &all, true);
-            cfg.peers = all[..1].to_vec();
-            Some(Host::start(cfg, machines[n as usize - 1].clone()).unwrap())
-        })
-        .collect::<Vec<_>>();
-    let host = hosts[0].as_ref().unwrap().clone();
+    let host = Host::start(
+        config(&root.0, 405, 1, &all[..1], true),
+        machines[0].clone(),
+    )
+    .unwrap();
+    let mut hosts = vec![Some(host.clone())];
+    for n in 2..=5 {
+        let mut cfg = config(&root.0, host.status().group, n, &all, true);
+        cfg.peers = all[..1].to_vec();
+        hosts.push(Some(
+            Host::start(cfg, machines[n as usize - 1].clone()).unwrap(),
+        ));
+    }
     until(|| host.status().is_leader);
     host.read_barrier(host.status().term, Duration::from_secs(10))
         .unwrap();
@@ -1577,6 +1623,64 @@ fn interrupted_snapshot_stage_authority_and_generation_publication_recover() {
 }
 
 #[test]
+fn first_add_expires_while_the_checkpoint_owns_the_disk() {
+    use raft_host::{HandoffDeadline, HostError, LocalConfig, LocalHost};
+    let root = Directory::new();
+    let machine = Machine::open(root.0.join("rows"));
+    let host = LocalHost::start(
+        LocalConfig {
+            initial_state: [0; 32],
+            group: 72,
+            directory: root.0.join("local"),
+            create: true,
+            sync_writes: true,
+        },
+        machine.clone(),
+    )
+    .unwrap();
+    let before = host.status();
+    assert_eq!(
+        host.propose(before.term, b"before".to_vec())
+            .unwrap()
+            .status(),
+        ProposalStatus::Applied
+    );
+    let (release, wait) = std::sync::mpsc::channel();
+    *machine.pause_checkpoint.lock() = Some(wait);
+    let peers = peers(2);
+    std::thread::scope(|threads| {
+        let checkpoint = threads.spawn(|| host.checkpoint().unwrap());
+        until(|| machine.pause_checkpoint.lock().is_none());
+        let deadline = Instant::now() + Duration::from_millis(250);
+        let result = host.transfer(
+            before.term,
+            before.membership.index,
+            "127.0.0.1:0".into(),
+            peers[0].endpoint.clone(),
+            peers[1].clone(),
+            Some(Arc::new(HandoffDeadline::new(deadline))),
+        );
+        let returned = Instant::now();
+        release.send(()).unwrap();
+        checkpoint.join().unwrap();
+        assert!(
+            matches!(result, Err(HostError::Timeout)),
+            "{:?}",
+            result.err()
+        );
+        assert!(returned >= deadline && returned < deadline + Duration::from_secs(2));
+    });
+    assert_eq!(host.status().membership, before.membership);
+    assert_eq!(
+        host.propose(before.term, b"after".to_vec())
+            .unwrap()
+            .status(),
+        ProposalStatus::Applied
+    );
+    assert_eq!(machine.bytes(), b"beforeafter");
+}
+
+#[test]
 fn a_lone_founder_moves_before_and_after_a_checkpoint_and_keeps_the_direct_writer() {
     use raft_host::{JournalPlacement, LocalHost};
     let root = Directory::new();
@@ -1915,6 +2019,7 @@ fn offline_conversion_keeps_membership_and_configuration_cas_rejects_stale_index
     let addition = change(&host,MembershipChange::AddLearner(all[1].clone()));
     assert_eq!(addition.wait(Duration::from_secs(5)),ProposalStatus::Applied);
     assert!(matches!(host.change_membership_at(host.status().term,0,MembershipChange::Remove(2)),Err(AdmissionError::InvalidMembership(_))));
+    let group = host.status().group;
     let expected = host.status().membership;
     host.shutdown(); drop(host);
     let source=raft_host::offline::Log::open(raft_host::offline::Mode::Replicated(cfg.clone())).unwrap();
@@ -1924,6 +2029,7 @@ fn offline_conversion_keeps_membership_and_configuration_cas_rejects_stale_index
     drop(source);
     let mut cfg=cfg; cfg.create=false; cfg.directory=destination;
     let host=Host::start(cfg,machine).unwrap();
+    assert_eq!(host.status().group,group);
     assert_eq!(host.status().membership,expected);
     until(||host.status().is_leader);
     host.read_barrier(host.status().term,Duration::from_secs(5)).unwrap();
@@ -1936,11 +2042,13 @@ fn late_learner_after_original_voters_leave_replays_configuration_history() { la
 fn late_learner_after_original_voters_leave_installs_snapshot_membership() { late_learner(true); }
 fn late_learner(compact: bool) {
     let root=Directory::new(); let all=peers(3); let seeds=all[..1].to_vec();
-    let start=|id:u16| {
-        let mut cfg=config(&root.0,412,id,&all,true); cfg.peers=seeds.clone();
+    let start=|id:u16, group| {
+        let mut cfg=config(&root.0,group,id,&all,true); cfg.peers=seeds.clone();
         Host::start(cfg,Machine::open(root.0.join(format!("app-{id}")))).unwrap()
     };
-    let first=start(1); let second=start(2);
+    let first=start(1, 412);
+    let group=first.status().group;
+    let second=start(2, group);
     until(||first.status().is_leader);
     first.read_barrier(first.status().term,Duration::from_secs(5)).unwrap();
     for request in [MembershipChange::AddLearner(all[1].clone()),MembershipChange::Promote(2)] {
@@ -1954,7 +2062,7 @@ fn late_learner(compact: bool) {
     second.read_barrier(second.status().term,Duration::from_secs(5)).unwrap();
     assert_eq!(change(&second,MembershipChange::AddLearner(all[2].clone())).wait(Duration::from_secs(5)),ProposalStatus::Applied);
     if compact {second.checkpoint().unwrap();}
-    let third=start(3);
+    let third=start(3, group);
     assert_eq!(change(&second,MembershipChange::Promote(3)).wait(Duration::from_secs(5)),ProposalStatus::Applied);
     until(||third.status().membership.is_voter(3));
     assert_eq!(third.status().membership.removed,vec![1]);

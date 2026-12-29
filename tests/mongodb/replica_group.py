@@ -60,6 +60,7 @@ class Cluster:
         self.stack = stack
         self.children = {}
         self.digests = set()
+        self.number = str(secrets.randbelow(2 ** 63 - 1) + 1)
         self.security = ["--auth"] if secure else []
         if secure and not binary:
             # The disposable mongod voters require an internal key. Mako's
@@ -79,7 +80,7 @@ class Cluster:
         if self.binary:
             args = [str(self.binary), "--bind", self.hosts[i], "--makoRaftPeers", self.mapping]
             if fresh:
-                args.extend(["--makoRaftBootstrap", "713"])
+                args.extend(["--makoRaftBootstrap", self.number])
         else:
             args = [self.paths["mongod"], "--bind_ip", "127.0.0.1",
                     "--port", self.hosts[i].split(":")[1], "--nounixsocket",

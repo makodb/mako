@@ -208,6 +208,47 @@ fn stale_journal_refused_but_old_data_accepts_its_suffix() {
 }
 
 #[test]
+fn a_stopped_restore_resumes_the_original_voter_and_transaction_history() {
+    for shared in [false, true] {
+        let dir = Directory::new();
+        let original = dir.0.join("original");
+        let restored = dir.0.join("restored");
+        let open = |root: &Path, create| {
+            if shared {
+                group(root, create).unwrap().database(11).unwrap()
+            } else {
+                DB::open_default(data(root)).unwrap()
+            }
+        };
+        let (before, id) = {
+            let db = open(&original, true);
+            let tx = db.transaction();
+            tx.put(b"key", b"saved").unwrap();
+            let id = tx.transaction_id().unwrap();
+            tx.commit().unwrap();
+            (db.replica_status().unwrap(), id)
+        };
+        // Stop the original first and keep it stopped. A full restore copies
+        // the very same voter, including its authority to write on its own.
+        copy(&original, &restored);
+        let db = open(&restored, false);
+        let after = db.check_authority(Duration::from_secs(5)).unwrap();
+        assert!(before.group_id.is_some());
+        if shared {
+            let marker = fs::read(restored.join("GROUP")).unwrap();
+            assert_eq!(marker[..8], before.group_id.unwrap().to_be_bytes());
+        }
+        assert_eq!(after.group_id, before.group_id);
+        assert_eq!(after.replica_id, before.replica_id);
+        assert_eq!(after.voters, before.voters);
+        assert_eq!(after.applied_index, before.applied_index);
+        assert_eq!(db.resolve(id).unwrap(), mako_rocksdb::Outcome::Commit);
+        assert_eq!(db.get(b"key").unwrap().unwrap(), b"saved");
+        db.put(b"key", b"resumed").unwrap();
+    }
+}
+
+#[test]
 fn a_stopped_backup_can_omit_only_the_empty_controller_lock_on_reopen() {
     let dir = Directory::new();
     let original = dir.0.join("original");
@@ -666,6 +707,59 @@ fn group_and_offline_inspection_preserve_lock_and_selector_errors() {
 }
 
 #[test]
+fn group_identity_refusals_leave_the_whole_directory_unchanged() {
+    let dir = Directory::new();
+    let root = dir.0.join("group");
+    let sockets = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let peer = ReplicaPeer {
+        id: 1,
+        raft_address: sockets[0].local_addr().unwrap().to_string(),
+        transaction_address: sockets[1].local_addr().unwrap().to_string(),
+    };
+    drop(sockets);
+    let open = |create, group_id| {
+        let mut options = GroupOptions::new(&root);
+        options.create = create;
+        options.replication = Some(ReplicationOptions {
+            group_id,
+            replica_id: 1,
+            peers: vec![peer.clone()],
+            initial_voters: vec![1],
+        });
+        DatabaseGroup::open(options, vec![ApplicationOptions::new(7)])
+    };
+    let assigned = {
+        let group = open(true, 123).unwrap();
+        let db = group.database(7).unwrap();
+        db.wait_ready(Duration::from_secs(30)).unwrap();
+        db.put(b"saved", b"before").unwrap();
+        group.checkpoint().unwrap();
+        db.replica_status().unwrap().group_id.unwrap()
+    };
+    let manifest = root.join("GROUP");
+    let bytes = fs::read(&manifest).unwrap();
+    assert_eq!(&bytes[..8], &assigned.to_be_bytes());
+    assert_ne!(assigned, 123);
+    let wrong = if assigned == 124 { 125 } else { 124 };
+    refused(&dir, ErrorKind::Corruption, "authority mismatch", || {
+        open(false, wrong)
+    });
+    let mut changed = bytes.clone();
+    changed[..8].copy_from_slice(&wrong.to_be_bytes());
+    fs::write(&manifest, &changed).unwrap();
+    refused(&dir, ErrorKind::Corruption, "catalog", || open(false, 123));
+    fs::write(&manifest, &bytes[..7]).unwrap();
+    refused(&dir, ErrorKind::Corruption, "manifest length", || {
+        open(false, assigned)
+    });
+    fs::write(&manifest, bytes).unwrap();
+    let group = open(false, assigned).unwrap();
+    let db = group.database(7).unwrap();
+    db.wait_ready(Duration::from_secs(30)).unwrap();
+    assert_eq!(db.get(b"saved").unwrap().unwrap(), b"before");
+}
+
+#[test]
 fn group_checks_all_databases_before_replay_or_checkpoint_publication() {
     let dir = Directory::new();
     for trim in [false, true] {
@@ -741,6 +835,86 @@ fn independent_raft_replicas_with_identical_bootstrap_cannot_swap_journals() {
     let db = DB::open(&options, data(&a)).unwrap();
     db.wait_ready(Duration::from_secs(30)).unwrap();
     assert_eq!(db.get(b"shared").unwrap().unwrap(), b"identical");
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn installed_learner_checks_its_own_id_and_the_founders_origin_before_replay() {
+    let dir = Directory::new();
+    let source = dir.0.join("source");
+    let replica = dir.0.join("learner");
+    let wait = Duration::from_secs(45);
+    {
+        let raw = layout::create(&source);
+        layout::seed(&raw, "other", b"adopted", b"original");
+    }
+    let mut options = Options::default();
+    options.create_if_missing(true);
+    {
+        let founder = DB::open_cf(&options, &source, ["other"]).unwrap();
+        let s = founder.check_authority(wait).unwrap();
+        let addresses = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+        let added = founder
+            .change_membership(
+                s.term,
+                s.membership_index,
+                mako_rocksdb::MembershipChange::AddPeer(ReplicaPeer {
+                    id: 2,
+                    raft_address: addresses[0].local_addr().unwrap().to_string(),
+                    transaction_address: addresses[1].local_addr().unwrap().to_string(),
+                }),
+                wait,
+            )
+            .unwrap();
+        drop(addresses);
+        options
+            .set_replication(added.learner_options(2).unwrap())
+            .unwrap();
+        let learner = DB::open_cf(&options, &replica, ["other"]).unwrap();
+        let start = std::time::Instant::now();
+        loop {
+            let s = learner.replica_status().unwrap();
+            if s.checkpoint_index >= added.membership_index && !s.awaiting_snapshot {
+                assert!(s.applied_index >= added.membership_index);
+                break;
+            }
+            assert!(start.elapsed() < wait, "{s:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    options.create_if_missing(false);
+    let read = |path: &Path, key| {
+        let db = layout::reopen(path, true);
+        db.get_cf(db.cf_handle("__mako_internal_v2").unwrap(), key)
+            .unwrap()
+            .unwrap()
+    };
+    let write = |key: [u8; 2], value: &[u8]| {
+        let db = layout::reopen(&replica, false);
+        db.put_cf(db.cf_handle("__mako_internal_v2").unwrap(), key, value)
+            .unwrap();
+    };
+    let open = || DB::open_cf(&options, &replica, ["other"]);
+    let id = [0, b'J'];
+    let origin = [0, 14];
+    let own = read(&replica, id);
+    let foreign = read(&source, id);
+    assert_ne!(own, foreign);
+    let baseline = read(&source, origin);
+    assert_ne!(baseline, [0; 32]);
+    assert_eq!(read(&replica, origin), baseline);
+    write(id, &foreign);
+    refused(
+        &dir,
+        ErrorKind::Corruption,
+        "journal database ID mismatch",
+        open,
+    );
+    write(id, &own);
+    write(origin, &[0; 32]);
+    refused(&dir, ErrorKind::Corruption, "wrong journal origin", open);
+    write(origin, &baseline);
+    assert!(!open().unwrap().replica_status().unwrap().awaiting_snapshot);
 }
 
 #[cfg(feature = "native-fixtures")]

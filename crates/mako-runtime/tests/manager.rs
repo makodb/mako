@@ -950,6 +950,15 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         config
     };
     let mut first = node_process::Process::start(node_config(0));
+    let registry = manager.connection.registry().unwrap();
+    let assigned = registry.replicas()[&0].group;
+    assert_ne!(assigned, 0);
+    assert_ne!(assigned, 800);
+    assert_eq!(
+        registry.shards[&0].replicas.as_ref().unwrap().group,
+        assigned
+    );
+    assert_eq!(manager.connection.replication(0).unwrap().group, assigned);
     let mut client = GatewayClient::connect(first.address.clone(), Duration::from_secs(5)).unwrap();
     let query = RouteRequest {
         table: Some(1),
@@ -1003,7 +1012,9 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         endpoint: endpoints[1].clone(),
     });
     assert!(mako_runtime::manager::configure(&mut wrong).is_err());
-    mako_runtime::manager::configure(&mut node_config(1)).unwrap();
+    let mut learner = node_config(1);
+    mako_runtime::manager::configure(&mut learner).unwrap();
+    assert_eq!(learner.replication.unwrap().group, assigned);
     // Offline learners never raise quorum. A promotion intent survives manager
     // checkpoint/restart and cannot complete until the learner catches up.
     client
@@ -1022,6 +1033,13 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
     manager.crash();
     manager.restart();
     assert!(!manager.connection.change(&promote).unwrap().complete);
+    let restored = manager.connection.registry().unwrap();
+    assert_eq!(restored.replicas()[&0].group, assigned);
+    assert_eq!(restored.shards[&0].founder_label, Some(800));
+    assert_eq!(
+        restored.shards[&0].replicas.as_ref().unwrap().group,
+        assigned
+    );
     let mut second = node_process::Process::spawn(node_config(1));
     wait(&manager.connection, &promote);
     assert_eq!(manager.connection.replication(0).unwrap().voters.len(), 2);
@@ -1044,6 +1062,12 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
     manager.connection.change(&remove).unwrap();
     wait(&manager.connection, &remove);
     first.crash();
+    wait_registry(|| {
+        manager
+            .connection
+            .replication(0)
+            .is_ok_and(|r| r.group == assigned)
+    });
     let mut replacement =
         GatewayClient::connect(endpoints[1].clone(), Duration::from_secs(5)).unwrap();
     wait_registry(|| replacement.resolve(query.clone()).is_ok());

@@ -96,6 +96,11 @@ impl Config {
         if let Some(replica) = &self.replication {
             let mut ids = std::collections::BTreeSet::new();
             let mut addresses = std::collections::BTreeSet::new();
+            if self.create && replica.peers.len() > 1 && replica.group == 0 {
+                return Err(invalid(
+                    "initial manager voters need an assigned Raft group ID",
+                ));
+            }
             if replica.id == u16::MAX
                 || replica.peers.is_empty()
                 || !registry::valid_endpoint(&replica.listen)
@@ -175,12 +180,22 @@ pub(crate) struct Client {
 impl ManagerClient for Client {
     fn members(&self) -> std::result::Result<Vec<u32>, Status> {
         let store = self.store.upgrade().ok_or(Status::Retry)?;
-        Ok(store
-            .membership
-            .get()
-            .ok_or(Status::Retry)?
-            .snapshot()
-            .members())
+        let membership = store.membership.get().ok_or(Status::Retry)?;
+        let registry = membership.snapshot();
+        // The initial HELLO needs the other founders' journal IDs. The
+        // regular snapshot poll begins only after all HELLOs have succeeded.
+        if registry.shards.values().any(|shard| {
+            registry::core::can_participate(shard.phase)
+                && shard.founder_label.is_none()
+                && shard
+                    .replicas
+                    .as_ref()
+                    .is_some_and(|r| r.endpoints.len() == 1)
+        }) {
+            let _ = membership.refresh(&store);
+            return Ok(membership.snapshot().members());
+        }
+        Ok(registry.members())
     }
     fn call(&self, operation: u32, payload: &[u8]) -> std::result::Result<Vec<u8>, Status> {
         if operation == mako_sharding::wire::SNAPSHOT {
@@ -219,8 +234,11 @@ pub fn configure(node: &mut NodeConfig) -> Result<()> {
     if manifest.workers == 0 || manifest.workers > 64 {
         return Err(invalid("invalid manager worker count"));
     }
-    match (shard.replicas.as_ref(), node.replication.as_ref()) {
-        (Some(group), Some(replica)) if group.group == replica.group => {
+    match (shard.replicas.as_ref(), node.replication.as_mut()) {
+        (Some(group), Some(replica))
+            if group.group == replica.group || shard.founder_label == Some(replica.group) =>
+        {
+            replica.group = group.group;
             // The first membership carries both addresses for the group's
             // whole life. Without them no later learner could be promoted.
             if replica.create
@@ -467,6 +485,13 @@ impl RunningManager {
                                 &journal.registry().map_err(crate::migration::status)?,
                             )
                             .map_err(|_| Status::Invalid),
+                            registry::BIND_FOUNDER => {
+                                let (owner, endpoint, label, group): (u32, String, u64, u64) =
+                                    crate::wire::decode(&payload).map_err(|_| Status::Invalid)?;
+                                host.bind_founder(owner, &endpoint, label, group)
+                                    .map_err(crate::migration::status)?;
+                                Ok(Vec::new())
+                            }
                             registry::REPLICATION => {
                                 let owner =
                                     crate::wire::decode(&payload).map_err(|_| Status::Invalid)?;

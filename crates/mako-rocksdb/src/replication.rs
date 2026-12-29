@@ -28,10 +28,10 @@ impl ReplicaPeer {
 }
 
 /// One application process owns one replica and its private data/log directory.
-/// An existing group supplies its ID and voters. A sole initial voter
-/// generates its own ID at creation and ignores the configured one. Use the ID
-/// in status when starting a learner. A quorum that is set up in one step shares
-/// an assigned ID: generate one random nonzero number for all of its servers.
+/// Supply a nonzero `group_id`. A sole initial voter generates its own random ID
+/// at creation. A shared database journal retains the original setting for
+/// restart. Use the ID in status when starting a learner. For a quorum set up
+/// in one step, generate one random nonzero ID for all of its servers.
 /// `peers` need only include the bootstrap voters and this server. The log
 /// supplies the current membership and both addresses for each member. A server
 /// that is alone saves the pair given here if it is new. Others must keep theirs.

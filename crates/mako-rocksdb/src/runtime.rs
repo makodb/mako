@@ -314,10 +314,19 @@ impl DB {
     fn from_running(
         owner: Owner,
         node: Handle,
-        config: Config,
+        mut config: Config,
         replica_peers: Vec<ReplicaPeer>,
     ) -> Result<Self> {
-        let lanes = vec![Lane::Free; config.workers as usize];
+        if let (Some(route), Some(status)) = (
+            config.replica_groups.get_mut(&config.owner),
+            node.raft_status(),
+        ) {
+            route.group = status.group;
+        }
+        let lanes = Lanes {
+            slots: vec![Lane::Free; config.workers as usize],
+            waiting: 0,
+        };
         let shared = Arc::new(Shared {
             node,
             owner,
@@ -343,28 +352,63 @@ enum Lane {
     Pending(TransactionId),
     Resolving,
 }
+struct Lanes {
+    slots: Vec<Lane>,
+    waiting: usize,
+}
 struct Shared {
     node: Handle,
     owner: Owner,
     config: Config,
-    lanes: Mutex<Vec<Lane>>,
+    lanes: Mutex<Lanes>,
     recovered_term: Mutex<Option<u64>>,
     replica_peers: Vec<ReplicaPeer>,
 }
 impl Shared {
+    fn start_lane(&self) -> Result<usize> {
+        let busy = || {
+            Error::new(
+                ErrorKind::Busy,
+                "all coordinator streams are occupied or awaiting resolution",
+            )
+        };
+        // Count arrivals before waiting for the journal handoff. Leave the
+        // actual slots free for recovery to reserve any unresolved streams.
+        {
+            let mut lanes = self.lanes.lock().expect("coordinator lanes");
+            lanes
+                .slots
+                .iter()
+                .filter(|lane| matches!(lane, Lane::Free))
+                .nth(lanes.waiting)
+                .ok_or_else(busy)?;
+            lanes.waiting += 1;
+        }
+        let recovered = self.reserve_recovered_streams();
+        let mut lanes = self.lanes.lock().expect("coordinator lanes");
+        lanes.waiting -= 1;
+        recovered?;
+        let index = lanes
+            .slots
+            .iter()
+            .position(|lane| matches!(lane, Lane::Free))
+            .ok_or_else(busy)?;
+        lanes.slots[index] = Lane::Starting;
+        Ok(index)
+    }
+
     fn reserve_recovered_streams(&self) -> Result<()> {
-        let status = self.node.store.log.replica_status(self.config.owner);
-        if !status.leader {
+        let Some(term) = self.node.coordinator_term() else {
             return Err(Error::new(
                 ErrorKind::TryAgain,
                 "replica is not coordinator authority",
             ));
-        }
+        };
         let mut recovered = self
             .recovered_term
             .lock()
             .expect("coordinator recovery term");
-        if *recovered == Some(status.term) {
+        if *recovered == Some(term) {
             return Ok(());
         }
         // Defer the authoritative journal read until this replica has authority.
@@ -375,6 +419,7 @@ impl Shared {
             if entry.unresolved() && entry.transaction.id.coordinator == self.config.owner {
                 let id = entry.transaction.id;
                 let lane = lanes
+                    .slots
                     .get_mut(id.worker as usize)
                     .ok_or_else(|| Error::invalid("recovered stream exceeds configured workers"))?;
                 if matches!(lane, Lane::Free) {
@@ -382,7 +427,7 @@ impl Shared {
                 }
             }
         }
-        *recovered = Some(status.term);
+        *recovered = Some(term);
         Ok(())
     }
 }
@@ -577,21 +622,7 @@ impl Backend for Native {
         Ok(())
     } // All configured logs sync.
     fn begin(&self) -> Result<Box<dyn Session>> {
-        self.0.reserve_recovered_streams()?;
-        let index = {
-            let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
-            let index = lanes
-                .iter()
-                .position(|lane| matches!(lane, Lane::Free))
-                .ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::Busy,
-                        "all coordinator streams are occupied or awaiting resolution",
-                    )
-                })?;
-            lanes[index] = Lane::Starting;
-            index
-        };
+        let index = self.0.start_lane()?;
         let (send, receive) = mpsc::sync_channel(1);
         let (ready, wait) = mpsc::sync_channel(1);
         let shared = self.0.clone();
@@ -601,7 +632,7 @@ impl Backend for Native {
         {
             Ok(thread) => thread,
             Err(error) => {
-                self.0.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
+                self.0.lanes.lock().expect("coordinator lanes").slots[index] = Lane::Free;
                 return Err(io_error(error));
             }
         };
@@ -654,7 +685,7 @@ impl Backend for Native {
         }
         {
             let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
-            match lanes[id.worker as usize] {
+            match lanes.slots[id.worker as usize] {
                 Lane::Free => (),
                 Lane::Pending(saved) if saved == id => (),
                 _ => {
@@ -664,16 +695,17 @@ impl Backend for Native {
                     ))
                 }
             }
-            lanes[id.worker as usize] = Lane::Resolving;
+            lanes.slots[id.worker as usize] = Lane::Resolving;
         }
         let result =
             client::resolve_transaction(self.0.node.network.clone(), store.clone(), id, TIMEOUT)
                 .map_err(unresolved);
-        self.0.lanes.lock().expect("coordinator lanes")[id.worker as usize] = if result.is_ok() {
+        let next = if result.is_ok() {
             Lane::Free
         } else {
             Lane::Pending(id)
         };
+        self.0.lanes.lock().expect("coordinator lanes").slots[id.worker as usize] = next;
         result
     }
 }
@@ -721,19 +753,19 @@ impl NativeSession {
         let result = self.call(command).map(|_| ());
         if let Some(thread) = self.thread.take() {
             if thread.join().is_err() {
-                self.shared.lanes.lock().expect("coordinator lanes")[self.index] =
+                self.shared.lanes.lock().expect("coordinator lanes").slots[self.index] =
                     Lane::Pending(self.id);
                 return Err(self.disconnected());
             }
         }
         // Release only after the caller received the terminal result and joined
         // the owner. A lost reply must never create a stream reuse window.
-        self.shared.lanes.lock().expect("coordinator lanes")[self.index] = if matches!(&result, Err(e) if e.kind() == ErrorKind::UnknownCommit)
-        {
+        let next = if matches!(&result, Err(e) if e.kind() == ErrorKind::UnknownCommit) {
             Lane::Pending(self.id)
         } else {
             Lane::Free
         };
+        self.shared.lanes.lock().expect("coordinator lanes").slots[self.index] = next;
         result
     }
 }
@@ -832,7 +864,7 @@ fn lane(
     let (mut client, mut worker) = match setup {
         Ok(value) => value,
         Err(error) => {
-            shared.lanes.lock().expect("coordinator lanes")[index] = Lane::Free;
+            shared.lanes.lock().expect("coordinator lanes").slots[index] = Lane::Free;
             let _ = ready.send(Err(convert(error)));
             return;
         }
@@ -842,8 +874,8 @@ fn lane(
     let fenced = client.is_fenced();
     {
         let mut lanes = shared.lanes.lock().expect("coordinator lanes");
-        let started = matches!(lanes[index], Lane::Active);
-        lanes[index] = if fenced || (started && reply.is_none()) {
+        let started = matches!(lanes.slots[index], Lane::Active);
+        lanes.slots[index] = if fenced || (started && reply.is_none()) {
             Lane::Pending(id)
         } else if started {
             Lane::Active
@@ -876,7 +908,7 @@ fn serve(
         Ok(tx) => tx,
         Err(e) => return (Err(e), None),
     };
-    shared.lanes.lock().expect("coordinator lanes")[index] = Lane::Active;
+    shared.lanes.lock().expect("coordinator lanes").slots[index] = Lane::Active;
     if ready.send(Ok((tx.id(), tx.authority()))).is_err() {
         return (tx.abort(), None);
     }

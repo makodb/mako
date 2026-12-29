@@ -4,6 +4,8 @@ pub use mako_sharding::registry as core;
 pub const REGISTRY: u32 = 203;
 pub const CHANGE: u32 = 204;
 pub const REPLICATION: u32 = 205;
+#[cfg(feature = "logging")]
+pub(super) const BIND_FOUNDER: u32 = 209;
 /// Reserve space for nested wire versions, cluster identity and membership/RPC
 /// envelopes. Never commit a registry that clients cannot subsequently read.
 pub(crate) const MAX_REGISTRY_BYTES: u64 = crate::wire::MAX_CONTROL_BYTES as u64 - 1024;
@@ -15,11 +17,19 @@ pub(crate) fn valid_endpoint(address: &str) -> bool {
             !host.is_empty() && port.parse::<u16>().is_ok_and(|p| p != 0)
         })
 }
-pub(crate) fn same_group_expanded(old: &Option<ReplicaSet>, new: &Option<ReplicaSet>) -> bool {
-    match (old, new) {
+pub(crate) fn same_group_expanded(old: &Shard, new: &Shard) -> bool {
+    match (&old.replicas, &new.replicas) {
         (None, None) => true,
-        (Some(old), Some(new)) => {
-            old.group == new.group && new.endpoints.starts_with(&old.endpoints)
+        (Some(before), Some(after)) => {
+            // A publication can skip the version that bound the single
+            // founder. Its old label and all reserved endpoints stay pinned.
+            let same = before.group == after.group && old.founder_label == new.founder_label;
+            let first = old.founder_label.is_none()
+                && before.endpoints.len() == 1
+                && matches!(old.phase, core::JOINING | core::ACTIVE)
+                && new.founder_label == Some(before.group)
+                && after.group != 0;
+            (same || first) && after.endpoints.starts_with(&before.endpoints)
         }
         _ => false,
     }
@@ -32,8 +42,39 @@ pub struct Shard {
     pub endpoint: String,
     #[serde(default)]
     pub replicas: Option<ReplicaSet>,
+    /// Original setting accepted on restart after a single voter published
+    /// its journal ID. All clients use the assigned ID in replicas.group.
+    #[serde(default)]
+    pub founder_label: Option<u64>,
     pub phase: u8,
 }
+
+impl Shard {
+    #[cfg(feature = "logging")]
+    fn bind_founder(&mut self, endpoint: &str, label: u64, group: u64) -> Result<bool> {
+        let replicas = self
+            .replicas
+            .as_mut()
+            .ok_or_else(|| invalid("missing replica group"))?;
+        if self.endpoint != endpoint || group == 0 {
+            return Err(invalid("founder differs from registered shard"));
+        }
+        if self.founder_label == Some(label) && replicas.group == group {
+            return Ok(false);
+        }
+        if self.founder_label.is_some()
+            || replicas.group != label
+            || replicas.endpoints.len() != 1
+            || !matches!(self.phase, core::JOINING | core::ACTIVE)
+        {
+            return Err(invalid("cannot replace a registered group ID"));
+        }
+        self.founder_label = Some(label);
+        replicas.group = group;
+        Ok(true)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Action {
     Add {
@@ -107,6 +148,7 @@ impl Registry {
                     id,
                     endpoint,
                     replicas,
+                    founder_label: None,
                     phase: core::ACTIVE,
                 },
             );
@@ -144,12 +186,20 @@ impl Registry {
             if id != shard.id || id >= self.next_id || shard.phase > core::REMOVED {
                 return Err(invalid("invalid shard identity/lifecycle"));
             }
-            if shard
-                .replicas
-                .as_ref()
-                .is_some_and(|r| !groups.insert(r.group))
-            {
-                return Err(invalid("replica group IDs must be unique"));
+            if let Some(group) = &shard.replicas {
+                if group.group == 0 && (group.endpoints.len() > 1 || shard.founder_label.is_some())
+                {
+                    return Err(invalid("initial voters need an assigned group ID"));
+                }
+                if !groups.insert(group.group)
+                    || shard
+                        .founder_label
+                        .is_some_and(|label| !groups.insert(label))
+                {
+                    return Err(invalid("replica group IDs must be unique"));
+                }
+            } else if shard.founder_label.is_some() {
+                return Err(invalid("group assignment requires a replicated shard"));
             }
             let addresses = shard
                 .replicas
@@ -193,6 +243,22 @@ impl Registry {
     }
 }
 impl Connection {
+    #[cfg(feature = "logging")]
+    pub(crate) fn bind_founder(
+        &self,
+        owner: u32,
+        endpoint: &str,
+        label: u64,
+        group: u64,
+    ) -> Result<()> {
+        self.call(
+            &Network::default(),
+            BIND_FOUNDER,
+            &crate::wire::encode(&(owner, endpoint, label, group))?,
+        )?;
+        Ok(())
+    }
+
     pub fn replication(&self, owner: u32) -> Result<crate::replication::Report> {
         crate::wire::decode(&self.call(
             &Network::default(),
@@ -217,6 +283,31 @@ impl Connection {
 
 #[cfg(feature = "logging")]
 impl Host {
+    /// Pin the founder's randomly allocated ID before enabling transactions.
+    /// Repeating this publication after a lost reply cannot rebind a shard.
+    pub(super) fn bind_founder(
+        &self,
+        owner: u32,
+        endpoint: &str,
+        label: u64,
+        group: u64,
+    ) -> Result<()> {
+        let mut registry = self.log.registry()?;
+        let shard = registry
+            .shards
+            .get_mut(&owner)
+            .ok_or_else(|| invalid("unknown shard"))?;
+        if !shard.bind_founder(endpoint, label, group)? {
+            return Ok(());
+        }
+        let old = registry.version;
+        registry.version = old
+            .checked_add(1)
+            .ok_or_else(|| invalid("registry version exhausted"))?;
+        registry.validate(self.manifest.workers)?;
+        self.log.save_registry(old, registry)
+    }
+
     pub(super) fn registry_change(
         &self,
         actor: &mako_sharding::manager::Manager,
@@ -291,6 +382,7 @@ impl Host {
                         id: *id,
                         endpoint: endpoint.clone(),
                         replicas: replicas.clone(),
+                        founder_label: None,
                         phase: core::JOINING,
                     },
                 );
@@ -475,6 +567,49 @@ mod tests {
         })
         .unwrap()
     }
+    #[cfg(feature = "logging")]
+    #[test]
+    fn a_founder_can_bind_its_registered_endpoint_once() {
+        let mut registry = registry();
+        let shard = registry.shards.get_mut(&0).unwrap();
+        let first = shard.endpoint.clone();
+        let other = "127.0.0.1:42002";
+        shard.replicas = Some(ReplicaSet {
+            group: 17,
+            endpoints: vec![first.clone()],
+        });
+        let original = shard.clone();
+        assert!(shard.bind_founder(other, 17, 42).is_err());
+        assert!(shard.bind_founder(&first, 18, 42).is_err());
+        assert!(shard.bind_founder(&first, 17, 0).is_err());
+        assert_eq!(*shard, original);
+        assert!(shard.bind_founder(&first, 17, 42).unwrap());
+        let bound = shard.clone();
+        assert!(!shard.bind_founder(&first, 17, 42).unwrap());
+        assert!(shard.bind_founder(&first, 17, 43).is_err());
+        assert!(shard.bind_founder(&first, 42, 43).is_err());
+        assert_eq!(*shard, bound);
+        assert!(same_group_expanded(&original, &bound));
+        assert!(!same_group_expanded(&bound, &original));
+        shard
+            .replicas
+            .as_mut()
+            .unwrap()
+            .endpoints
+            .push(other.into());
+        assert!(same_group_expanded(&original, shard));
+        assert!(same_group_expanded(&bound, shard));
+        let mut changed = shard.clone();
+        changed.replicas.as_mut().unwrap().group = 43;
+        assert!(!same_group_expanded(&bound, &changed));
+        changed.founder_label = None;
+        assert!(changed.bind_founder(&first, 43, 44).is_err());
+        changed.replicas.as_mut().unwrap().group = 0;
+        registry.validate(2).unwrap();
+        assert_eq!(registry.replicas()[&0].group, 42);
+        registry.shards.insert(0, changed);
+        assert!(registry.validate(2).is_err());
+    }
     #[test]
     fn identity_budget_counts_tombstones_and_rejects_overlapping_replica_endpoints() {
         let mut registry = registry();
@@ -487,6 +622,7 @@ mod tests {
             127,
             Shard {
                 id: 127,
+                founder_label: None,
                 phase: core::JOINING,
                 endpoint: "127.0.0.1:42002".into(),
                 replicas: Some(ReplicaSet {

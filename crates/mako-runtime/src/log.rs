@@ -697,11 +697,22 @@ pub(crate) struct Backing {
     pub application: Arc<dyn mako_storage_api::PersistentApplication>,
     pub checked: Option<raft_host::JournalBinding>,
 }
+
+struct TimedOutHandoff {
+    task: JoinHandle<()>,
+    // A successful cancellation guarantees no submission. Let the next
+    // attempt wait for the guards to drop using its own time budget.
+    cancelled: Option<mpsc::Receiver<Result<()>>>,
+}
+
 /// Shared implementation behind the typed local and replicated logs.
 pub struct Log<C> {
     backend: std::marker::PhantomData<fn() -> C>,
     binding: OnceLock<Binding>,
     admission: RwLock<()>,
+    // There can be only one transfer. Shutdown also joins a transfer that
+    // outlived its caller's deadline before closing either driver.
+    handoff: Mutex<Option<TimedOutHandoff>>,
     placement: JournalPlacement,
     timeout: Duration,
     incarnation: u64,
@@ -724,6 +735,7 @@ impl<C: Into<Mode>> Log<C> {
             backend: std::marker::PhantomData,
             binding: OnceLock::new(),
             admission: RwLock::new(()),
+            handoff: Mutex::new(None),
             placement: placement.clone(),
             timeout,
             incarnation: u64::from_ne_bytes(nonce).max(1),
@@ -825,7 +837,7 @@ impl<C: Into<Mode>> Log<C> {
             store.owner,
             &identity,
         )?;
-        let recovery = rebuild::Source::new(&config);
+        let recovery = rebuild::Source::new(&config, store.owner);
         let state = State::prepare(
             store,
             schema,
@@ -911,13 +923,20 @@ impl<C: Into<Mode>> Log<C> {
             .binding
             .get()
             .ok_or_else(|| storage("transaction log not started"))?;
-        binding.state.ensure(&binding.state.gate.lock())?;
+        // A checkpoint may hold the gate through a disk sync. The shared
+        // flag publishes any failure, including a fault on this member.
+        if binding.state.faulted.load(Ordering::Acquire) {
+            binding.state.ensure(&binding.state.gate.lock())?;
+        }
         if let Some(failure) = binding.host.status().failure {
             return Err(storage(failure));
         }
         Ok(())
     }
     pub fn shutdown(&self) {
+        if let Some(previous) = self.handoff.lock().take() {
+            let _ = previous.task.join();
+        }
         if let Some(binding) = self.binding.get() {
             binding.host.shutdown();
             binding.flusher.lock().take();
@@ -949,19 +968,86 @@ impl<C: Into<Mode>> Log<C> {
     }
 }
 impl Log<Mode> {
-    /// No state locks cross the handoff. Replaying the configuration and
-    /// applying the new term's no-op both need to enter the state machine.
     pub(crate) fn add_first_learner(
+        self: &Arc<Self>,
+        store: &Arc<Store>,
+        term: u64,
+        index: u64,
+        learner: raft_host::Peer,
+        deadline: Instant,
+    ) -> Result<()> {
+        let mut worker = self
+            .handoff
+            .try_lock_until(deadline)
+            .ok_or_else(add_expired)?;
+        let remaining = || deadline.saturating_duration_since(Instant::now());
+        if let Some(previous) = worker.as_ref() {
+            if let Some(cancelled) = &previous.cancelled {
+                if let Err(mpsc::RecvTimeoutError::Timeout) = cancelled.recv_timeout(remaining()) {
+                    return Err(add_expired());
+                }
+            } else if !previous.task.is_finished() {
+                return Err(Error::new(
+                    ErrorCode::Busy,
+                    "earlier first learner change still in progress, this request was not submitted",
+                ));
+            }
+        }
+        if let Some(previous) = worker.take() {
+            let _ = previous.task.join();
+        }
+        if remaining().is_zero() {
+            return Err(add_expired());
+        }
+        // Shutdown fences the store before taking this lock and joining us.
+        store.health()?;
+        let limit = Arc::new(raft_host::HandoffDeadline::new(deadline));
+        let claim = limit.clone();
+        let log = self.clone();
+        let store = store.clone();
+        let (reply, result) = mpsc::sync_channel(1);
+        let task = std::thread::Builder::new()
+            .name("mako-first-learner".into())
+            .spawn(move || {
+                let outcome = log.transfer(&store, term, index, learner, deadline, claim);
+                let _ = reply.send(outcome);
+            })
+            .map_err(storage)?;
+        match result.recv_timeout(remaining()) {
+            Ok(outcome) => {
+                let _ = task.join();
+                outcome
+            }
+            Err(_) => {
+                let cancelled = limit.cancel();
+                *worker = Some(TimedOutHandoff {
+                    task,
+                    cancelled: cancelled.then_some(result),
+                });
+                if cancelled {
+                    Err(add_expired())
+                } else {
+                    Err(Error::new(
+                        ErrorCode::Unknown,
+                        "first learner may have been added, inspect committed membership before retrying",
+                    ))
+                }
+            }
+        }
+    }
+
+    /// This worker owns both admission guards until the journal has one
+    /// settled owner again. Replay needs the state gate, so release it first.
+    fn transfer(
         &self,
         store: &Store,
         term: u64,
         index: u64,
         learner: raft_host::Peer,
-        timeout: Duration,
+        deadline: Instant,
+        claim: Arc<raft_host::HandoffDeadline>,
     ) -> Result<()> {
-        let start = Instant::now();
-        let remaining = || timeout.saturating_sub(start.elapsed());
-        let busy = || Error::new(ErrorCode::Busy, "transactions still active at first learner deadline");
+        let remaining = || deadline.saturating_duration_since(Instant::now());
         let binding = self.binding.get().ok_or_else(|| storage("log not started"))?;
         if !matches!(binding.scope, Scope::Single(_)) {
             return Err(Error::new(ErrorCode::Invalid, "first add requires a standalone database"));
@@ -977,13 +1063,23 @@ impl Log<Mode> {
             return Err(Error::new(ErrorCode::Invalid, "founder must advertise a reachable transaction address"));
         }
         listen.set_port(0);
-        let _coordinators = store.coordinators.try_write_for(remaining()).ok_or_else(busy)?;
+        let _coordinators = store
+            .coordinators
+            .try_write_until(deadline)
+            .ok_or_else(add_expired)?;
         let _admission = loop {
             if remaining().is_zero() {
-                return Err(busy());
+                return Err(add_expired());
             }
-            let exclusive = self.admission.try_write_for(remaining()).ok_or_else(busy)?;
-            let gate = binding.state.gate.try_lock_for(remaining()).ok_or_else(busy)?;
+            let exclusive = self
+                .admission
+                .try_write_until(deadline)
+                .ok_or_else(add_expired)?;
+            let gate = binding
+                .state
+                .gate
+                .try_lock_until(deadline)
+                .ok_or_else(add_expired)?;
             binding.state.ensure(&gate)?;
             if gate.active == 0 && gate.pending.is_empty() {
                 break exclusive;
@@ -993,10 +1089,19 @@ impl Log<Mode> {
             std::thread::sleep(Duration::from_millis(1).min(remaining()));
         };
         if remaining().is_zero() {
-            return Err(busy());
+            return Err(add_expired());
         }
-        let host = local.add_first_learner(term, index, listen.to_string(), endpoint, learner)
+        let host = local
+            .transfer(
+                term,
+                index,
+                listen.to_string(),
+                endpoint,
+                learner,
+                Some(claim),
+            )
             .map_err(|e| match e {
+                raft_host::HostError::Timeout => add_expired(),
                 raft_host::HostError::Unknown => Error::new(ErrorCode::Unknown, "first learner outcome unknown, reopen and inspect membership"),
                 raft_host::HostError::NotLeader => Error::new(ErrorCode::RouteChanged, "singleton authority changed"),
                 raft_host::HostError::Unavailable(message) => Error::new(ErrorCode::Invalid, message),
@@ -1007,6 +1112,13 @@ impl Log<Mode> {
             Error::new(ErrorCode::Unknown, format!("learner committed, waiting for Raft authority: {e}")))?;
         Ok(())
     }
+}
+
+fn add_expired() -> Error {
+    Error::new(
+        ErrorCode::Busy,
+        "first learner deadline expired, change not submitted",
+    )
 }
 
 struct Permit {
@@ -1363,5 +1475,140 @@ impl<C: Into<Mode>> Journal for Log<C> {
             .ok_or_else(|| storage("transaction log not started"))?
             .state
             .transactions()
+    }
+}
+
+#[cfg(all(test, feature = "rocksdb-engine"))]
+mod handoff_tests {
+    use super::*;
+    use crate::{
+        node::{Handle, RunningNode},
+        replication::ReplicaChange,
+    };
+    use std::{net::TcpListener, thread};
+
+    // Block a real checkpoint before the transfer, or the first replay after
+    // the journal has changed hands. Neither operation can finish until we
+    // release the application index. No disk timing or test hooks required.
+    fn held_index(checkpoint: bool) {
+        let root = tempfile::tempdir().unwrap();
+        let node = RunningNode::start(serde_json::from_value(serde_json::json!({
+            "engine":{"kind":"rocksdb","directory":root.path().join("rows")},
+            "persistence":{"directory":root.path(),"create":true},
+            "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+            "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+        })).unwrap()).unwrap();
+        let handle = Handle::from(&node);
+        let log = node.store.local.get().unwrap();
+        let state = &log.binding.get().unwrap().state;
+        let status = log.status().unwrap();
+        let [raft, endpoint] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+        let change = ReplicaChange::AddLearner {
+            id: 2,
+            raft: raft.local_addr().unwrap().to_string(),
+            endpoint: endpoint.local_addr().unwrap().to_string(),
+        };
+        drop((raft, endpoint));
+        let error = thread::scope(|scope| {
+            let held = state.index.lock();
+            let cut = checkpoint.then(|| scope.spawn(|| log.checkpoint().unwrap()));
+            if checkpoint {
+                let start = Instant::now();
+                while state.gate.try_lock_for(Duration::from_millis(20)).is_some() {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(10),
+                        "checkpoint never started"
+                    );
+                    thread::yield_now();
+                }
+            }
+            let (done, result) = mpsc::channel();
+            let h = &handle;
+            let retry = change.clone();
+            let task = scope.spawn(move || {
+                let reply = h.change_embedded_membership(
+                    status.term,
+                    status.membership.index,
+                    change,
+                    Duration::from_millis(250),
+                );
+                done.send(reply).unwrap();
+            });
+            let reply = result.recv_timeout(Duration::from_secs(2));
+            let serving = log.status().unwrap().is_leader;
+            let reservation = (!checkpoint).then(|| {
+                assert_eq!(
+                    h.check_authority(Duration::from_millis(10))
+                        .unwrap_err()
+                        .code,
+                    ErrorCode::Busy
+                );
+                let refused = h
+                    .change_embedded_membership(
+                        status.term,
+                        status.membership.index,
+                        retry,
+                        Duration::from_millis(250),
+                    )
+                    .unwrap_err();
+                assert_eq!(refused.code, ErrorCode::Busy);
+                assert!(refused.message.contains("not submitted"));
+                let (started, waiting) = mpsc::channel();
+                let reserve = scope.spawn(move || {
+                    started.send(()).unwrap();
+                    h.coordinator_term()
+                });
+                waiting.recv().unwrap();
+                reserve
+            });
+            drop(held);
+            if let Some(cut) = cut {
+                assert_eq!(cut.join().unwrap(), status.applied);
+            }
+            task.join().unwrap();
+            assert_eq!(serving, checkpoint, "direct authority must end at take");
+            if let Some(reservation) = reservation {
+                let term = reservation.join().unwrap().expect("wait for the new owner");
+                assert!(term > status.term);
+            }
+            reply
+                .expect("first add blocked on the application index past its deadline")
+                .unwrap_err()
+        });
+        if checkpoint {
+            assert_eq!(error.code, ErrorCode::Busy, "{error}");
+            assert!(error.message.contains("not submitted"), "{error}");
+            assert_eq!(log.status().unwrap().membership, status.membership);
+            assert_eq!(
+                handle.check_authority(Duration::from_secs(5)).unwrap(),
+                status.term
+            );
+        } else {
+            assert_eq!(error.code, ErrorCode::Unknown, "{error}");
+            assert!(error.message.contains("membership"), "{error}");
+            let start = Instant::now();
+            while handle.check_authority(Duration::from_millis(250)).is_err() {
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "{:?}",
+                    log.status()
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+            let after = log.status().unwrap();
+            assert!(after.term > status.term);
+            assert_eq!(after.membership.learners[0].id, 2);
+            assert_eq!(after.membership.index, status.committed.index + 1);
+        }
+    }
+
+    #[test]
+    fn checkpoint_holding_the_log_expires_first_add_without_submitting() {
+        held_index(true);
+    }
+
+    #[test]
+    fn first_add_can_time_out_during_replay_and_finish_once() {
+        held_index(false);
     }
 }

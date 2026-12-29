@@ -164,6 +164,12 @@ pub(crate) fn journal_identity(root: &Path) -> Result<[u8; 32]> {
 /// use only the stable logical member IDs.
 pub(crate) type DatabaseIds = BTreeMap<u64, [u8; 32]>;
 
+#[derive(Clone, Copy)]
+pub(crate) struct Catalog {
+    pub group: u64,
+    pub digest: [u8; 32],
+}
+
 fn binding(ids: &DatabaseIds) -> Result<Vec<u8>> {
     wire::encode(&(TAG, ids))
 }
@@ -171,7 +177,10 @@ fn binding(ids: &DatabaseIds) -> Result<Vec<u8>> {
 pub(crate) fn inspect(
     mode: &mut Mode,
     placement: &JournalPlacement,
-    catalog: [u8; 32],
+    Catalog {
+        group,
+        digest: catalog,
+    }: Catalog,
     ids: &DatabaseIds,
     data: &BTreeMap<u64, Inspection>,
 ) -> Result<JournalBinding> {
@@ -195,6 +204,9 @@ pub(crate) fn inspect(
     let blank = ownership::joining(mode) && applied.values().all(|p| p.index == 0);
     let seed = if blank { [0; 32] } else { catalog };
     let log = ownership::inspect_journal(mode, placement, seed, &binding(ids)?)?;
+    if log.group() != group {
+        return Err(corrupt("group ID differs from journal"));
+    }
     if log.initial_state() != catalog
         && !(blank && log.initial_state() == [0; 32] && log.committed_index() == 0)
     {
@@ -283,6 +295,7 @@ pub(crate) fn start(
     catalog: [u8; 32],
     applications: &BTreeMap<u64, Application>,
     checked: Option<JournalBinding>,
+    allocated: Option<raft_host::NewGroup>,
 ) -> Result<DatabaseIds> {
     let ids = applications
         .iter()
@@ -295,7 +308,10 @@ pub(crate) fn start(
         catalog
     };
     let binding = match checked {
-        None => JournalBinding::fresh(expected),
+        None => match allocated {
+            Some(group) => JournalBinding::fresh_group(expected, group),
+            None => JournalBinding::fresh(expected),
+        },
         Some(b) if b.database() == expected => b,
         Some(_) => return Err(corrupt("group journal database IDs changed during open")),
     };
@@ -342,7 +358,7 @@ pub(crate) fn start(
 pub(crate) fn rebuild_dirty(
     mut config: Mode,
     journal: &JournalPlacement,
-    catalog: [u8; 32],
+    catalog: Catalog,
     root: &Path,
     members: BTreeMap<u64, crate::node::group::Member>,
     ids: DatabaseIds,
@@ -399,7 +415,7 @@ pub(crate) fn rebuild_dirty(
             member.open(network.clone(), &JournalPlacement::Local, Some(db))?,
         );
     }
-    let machine = prepare(catalog, &applications)?;
+    let machine = prepare(catalog.digest, &applications)?;
     let committed = log.recover(&*machine).map_err(ownership::host_error)?;
     // Authenticate the whole reconstructed cut before touching any selector.
     // Keep the log locked until the final replacement has been published.

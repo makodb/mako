@@ -20,7 +20,24 @@ pub(crate) struct Header {
     pub node: u16,
     pub initial_state: [u8; 32],
     pub bootstrap: Membership,
-    pub namespace: Option<u64>,
+    founder: Option<Founder>,
+}
+
+/// An original startup setting can be used again on the same directory.
+/// It is never a group ID for replication, snapshots or joining servers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Founder {
+    label: u64,
+    namespace: Option<u64>,
+}
+
+impl Founder {
+    fn setting(cfg: &Config) -> Self {
+        Self {
+            label: cfg.group,
+            namespace: cfg.namespace,
+        }
+    }
 }
 
 pub(crate) struct Opened {
@@ -34,11 +51,11 @@ impl Opened {
         placement: &crate::JournalPlacement,
         binding: Option<crate::JournalBinding>,
     ) -> std::io::Result<Self> {
-        let (binding, verified) = crate::JournalBinding::split(binding);
+        let (binding, verified, mut allocated) = crate::JournalBinding::split(binding);
         let mut header = None;
         let log = RocksLog::open_bound(
             &cfg.directory, cfg.create, cfg.sync_writes, placement, binding, |saved| {
-                let (id, bytes, resolved) = authority(cfg, saved)?;
+                let (id, bytes, resolved) = resolve(cfg, saved, allocated.take())?;
                 header = Some(resolved);
                 Ok((id, bytes))
             },
@@ -239,35 +256,60 @@ impl Disk {
         self.log.journal.flush()
     }
 }
-fn new_id() -> Result<u64, String> {
-    let mut bytes = [0; 8];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .map_err(|e| e.to_string())?;
-    let id = u64::from_be_bytes(bytes);
-    if id == 0 {
-        return Err("reserved Raft group ID, retry creation".into());
+/// A shared database catalog needs the group ID before it can compute its
+/// initial state. Allocate once and consume the allocation at journal creation.
+pub struct NewGroup(u64);
+
+impl NewGroup {
+    pub fn allocate() -> std::io::Result<Self> {
+        let mut random = std::fs::File::open("/dev/urandom")?;
+        loop {
+            let mut bytes = [0; 8];
+            random.read_exact(&mut bytes)?;
+            let id = u64::from_be_bytes(bytes);
+            if id != 0 {
+                return Ok(Self(id));
+            }
+        }
     }
-    Ok(id)
+
+    pub fn id(&self) -> u64 {
+        self.0
+    }
 }
 
 pub(crate) fn authority(
     cfg: &Config,
     saved: Option<&[u8]>,
 ) -> Result<(Identity, Vec<u8>, Header), String> {
+    resolve(cfg, saved, None)
+}
+
+fn resolve(
+    cfg: &Config,
+    saved: Option<&[u8]>,
+    allocated: Option<NewGroup>,
+) -> Result<(Identity, Vec<u8>, Header), String> {
     // This lane changes the required shape. The common format/version bump
     // belongs to integration. There is deliberately no fallback decoder.
     let header: Header = if let Some(saved) = saved {
+        if allocated.is_some() {
+            return Err("cannot assign a new group to an existing journal".into());
+        }
         crate::wire::decode(saved).map_err(|_| "unsupported journal header format")?
     } else {
         let bootstrap = Membership::bootstrap(cfg.peers.clone())?;
-        let group = if cfg.group == 0 {
-            if cfg.namespace.is_none() || !bootstrap.original(cfg.node) {
-                return Err("only the founding server can allocate the group ID".into());
-            }
-            new_id()?
+        let (group, founder) = if bootstrap.original(cfg.node) {
+            let id = match allocated {
+                Some(group) => group,
+                None => NewGroup::allocate().map_err(|e| e.to_string())?,
+            };
+            (id.id(), Some(Founder::setting(cfg)))
         } else {
-            cfg.group
+            if cfg.group == 0 || cfg.namespace.is_some() || allocated.is_some() {
+                return Err("a learner or initial quorum needs an assigned Raft group ID".into());
+            }
+            (cfg.group, None)
         };
         Header {
             format: "raft-host/3".into(),
@@ -275,12 +317,11 @@ pub(crate) fn authority(
             node: cfg.node,
             initial_state: cfg.initial_state,
             bootstrap,
-            namespace: cfg.namespace,
+            founder,
         }
     };
     if header.format != "raft-host/3" || header.group == 0 || header.node != cfg.node
-        || (cfg.group != 0 && header.group != cfg.group)
-        || (cfg.group == 0 && (cfg.namespace.is_none() || cfg.namespace != header.namespace))
+        || (header.group != cfg.group && header.founder != Some(Founder::setting(cfg)))
         || (header.bootstrap.is_voter(cfg.node) && header.initial_state != cfg.initial_state)
     {
         return Err("Raft journal authority mismatch (group, server or initial state)".into());
@@ -291,19 +332,26 @@ pub(crate) fn authority(
         return Err("new learner must start empty".into());
     }
     if bootstrap.index != 0 || !bootstrap.learners.is_empty() || !bootstrap.removed.is_empty()
-        || header.namespace.is_some() && !bootstrap.original(cfg.node)
+        || header.founder.is_some() != bootstrap.original(cfg.node)
     {
         return Err("invalid bootstrap membership".into());
     }
-    let bytes = crate::wire::encode(&header)?;
-    let digest = Sha256::digest(&bytes);
-    let identity = Identity {
-        site: u32::from(cfg.node),
-        partition: header.group as u32,
-        fingerprint: u64::from_be_bytes(digest[..8].try_into().unwrap()),
-        format: 0x524c_0001,
-    };
+    let (identity, bytes) = header.authority()?;
     Ok((identity, bytes, header))
+}
+
+impl Header {
+    pub(crate) fn authority(&self) -> Result<(Identity, Vec<u8>), String> {
+        let bytes = crate::wire::encode(self)?;
+        let digest = Sha256::digest(&bytes);
+        let identity = Identity {
+            site: u32::from(self.node),
+            partition: self.group as u32,
+            fingerprint: u64::from_be_bytes(digest[..8].try_into().unwrap()),
+            format: 0x524c_0001,
+        };
+        Ok((identity, bytes))
+    }
 }
 
 #[cfg(test)]
@@ -332,6 +380,11 @@ mod tests {
         assert!(authority(&local, Some(old_local)).is_err());
         explicit.group = if header.group == 1 {2} else {1};
         assert!(authority(&explicit, Some(&bytes)).is_err());
+        explicit.namespace = local.namespace;
+        assert!(authority(&explicit, Some(&bytes)).is_err());
+        let mut other_shard = local.clone();
+        other_shard.namespace = Some(1);
+        assert!(authority(&other_shard, Some(&bytes)).is_err());
     }
 
     #[test]

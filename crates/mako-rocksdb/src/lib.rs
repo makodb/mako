@@ -116,8 +116,9 @@ impl OptimisticTransactionDB {
         }
         self.backend.check_authority(timeout)
     }
-    /// Compare committed membership and term before admission. A timeout is
-    /// uncertain: inspect membership before retrying the same desired change.
+    /// Compare committed membership and term before admission. A first add
+    /// that times out before submission returns Busy. Incomplete means it
+    /// may still take effect. Inspect committed membership before retrying.
     /// Grouped application handles cannot change shared Raft membership.
     pub fn change_membership(
         &self,
