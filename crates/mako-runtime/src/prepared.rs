@@ -478,10 +478,10 @@ impl ParticipantEngine for NativeEngine {
                 .term
                 .fetch_max(request.identity.term, Ordering::AcqRel);
             if request.action != Action::Abort {
-                self.protection = Some(store.protect()?);
+                self.protection = Some(store.protect_participant(request.stream.node)?);
                 // A fresh historical participant needs the authority
                 // check, but never a RocksDB sequence snapshot.
-                if request.action != Action::SnapshotBegin || !store.local_history() {
+                if request.action != Action::SnapshotBegin || !store.logged_history() {
                     self.worker
                         .begin_participant(request.identity.term)
                         .map_err(engine)?
@@ -516,7 +516,7 @@ impl ParticipantEngine for NativeEngine {
             ));
         }
         if historical && !self.snapshot_only {
-            if store.local_history() {
+            if store.logged_history() {
                 // Historical reads go through the log. End the unused STO
                 // transaction and its native sequence snapshot before the
                 // lease becomes the only protection against compaction.
@@ -833,6 +833,7 @@ fn execute(
             timestamp,
         } => {
             protection.point(access, key)?;
+            store.history.check_route(access, *timestamp)?;
             let table = store.table(access.table)?;
             Ok(Value::Point {
                 value: store.log.snapshot_get(table.log_id, key, *timestamp)?,

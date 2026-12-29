@@ -516,7 +516,6 @@ impl Node {
         self.host.reset_ranges()?;
         local.participant = ParticipantState::recover(self.owner,runtime().initial_tables(self.catalog_nodes)?,
             self.host.clone(),recovery.clone(),authority)?;
-        self.publish_admission(&local)?;
         for encoded in local.participant.plans()? {
             let plan = wire::decode_plan(&encoded,self.nodes)?;
             if local.participant.actor()?.frozen_source(&plan) {
@@ -526,10 +525,16 @@ impl Node {
         }
         // Recovery pins precede every reconstructed guard and serving admission.
         if !recovery.transactions_restored()? || recovery.authority()? != authority {return Err(Status::Retry);}
-        drop(local);
+        // await_loaders can advance the routing cache while metadata_gate
+        // still excludes this node. Equal-version polls will not publish it
+        // again. Pair the recovered actor with the current cache and hold
+        // local until install_snapshot can publish any racing newer version.
+        local.snapshot = runtime().snapshot()?;
+        self.publish_admission(&local)?;
         self.metadata_fenced.store(false,Ordering::Release);
         self.authority.store(authority,Ordering::Release);
         self.data_ready.store(Status::Ok as u32,Ordering::Release);
+        drop(local);
         Ok(())
     }
     fn metadata_gate(&self) -> Result<(),Status> {

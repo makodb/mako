@@ -81,13 +81,86 @@ fn historical_tombstones_pruning_and_failed_watermarks_are_native() {
     assert_eq!(dead.commit_time, commit(20));
     assert_eq!(dead.value.bytes(), None);
     rows.advance_floor(stamp(20));
+    visibility.stable[0] = stamp(10);
+    assert!(row.read(None, Some(visibility), false).is_err());
+    // No more writes are needed to collect a cold row. A floor between
+    // versions must keep the delete, even after the next overwrite.
+    rows.advance_floor(stamp(25));
+    visibility.stable[0] = stamp(25);
+    let anchor = row.read(None, Some(visibility), false).unwrap();
+    assert_eq!(anchor.commit_time, commit(20));
+    assert_eq!(anchor.value.bytes(), None);
     publish(&row, Some(b"last"), 5, commit(40));
+    assert_eq!(
+        row.read(None, Some(visibility), false).unwrap().commit_time,
+        commit(20)
+    );
+    rows.advance_floor(stamp(35));
+    visibility.stable[0] = stamp(35);
+    let anchor = row.read(None, Some(visibility), false).unwrap();
+    assert_eq!(anchor.commit_time, commit(30));
+    assert_eq!(anchor.value.bytes(), Some(b"new".as_slice()));
+    visibility.stable[0] = stamp(25);
+    assert!(row.read(None, Some(visibility), false).is_err());
     visibility.stable[0] = stamp(10);
     assert!(row.read(None, Some(visibility), false).is_err());
     assert_eq!(old.value.bytes(), Some(b"old".as_slice()));
     visibility.stable[0] = MakoTimestamp::MAX;
     visibility.failed = stamp(39);
     assert!(row.read(None, Some(visibility), false).is_err());
+}
+#[test]
+fn sweeping_while_publishing_keeps_the_exact_anchor_and_pinned_bytes() {
+    let (_, worker, rows) = setup();
+    let (row, _) = rows.resolve(&worker, b"hot").unwrap();
+    let payload = |n: u64| (!n.is_multiple_of(7)).then(|| n.to_be_bytes());
+    publish(&row, Some(&1u64.to_be_bytes()), 2, commit(2));
+    let first = row.read(None, None, false).unwrap();
+    std::thread::scope(|scope| {
+        let (published, receive) = std::sync::mpsc::sync_channel::<u64>(16);
+        let sweep = rows.clone();
+        let hot = row.clone();
+        scope.spawn(move || {
+            for n in receive {
+                // Later publications can race the sweep. The next floor
+                // cannot advance until this anchor has been inspected.
+                let floor = stamp(2 * n - 1);
+                sweep.advance_floor(floor);
+                let mut view = Visibility {
+                    term: 1,
+                    stable: [MakoTimestamp::MAX; 10],
+                    failed: MakoTimestamp::MAX,
+                };
+                view.stable[0] = floor;
+                let anchor = hot.read(None, Some(view), true).unwrap();
+                assert_eq!(anchor.commit_time, commit(2 * (n - 1)));
+                assert_eq!(
+                    anchor.value.bytes(),
+                    payload(n - 1).as_ref().map(|v| &v[..])
+                );
+                view.stable[0] = stamp(2 * n - 3);
+                assert!(matches!(
+                    hot.read(None, Some(view), true),
+                    Err(Error::Native(NativeStatus::Busy))
+                ));
+            }
+        });
+        for n in 2..=2048 {
+            if n <= 16 {
+                // Publish a new row at the head of the sweep list too.
+                let (cold, _) = rows.resolve(&worker, &[n as u8]).unwrap();
+                publish(&cold, Some(b"cold"), 2, commit(2 * n));
+            }
+            publish(
+                &row,
+                payload(n).as_ref().map(|v| &v[..]),
+                n + 1,
+                commit(2 * n),
+            );
+            published.send(n).unwrap();
+        }
+    });
+    assert_eq!(first.value.bytes(), Some(1u64.to_be_bytes().as_slice()));
 }
 #[test]
 fn native_directory_owns_binary_keys_and_enforces_capacity() {

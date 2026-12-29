@@ -71,12 +71,9 @@ pub struct HistoryOptions {
 }
 
 impl HistoryOptions {
-    pub fn validate(self, multiple_shards: bool) -> Result<(), &'static str> {
-        if multiple_shards && self.window.is_some() {
-            return Err(
-                "history window cannot be set with several shards until they share a cutoff",
-            );
-        }
+    /// Each logged shard can now apply an independent window. Keep the
+    /// topology argument for existing configuration callers.
+    pub fn validate(self, _multiple_shards: bool) -> Result<(), &'static str> {
         if self.max_snapshot_age_seconds == Some(0) {
             return Err("maximum snapshot age must be positive");
         }
@@ -106,6 +103,7 @@ pub enum HistoryLimit {
     OpenSnapshot,
     UnfinishedTransaction,
     ActiveTransaction,
+    /// Retained for wire compatibility with the original single-shard setting.
     SeveralShards,
     Replica,
     Disabled,

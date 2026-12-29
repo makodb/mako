@@ -19,7 +19,7 @@ fn stop_first_publication() {
     panic!("missed the journal pin");
 }
 
-fn first(root: &Directory, resume: bool) -> (DB, String) {
+fn first(root: &Directory, resume: bool, masstree: bool) -> (DB, String) {
     let address = peer(1).transaction_address;
     let ctl = root.0.join("db-1.mako");
     let pinned = if resume {
@@ -44,7 +44,7 @@ fn first(root: &Directory, resume: bool) -> (DB, String) {
     } else {
         None
     };
-    let db = open_session_founder(&root.path(1), &address, !resume);
+    let db = open_founder_engine(&root.path(1), &address, !resume, masstree);
     assert!(!ctl.join("ADOPTING").exists());
     let created = fs::read(ctl.join("CREATED")).unwrap();
     if let Some(record) = pinned {
@@ -153,9 +153,10 @@ fn retained(
     (copy, records)
 }
 
-fn exercise(resume: bool) {
+fn exercise(resume: bool, masstree: bool) {
     let root = Directory::new();
-    let (first, address) = first(&root, resume);
+    let (first, address) = first(&root, resume, masstree);
+    let join = |status: &ReplicaStatus, path: &Path, id| join_engine(status, path, id, masstree);
     let group = first.replica_status().unwrap().group_id;
     first.set_checkpoint_bytes(1).unwrap();
     first
@@ -247,8 +248,11 @@ fn exercise(resume: bool) {
     crash_handle((second, third));
 
     // No voters have remained up. The old leader is behind the new cut.
+    let mut reopen = Options::default();
+    reopen.create_if_missing(true);
+    reopen.set_masstree(masstree);
     let voters = [
-        DB::open_default(root.path(1)).unwrap(),
+        DB::open(&reopen, root.path(1)).unwrap(),
         join(&two, &root.path(2), 2),
         join(&three, &root.path(3), 3),
     ];
@@ -318,10 +322,16 @@ fn exercise(resume: bool) {
 
 #[test]
 fn numbered_retries_survive_cleanup_truncation_and_restart() {
-    exercise(false);
+    exercise(false, false);
 }
 
 #[test]
 fn resumed_founder_preserves_numbered_retries_through_cleanup_and_restart() {
-    exercise(true);
+    exercise(true, false);
+}
+
+#[test]
+#[cfg(feature = "masstree-engine")]
+fn masstree_replicas_agree_after_cleanup_truncation_and_restart() {
+    exercise(false, true);
 }

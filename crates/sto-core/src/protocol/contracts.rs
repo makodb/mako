@@ -273,6 +273,14 @@ pub trait CommitLog: crate::protocol::journal::Journal {
     fn append(&self, bytes: &[u8], commit_time: CommitTime) -> Result<()>;
 }
 pub trait CommitPermit: Send + Sync {
+    /// Establish that a sharded read cannot race a first vote through this
+    /// HLC. This needs the same authority and application gate as admission.
+    fn close_history(&self, _at: crate::clock::MakoTimestamp) -> Result<()> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "sharded history unavailable",
+        ))
+    }
     /// Only after an irreversible switch to historical reads. Keep the
     /// authority check, but allow retention to depend on the snapshot pin.
     fn historical(&mut self) {}

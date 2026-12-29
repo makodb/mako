@@ -8,14 +8,14 @@ use sto_rocksdb::recovery::Inspection;
 
 mod checkpoint;
 
-const TAG: &[u8; 8] = b"MAKOGRP1";
+pub(crate) const TAG: &[u8; 8] = b"MAKOGRP1";
 pub(super) const HEADER: usize = TAG.len() + 8;
 
-pub(super) fn envelope(id: u64, command: &[u8]) -> Vec<u8> {
+pub(crate) fn envelope(id: u64, command: &[u8]) -> Vec<u8> {
     [TAG.as_slice(), &id.to_be_bytes(), command].concat()
 }
 
-fn decode(bytes: &[u8]) -> std::result::Result<(u64, &[u8]), String> {
+pub(crate) fn decode(bytes: &[u8]) -> std::result::Result<(u64, &[u8]), String> {
     let (id, body) = bytes
         .strip_prefix(TAG)
         .and_then(|rest| rest.split_first_chunk::<8>())
@@ -144,7 +144,7 @@ impl StateMachine for Machine {
             };
             if !present {
                 state
-                    .apply_payload(local, p, entry, body)
+                    .apply_payload(local, p, entry, body, Some(id))
                     .map_err(ownership::application_error)?;
             }
             cursor.local.insert(id, local);
@@ -277,9 +277,9 @@ pub(crate) fn inspect(
         {
             return Err(corrupt(format!("database {id} group identity mismatch")));
         }
-        let head = ownership::Head::read(view)?.position;
+        let head = ownership::Head::read(view)?;
         if view.pending_import().map_err(data_error)?.is_some()
-            || (head.index == 0 && view.has_rows().map_err(data_error)?)
+            || (head.position.index == 0 && view.has_rows().map_err(data_error)?)
         {
             return Err(corrupt(format!(
                 "database {id} has rows before its first log position"
@@ -289,11 +289,15 @@ pub(crate) fn inspect(
     }
     // The catalog is a schema commitment, not evidence of existing rows.
     // An empty group learner can stop on either side of its first image.
-    let blank = ownership::joining(mode) && applied.values().all(|p| p.index == 0);
+    let blank = ownership::joining(mode) && applied.values().all(|h| h.position.index == 0);
     let seed = if blank { [0; 32] } else { catalog };
     // Only the lowest member records the initial no-op. Verify the exact
     // routed positions and receipts for every member below, even during resume.
-    let position = applied.values().map(|p| p.index).max().unwrap_or(0);
+    let position = applied
+        .values()
+        .map(|h| h.position.index)
+        .max()
+        .unwrap_or(0);
     let log = ownership::inspect_pair(mode, placement, seed, &binding(ids)?, bootstrap, position)?;
     if log.group() != group {
         return Err(corrupt("group ID differs from journal"));
@@ -316,7 +320,7 @@ pub(crate) fn inspect(
     // before replaying even the first missing command for any sibling.
     for index in first..=log.committed_index() {
         let (p, entry) = log.command(index).map_err(journal_error)?;
-        let (id, _) = route(entry, ids.keys().next()).map_err(corrupt)?;
+        let (id, body) = route(entry, ids.keys().next()).map_err(corrupt)?;
         let pos = local
             .get_mut(&id)
             .ok_or_else(|| corrupt("unknown database in journal"))?;
@@ -325,7 +329,20 @@ pub(crate) fn inspect(
             .checked_add(1)
             .ok_or_else(|| corrupt("database index overflow"))?;
         pos.term = p.term;
-        if applied.get(&id).is_some_and(|head| pos.index <= head.index) {
+        if let Some(head) = applied.get(&id).filter(|h| pos.index <= h.position.index) {
+            // The immutable checkpoint checked the earlier commands. In
+            // the overlap there must be no newer change than the saved one,
+            // including settings-only commands that did not move the floor.
+            let saved = head.history;
+            let change = body.is_some_and(|b| b.starts_with(crate::history::Retained::TAG));
+            if !sto_rocksdb::history::latest_change(
+                saved.position.index,
+                pos.index,
+                change,
+                saved.route == Some((id, index)),
+            ) {
+                return Err(corrupt(format!("database {id} history command mismatch")));
+            }
             let evidence = &data[&id].evidence;
             let previous = ownership::receipt(evidence, pos.index - 1)?.1;
             if ownership::receipt(evidence, pos.index)? != (p.term, entry.fingerprint(p, previous))
@@ -338,7 +355,12 @@ pub(crate) fn inspect(
         }
     }
     for (id, head) in applied {
-        if head.index > local[&id].index {
+        if !head.history.belongs_to(id, log.committed_index()) {
+            return Err(corrupt(format!(
+                "database {id} history receipt outside its log"
+            )));
+        }
+        if head.position.index > local[&id].index {
             return Err(corrupt(format!(
                 "journal behind applied data for database {id}"
             )));

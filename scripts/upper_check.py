@@ -264,7 +264,7 @@ def verification_steps(workers, host, core, proof, scenarios):
     yield positive('resumable-bootstrap', core.BOOTSTRAP_ENTRY, 23)
     yield positive('storage-host-core', host.ENTRY, 40)
     yield from map(negative, core.controls())
-    yield positive('historical-version-policy', core.HISTORY_ENTRY, 37)
+    yield positive('historical-version-policy', core.HISTORY_ENTRY, 55)
     yield positive('historical-scalar-coordinator', core.LEGACY_ENTRY, 10)
     yield from map(negative, core.bootstrap_controls())
     yield positive('raft-log-retention', core.RETENTION_ENTRY, 13)

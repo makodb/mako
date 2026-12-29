@@ -74,6 +74,11 @@ pub struct Visibility {
     pub stable: [MakoTimestamp; 10],
     pub failed: MakoTimestamp,
 }
+#[repr(C)]
+struct NativeVisibility {
+    policy: Visibility,
+    through: MakoTimestamp,
+}
 unsafe extern "C" {
     fn mako_rows_abi() -> u64;
     fn mako_row_budget_create(maximum: u64, out: *mut *mut c_void) -> i32;
@@ -103,7 +108,7 @@ unsafe extern "C" {
         worker: *mut mtree_sys::Thread,
         key: *const u8,
         size: usize,
-        visibility: *const Visibility,
+        visibility: *const NativeVisibility,
         row: *mut *mut c_void,
         stamp: *mut LeafStamp,
         value: *mut *mut c_void,
@@ -147,7 +152,7 @@ unsafe extern "C" {
         table: *mut c_void,
         row: *mut c_void,
         owner: u32,
-        visibility: *const Visibility,
+        visibility: *const NativeVisibility,
         checkpoint: u32,
         out: *mut *mut c_void,
         view: *mut View,
@@ -202,11 +207,11 @@ fn verify_abi() -> Result<(), Error> {
     // The linked private ABI cannot change during this process. Cache both a
     // match and a mismatch before allowing any allocation through that ABI.
     static MATCHES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let expected = (6u64 << 48)
+    let expected = (7u64 << 48)
         | ((std::mem::size_of::<View>() as u64) << 32)
         | ((std::mem::align_of::<View>() as u64) << 24)
-        | ((std::mem::size_of::<Visibility>() as u64) << 8)
-        | std::mem::align_of::<Visibility>() as u64;
+        | ((std::mem::size_of::<NativeVisibility>() as u64) << 8)
+        | std::mem::align_of::<NativeVisibility>() as u64;
     if *MATCHES.get_or_init(|| unsafe { mako_rows_abi() } == expected) {
         Ok(())
     } else {
@@ -347,6 +352,10 @@ impl Rows {
         let mut stamp = LeafStamp::default();
         let mut view = View::default();
         let mut read_status = 0;
+        let visibility = visibility.map(|policy| NativeVisibility {
+            policy,
+            through: MakoTimestamp::MAX,
+        });
         status_result(unsafe {
             mako_rows_lookup_read(
                 self.0.ptr(),
@@ -844,6 +853,16 @@ impl RowRef<'_> {
         visibility: Option<Visibility>,
         checkpoint: bool,
     ) -> Result<Snapshot, Error> {
+        self.read_through(owner, visibility, checkpoint, MakoTimestamp::MAX)
+    }
+    pub(crate) fn read_through(
+        &self,
+        owner: Option<u32>,
+        visibility: Option<Visibility>,
+        checkpoint: bool,
+        through: MakoTimestamp,
+    ) -> Result<Snapshot, Error> {
+        let visibility = visibility.map(|policy| NativeVisibility { policy, through });
         let mut raw = ptr::null_mut();
         let mut view = View::default();
         status_result(unsafe {

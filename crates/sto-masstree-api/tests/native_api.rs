@@ -47,30 +47,58 @@ fn owned_replay_preserves_source_metadata_tombstones_and_clock() {
     let mut worker = db.worker().unwrap();
     let table = worker.create_table(TableConfig::default()).unwrap();
     worker
+        .replay(&table, b"row", Some(b"old"), commit(80))
+        .unwrap();
+    worker
         .replay(&table, b"row", Some(b"latest"), commit(90))
         .unwrap();
     worker
         .replay(&table, b"row", Some(b"old"), commit(80))
         .unwrap();
     worker
-        .replay(&table, b"row", Some(b"duplicate"), commit(90))
+        .replay(&table, b"row", Some(b"latest"), commit(90))
         .unwrap();
+    assert_eq!(
+        worker
+            .replay(&table, b"row", Some(b"missing"), commit(79))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Conflict
+    );
     let mut participant = worker.begin_participant(0).unwrap();
     let read = participant.get(&table, b"row").unwrap();
     assert_eq!(read.value.as_deref(), Some(b"latest".as_slice()));
     assert_eq!(read.commit_time, commit(90));
     assert!(participant.timestamp().unwrap() > stamp(90));
     drop(participant);
+    worker
+        .replay(&table, b"row", Some(b"stale resurrect"), commit(95))
+        .unwrap();
     worker.replay(&table, b"row", None, commit(100)).unwrap();
     worker
         .replay(&table, b"row", Some(b"stale resurrect"), commit(95))
         .unwrap();
+    assert_eq!(
+        worker
+            .replay(&table, b"row", Some(b"missing"), commit(96))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Conflict
+    );
     let mut participant = worker.begin_participant(0).unwrap();
     let read = participant.get(&table, b"row").unwrap();
     assert_eq!(read.value, None);
     assert_eq!(read.commit_time, commit(100));
     drop(participant);
     assert_eq!(table.len(), 0);
+    // A changed payload is corruption even behind a later deletion.
+    assert_eq!(
+        worker
+            .replay(&table, b"row", Some(b"duplicate"), commit(90))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Corruption
+    );
     drop(worker);
     let other = Database::new(DatabaseConfig::default()).unwrap();
     let mut other_worker = other.worker().unwrap();

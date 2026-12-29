@@ -102,7 +102,7 @@ pub(super) fn verify_overlap(data: &Evidence, frozen: &Evidence, image: &Index, 
 pub(super) struct Head {
     pub position: Position,
     pub digest: [u8; 32],
-    history: SavedHistory,
+    pub(super) history: SavedHistory,
 }
 
 impl Head {
@@ -175,10 +175,19 @@ impl Head {
             }
             Ok((p, image))
         }).transpose()?;
+        if self.history.route.is_some() {
+            return Err(corrupt("unexpected group history receipt"));
+        }
         let cut = frozen.as_ref().map_or(0, |(p, _)| p.index);
         if let Some((p, image)) = &frozen {
             let saved = Head::read(image)?.history;
-            if !crate::history::compatible(self.position.index, self.history.mark(), p.index, saved.mark())
+            if saved.route.is_some()
+                || !crate::history::compatible(
+                    self.position.index,
+                    self.history.mark(),
+                    p.index,
+                    saved.mark(),
+                )
                 || (saved.mark() == self.history.mark() && self.history != saved)
             {
                 return Err(corrupt("journal history mismatch at checkpoint cutoff"));

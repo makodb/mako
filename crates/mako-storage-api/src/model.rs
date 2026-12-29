@@ -18,7 +18,28 @@ struct Cell {
 #[derive(Default)]
 struct Tree {
     rows: BTreeMap<Vec<u8>, Cell>,
+    // Exact repeat evidence, also for a decision hidden by a newer version.
+    past: BTreeMap<(Vec<u8>, MakoTimestamp), VersionedValue>,
     generation: u64,
+}
+impl Tree {
+    fn install(&mut self, key: Vec<u8>, value: Option<Vec<u8>>, time: CommitTime) {
+        let cell = self.rows.entry(key.clone()).or_default();
+        if !cell.commit_time.is_zero() {
+            assert!(time.timestamp() > cell.commit_time.timestamp());
+            self.past.insert(
+                (key, cell.commit_time.timestamp()),
+                VersionedValue {
+                    value: cell.value.take(),
+                    commit_time: cell.commit_time,
+                },
+            );
+        }
+        cell.value = value;
+        cell.commit_time = time;
+        cell.generation += 1;
+        self.generation += 1;
+    }
 }
 #[derive(Default)]
 struct State {
@@ -205,18 +226,30 @@ impl WorkerBackend for ModelWorker {
         }
         state.clock = state.clock.max(commit_time.timestamp());
         let tree = state.tables.get_mut(&id).unwrap();
-        if tree
+        if let Some(c) = tree
             .rows
             .get(key)
-            .is_some_and(|c| !row.supersedes(c.commit_time))
+            .filter(|c| !row.supersedes(c.commit_time))
         {
-            return Ok(());
+            let (prior, bytes) = if c.commit_time.timestamp() == commit_time.timestamp() {
+                (c.commit_time, &c.value)
+            } else {
+                let old = tree
+                    .past
+                    .get(&(row.key, commit_time.timestamp()))
+                    .ok_or_else(conflict)?;
+                (old.commit_time, &old.value)
+            };
+            return if prior == commit_time && *bytes == row.value {
+                Ok(())
+            } else {
+                Err(Error {
+                    kind: ErrorKind::Corruption,
+                    message: "conflicting replay at the same row timestamp".into(),
+                })
+            };
         }
-        let cell = tree.rows.entry(key.to_vec()).or_default();
-        cell.value = row.value;
-        cell.commit_time = commit_time;
-        cell.generation += 1;
-        tree.generation += 1;
+        tree.install(row.key, row.value, commit_time);
         Ok(())
     }
     fn abort(&mut self) -> Result<()> {
@@ -502,12 +535,11 @@ impl ParticipantBackend for Guard<'_> {
         let mut state = self.worker.state.lock().unwrap();
         let a = self.worker.attempt.as_mut().unwrap();
         for ((t, k), (_, value)) in &a.writes {
-            let tree = state.tables.get_mut(t).unwrap();
-            let cell = tree.rows.entry(k.clone()).or_default();
-            cell.value = value.clone();
-            cell.commit_time = commit_time;
-            cell.generation += 1;
-            tree.generation += 1;
+            state
+                .tables
+                .get_mut(t)
+                .unwrap()
+                .install(k.clone(), value.clone(), commit_time);
         }
         state.clock = state.clock.max(timestamp);
         a.installed = true;

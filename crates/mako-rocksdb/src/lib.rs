@@ -4,7 +4,8 @@
 //!
 //! Ordinary reads are OCC dependencies. Commit runs Mako's global prepare
 //! barrier and durable 2PC. Read-only snapshots select committed versions at a
-//! relaxed HLC boundary. Unmanaged seeds must use Mako's timestamped row format.
+//! retained HLC, pinning each logged shard touched. Unmanaged seeds must use
+//! Mako's timestamped row format.
 //!
 //! As with plain RocksDB, close the database before ending the process. Finish
 //! transactions and drop snapshots, iterators and all database handles first.

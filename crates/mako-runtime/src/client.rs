@@ -200,9 +200,8 @@ impl Client {
             self.timeout,
         )
         .with_token(self.token);
-        // A single direct DB starts its participant with SnapshotBegin
-        // below. Other profiles retain their ordinary admission and routing.
-        if lease.is_none() || !store.local_history() {
+        // Logged stores start historical participants with SnapshotBegin.
+        if lease.is_none() || !store.logged_history() {
             if let Err(error) = remotes.call(store.owner, Action::Begin) {
                 if remotes.abort().is_err() {
                     self.fenced = true;
@@ -470,12 +469,12 @@ impl Transaction<'_, '_> {
                 "snapshot routing generation changed; create a new snapshot",
             ));
         }
-        snapshot.check()?;
+        snapshot.check_local()?;
         if self.read_snapshot.is_some() {
             return Ok(());
         }
         self.read_snapshot = Some(snapshot);
-        if self.store.local_history() {
+        if self.store.logged_history() {
             // Switch both sides even if this caller never sends a Get.
             // Neither side can now publish. Only the revocable pin limits
             // the cutoff, so expiry does not depend on client activity.
@@ -483,9 +482,13 @@ impl Transaction<'_, '_> {
                 .as_mut()
                 .expect("transaction epoch")
                 .historical();
-            self.attempt(|this| {
+            self.with_protection(|this| {
                 match this.remotes.call(this.store.owner, Action::SnapshotBegin)? {
-                    Value::Done => Ok(()),
+                    Value::Done => this
+                        .read_snapshot
+                        .as_ref()
+                        .expect("bound snapshot")
+                        .check_registration(),
                     _ => Err(Error::new(ErrorCode::Transport, "snapshot binding failed")),
                 }
             })?;
@@ -499,10 +502,8 @@ impl Transaction<'_, '_> {
         table: TableKey,
         key: &[u8],
     ) -> Result<Option<Vec<u8>>> {
-        self.attempt(|this| {
-            let target = this.routed_target(schema, table, key)?;
-            this.get(&target, key)
-        })
+        let target = self.with_protection(|this| this.routed_target(schema, table, key))?;
+        self.get(&target, key)
     }
     pub fn mutate_routed(
         &mut self,
@@ -577,6 +578,9 @@ impl Transaction<'_, '_> {
                     .as_ref()
                     .expect("transaction epoch")
                     .segments(table.table, &lower, upper.as_deref(), reverse)?;
+                if let Some(snapshot) = &this.read_snapshot {
+                    snapshot.preflight_scan(&mut this.remotes, &segments)?;
+                }
                 for segment in segments {
                     let target = Target {
                         owner: segment.route.owner,
@@ -631,10 +635,15 @@ impl Transaction<'_, '_> {
         limit: (usize, bool),
     ) -> Result<()> {
         let (limit, single_page) = limit;
+        if let Some(snapshot) = &self.read_snapshot {
+            snapshot.touch(&mut self.remotes, target.owner)?;
+        }
         let identity = self.remotes.remote_identity(target.owner)?;
         let mut driver = crate::scan::Driver::new(target, identity, lower, upper, reverse)?;
         loop {
-            self.check_read_snapshot()?;
+            if let Some(snapshot) = &self.read_snapshot {
+                snapshot.check_local()?;
+            }
             let request = driver.request()?;
             let response = self.remotes.call(
                 target.owner,
@@ -666,6 +675,14 @@ impl Transaction<'_, '_> {
     }
 
     fn attempt<T>(&mut self, operation: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.with_protection(|this| {
+            let result = operation(this)?;
+            this.check_read_snapshot()?;
+            Ok(result)
+        })
+    }
+
+    fn with_protection<T>(&mut self, operation: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
@@ -674,12 +691,12 @@ impl Transaction<'_, '_> {
             .as_ref()
             .expect("transaction epoch")
             .check()
-            .and_then(|()| self.check_read_snapshot())
-            .and_then(|()| operation(self))
-            .and_then(|result| {
-                self.check_read_snapshot()?;
-                Ok(result)
-            });
+            .and_then(|()| {
+                self.read_snapshot
+                    .as_ref()
+                    .map_or(Ok(()), |pin| pin.check_local())
+            })
+            .and_then(|()| operation(self));
         if let Err(error) = &result {
             self.failed = Some(error.clone());
         }
@@ -698,6 +715,9 @@ impl Transaction<'_, '_> {
                     ErrorCode::Capacity,
                     "key exceeds protocol limit",
                 ));
+            }
+            if let Some(snapshot) = &this.read_snapshot {
+                snapshot.touch(&mut this.remotes, target.owner)?;
             }
             match this.remotes.call(
                 target.owner,
@@ -909,7 +929,10 @@ impl Effects for NativeEffects<'_> {
             .transaction_call(self.owners[member], TransactionAction::Lock)?
         {
             TransactionValue::Locked { timestamp, durable } => {
-                if !timestamp.is_valid() {
+                // The coordinator changes only the origin of the maximum
+                // proposal. Accept only the allocator's minimum origin so
+                // that substitution cannot lower a participant's proposal.
+                if !timestamp.is_valid() || timestamp.origin() != 1 {
                     return Err(Error::new(
                         ErrorCode::Invalid,
                         "invalid participant HLC proposal",

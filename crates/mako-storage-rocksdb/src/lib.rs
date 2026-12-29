@@ -694,4 +694,14 @@ mod tests {
         let db = super::database(directory.path(), 1, true).unwrap();
         mako_storage_api::conformance::run(&db);
     }
+
+    #[test]
+    fn rocksdb_replay_collisions() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut i = 0;
+        mako_storage_api::conformance::replay_collisions(|| {
+            i += 1;
+            super::database(directory.path().join(i.to_string()), 1, true).unwrap()
+        });
+    }
 }

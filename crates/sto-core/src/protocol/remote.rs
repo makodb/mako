@@ -230,6 +230,12 @@ impl Remotes {
             ..self.identity
         })
     }
+    /// Pin a historical read at the very same leader selected for the
+    /// participant stream, even if discovery changes during the attempt.
+    pub fn snapshot_peer(&mut self, owner: u32) -> Result<(&str, &Arc<dyn Transport>, Duration)> {
+        self.select(owner)?;
+        Ok((&self.peers[&owner].endpoint, &self.network, self.timeout))
+    }
     pub fn take_cleanup_failure(&mut self) -> Option<Error> {
         self.cleanup_failure.take()
     }

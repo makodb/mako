@@ -28,6 +28,10 @@ fn conflict(message: &str) -> Error {
 }
 
 impl Votes {
+    pub fn is_empty(&self) -> bool {
+        self.0.lock().unwrap().is_empty()
+    }
+
     pub fn register(
         self: &Arc<Self>,
         id: TransactionId,

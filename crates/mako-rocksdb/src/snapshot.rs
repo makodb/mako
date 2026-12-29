@@ -1,4 +1,4 @@
-//! RocksDB-shaped, read-only snapshots with a relaxed HLC boundary.
+//! RocksDB-shaped, read-only snapshots at a retained HLC.
 use crate::*;
 use sto_core::protocol::wire::ReadSnapshot;
 
@@ -14,12 +14,18 @@ impl SnapshotToken {
             lease: db.backend.pin_snapshot(at),
         })
     }
+    fn registration(&self) -> Result<&backend::PinnedSnapshot> {
+        let lease = self.lease.as_ref().map_err(Clone::clone)?;
+        lease.check_registration()?;
+        Ok(lease)
+    }
     pub(crate) fn check(&self) -> Result<ReadSnapshot> {
         self.lease.as_ref().map_err(Clone::clone)?.check()
     }
 }
-/// Newest available committed version at or below one HLC. This does not imply
-/// a closed timestamp: late commits can change a later read. Routing changes
+/// Newest available committed version at or below one HLC. On a single shard
+/// late commits can change a later read. With several logged shards the lease
+/// must pin this HLC on each touched shard or the read fails. Routing changes
 /// invalidate the handle. Historical reads cannot join read/write transactions.
 pub struct SnapshotWithThreadMode<'a, D = DB> {
     db: &'a DB,
@@ -105,7 +111,18 @@ impl<'a> SnapshotWithThreadMode<'a, DB> {
             .filter_map(|r| r.as_ref().err())
             .find(|e| e.kind() == ErrorKind::SnapshotTooOld)
             .cloned();
-        if let Some(error) = expired.or_else(|| self.token.check().err()) {
+        let failed = expired.or_else(|| self.token.check().err());
+        // Discovery or registration itself can fail before the remote
+        // pin exists. A final check of just the active pins misses that
+        // failure. Preserve its cause and discard the successful prefix.
+        #[cfg(feature = "rocksdb-engine")]
+        let failed = failed.or_else(|| match &self.token.lease {
+            Ok(backend::PinnedSnapshot::Native(pin)) if pin.is_sharded() => {
+                results.iter().find_map(|row| row.as_ref().err().cloned())
+            }
+            _ => None,
+        });
+        if let Some(error) = failed {
             return results.into_iter().map(|_| Err(error.clone())).collect();
         }
         results
@@ -150,11 +167,11 @@ impl<'a> SnapshotWithThreadMode<'a, DB> {
 }
 impl DB {
     /// Capture the newest committed versions at or below a caller-selected
-    /// HLC between the cutoff and the local HLC. The boundary has the same
-    /// relaxed semantics as snapshot().
+    /// HLC between the cutoff and the local HLC. Each touched shard must
+    /// still admit that HLC when first accessed.
     pub fn snapshot_at(&self, at: MakoTimestamp) -> Result<Snapshot<'_>> {
         let token = SnapshotToken::capture(self, Some(at));
-        token.check()?;
+        token.registration()?;
         Ok(SnapshotWithThreadMode {
             db: self,
             token,
@@ -200,8 +217,7 @@ impl DB {
                 "snapshot belongs to another database handle",
             ));
         }
-        let lease = token.lease.as_ref().map_err(Clone::clone)?;
-        lease.check()?;
+        let lease = token.registration()?;
         let mut session = self.backend.begin_snapshot(lease)?;
         let result = self
             .check_admission(&*session)
@@ -210,7 +226,10 @@ impl DB {
         let cleanup = session.rollback();
         self.remember(&cleanup);
         cleanup?;
-        token.check()?;
+        // Each native get or scan already confirmed the complete result
+        // before returning it to this session. Still reject pins that have
+        // expired during cleanup. Later buffered reads call token.check().
+        lease.check_registration()?;
         result
     }
     pub fn raw_iterator(&self) -> DBRawIterator<'_> {
@@ -257,7 +276,7 @@ impl<'a> DBRawIteratorWithThreadMode<'a, DB> {
                     "snapshot belongs to another database handle",
                 ))
             } else {
-                token.check().err()
+                token.registration().err()
             }
         });
         Self {

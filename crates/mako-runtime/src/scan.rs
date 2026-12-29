@@ -184,6 +184,9 @@ pub fn produce(
         .clone()
         .map_or(Bound::Unbounded, Bound::Excluded);
     protection.range(access, &range_lower, &range_upper)?;
+    if let Source::History(timestamp) = source {
+        store.history.check_route(access, timestamp)?;
+    }
     let mut lower = if !request.bounds.reverse {
         request
             .bounds

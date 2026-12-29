@@ -9,7 +9,7 @@ use crate::{
 use mako_storage_api as api;
 use std::{cell::Cell, net::TcpListener, thread};
 
-fn schema() -> Arc<Schema> {
+pub(super) fn schema() -> Arc<Schema> {
     Schema::new(
         vec![TableSpec {
             id: 1,
@@ -863,6 +863,155 @@ fn failed_listener_cannot_start_cleanup_before_serving() {
     assert!(data.position().unwrap().index > position.index);
 }
 
+fn open_shard(root: &Path) -> crate::node::RunningNode {
+    crate::node::RunningNode::start(serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":root.join("data"),"history":{"window":"keep_all"}},
+        "persistence":{"directory":root,"create":true,"sync_writes":true},
+        "owner":0,"nodes":2,"listen":"127.0.0.1:0",
+        "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
+    })).unwrap()).unwrap()
+}
+
+#[test]
+fn a_history_drain_does_not_announce_a_change_of_journal_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let node = open_shard(dir.path());
+    let handle = crate::node::Handle::from(&node);
+    let wait = Duration::from_secs(5);
+    let term = handle.check_authority(wait).unwrap();
+    thread::scope(|scope| {
+        let pause = node.store.coordinators.write();
+        let deadline = Instant::now() + wait;
+        let check = scope.spawn(|| handle.check_authority(wait));
+        while !node.store.journal_owner.is_locked() {
+            assert!(Instant::now() < deadline && !check.is_finished());
+            thread::yield_now();
+        }
+        // The local coordinator already owns a permit. Its own participant must
+        // be able to enter even after the collector paused new coordinators.
+        drop(node.store.protect_participant(0).unwrap());
+        assert!(!check.is_finished());
+        drop(pause);
+        assert_eq!(check.join().unwrap().unwrap(), term);
+    });
+}
+
+#[cfg(feature = "masstree-engine")]
+#[test]
+fn the_idle_collector_sees_rows_waiting_for_materialization() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = Log::<Mode>::new(Duration::from_secs(5)).unwrap();
+    let store = Store::new(0, false, log.clone()).unwrap();
+    store.history.configure(
+        crate::history::Scope::Single,
+        wire::HistoryOptions {
+            window: Some(wire::HistoryWindow::Seconds(0)),
+            ..Default::default()
+        },
+    );
+    let backing = mako_storage_rocksdb::backing(dir.path().join("data"), 0, true).unwrap();
+    let schema = schema();
+    let key = wire::TableKey {
+        table: 1,
+        warehouse: 0,
+    };
+    let mut worker = store.database.worker().unwrap();
+    store.open(&mut worker, key, 1).unwrap();
+    log.start_materialized(
+        Mode::Local(raft_host::LocalConfig {
+            initial_state: [0; 32],
+            group: 77,
+            directory: dir.path().join("log"),
+            create: true,
+            sync_writes: true,
+        }),
+        &store,
+        schema.clone(),
+        b"rows".to_vec(),
+        backing.clone(),
+        MaterializationOptions {
+            interval: Duration::from_secs(3600),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut client = crate::client::Client::new(
+        Arc::new(Network::default()),
+        Default::default(),
+        wire::Stream { node: 0, worker: 0 },
+        0,
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    for value in [b"first".as_slice(), b"last"] {
+        client
+            .run(store.clone(), &mut worker, |tx| {
+                tx.mutate_routed(&schema, key, wire::Mutation::Put, b"key", value)
+            })
+            .unwrap();
+    }
+    assert!(backing.history_clock().unwrap().is_zero());
+    let (status, clock) = log.history_status().unwrap();
+    assert!(!clock.is_zero());
+    assert_eq!(status.held_by, wire::HistoryLimit::Window);
+    let _collector = history::Collector::start(&store, &log, Duration::from_secs(3600)).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while backing.history_mark().0 < clock {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(10));
+    }
+    // The native high clock includes the cutoff, but the row itself must
+    // still carry the decision time observed in the deferred batch.
+    let cutoff = backing.history_mark().0;
+    assert_eq!(backing.history_clock().unwrap(), cutoff);
+    assert_eq!(
+        store.log.history(None).unwrap().held_by,
+        wire::HistoryLimit::CaughtUp
+    );
+    let row = backing.snapshot_get(1, b"key", cutoff).unwrap();
+    assert_eq!(row.commit_time.timestamp(), clock);
+    assert_eq!(row.value.unwrap(), b"last");
+}
+
+#[test]
+fn a_submitted_prepare_blocks_sharded_read_closure_before_apply() {
+    let dir = tempfile::tempdir().unwrap();
+    let node = open_shard(dir.path());
+    let store = &node.store;
+    let binding = store.local.get().unwrap().binding.get().unwrap();
+    let term = binding.host.leader_term().unwrap();
+    let t = |n| MakoTimestamp::new(n, 0, 1).unwrap();
+    // Model the interval between publishing a proposal in the gate and
+    // receiving its first host reply. No journal entry can cover it yet.
+    let pending = |vote| PendingCommand {
+        term,
+        bytes: vec![],
+        vote,
+    };
+    {
+        let mut gate = binding.state.gate.lock();
+        gate.pending.insert((1, 1), pending(None));
+        gate.pending.insert((1, 2), pending(Some(t(30))));
+        gate.pending.insert((1, 3), pending(Some(t(20))));
+    }
+    assert_eq!(store.log.history(None).unwrap().oldest_unfinished, None);
+    drop(store.read_snapshot_at(t(19)).unwrap());
+    for at in [20, 21, 30] {
+        assert!(
+            matches!(store.read_snapshot_at(t(at)), Err(e) if e.code == ErrorCode::SnapshotTooOld)
+        );
+    }
+    {
+        let mut gate = binding.state.gate.lock();
+        assert_eq!(gate.closed, t(19));
+        gate.pending.remove(&(1, 3)).unwrap();
+    }
+    drop(store.read_snapshot_at(t(20)).unwrap());
+    let mut gate = binding.state.gate.lock();
+    assert_eq!(gate.closed, t(20));
+    gate.pending.clear();
+}
+
 #[test]
 fn failed_timer_start_releases_the_listener_and_both_leases() {
     use crate::node::{Config, RunningNode};
@@ -919,6 +1068,10 @@ fn group_expiry_failure_leaves_a_complete_publication_and_releases_all_members()
     assert!(FAIL_TIMER.take().is_none());
     assert!(root.join("GROUP").is_file());
     assert!(!root.join("GROUP.creating").exists());
+    FAIL_TIMER.set(Some("mako-history"));
+    let error = start(false).err().expect("injected group history failure");
+    assert_eq!(error.message, "injected mako-history startup failure");
+    assert!(FAIL_TIMER.take().is_none());
     for id in [11, 22] {
         let member = root.join(format!("databases/{id}.mako"));
         assert!(member.join("CREATED").is_file());
@@ -1039,7 +1192,7 @@ fn new_learner_checks_the_actual_rows_in_every_table() {
 
 #[test]
 fn empty_backing_cannot_hide_preloaded_learner_rows() {
-    for deleted in [false, true] {
+    for (deleted, compact) in [(false, false), (true, false), (true, true)] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let log = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
@@ -1058,6 +1211,13 @@ fn empty_backing_cannot_hide_preloaded_learner_rows() {
                     1,
                 )
                 .unwrap();
+            if compact {
+                let before =
+                    CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), Default::default());
+                worker
+                    .replay(&table.tree, b"row", Some(b"value"), before)
+                    .unwrap();
+            }
             worker
                 .replay(
                     &table.tree,
@@ -1068,8 +1228,28 @@ fn empty_backing_cannot_hide_preloaded_learner_rows() {
                 .unwrap();
             assert_eq!(table.tree.is_empty(), deleted);
         }
-        let rows = working.page(1, None, 1).unwrap().rows;
+        let mut rows = working.page(1, None, 1).unwrap().rows;
         assert_eq!(rows.len(), 1);
+        if compact {
+            // The separate working engine has lost even its last tombstone.
+            // The data generation must still disqualify it as a fresh learner.
+            let cutoff = rows[0].commit_time.timestamp();
+            working
+                .apply_history(
+                    api::LogPosition { index: 1, term: 1 },
+                    [1; 32],
+                    cutoff,
+                    &vec![],
+                )
+                .unwrap();
+            mako_storage_rocksdb::native_database(&store.database)
+                .unwrap()
+                .compact_history()
+                .unwrap();
+            rows = working.page(1, None, 1).unwrap().rows;
+            assert!(rows.is_empty());
+            assert!(working.has_rows().unwrap());
+        }
         let backing = mako_storage_rocksdb::backing(root.join("data"), 0, true).unwrap();
         let marker = root.join("data.mako/ADOPTING");
         let before = std::fs::read(&marker).unwrap();
@@ -1193,7 +1373,8 @@ fn learner_checks_timed_deletes_before_creating_implicit_backing() {
         mako_storage_masstree::database().unwrap(),
     )
     .unwrap();
-    {
+    let time = crate::application::tests::transaction().commit_time;
+    let tree = {
         let mut worker = store.database.worker().unwrap();
         let table = store
             .open(
@@ -1205,14 +1386,7 @@ fn learner_checks_timed_deletes_before_creating_implicit_backing() {
                 1,
             )
             .unwrap();
-        worker
-            .replay(
-                &table.tree,
-                b"deleted",
-                None,
-                crate::application::tests::transaction().commit_time,
-            )
-            .unwrap();
+        worker.replay(&table.tree, b"deleted", None, time).unwrap();
         assert!(table.tree.is_empty());
         assert_eq!(
             worker
@@ -1222,10 +1396,21 @@ fn learner_checks_timed_deletes_before_creating_implicit_backing() {
                 .len(),
             1
         );
-    }
+        table.tree
+    };
     let error = log
         .start_engine(learner(root), &store, schema(), b"rows".to_vec())
         .expect_err("learner accepted a working tombstone");
+    assert_eq!(error.code, ErrorCode::Invalid, "{error}");
+    assert!(error.message.contains("empty"), "{error}");
+    assert!(files(root).is_empty(), "learner created a backing or log");
+
+    // A sweep can discard the old chain. The Masstree row header still
+    // carries the time of the delete, even though the live count is zero.
+    tree.collect_history(time.timestamp()).unwrap();
+    let error = log
+        .start_engine(learner(root), &store, schema(), b"rows".to_vec())
+        .expect_err("learner accepted a swept Masstree tombstone");
     assert_eq!(error.code, ErrorCode::Invalid, "{error}");
     assert!(error.message.contains("empty"), "{error}");
     assert!(files(root).is_empty(), "learner created a backing or log");

@@ -15,6 +15,7 @@ use mako_sharding::{
     types::Status,
 };
 use parking_lot::Mutex;
+use sto_core::clock::distributed::global_distributed;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -742,28 +743,69 @@ unsafe extern "C" fn peer(
                 .cloned()
                 .ok_or_else(|| Error::new(ErrorCode::Invalid, "missing migration peer"))?
         };
-        match state.network.call(
-            &endpoint,
+        let frozen = operation == mako_sharding::wire::CAPTURE;
+        let message = if frozen {
+            Message::Capture { owner, payload }
+        } else {
             Message::Migration {
                 owner,
                 operation,
                 payload,
-            },
-            rpc_timeout(operation),
-        )? {
-            Reply::Migration { status, payload } => {
-                unsafe {
-                    sink(sink_context, status, Bytes::from_slice(&payload));
-                }
-                Ok(())
             }
-            Reply::Error(error) => Err(error),
-            _ => Err(Error::new(
-                ErrorCode::Transport,
-                "unexpected migration peer reply",
-            )),
+        };
+        let (status, payload) =
+            match state
+                .network
+                .call(&endpoint, message, rpc_timeout(operation))?
+            {
+                Reply::Capture {
+                    owner: source,
+                    timestamp,
+                    status,
+                    payload,
+                } if frozen && source == owner && timestamp.is_valid() => {
+                    // The final-copy receipt is a normal local transaction. Its
+                    // time must follow the entire frozen source, even a delete
+                    // that no longer has a row to carry its HLC across the move.
+                    global_distributed().observe(timestamp);
+                    (status, payload)
+                }
+                Reply::Migration { status, payload } if !frozen => (status, payload),
+                Reply::Error(error) => return Err(error),
+                _ => {
+                    return Err(Error::new(
+                        ErrorCode::Transport,
+                        "unexpected migration peer reply",
+                    ))
+                }
+            };
+        unsafe {
+            sink(sink_context, status, Bytes::from_slice(&payload));
         }
+        Ok(())
     })
+}
+
+pub(crate) fn capture(owner: u32, payload: Vec<u8>, respond: Respond) {
+    dispatch(
+        owner,
+        mako_sharding::wire::CAPTURE,
+        payload,
+        Box::new(move |reply| {
+            let Reply::Migration { status, payload } = reply else {
+                return respond(reply);
+            };
+            respond(match global_distributed().reserve() {
+                Ok(timestamp) => Reply::Capture {
+                    owner,
+                    timestamp,
+                    status,
+                    payload,
+                },
+                Err(error) => Reply::Error(Error::new(ErrorCode::Capacity, error.to_string())),
+            });
+        }),
+    );
 }
 
 /// Bulk control verbs include durable row I/O, not merely a control round trip.

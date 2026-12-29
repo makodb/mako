@@ -25,6 +25,8 @@ use sto_core::{
 
 #[path = "support/truncation.rs"]
 mod truncation;
+#[path = "support/shard_history.rs"]
+mod shard_history;
 
 fn config(root: &Path) -> Config {
     serde_json::from_value(serde_json::json!({
@@ -327,11 +329,13 @@ fn interrupted_group_checkpoint_reclamation() {
         RunningGroup::start(members, StoragePlacement::Local).unwrap()
     }
     const ROOT: &str = "MAKO_GROUP_RECLAIM_ROOT";
+    const FIRST_US: &str = "MAKO_GROUP_RECLAIM_FIRST_US";
     if let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) {
+        let first = std::env::var(FIRST_US).unwrap().parse::<u64>().unwrap();
         let group = open(&root, true);
         let active = group.handle(7).unwrap();
         let log = &active.store.log;
-        append(log, &active.store, b"key", Some(b"first"), 1, true);
+        append(log, &active.store, b"key", Some(b"first"), first, true);
         let (index, term) = group.checkpoint().unwrap();
         // Every record so far belongs to 7. Use an actual lagging receiver
         // to reproduce the unselected copy left by older checkpoint creation.
@@ -352,7 +356,7 @@ fn interrupted_group_checkpoint_reclamation() {
             .unwrap();
         drop(db);
         fs::rename(sto_rocksdb::control_path(&receiver).join(name), old).unwrap();
-        append(log, &active.store, b"key", Some(b"second"), 2, true);
+        append(log, &active.store, b"key", Some(b"second"), first + 1, true);
         group.checkpoint().unwrap();
         panic!("missed reclamation cut");
     }
@@ -366,11 +370,15 @@ fn interrupted_group_checkpoint_reclamation() {
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("group");
+        // append uses its id as Unix microseconds. Keep both versions inside
+        // the default history window even if collection runs between writes.
+        let first = u64::try_from(std::time::UNIX_EPOCH.elapsed().unwrap().as_micros()).unwrap();
         kill_when_ready(
             tmp.path(),
             Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "interrupted_group_checkpoint_reclamation"])
                 .env(ROOT, &root)
+                .env(FIRST_US, first.to_string())
                 .env("STO_ROCKS_RECLAIM_CRASH", point)
                 .env("STO_ROCKS_RECLAIM_READY", tmp.path().join("ready")),
         );
@@ -398,9 +406,18 @@ fn interrupted_group_checkpoint_reclamation() {
             let group = open(&root, false);
             assert!(!discard.exists());
             let active = group.handle(7).unwrap();
-            assert_eq!(read(&active.store.log, b"key", 1), Some(b"first".to_vec()));
-            assert_eq!(read(&active.store.log, b"key", 2), Some(b"second".to_vec()));
-            assert_eq!(read(&group.handle(9).unwrap().store.log, b"key", 2), None);
+            assert_eq!(
+                read(&active.store.log, b"key", first),
+                Some(b"first".to_vec())
+            );
+            assert_eq!(
+                read(&active.store.log, b"key", first + 1),
+                Some(b"second".to_vec())
+            );
+            assert_eq!(
+                read(&group.handle(9).unwrap().store.log, b"key", first + 1),
+                None
+            );
             if retry == 0 {
                 group.checkpoint().unwrap();
                 assert!(old.as_ref().is_none_or(|e| !e.path().exists()));
@@ -1283,8 +1300,16 @@ fn stranded_checkpoint_replays_the_installed_image_before_serving_reads() {
     checkpoint_during_local_install(CheckpointCase::Stranded);
 }
 
+#[cfg(all(feature = "test-hooks", feature = "masstree-engine"))]
+#[test]
+fn masstree_checkpoint_drains_original_worker_and_removes_retired_heads() {
+    checkpoint_during_local_install(CheckpointCase::Accelerated);
+}
+
 #[cfg(feature = "test-hooks")]
 enum CheckpointCase {
+    #[cfg(feature = "masstree-engine")]
+    Accelerated,
     Advance,
     SameCutoff,
     Stranded,
@@ -1293,6 +1318,10 @@ enum CheckpointCase {
 #[cfg(feature = "test-hooks")]
 fn checkpoint_during_local_install(case: CheckpointCase) {
     use raft_host::{Config, Peer, ProposalStatus};
+    #[cfg(feature = "masstree-engine")]
+    let accelerated = matches!(case, CheckpointCase::Accelerated);
+    #[cfg(not(feature = "masstree-engine"))]
+    let accelerated = false;
     let tmp = tempfile::tempdir().unwrap();
     let sockets = [(); 3].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
     let peers: Vec<_> = sockets
@@ -1312,28 +1341,44 @@ fn checkpoint_during_local_install(case: CheckpointCase) {
         }
         let db = mako_storage_rocksdb::database(root.join("data"), 0, true).unwrap();
         let log = Log::new(Duration::from_secs(10)).unwrap();
+        let backing = db.persistent().unwrap();
+        #[cfg(feature = "masstree-engine")]
+        let db = if accelerated {
+            mako_storage_masstree::database().unwrap()
+        } else {
+            db
+        };
         let store = Store::with_engine(0, false, log.clone(), db).unwrap();
-        log.start_engine(
-            Mode::Raft(Config {
-                group: 91,
-                node: peer.id,
-                directory: root.join("log"),
-                create,
-                listen: peer.address.clone(),
-                peers: peers.clone(),
-                ..Default::default()
-            }),
-            &store,
-            config(&root).schema().unwrap(),
-            b"checkpoint test".to_vec(),
-        )
-        .unwrap();
-        (log, store)
+        let mode = Mode::Raft(Config {
+            group: 91,
+            node: peer.id,
+            directory: root.join("log"),
+            create,
+            listen: peer.address.clone(),
+            peers: peers.clone(),
+            ..Default::default()
+        });
+        let schema = config(&root).schema().unwrap();
+        let identity = b"checkpoint test".to_vec();
+        if accelerated {
+            log.start_materialized(
+                mode,
+                &store,
+                schema,
+                identity,
+                backing.clone(),
+                Default::default(),
+            )
+            .unwrap();
+        } else {
+            log.start_engine(mode, &store, schema, identity).unwrap();
+        }
+        (log, store, backing)
     };
     let nodes: Vec<_> = peers.iter().map(|peer| open(peer, true)).collect();
     let until = Instant::now() + Duration::from_secs(45);
     let leader = |exclude| loop {
-        for (i, (log, _)) in nodes.iter().enumerate() {
+        for (i, (log, _, _)) in nodes.iter().enumerate() {
             let s = log.status().unwrap();
             assert!(s.failure.is_none(), "{s:?}");
             if i != exclude
@@ -1351,21 +1396,37 @@ fn checkpoint_during_local_install(case: CheckpointCase) {
         std::thread::sleep(Duration::from_millis(20));
     };
     let first = leader(usize::MAX);
-    let (log, store) = &nodes[first];
+    let (log, store, data) = &nodes[first];
     append(log, store, b"k", Some(b"old"), 1, true);
+    if accelerated {
+        append(log, store, b"retired", Some(b"stale"), 2, true);
+    }
     let (txn, mut worker) = append(log, store, b"k", None, 5, false);
     complete(log, &txn);
     let time = txn.commit_time.timestamp();
     let old = log.host().unwrap();
     let before = old.status().applied;
     let pin = store.read_snapshot().unwrap();
-    let data = store.database.persistent().unwrap();
-    assert!(!data.history_idle());
+    if accelerated {
+        assert!(!store.database.votes_idle());
+    } else {
+        assert!(!data.history_idle());
+    }
     // Force catch-up by image, not by the history command. The departing
     // leader has logged Complete but its affine worker still owns the vote.
     old.set_isolated(true);
     let next = leader(first);
     let successor = nodes[next].0.host().unwrap();
+    if accelerated {
+        // The old leader's cache contains a value for which the new
+        // checkpoint will have neither a head nor a delete marker.
+        // The former leader still owns this thread's Masstree worker.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                append(&nodes[next].0, &nodes[next].1, b"retired", None, 6, true);
+            });
+        });
+    }
     let cutoff = if matches!(case, CheckpointCase::SameCutoff) {
         // The replacement can also advance through unrelated writes only.
         append(
@@ -1395,13 +1456,7 @@ fn checkpoint_during_local_install(case: CheckpointCase) {
         Some(Outcome::Commit)
     );
     let cut = successor.checkpoint().unwrap();
-    let expected = nodes[next]
-        .1
-        .database
-        .persistent()
-        .unwrap()
-        .metadata()
-        .unwrap();
+    let expected = nodes[next].2.metadata().unwrap();
     assert!(expected
         .iter()
         .any(|(_, bytes)| *bytes == wire::encode(&saved).unwrap()));
@@ -1440,15 +1495,14 @@ fn checkpoint_during_local_install(case: CheckpointCase) {
             data.snapshot_get(1, b"k", time).unwrap().commit_time,
             txn.commit_time
         );
-        for (log, _) in &nodes {
+        for (log, _, _) in &nodes {
             log.shutdown();
         }
-        drop((worker, pin, data, nodes));
+        drop((worker, pin, nodes));
 
         // No live peer to rescue the old voter. Recovery must honor the
         // incoming checkpoint durably recorded before the failed callback.
-        let (log, store) = open(&peers[first], false);
-        let data = store.database.persistent().unwrap();
+        let (log, _store, data) = open(&peers[first], false);
         assert_eq!(log.status().unwrap().checkpoint, cut);
         assert!(data.position().unwrap().index >= cut.index);
         assert_eq!(data.history_mark().0, cutoff);
@@ -1499,9 +1553,23 @@ fn checkpoint_during_local_install(case: CheckpointCase) {
             wire::ErrorCode::SnapshotTooOld
         );
     }
+    if accelerated {
+        assert!(store.database.votes_idle());
+        assert_eq!(log.snapshot_get(1, b"retired", cutoff).unwrap(), None);
+        let table = store
+            .table(wire::TableKey {
+                table: 1,
+                warehouse: 0,
+            })
+            .unwrap();
+        let mut tx = worker.begin().unwrap();
+        assert_eq!(tx.get(&table.tree, b"retired").unwrap(), None);
+        assert_eq!(tx.get(&table.tree, b"k").unwrap(), None);
+        tx.commit().unwrap();
+    }
     assert!(pin.check().is_err());
     log.health().unwrap();
-    for (log, _) in &nodes {
+    for (log, _, _) in &nodes {
         log.shutdown();
     }
 }

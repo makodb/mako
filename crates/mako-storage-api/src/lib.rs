@@ -125,6 +125,11 @@ pub trait Backend: Any + Send + Sync {
     fn persistent(&self) -> Option<Arc<dyn PersistentApplication>> {
         None
     }
+    /// Volatile reservations that can outlive a durable Complete. Persistent
+    /// row reservations are checked separately on the backing application.
+    fn votes_idle(&self) -> bool {
+        true
+    }
     /// Check a first-time Prepare against the live participant that holds its
     /// row locks, before proposing it. Decided application and authenticated
     /// retries bypass this. An engine without certificates cannot vote.
@@ -291,6 +296,11 @@ pub trait PersistentApplication: Send + Sync {
 pub trait TableBackend: Any + Send + Sync {
     fn as_any(&self) -> &dyn Any;
     fn len(&self) -> u64;
+    /// Reclaim auxiliary in-memory versions after a durable cutoff. A table
+    /// with no auxiliary history has nothing to do.
+    fn collect_history(&self, _cutoff: MakoTimestamp) -> Result<()> {
+        Ok(())
+    }
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -396,6 +406,9 @@ impl Database {
     pub fn persistent(&self) -> Option<Arc<dyn PersistentApplication>> {
         self.0.persistent()
     }
+    pub fn votes_idle(&self) -> bool {
+        self.0.votes_idle()
+    }
     pub fn check_prepare(&self, id: TransactionId, rows: &[RedoRow]) -> Result<()> {
         self.0.check_prepare(id, rows)
     }
@@ -419,6 +432,9 @@ impl Table {
     }
     pub fn len(&self) -> u64 {
         self.inner.len()
+    }
+    pub fn collect_history(&self, cutoff: MakoTimestamp) -> Result<()> {
+        self.inner.collect_history(cutoff)
     }
     pub fn is_empty(&self) -> bool {
         self.inner.is_empty()

@@ -10,7 +10,7 @@ use crate::{
 use sto_core::protocol::journal::TransactionId;
 use mako_sharding::{
     durable_kv::{CommitResult, ReadResult, WriteOp},
-    runtime_durability::{MetadataKv, RecoveryHost, RowAuthority},
+    runtime_durability::{final_copy_generation, MetadataKv, RecoveryHost, RowAuthority},
     types::Status,
 };
 use mako_storage_api as api;
@@ -181,6 +181,13 @@ impl Kv {
                     key.extend_from_slice(bytes);
                     key
                 };
+                let completion = |value: &[u8]| {
+                    if coordinator {
+                        None
+                    } else {
+                        final_copy_generation(store.owner, value)
+                    }
+                };
                 while let Ok(work) = receive.recv() {
                     let admission = (|| {
                         store.health()?;
@@ -206,6 +213,15 @@ impl Kv {
                                 tx.validate().map_err(engine)?;
                                 permit.check()?;
                                 tx.finish(true).map_err(engine)?;
+                                // Recovery reads every authenticated participant
+                                // record before publishing routing admission.
+                                if let Some(generation) =
+                                    value.value.as_deref().and_then(completion)
+                                {
+                                    store
+                                        .history
+                                        .copied(generation, value.commit_time.timestamp());
+                                }
                                 Ok::<_, Error>(value.value)
                             })();
                             let _ = reply.send(match result {
@@ -222,6 +238,9 @@ impl Kv {
                                 })?;
                                 let term = store.term.load(Ordering::Acquire);
                                 let mut tx = worker.begin_participant(term).map_err(engine)?;
+                                let copied = batch
+                                    .iter()
+                                    .find_map(|op| op.value.as_deref().and_then(completion));
                                 for op in batch {
                                     tx.mutate(
                                         &table.tree,
@@ -237,7 +256,7 @@ impl Kv {
                                     )
                                     .map_err(engine)?;
                                 }
-                                commit_participant(
+                                let time = commit_participant(
                                     tx,
                                     &store,
                                     term,
@@ -249,7 +268,11 @@ impl Kv {
                                         token: [0; 2],
                                     },
                                     &*permit,
-                                )
+                                )?;
+                                if let Some(generation) = copied {
+                                    store.history.copied(generation, time.timestamp());
+                                }
+                                Ok::<_, Error>(())
                             })();
                             let _ = reply.send(match result {
                                 Ok(()) => CommitResult::Committed,

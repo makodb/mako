@@ -295,11 +295,28 @@ pub enum Action {
     /// historical reads and rollback, including before its first read.
     SnapshotBegin,
 }
-/// A database-bound relaxed snapshot. Routing generation changes invalidate it.
+/// HLC and routing coordinates. A sharded read also requires a live
+/// registration on every participant. A routing change invalidates the view.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReadSnapshot {
     pub timestamp: MakoTimestamp,
     pub routing_version: Option<u64>,
+}
+
+/// Registration numbers are local to a running shard. The random lease
+/// prevents a delayed Check or Release from naming a reused number.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ShardPin {
+    pub id: u64,
+    pub lease: u64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum PinAction {
+    Acquire { age: std::time::Duration },
+    Check(ShardPin),
+    CheckGrant { pin: ShardPin, generation: u64 },
+    Release(ShardPin),
 }
 impl Action {
     pub fn valid(&self) -> bool {
@@ -486,6 +503,18 @@ pub enum Message {
         term: u64,
         timeout_ms: u32,
     },
+    SnapshotPin {
+        owner: u32,
+        timestamp: MakoTimestamp,
+        action: PinAction,
+    },
+    /// A frozen source page also transfers a clock lower bound, including
+    /// when the range contains no live keys.
+    Capture {
+        owner: u32,
+        #[serde(with = "serde_bytes")]
+        payload: Vec<u8>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -519,6 +548,20 @@ pub enum Reply {
         status: Result<HistoryStatus>,
     },
     LeaderConfirmed(ReplicaStatus),
+    SnapshotPin {
+        owner: u32,
+        timestamp: MakoTimestamp,
+        /// The coordinator also checks this limit against the full time
+        /// since capture, including the first request's time in flight.
+        pin: Result<(ShardPin, std::time::Duration)>,
+    },
+    Capture {
+        owner: u32,
+        timestamp: MakoTimestamp,
+        status: u32,
+        #[serde(with = "serde_bytes")]
+        payload: Vec<u8>,
+    },
 }
 
 fn codec() -> impl Options {

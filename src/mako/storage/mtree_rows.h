@@ -26,6 +26,7 @@ struct mt_visibility {
   uint32_t term;
   struct mt_timestamp stable[10]; // Maximum HLC denotes unknown.
   struct mt_timestamp failed; // Maximum HLC denotes no failure bound.
+  struct mt_timestamp through; // Exact replay lookup ignores the writer epoch.
 };
 mt_status mako_row_budget_create(uint64_t, struct mt_row_budget **) noexcept;
 void mako_row_budget_drop(struct mt_row_budget *) noexcept;

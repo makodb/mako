@@ -27,6 +27,7 @@ pub struct Member {
 
 pub struct RunningGroup {
     handles: BTreeMap<u64, Handle>,
+    collector: Option<crate::log::history::Collector>,
     _lease: File,
 }
 
@@ -40,11 +41,8 @@ impl Member {
             EngineConfig::RocksDb {
                 directory,
                 masstree,
-                history,
-            } if *history == Default::default() => Ok((directory, *masstree)),
-            EngineConfig::RocksDb { .. } => {
-                Err(invalid("database group history settings unavailable"))
-            }
+                ..
+            } => Ok((directory, *masstree)),
             _ => Err(invalid("database group requires RocksDB working images")),
         }
     }
@@ -70,6 +68,11 @@ impl Member {
         };
         let log = Log::<Mode>::with_placement(Duration::from_secs(10), journal)?;
         let store = Store::with_engine(0, false, log.clone(), database)?;
+        if let EngineConfig::RocksDb { history, .. } = &config.engine {
+            store
+                .history
+                .configure(crate::history::Scope::Single, *history);
+        }
         // LocalTransport dispatches to the store's own participant service.
         // No per-database RPC listener is needed in an embedded group.
         *store.endpoint.write() = Some(config.listen.clone());
@@ -586,13 +589,23 @@ impl RunningGroup {
             bootstrap,
             publication,
         )?;
-        Ok(Self {
+        // Own the running host before starting any more threads. On startup
+        // failure Drop stops the timer, host and all materializers.
+        let mut group = Self {
             handles: applications
-                .into_iter()
-                .map(|(id, app)| (id, app.handle))
+                .iter()
+                .map(|(&id, app)| (id, app.handle.clone()))
                 .collect(),
+            collector: None,
             _lease: lease,
-        })
+        };
+        group.collector = Some(crate::log::history::Collector::start_members(
+            applications
+                .values()
+                .map(|app| (&app.handle.store, &app.log)),
+            Duration::from_secs(3600),
+        )?);
+        Ok(group)
     }
     pub fn handle(&self, id: u64) -> Result<Handle> {
         self.handles
@@ -628,6 +641,7 @@ impl RunningGroup {
 
 impl Drop for RunningGroup {
     fn drop(&mut self) {
+        self.collector.take();
         for handle in self.handles.values() {
             handle.store.shutdown();
         }

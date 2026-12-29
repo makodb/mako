@@ -13,6 +13,7 @@ use sto_masstree::{InsertOutcome, ReadVisibility, ScanBound, ScanDirection, Scan
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
     Conflict,
+    Corruption,
     Capacity,
     UnknownOutcome,
     CommittedFailure,
@@ -44,6 +45,7 @@ fn invalid(message: impl fmt::Display) -> Error {
 fn access(e: AccessError) -> Error {
     error(
         match e {
+            sto_masstree::CONFLICTING_REPLAY => ErrorKind::Corruption,
             AccessError::Conflict(_) => ErrorKind::Conflict,
             AccessError::Capacity(c) if !c.is_terminal() => ErrorKind::Capacity,
             AccessError::InvalidUse(_) => ErrorKind::InvalidUse,

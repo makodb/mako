@@ -14,6 +14,7 @@ pub fn error(e: native::Error) -> api::Error {
     api::Error {
         kind: match e.kind {
             native::ErrorKind::Conflict => api::ErrorKind::Conflict,
+            native::ErrorKind::Corruption => api::ErrorKind::Corruption,
             native::ErrorKind::Capacity => api::ErrorKind::Capacity,
             native::ErrorKind::UnknownOutcome => api::ErrorKind::UnknownOutcome,
             native::ErrorKind::CommittedFailure => api::ErrorKind::CommittedFailure,
@@ -54,6 +55,9 @@ impl api::Backend for Masstree {
     fn check_prepare(&self, id: TransactionId, rows: &[api::RedoRow]) -> api::Result<()> {
         self.1.check(id, rows)
     }
+    fn votes_idle(&self) -> bool {
+        self.1.is_empty()
+    }
 }
 /// The engine itself has no table IDs. Zero is a local table without one.
 struct Table {
@@ -66,6 +70,11 @@ impl api::TableBackend for Table {
     }
     fn len(&self) -> u64 {
         self.native.len()
+    }
+    fn collect_history(&self, cutoff: MakoTimestamp) -> api::Result<()> {
+        self.native
+            .advance_history_retention_floor(cutoff)
+            .map_err(error)
     }
 }
 fn table(table: &api::Table) -> api::Result<&Table> {
@@ -333,8 +342,9 @@ impl api::ParticipantBackend for Participant<'_> {
     }
 
     fn install(&mut self, timestamp: MakoTimestamp) -> api::Result<()> {
+        self.native.install(timestamp).map_err(error)?;
         self.certificate.claim.vote = None;
-        self.native.install(timestamp).map_err(error)
+        Ok(())
     }
     fn finish(self: Box<Self>, committed: bool) -> api::Result<api::ParticipantReport> {
         let Self {
@@ -362,5 +372,10 @@ mod tests {
     #[test]
     fn masstree_contract() {
         mako_storage_api::conformance::run(&super::database().unwrap());
+    }
+
+    #[test]
+    fn masstree_replay_collisions() {
+        mako_storage_api::conformance::replay_collisions(|| super::database().unwrap());
     }
 }

@@ -3,6 +3,14 @@
 
 #[path = "support/client_loss.rs"]
 mod client_loss;
+#[path = "group/history.rs"]
+mod history;
+#[cfg(feature = "native-fixtures")]
+#[allow(dead_code)]
+#[path = "native/layout.rs"]
+mod layout;
+#[path = "support/history.rs"]
+mod retention;
 use client_loss::crash_handle;
 use mako_rocksdb::{
     ApplicationOptions, DatabaseGroup, ErrorKind, GroupOptions, MembershipChange, Outcome,

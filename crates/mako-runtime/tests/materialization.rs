@@ -658,6 +658,73 @@ fn bootstrap_rows_materialize_across_multiple_bounded_pages() {
 }
 
 #[test]
+fn accelerated_history_reads_and_cutoff_drain_pending_batches_in_order() {
+    let root = tempfile::tempdir().unwrap();
+    let (log, store) = start(root.path(), true, true, true, deferred());
+    let time = |n| raw(n).commit_time.timestamp();
+    let gap = || {
+        assert!(log.materialized_position().unwrap().index < log.status().unwrap().applied.index);
+    };
+    commit(&log, &store, &raw(10), &[(1, b"k", Some(b"ten"))]);
+    commit(&log, &store, &raw(20), &[(1, b"k", Some(b"twenty"))]);
+    gap();
+    assert_eq!(
+        store.log.snapshot_get(1, b"k", time(15)).unwrap().unwrap(),
+        b"ten"
+    );
+    assert_eq!(
+        log.materialized_position().unwrap(),
+        log.status().unwrap().applied
+    );
+    commit(&log, &store, &raw(30), &[(1, b"k", None)]);
+    gap();
+    let rows = store
+        .log
+        .snapshot_scan(1, Bound::Unbounded, Bound::Unbounded, true, 1, time(25))
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].value, b"twenty");
+    assert_eq!(rows[0].commit_time, raw(20).commit_time);
+    assert_eq!(
+        log.materialized_position().unwrap(),
+        log.status().unwrap().applied
+    );
+    commit(&log, &store, &raw(40), &[(1, b"k", Some(b"forty"))]);
+    gap();
+    // A follower can receive the ordered advance before its timer flushes.
+    let payload = encode(&(time(35), HistoryOptions::default())).unwrap();
+    let command = [b"MAKO-HLC".as_slice(), payload.as_slice()].concat();
+    let proposal = log
+        .host()
+        .unwrap()
+        .propose(log.status().unwrap().term, command)
+        .unwrap();
+    assert_eq!(
+        proposal.wait(Duration::from_secs(10)),
+        raft_host::ProposalStatus::Applied
+    );
+    assert_eq!(log.materialized_position().unwrap(), proposal.position);
+    assert_eq!(store.log.snapshot_get(1, b"k", time(35)).unwrap(), None);
+    assert_eq!(
+        store.log.snapshot_get(1, b"k", time(40)).unwrap().unwrap(),
+        b"forty"
+    );
+    log.checkpoint().unwrap();
+    stop(log, store);
+    for masstree in [true, false] {
+        let (log, store) = start(root.path(), false, masstree, true, deferred());
+        assert_eq!(store.log.history(None).unwrap().cutoff, time(35));
+        assert_eq!(
+            store.log.snapshot_get(1, b"k", time(25)).unwrap_err().code,
+            ErrorCode::SnapshotTooOld
+        );
+        assert_eq!(store.log.snapshot_get(1, b"k", time(35)).unwrap(), None);
+        assert_eq!(get(&store, b"k").unwrap(), b"forty");
+        stop(log, store);
+    }
+}
+
+#[test]
 fn accelerated_first_vote_needs_live_locks_and_the_newest_time() {
     for flushed in [false, true] {
         let root = tempfile::tempdir().unwrap();

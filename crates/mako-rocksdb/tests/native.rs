@@ -506,8 +506,61 @@ fn adopted_native_rows_migrate_through_the_same_transaction_api() {
 fn migration_contract(adopt: bool) {
     migration_values(adopt, false);
 }
-fn migration_values(adopt: bool, large: bool) {
+fn move_suffix(manager: &manager_process::Manager) {
     use mako_sharding::{types::TxnId, wire as control};
+    let network = Network::default();
+    let admin = |operation, payload: Vec<u8>| {
+        control::decode_outcome(
+            &manager
+                .connection
+                .call(&network, operation, &payload)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let nonce = TxnId {
+        client: 901,
+        sequence: 1,
+    };
+    admin(
+        control::ADMIN_BEGIN,
+        control::encode_begin(&control::Begin {
+            nonce,
+            table_name: b"default".to_vec(),
+            lo: b"m".to_vec(),
+            hi: None,
+            source: 0,
+            destination: 1,
+        })
+        .unwrap(),
+    );
+    let end = Instant::now() + Duration::from_secs(40);
+    loop {
+        let (_, outcome) = admin(control::ADMIN_POLL, control::encode_nonce(nonce).unwrap());
+        if outcome == 1 {
+            break;
+        }
+        assert_eq!(outcome, 0);
+        if Instant::now() >= end {
+            let page = mako_runtime::manager::inspection::Page {
+                after: 0,
+                limit: 10,
+            };
+            let status = manager.call(
+                mako_runtime::manager::inspection::MIGRATIONS,
+                &mako_runtime::wire::encode(&page).unwrap(),
+            );
+            panic!(
+                "migration deadline: {:?}",
+                mako_runtime::wire::decode::<mako_runtime::manager::inspection::MigrationPage>(
+                    &status
+                )
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+fn migration_values(adopt: bool, large: bool) {
     let root = Directory::new();
     let stays = if large {
         vec![3; 1024 * 1024]
@@ -568,62 +621,45 @@ fn migration_values(adopt: bool, large: bool) {
     assert_eq!(db.get(b"z").unwrap(), Some(moves.clone()));
     let before_migration = db.snapshot();
     assert_eq!(before_migration.get(b"z").unwrap(), Some(moves.clone()));
-    let network = Network::default();
-    let admin = |operation, payload: Vec<u8>| {
-        control::decode_outcome(
-            &manager
-                .connection
-                .call(&network, operation, &payload)
-                .unwrap(),
-        )
-        .unwrap()
-    };
-    let nonce = TxnId {
-        client: 901,
-        sequence: 1,
-    };
-    admin(
-        control::ADMIN_BEGIN,
-        control::encode_begin(&control::Begin {
-            nonce,
-            table_name: b"default".to_vec(),
-            lo: b"m".to_vec(),
-            hi: None,
-            source: 0,
-            destination: 1,
-        })
-        .unwrap(),
-    );
-    let end = Instant::now() + Duration::from_secs(40);
-    loop {
-        let (_, outcome) = admin(control::ADMIN_POLL, control::encode_nonce(nonce).unwrap());
-        if outcome == 1 {
-            break;
-        }
-        assert_eq!(outcome, 0);
-        if Instant::now() >= end {
-            let page = mako_runtime::manager::inspection::Page {
-                after: 0,
-                limit: 10,
-            };
-            let status = manager.call(
-                mako_runtime::manager::inspection::MIGRATIONS,
-                &mako_runtime::wire::encode(&page).unwrap(),
-            );
-            panic!(
-                "migration deadline: {:?}",
-                mako_runtime::wire::decode::<mako_runtime::manager::inspection::MigrationPage>(
-                    &status
-                )
-            );
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let mut buffered = before_migration.raw_iterator();
+    buffered.seek_to_last();
+    assert_eq!(buffered.value(), Some(moves.as_slice()));
+    let earlier = before_migration.timestamp().unwrap();
+    move_suffix(&manager);
+    assert!(!buffered.valid());
+    assert_eq!(buffered.status().unwrap_err().kind(), ErrorKind::TryAgain);
+    drop(buffered);
     assert_eq!(
         before_migration.get(b"z").unwrap_err().kind(),
         ErrorKind::TryAgain
     );
     assert_eq!(db.get(b"z").unwrap(), Some(moves.clone()));
+    // A fresh lease for the old HLC can still read the unmoved prefix,
+    // but the new grant never claims to contain the source's old rows.
+    let prior = db.snapshot_at(earlier).unwrap();
+    assert_eq!(prior.get(b"a").unwrap(), Some(stays));
+    assert_eq!(
+        prior.get(b"z").unwrap_err().kind(),
+        ErrorKind::SnapshotTooOld
+    );
+    let mut paged = prior.raw_iterator();
+    paged.seek_to_first();
+    assert!(!paged.valid());
+    assert_eq!(
+        paged.status().unwrap_err().kind(),
+        ErrorKind::SnapshotTooOld
+    );
+    drop(paged);
+    for mode in [IteratorMode::Start, IteratorMode::End] {
+        let mut it = prior.iterator(mode);
+        assert_eq!(
+            it.next().unwrap().unwrap_err().kind(),
+            ErrorKind::SnapshotTooOld
+        );
+        assert!(it.next().is_none());
+    }
+    let copied = db.snapshot();
+    assert_eq!(copied.get(b"z").unwrap(), Some(moves.clone()));
     let tx = db.transaction();
     tx.put(b"a", &local_value).unwrap();
     tx.put(b"z", &remote_value).unwrap();
@@ -644,6 +680,8 @@ fn migration_values(adopt: bool, large: bool) {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(reverse, rows.into_iter().rev().collect::<Vec<_>>());
+    assert_eq!(copied.get(b"z").unwrap(), Some(moves));
+    drop((copied, prior));
     drop(db);
     // A retained closed migration node must not retain the metadata worker's
     // database. Reopening also proves shutdown released the native file lock.
@@ -1152,6 +1190,11 @@ fn embedded_shards_discover_new_members_and_hold_removal_until_transactions_fini
 #[path = "native/layout.rs"]
 mod layout;
 
+#[path = "support/history.rs"]
+mod retention;
+#[path = "native/sharded_history.rs"]
+mod sharded_history;
+
 #[path = "native/large_values.rs"]
 mod large_values;
 
@@ -1299,9 +1342,19 @@ fn wait_history(
 
 #[test]
 fn history_live_settings_protect_cloned_options_and_persist_the_cutoff() {
+    historical_options(false);
+}
+
+#[test]
+#[cfg(feature = "masstree-engine")]
+fn masstree_pinned_history_reopens_on_both_engines() {
+    historical_options(true);
+}
+
+fn historical_options(masstree: bool) {
     use mako_rocksdb::{HistoryLimit, HistoryWindow, MakoTimestamp};
     let root = Directory::new();
-    let db = open(&root.0, false);
+    let db = open(&root.0, masstree);
     let status = db.history_status().unwrap();
     assert_eq!(status.window, HistoryWindow::Seconds(300));
     assert_eq!(status.max_snapshot_age_seconds, 600);
@@ -1359,6 +1412,18 @@ fn history_live_settings_protect_cloned_options_and_persist_the_cutoff() {
     assert_eq!(db.snapshot_at(cut).unwrap().get(b"k").unwrap(), None);
     db.put(b"k", b"reborn").unwrap();
     drop(db);
+    if masstree {
+        let db = open(&root.0, true);
+        assert_eq!(db.history_status().unwrap().cutoff, cut);
+        assert_eq!(db.get(b"k").unwrap(), Some(b"reborn".to_vec()));
+        let snapshot = db.snapshot_at(cut).unwrap();
+        assert_eq!(snapshot.get(b"k").unwrap(), None);
+        let keys: Vec<_> = snapshot
+            .iterator(IteratorMode::End)
+            .map(|kv| kv.unwrap().0.into_vec())
+            .collect();
+        assert_eq!(keys, [b"y".to_vec(), b"x".to_vec()]);
+    }
     let db = open(&root.0, false);
     let status = db.history_status().unwrap();
     assert_eq!(status.cutoff, cut);
@@ -1371,9 +1436,19 @@ fn history_live_settings_protect_cloned_options_and_persist_the_cutoff() {
 
 #[test]
 fn history_expiry_revokes_buffered_iterators_and_idle_snapshots() {
+    expire_snapshots(false);
+}
+
+#[test]
+#[cfg(feature = "masstree-engine")]
+fn masstree_idle_snapshots_and_buffered_iterators_expire() {
+    expire_snapshots(true);
+}
+
+fn expire_snapshots(masstree: bool) {
     use mako_rocksdb::HistoryWindow;
     let root = Directory::new();
-    let mut opts = options(false);
+    let mut opts = options(masstree);
     opts.set_history_window(HistoryWindow::Seconds(0));
     opts.set_max_snapshot_age_seconds(3600);
     let db = DB::open(&opts, &root.0).unwrap();
@@ -1451,41 +1526,63 @@ fn history_expiry_revokes_buffered_iterators_and_idle_snapshots() {
 }
 
 #[test]
-fn history_window_rejected_for_several_shards_before_creating_a_database() {
-    use mako_rocksdb::HistoryWindow;
-    let root = Directory::new();
-    let peers = addresses(2)
-        .into_iter()
-        .enumerate()
-        .map(|(i, a)| (i as u32, a))
-        .collect();
-    let mut cfg = config(&root.0, 0, &peers, false, false);
-    for window in [
-        HistoryWindow::Seconds(0),
-        HistoryWindow::Seconds(300),
-        HistoryWindow::KeepAll,
+fn sharded_history_validates_before_creating_a_database_and_accepts_each_window() {
+    use mako_rocksdb::{HistoryOptions, HistoryWindow};
+    let fresh_config = |root: &Path| {
+        let peers = addresses(2)
+            .into_iter()
+            .enumerate()
+            .map(|(i, a)| (i as u32, a))
+            .collect();
+        config(root, 0, &peers, false, false)
+    };
+    for invalid in [
+        HistoryOptions {
+            window: Some(HistoryWindow::Seconds(u64::MAX)),
+            ..Default::default()
+        },
+        HistoryOptions {
+            max_snapshot_age_seconds: Some(0),
+            ..Default::default()
+        },
     ] {
+        let root = Directory::new();
+        let mut cfg = fresh_config(&root.0);
         let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
             unreachable!()
         };
-        history.window = Some(window);
-        let e = DB::open_config(cfg.clone())
-            .err()
-            .expect("refuse explicit window");
+        *history = invalid;
+        let e = DB::open_config(cfg).err().expect("refuse invalid settings");
         assert_eq!(e.kind(), ErrorKind::InvalidArgument);
-        assert!(e.to_string().contains("several shards"), "{e}");
+        assert!(
+            e.to_string().contains(invalid.validate(true).unwrap_err()),
+            "{e}"
+        );
         assert_eq!(std::fs::read_dir(&root.0).unwrap().count(), 0);
     }
-    let db = open_config(config(&root.0, 0, &peers, false, false));
-    assert_eq!(db.history_status().unwrap().window, HistoryWindow::KeepAll);
-    assert_eq!(
-        db.set_history_window(HistoryWindow::Seconds(1))
-            .unwrap_err()
-            .kind(),
-        ErrorKind::InvalidArgument
-    );
-    db.set_max_snapshot_age_seconds(3600).unwrap();
-    assert_eq!(db.history_status().unwrap().max_snapshot_age_seconds, 3600);
+    for window in [
+        Some(HistoryWindow::Seconds(0)),
+        Some(HistoryWindow::Seconds(300)),
+        Some(HistoryWindow::KeepAll),
+        None,
+    ] {
+        let root = Directory::new();
+        let mut cfg = fresh_config(&root.0);
+        let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
+            unreachable!()
+        };
+        history.window = window;
+        let db = open_config(cfg);
+        assert_eq!(
+            db.history_status().unwrap().window,
+            window.unwrap_or(HistoryWindow::Seconds(300))
+        );
+        db.set_history_window(HistoryWindow::Seconds(1)).unwrap();
+        db.set_max_snapshot_age_seconds(3600).unwrap();
+        let s = db.history_status().unwrap();
+        assert_eq!(s.window, HistoryWindow::Seconds(1));
+        assert_eq!(s.max_snapshot_age_seconds, 3600);
+    }
 }
 
 #[test]

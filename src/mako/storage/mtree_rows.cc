@@ -231,6 +231,31 @@ void discard(mt_write *node) noexcept {
     node = next;
   }
 }
+
+// Under the row latch, detach only the tail *after* the first committed
+// version at or before the floor. The floor need not be a version time.
+mt_write *prune(mt_row *r, mt_timestamp floor) noexcept {
+  if (!floor.origin || !r->has_history)
+    return nullptr;
+  auto *link = &r->history;
+  // Unversioned local scratch (origin zero) is not a distributed anchor.
+  if (r->commit_time.timestamp > floor && (*link)->commit_time.timestamp.origin) {
+    if (!(floor > r->pruned_through))
+      return nullptr;
+    while (*link) {
+      auto *node = *link;
+      if (!node->commit_time.timestamp.origin)
+        break;
+      link = &node->previous;
+      if (!(node->commit_time.timestamp > floor))
+        break;
+    }
+  }
+  r->pruned_through = std::max(r->pruned_through, floor);
+  auto *tail = std::exchange(*link, nullptr);
+  r->has_history = r->history != nullptr;
+  return tail;
+}
 } // namespace
 extern "C" mt_status mako_row_budget_create(uint64_t maximum,
                                             mt_row_budget **out) noexcept {
@@ -390,8 +415,22 @@ extern "C" uint64_t mako_rows_count(const mt_rows *t) noexcept {
   return t->live.load();
 }
 extern "C" void mako_rows_floor(mt_rows *t, mt_timestamp floor) noexcept {
-  std::lock_guard guard(t->floor_mutex);
-  t->floor = std::max(t->floor, floor);
+  {
+    std::lock_guard guard(t->floor_mutex);
+    if (!(floor > t->floor))
+      return;
+    t->floor = floor;
+  }
+  // Called by the collector outside admission. Include cold rows. Table
+  // ownership pins the append-only list and its immutable next links.
+  for (auto *r = t->first.load(std::memory_order_acquire); r; r = r->next) {
+    mt_write *tail;
+    {
+      std::lock_guard guard(r->mutex);
+      tail = prune(r, floor);
+    }
+    discard(tail);
+  }
 }
 
 extern "C" mt_status mako_row_read(mt_rows *t, mt_row *r, uint32_t owner,
@@ -412,8 +451,9 @@ extern "C" mt_status mako_row_read(mt_rows *t, mt_row *r, uint32_t owner,
     auto time = r->commit_time;
     if (v) {
       auto previous = r->history;
-      while (time.timestamp.origin && time.epoch != v->term && time.epoch < 10 &&
-             time.timestamp > v->stable[time.epoch]) {
+      while (time.timestamp > v->through ||
+             (time.timestamp.origin && time.epoch != v->term && time.epoch < 10 &&
+              time.timestamp > v->stable[time.epoch])) {
         if (!previous)
           return MT_ERR_BUSY;
         value = previous->value.ptr;
@@ -654,23 +694,7 @@ extern "C" mt_status mako_row_install(mt_rows *t, mt_row *r, uint32_t owner, mt_
   }
   mt_timestamp floor;
   { std::lock_guard guard(t->floor_mutex); floor = t->floor; }
-  // Retain exactly the history prefix authorized by the visibility floor.
-  if (r->has_history) {
-    if (floor.origin && r->history->commit_time.timestamp < floor) {
-      discard(std::exchange(r->history, nullptr));
-    } else if (floor > r->pruned_through) {
-      auto *link = &r->history;
-      while (*link) {
-        if ((*link)->commit_time.timestamp < floor) {
-          discard(std::exchange(*link, nullptr));
-          break;
-        }
-        link = &(*link)->previous;
-      }
-    }
-    r->has_history = r->history != nullptr;
-  }
-  r->pruned_through = std::max(r->pruned_through, floor);
+  discard(prune(r, floor));
   return MT_OK;
 }
 extern "C" mt_status mako_row_unlock(mt_rows *t, mt_row *r, uint32_t owner,
@@ -700,7 +724,7 @@ extern "C" void mako_row_key(const mt_row *r, const unsigned char **p,
 }
 
 extern "C" uint64_t mako_rows_abi(void) noexcept {
-  return (UINT64_C(6) << 48) | (uint64_t(sizeof(mt_row_view)) << 32) |
+  return (UINT64_C(7) << 48) | (uint64_t(sizeof(mt_row_view)) << 32) |
          (uint64_t(alignof(mt_row_view)) << 24) |
          (uint64_t(sizeof(mt_visibility)) << 8) |
          uint64_t(alignof(mt_visibility));

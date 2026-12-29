@@ -51,6 +51,7 @@ impl GroupOptions {
         for app in applications {
             options.masstree = app.masstree;
             options.max_transactions = app.max_transactions;
+            options.history = app.history;
             let directory = self.root.join("databases").join(app.id.to_string());
             let config = DB::raw_config(
                 &options,
@@ -79,6 +80,9 @@ pub struct ApplicationOptions {
     pub column_families: Vec<String>,
     pub masstree: bool,
     pub max_transactions: u32,
+    /// This member's startup defaults. Live changes use its DB handle and
+    /// follow its own ordered commands across restart and election.
+    pub history: crate::HistoryOptions,
 }
 
 impl ApplicationOptions {
@@ -90,6 +94,7 @@ impl ApplicationOptions {
             column_families: Vec::new(),
             masstree: defaults.masstree,
             max_transactions: defaults.max_transactions,
+            history: defaults.history,
         }
     }
 }

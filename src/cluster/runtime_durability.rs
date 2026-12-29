@@ -7,6 +7,20 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// Identify the immutable destination receipt in a committed participant
+/// KV record. A reservation, a failed attempt or a source cleanup does not
+/// establish an ownership generation's historical read boundary.
+pub fn final_copy_generation(owner: u32, value: &[u8]) -> Option<u64> {
+    use crate::durable_participant::codec::{decode, Operation};
+    let record = crate::durable_kv::decode_record(value).ok()?;
+    match decode(record).ok()? {
+        Operation::Complete { plan, cleanup: false } if plan.destination == owner => {
+            Some(plan.generation)
+        }
+        _ => None,
+    }
+}
+
 /// One exclusively owned actor namespace. Its authority token is captured when
 /// opened; another leader/incarnation must never mutate this handle's map.
 pub trait MetadataKv: Send {

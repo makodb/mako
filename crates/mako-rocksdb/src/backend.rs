@@ -15,12 +15,25 @@ pub enum PinnedSnapshot {
 }
 
 impl PinnedSnapshot {
-    pub fn check(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
+    pub(crate) fn check_registration(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
         match self {
             Self::Custom { boundary, check } => {
                 check()?;
                 Ok(*boundary)
             }
+            #[cfg(feature = "rocksdb-engine")]
+            Self::Native(lease) => {
+                lease
+                    .check_registration()
+                    .map_err(crate::runtime::convert)?;
+                Ok(lease.boundary())
+            }
+        }
+    }
+
+    pub fn check(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
+        match self {
+            Self::Custom { .. } => self.check_registration(),
             #[cfg(feature = "rocksdb-engine")]
             Self::Native(lease) => {
                 lease.check().map_err(crate::runtime::convert)?;
@@ -92,7 +105,7 @@ pub trait Backend: Send + Sync {
     fn ready(&self) -> bool {
         true
     }
-    /// Capture a relaxed HLC and routing generation without retaining a lane.
+    /// Capture an HLC and routing generation without retaining a lane.
     /// A later read must recheck authority and reject a changed generation.
     fn snapshot(&self) -> Result<sto_core::protocol::wire::ReadSnapshot> {
         Err(crate::Error::unsupported("snapshots unavailable"))
@@ -127,7 +140,7 @@ pub trait Session: Send {
     }
     /// Keep the lease for the entire attempt, including an idle reader.
     fn bind_snapshot(&mut self, pin: &PinnedSnapshot) -> Result<()> {
-        self.set_read_snapshot(pin.check()?)
+        self.set_read_snapshot(pin.check_registration()?)
     }
     /// Select committed versions at or below this HLC. This mode rejects writes
     /// and finishes only through rollback. It does not record OCC dependencies.

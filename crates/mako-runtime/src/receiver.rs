@@ -119,6 +119,20 @@ impl ParticipantService {
                         ));
                         continue;
                     }
+                    if let Some(Message::SnapshotPin {
+                        owner,
+                        timestamp,
+                        action,
+                    }) = &work.message
+                    {
+                        let pin = store.remote_snapshot(*owner, *timestamp, *action);
+                        (work.respond)(Reply::SnapshotPin {
+                            owner: store.owner,
+                            timestamp: *timestamp,
+                            pin,
+                        });
+                        continue;
+                    }
                     if let Some(Message::History { owner, change }) = &work.message {
                         let status = if *owner == store.owner {
                             store.log.history(*change)
@@ -598,7 +612,7 @@ impl Transport for LocalTransport {
             .map_err(|_| Error::new(ErrorCode::Transport, "local participant deadline elapsed"))
     }
 }
-fn fresh_lease() -> Result<u64> {
+pub(crate) fn fresh_lease() -> Result<u64> {
     use std::io::Read;
     let mut bytes = [0; 8];
     std::fs::File::open("/dev/urandom")
@@ -823,6 +837,9 @@ impl RunningShard {
                                 "gateway is not configured",
                             )));
                         }
+                    }
+                    Message::Capture { owner, payload } if owner == store.owner => {
+                        crate::migration::capture(owner, payload, respond);
                     }
                     Message::Migration {
                         owner,
