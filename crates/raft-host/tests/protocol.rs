@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+#[path = "support/retention.rs"]
+mod retention;
+
 fn change(host: &Host, request: MembershipChange) -> raft_host::Proposal {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -578,6 +581,8 @@ struct Machine {
     fail: AtomicBool,
     block_apply: AtomicBool,
     pause_checkpoint: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    pause_seal: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    fail_seal: AtomicBool,
 }
 impl Machine {
     fn open(path: PathBuf) -> Arc<Self> {
@@ -593,6 +598,8 @@ impl Machine {
             fail: AtomicBool::new(false),
             block_apply: AtomicBool::new(false),
             pause_checkpoint: Mutex::new(None),
+            pause_seal: Mutex::new(None),
+            fail_seal: AtomicBool::new(false),
         })
     }
     fn bytes(&self) -> Vec<u8> {
@@ -665,6 +672,16 @@ impl StateMachine for Machine {
         // A large immutable native file exercises transfer beyond one frame.
         if self.path.join("large-file").exists() {
             fs::copy(self.path.join("large-file"), destination.join("large-file")).map_err(err)?;
+        }
+        Ok(())
+    }
+    fn seal_checkpoint(&self, _: &Path, _: Position, _: [u8; 32]) -> Result<(), String> {
+        let pause = self.pause_seal.lock().take();
+        if let Some(receiver) = pause {
+            receiver.recv_timeout(Duration::from_secs(20)).map_err(err)?;
+        }
+        if self.fail_seal.load(Ordering::SeqCst) {
+            return Err("injected checkpoint seal failure".into());
         }
         Ok(())
     }
@@ -1277,10 +1294,19 @@ fn isolated_stale_leader_cannot_commit_or_serve_reads_and_heals() {
     old.read_barrier(old_term, Duration::from_secs(10)).unwrap();
     old.set_isolated(true);
     let uncertain = old.propose(old_term, b"must-not-apply".to_vec()).unwrap();
+    let discarded = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observe = || {
+        let count = discarded.clone();
+        uncertain.on_discard(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+    };
+    observe();
     assert_eq!(
         uncertain.wait(Duration::from_millis(250)),
         ProposalStatus::Unknown
     );
+    assert_eq!(discarded.load(std::sync::atomic::Ordering::SeqCst), 0);
     let replacement = leader(&hosts);
     let current = hosts[replacement].as_ref().unwrap();
     let new_term = current.status().term;
@@ -1304,6 +1330,9 @@ fn isolated_stale_leader_cannot_commit_or_serve_reads_and_heals() {
     until(|| {
         uncertain.status() == ProposalStatus::Discarded && machines[original].bytes() == b"new-term"
     });
+    until(|| discarded.load(std::sync::atomic::Ordering::SeqCst) == 1);
+    observe(); // Registration after the discard must also run exactly once.
+    assert_eq!(discarded.load(std::sync::atomic::Ordering::SeqCst), 2);
     assert!(matches!(
         old.propose(old_term, b"fenced".to_vec()),
         Err(AdmissionError::NotLeader { .. })

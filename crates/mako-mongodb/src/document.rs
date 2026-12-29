@@ -865,7 +865,6 @@ impl Engine {
                         bootstrap = None;
                     }
                 }
-                self.store.checkpoint_replica()?;
                 if (node.single_voter() || self.store.config_server()) && node.writable_primary() {
                     if let Err(err) = node.sampler.tick(&self.store, &mut worker, &node.limits) {
                         eprintln!("MongoDB query sampling worker failed: {err}");

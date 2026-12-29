@@ -64,6 +64,71 @@ fn uncertain_batch_fences_until_recovery_and_never_acknowledges_unsynced_data() 
         assert_eq!(reopened.state.hard.commit, u64::from(saved));
     }
 }
+
+#[test]
+fn checkpoint_barrier_persists_the_cut_and_its_reference_together() {
+    use raft_store::{base::Op, SnapRef};
+    use std::io;
+
+    // Model the async journal policy. A process exit alone would leave
+    // recently written WAL bytes in the kernel's page cache.
+    struct Async(MemBase);
+    impl Base for Async {
+        fn write(&mut self, ops: &[Op]) -> io::Result<()> {
+            self.0.write(ops)
+        }
+        fn persist(&mut self, ops: &[Op]) -> io::Result<()> {
+            self.write(ops)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+        fn get(&self, key: &[u8]) -> io::Result<Option<Vec<u8>>> {
+            self.0.get(key)
+        }
+        fn scan(&self, prefix: &[u8]) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>> {
+            self.0.scan(prefix)
+        }
+    }
+    let cut = |index| Record {
+        snapshot: Some(SnapRef {
+            index,
+            term: 1,
+            image: Some(format!("{index}-1.img")),
+            keep: true,
+        }),
+        ..Record::default()
+    };
+    for succeeds in [false, true] {
+        let base = MemBase::new();
+        let mut log = Journal::create(Box::new(Async(base.clone())), &ID, b"local").unwrap();
+        log.persist(record(1, 1, b"one")).unwrap();
+        log.persist(cut(1)).unwrap();
+        log.persist(record(2, 2, b"two")).unwrap();
+        log.persist(record(3, 2, b"uncommitted")).unwrap();
+        log.flush().unwrap();
+        log.persist(cut(2)).unwrap();
+        base.set_budget(Some(u64::from(succeeds)));
+        assert_eq!(log.checkpoint_barrier().is_ok(), succeeds);
+        base.crash();
+        if !succeeds {
+            // The base is writable again, but this journal is fenced.
+            assert!(log.persist(record(4, 4, b"unsafe")).is_err());
+            assert!(log.checkpoint_barrier().is_err());
+        }
+        let recovered = Journal::open(Box::new(base), &ID, b"local").unwrap();
+        let index = if succeeds { 2 } else { 1 };
+        assert_eq!(recovered.state.snap_index, index);
+        assert_eq!(recovered.state.image, Some(format!("{index}-1.img")));
+        assert_eq!(recovered.state.hard.commit, 2);
+        let entries = [
+            (1, encode_command(Some(b"two"))),
+            (1, encode_command(Some(b"uncommitted"))),
+        ];
+        assert_eq!(recovered.state.entries, entries[(index - 1) as usize..]);
+    }
+}
+
 #[test]
 fn malformed_records_cannot_change_authority_or_committed_history() {
     let base = MemBase::new();

@@ -3,7 +3,7 @@
 use super::{
     engine, storage, wire, Error, ErrorCode, Index, JournalPlacement, Mode, Position, Result,
 };
-use crate::application::{self, metadata_key};
+use crate::application::{self, receipt_key};
 use mako_storage_api::PersistentApplication;
 use raft_host::{JournalBinding, JournalInspection};
 use std::{io, path::Path};
@@ -27,6 +27,15 @@ pub(super) fn host_error(error: raft_host::HostError) -> Error {
         raft_host::HostError::Storage(reason) => storage(reason),
         raft_host::HostError::Unavailable(reason) => Error::new(ErrorCode::Invalid, reason),
         _ => storage(error),
+    }
+}
+
+pub(crate) fn setting_error(error: raft_host::HostError) -> Error {
+    match error {
+        raft_host::HostError::NotLeader => Error::new(ErrorCode::RouteChanged, "checkpoint setting requires the leader"),
+        raft_host::HostError::Unknown | raft_host::HostError::Timeout =>
+            Error::new(ErrorCode::Unknown, "checkpoint setting outcome unknown"),
+        other => host_error(other),
     }
 }
 
@@ -54,7 +63,7 @@ pub(super) fn receipt(data: &Evidence, index: u64) -> Result<(u64, [u8; 32])> {
         return Ok((0, [0; 32]));
     }
     let stored = data.fingerprint(index).map_err(data_error)?;
-    let key = metadata_key(1, &index)?;
+    let key = receipt_key(index);
     let bytes = data
         .metadata(&key)
         .map_err(data_error)?
@@ -68,8 +77,16 @@ pub(super) fn receipt(data: &Evidence, index: u64) -> Result<(u64, [u8; 32])> {
 
 /// Compare the common prefix of a composite checkpoint and its member.
 /// Keep the per-entry representation here with the single-entry lookup.
-pub(super) fn verify_overlap(data: &Evidence, image: &Index, id: u64) -> Result<()> {
+pub(super) fn verify_overlap(data: &Evidence, frozen: &Evidence, image: &Index, id: u64,
+    journal: &JournalInspection) -> Result<()> {
     let applied = data.position().map_err(data_error)?;
+    if applied.index != 0 && applied.index < image.base {
+        let head = Head::read(data)?;
+        if !journal.replacing(id, head.position, head.digest)
+            && !frozen.continues(applied, head.digest).map_err(data_error)? {
+            return Err(corrupt(format!("database {id} journal checkpoint history mismatch")));
+        }
+    }
     for (&i, &expected) in image.fingerprints.range(..=applied.index) {
         if receipt(data, i)? != expected {
             return Err(corrupt(format!(
@@ -96,7 +113,7 @@ impl Head {
         let application = data
             .metadata(&[0])
             .map_err(data_error)?
-            .map(|v| application::decode_head(&v))
+            .map(|v| application::decode_head(&v).map(|head| head.0))
             .transpose()
             .map_err(corrupt)?
             .unwrap_or_default();
@@ -144,7 +161,17 @@ impl Head {
                 if image.initial_state_id().map_err(data_error)? != journal.initial_state() {
                     return Err(corrupt("journal checkpoint baseline mismatch"));
                 }
-                Ok(move |index| receipt(&image, index))
+                Ok(move |index| {
+                    if index != 0 && index < p.index {
+                        let at = sto_rocksdb::Position { index, term: self.position.term };
+                        if !journal.replacing(0, self.position, self.digest)
+                            && !image.continues(at, self.digest).map_err(data_error)? {
+                            return Err(corrupt("journal history mismatch before checkpoint"));
+                        }
+                        return Ok((at.term, self.digest));
+                    }
+                    receipt(&image, index)
+                })
             },
             journal_error,
         )
@@ -286,6 +313,7 @@ pub(super) fn bind(
     application: &dyn PersistentApplication,
     owner: u32,
     identity: &[u8],
+    single: bool,
 ) -> Result<JournalBinding> {
     let id = application.database_id().map_err(engine)?;
     if let Some(binding) = checked {
@@ -310,8 +338,14 @@ pub(super) fn bind(
     }
     let seed = application.initial_state_id().map_err(engine)?;
     let journal = inspect_journal(mode, placement, seed, &id)?;
-    let index = Index::from_metadata(application.metadata().map_err(engine)?, p, owner, sync)
-        .map_err(corrupt)?;
+    let index = Index::from_metadata(
+        application.metadata().map_err(engine)?,
+        p,
+        owner,
+        sync,
+        single,
+    )
+    .map_err(corrupt)?;
     let lookup = |index_number| {
         index
             .fingerprints

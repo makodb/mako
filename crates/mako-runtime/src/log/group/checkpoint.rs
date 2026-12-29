@@ -116,6 +116,7 @@ pub(super) fn inspect_cut(
     catalog: [u8; 32],
     data: &BTreeMap<u64, sto_rocksdb::recovery::Inspection>,
     local: &mut BTreeMap<u64, Position>,
+    journal: &raft_host::JournalInspection,
 ) -> wire::Result<()> {
     let cut = Cut::read(path)?;
     cut.check(catalog, p, Position::default(), local)
@@ -136,11 +137,12 @@ pub(super) fn inspect_cut(
             crate::application::Position::from(member.position).into(),
             0,
             true,
+            true, // Each catalog member is a separate single-owner database.
         )
         .map_err(ownership::corrupt)?;
         member.verify(&index, false).map_err(ownership::corrupt)?;
         if let Some(current) = data.get(&member.id) {
-            ownership::verify_overlap(&current.evidence, &index, member.id)?;
+            ownership::verify_overlap(&current.evidence, &evidence, &index, member.id, journal)?;
         }
         local.insert(member.id, member.position);
     }
@@ -148,6 +150,36 @@ pub(super) fn inspect_cut(
 }
 
 impl Machine {
+    fn captured_cut(&self, path: &Path, p: Position) -> Result<Cut, String> {
+        let cut = Cut::read(path).map_err(|e| e.to_string())?;
+        let local = self.states.keys().map(|&id| (id, Position::default())).collect();
+        cut.check(self.catalog, p, Position::default(), &local)?;
+        Ok(cut)
+    }
+
+    pub(super) fn for_cut(&self, path: &Path, p: Position,
+        visit: impl Fn(&crate::log::State, &Path, Position, [u8; 32]) -> Result<(), String>) -> Result<(), String> {
+        for member in self.captured_cut(path, p)?.members {
+            visit(&self.states[&member.id], &image(path, member.id), member.position, member.prefix)?;
+        }
+        Ok(())
+    }
+
+    // The cursor may have advanced since capture. Check every private image
+    // against the frozen catalog and its still-retained working boundary.
+    pub(super) fn validate_capture(&self, path: &Path, p: Position) -> Result<(), String> {
+        for member in self.captured_cut(path, p)?.members {
+            let state = &self.states[&member.id];
+            let index = state.checkpoint_index(&image(path, member.id), member.position)
+                .map_err(|e| e.to_string())?;
+            if index.base != member.position.index {
+                return Err(format!("database {} has an unsealed checkpoint receipt", member.id));
+            }
+            member.verify(&index, false)?;
+            member.verify(&state.index.lock(), true)?;
+        }
+        Ok(())
+    }
     pub(super) fn capture(&self, path: &Path, p: Position) -> Result<(), String> {
         let cursor = self.cursor.lock();
         if p != cursor.position || cursor.local.keys().ne(self.states.keys()) {
@@ -193,10 +225,11 @@ impl Machine {
                 .map_err(ownership::corrupt)?;
             let current = state.index.lock();
             let common = current.position.index.min(member.position.index);
-            if !checkpoint
+            let first = checkpoint.base.max(current.base).max(1);
+            if first <= common && !checkpoint
                 .fingerprints
-                .range(..=common)
-                .eq(current.fingerprints.range(..=common))
+                .range(first..=common)
+                .eq(current.fingerprints.range(first..=common))
             {
                 return Err(ownership::corrupt(format!(
                     "database {} diverges from checkpoint",
@@ -374,7 +407,7 @@ mod tests {
     #[test]
     fn group_checkpoint_keeps_live_rows_and_completed_digests_separate() {
         use crate::application::tests::{commit_records, transaction};
-        use crate::log::{group::envelope, JournalCommand};
+        use crate::log::{group::envelope, JournalCommand, Operation, Stamp, COMMAND_VERSION};
         use sto_core::protocol::redo::Row;
 
         let root = tempfile::tempdir().unwrap();
@@ -401,10 +434,14 @@ mod tests {
         for (i, (id, record)) in commands.into_iter().enumerate() {
             let sequence = i as u64 + 1;
             let body = wire::encode(&JournalCommand {
-                version: 2,
+                version: COMMAND_VERSION,
                 incarnation: 1,
                 sequence,
-                record,
+                stamp: Stamp {
+                    now_ms: sequence,
+                    ..Default::default()
+                },
+                operation: Operation::Record(Box::new(record)),
             })
             .unwrap();
             // Simulate a proposal whose waiter timed out before apply.
@@ -424,10 +461,14 @@ mod tests {
         // A lost waiter on the old leader can also be overtaken by a
         // snapshot, with no per-command apply to release the Prepare.
         let pending = wire::encode(&JournalCommand {
-            version: 2,
+            version: COMMAND_VERSION,
             incarnation: 1,
             sequence: 3,
-            record: prepare.clone(),
+            stamp: Stamp {
+                now_ms: 3,
+                ..Default::default()
+            },
+            operation: Operation::Record(Box::new(prepare.clone())),
         })
         .unwrap();
         let state = &target.states[&7];

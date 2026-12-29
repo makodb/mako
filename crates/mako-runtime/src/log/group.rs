@@ -136,6 +136,20 @@ impl StateMachine for Machine {
     fn create_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         self.capture(path, p)
     }
+    fn seal_checkpoint(&self, path: &Path, p: Position, _shared: [u8; 32]) -> std::result::Result<(), String> {
+        // The host seals the shared log. Each database has its own dense
+        // sequence of routed entries and a separate prefix in the catalog.
+        self.for_cut(path, p, |state, directory, at, prefix| state.seal_checkpoint(directory, at, prefix))
+    }
+    fn validate_frozen(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
+        self.validate_capture(path, p)
+    }
+    fn install_keys(&self) -> std::result::Result<Vec<[u8; 32]>, String> {
+        self.states.iter().filter_map(|(&id, state)| state.install_key(id).transpose()).collect()
+    }
+    fn checkpoint_committed(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
+        self.for_cut(path, p, |state, directory, at, _| state.checkpoint_committed(directory, at))
+    }
     fn validate_origin(&self, _: &Path, _: Position, origin: [u8; 32]) -> std::result::Result<(), String> {
         if origin != self.catalog {
             return Err("group checkpoint origin differs from the local catalog".into());
@@ -203,7 +217,7 @@ pub(crate) fn inspect(
     let mut local: BTreeMap<_, _> = ids.keys().map(|&id| (id, Position::default())).collect();
     let mut first = 1;
     if let Some((p, directory)) = log.checkpoint() {
-        checkpoint::inspect_cut(directory, p, catalog, data, &mut local)?;
+        checkpoint::inspect_cut(directory, p, catalog, data, &mut local, &log)?;
         first = p
             .index
             .checked_add(1)
@@ -224,11 +238,7 @@ pub(crate) fn inspect(
         pos.term = p.term;
         if applied.get(&id).is_some_and(|head| pos.index <= head.index) {
             let evidence = &data[&id].evidence;
-            let previous = if entry.data().is_none() {
-                ownership::receipt(evidence, pos.index - 1)?.1
-            } else {
-                [0; 32]
-            };
+            let previous = ownership::receipt(evidence, pos.index - 1)?.1;
             if ownership::receipt(evidence, pos.index)? != (p.term, entry.fingerprint(p, previous))
             {
                 return Err(corrupt(format!(
@@ -300,6 +310,7 @@ pub(crate) fn start(
         Some(_) => return Err(corrupt("group journal database IDs changed during open")),
     };
     let machine = prepare(catalog, applications)?;
+    let expiry = session::Timer::start(applications.values().map(|app| &app.handle.store.log))?;
     let (host, group) = Driver::start(config, seed, machine.clone(), journal, binding)?;
     let result = applications.iter().try_for_each(|(&id, app)| {
         if let Some(raft) = host.raft() {
@@ -326,6 +337,7 @@ pub(crate) fn start(
                 group,
                 scope: Scope::Database(id),
                 flusher: Mutex::new(flusher),
+                expiry: Mutex::new(Some(expiry.clone())),
             })
             .map_err(|_| storage("database log already started"))
     });

@@ -11,6 +11,10 @@ use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::distributed::DistributedTerm;
 use sto_core::clock::MakoTimestamp;
+#[path = "support/session_recovery.rs"]
+mod session_recovery;
+#[path = "support/local_sessions.rs"]
+mod sessions;
 fn target() -> Target {
     Target {
         owner: 0,
@@ -24,8 +28,15 @@ fn target() -> Target {
         },
     }
 }
-fn start(root: &Path, create: bool) -> (Arc<LocalLog>, Arc<Store>) {
-    let schema = Schema::new(
+fn attach(store: &Arc<Store>, create: bool) -> Arc<Schema> {
+    let mut w = store.database.worker().unwrap();
+    let table = store.open(&mut w, target().access.table, 1).unwrap();
+    if create {
+        let mut tx = w.begin().unwrap();
+        tx.put(&table.tree, b"bootstrap", b"seed").unwrap();
+        tx.commit().unwrap();
+    }
+    Schema::new(
         vec![TableSpec {
             id: 1,
             name: "rows".into(),
@@ -36,32 +47,32 @@ fn start(root: &Path, create: bool) -> (Arc<LocalLog>, Arc<Store>) {
         1,
         0,
     )
-    .unwrap();
+    .unwrap()
+}
+fn local_config(root: &Path, create: bool) -> raft_host::LocalConfig {
+    raft_host::LocalConfig {
+        initial_state: [0; 32],
+        group: 77,
+        directory: root.join("log"),
+        create,
+        sync_writes: true,
+    }
+}
+fn start(root: &Path, create: bool) -> (Arc<LocalLog>, Arc<Store>) {
+    start_with_sync(root, create, true)
+}
+fn start_with_sync(root: &Path, create: bool, sync_writes: bool) -> (Arc<LocalLog>, Arc<Store>) {
     let log = LocalLog::new(Duration::from_secs(5)).unwrap();
     let store = Store::with_engine(
         0,
         false,
         log.clone(),
-        mako_storage_rocksdb::database(root.join("data"), 0, true).unwrap(),
+        mako_storage_rocksdb::database(root.join("data"), 0, sync_writes).unwrap(),
     )
     .unwrap();
-    {
-        let mut w = store.database.worker().unwrap();
-        let table = store.open(&mut w, target().access.table, 1).unwrap();
-        if create {
-            let mut tx = w.begin().unwrap();
-            tx.put(&table.tree, b"bootstrap", b"seed").unwrap();
-            tx.commit().unwrap();
-        }
-    }
+    let schema = attach(&store, create);
     log.start_engine(
-        raft_host::LocalConfig {
-            initial_state: [0; 32],
-            group: 77,
-            directory: root.join("log"),
-            create,
-            sync_writes: true,
-        },
+        raft_host::LocalConfig { sync_writes, ..local_config(root, create) },
         &store,
         schema,
         b"checkpoint fixture".to_vec(),
@@ -98,6 +109,58 @@ fn stop(log: Arc<LocalLog>, store: Arc<Store>) {
     log.shutdown();
     drop(store);
     drop(log);
+}
+
+#[test]
+fn automatic_truncation_bounds_metadata_over_many_overwrites() {
+    let root = tempfile::tempdir().unwrap();
+    let (log, store) = start_with_sync(root.path(), true, false);
+    let mut writer = client();
+    let mut worker = store.database.worker().unwrap();
+    let mut last_cut = 0;
+    for batch in 0..4u64 {
+        log.set_checkpoint_bytes(32768).unwrap();
+        for i in 0..256u64 {
+            let value = (batch * 256 + i).to_be_bytes();
+            writer.run(store.clone(), &mut worker, |tx| {
+                tx.mutate(&target(), Mutation::Put, b"hot", &value).map(drop)
+            }).unwrap();
+        }
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while log.status().unwrap().checkpoint.index <= last_cut {
+            assert!(std::time::Instant::now() < until, "{:?}", log.status());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Order a low threshold to drain even the last partial interval.
+        log.set_checkpoint_bytes(1).unwrap();
+        let through = log.status().unwrap().applied;
+        loop {
+            let s = log.status().unwrap();
+            assert!(s.failure.is_none() && s.log.checkpoint_error.is_none(), "{s:?}");
+            if s.checkpoint == through && !s.log.checkpointing {
+                assert_eq!(s.log.retained_bytes, 0);
+                break;
+            }
+            assert!(std::time::Instant::now() < until, "{s:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(through.index >= last_cut + 1024);
+        last_cut = through.index;
+        assert_eq!(sessions::metadata(&store, 1), 1);
+        assert_eq!(sessions::metadata(&store, 2), 1);
+        assert_eq!(sessions::metadata(&store, 4), 1);
+        assert_eq!(sessions::metadata(&store, 6), 1);
+    }
+    drop(worker);
+    stop(log, store);
+    let (log, store) = start_with_sync(root.path(), false, false);
+    let status = log.status().unwrap();
+    assert_eq!(status.log.checkpoint_bytes, 1);
+    assert_eq!(status.checkpoint.index, last_cut);
+    assert_eq!(status.log.retained_bytes, 0);
+    assert_eq!(sessions::metadata(&store, 1), 1);
+    assert_eq!(get(&store, b"hot").unwrap(), 1023u64.to_be_bytes());
+    stop(log, store);
 }
 
 #[test]
@@ -160,6 +223,7 @@ fn replica_status_reports_recorded_faults_but_not_a_busy_log_gate() {
         worker: 0,
         incarnation: 1,
         attempt: 1,
+        token: [0; 2],
     };
     assert!(store.log.replica_status(0).healthy);
     // Publication runs its effect under the gate that log application, flushes
@@ -204,6 +268,7 @@ fn persistent_log_rejects_a_proposal_from_another_admission_term() {
             worker: 0,
             incarnation: 99,
             attempt: 1,
+            token: [0; 2],
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(2, 0, 1).unwrap(),
@@ -260,6 +325,7 @@ fn restart_recovers_hlc_floor_from_a_transaction_without_user_rows() {
             worker: 0,
             incarnation: 99,
             attempt: 1,
+            token: [0; 2],
         },
         commit_time: CommitTime::new(floor, DistributedTerm::new(123).unwrap()),
         durable: true,

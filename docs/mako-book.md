@@ -1057,8 +1057,63 @@ listener teardown cannot discard Preparing or Prepared work.
 `Transaction::id()` exposes the stable ID. `Client::resolve(store, id)` resolves
 the client's last registered attempt, reads or establishes the authoritative
 decision, and retries completion without running the transaction body again.
-It clears the client's fence only after every participant acknowledges that
-outcome. A missing registration or unavailable authority remains Unknown.
+The client can resume after every participant acknowledges the outcome or
+the database confirms session expiry. If a numbered transaction never reached
+the log, resolving it closes the number there and returns Abort. A start which
+arrives later is refused. An unavailable authority remains Unknown, and so
+does a missing registration of a transaction without a number.
+
+### Numbered transactions
+
+For one database and its replicas, the first transaction opens a session
+through the log. An external gateway also makes one open RPC. Each session
+numbers transactions starting at one. Workers sharing the session may finish
+in any order. A later request acknowledges the contiguous prefix of delivered
+results and unused numbers. The database deletes those results and their
+gateway receipts in the same operation. A retry above the prefix returns the
+saved result or joins the original request. The sequential gateway SDK sends
+the preceding sequence as its prefix. Pipelined clients send their own prefix
+in `Message::NumberedGateway`. A session is named by its ID and a random
+128-bit token from the open reply. Requests with another token, or a bare
+`Message::Gateway` with a session ID, get `SessionExpired`.
+To resume a gateway request, save the key from
+`GatewayClient::session_id()` and its sequence and use `with_identity` with
+that exact request. On reconnect the SDK makes one RPC to recover the original
+group token. It can then retry even a closing request whose reply was lost.
+Gateway `begin` and `commit` still group operations that commit individually.
+
+The gateway server repeats an operation which conflicts, up to 16 times, under
+the same number. Only its final answer is saved.
+
+A session ends after `idle_ms` without a transaction. Asking for a result
+does not extend it. The next new transaction opens another session by
+itself. Only the retry or `resolve` of an earlier transaction reports
+`SessionExpired`. Dropping the last `DB` handle closes its session, except
+during a panic, and so does `mako_client` at the end of its input. Call
+`GatewayClient::close` or `Client::close` in other programs. Closing is
+refused while a transaction has no known result. Dropping a `GatewayClient`
+only disconnects, so that its key can still be resumed.
+
+Use `DB::session_limits` and `DB::set_session_limits`, the corresponding
+gateway methods, or these JSON lines in `mako_client` to read and change the
+limits while the database runs.
+
+```json
+{"op":"session_limits"}
+{"op":"session_limits","limits":{"idle_ms":1800000,"window":128,"max_sessions":4096,"result_bytes":1048576}}
+```
+
+These are the defaults. All four values must be positive. The window can
+reach 65,536. At 128, a stalled number 1 permits numbers 2 through 128.
+`result_bytes` limits the saved results of one session. Beyond it, only
+retries and requests which acknowledge enough results are admitted. One
+result, and those of requests already running, can exceed the limit.
+`SessionBusy` means the session or database cannot admit more work yet.
+Lowering a limit preserves admitted work. Idle expiry frees sessions with
+no running transaction or outstanding decision or completion. The leader
+records expiry through the log. The settings and the highest issued ID
+survive restarts and leader changes. Multiple owners and migration keep their
+existing transaction records and reject changes to these settings.
 
 ## Durability and recovery
 
@@ -1115,8 +1170,9 @@ The common keys are `f` (format version), `a` (exact authority and sync policy),
 `i` (store identity), `h` (term, vote and committed index), `c` (durable transition
 sequence), `s` (snapshot boundary/reference), and `e` followed by a big-endian
 index (entry). Entry values contain a little-endian term and a tagged payload.
-Tag `0` means no-op, `1` precedes application bytes and `2` precedes the
-membership. The founding voter starts with a self vote and a committed term-1
+Tag `0` means no-op, `1` precedes application bytes, `2` precedes the
+membership and `3` precedes the checkpoint threshold in big-endian bytes.
+The founding voter starts with a self vote and a committed term-1
 no-op. Both drivers recover the same terms, receipts, checkpoint and membership
 history.
 
@@ -1164,11 +1220,40 @@ adapter, not a second way to choose transaction outcomes.
 Closing an RPC listener preserves prepared workers in the `Store`. Explicit
 shard shutdown joins those workers and closes their native scopes. Durable
 records survive and must be recovered before serving again. Volatile mode loses
-its state on process shutdown. Terminal journal entries currently have no
-reclamation policy; removing them without a stale-request fence is unsafe.
-Both local and Raft logs trim a covered prefix after durable checkpoint
-publication. Protocol records and receipts remain in that checkpoint until a
-separate safe reclamation protocol exists.
+its state on process shutdown. The [session rules](#numbered-transactions)
+determine which results and gateway receipts must survive a checkpoint.
+
+### Automatic checkpoints and log size
+
+Each server starts a checkpoint after applying 256 MiB of log by default.
+Use `Options::set_checkpoint_bytes` at open or `DB::set_checkpoint_bytes`
+while serving. A database group shares one limit through
+`GroupOptions::checkpoint_bytes` and `DatabaseGroup::set_checkpoint_bytes`.
+The value must be positive. The leader records a change in the log. Omitting
+the option on reopen keeps the saved limit.
+
+The counter includes entry keys, terms, tags and payloads. Physical disk use
+also depends on RocksDB compaction and checkpoint files. Use
+`DB::replica_status` to compare `applied_log_bytes` and `retained_log_bytes`
+with `checkpoint_bytes` and `hard_log_limit_bytes`. The retained count also
+includes unapplied and uncommitted entries. New writes pause at the threshold
+plus the larger of the threshold and 1 MiB. An admitted write can cross that
+limit. The host reserves limited space for internal progress. If preparation
+fails, the server reports `checkpoint_error` and retries without waiting for
+another write. An uncertain journal update requires recovery.
+
+The host freezes the exact applied state. Later writes can proceed while a
+worker validates and syncs that private copy. One journal batch names the
+durable image and removes the covered log prefix. A replica that needs entries
+below the new boundary installs a snapshot and then copies the rest of the log.
+
+Each fingerprint covers the preceding digest, index, term and tagged command.
+The checkpoint keeps one cumulative fingerprint for its prefix. The working
+database drops older fingerprints once the journal durably selects the image.
+Opening checks the data against the journal history. Keep data and journal
+together when restoring a database. Explicit rebuild descriptors are enrolled
+separately so that an older descriptor can still be checked after truncation.
+Each distinct descriptor adds one journal key.
 
 The shared log directory format is `mako-rocks-log/1`. Only the current native
 RocksDB row layout and transaction-journal commands are supported. Retired row
@@ -1182,9 +1267,7 @@ Local logs reclaim obsolete checkpoint generations and abandoned attempts only
 after validating recovered authority or flushing the replacement snapshot
 reference. The current checkpoint remains intact. Raft retirement separately
 waits for outgoing snapshot streams to release their image leases. Both
-transaction adapters use the same native RocksDB checkpoint format. Protocol decisions, receipts and replay fingerprints
-remain retained until a separate stale-request-safe garbage collection protocol
-exists.
+transaction adapters use the same native RocksDB checkpoint format.
 
 ## RocksDB with optional Masstree
 
@@ -1218,8 +1301,9 @@ Let C be the committed log position, A the applied application position and D th
 materialized RocksDB position. Healthy application cuts satisfy D <= A <= C. Direct mode
 keeps D = A; Masstree can have D < A. Each RocksDB batch atomically saves its rows,
 tombstones, logical versions, protocol metadata, receipts, replay identities and
-D. A checkpoint pauses committed publication, flushes D to A, then creates and
-publishes the native RocksDB snapshot before the host trims covered log entries.
+D. A checkpoint pauses committed publication to flush D to A and take a native
+RocksDB snapshot. The host can trim only through that frozen position once it
+has published the image, even if A has advanced in the meantime.
 This includes a saved Complete even if its affine worker has not installed yet.
 
 Recovery loads the RocksDB base and replays the committed log suffix above D.
@@ -1636,9 +1720,13 @@ unavailable authority. An UnknownCommit error carries `transaction_id()` when an
 attempt exists. Save that identity and call `db.resolve(id)` against its
 coordinator. Resolution completes the recorded Commit or Abort at every
 participant and never reruns application code. It also works after reopening
-the coordinator with the same durable data. A missing registration stays unknown;
-it does not authorize treating the attempt as aborted. A lost commit reply keeps
-its stream unavailable until resolution succeeds.
+the coordinator with the same durable data while the result is retained. If the
+transaction never reached the log, resolution makes that final and returns
+Abort. A number which this handle has not used yet stays unknown. A lost commit reply holds its stream until
+resolution or confirmed retirement. `OldNumber` means the session acknowledged
+the number. `SessionExpired` means the database retired the session. Neither
+error tells you whether the transaction committed. Never repeat the body on
+the strength of either answer.
 
 `pending_transactions()` lists uncertain results and failed Drop cleanup seen by
 this DB handle. The list itself is not persistent. Keep returned identities in

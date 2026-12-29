@@ -41,6 +41,18 @@ Complete-before-reply contracts. The
 [completed composition plan](../plans/protocol-composition-proofs.md) records
 qualification of OCC histories, migration, membership and the other extensions.
 
+For a database with one owner and no migration, `verified::sessions` extends
+that journal policy through result removal. It projects an arbitrary session
+and number onto a sequence of journal steps, gateway runs and replies, seals,
+acknowledgements, closes and expirations. Once sealed, the number stays sealed
+and can never publish again. A final result survives until the prefix covers it
+or the session ends. Only a completed Abort of a gateway run is not final. The
+proof also covers a terminal gateway reply with no storage transaction. That a
+token is random and unique is an assumption. The adapters supply the correspondence between map entries,
+the worker's active reservation, the logged clock sample and that projection.
+The client must acknowledge only results it knows and numbers it will never
+send. The database independently refuses to cross unfinished work.
+
 The admission core verifies stream, lease, attempt, term, sequence and receipt
 rules. The ordinary `Lane` wrapper refuses execution changes once the physical
 participant is frozen. Transaction control messages have a separate stable ID;
@@ -177,9 +189,60 @@ retries compare live rows byte for byte. After Commit they compare the digest
 of the ordered rows, including table, length-delimited key, value presence,
 length-delimited value and complete timestamp with term. Detecting changed
 rows at this point relies on SHA-256 collision resistance. After Abort every
-Prepare fails. A local Complete supplies no durable evidence that every other
-participant finished. Keep terminal records available for recovery and late
-lookups until the protocol establishes that evidence and fences retired IDs.
+Prepare fails. With multiple owners or migration enabled, a local Complete
+supplies no durable evidence that every other participant finished. These
+journals retain terminal records for recovery and late lookups.
+
+A single-owner journal issues session IDs in host log order. Each database
+persists the highest ID it has issued, including after its last session
+expires. Group members use the common host position for ID allocation and their
+own application position for session revisions. A position can be issued twice
+if the log tail is lost, as without synchronous writes or persistence. The
+opening leader therefore adds a random 128-bit token, which the Open record
+saves with the session. The coordinator stores the session ID in
+`TransactionId.incarnation`, the token in `token` and the number in `attempt`.
+Every request, packet and lookup that names the session must carry the token. A
+wrong or missing one gets SessionExpired before it can reach a result. An
+attempt claims a worker lease with that ID and a run counter. A different
+number must acquire a fresh lease after cleanup, so even if numbers arrive out
+of order the packets within a lease are still monotone. Changing workers cannot
+create another copy of a number. The numbered gateway sends a prefix alongside
+the immutable request. The sequential SDK sends the preceding sequence.
+Pipelined requests can use smaller prefixes. A bare gateway request has no
+token and cannot use a session. On reconnect the SDK reads the saved grouping
+token for that request. An already closed group can still replay its closing
+reply until it is acknowledged. The embedded allocator tracks completed holes
+across workers and piggybacks its contiguous prefix on registration. A delayed
+smaller prefix has no effect. Only the API receiving a terminal reply may close
+a delivery gap. While a prefix is in flight no earlier number it covers can
+acquire a new reservation.
+
+The leader excludes running reservations before proposing idle expiry.
+Application checks the logged time, saved session revision, current timeout
+and absence of unfinished records. A gateway retry refreshes activity through a
+logged Touch. A lookup or resolution does not. A resolution which finds no
+registration for an issued number proposes a Seal. The log order decides
+between it and a delayed Begin. The winning Seal occupies the number like a
+control reply, so the result is a final Abort and the prefix can pass it. A
+leader refuses to seal a number whose body it is still running. A number that
+was never issued stays Unknown. Close removes a session like expiry, but at
+the request of the client, and both refuse a running or unresolved transaction.
+An Abort saved after its caller gave up can lack its Complete. The leader
+writes it when it finds the session idle.
+
+The gateway may run a request again under its number, but only over a completed
+Abort of the same session. The new Begin replaces that registration. A Commit,
+a control reply or a seal closes the number. The reservation held by the
+dispatcher covers all runs. The final answer of a request which never committed
+is saved as a control reply, in place of its last aborted run. Each run claims
+a fresh lease, so late packets of an earlier one are refused.
+
+`result_bytes` bounds the encoded results per session. The leader compares it
+when it reserves a new number. It is not checked during replay. No replay
+step reads the local clock. The batch that changes the prefix or expires the
+session also removes the corresponding transaction and gateway receipt keys.
+Replies without a storage registration occupy separate keys in the same window.
+The persisted transaction clock floor remains after their removal.
 
 `CommitLog` requires `Journal`, so `MemoryLog`, `LocalLog` and `ReplicatedLog`
 all supply the same journal contract directly. No missing implementation can
@@ -310,6 +373,7 @@ and 2PC proofs continue to cover protocol policy; the facade adds no new protoco
 | OCC + 2PC state | `sto-core/src/protocol/verified/two_phase.rs` | Full core verification and semantic negative controls |
 | Coordinator effect order | `sto-core/src/protocol/commit.rs`, runtime `client.rs::NativeEffects` | Production driver under lock, prepare, decision and completion faults |
 | Immutable journal transitions | `sto-core/src/protocol/journal.rs` | Changed intent/descriptor rejection, duplicate decisions, restart bytes and completion row oracles |
+| Numbered transaction retention | `sto-core/src/protocol/verified/sessions.rs`, `protocol/sessions.rs`, runtime `application/session.rs` | Inductive verification, semantic controls, delayed packets, native batch faults and replica recovery |
 | Lease and execution admission | Core and ordinary `admission.rs`, generic `participant::Lane` | Core proof plus changed-payload, retired-lease and delayed-request scenarios |
 | Serializability composition | Frozen reads/writes and row/predicate storage contract | Exhaustive small histories with independent serial-order oracle; focused native write-skew tests |
 | Prepared physical lifetime | Runtime `prepared.rs`, `receiver.rs`, owned native API | Native listener teardown, late message, migration pin, restart and saved-decision regressions |
@@ -338,7 +402,18 @@ The upper gate compiles the canonical gateway source without the runtime's
 service dependencies and shares its regression cases with the runtime suite.
 
 Checkpoint log trimming is verified at `raft-core/src/retention.rs` and consumed
-by `raft-host`, which has no STO dependency. The obsolete scalar coordinator
+by `raft-host`, which has no STO dependency. The proof allows application to
+advance while a checkpoint is being sealed. At publication the frozen cut must
+still match the journal prefix and lie between the old snapshot and the
+applied position. For any subsequent committed endpoint, replay from the
+frozen state over the shortened sequence returns the same state and query
+answers. The tail keeps its absolute positions, including uncommitted entries.
+The adapter establishes the cut, computes the cumulative fingerprints, syncs
+the image and atomically persists the reference with the range deletion.
+It waits for journal durability before retiring files or pruning working
+receipts. Process crash and storage tests cover these I/O assumptions.
+
+The obsolete scalar coordinator
 remains a historical proof/test target under `sto-core/verification`, outside
 production exports. Its four negative controls remain in the gate. This
 separation does not claim a Verus proof of all STO code.

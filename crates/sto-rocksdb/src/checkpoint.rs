@@ -133,6 +133,13 @@ impl Database {
         })
     }
     pub fn create_checkpoint(&self, destination: &Path, expected: Position) -> Result<()> {
+        self.freeze_checkpoint(destination, expected)?;
+        sync_tree(destination)
+    }
+
+    /// Freeze just the database and its identity. A host must finish and sync
+    /// this private directory before publishing it as journal authority.
+    pub fn freeze_checkpoint(&self, destination: &Path, expected: Position) -> Result<()> {
         self.ensure_serving()?;
         let _gate = mutex(&self.apply_gate);
         let rocks = self.rocks();
@@ -147,14 +154,50 @@ impl Database {
             self.sync_writes,
             self.distributed,
         )?;
-        sync_tree(destination)?;
         #[cfg(feature = "s3-sim")]
         self.verify_portable(destination, expected, &rocks)?;
         self.reclaim_generations_locked().map(|_| ())
     }
+
+    /// Runs off the apply path on an unpublished native checkpoint. SST
+    /// hardlinks are immutable. A new metadata batch belongs to this copy
+    /// alone, and the writer is closed before manifest hashing starts.
+    pub fn seal_checkpoint(&self, source: &Path, expected: Position, fingerprint: [u8; 32]) -> Result<()> {
+        validate_identity(source, self.group, expected, self.sync_writes, self.distributed)?;
+        if expected.index == 0 {
+            if fingerprint != [0; 32] {
+                return Err(Error::Corruption("nonempty checkpoint fingerprint at zero".into()));
+            }
+            return self.inspect_source(source, expected).map(drop);
+        }
+        let rocks = open_image(source, self.sync_writes, self.block_layout)?;
+        validate_contents(&rocks, self.group, expected, self.sync_writes, self.distributed)?;
+        if crate::recovery::fingerprint(&rocks, expected.index)? != (expected.term, fingerprint) {
+            return Err(Error::Corruption("checkpoint differs from journal history".into()));
+        }
+        if prune_receipts(&rocks, expected, self.distributed)? {
+            rocks.native.flush()?;
+            // Keep tombstoned history out of snapshots sent to a new server.
+            rocks.native.snapshot()?.compact_range_cf(crate::layout::META, &[0, 8], &[0, 11])?;
+        }
+        Ok(())
+    }
+
+    /// The journal now names a durable checkpoint. Later materialization may
+    /// already have advanced the head. Leave those later entries untouched.
+    pub fn compact_receipts(&self, cut: Position) -> Result<()> {
+        if cut.index == 0 { return Ok(()); }
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_serving()?;
+        prune_receipts(&self.rocks(), cut, self.distributed).map(drop)
+    }
     /// Always validate the source. Only a receiver behind the cut needs a
     /// private generation for publication.
     pub fn validate_checkpoint(&self, source: &Path, expected: Position) -> Result<()> {
+        if !needs_install(self.applied()?, expected)? {
+            validate_identity(source, self.group, expected, self.sync_writes, self.distributed)?;
+            return self.inspect_source(source, expected).map(drop);
+        }
         let _gate = mutex(&self.apply_gate);
         if self.stage_if_needed_locked(source, expected)?.is_none() {
             self.inspect_source(source, expected)?;
@@ -241,11 +284,16 @@ impl Database {
         expected: Position,
         identity: &[u8],
     ) -> Result<(Position, crate::distributed::Metadata)> {
-        let _gate = mutex(&self.apply_gate);
         self.ensure_distributed()?;
-        let rocks = match self.stage_if_needed_locked(source, expected)? {
-            Some(name) => open_image(&self.root.join(&name), self.sync_writes, self.block_layout)?,
-            None => self.inspect_source(source, expected)?,
+        let rocks = if !needs_install(self.applied()?, expected)? {
+            validate_identity(source, self.group, expected, self.sync_writes, self.distributed)?;
+            self.inspect_source(source, expected)?
+        } else {
+            let _gate = mutex(&self.apply_gate);
+            match self.stage_if_needed_locked(source, expected)? {
+                Some(name) => open_image(&self.root.join(&name), self.sync_writes, self.block_layout)?,
+                None => self.inspect_source(source, expected)?,
+            }
         };
         if rocks.get(crate::distributed::IDENTITY)?.as_deref() != Some(identity) {
             return Err(Error::Corruption(
@@ -301,6 +349,7 @@ impl Database {
             );
             mutex(&self.retired).push(old);
             self.epoch.store(epoch, Ordering::Release);
+            self.opened_at.store(expected.index, Ordering::Relaxed);
             self.range.generation.store(generation, Ordering::Release);
             mutex(&self.metadata).clear();
             self.reclaim_generations_locked()?;
@@ -488,6 +537,36 @@ fn sync_tree(path: &Path) -> Result<()> {
 fn sync_directory(path: &Path) -> Result<()> {
     File::open(path)?.sync_all()?;
     Ok(())
+}
+
+fn prune_receipts(rocks: &RocksBlobs, cut: Position, distributed: bool) -> Result<bool> {
+    use crate::database::entry_key;
+    use crate::recovery::{receipt_base, PROTOCOL_BASE, RECEIPT_BASE};
+    let head = read_position(rocks)?;
+    let base = receipt_base(rocks, head, distributed)?;
+    let through = entry_key(cut.index);
+    let native = rocks.get(&through)?;
+    if cut.index < base || cut.index > head.index || cut.term == 0
+        || !native.is_some_and(|v| v.len() == 40 && v[..8] == cut.term.to_be_bytes()) {
+        return Err(Error::Corruption("missing checkpoint boundary receipt".into()));
+    }
+    if base == cut.index {
+        return Ok(false);
+    }
+    let marker = cut.index.to_be_bytes();
+    let start = entry_key(0);
+    let protocol = [&[0, 10, 1][..], &marker].concat();
+    let mut ranges = vec![(&start[..], &through[..])];
+    let mut markers = vec![(RECEIPT_BASE, &marker[..])];
+    if distributed {
+        if rocks.get(&protocol)?.is_none() {
+            return Err(Error::Corruption("missing protocol boundary receipt".into()));
+        }
+        ranges.push((&[0, 10, 1], &protocol));
+        markers.push((PROTOCOL_BASE, &marker));
+    }
+    rocks.native.prune_metadata(crate::layout::META, &ranges, &markers)?;
+    Ok(true)
 }
 
 fn open_image(

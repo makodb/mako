@@ -61,6 +61,7 @@ impl Backend for Model {
                 worker: 0,
                 incarnation: 1,
                 attempt: self.sequence.fetch_add(1, Ordering::Relaxed) + 1,
+                token: [0; 2],
             },
             rows: state.rows.clone(),
             version: state.version,

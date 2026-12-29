@@ -1,0 +1,191 @@
+//! Same decisions and lock ordering for the explicitly volatile test log.
+use super::*;
+use sessions::{now_ms, Command, Kind, Limits, Reservation, Running, SessionKey, Token};
+
+impl Volatile {
+    pub(super) fn next(&self) -> Result<u64> {
+        self.position
+            .checked_add(1)
+            .ok_or_else(|| invalid("volatile log exhausted"))
+    }
+
+    pub(super) fn publish(
+        &mut self,
+        position: u64,
+        change: sessions::Change,
+        entry: Option<&Entry>,
+    ) {
+        for removed in &change.remove {
+            self.entries.remove(removed);
+        }
+        self.sessions.publish(change, entry);
+        self.position = position;
+    }
+
+    fn command(&mut self, op: Command, stamp: sessions::Stamp) -> Result<u64> {
+        let position = self.next()?;
+        let change = self
+            .sessions
+            .command(&self.entries, &op, stamp, position, position)?;
+        self.publish(position, change, None);
+        Ok(position)
+    }
+
+    /// Without a time, the client itself ends the session.
+    pub(super) fn expire(&mut self, running: &Running, id: u64, time: Option<u64>) -> Result<bool> {
+        let now = time.map_or_else(now_ms, Ok)?;
+        if !running.begin_expiry(&self.sessions, &self.entries, id, time, 0) {
+            return Ok(false);
+        }
+        let live = &self.sessions.live[&id];
+        let op = match time {
+            Some(_) => Command::Expire {
+                session: id,
+                revision: live.revision,
+            },
+            None => Command::Close(SessionKey {
+                id,
+                token: live.token,
+            }),
+        };
+        let result = self.command(op, sessions::Stamp::at(now));
+        running.end_expiry(id, 0);
+        result.map(|_| !self.sessions.live.contains_key(&id))
+    }
+}
+
+impl Sessions for MemoryLog {
+    fn check_packet(&self, id: TransactionId, body: bool) -> Result<()> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let state = self.state.lock();
+        running.check_packet(&state.sessions, &state.entries, id, body)
+    }
+    fn limits(&self) -> Result<Limits> {
+        Ok(self.state.lock().sessions.header.limits)
+    }
+    fn configure(&self, limits: Limits) -> Result<()> {
+        self.state
+            .lock()
+            .command(Command::Configure(limits), sessions::Stamp::at(now_ms()?))?;
+        Ok(())
+    }
+    fn open(&self, kind: Kind) -> Result<SessionKey> {
+        self.expire_idle()?;
+        let token = sessions::new_token()?;
+        let stamp = sessions::Stamp::at(now_ms()?);
+        let position = self
+            .state
+            .lock()
+            .command(Command::Open { kind, token }, stamp)?;
+        Ok(SessionKey {
+            id: sessions::issued_id(position)?,
+            token,
+        })
+    }
+    fn close(&self, session: SessionKey) -> Result<()> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let mut state = self.state.lock();
+        state.sessions.check_request(session, u64::MAX)?;
+        if state.expire(running, session.id, None)? {
+            Ok(())
+        } else {
+            Err(sessions::busy())
+        }
+    }
+    fn never_began(&self, id: TransactionId, seal: bool) -> Result<bool> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let mut state = self.state.lock();
+        let time = now_ms()?;
+        state.expire(running, id.incarnation, Some(time))?;
+        state.sessions.check_lookup(id)?;
+        if seal && !state.sessions.sealed(id.incarnation, id.attempt) {
+            if running.is_running(id.incarnation, id.attempt) {
+                return Err(sessions::busy());
+            }
+            let op = Command::Seal {
+                session: id.session(),
+                number: id.attempt,
+            };
+            state.command(op, sessions::Stamp::at(time))?;
+        }
+        Ok(state.sessions.sealed(id.incarnation, id.attempt))
+    }
+    fn gateway_group(&self, session: SessionKey, number: u64) -> Result<u64> {
+        self.expire_idle()?;
+        let state = self.state.lock();
+        state
+            .sessions
+            .gateway_group(&state.entries, session, number)
+    }
+    fn touch(&self, session: SessionKey, number: u64) -> Result<()> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let mut state = self.state.lock();
+        let time = now_ms()?;
+        state.expire(running, session.id, Some(time))?;
+        let op = Command::Touch { session, number };
+        let stamp = running.command_stamp(&op, time);
+        state.command(op, stamp)?;
+        Ok(())
+    }
+    fn reserve(&self, id: TransactionId, ack: u64, kind: Kind, term: u64) -> Result<Reservation> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let mut state = self.state.lock();
+        if id.attempt != 1 {
+            state.expire(running, id.incarnation, Some(now_ms()?))?;
+        }
+        running.reserve(&state.sessions, &state.entries, id, ack, kind, term)
+    }
+    fn respond(
+        &self,
+        token: Token,
+        receipt: GatewayReceipt,
+        previous_group: u64,
+        group: u64,
+    ) -> Result<()> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let op = Command::Respond {
+            token,
+            receipt: Box::new(receipt),
+            previous_group,
+            group,
+        };
+        let stamp = running.command_stamp(&op, now_ms()?);
+        self.state.lock().command(op, stamp)?;
+        Ok(())
+    }
+    fn expire_up_to(&self, limit: usize) -> Result<usize> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let mut state = self.state.lock();
+        let time = now_ms()?;
+        let ids: Vec<_> = state.sessions.live.keys().copied().collect();
+        let mut count = 0;
+        for id in ids {
+            if count == limit {
+                break;
+            }
+            count += usize::from(state.expire(running, id, Some(time))?);
+        }
+        Ok(count)
+    }
+}

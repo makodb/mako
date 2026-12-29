@@ -46,6 +46,7 @@ pub fn write(fs: &dyn StoreFs, dir: &Path, index: u64, term: u64, bytes: &[u8]) 
     f.write_all(&head)?;
     f.write_all(bytes)?;
     f.sync_data()?;
+    crash_point("image.synced");
     drop(f);
     // rename replaces an existing image of the same name atomically.
     fs.rename(&tmp, &dir.join(&name))?;

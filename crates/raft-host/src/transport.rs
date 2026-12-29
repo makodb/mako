@@ -12,6 +12,10 @@ use srpc::server::{PendingRequestGuard, Request, Server, Service, WeakServerConn
 use std::ffi::CString;
 use std::sync::{mpsc, Arc};
 
+#[cfg(test)]
+#[path = "transport_history.rs"]
+mod history_tests;
+
 pub(crate) struct ReplyToken {
     xid: i64,
     connection: WeakServerConnection,
@@ -129,6 +133,7 @@ pub(crate) enum Tag {
         slot: usize,
         term: u64,
         round: u64,
+        end: u64,
     },
     Snapshot {
         ordinal: usize,

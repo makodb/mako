@@ -27,6 +27,7 @@ pub struct RocksBase {
     wopts: WriteOptions,
     sync_writes: bool,
     journal: bool,
+    local_journal: bool,
     _not_sync: PhantomData<Cell<()>>,
 }
 
@@ -120,6 +121,7 @@ impl RocksBase {
             wopts,
             sync_writes,
             journal,
+            local_journal: journal && matches!(bound, JournalPlacement::Local),
             _not_sync: PhantomData,
         })
     }
@@ -151,6 +153,23 @@ impl Base for RocksBase {
     fn flush(&mut self) -> io::Result<()> {
         let mut options = FlushOptions::default();
         options.set_wait(self.sync_writes || self.journal);
+        self.db.flush_opt(&options).map_err(io::Error::other)
+    }
+
+    fn checkpoint_barrier(&mut self) -> io::Result<()> {
+        if !self.local_journal {
+            return self.flush();
+        }
+        // A local journal always has a WAL. A sync write has already
+        // persisted the atomic image reference and range deletion. Even in
+        // async mode, sync that WAL here before the old image is retired.
+        if !self.sync_writes {
+            self.db.flush_wal(true).map_err(io::Error::other)?;
+        }
+        // Rotate the memtable so the next open need not scan old WALs. Do
+        // not stall writers or Raft heartbeats on building the new SST.
+        let mut options = FlushOptions::default();
+        options.set_wait(false);
         self.db.flush_opt(&options).map_err(io::Error::other)
     }
 

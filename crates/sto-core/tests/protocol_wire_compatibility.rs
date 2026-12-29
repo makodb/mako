@@ -63,6 +63,7 @@ fn hlc_and_epoch_survive_wire_and_journal_without_truncation() {
             worker: 1,
             incarnation: 2,
             attempt: 3,
+            token: [0; 2],
         },
         commit_time: time,
         durable: true,

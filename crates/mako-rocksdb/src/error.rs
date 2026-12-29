@@ -12,6 +12,9 @@ pub enum ErrorKind {
     Aborted,
     Incomplete,
     UnknownCommit,
+    OldNumber,
+    SessionExpired,
+    SessionBusy,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

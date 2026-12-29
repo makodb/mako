@@ -4,6 +4,7 @@ pub mod admission;
 pub mod two_phase;
 pub mod recovery;
 pub mod journal;
+pub mod sessions;
 pub mod commit_history;
 pub mod epochs;
 pub mod ranges;

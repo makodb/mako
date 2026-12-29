@@ -162,6 +162,25 @@ impl RocksBlobs {
         Ok(read(bytes.as_deref()))
     }
 
+    /// Only for the plain metadata family. Publish each range tombstone
+    /// together with the new boundary so recovery sees the entire transition.
+    pub fn prune_metadata(
+        &self,
+        metadata: &str,
+        ranges: &[(&[u8], &[u8])],
+        markers: &[(&[u8], &[u8])],
+    ) -> Result<(), BlobError> {
+        let cf = self.family(metadata)?;
+        let mut batch = WriteBatch::default();
+        for (from, to) in ranges {
+            batch.delete_range_cf(&cf, from, to);
+        }
+        for (key, value) in markers {
+            batch.put_cf(&cf, key, value);
+        }
+        self.submit_batch(batch, ranges.len() + markers.len())
+    }
+
     /// Logical deletions are puts too. The caller includes their row header.
     pub fn write_versioned(
         &self,

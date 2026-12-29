@@ -181,6 +181,7 @@ fn raw(time: u64) -> Transaction {
             worker: 9,
             incarnation: 321,
             attempt: time,
+            token: [0; 2],
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(time, 0, 1).unwrap(),

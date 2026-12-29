@@ -1,30 +1,26 @@
 //! Native connection convenience for the backend-independent gateway client.
 use crate::{rpc::Network, wire::*};
+pub use sto_core::protocol::sessions::{Limits as SessionLimits, SessionKey};
 #[cfg(feature = "runtime-storage")]
 pub(crate) use crate::gateway_protocol::intent;
 #[cfg(test)]
 use mako_sharding::{gateway as core, types::NO_SNAPSHOT};
-use std::{io::Read, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 pub struct GatewayClient(crate::gateway_protocol::GatewayClient);
 impl GatewayClient {
     pub fn connect(endpoint: String, timeout: Duration) -> Result<Self> {
-        let mut nonce = [0; 8];
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut file| file.read_exact(&mut nonce))
-            .map_err(|e| Error::new(ErrorCode::Fatal, e.to_string()))?;
-        Self::with_identity(
+        crate::gateway_protocol::GatewayClient::connect(
             Arc::new(Network::default()),
             endpoint,
-            u64::from_ne_bytes(nonce) | (1 << 63),
-            1,
             timeout,
         )
+        .map(Self)
     }
     pub fn with_identity(
         network: Arc<Network>,
         endpoint: String,
-        client: u64,
+        client: impl Into<SessionKey>,
         first: u64,
         timeout: Duration,
     ) -> Result<Self> {

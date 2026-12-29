@@ -23,6 +23,9 @@ pub enum ErrorCode {
     CommittedFailure,
     Fatal,
     Corruption,
+    OldNumber,
+    SessionExpired,
+    SessionBusy,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Error {
@@ -117,6 +120,11 @@ pub struct GatewayResponse {
 pub struct GatewayReceipt {
     pub request: GatewayRequest,
     pub response: GatewayResponse,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct GatewaySession {
+    pub client: crate::protocol::sessions::SessionKey,
+    pub group: u64,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReplicaSet {
@@ -414,6 +422,25 @@ pub enum Message {
         cluster: String,
         payload: Vec<u8>,
     },
+    /// None opens a session. A saved (session, number) restores the group
+    /// required to retry this exact request, without allocating or sealing it.
+    OpenSession(Option<(crate::protocol::sessions::SessionKey, u64)>),
+    SessionLimits(Option<crate::protocol::sessions::Limits>),
+    /// Delivery state is separate from the request saved for exact replay.
+    /// A bare Gateway request cannot name a session, as it has no token.
+    NumberedGateway {
+        request: GatewayRequest,
+        token: crate::protocol::sessions::Token,
+        acknowledged: u64,
+    },
+    /// A numbered coordinator may issue attempts out of order on a lane.
+    /// Repeating the claim of the same run returns the same lease.
+    OpenNumberedStream {
+        id: crate::protocol::journal::TransactionId,
+        run: u64,
+    },
+    /// The client is done and needs none of its saved results.
+    CloseSession(crate::protocol::sessions::SessionKey),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -438,6 +465,10 @@ pub enum Reply {
         owner: u32,
         position: Result<(u64, u64)>,
     },
+    /// None means the shard still uses the multi-owner gateway protocol.
+    Session(Result<Option<GatewaySession>>),
+    SessionLimits(Result<crate::protocol::sessions::Limits>),
+    SessionClosed(Result<()>),
 }
 
 fn codec() -> impl Options {

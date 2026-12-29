@@ -140,8 +140,12 @@ fn quorum_replicates_documents_across_failover_and_restart() {
     verify(&nodes, 2);
     // Compact every surviving voter's log, so the returning peer must
     // install a real document-store checkpoint before applying the suffix.
+    let untrimmed = promoted.group().unwrap().machine.db.entry_history().unwrap();
     for survivor in nodes.iter().flatten() {
         let group = survivor.group().unwrap();
+        for entry in &untrimmed {
+            assert_eq!(group.machine.db.entry_fingerprint(entry.position.index).unwrap(), entry.fingerprint);
+        }
         assert!(group.checkpoint_due(u64::MAX, 1));
         group.checkpoint().unwrap();
         assert!(!group.checkpoint_due(1, 1));
@@ -163,9 +167,15 @@ fn quorum_replicates_documents_across_failover_and_restart() {
     });
     assert_eq!(group.status().checkpoint, cut);
     let reference = group.machine.db.entry_history().unwrap();
+    assert_eq!(reference[0].position, storage_position(cut));
+    assert_eq!(reference[0].fingerprint, untrimmed[cut.index as usize - 1].fingerprint);
     for node in nodes.iter().flatten() {
         let db = &node.group().unwrap().machine.db;
-        for entry in &reference[..cut.index as usize] {
+        assert_eq!(db.entry_history().unwrap()[0].position, storage_position(cut));
+        if cut.index > 1 {
+            assert!(db.entry_fingerprint(cut.index - 1).is_err());
+        }
+        for entry in &reference {
             assert_eq!(
                 db.entry_fingerprint(entry.position.index).unwrap(),
                 entry.fingerprint

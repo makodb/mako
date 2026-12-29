@@ -11,6 +11,7 @@ use sto_core::protocol::journal::{
     self, Entry, Member, Outcome, Record, Transaction, TransactionId,
 };
 use sto_rocksdb::Position;
+mod sessions;
 
 struct Fixture {
     application: Arc<dyn PersistentApplication>,
@@ -45,6 +46,7 @@ impl Fixture {
             self.application.metadata().map_err(engine)?,
             self.application.position().map_err(engine)?,
             owner,
+            true,
             true,
         )
     }
@@ -108,6 +110,7 @@ impl Fixture {
             owner,
             true,
             record,
+            Default::default(),
         )?)?;
         let entry = self
             .index_for(owner)?
@@ -165,7 +168,7 @@ impl Fixture {
             .application
             .checkpoint_metadata(path, external(p), &self.identity)
             .map_err(engine)?;
-        Index::from_metadata(metadata, p, 0, true).map(|_| ())
+        Index::from_metadata(metadata, p, 0, true, true).map(|_| ())
     }
     fn publish_checkpoint(&self, path: &Path, p: Position) -> Result<()> {
         self.validate_checkpoint(path, p)?;
@@ -183,6 +186,7 @@ pub(crate) fn transaction() -> Transaction {
             worker: 0,
             incarnation: 19,
             attempt: 1,
+            token: [0; 2],
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(40, 0, 1).unwrap(),
@@ -417,11 +421,14 @@ fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
 #[test]
 fn open_rejects_legacy_layout_and_invalid_journal_evidence() {
     let position = position(1);
-    let index = Index::default();
+    let index = Index {
+        clock_floor: Some(transaction().commit_time.timestamp()),
+        ..Default::default()
+    };
     let p = internal(position);
     let fingerprint = index.ordered_fingerprint(p, p.into(), raft_host::OrderedEntry::local(None)).unwrap();
     let metadata = index.no_op(p, fingerprint).unwrap().metadata().unwrap();
-    let restore = |data| Index::from_metadata(data, external(position), 0, true);
+    let restore = |data| Index::from_metadata(data, external(position), 0, true, true);
     restore(metadata.clone()).unwrap();
     assert!(restore(metadata[1..].to_vec()).is_err());
     let mut repeated_head = metadata.clone();
@@ -430,6 +437,9 @@ fn open_rejects_legacy_layout_and_invalid_journal_evidence() {
     let mut legacy = metadata.clone();
     legacy[0].1 = crate::wire::encode(&internal(position)).unwrap();
     assert!(restore(legacy).is_err());
+    let mut before_sessions = metadata.clone();
+    before_sessions[0].1 = crate::wire::encode(&(*b"TXNH", internal(position))).unwrap();
+    assert!(restore(before_sessions).is_err());
     let mut unknown = metadata.clone();
     unknown[0].1 = crate::wire::encode(&(*b"????", internal(position))).unwrap();
     assert!(restore(unknown).is_err());
@@ -491,8 +501,12 @@ fn overwrites_keep_only_fixed_size_evidence_for_completed_intents() {
         for record in commit_records(&tx, write) {
             let p = internal(position(index.position.index + 1));
             let bytes = crate::wire::encode(&record).unwrap();
-            let fingerprint = index.ordered_fingerprint(p, p.into(), raft_host::OrderedEntry::local(Some(&bytes))).unwrap();
-            let change = index.journal(p, fingerprint, 0, true, &record).unwrap();
+            let fingerprint = index
+                .ordered_fingerprint(p, p.into(), raft_host::OrderedEntry::local(Some(&bytes)))
+                .unwrap();
+            let change = index
+                .journal(p, fingerprint, 0, true, &record, Default::default())
+                .unwrap();
             metadata.extend(change.metadata().unwrap());
             for row in &change.rows {
                 latest.insert(row.key.clone(), row.commit_time);
@@ -513,6 +527,7 @@ fn overwrites_keep_only_fixed_size_evidence_for_completed_intents() {
         metadata.into_iter().collect(),
         index.position.into(),
         0,
+        true,
         true,
     )
     .unwrap();

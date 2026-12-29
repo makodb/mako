@@ -48,6 +48,7 @@ pub fn validate_command(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() > MAX_PAYLOAD + 1 { return Err("log command exceeds limit".into()); }
     match bytes.split_first() {
         Some((2, body)) if !body.is_empty() => Ok(()),
+        Some((3, body)) if body.len() == 8 && body != [0; 8] => Ok(()),
         _ => decode_command(bytes).map(|_| ()),
     }
 }
@@ -178,6 +179,18 @@ impl Journal {
         self.sequence = sequence;
         Ok(())
     }
+    /// Explicit offline recovery enrollment. A single set membership bit
+    /// for the digest of each descriptor actually issued by this journal.
+    /// This namespace is never scanned during open or ordinary checkpointing.
+    pub fn enroll(&mut self, descriptor: [u8; 32]) -> Result<(), String> {
+        if self.failed { return Err("failed journal".into()); }
+        let key = [b"r".as_slice(), &descriptor].concat();
+        if self.base.get(&key).map_err(|e| e.to_string())?.as_deref() == Some(&[1]) {
+            return Ok(());
+        }
+        self.base.persist(&[Op::Put(key, vec![1])]).map_err(|e| e.to_string())
+    }
+
     /// Copy exact durable authority and the retained suffix into a fresh,
     /// exclusively owned journal with the same identity. Offline conversion
     /// uses logical key/value copying, never copies live RocksDB SST/WAL files.
@@ -201,10 +214,17 @@ impl Journal {
         Ok(())
     }
     pub fn flush(&mut self) -> Result<(), String> {
+        self.barrier(false)
+    }
+    pub fn checkpoint_barrier(&mut self) -> Result<(), String> {
+        self.barrier(true)
+    }
+    fn barrier(&mut self, checkpoint: bool) -> Result<(), String> {
         if self.failed {
             return Err("journal requires recovery after an uncertain write".into());
         }
-        self.base.flush().map_err(|e| {
+        let result = if checkpoint { self.base.checkpoint_barrier() } else { self.base.flush() };
+        result.map_err(|e| {
             self.failed = true;
             e.to_string()
         })

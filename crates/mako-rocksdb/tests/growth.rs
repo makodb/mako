@@ -15,6 +15,28 @@ use std::{
 
 const WAIT: Duration = Duration::from_secs(45);
 
+#[path = "native/layout.rs"]
+mod layout;
+
+// A clean close explicitly releases results. Model a client that has not
+// confirmed delivery, so the next server must still have its decision.
+fn lose_handle(db: DB) {
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _handle = db;
+        panic!("simulated application failure");
+    }));
+    assert!(failed.is_err());
+}
+
+fn seed(path: &Path, keys: &[&[u8]], value: &[u8]) {
+    let mut db = layout::create(path);
+    db.drop_cf("other").unwrap();
+    for key in keys {
+        layout::seed(&db, "default", key, value);
+    }
+    db.flush().unwrap();
+}
+
 struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {
@@ -102,26 +124,39 @@ fn add(db: &DB, id: u16) -> ReplicaStatus {
 
 // Compare actual retained HLC rows and protocol results after loss of the
 // original server, including versions that no longer appear in normal reads.
-fn history(path: &Path) -> BTreeMap<Vec<u8>, Vec<u8>> {
-    let o = rocksdb::Options::default();
-    let families = rocksdb::DB::list_cf(&o, path).unwrap();
-    let db = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf_for_read_only(
-        &o, path, &families, false,
-    ).unwrap();
-    let meta = db.cf_handle(families.iter().find(|name| *name != "default").unwrap()).unwrap();
-    db.iterator_cf(meta, rocksdb::IteratorMode::Start)
+type History = BTreeMap<Vec<u8>, Vec<u8>>;
+fn history(path: &Path) -> (History, History) {
+    let db = layout::reopen(path, true);
+    let meta = db.cf_handle("__mako_internal_v2").unwrap();
+    let outcomes = db
+        .iterator_cf(meta, rocksdb::IteratorMode::Start)
         .map(Result::unwrap)
-        .filter(|(k, _)| k.starts_with(&[0, 15]) || k.starts_with(&[0, 10, 2]))
-        .map(|(k, v)| (k.to_vec(), v.to_vec())).collect()
+        .filter(|(k, _)| k.starts_with(&[0, 10, 2]))
+        .map(|(k, v)| (k.to_vec(), v.to_vec()))
+        .collect();
+    let mut opts = layout::latest();
+    opts.set_iter_start_ts([0; 16]);
+    let mut rows = History::new();
+    for pair in db.iterator_opt(rocksdb::IteratorMode::Start, opts) {
+        let (key, version) = pair.unwrap();
+        // Keep the key and its complete timestamp, omitting RocksDB's
+        // sequence/type trailer which can change during compaction.
+        assert!(key.len() >= 24);
+        assert!(rows
+            .insert(key[..key.len() - 8].to_vec(), version.to_vec())
+            .is_none());
+    }
+    (rows, outcomes)
 }
 
 fn grow(adopt: bool) {
     let root = Directory::new();
     if adopt {
-        let db = rocksdb::DB::open_default(root.path(1)).unwrap();
-        db.put(b"preserved", b"before adoption").unwrap();
-        db.put(b"key", b"before adoption").unwrap();
-        db.put(b"deleted", b"before adoption").unwrap();
+        seed(
+            &root.path(1),
+            &[b"preserved", b"key", b"deleted"],
+            b"before adoption",
+        );
     }
     let (id, group) = {
         let db = DB::open_default(root.path(1)).unwrap();
@@ -135,12 +170,22 @@ fn grow(adopt: bool) {
         tx.delete(b"deleted").unwrap();
         let id = tx.transaction_id().unwrap();
         tx.commit().unwrap();
+        lose_handle(db);
+        let db = DB::open_default(root.path(1)).unwrap();
         db.put(b"key", b"newer").unwrap();
+        lose_handle(db);
         (id, group)
     };
     let before = history(&root.path(1));
-    assert!(before.keys().filter(|k| k.starts_with(&[0,15])).count() >= 2);
-    assert!(before.keys().filter(|k| k.starts_with(&[0,10,2])).count() >= 2);
+    assert!(
+        before
+            .0
+            .keys()
+            .filter(|k| &k[..k.len() - 16] == b"key")
+            .count()
+            >= 2
+    );
+    assert!(before.1.len() >= 2);
     let first = DB::open_default(root.path(1)).unwrap();
     let original = first.replica_status().unwrap();
     assert_eq!(original.group_id, Some(group));
@@ -217,8 +262,10 @@ fn grow(adopt: bool) {
     drop((second, third));
     for server in [2, 3] {
         let after = history(&root.path(server));
-        for (key, value) in &before {
-            assert_eq!(after.get(key), Some(value), "server {server}, metadata key {key:?}");
+        for (original, copied) in [(&before.0, &after.0), (&before.1, &after.1)] {
+            for (key, value) in original {
+                assert_eq!(copied.get(key), Some(value), "server {server}, key {key:?}");
+            }
         }
     }
     // Reopening the founding database by its original, local API must not
@@ -240,6 +287,159 @@ fn singleton_grows_during_writes_and_survives_founder_loss() {
 #[test]
 fn adopted_rows_grow_during_writes_and_survive_founder_loss() {
     grow(true);
+}
+
+fn truncate_through_head(leader: &DB, others: &[&DB]) -> u64 {
+    leader.set_checkpoint_bytes(1).unwrap();
+    let through = leader.replica_status().unwrap().applied_index;
+    let deadline = Instant::now() + WAIT;
+    for db in std::iter::once(leader).chain(others.iter().copied()) {
+        loop {
+            let s = db.replica_status().unwrap();
+            assert!(s.healthy && s.checkpoint_error.is_none(), "{s:?}");
+            if s.checkpoint_index >= through && !s.checkpointing {
+                assert_eq!(s.checkpoint_bytes, 1);
+                break;
+            }
+            assert!(Instant::now() < deadline, "automatic cut stalled at {s:?}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    leader.set_checkpoint_bytes(1 << 20).unwrap();
+    through
+}
+
+#[test]
+fn open_sessions_follow_the_direct_log_to_an_empty_server() {
+    use mako_runtime::{
+        gateway_client::GatewayClient,
+        rpc::Network,
+        wire::{Access, ErrorCode, TableKey, Target},
+    };
+    let root = Directory::new();
+    let address = peer(1).transaction_address;
+    let config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":root.path(1)},
+        "persistence":{"directory":root.0.join("db-1.mako/node"),"create":true},
+        "owner":0,"nodes":1,"listen":address,
+        "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+    }))
+    .unwrap();
+    let first = DB::open_config(config).unwrap();
+    first.wait_ready(WAIT).unwrap();
+    let group = first.replica_status().unwrap().group_id;
+    let target = || Target {
+        owner: 0,
+        log_id: 1,
+        access: Access {
+            table: TableKey {
+                table: 1,
+                warehouse: 0,
+            },
+            route: None,
+        },
+    };
+    let mut api = GatewayClient::connect(address.clone(), WAIT).unwrap();
+    let key = api.session_id().unwrap();
+    api.put(target(), b"first", b"one").unwrap();
+    assert!(api.insert(target(), b"saved", b"two").unwrap());
+    let tx = first.transaction();
+    tx.put(b"embedded", b"before switch").unwrap();
+    let recorded = tx.transaction_id().unwrap();
+    tx.commit().unwrap();
+    let mut other = GatewayClient::connect(address, WAIT).unwrap();
+    let retired = other.session_id().unwrap();
+    assert!(retired.id > recorded.incarnation && recorded.incarnation > key.id);
+    other.close().unwrap();
+    // There is no retained entry for any of these sessions at handoff.
+    let direct_cut = truncate_through_head(&first, &[]);
+    assert!(sto_core::protocol::sessions::issued_id(direct_cut).unwrap() > retired.id);
+    let two = add(&first, 2);
+    let second = join(&two, &root.path(2), 2);
+    caught_up(&first, &second, two.membership_index);
+    assert_eq!(promote(&first, 2).voters, [1, 2]);
+    // The embedded number was issued on the direct path. Continue that
+    // session in the new term before the founder loses its last reply.
+    let tx = first.transaction();
+    tx.put(b"embedded", b"after switch").unwrap();
+    let pending = tx.transaction_id().unwrap();
+    assert_eq!(pending.incarnation, recorded.incarnation);
+    assert_eq!(pending.token, recorded.token);
+    assert_eq!(pending.attempt, recorded.attempt + 1);
+    tx.commit().unwrap();
+    let raft_cut = truncate_through_head(&first, &[&second]);
+    assert!(raft_cut > direct_cut);
+    let three = add(&first, 3);
+    let third = join(&three, &root.path(3), 3);
+    caught_up(&first, &third, three.membership_index);
+    assert_eq!(promote(&first, 3).voters, [1, 2, 3]);
+    drop((api, other));
+    lose_handle(first);
+    let start = Instant::now();
+    let elected = loop {
+        if let Some(db) = [&second, &third]
+            .into_iter()
+            .find(|db| db.ready() && db.check_authority(Duration::from_millis(500)).is_ok())
+        {
+            break db;
+        }
+        assert!(start.elapsed() < WAIT, "no new leader");
+        thread::sleep(Duration::from_millis(20));
+    };
+    let status = elected.replica_status().unwrap();
+    assert_eq!(status.group_id, group);
+    assert!(status.checkpoint_index >= two.membership_index);
+    assert!(status.checkpoint_index >= raft_cut);
+    assert_eq!(status.checkpoint_bytes, 1 << 20);
+    assert_eq!(
+        elected.resolve(recorded).unwrap_err().kind(),
+        ErrorKind::OldNumber
+    );
+    assert_eq!(elected.resolve(pending).unwrap(), Outcome::Commit);
+    assert_eq!(elected.get(b"embedded").unwrap().unwrap(), b"after switch");
+    let endpoint = status
+        .peers
+        .iter()
+        .find(|p| Some(p.id) == status.replica_id)
+        .unwrap()
+        .transaction_address
+        .clone();
+    let resume = |key, n| {
+        GatewayClient::with_identity(
+            std::sync::Arc::new(Network::default()),
+            endpoint.clone(),
+            key,
+            n,
+            WAIT,
+        )
+        .unwrap()
+    };
+    let mut wrong = key;
+    wrong.token[0] ^= 1;
+    assert_eq!(
+        resume(wrong, 2).session_id().unwrap_err().code,
+        ErrorCode::SessionExpired
+    );
+    assert_eq!(
+        resume(retired, 1).session_id().unwrap_err().code,
+        ErrorCode::SessionExpired
+    );
+    assert_eq!(
+        resume(key, 1).session_id().unwrap_err().code,
+        ErrorCode::OldNumber
+    );
+    let mut resumed = resume(key, 2);
+    // Executing the insert a second time would return false.
+    assert!(resumed.insert(target(), b"saved", b"two").unwrap());
+    assert!(resumed.insert(target(), b"new", b"three").unwrap());
+    assert!(resume(key, 3).insert(target(), b"new", b"three").unwrap());
+    assert_eq!(
+        resume(key, 2).session_id().unwrap_err().code,
+        ErrorCode::OldNumber
+    );
+    let mut fresh = GatewayClient::connect(endpoint, WAIT).unwrap();
+    assert!(fresh.session_id().unwrap().id > retired.id);
+    assert_eq!(fresh.get(target(), b"first").unwrap().unwrap(), b"one");
 }
 
 #[test]
@@ -290,12 +490,14 @@ fn wrong_group_and_nonempty_learner_cannot_acquire_the_log() {
     options.create_if_missing(true);
     options.set_replication(s.learner_options(2).unwrap()).unwrap();
     {
-        let seeded = rocksdb::DB::open_default(root.path(2)).unwrap();
-        seeded.put(b"foreign", b"rows").unwrap();
+        seed(&root.path(2), &[b"foreign"], b"rows");
     }
     assert!(DB::open(&options, root.path(2)).is_err());
     assert!(!root.path(2).with_extension("mako").exists());
-    assert_eq!(rocksdb::DB::open_default(root.path(2)).unwrap().get(b"foreign").unwrap().unwrap(), b"rows");
+    assert_eq!(
+        layout::get(&layout::reopen(&root.path(2), true), "default", b"foreign").unwrap(),
+        b"rows"
+    );
     let mut other = s.learner_options(2).unwrap();
     other.group_id = if other.group_id == 1 {2} else {1};
     let mut wrong = Options::default();
@@ -334,6 +536,7 @@ fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
         tx.put(b"key", b"pre-trim").unwrap();
         let id = tx.transaction_id().unwrap();
         tx.commit().unwrap();
+        lose_handle(db);
         id
     };
     // Use the normal checkpoint API on the stopped singleton.
@@ -376,6 +579,25 @@ fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
     assert!(reopened.change_membership(after.term, after.membership_index,
         MembershipChange::AddPeer(peer(2)), WAIT).is_err());
     assert_eq!(reopened.replica_status().unwrap().membership_index, after.membership_index);
+    // The direct driver is gone but there is still just one voter. Expire
+    // the abandoned session without another transaction or resolution call.
+    let mut limits = reopened.session_limits().unwrap();
+    limits.idle_ms = 1;
+    let at = reopened.replica_status().unwrap().applied_index;
+    reopened.set_session_limits(limits).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while reopened.replica_status().unwrap().applied_index < at + 2 {
+        assert!(Instant::now() < deadline, "one-voter Raft expiry stalled");
+        thread::sleep(Duration::from_millis(20));
+    }
+    while reopened.resolve(id).is_ok() {
+        assert!(Instant::now() < deadline, "old result still visible");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        reopened.resolve(id).unwrap_err().kind(),
+        ErrorKind::SessionExpired
+    );
 }
 
 #[test]
@@ -461,7 +683,9 @@ fn a_database_created_without_addresses_can_name_them_before_its_first_learner()
         tx.put(b"key", b"before addresses").unwrap();
         let id = tx.transaction_id().unwrap();
         tx.commit().unwrap();
-        (id, db.replica_status().unwrap().group_id)
+        let group = db.replica_status().unwrap().group_id;
+        lose_handle(db);
+        (id, group)
     };
     let me = peer(1);
     let open = |label| {
@@ -543,6 +767,7 @@ fn a_server_that_is_alone_reopens_at_a_new_address_across_a_crash() {
             tx.put(b"key", b"at the old address").unwrap();
             let transaction = tx.transaction_id().unwrap();
             tx.commit().unwrap();
+            lose_handle(db);
             transaction
         };
         let old = if case == "founder" {
@@ -770,7 +995,7 @@ fn stops_across_direct_add_and_election_preserve_the_same_log() {
         let id = tx.transaction_id().unwrap();
         tx.commit().unwrap();
         let original = db.replica_status().unwrap();
-        drop(db);
+        lose_handle(db);
         stop(&root, &original, point, false);
         let recovered = DB::open_default(root.path(1)).unwrap();
         recovered.wait_ready(WAIT).unwrap();
@@ -796,7 +1021,7 @@ fn stops_across_direct_add_and_election_preserve_the_same_log() {
 fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
     for point in ["snapshot.receiving", "snapshot.partial", "snapshot.staged", "snapshot.authority", "snapshot.published"] {
         let root = Directory::new();
-        rocksdb::DB::open_default(root.path(1)).unwrap().put(b"original", point).unwrap();
+        seed(&root.path(1), &[b"original"], point.as_bytes());
         let first = DB::open_default(root.path(1)).unwrap();
         first.put(b"before", point).unwrap();
         let s = add(&first, 2);
@@ -810,11 +1035,12 @@ fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
         caught_up(&first, &second, cut);
         assert_eq!(second.replica_status().unwrap().group_id, s.group_id);
         drop(second);
-        let o = rocksdb::Options::default();
-        let families = rocksdb::DB::list_cf(&o, root.path(2)).unwrap();
-        let rows = rocksdb::DB::open_cf_for_read_only(&o, root.path(2), families, false).unwrap();
+        let rows = layout::reopen(&root.path(2), true);
         for key in ["original", "before", "suffix"] {
-            assert_eq!(rows.get(key).unwrap().unwrap(), point.as_bytes());
+            assert_eq!(
+                layout::get(&rows, "default", key.as_bytes()).unwrap(),
+                point.as_bytes()
+            );
         }
     }
 }

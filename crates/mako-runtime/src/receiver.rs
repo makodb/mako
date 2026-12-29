@@ -22,6 +22,7 @@ enum WorkKind {
     Participant(Request),
     Transaction(TransactionRequest),
     Open(u64),
+    OpenNumbered(TransactionId, u64),
     Restore(TransactionId),
 }
 struct Work {
@@ -134,6 +135,50 @@ impl ParticipantService {
                         continue;
                     };
                     match message {
+                        Message::OpenSession(resume) => {
+                            use sto_core::protocol::sessions::Kind;
+                            let opened = store
+                                .log
+                                .sessions()
+                                .map(|sessions| match resume {
+                                    Some((client, number)) => sessions
+                                        .gateway_group(client, number)
+                                        .map(|group| GatewaySession { client, group }),
+                                    None => sessions
+                                        .open(Kind::Gateway)
+                                        .map(|client| GatewaySession { client, group: 0 }),
+                                })
+                                .transpose();
+                            (work.respond)(Reply::Session(opened));
+                        }
+                        Message::CloseSession(session) => {
+                            let closed = match store.log.sessions() {
+                                Some(sessions) => sessions.close(session),
+                                None => Err(Error::new(
+                                    ErrorCode::Invalid,
+                                    "sessions require one database",
+                                )),
+                            };
+                            (work.respond)(Reply::SessionClosed(closed));
+                        }
+                        Message::SessionLimits(limits) => {
+                            let result = store
+                                .log
+                                .sessions()
+                                .ok_or_else(|| {
+                                    Error::new(
+                                        ErrorCode::Invalid,
+                                        "session limits require one database",
+                                    )
+                                })
+                                .and_then(|sessions| {
+                                    if let Some(limits) = limits {
+                                        sessions.configure(limits)?;
+                                    }
+                                    sessions.limits()
+                                });
+                            (work.respond)(Reply::SessionLimits(result));
+                        }
                         Message::Checkpoint { owner } => {
                             let position = if owner == store.owner {
                                 store.log.checkpoint()
@@ -165,6 +210,31 @@ impl ParticipantService {
                                 respond: work.respond,
                             },
                         ),
+                        Message::OpenNumberedStream { id, run }
+                            if store.log.sessions().is_some()
+                                && sto_core::protocol::sessions::numbered(id.incarnation) =>
+                        {
+                            service.enqueue(
+                                Stream {
+                                    node: id.coordinator,
+                                    worker: id.worker,
+                                },
+                                Work {
+                                    request: WorkKind::OpenNumbered(id, run),
+                                    respond: work.respond,
+                                },
+                            )
+                        }
+                        // This claim has no room for the session's token.
+                        Message::OpenStream { nonce, .. }
+                            if store.log.sessions().is_some()
+                                && sto_core::protocol::sessions::numbered(nonce) =>
+                        {
+                            (work.respond)(Reply::Error(Error::new(
+                                ErrorCode::SessionExpired,
+                                "session token missing",
+                            )))
+                        }
                         Message::OpenStream { stream, nonce } => service.enqueue(
                             stream,
                             Work {
@@ -330,11 +400,27 @@ impl ParticipantService {
         }
         // A new authority may resolve a registration which never reached local
         // Prepare. CAS preserves an earlier Commit and fences its old writer.
-        for entry in entries
-            .iter()
-            .filter(|entry| entry.begun && entry.decision.is_none())
-        {
-            prepared::local_decision(store, &entry.transaction, true)?;
+        for entry in entries.iter().filter(|entry| entry.begun) {
+            let outcome = match entry.decision {
+                Some(outcome) => Some(outcome),
+                None => prepared::local_decision(store, &entry.transaction, true)?,
+            };
+            // A registration-only crash has no participant worker to drive
+            // completion. Record the authoritative Abort before reclamation.
+            use sto_core::protocol::{
+                journal::{Outcome, Record},
+                sessions,
+            };
+            if store.log.sessions().is_some()
+                && sessions::numbered(entry.transaction.id.incarnation)
+                && entry.participant.is_none()
+                && outcome == Some(Outcome::Abort)
+            {
+                store.journal.apply(&Record::Complete {
+                    transaction: entry.transaction.clone(),
+                    outcome: Outcome::Abort,
+                })?;
+            }
         }
         Ok(())
     }
@@ -498,6 +584,7 @@ fn lane_loop(
             return;
         }
     };
+    let weak = Arc::downgrade(&store);
     drop(store);
     let mut lane = Lane::new(engine);
     if ready.send(Ok(())).is_err() {
@@ -506,6 +593,27 @@ fn lane_loop(
     while !stopped.load(Ordering::Acquire) {
         match receive.recv_timeout(Duration::from_millis(100)) {
             Ok(work) => {
+                let packet = match &work.request {
+                    // Releasing an unprepared body is always safe. Its number
+                    // can be closed already, and must not keep the lane.
+                    WorkKind::Participant(r) if r.action == Action::Abort => None,
+                    WorkKind::Participant(r) => lane.claimed_id(r).map(|id| (id, true)),
+                    WorkKind::Transaction(r) => Some((r.id, false)),
+                    WorkKind::OpenNumbered(id, _) => Some((*id, true)),
+                    WorkKind::Open(_) | WorkKind::Restore(_) => None,
+                };
+                if let Some((id, body)) =
+                    packet.filter(|(id, _)| sto_core::protocol::sessions::numbered(id.incarnation))
+                {
+                    if let Some(store) = weak.upgrade() {
+                        if let Some(sessions) = store.log.sessions() {
+                            if let Err(error) = sessions.check_packet(id, body) {
+                                (work.respond)(Reply::Error(error));
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let reply = match work.request {
                     WorkKind::Participant(request) => Reply::Participant(lane.process(request)),
                     WorkKind::Transaction(request) => {
@@ -514,6 +622,9 @@ fn lane_loop(
                     WorkKind::Open(nonce) => {
                         Reply::OpenStream(fresh_lease().and_then(|lease| lane.claim(nonce, lease)))
                     }
+                    WorkKind::OpenNumbered(id, run) => Reply::OpenStream(
+                        fresh_lease().and_then(|lease| lane.claim_attempt(id, run, lease)),
+                    ),
                     WorkKind::Restore(id) => {
                         let result = lane.engine_mut().restore(id);
                         // A stream whose transaction already finished stays
@@ -623,6 +734,7 @@ impl RunningShard {
                 network.clone(),
                 config,
                 queue_capacity,
+                nodes > 1,
             )?);
         }
         let gateway = running.gateway.as_ref().map(|gateway| gateway.sender());
@@ -644,7 +756,9 @@ impl RunningShard {
                     Message::ReplicaStatus => {
                         respond(Reply::ReplicaStatus(store.log.replica_status(store.owner)))
                     }
-                    message @ (Message::Gateway(_) | Message::Route(_)) => {
+                    message @ (Message::Gateway(_)
+                    | Message::NumberedGateway { .. }
+                    | Message::Route(_)) => {
                         if let Some(gateway) = &gateway {
                             gateway.dispatch(message, respond);
                         } else {
@@ -678,6 +792,10 @@ impl RunningShard {
                         let stream = match &message {
                             Message::Participant(request) => Some(request.stream),
                             Message::OpenStream { stream, .. } => Some(*stream),
+                            Message::OpenNumberedStream { id, .. } => Some(Stream {
+                                node: id.coordinator,
+                                worker: id.worker,
+                            }),
                             Message::Transaction(request) => Some(Stream {
                                 node: request.id.coordinator,
                                 worker: request.id.worker,

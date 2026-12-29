@@ -39,6 +39,11 @@ pub trait Base: Send {
     }
     /// Makes every write so far durable.
     fn flush(&mut self) -> io::Result<()>;
+    /// Persist a journal cut before retiring any previous image. A base
+    /// with a durable WAL may finish building the SST in the background.
+    fn checkpoint_barrier(&mut self) -> io::Result<()> {
+        self.flush()
+    }
     fn get(&self, key: &[u8]) -> io::Result<Option<Vec<u8>>>;
     /// Every key starting with `prefix`, in key order.
     fn scan(&self, prefix: &[u8]) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>>;

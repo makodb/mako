@@ -18,6 +18,8 @@ use std::{
 
 #[path = "../../mako-runtime/tests/support/manager_process.rs"]
 mod manager_process;
+#[path = "support/sessions.rs"]
+mod sessions;
 
 struct Directory(PathBuf);
 impl Directory {
@@ -164,6 +166,8 @@ fn transaction_contract(mut reopen: impl FnMut() -> DB) {
     tx.put(b"send", b"across threads").unwrap();
     std::thread::scope(|scope| scope.spawn(move || tx.commit().unwrap()).join().unwrap());
     assert_eq!(db.get(b"send").unwrap(), Some(b"across threads".to_vec()));
+    // Later requests acknowledged this delivered commit.
+    assert_eq!(db.resolve(id).unwrap_err().kind(), ErrorKind::OldNumber);
     drop(db);
     let db = reopen();
     assert_eq!(db.get(b"a\0").unwrap(), Some(b"replace".to_vec()));
@@ -173,7 +177,11 @@ fn transaction_contract(mut reopen: impl FnMut() -> DB) {
         db.get_cf(db.cf_handle("other").unwrap(), b"key").unwrap(),
         Some(b"updated".to_vec())
     );
-    assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+    // Closing the last handle also closed its session.
+    assert_eq!(
+        db.resolve(id).unwrap_err().kind(),
+        ErrorKind::SessionExpired
+    );
 }
 
 #[test]
@@ -649,6 +657,15 @@ fn adopted_native_data_survives_masstree_replicated_failover() {
 fn replicated_failover(adopt: bool, masstree: bool) {
     failover_value(adopt, masstree, b"saved".to_vec());
 }
+/// Lose a handle as in a failing application. A clean drop would close its
+/// session, and with it the results which the next leader has to know.
+fn crash_handle<T>(handle: T) {
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _handle = handle;
+        panic!("simulated application failure");
+    }));
+    assert!(failed.is_err());
+}
 fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
     let root = Directory::new();
     let apps = addresses(3);
@@ -722,7 +739,7 @@ fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
     tx.put(b"failover", &value).unwrap();
     let id = tx.transaction_id().unwrap();
     tx.commit().unwrap();
-    drop(replicas[first].take());
+    crash_handle(replicas[first].take());
     let next = leader(&replicas);
     assert_ne!(first, next);
     let db = replicas[next].as_ref().unwrap();

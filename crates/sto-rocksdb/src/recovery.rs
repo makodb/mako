@@ -15,6 +15,46 @@ use std::{fs, io::Read, path::Path, sync::Arc};
 // Part of the storage format. This identifies one local data/journal
 // pair, independent of the shared seed digest and the user-visible schema.
 pub(crate) const DATABASE_ID: &[u8] = &[0, b'J'];
+pub(crate) const RECEIPT_BASE: &[u8] = &[0, b'F'];
+pub(crate) const CONTINUATION: &[u8] = &[0, b'R'];
+pub(crate) const PROTOCOL_BASE: &[u8] = &[0, 10, 6];
+
+pub(crate) fn receipt_base(rocks: &Store, head: Position, distributed: bool) -> Result<u64> {
+    let bytes = rocks.get(RECEIPT_BASE)?;
+    if distributed && bytes != rocks.get(PROTOCOL_BASE)? {
+        return Err(Error::Corruption("inconsistent checkpoint receipt boundaries".into()));
+    }
+    let Some(bytes) = bytes else { return Ok(0) };
+    let base = u64::from_be_bytes(bytes.try_into()
+        .map_err(|_| Error::Corruption("invalid checkpoint receipt boundary".into()))?);
+    if base == 0 || base > head.index || fingerprint(rocks, base)?.0 > head.term {
+        return Err(Error::Corruption("checkpoint receipt outside applied prefix".into()));
+    }
+    Ok(base)
+}
+
+// A stopped backup may later be paired with the journal of its direct
+// continuation. Remember one authorization for the start of that writer,
+// independently of the number of commands or checkpoints it produced. This
+// is a one-way check of a supplied head, never a replay receipt.
+fn authorization(at: Position, digest: &[u8; 32]) -> [u8; 32] {
+    crate::command::digest(&[b"writer-start".as_slice(), &at.index.to_be_bytes(),
+        &at.term.to_be_bytes(), digest].concat())
+}
+
+impl Database {
+    pub(crate) fn continuation(&self, rocks: &Store, previous: Position) -> Result<Option<Vec<u8>>> {
+        if previous.index == 0 ||
+            previous.index != self.opened_at.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let (term, digest) = fingerprint(rocks, previous.index)?;
+        if term != previous.term {
+            return Err(Error::Corruption("invalid writer starting prefix".into()));
+        }
+        Ok(Some(authorization(previous, &digest).to_vec()))
+    }
+}
 
 pub(crate) fn new_id() -> Result<[u8; 32]> {
     let mut id = [0; 32];
@@ -158,9 +198,12 @@ impl Evidence {
     pub fn fingerprint(&self, index: u64) -> Result<(u64, [u8; 32])> {
         fingerprint(&self.rocks, index)
     }
+    pub fn continues(&self, at: Position, digest: [u8; 32]) -> Result<bool> {
+        Ok(self.rocks.get(CONTINUATION)?.as_deref() == Some(&authorization(at, &digest)))
+    }
 }
 
-fn fingerprint(rocks: &Store, index: u64) -> Result<(u64, [u8; 32])> {
+pub(crate) fn fingerprint(rocks: &Store, index: u64) -> Result<(u64, [u8; 32])> {
     if index == 0 {
         return Ok((0, [0; 32]));
     }

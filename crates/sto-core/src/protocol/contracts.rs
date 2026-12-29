@@ -57,6 +57,11 @@ pub trait ParticipantEngine {
 /// Shared transaction-log contract for MemoryLog, LocalLog and ReplicatedLog.
 /// Every backend owns its journal; callers never synthesize a memory fallback.
 pub trait CommitLog: crate::protocol::journal::Journal {
+    /// Numbered transactions require an authoritative single-database log.
+    /// A multi-owner deployment must retain all 2PC records.
+    fn sessions(&self) -> Option<&dyn crate::protocol::sessions::Sessions> {
+        None
+    }
     fn storage_property(&self, _name: &str) -> Result<Option<u64>> {
         Err(Error::new(
             ErrorCode::Invalid,

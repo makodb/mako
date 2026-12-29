@@ -4,6 +4,15 @@ use crate::{Outcome, Result, TransactionId, WriteOptions};
 use sto_core::protocol::wire::{Bound, Row};
 
 pub trait Backend: Send + Sync {
+    fn set_checkpoint_bytes(&self, _: u64, _: bool) -> Result<()> {
+        Err(crate::Error::unsupported("persistent log unavailable"))
+    }
+    fn session_limits(&self) -> Result<crate::SessionLimits> {
+        Err(crate::Error::unsupported("numbered sessions unavailable"))
+    }
+    fn set_session_limits(&self, _: crate::SessionLimits) -> Result<()> {
+        Err(crate::Error::unsupported("numbered sessions unavailable"))
+    }
     fn replica_status(&self) -> Result<crate::ReplicaStatus> {
         Err(crate::Error::unsupported("replica status unavailable"))
     }

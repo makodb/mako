@@ -49,6 +49,7 @@ pub struct Database {
     pub(crate) generation: RwLock<Generation>,
     pub(crate) retired: Mutex<Vec<Generation>>,
     pub(crate) apply_gate: Mutex<()>,
+    pub(crate) opened_at: AtomicU64,
     pub(crate) epoch: Arc<AtomicU64>,
     pub(crate) fenced: AtomicBool,
     pub(crate) runtime: Arc<Runtime>,
@@ -217,6 +218,7 @@ impl Database {
         }
         crate::recovery::database_id(&rocks)?;
         let position = read_position(&rocks)?;
+        crate::recovery::receipt_base(&rocks, position, distributed)?;
         if (position.index == 0) != (position.term == 0) {
             return Err(Error::Corruption("invalid initial applied position".into()));
         }
@@ -267,6 +269,7 @@ impl Database {
             generation: RwLock::new(Generation { name, rocks }),
             retired: Mutex::new(Vec::new()),
             apply_gate: Mutex::new(()),
+            opened_at: AtomicU64::new(position.index),
             epoch,
             fenced: AtomicBool::new(false),
             runtime,
@@ -375,7 +378,8 @@ impl Database {
         let head = read_position(&rocks)?;
         let mut history = Vec::new();
         let mut term = 0;
-        for index in 1..=head.index {
+        let base = crate::recovery::receipt_base(&rocks, head, self.distributed)?;
+        for index in base.max(1)..=head.index {
             let bytes = rocks
                 .get(&entry_key(index))?
                 .ok_or_else(|| Error::Corruption("missing replay identity".into()))?;
@@ -748,6 +752,9 @@ impl Database {
         } else {
             None
         };
+        if let Some(proof) = self.continuation(&rocks, previous)? {
+            batch.push((crate::recovery::CONTINUATION.to_vec(), Some(proof.into())));
+        }
         batch.push((entry_key(position.index), Some(entry.into())));
         batch.push((APPLIED.to_vec(), Some(position_bytes(position).into())));
         let ops: Vec<_> = batch

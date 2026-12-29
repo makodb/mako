@@ -23,6 +23,7 @@ pub(crate) enum Command {
     Noop,
     Data(#[serde(with = "arc_bytes")] Arc<[u8]>),
     Membership(Membership),
+    CheckpointBytes(u64),
 }
 // Preserve the Vec/slice bincode layout but copy the byte span in bulk.
 mod arc_bytes {
@@ -40,22 +41,52 @@ mod arc_bytes {
 pub struct OrderedEntry<'a> {
     tag: u8,
     payload: &'a [u8],
+    cached: Option<&'a Fingerprint>,
 }
+
+struct Fingerprint {
+    at: Position,
+    previous: [u8; 32],
+    digest: [u8; 32],
+}
+
+/// Keep the receipt attached to exactly the immutable bytes that produced
+/// it. The direct driver borrows it only until this one apply returns.
+pub(crate) struct HashedEntry<'a> {
+    entry: OrderedEntry<'a>,
+    receipt: Fingerprint,
+}
+impl<'a> HashedEntry<'a> {
+    pub fn new(entry: OrderedEntry<'a>, at: Position, previous: [u8; 32]) -> Self {
+        let digest = entry.fingerprint(at, previous);
+        Self { entry, receipt: Fingerprint { at, previous, digest } }
+    }
+    pub fn digest(&self) -> [u8; 32] {
+        self.receipt.digest
+    }
+    pub fn ordered(&self) -> OrderedEntry<'_> {
+        OrderedEntry { cached: Some(&self.receipt), ..self.entry }
+    }
+}
+
 impl<'a> OrderedEntry<'a> {
+    fn new(tag: u8, payload: &'a [u8]) -> Self {
+        Self { tag, payload, cached: None }
+    }
     pub fn local(data: Option<&'a [u8]>) -> Self {
         match data {
-            Some(payload) => Self { tag: 1, payload },
-            None => Self {
-                tag: 0,
-                payload: &[],
-            },
+            Some(payload) => Self::new(1, payload),
+            None => Self::new(0, &[]),
         }
     }
 
     pub(crate) fn decode(bytes: &'a [u8]) -> Result<Self, String> {
         if let Some((&2, payload)) = bytes.split_first() {
             let _: Membership = decode(payload)?;
-            Ok(Self { tag: 2, payload })
+            Ok(Self::new(2, payload))
+        } else if let Some((&3, payload)) = bytes.split_first() {
+            raft_store::journal::validate_command(bytes)?;
+            Ok(Self::new(3, payload))
         } else {
             Ok(Self::local(raft_store::journal::decode_command(bytes)?))
         }
@@ -65,39 +96,51 @@ impl<'a> OrderedEntry<'a> {
         (self.tag == 1).then_some(self.payload)
     }
 
-    /// Hash the shared position and exact tagged bytes, including any routing
-    /// envelope. Controls also commit to their predecessor so identical
-    /// elections cannot hide an earlier write, even across a trimmed cut.
+    pub(crate) fn checkpoint_bytes(self) -> Option<u64> {
+        (self.tag == 3).then(|| u64::from_be_bytes(self.payload.try_into().expect("validated setting")))
+    }
+
+    /// Every tagged command, including controls and routing envelopes, extends
+    /// the cumulative digest. Equal tails cannot hide a fork in the prefix.
     pub fn fingerprint(self, position: Position, previous: [u8; 32]) -> [u8; 32] {
+        // Group members generally have a different dense prefix. Recompute
+        // in that case, and always recompute on inspection and replay.
+        if let Some(cache) = self.cached {
+            if cache.at == position && cache.previous == previous {
+                return cache.digest;
+            }
+        }
         let mut hash = Sha256::new();
+        hash.update(previous);
         hash.update(position.index.to_be_bytes());
         hash.update(position.term.to_be_bytes());
         hash.update([self.tag]);
         hash.update(self.payload);
-        if self.data().is_none() {
-            hash.update(previous);
-        }
         hash.finalize().into()
     }
 }
 
 impl Command {
+    pub fn ordered<'a>(&'a self, encoded: &'a mut Vec<u8>) -> Result<OrderedEntry<'a>, String> {
+        match self {
+            Self::Membership(m) => {
+                *encoded = encode(m)?;
+                Ok(OrderedEntry::new(2, encoded))
+            }
+            Self::CheckpointBytes(limit) => {
+                encoded.extend_from_slice(&limit.to_be_bytes());
+                Ok(OrderedEntry::new(3, encoded))
+            }
+            _ => Ok(OrderedEntry::local(self.data())),
+        }
+    }
     pub fn apply(
         &self,
         machine: &dyn crate::StateMachine,
         p: Position,
     ) -> Result<(), crate::HostError> {
-        let encoded;
-        let entry = match self {
-            Self::Membership(m) => {
-                encoded = encode(m).map_err(crate::HostError::Corruption)?;
-                OrderedEntry {
-                    tag: 2,
-                    payload: &encoded,
-                }
-            }
-            _ => OrderedEntry::local(self.data()),
-        };
+        let mut encoded = Vec::new();
+        let entry = self.ordered(&mut encoded).map_err(crate::HostError::Corruption)?;
         machine.apply_ordered(p, entry)
     }
     pub fn data(&self) -> Option<&[u8]> {
@@ -111,6 +154,7 @@ impl Command {
             Self::Noop => 0,
             Self::Data(bytes) => bytes.len() as u64,
             Self::Membership(m) => encode(m).expect("bounded membership").len() as u64,
+            Self::CheckpointBytes(_) => 8,
         }
     }
 
@@ -206,6 +250,14 @@ pub(crate) enum Response {
     SnapshotCurrent {
         term: u64,
     },
+    /// A follower with a later compacted cut cannot prove an earlier
+    /// position. Only credit the RPC if the sender proves this later cut.
+    Covered {
+        term: u64,
+        cut: Position,
+        fingerprint: [u8; 32],
+    },
+    Pressure { term: u64, reason: String },
     Error(String),
     Status(crate::PeerStatus),
     NeedsSnapshot,
@@ -238,6 +290,10 @@ impl raft_store::Codec<Command> for CommandCodec {
                 out.push(2);
                 out.extend_from_slice(&encode(m).expect("bounded membership"));
             }
+            Command::CheckpointBytes(limit) => {
+                out.push(3);
+                out.extend_from_slice(&limit.to_be_bytes());
+            }
         }
     }
     fn decode(&self, bytes: &[u8]) -> Result<Command, String> {
@@ -246,6 +302,7 @@ impl raft_store::Codec<Command> for CommandCodec {
             Some((0, [])) => Ok(Command::Noop),
             Some((1, rest)) => Ok(Command::Data(Arc::from(rest))),
             Some((2, rest)) => Ok(Command::Membership(decode(rest)?)),
+            Some((3, rest)) => Ok(Command::CheckpointBytes(u64::from_be_bytes(rest.try_into().unwrap()))),
             _ => Err("invalid host command record".into()),
         }
     }
@@ -254,6 +311,30 @@ impl raft_store::Codec<Command> for CommandCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_direct_receipt_only_applies_to_its_own_position_and_prefix() {
+        let at = Position { index: 4, term: 3 };
+        let data = OrderedEntry::local(Some(b"same"));
+        let saved = HashedEntry::new(data, at, [1; 32]);
+        assert_eq!(saved.ordered().data(), Some(b"same".as_slice()));
+        let other = HashedEntry::new(OrderedEntry::local(Some(b"else")), at, [1; 32]);
+        assert_ne!(saved.digest(), other.ordered().fingerprint(at, [1; 32]));
+        // Empty application data and an election no-op have equal payloads
+        // but different persistent tags.
+        let empty = HashedEntry::new(OrderedEntry::local(Some(&[])), at, [1; 32]);
+        let noop = HashedEntry::new(OrderedEntry::local(None), at, [1; 32]);
+        assert_ne!(empty.digest(), noop.ordered().fingerprint(at, [1; 32]));
+        for (p, prior) in [
+            (at, [1; 32]),
+            (at, [2; 32]),
+            (Position { term: 4, ..at }, [1; 32]),
+            (Position { index: 5, ..at }, [1; 32]),
+        ] {
+            let digest = saved.ordered().fingerprint(p, prior);
+            assert_eq!(digest, data.fingerprint(p, prior));
+            assert_eq!(digest == saved.digest(), p == at && prior == [1; 32]);
+        }
+    }
     #[test]
     fn maximum_application_command_fits_frame_and_preserves_slice_encoding() {
         #[derive(Serialize)]

@@ -492,6 +492,44 @@ fn only_checkpoint(journal: &Path) -> PathBuf {
 
 #[cfg(feature = "native-fixtures")]
 #[test]
+fn changed_earlier_command_with_an_identical_last_entry_is_refused() {
+    for trimmed in [false, true] {
+        let dir = Directory::new();
+        let root = dir.0.join("source");
+        create(&root, Some(b"common"));
+        let cut = if trimmed { checkpoint(&root).0 } else { 0 };
+        {
+            let db = DB::open_default(data(&root)).unwrap();
+            db.put(b"shared", b"changed-earlier-payload").unwrap();
+            db.put(b"shared", b"same end").unwrap();
+        }
+        {
+            let journal = rocksdb::DB::open_default(log(&root).join("base")).unwrap();
+            let hard = journal.get(b"h").unwrap().unwrap();
+            let commit = u64::from_le_bytes(hard[10..].try_into().unwrap());
+            let key = |i: u64| [b"e".as_slice(), &i.to_be_bytes()].concat();
+            let end = journal.get(key(commit)).unwrap().unwrap();
+            let find = b"changed-earlier-payload";
+            let mut changed = false;
+            for i in cut + 1..commit {
+                let mut saved = journal.get(key(i)).unwrap().unwrap();
+                if let Some(at) = saved.windows(find.len()).position(|s| s == find) {
+                    assert!(at > 8);
+                    saved[at] ^= 1;
+                    journal.put(key(i), saved).unwrap();
+                    changed = true;
+                    break;
+                }
+            }
+            assert!(changed);
+            assert_eq!(journal.get(key(commit)).unwrap().unwrap(), end);
+        }
+        check(&dir, &root, "journal history mismatch");
+    }
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
 fn retained_gap_before_an_intact_head_is_refused_before_writing() {
     for trimmed in [false, true] {
         let dir = Directory::new();
@@ -815,7 +853,8 @@ fn an_uncommitted_raft_tail_cannot_cover_applied_data() {
     let db = DB::open(&options, data(&root)).unwrap();
     db.wait_ready(Duration::from_secs(30)).unwrap();
     db.put(b"shared", b"committed").unwrap();
-    let applied = db.replica_status().unwrap().applied_index;
+    // The final DB handle commits a session close on this same log.
+    let applied = db.replica_status().unwrap().applied_index + 1;
     drop(db);
     {
         // Model an older hard state with the same final entry still on disk.

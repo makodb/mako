@@ -3,6 +3,7 @@
 use sto_core::protocol::{contracts::Transport, wire::*};
 use mako_sharding::{gateway as core, types::NO_SNAPSHOT};
 use std::{sync::Arc, time::Duration};
+use sto_core::protocol::sessions::{numbered, Limits, SessionKey};
 
 pub fn intent(request: &GatewayRequest) -> Result<core::Request> {
     if request.key.len() > 64 || request.value.len() > 8000 {
@@ -99,37 +100,198 @@ fn request(prepared: &core::Request) -> Result<GatewayRequest> {
     })
 }
 
+#[derive(Clone, Copy)]
+enum Connection {
+    Open,
+    Resume(u64),
+    Numbered,
+    MultiOwner,
+}
+
 pub struct GatewayClient {
     network: Arc<dyn Transport>,
     endpoint: String,
     replicas: Option<(u32, ReplicaSet)>,
     sequencer: core::Client,
+    identity: SessionKey,
+    connection: Connection,
+    /// The pending request was sent, and nothing says yet what became of it.
+    uncertain: bool,
+    /// The open BEGIN group, which a new session has to begin again.
     session: u64,
+    regroup: bool,
     session_endpoint: Option<String>,
     timeout: Duration,
 }
 impl GatewayClient {
+    /// Open lazily so the first operation can use replica discovery.
+    pub fn connect(
+        network: Arc<dyn Transport>,
+        endpoint: String,
+        timeout: Duration,
+    ) -> Result<Self> {
+        use std::io::Read;
+        let mut nonce = [0; 8];
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut file| file.read_exact(&mut nonce))
+            .map_err(|e| Error::new(ErrorCode::Fatal, e.to_string()))?;
+        let fallback = (u64::from_ne_bytes(nonce) & (u64::MAX >> 2)) | (1 << 63);
+        let mut client = Self::with_identity(network, endpoint, fallback, 1, timeout)?;
+        client.connection = Connection::Open;
+        Ok(client)
+    }
+    /// Resume an issued identity. `first` is the next unacknowledged sequence.
+    /// A numbered session needs its whole key, a legacy identity is just a number.
     pub fn with_identity(
         network: Arc<dyn Transport>,
         endpoint: String,
-        client: u64,
+        client: impl Into<SessionKey>,
         first: u64,
         timeout: Duration,
     ) -> Result<Self> {
         if timeout.is_zero() {
             return Err(Error::new(ErrorCode::Invalid, "zero gateway deadline"));
         }
-        let sequencer = core::Client::new(client, first)
+        let client = client.into();
+        let sequencer = core::Client::new(client.id, first)
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "invalid gateway client identity"))?;
         Ok(Self {
             network,
             endpoint,
             replicas: None,
             sequencer,
+            identity: client,
+            connection: if numbered(client.id) {
+                Connection::Resume(first)
+            } else {
+                Connection::MultiOwner
+            },
+            // The first request may repeat one from an earlier connection.
+            uncertain: numbered(client.id),
             session: 0,
+            regroup: false,
             session_endpoint: None,
             timeout,
         })
+    }
+    /// Save this key with the pending sequence before sending a request whose
+    /// reply must be recoverable through a new connection. An idle session can
+    /// have expired, so ask for the key again after a pause.
+    pub fn session_id(&mut self) -> Result<SessionKey> {
+        if matches!(self.connection, Connection::Numbered) && !self.uncertain {
+            match self.open_session(Some((self.identity, u64::MAX))) {
+                Err(e) if e.code == ErrorCode::SessionExpired => self.reset(),
+                other => {
+                    other?;
+                }
+            }
+        }
+        self.connected()
+    }
+    fn open_session(&self, resume: Option<(SessionKey, u64)>) -> Result<Option<GatewaySession>> {
+        match self.network.call(
+            &self.endpoint()?,
+            Message::OpenSession(resume),
+            self.timeout,
+        )? {
+            Reply::Session(Ok(Some(opened)))
+                if !numbered(opened.client.id)
+                    || resume.is_some_and(|(key, _)| key != opened.client) =>
+            {
+                Err(Error::new(
+                    ErrorCode::Transport,
+                    "invalid session open reply",
+                ))
+            }
+            Reply::Session(opened) => opened,
+            Reply::Error(e) => Err(e),
+            _ => Err(Error::new(
+                ErrorCode::Transport,
+                "invalid session open reply",
+            )),
+        }
+    }
+    /// The next request opens a new session. Its numbers start again.
+    fn reset(&mut self) {
+        self.connection = Connection::Open;
+        self.uncertain = false;
+        self.regroup |= self.session != 0;
+        self.session = 0;
+    }
+    /// Give up the session and its saved results at once instead of when it
+    /// expires. Refused while a request has no known result: repeat it first.
+    /// Dropping the client only disconnects, so that it can be resumed.
+    pub fn close(&mut self) -> Result<()> {
+        if self.uncertain {
+            return Err(Error::new(
+                ErrorCode::Unknown,
+                "a pending gateway request has no known result",
+            ));
+        }
+        if matches!(self.connection, Connection::Numbered) {
+            let message = Message::CloseSession(self.identity);
+            match self
+                .network
+                .call(&self.endpoint()?, message, self.timeout)?
+            {
+                Reply::SessionClosed(Ok(())) => (),
+                // Someone else removed it.
+                Reply::SessionClosed(Err(e)) if e.code == ErrorCode::SessionExpired => (),
+                Reply::SessionClosed(Err(e)) | Reply::Error(e) => return Err(e),
+                _ => {
+                    return Err(Error::new(
+                        ErrorCode::Transport,
+                        "invalid session close reply",
+                    ))
+                }
+            }
+            self.session = 0;
+            self.reset();
+        }
+        Ok(())
+    }
+    fn connected(&mut self) -> Result<SessionKey> {
+        let resume = match self.connection {
+            Connection::Open => None,
+            Connection::Resume(first) => Some((self.identity, first)),
+            Connection::Numbered | Connection::MultiOwner => return Ok(self.identity),
+        };
+        match self.open_session(resume)? {
+            Some(opened) => {
+                if resume.is_none() {
+                    self.sequencer =
+                        core::Client::new(opened.client.id, 1).expect("valid gateway identity");
+                    self.identity = opened.client;
+                }
+                self.session = opened.group;
+                self.connection = Connection::Numbered;
+            }
+            None => {
+                self.connection = Connection::MultiOwner;
+                self.uncertain = false;
+            }
+        }
+        Ok(self.identity)
+    }
+    pub fn session_limits(&self) -> Result<Limits> {
+        self.limits(None)
+    }
+    pub fn set_session_limits(&self, limits: Limits) -> Result<Limits> {
+        self.limits(Some(limits))
+    }
+    fn limits(&self, limits: Option<Limits>) -> Result<Limits> {
+        match self.network.call(
+            &self.endpoint()?,
+            Message::SessionLimits(limits),
+            self.timeout,
+        )? {
+            Reply::SessionLimits(result) => result,
+            Reply::Error(e) => Err(e),
+            _ => Err(Error::new(
+                ErrorCode::Transport,
+                "invalid session settings reply",
+            )),
+        }
     }
     pub fn resolve(&self, request: RouteRequest) -> Result<Target> {
         let endpoint = self.endpoint()?;
@@ -171,6 +333,9 @@ impl GatewayClient {
     }
     /// Unknown and in-flight responses retain the exact request. Calling again
     /// with the same intent resends that identity; a different intent is refused.
+    /// SessionExpired means that such a request can no longer be answered. A
+    /// request which never ran moves to a new session by itself, and after the
+    /// error the client can be used for new requests again.
     pub fn execute(
         &mut self,
         kind: u32,
@@ -178,6 +343,38 @@ impl GatewayClient {
         key: &[u8],
         value: &[u8],
     ) -> Result<GatewayResponse> {
+        const OPENS: usize = 4;
+        for _ in 0..OPENS {
+            match self.request(kind, target.clone(), key, value) {
+                Err(error) if error.code == ErrorCode::SessionExpired => {
+                    let uncertain = self.uncertain;
+                    self.reset();
+                    if uncertain {
+                        return Err(error);
+                    }
+                }
+                result => return result,
+            }
+        }
+        Err(sto_core::protocol::sessions::busy())
+    }
+    fn request(
+        &mut self,
+        kind: u32,
+        target: Option<Target>,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<GatewayResponse> {
+        self.connected()?;
+        if std::mem::take(&mut self.regroup) {
+            let begun = self
+                .request(core::BEGIN, None, &[], &[])
+                .and_then(|reply| terminal(&reply));
+            if begun.is_err() {
+                self.regroup = true;
+                begun?;
+            }
+        }
         let proposed = GatewayRequest {
             client: 0,
             sequence: 0,
@@ -200,11 +397,33 @@ impl GatewayClient {
             .clone();
         let request = request(&prepared)?;
         let endpoint = self.endpoint()?;
-        let reply = match self
-            .network
-            .call(&endpoint, Message::Gateway(request), self.timeout)?
-        {
+        let message = if matches!(self.connection, Connection::Numbered) {
+            // This SDK keeps exactly one request pending. Pipelined callers
+            // of the wire protocol supply their own contiguous prefix.
+            Message::NumberedGateway {
+                acknowledged: prepared.sequence - 1,
+                token: self.identity.token,
+                request,
+            }
+        } else {
+            Message::Gateway(request)
+        };
+        let numbered = matches!(self.connection, Connection::Numbered);
+        let first = numbered && !std::mem::replace(&mut self.uncertain, numbered);
+        let reply = match self.network.call(&endpoint, message, self.timeout)? {
             Reply::Gateway(reply) => reply,
+            // A transport rejection can follow a previously committed
+            // attempt. Keep its identity pending until the journal answers.
+            Reply::Error(error) if numbered => {
+                // These refuse a request before it runs. If it was never sent
+                // before, nothing of it can be saved.
+                self.uncertain = !first
+                    || !matches!(
+                        error.code,
+                        ErrorCode::SessionExpired | ErrorCode::SessionBusy | ErrorCode::Busy
+                    );
+                return Err(error);
+            }
             Reply::Error(error)
                 if matches!(
                     error.code,
@@ -238,17 +457,21 @@ impl GatewayClient {
                 "gateway response identity mismatch",
             ));
         }
-        self.sequencer.complete(
+        if self.sequencer.complete(
             reply.client,
             reply.sequence,
             reply.snapshot_version,
             reply.outcome,
-        );
+        ) {
+            self.uncertain = false;
+        }
         if reply.outcome == core::COMMITTED {
             match kind {
                 core::BEGIN => {
                     self.session = prepared.session;
-                    self.session_endpoint = Some(endpoint);
+                    // Numbered grouping state is in the replicated journal.
+                    self.session_endpoint =
+                        matches!(self.connection, Connection::MultiOwner).then_some(endpoint);
                 }
                 core::COMMIT | core::ROLLBACK => {
                     self.session = 0;

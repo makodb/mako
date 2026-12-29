@@ -139,6 +139,8 @@ pub struct LogPosition {
     pub index: u64,
     pub term: u64,
 }
+/// On apply, an empty value with key `0xff || key` deletes `key` in
+/// the same batch. The operation marker never appears in saved metadata.
 pub type Metadata = Vec<(Vec<u8>, Vec<u8>)>;
 /// One already decided application effect. Several consecutive effects may be
 /// materialized atomically. Prepare changes protocol metadata only.
@@ -222,6 +224,10 @@ pub trait PersistentApplication: Send + Sync {
         metadata: &Metadata,
     ) -> Result<()>;
     fn create_checkpoint(&self, path: &std::path::Path, position: LogPosition) -> Result<()>;
+    /// Complete a private frozen copy without serializing later writes.
+    fn seal_checkpoint(&self, path: &std::path::Path, position: LogPosition, fingerprint: [u8; 32]) -> Result<()>;
+    /// Retain the boundary and suffix once a covering journal image is durable.
+    fn compact_receipts(&self, position: LogPosition) -> Result<()>;
     /// Validate a private generation before publication. A previously selected
     /// generation may already contain a later prefix and must never regress.
     fn checkpoint_metadata(

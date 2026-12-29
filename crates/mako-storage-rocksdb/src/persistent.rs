@@ -161,7 +161,13 @@ impl api::PersistentApplication for Application {
             .map_err(error)
     }
     fn create_checkpoint(&self, path: &Path, p: api::LogPosition) -> api::Result<()> {
-        self.0.create_checkpoint(path, position(p)).map_err(error)
+        self.0.freeze_checkpoint(path, position(p)).map_err(error)
+    }
+    fn seal_checkpoint(&self, path: &Path, p: api::LogPosition, fingerprint: [u8; 32]) -> api::Result<()> {
+        self.0.seal_checkpoint(path, position(p), fingerprint).map_err(error)
+    }
+    fn compact_receipts(&self, p: api::LogPosition) -> api::Result<()> {
+        self.0.compact_receipts(position(p)).map_err(error)
     }
     fn checkpoint_metadata(
         &self,
