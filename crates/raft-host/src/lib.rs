@@ -3,12 +3,14 @@
 //! Admission is not commitment. Only `Applied` is a successful write; losing
 //! leadership after an append yields `Unknown`, never an invented abort.
 pub mod bootstrap_core;
+mod creation;
+pub use creation::{journal_identity, Bootstrap, Founding};
 mod durable;
 mod inspection;
 mod local;
 pub mod offline;
 pub use durable::NewGroup;
-pub use inspection::{JournalBinding, JournalInspection};
+pub use inspection::{JournalBinding, JournalInspection, PlannedJournal};
 pub use local::{HandoffDeadline, LocalConfig, LocalHost};
 pub use raft_store::journal::JournalPlacement;
 mod membership;
@@ -49,7 +51,7 @@ pub trait StateMachine: Send + Sync + 'static {
     fn applied_position(&self) -> Result<Position, String>;
     /// Publish a newly bound application before a second entry, address change
     /// or election can be saved. The journal lease is held throughout.
-    fn complete_bootstrap(&self) -> Result<(), HostError> {
+    fn complete_bootstrap(&self, _journal: [u8; 32]) -> Result<(), HostError> {
         Ok(())
     }
     /// Last recovery check before this host can admit work. A composite

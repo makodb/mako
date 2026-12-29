@@ -171,6 +171,8 @@ impl api::Backend for Rocks {
         let (sender, receiver) = mpsc::channel();
         let (ready, startup) = mpsc::sync_channel(1);
         let shared = self.0.clone();
+        #[cfg(test)]
+        let failure = tests::ATTACH_FAILURE.take();
         let join = thread::Builder::new()
             .name("rocks-sto-owner".into())
             .spawn(move || match shared.db.attach_worker() {
@@ -180,16 +182,25 @@ impl api::Backend for Rocks {
                 }
                 Err(e) => {
                     let _ = ready.send(Err(error(e)));
+                    #[cfg(test)]
+                    if let Some((failed, release)) = failure {
+                        failed.send(()).unwrap();
+                        release
+                            .recv_timeout(std::time::Duration::from_secs(20))
+                            .unwrap();
+                    }
                 }
             })
             .map_err(|e| api::Error::invalid(e.to_string()))?;
-        startup.recv().map_err(|_| unavailable())??;
-        Ok(Box::new(Worker {
+        // Own the join even if attachment fails or the channel closes.
+        let worker = Worker {
             shared: self.0.clone(),
             sender,
             join: Some(join),
             busy: false,
-        }))
+        };
+        startup.recv().map_err(|_| unavailable())??;
+        Ok(Box::new(worker))
     }
 }
 struct Table {
@@ -554,6 +565,40 @@ impl Guard<'_> {
 }
 #[cfg(test)]
 mod tests {
+    use std::{cell::Cell, sync::mpsc, time::Duration};
+    thread_local! {
+        pub(super) static ATTACH_FAILURE: Cell<Option<(mpsc::SyncSender<()>, mpsc::Receiver<()>)>> =
+            const { Cell::new(None) };
+    }
+
+    #[test]
+    fn failed_attachment_joins_the_worker_before_returning() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("data");
+        let db = super::database(&path, 0, true).unwrap();
+        super::native_database(&db).unwrap().fence();
+        let (failed, reported) = mpsc::sync_channel(1);
+        let (resume, release) = mpsc::sync_channel(1);
+        let (done, result) = mpsc::sync_channel(1);
+        let opener = std::thread::spawn(move || {
+            ATTACH_FAILURE.set(Some((failed, release)));
+            let err = db.worker().err().expect("fenced owner attached");
+            drop(db);
+            done.send(err).unwrap();
+        });
+        reported.recv_timeout(Duration::from_secs(20)).unwrap();
+        let early = result.recv_timeout(Duration::from_millis(500));
+        resume.send(()).unwrap();
+        assert!(
+            matches!(early, Err(mpsc::RecvTimeoutError::Timeout)),
+            "worker detached after failed attachment: {early:?}"
+        );
+        let error = result.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(error.message.contains("Fenced"), "{error:?}");
+        opener.join().unwrap();
+        super::database(path, 0, true).unwrap().worker().unwrap();
+    }
+
     #[test]
     fn journal_rows_cannot_relabel_a_locked_local_table() {
         use super::{api, CommitTime, TransactionId};

@@ -25,7 +25,7 @@ pub struct LocalConfig {
     pub sync_writes: bool,
 }
 impl LocalConfig {
-    pub(crate) fn as_raft(&self) -> Config {
+    pub fn as_raft(&self) -> Config {
         Config {
             group: 0,
             namespace: Some(self.group),
@@ -110,6 +110,9 @@ impl LocalHost {
         {
             return Err(HostError::Unavailable("expected a single founding voter".into()));
         }
+        if let Some(plan) = &binding {
+            plan.check_start(&cfg, placement, true)?;
+        }
         let step = binding.as_ref().map(|b| b.step);
         let mut opened = Opened::start(&cfg, placement, binding)?;
         cfg.group = opened.checked.header.group;
@@ -151,7 +154,7 @@ impl LocalHost {
                 .checked
                 .replay(&opened.log.journal.state, &*machine)?;
             crate::runtime::crash_point(&cfg, "bootstrap.applied");
-            machine.complete_bootstrap()?;
+            machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?;
             Some(applied)
         } else {
             None

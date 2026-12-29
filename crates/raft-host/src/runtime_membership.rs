@@ -36,7 +36,7 @@ pub(super) fn membership_at(
 }
 
 impl Group {
-    pub(super) fn refresh_transports(&mut self) {
+    pub(super) fn refresh_transports(&mut self) -> std::io::Result<()> {
         // Each worker tags replies with the configuration that launched it.
         // Clearing queues retires old workers without blocking the event loop.
         self.peers.clear();
@@ -54,7 +54,7 @@ impl Group {
                     self.poll.clone(),
                     self.isolation.clone(),
                     self.membership.index,
-                );
+                )?;
                 if snapshot {
                     self.snapshot_peers.insert(peer.id, sender);
                 } else {
@@ -84,6 +84,7 @@ impl Group {
                 slot += 1;
             }
         }
+        Ok(())
     }
 
     pub(super) fn admit_membership(
@@ -215,7 +216,8 @@ impl Group {
         }
         self.campaign = None;
         self.membership = next;
-        self.refresh_transports();
+        self.refresh_transports()
+            .map_err(|e| format!("spawn Raft peer transport: {e}"))?;
         self.reset_timer();
         self.last_tick = Instant::now() - self.cfg.heartbeat_interval;
         Ok(())

@@ -297,6 +297,8 @@ fn validate_record(state: &SavedState<Vec<u8>>, record: &Record<Vec<u8>>) -> Res
 #[cfg(feature = "rocksdb")]
 mod placement;
 #[cfg(feature = "rocksdb")]
+mod staging;
+#[cfg(feature = "rocksdb")]
 pub use placement::JournalPlacement;
 #[cfg(feature = "rocksdb")]
 mod inspection;
@@ -360,6 +362,37 @@ impl RocksLog {
         sync: bool,
         placement: &JournalPlacement,
         binding: Option<Binding>,
+        resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
+    ) -> io::Result<Self> {
+        Self::open_inner(path, create, sync, placement, binding, false, resolve)
+    }
+
+    /// Offline conversion may read either kind of authority, without
+    /// creating anything or authorizing a live driver.
+    pub fn open_offline(
+        path: &std::path::Path,
+        sync: bool,
+        placement: &JournalPlacement,
+        resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
+    ) -> io::Result<Self> {
+        Self::open_inner(
+            path,
+            false,
+            sync,
+            &placement.existing_only(),
+            None,
+            true,
+            resolve,
+        )
+    }
+
+    fn open_inner(
+        path: &std::path::Path,
+        create: bool,
+        sync: bool,
+        placement: &JournalPlacement,
+        binding: Option<Binding>,
+        offline: bool,
         mut resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
     ) -> io::Result<Self> {
         use crate::base::Base;
@@ -390,11 +423,7 @@ impl RocksLog {
             crash_point("bootstrap.lock");
             let (identity, mut authority) = resolve(None).map_err(io::Error::other)?;
             authority.extend_from_slice(policy);
-            let side = parent.join(format!(".{name}.creating"));
-            if side.try_exists()? {
-                fs::remove_dir_all(&side).map_err(creating)?;
-            }
-            fs::create_dir(&side).map_err(creating)?;
+            let side = staging::claim(parent, &name, database.as_deref()).map_err(creating)?;
             crash_point("bootstrap.staging");
             fs::create_dir(side.join("images")).map_err(creating)?;
             crash_point("bootstrap.images");
@@ -403,6 +432,7 @@ impl RocksLog {
                 let base =
                     crate::rocks::RocksBase::placed_journal(&side.join("base"), true, sync, &fresh)
                         .map_err(creating)?;
+                staging::pin_base(&side).map_err(creating)?;
                 crash_point("bootstrap.base");
                 let mut journal = Journal::create_bound(
                     Box::new(base),
@@ -423,7 +453,7 @@ impl RocksLog {
                 .and_then(|f| f.sync_all())
                 .map_err(creating)?;
             crash_point("bootstrap.staged");
-            fs::rename(&side, path).map_err(creating)?;
+            staging::publish(&side, path).map_err(creating)?;
             crash_point("bootstrap.renamed");
         }
         // Complete interrupted publication on reopen. A FORMAT rename may
@@ -450,7 +480,7 @@ impl RocksLog {
             let (identity, mut authority) = resolve(Some(saved)).map_err(invalid)?;
             authority.extend_from_slice(policy);
             let journal = Journal::open_checked(Box::new(base), &identity, &authority, checked)?;
-            if database.is_some() && journal.database_binding()? != database {
+            if !offline && journal.database_binding()? != database {
                 return Err(invalid("journal database binding changed during open"));
             }
             if create && journal.sequence != 0 {
@@ -461,6 +491,17 @@ impl RocksLog {
             Ok(journal)
         };
         let bound = placement.resolve(path)?;
+        // The same lease protects this read and the writable open. A live
+        // caller with no data authority may only reopen a genuinely unbound
+        // journal (e.g. a manager), including at sequence zero.
+        if !offline && database.is_none() {
+            let base = crate::rocks::RocksBase::inspect_journal(&path.join("base"), sync, &bound)?;
+            if base.get(KEY_DATABASE)?.is_some() {
+                return Err(invalid(
+                    "bound journal requires a successful data startup plan",
+                ));
+            }
+        }
         let journal = open(&bound, checked)?;
         crash_point("bootstrap.opened");
         #[cfg(feature = "s3-sim")]

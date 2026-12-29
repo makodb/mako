@@ -5,13 +5,10 @@ use super::{
 };
 use crate::application::{self, metadata_key};
 use mako_storage_api::PersistentApplication;
-use raft_host::{
-    bootstrap_core::{decide, Disk, Step},
-    JournalBinding, JournalInspection,
-};
+use raft_host::{Bootstrap, Founding, JournalBinding, JournalInspection, PlannedJournal};
 use std::{io, path::Path};
 use sto_rocksdb::{
-    recovery::{Evidence, Inspection},
+    recovery::{Creation, Directory, Evidence, Inspection},
     Placement,
 };
 
@@ -185,7 +182,7 @@ pub(super) fn checkpoint(
     Ok(data)
 }
 
-fn settings(mode: &Mode) -> (&Path, bool, bool) {
+pub(super) fn settings(mode: &Mode) -> (&Path, bool, bool) {
     match mode {
         Mode::Local(c) => (&c.directory, c.create, c.sync_writes),
         Mode::Raft(c) => (&c.directory, c.create, c.sync_writes),
@@ -211,114 +208,279 @@ pub(super) fn inspect_journal(
     .map_err(journal_error)
 }
 
-#[derive(Default)]
-pub(crate) struct Open {
-    pub data: Option<Inspection>,
-    pub journal: Option<JournalInspection>,
+/// Validate a private reservation against the published settings and IDs
+/// before any application writer opens. Reserve repeats this under the log lock.
+pub(crate) fn check_allocation(
+    mode: &mut Mode,
+    seed: [u8; 32],
+    bootstrap: &Bootstrap,
+) -> Result<()> {
+    match mode {
+        Mode::Local(c) => {
+            c.initial_state = seed;
+            JournalInspection::check_local_allocation(c, bootstrap)
+        }
+        Mode::Raft(c) => {
+            c.initial_state = seed;
+            JournalInspection::check_allocation(c, bootstrap)
+        }
+    }
+    .map_err(journal_error)
+}
+
+/// The controller lease is handed to either the selected read handle or
+/// the unpublished writer. There is no "empty" result without a lease.
+pub(crate) enum Open {
+    Fresh(Directory, Creation),
+    Selected(Inspection, Option<Box<PlannedJournal>>),
+}
+
+impl Open {
+    pub(crate) fn existing(self) -> Result<(Inspection, JournalInspection)> {
+        match self {
+            Self::Selected(data, Some(journal)) => Ok((data, journal.into_inspection())),
+            _ => Err(storage(
+                "enrollment requires an existing database and journal",
+            )),
+        }
+    }
+
+    pub(crate) fn database(
+        self,
+        owner: u32,
+        sync: bool,
+        tables: Option<&[sto_rocksdb::Table]>,
+        placement: Placement,
+    ) -> Result<(
+        std::sync::Arc<sto_rocksdb::Database>,
+        Option<JournalBinding>,
+    )> {
+        match self {
+            Self::Selected(data, journal) => Ok((
+                data.reopen(tables).map_err(data_error)?,
+                journal.map(|plan| plan.into_binding()),
+            )),
+            Self::Fresh(directory, record) => Ok((
+                directory
+                    .create(record, owner.into(), sync, tables, placement)
+                    .map_err(data_error)?,
+                None,
+            )),
+        }
+    }
 }
 
 pub(super) fn joining(mode: &Mode) -> bool {
     matches!(mode, Mode::Raft(c) if !c.peers.iter().any(|p| p.id == c.node))
 }
 
-pub(super) fn direct(mode: &Mode) -> bool {
-    matches!(mode, Mode::Local(_))
-        || matches!(mode, Mode::Raft(c) if c.group == 0 && c.namespace.is_some())
+pub(crate) fn founding(
+    mode: &Mode,
+    placement: &JournalPlacement,
+    parent: &Path,
+    identity: &[u8],
+    group: Option<u64>,
+) -> Result<Founding> {
+    let config = match mode {
+        Mode::Local(c) => &c.as_raft(),
+        Mode::Raft(c) => c,
+    };
+    Founding::new(config, placement, parent, identity.to_vec(), group).map_err(journal_error)
+}
+
+// Anchor a relative journal at the locked data controller. A link to that
+// controller alone cannot move the backup root to a different directory.
+fn data_parent(path: &Path) -> Result<std::path::PathBuf> {
+    let mut controller = sto_rocksdb::control_path(path);
+    if controller.symlink_metadata().map_err(storage)?.is_symlink() {
+        controller = controller.canonicalize().map_err(storage)?;
+    }
+    Ok(controller
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .to_owned())
+}
+
+/// Engine callers may supply an arbitrary application label. Persist the
+/// actual logical schema as well, even for tables with identical log IDs.
+pub(super) fn single_settings(
+    owner: u32,
+    schema: &super::Schema,
+    identity: &[u8],
+) -> Result<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let label: [u8; 32] = Sha256::digest(identity).into();
+    wire::encode(&(
+        owner,
+        schema.nodes,
+        schema.per_shard,
+        schema.table_specs(),
+        label,
+    ))
+}
+
+fn single(
+    mode: &Mode,
+    placement: &JournalPlacement,
+    path: &Path,
+    identity: &[u8],
+    record: &Creation,
+    pending: bool,
+) -> Result<Bootstrap> {
+    let saved = Founding::decode(&record.settings).map_err(journal_error)?;
+    let root = data_parent(path)?;
+    let request = founding(mode, placement, &root, identity, Some(saved.group))?;
+    saved.check(&request, pending).map_err(journal_error)?;
+    if !pending && record.journal.is_none() {
+        return Err(corrupt("missing completed journal identity"));
+    }
+    Ok(Bootstrap::new(
+        &root,
+        &saved,
+        &request,
+        &record.id,
+        pending,
+        record.journal,
+    ))
 }
 
 /// Inspect an existing journal as such. A pending marker is permission to
-/// *inspect* a nonzero sequence, not permission to open a writer on it.
+/// inspect a nonzero sequence, not permission to open a writer on it.
 pub(super) fn inspect_pair(
     mode: &mut Mode,
     placement: &JournalPlacement,
     seed: [u8; 32],
     database: &[u8],
-    pending: bool,
+    bootstrap: &Bootstrap,
     applied: u64,
-) -> Result<JournalInspection> {
-    if pending {
+) -> Result<PlannedJournal> {
+    if bootstrap.pending {
         match mode {
             Mode::Local(c) => c.create = false,
             Mode::Raft(c) => c.create = false,
         }
     }
-    let mut journal = inspect_journal(mode, placement, seed, database)?;
-    journal
-        .plan_open(pending, database, applied, direct(mode))
-        .map_err(journal_error)?;
-    Ok(journal)
+    inspect_journal(mode, placement, seed, database)?
+        .plan_open(bootstrap, database, applied)
+        .map_err(journal_error)
 }
 
-pub(super) fn require_new_journal(
-    mode: &Mode,
-    marker: bool,
-    id: &[u8],
-    applied: u64,
-) -> Result<()> {
-    if decide(Disk {
-        marker,
-        data: Some(id),
-        applied,
-        direct: direct(mode),
-        journal: None,
-    }) != Step::CreateJournal
-    {
-        return Err(corrupt(
-            "established or applied data without its journal authority",
-        ));
-    }
-    Ok(())
-}
-
-/// The caller has ruled out both an active journal and a selected generation.
-pub(crate) fn require_data_start(mode: &Mode, controller: &Path) -> Result<()> {
-    let marker = controller.join("ADOPTING").try_exists().map_err(storage)?;
-    match decide(Disk {
-        marker,
-        data: None,
-        applied: 0,
-        direct: direct(mode),
-        journal: None,
-    }) {
-        Step::Create | Step::ResumeData => Ok(()),
-        _ => Err(corrupt("invalid data bootstrap state")),
-    }
+pub(crate) enum Request<'a> {
+    Startup(&'a mut Mode),
+    Enrollment(&'a mut Mode),
 }
 
 pub(crate) fn inspect(
-    mode: &mut Mode,
+    request: Request<'_>,
     placement: &JournalPlacement,
     path: &Path,
     data_placement: &Placement,
     owner: u32,
+    schema: &super::Schema,
     identity: &[u8],
 ) -> Result<Open> {
+    let enrollment = matches!(request, Request::Enrollment(_));
+    let mode = match request {
+        Request::Startup(mode) | Request::Enrollment(mode) => mode,
+    };
     let (root, create, sync) = settings(mode);
     let controller = sto_rocksdb::control_path(path);
-    // This preliminary observation only permits inspection. A missing
-    // journal needs a pending marker rechecked under the data lease.
-    let requested = create || controller.join("ADOPTING").try_exists().map_err(storage)?;
-    placement
-        .preflight(root, requested, sync)
-        .map_err(journal_error)?;
+    // A preliminary journal probe can only deny creation. Repeat admission
+    // with the data lease held, including the case of no selected data.
+    let may_create = create && !root.try_exists().map_err(storage)?;
+    if !may_create && !controller.try_exists().map_err(storage)? {
+        return Err(corrupt(
+            "journal authority has no matching Mako data; restore data and log together",
+        ));
+    }
+    #[cfg(all(test, feature = "rocksdb-engine"))]
+    super::startup::before_data_lock();
+    let _parent = crate::node::standalone_lease(path, may_create)?;
+    let directory = Directory::acquire(path, may_create).map_err(data_error)?;
+    let application = single_settings(owner, schema, identity)?;
+    let pending = directory.pending().map_err(data_error)?;
+    let selected = directory.selected().map_err(data_error)?;
     let existing = root.try_exists().map_err(storage)?;
-    if !controller.join("CURRENT").try_exists().map_err(storage)? {
-        if existing || !requested {
+    let record = directory.creation().map_err(data_error)?;
+    if enrollment && (pending || !selected || !existing) {
+        return Err(corrupt(
+            "enrollment requires a completed database and journal",
+        ));
+    }
+    if !selected {
+        if existing || !(create || pending) || (!pending && record.is_some()) {
             return Err(corrupt(
                 "journal authority has no matching Mako data; restore data and log together",
             ));
         }
+        JournalInspection::require_no_allocation(root).map_err(journal_error)?;
         if joining(mode) && path.join("CURRENT").try_exists().map_err(storage)? {
             return Err(Error::new(ErrorCode::Invalid, "new learner cannot adopt existing rows"));
         }
-        require_data_start(mode, &controller)?;
-        return Ok(Open::default());
+        let record = match record {
+            Some(record) => {
+                let bootstrap = single(mode, placement, path, &application, &record, true)?;
+                bootstrap.plan_data(create).map_err(journal_error)?;
+                record
+            }
+            None => {
+                let root = data_parent(path)?;
+                let first = founding(mode, placement, &root, &application, None)?;
+                let record =
+                    Creation::new(first.encode().map_err(journal_error)?).map_err(data_error)?;
+                Bootstrap::new(&root, &first, &first, &record.id, false, None)
+                    .plan_data(create)
+                    .map_err(journal_error)?;
+                record
+            }
+        };
+        placement
+            .preflight(root, true, sync)
+            .map_err(journal_error)?;
+        return Ok(Open::Fresh(directory, record));
     }
-    let data = Inspection::open(path, owner.into(), sync, data_placement).map_err(data_error)?;
-    let pending = data.bootstrap_pending().map_err(data_error)?;
+    let record =
+        record.ok_or_else(|| corrupt("missing database creation mode or journal identity"))?;
+    if let (true, Mode::Raft(config)) = (enrollment, &mut *mode) {
+        if config.peers.is_empty() {
+            config.peers = Founding::decode(&record.settings)
+                .map_err(journal_error)?
+                .first_voters()
+                .to_vec();
+        }
+    }
+    let bootstrap = single(mode, placement, path, &application, &record, pending)?;
+    placement
+        .preflight(settings(mode).0, create || pending, sync)
+        .map_err(journal_error)?;
+    let data = if pending {
+        Inspection::creating(directory, owner.into(), sync, data_placement, record.id)
+    } else {
+        Inspection::locked(directory, owner.into(), sync, data_placement, None)
+    }
+    .map_err(data_error)?;
     let view = &data.evidence;
     let id = view.database_id().map_err(data_error)?;
+    if id != record.id {
+        return Err(corrupt("journal database ID mismatch with creation record"));
+    }
     let head = Head::read(view)?;
+    if joining(mode)
+        && head.position.index == 0
+        && (view.initial_state_id().map_err(data_error)? != [0; 32]
+            || view.has_rows().map_err(data_error)?)
+    {
+        return Err(Error::new(
+            ErrorCode::Invalid,
+            "new learner must start empty",
+        ));
+    }
+    if view.pending_import().map_err(data_error)?.is_some() {
+        return Err(corrupt(
+            "incomplete initial import needs its original source",
+        ));
+    }
     match view.identity().map_err(data_error)? {
         Some(saved) if saved == identity => {}
         None if pending && !existing && head.position.index == 0 => {}
@@ -326,31 +488,39 @@ pub(crate) fn inspect(
     }
     let journal = if existing {
         let seed = view.initial_state_id().map_err(data_error)?;
-        let journal = inspect_pair(mode, placement, seed, &id, pending, head.position.index)?;
+        let journal = inspect_pair(mode, placement, seed, &id, &bootstrap, head.position.index)?;
         head.verify(&journal, owner, sync, identity, Some(&data), |i| {
             receipt(view, i)
         })?;
-        Some(journal)
+        Some(Box::new(journal))
     } else {
-        require_new_journal(mode, pending, &id, head.position.index)?;
-        let seed = view.initial_state_id().map_err(data_error)?;
-        match mode {
-            Mode::Local(c) => {
-                c.initial_state = seed;
-                JournalInspection::check_local_allocation(c, &id)
-            }
-            Mode::Raft(c) => {
-                c.initial_state = seed;
-                JournalInspection::check_allocation(c, &id)
-            }
+        bootstrap
+            .require_new_journal(&id, head.position.index)
+            .map_err(journal_error)?;
+        if record.journal.is_some() {
+            return Err(corrupt("data without its journal authority"));
         }
-        .map_err(journal_error)?;
+        check_allocation(
+            mode,
+            view.initial_state_id().map_err(data_error)?,
+            &bootstrap,
+        )?;
         None
     };
-    Ok(Open {
-        data: Some(data),
-        journal,
-    })
+    Ok(Open::Selected(data, journal))
+}
+
+pub(super) fn require_empty(application: &dyn PersistentApplication) -> Result<()> {
+    if application.initial_state_id().map_err(engine)? != [0; 32]
+        || application.has_rows().map_err(engine)?
+        || application.pending_import().map_err(engine)?.is_some()
+    {
+        return Err(Error::new(
+            ErrorCode::Invalid,
+            "new learner must start empty",
+        ));
+    }
+    Ok(())
 }
 
 /// Lower-level engine callers can supply a backing they have already opened.
@@ -362,9 +532,13 @@ pub(super) fn bind(
     checked: Option<JournalBinding>,
     application: &dyn PersistentApplication,
     owner: u32,
+    schema: &super::Schema,
     identity: &[u8],
 ) -> Result<JournalBinding> {
     let id = application.database_id().map_err(engine)?;
+    if joining(mode) && application.position().map_err(engine)?.index == 0 {
+        require_empty(application)?;
+    }
     if let Some(binding) = checked {
         if binding.database() != id {
             return Err(corrupt("journal database ID changed during open"));
@@ -373,22 +547,53 @@ pub(super) fn bind(
     }
     let (root, create, sync) = settings(mode);
     let pending = application.bootstrap_pending().map_err(engine)?;
+    let path = application.data_path();
+    let _parent = crate::node::standalone_lease(path, false)?;
+    let intent = single_settings(owner, schema, identity)?;
+    let mut record = Creation::load(&sto_rocksdb::control_path(path))
+        .map_err(data_error)?
+        .ok_or_else(|| corrupt("missing database creation record"))?;
+    if record.id != id {
+        return Err(corrupt("journal database ID mismatch with creation record"));
+    }
+    let existing = root.try_exists().map_err(storage)?;
+    let unbound = record.settings.is_empty() && pending && !existing;
+    if unbound && !create {
+        return Err(corrupt("unbound data requires explicit journal creation"));
+    }
+    if unbound {
+        let parent = data_parent(path)?;
+        let first = founding(mode, placement, &parent, &intent, None)?;
+        Bootstrap::new(&parent, &first, &first, &id, false, None)
+            .plan_data(create)
+            .map_err(journal_error)?;
+        record.settings = first.encode().map_err(journal_error)?;
+    }
+    let bootstrap = single(mode, placement, path, &intent, &record, pending)?;
     placement
         .preflight(root, create || pending, sync)
         .map_err(journal_error)?;
     let p = application.position().map_err(engine)?;
-    if !root.try_exists().map_err(storage)? {
-        require_new_journal(mode, pending, &id, p.index)?;
-        if p != Default::default() {
+    if !existing {
+        if p != Default::default() || record.journal.is_some() {
             return Err(corrupt("applied data without its journal"));
         }
-        if joining(mode) && application.initial_state_id().map_err(engine)? != [0; 32] {
-            return Err(Error::new(ErrorCode::Invalid, "new learner must start empty"));
+        let plan =
+            JournalBinding::plan_create(&bootstrap, root, &id, p.index).map_err(journal_error)?;
+        check_allocation(
+            mode,
+            application.initial_state_id().map_err(engine)?,
+            &bootstrap,
+        )?;
+        if unbound {
+            application
+                .bind_creation(&record.settings)
+                .map_err(engine)?;
         }
-        return Ok(JournalBinding::fresh(id.to_vec()));
+        return Ok(plan);
     }
     let seed = application.initial_state_id().map_err(engine)?;
-    let journal = inspect_pair(mode, placement, seed, &id, pending, p.index)?;
+    let journal = inspect_pair(mode, placement, seed, &id, &bootstrap, p.index)?;
     let index = Index::from_metadata(application.metadata().map_err(engine)?, p, owner, sync)
         .map_err(corrupt)?;
     let lookup = |index_number| {

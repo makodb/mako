@@ -75,26 +75,64 @@ impl Opened {
         placement: &crate::JournalPlacement,
         binding: Option<crate::JournalBinding>,
     ) -> std::io::Result<Self> {
-        let (binding, verified, mut allocated) = crate::JournalBinding::split(binding);
+        let (binding, verified, allocated) = crate::JournalBinding::split(binding);
+        Self::load(cfg, placement, binding, verified, allocated, false)
+    }
+
+    pub(crate) fn offline(
+        cfg: &Config,
+        placement: &crate::JournalPlacement,
+        inspection: Option<crate::JournalInspection>,
+    ) -> io::Result<Self> {
+        let (binding, verified) = inspection.map(crate::JournalInspection::into_parts).unzip();
+        Self::load(cfg, placement, binding, verified, None, true)
+    }
+
+    fn load(
+        cfg: &Config,
+        placement: &crate::JournalPlacement,
+        binding: Option<raft_store::journal::Binding>,
+        verified: Option<crate::inspection::Verified>,
+        mut allocated: Option<NewGroup>,
+        offline: bool,
+    ) -> io::Result<Self> {
         let database = binding.as_ref().filter(|_| verified.is_none()).map(|b| b.database().to_owned());
         let mut header = None;
         let mut allocation_error = None;
-        let log = RocksLog::open_bound(
-            &cfg.directory, cfg.create, cfg.sync_writes, placement, binding, |saved| {
-                // This callback holds the journal lease. A shared catalog
-                // already recorded its allocation in GROUP.creating.
-                if saved.is_none() && allocated.is_none() {
-                    allocated = NewGroup::reserve(cfg, database.as_deref()).map_err(|error| {
+        let resolve_authority = |saved: Option<&[u8]>| {
+            // This callback holds the journal lease. A shared catalog
+            // already recorded its allocation in GROUP.creating.
+            if saved.is_none() {
+                allocated = NewGroup::reserve(cfg, database.as_deref(), allocated.take()).map_err(
+                    |error| {
                         let why = error.to_string();
                         allocation_error = Some(error);
                         why
-                    })?;
-                }
-                let (id, bytes, resolved) = resolve(cfg, saved, allocated.take())?;
-                header = Some(resolved);
-                Ok((id, bytes))
-            },
-        ).map_err(|error| allocation_error.unwrap_or(error))?;
+                    },
+                )?;
+            }
+            let (id, bytes, resolved) = resolve(cfg, saved, allocated.take())?;
+            header = Some(resolved);
+            Ok((id, bytes))
+        };
+        let log = if offline && binding.is_none() {
+            RocksLog::open_offline(
+                &cfg.directory,
+                cfg.sync_writes,
+                placement,
+                resolve_authority,
+            )
+        } else {
+            RocksLog::open_bound(
+                &cfg.directory,
+                cfg.create,
+                cfg.sync_writes,
+                placement,
+                binding,
+                resolve_authority,
+            )
+        }
+        .map_err(|error| allocation_error.unwrap_or(error))?;
         let header = header.expect("journal has resolved authority");
         if log.journal.sequence == 0 && verified.is_none() {
             NewGroup::pending(cfg, database.as_deref(), Some(&header))?;
@@ -294,7 +332,17 @@ impl Disk {
         self.log.journal.flush()
     }
 }
-fn allocation_path(journal: &Path) -> io::Result<PathBuf> {
+// A failed creation operation is not a read of required evidence.
+fn allocation_io(error: io::Error) -> io::Error {
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::InvalidInput => {
+            io::Error::other(format!("founder allocation: {error}"))
+        }
+        _ => error,
+    }
+}
+
+pub(crate) fn allocation_path(journal: &Path) -> io::Result<PathBuf> {
     let name = journal.file_name().ok_or_else(|| crate::inspection::invalid("missing journal name"))?;
     Ok(journal.with_file_name(format!(".{}.allocating", name.to_string_lossy())))
 }
@@ -362,8 +410,17 @@ impl NewGroup {
     // The native stage is disposable up to the log rename. Keep the
     // founder ID outside it, pinned to this bootstrap and data binding.
     // The first published address pair is owned by the journal header.
-    fn reserve(cfg: &Config, database: Option<&[u8]>) -> io::Result<Option<Self>> {
+    fn reserve(
+        cfg: &Config,
+        database: Option<&[u8]>,
+        expected: Option<Self>,
+    ) -> io::Result<Option<Self>> {
         let group = if let Some(saved) = Self::pending(cfg, database, None)? {
+            if expected.is_some_and(|group| group.id != saved.id) {
+                return Err(crate::inspection::invalid(
+                    "pending founder allocation differs from creation record",
+                ));
+            }
             saved
         } else {
             let membership = Membership::bootstrap(cfg.peers.clone()).map_err(crate::inspection::invalid)?;
@@ -372,31 +429,54 @@ impl NewGroup {
             }
             let path = allocation_path(&cfg.directory)?;
             let temp = path.with_extension("allocating.next");
-            if temp.try_exists()? {
-                fs::remove_file(&temp)?;
+            if temp.try_exists().map_err(allocation_io)? {
+                fs::remove_file(&temp).map_err(allocation_io)?;
             }
-            let group = Self::allocate()?;
-            let mut file = fs::File::create_new(&temp)?;
-            file.write_all(&Self::record(group.id, &Founder::setting(cfg), cfg, database)?)?;
-            file.sync_all()?;
+            let group = match expected {
+                Some(group) => group,
+                None => Self::allocate()?,
+            };
+            let mut file = fs::File::create_new(&temp).map_err(allocation_io)?;
+            file.write_all(&Self::record(
+                group.id,
+                &Founder::setting(cfg),
+                cfg,
+                database,
+            )?)
+            .map_err(allocation_io)?;
+            file.sync_all().map_err(allocation_io)?;
             crate::runtime::crash_point(cfg, "bootstrap.allocation-file");
-            fs::rename(&temp, &path)?;
+            fs::rename(&temp, &path).map_err(allocation_io)?;
             crate::runtime::crash_point(cfg, "bootstrap.allocation-renamed");
             group
         };
         // The log parent may itself have just been created.
-        for parent in std::path::absolute(&cfg.directory)?.ancestors().skip(1) {
-            fs::File::open(parent)?.sync_all()?;
+        for parent in std::path::absolute(&cfg.directory)
+            .map_err(allocation_io)?
+            .ancestors()
+            .skip(1)
+        {
+            fs::File::open(parent)
+                .map_err(allocation_io)?
+                .sync_all()
+                .map_err(allocation_io)?;
         }
         crate::runtime::crash_point(cfg, "bootstrap.allocated");
         Ok(Some(group))
     }
 
+    pub(crate) fn recorded(id: u64, directory: &Path) -> Self {
+        Self {
+            id,
+            journal: Some(directory.to_owned()),
+        }
+    }
+
     pub fn allocate() -> std::io::Result<Self> {
-        let mut random = std::fs::File::open("/dev/urandom")?;
+        let mut random = std::fs::File::open("/dev/urandom").map_err(allocation_io)?;
         loop {
             let mut bytes = [0; 8];
-            random.read_exact(&mut bytes)?;
+            random.read_exact(&mut bytes).map_err(allocation_io)?;
             let id = u64::from_be_bytes(bytes);
             if id != 0 {
                 return Ok(Self { id, journal: None });
@@ -487,6 +567,15 @@ fn resolve(
 }
 
 impl Header {
+    pub(crate) fn original_config(&self, mut cfg: Config) -> Config {
+        cfg.peers = self.bootstrap.voters.clone();
+        if let Some(founder) = &self.founder {
+            cfg.group = founder.label;
+            cfg.namespace = founder.namespace;
+        }
+        cfg
+    }
+
     pub(crate) fn direct_founder(&self) -> bool {
         self.founder.as_ref().is_some_and(|f| f.namespace.is_some())
     }
@@ -507,6 +596,23 @@ impl Header {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_allocation_path_failure_is_storage() {
+        let cfg = crate::LocalConfig {
+            directory: std::env::temp_dir()
+                .join(format!("absent-allocation-parent-{}", std::process::id()))
+                .join("log"),
+            group: 0,
+            initial_state: [0; 32],
+            create: true,
+            sync_writes: true,
+        }
+        .as_raft();
+        let err = NewGroup::reserve(&cfg, Some(&[1; 32]), None).err().unwrap();
+        let err = HostError::from(err);
+        assert!(matches!(err, HostError::Storage(_)), "{err}");
+    }
 
     #[test]
     fn header_is_shared_by_both_drivers_and_rejects_old_authorities() {

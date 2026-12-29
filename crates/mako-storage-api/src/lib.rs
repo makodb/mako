@@ -189,6 +189,10 @@ pub trait PersistentApplication: Send + Sync {
     /// Immutable owner of this replica's local journal. Checkpoint installation
     /// preserves the recipient's binding, independent of the shared seed.
     fn database_id(&self) -> Result<[u8; 32]>;
+    /// Path of the database whose controller and local journal this store owns.
+    fn data_path(&self) -> &std::path::Path;
+    /// Assign an initially unbound engine to a server before log creation.
+    fn bind_creation(&self, settings: &[u8]) -> Result<()>;
     /// Only an unfinished creation may still need to create its journal.
     fn bootstrap_pending(&self) -> Result<bool>;
     /// Stable identity of pre-log data. Replicas must agree before voting or
@@ -197,9 +201,7 @@ pub trait PersistentApplication: Send + Sync {
         Ok([0; 32])
     }
     /// Called only after the runtime establishes durable log ownership.
-    fn complete_bootstrap(&self) -> Result<()> {
-        Ok(())
-    }
+    fn complete_bootstrap(&self, journal: [u8; 32]) -> Result<()>;
     fn durable(&self) -> bool;
     fn bind_identity(&self, identity: &[u8]) -> Result<()>;
     fn position(&self) -> Result<LogPosition>;
@@ -209,6 +211,12 @@ pub trait PersistentApplication: Send + Sync {
     fn ensure_tables(&self, ids: &[u16]) -> Result<()>;
     /// Caller holds publication stable across all pages. Tombstones are included.
     fn page(&self, table: u16, after: Option<&[u8]>, limit: usize) -> Result<CheckpointPage>;
+    /// Actual user rows in any data family, including logical tombstones.
+    fn has_rows(&self) -> Result<bool>;
+    /// A digest of the whole source is durable before its first page.
+    fn pending_import(&self) -> Result<Option<[u8; 32]>>;
+    fn begin_import(&self, digest: [u8; 32]) -> Result<()>;
+    fn finish_import(&self, digest: [u8; 32]) -> Result<()>;
     /// Initial image only, before any authoritative log position is applied.
     fn bootstrap(&self, rows: &[RedoRow]) -> Result<()>;
     /// Atomic contiguous-prefix materialization. After a successful batch, every

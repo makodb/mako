@@ -327,29 +327,29 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 42 accounting units across 4,771 owned source files:
-**835,541 nonblank lines**
-and 904,738 physical lines including blanks. Excluded
+Counted 42 accounting units across 4,782 owned source files:
+**843,825 nonblank lines**
+and 913,358 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-mongodb` | 195,089 | 178,163 | 16,686 | 0 | 240 | 0 | 6 / 0 | 1,131 |
+| `mako-mongodb` | 195,926 | 178,495 | 17,191 | 0 | 240 | 0 | 6 / 0 | 1,131 |
 | `mako-mongodb-calendar` | 1,417 | 1,369 | 0 | 0 | 48 | 0 | 0 / 1 | 29 |
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 8,337 | 2,704 | 5,604 | 0 | 29 | 0 | 3 / 0 | 175 |
-| `mako-rocksdb-cloud` | 1,892 | 938 | 650 | 0 | 304 | 0 | 0 / 2 | 11 |
-| `mako-rocksdb-store` | 2,414 | 1,398 | 1,016 | 0 | 0 | 0 | 1 / 1 | 59 |
-| `mako-runtime` | 32,143 | 18,907 | 12,701 | 0 | 535 | 0 | 9 / 2 | 335 |
+| `mako-rocksdb` | 10,121 | 2,720 | 7,372 | 0 | 29 | 0 | 3 / 0 | 175 |
+| `mako-rocksdb-cloud` | 1,933 | 979 | 650 | 0 | 304 | 0 | 0 / 2 | 14 |
+| `mako-rocksdb-store` | 2,647 | 1,631 | 1,016 | 0 | 0 | 0 | 1 / 1 | 63 |
+| `mako-runtime` | 34,719 | 19,934 | 14,250 | 0 | 535 | 0 | 9 / 2 | 335 |
 | `mako-sharding` | 31,737 | 16,003 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,020 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
-| `mako-storage-api` | 1,513 | 493 | 1,020 | 0 | 0 | 0 | 1 / 5 | 57 |
+| `mako-storage-api` | 1,523 | 503 | 1,020 | 0 | 0 | 0 | 1 / 5 | 57 |
 | `mako-storage-masstree` | 362 | 362 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 1,195 | 1,195 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
+| `mako-storage-rocksdb` | 1,259 | 1,259 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
 | `mako-workloads` | 4,275 | 2,939 | 1,267 | 0 | 69 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
@@ -360,10 +360,10 @@ and 904,738 physical lines including blanks. Excluded
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
 | `raft-core` | 16,902 | 10,004 | 1,110 | 5,788 | 0 | 0 | 0 / 2 | 496 |
-| `raft-host` | 9,320 | 6,898 | 2,025 | 397 | 0 | 0 | 3 / 2 | 144 |
+| `raft-host` | 10,906 | 8,193 | 2,048 | 665 | 0 | 0 | 3 / 2 | 179 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 5,438 | 4,024 | 1,414 | 0 | 0 | 0 | 1 / 1 | 202 |
-| `repository-tooling` | 22,307 | 0 | 1,634 | 0 | 20,673 | 0 | 0 / 0 | 0 |
+| `raft-store` | 5,623 | 4,209 | 1,414 | 0 | 0 | 0 | 1 / 1 | 203 |
+| `repository-tooling` | 22,499 | 0 | 1,634 | 0 | 20,865 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -373,10 +373,10 @@ and 904,738 physical lines including blanks. Excluded
 | `sto-core` | 37,526 | 22,980 | 12,347 | 1,294 | 905 | 0 | 0 / 9 | 802 |
 | `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 8,796 | 5,499 | 2,998 | 299 | 0 | 0 | 2 / 3 | 195 |
+| `sto-rocksdb` | 9,572 | 6,275 | 2,998 | 299 | 0 | 0 | 2 / 3 | 226 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **835,541** | **344,922** | **318,975** | **50,350** | **121,178** | **116** | | |
+| **Total** | **843,825** | **348,901** | **322,820** | **50,618** | **121,370** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -439,7 +439,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 2 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 5 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 19 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 26 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 3 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `WorkerBackend` | 7 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `LocalTransaction` | 7 |
@@ -450,7 +450,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelConnectionBase` | 9 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelListenerBase` | 6 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelFactoryBase` | 3 |
-| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 10 |
+| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 12 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Source` | 1 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Store` | 4 |
 | [`src/cluster/transfer.rs`](../src/cluster/transfer.rs) | `RawStore` | 3 |
@@ -462,7 +462,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 
 | File | Nonblank lines |
 | --- | ---: |
-| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,737 |
+| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,728 |
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
 | [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,816 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
@@ -471,7 +471,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,388 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,453 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
 | [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
@@ -480,8 +480,8 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,930 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,835 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 1,645 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 1,589 |
 
 <!-- component-inventory:end -->
 
@@ -1362,12 +1362,14 @@ metadata scan or publication can resume with the same schema. Missing metadata
 on an established Mako database is corruption, never permission to adopt it again.
 Failed preflight leaves the original database retryable with corrected options.
 The creation marker and the database format both record the row comparator.
-After a stop, reopen with the same schema, durability and founding voters.
-A sole founder keeps its random group ID across retries. A shared database
-group records it in `GROUP.creating` before creating its members. Keep the
-whole directory together, including temporary creation records. Startup
-finishes the journal binding and clears the markers before an address
-change, an election or service. A later missing journal is an error.
+After a stop, reopen with the same journal location, server number, tables,
+durability, placements and first voters. Only a lone founder may change its
+addresses during creation. It keeps its random group ID across retries.
+A shared database group records its ID and every member's database ID in
+`GROUP.creating` before creating its members. Keep the whole directory
+together, including creation records. Startup seals the journal binding
+before an address change, an election or service. Keep the sealed record
+with the data on every backup. A missing or substituted journal is an error.
 
 Checkpoint installation still replaces whole generations. The public native
 path is a relative symlink to the selected generation in a sibling control
@@ -1379,7 +1381,8 @@ filesystem, preserving its user records. For `DB::open_cf` at `/data/orders`:
 /data/orders.mako/
   CURRENT                Mako generation selector
   LOCK                   Mako database lease
-  ADOPTING               retained until initial journal ownership is established
+  ADOPTING               pending creation record, renamed to CREATED on success
+  CREATED                sealed record identifying the original journal
   generation-0/          native CURRENT, MANIFEST, SST and WAL files
   install-<index>-<term>/ installed native checkpoint, when needed
   node/.log.allocating   founder ID while publishing the first journal

@@ -29,9 +29,11 @@ use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 #[cfg(feature = "rocksdb-engine")]
 pub(crate) mod group;
 mod materialization;
+#[path = "log_seed.rs"]
+mod seed;
 #[cfg(all(test, feature = "rocksdb-engine"))]
 #[path = "log_startup_tests.rs"]
-mod startup;
+pub(crate) mod startup;
 #[path = "log_ownership.rs"]
 pub(crate) mod ownership;
 pub use materialization::Options as MaterializationOptions;
@@ -54,11 +56,22 @@ fn storage(error: impl std::fmt::Display) -> Error {
     Error::new(ErrorCode::Fatal, error.to_string())
 }
 
+fn stored_table_id(id: u64) -> Result<u16> {
+    u16::try_from(id).map_err(|_| ownership::corrupt(format!("invalid stored table ID {id}")))
+}
+
+fn stored_table(schema: &Schema, id: u16) -> Result<wire::TableKey> {
+    schema
+        .key_for_log(id)
+        .map_err(|_| ownership::corrupt(format!("stored table ID {id} is absent from the schema")))
+}
+
 enum ReplayWork {
     Tables(Vec<u16>, mpsc::SyncSender<Result<()>>),
     Apply(Vec<redo::Row>, mpsc::SyncSender<Result<()>>),
     Bootstrap(
         Arc<dyn mako_storage_api::PersistentApplication>,
+        bool,
         mpsc::SyncSender<Result<()>>,
     ),
 }
@@ -72,6 +85,8 @@ impl Replay {
         let database = store.database.clone();
         let (send, recv) = mpsc::sync_channel::<ReplayWork>(16);
         let (ready, started) = mpsc::sync_channel(1);
+        #[cfg(all(test, feature = "rocksdb-engine"))]
+        let mut pause = startup::REPLAY_PAUSE.take();
         let thread = std::thread::Builder::new()
             .name("mako-replay".into())
             .spawn(move || {
@@ -90,8 +105,10 @@ impl Replay {
                                 let store = weak
                                     .upgrade()
                                     .ok_or_else(|| storage("shard store stopped"))?;
+                                #[cfg(all(test, feature = "rocksdb-engine"))]
+                                startup::with_store(&mut pause, false);
                                 for id in ids {
-                                    store.open(&mut worker, schema.key_for_log(id)?, id)?;
+                                    store.open(&mut worker, stored_table(&schema, id)?, id)?;
                                 }
                                 Ok(())
                             })();
@@ -99,53 +116,13 @@ impl Replay {
                             continue;
                         }
                         ReplayWork::Apply(rows, reply) => (rows, reply),
-                        ReplayWork::Bootstrap(application, reply) => {
-                            let result = (|| {
-                                let store = weak
-                                    .upgrade()
-                                    .ok_or_else(|| storage("shard store stopped"))?;
-                                for (_, table) in store.tables() {
-                                    application.ensure_tables(&[table.log_id]).map_err(engine)?;
-                                    let mut after = None;
-                                    loop {
-                                        // The storage component also bounds
-                                        // page bytes when values are large.
-                                        let page = worker
-                                            .checkpoint_page(&table.tree, after.as_deref(), 128)
-                                            .map_err(engine)?;
-                                        if !page.end && page.rows.is_empty() {
-                                            return Err(storage(
-                                                "bootstrap export made no progress",
-                                            ));
-                                        }
-                                        let mut rows = Vec::new();
-                                        for row in page.rows {
-                                            if after.as_ref().is_some_and(|prior| prior >= &row.key)
-                                            {
-                                                return Err(storage("bootstrap export key order"));
-                                            }
-                                            after = Some(row.key.clone());
-                                            // A row removed, or never inserted,
-                                            // before the log began. It has no
-                                            // time and means the same as no row.
-                                            if row.value.is_none() && row.commit_time.is_zero() {
-                                                continue;
-                                            }
-                                            rows.push(redo::Row {
-                                                table: table.log_id,
-                                                key: row.key,
-                                                value: row.value,
-                                                commit_time: row.commit_time,
-                                            });
-                                        }
-                                        application.bootstrap(&rows).map_err(engine)?;
-                                        if page.end {
-                                            break;
-                                        }
-                                    }
-                                }
-                                Ok(())
-                            })();
+                        ReplayWork::Bootstrap(application, allow, reply) => {
+                            let result = weak
+                                .upgrade()
+                                .ok_or_else(|| storage("shard store stopped"))
+                                .and_then(|store| {
+                                    seed::export(&store, &mut worker, &*application, allow)
+                                });
                             let _ = reply.send(result);
                             continue;
                         }
@@ -154,8 +131,10 @@ impl Replay {
                         let store = weak
                             .upgrade()
                             .ok_or_else(|| storage("shard store stopped"))?;
+                        #[cfg(all(test, feature = "rocksdb-engine"))]
+                        startup::with_store(&mut pause, true);
                         for row in rows {
-                            let key = schema.key_for_log(row.table)?;
+                            let key = stored_table(&schema, row.table)?;
                             let table = store.open(&mut worker, key, row.table)?;
                             if row.commit_time.is_zero() {
                                 if let Some(value) = row.value {
@@ -166,7 +145,7 @@ impl Replay {
                                             .map_err(engine)?,
                                         Some(prior) if prior == value => {}
                                         Some(_) => {
-                                            return Err(storage(
+                                            return Err(ownership::corrupt(
                                                 "checkpoint bootstrap value changed",
                                             ))
                                         }
@@ -215,12 +194,13 @@ impl Replay {
     fn bootstrap(
         &self,
         application: Arc<dyn mako_storage_api::PersistentApplication>,
+        allow: bool,
     ) -> Result<()> {
         let (reply, receive) = mpsc::sync_channel(1);
         self.sender
             .as_ref()
             .expect("live replay")
-            .send(ReplayWork::Bootstrap(application, reply))
+            .send(ReplayWork::Bootstrap(application, allow, reply))
             .map_err(storage)?;
         receive.recv().map_err(storage)?
     }
@@ -276,17 +256,14 @@ impl State {
         identity: Vec<u8>,
         persistent: Arc<dyn mako_storage_api::PersistentApplication>,
         limits: MaterializationOptions,
-        sync_writes: bool,
+        allow_import: bool,
         faulted: Arc<AtomicBool>,
     ) -> Result<Arc<Self>> {
-        if persistent.durable() != sync_writes {
-            return Err(storage("data engine and log durability policies differ"));
-        }
         persistent.bind_identity(&identity).map_err(engine)?;
         let replay = Replay::start(store, schema.clone())?;
         let state = Arc::new(State {
             owner: store.owner,
-            durable_transactions: sync_writes,
+            durable_transactions: persistent.durable(),
             index: Mutex::new(Index::default()),
             identity,
             accelerated: store.database.persistent().is_none(),
@@ -299,7 +276,14 @@ impl State {
             schema,
         });
         if state.accelerated && state.persistent.position().map_err(engine)?.index == 0 {
-            state.replay.bootstrap(state.persistent.clone())?;
+            state
+                .replay
+                .bootstrap(state.persistent.clone(), allow_import)?;
+        }
+        if state.persistent.pending_import().map_err(engine)?.is_some() {
+            return Err(ownership::corrupt(
+                "incomplete initial import needs its original source",
+            ));
         }
         state.load_persistent()?;
         Ok(state)
@@ -317,7 +301,7 @@ impl State {
             .table_ids()
             .map_err(engine)?
             .into_iter()
-            .map(|id| u16::try_from(id).map_err(storage))
+            .map(stored_table_id)
             .collect::<Result<Vec<_>>>()?;
         self.replay.tables(ids.clone())?;
         if self.accelerated {
@@ -328,12 +312,12 @@ impl State {
                         .page(table, after.as_deref(), 256)
                         .map_err(engine)?;
                     if !page.end && page.rows.is_empty() {
-                        return Err(storage("RocksDB recovery made no progress"));
+                        return Err(ownership::corrupt("RocksDB recovery made no progress"));
                     }
                     let mut rows = Vec::new();
                     for row in page.rows {
                         if after.as_ref().is_some_and(|prior| prior >= &row.key) {
-                            return Err(storage("RocksDB recovery key order"));
+                            return Err(ownership::corrupt("RocksDB recovery key order"));
                         }
                         after = Some(row.key.clone());
                         rows.push(redo::Row {
@@ -493,11 +477,14 @@ impl State {
     }
 }
 impl StateMachine for State {
-    fn complete_bootstrap(&self) -> std::result::Result<(), raft_host::HostError> {
+    fn complete_bootstrap(
+        &self,
+        journal: [u8; 32],
+    ) -> std::result::Result<(), raft_host::HostError> {
         // The accelerated application can still have its first receipt in RAM.
         self.flush().map_err(ownership::application_error)?;
         self.persistent
-            .complete_bootstrap()
+            .complete_bootstrap(journal)
             .map_err(engine)
             .map_err(ownership::application_error)
     }
@@ -862,32 +849,44 @@ impl<C: Into<Mode>> Log<C> {
                 }
                 .with_extension("data");
                 let open = ownership::inspect(
-                    &mut config,
+                    ownership::Request::Startup(&mut config),
                     &self.placement,
                     &data,
                     &sto_rocksdb::Placement::Local,
                     store.owner,
+                    &schema,
                     &identity,
                 )?;
-                let application = match open.data {
-                    Some(inspected) => mako_storage_rocksdb::wrap_backing(
-                        inspected.reopen(None).map_err(ownership::data_error)?,
-                    ),
-                    None => mako_storage_rocksdb::backing(&data, store.owner.into(), sync_writes)
-                        .map_err(engine)?,
-                };
+                let (db, checked) = open.database(
+                    store.owner,
+                    sync_writes,
+                    None,
+                    sto_rocksdb::Placement::Local,
+                )?;
                 Backing {
-                    application,
-                    checked: open.journal.map(raft_host::JournalInspection::into_binding),
+                    application: mako_storage_rocksdb::wrap_backing(db),
+                    checked,
                 }
             }
         };
+        // Clones share the native LOCK and may use different Log instances.
+        // Hold a separate, nonblocking controller lease until the binding has
+        // been installed or all local startup state has been dropped.
+        let lease = std::fs::File::open(sto_rocksdb::control_path(persistent.data_path()))
+            .map_err(storage)?;
+        lease
+            .try_lock()
+            .map_err(|e| ownership::journal_error(e.into()))?;
+        if persistent.durable() != sync_writes {
+            return Err(storage("data engine and log durability policies differ"));
+        }
         let binding = ownership::bind(
             &mut config,
             &self.placement,
             checked,
             &*persistent,
             store.owner,
+            &schema,
             &identity,
         )?;
         let recovery = rebuild::Source::new(&config, store.owner);
@@ -897,10 +896,15 @@ impl<C: Into<Mode>> Log<C> {
             identity,
             persistent,
             limits,
-            sync_writes,
+            binding.creating() && !ownership::joining(&config),
             Default::default(),
         )?;
+        if ownership::joining(&config) && state.persistent.position().map_err(engine)?.index == 0 {
+            ownership::require_empty(&*state.persistent)?;
+        }
         let initial_state = state.persistent.initial_state_id().map_err(engine)?;
+        #[cfg(all(test, feature = "rocksdb-engine"))]
+        startup::before_driver();
         let (host, group) = Driver::start(
             config,
             initial_state,

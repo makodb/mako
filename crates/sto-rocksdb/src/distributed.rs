@@ -21,6 +21,7 @@ use sto_core::clock::MakoTimestamp;
 pub(crate) const PROFILE: &[u8] = &[0, 11];
 pub(crate) const PROFILE_VALUE: &[u8] = b"DISTRIBUTED-STO-02";
 pub(crate) const IDENTITY: &[u8] = &[0, 12];
+pub(crate) const IMPORTING: &[u8] = &[0, 15];
 pub(crate) const BASELINE: &[u8] = &[0, 14];
 pub(crate) const CLOCK: &[u8] = &[0, 13];
 pub(crate) const METADATA: &[u8] = &[0, 10];
@@ -98,22 +99,93 @@ impl Database {
         })
     }
 
+    pub fn has_rows(&self) -> Result<bool> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_serving()?;
+        Ok(self.rocks().native.has_rows(crate::layout::META)?)
+    }
+
+    pub fn pending_import(&self) -> Result<Option<[u8; 32]>> {
+        self.ensure_distributed()?;
+        read_import(&self.rocks())
+    }
+
+    /// A page is never evidence of a complete import. Only the matching
+    /// digest of the entire original source permits finishing the export.
+    pub fn begin_import(&self, digest: [u8; 32]) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        let rocks = self.rocks();
+        if digest == [0; 32]
+            || !self.bootstrap_pending()?
+            || read_position(&rocks)?.index != 0
+            || rocks.get(BASELINE)?.is_some()
+        {
+            return Err(Error::InvalidState(
+                "cannot import into an established store",
+            ));
+        }
+        if let Some(pending) = read_import(&rocks)? {
+            return if pending == digest {
+                Ok(())
+            } else {
+                Err(Error::Corruption(
+                    "incomplete import has a different source".into(),
+                ))
+            };
+        }
+        if rocks.native.has_rows(crate::layout::META)? {
+            return Err(Error::InvalidState("initial import needs an empty backing"));
+        }
+        rocks.write_batch(&[BlobOp::Put {
+            key: IMPORTING,
+            val: &digest,
+        }])?;
+        if !self.sync_writes {
+            rocks.native.flush()?;
+        }
+        crate::directory::cut("seed-intent");
+        Ok(())
+    }
+
+    pub fn finish_import(&self, digest: [u8; 32]) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        let rocks = self.rocks();
+        if digest == [0; 32]
+            || !self.bootstrap_pending()?
+            || read_position(&rocks)?.index != 0
+            || read_import(&rocks)? != Some(digest)
+        {
+            return Err(Error::Corruption(
+                "incomplete or mismatched initial import".into(),
+            ));
+        }
+        // The source must not be needed again after this publication, even
+        // if application commands will later use asynchronous durability.
+        if !self.sync_writes {
+            rocks.native.flush()?;
+        }
+        rocks.write_batch(&[
+            BlobOp::Put {
+                key: BASELINE,
+                val: &digest,
+            },
+            BlobOp::Delete { key: IMPORTING },
+        ])?;
+        if !self.sync_writes {
+            rocks.native.flush()?;
+        }
+        crate::directory::cut("seed-finished");
+        Ok(())
+    }
+
     pub fn bootstrap_pending(&self) -> Result<bool> {
         crate::directory::pending(&self.root)
     }
 
     pub fn complete_bootstrap(&self) -> Result<()> {
-        if self.bootstrap_pending()? {
-            if !self.sync_writes {
-                self.rocks().native.flush()?;
-            }
-            crate::directory::cut("before-remove");
-            std::fs::remove_file(self.root.join("ADOPTING"))?;
-            crate::directory::cut("removed");
-            std::fs::File::open(&self.root)?.sync_all()?;
-            crate::directory::cut("finished");
-        }
-        Ok(())
+        self.finish_creation(None)
     }
     pub(crate) fn ensure_distributed(&self) -> Result<()> {
         self.ensure_serving()?;
@@ -230,8 +302,10 @@ impl Database {
     pub fn bootstrap_distributed(&self, rows: &[Row]) -> Result<()> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_distributed()?;
-        if read_position(&self.rocks())?.index != 0 {
-            return Err(Error::InvalidCommand("bootstrap after log application"));
+        if read_position(&self.rocks())?.index != 0 || self.rocks().get(BASELINE)?.is_some() {
+            return Err(Error::InvalidCommand(
+                "bootstrap after log application or sealed import",
+            ));
         }
         for id in rows.iter().map(|r| r.table).collect::<BTreeSet<_>>() {
             self.distributed_table_locked(id)?;
@@ -518,6 +592,11 @@ impl Database {
         if batch.is_empty() && writes.is_empty() {
             return Ok(());
         }
+        // A low-level bootstrap page without a declared source must also
+        // fail closed on restart. Zero cannot be a completed seed digest.
+        if source == Source::Bootstrap && rocks.get(IMPORTING)?.is_none() {
+            batch.push((IMPORTING.to_vec(), Some(vec![0; 32])));
+        }
         let data_generation = if published.is_empty() {
             None
         } else {
@@ -608,6 +687,17 @@ impl Database {
         )?;
         Ok((rows, end_of_table))
     }
+}
+
+pub(crate) fn read_import(rocks: &crate::layout::Store) -> Result<Option<[u8; 32]>> {
+    rocks
+        .get(IMPORTING)?
+        .map(|bytes| {
+            bytes
+                .try_into()
+                .map_err(|_| Error::Corruption("invalid initial import digest".into()))
+        })
+        .transpose()
 }
 
 pub(crate) fn read_metadata(rocks: &crate::layout::Store) -> Result<Metadata> {

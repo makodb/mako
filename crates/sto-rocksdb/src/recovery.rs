@@ -1,10 +1,10 @@
 //! Read-only recovery evidence under the same controller lease as the writer.
 //! The journal must be checked before a writable native open or link repair.
 //! The sole preflight creation allowed on reopen is a missing empty LOCK.
-pub use crate::directory::{check_unpublished, lock_controller};
+pub use crate::directory::{check_unpublished, lock_controller, Creation, Directory};
 use crate::{
     database::{entry_key, format_bytes, read_position, FORMAT},
-    directory::{self, Directory, Placement},
+    directory::{self, Placement},
     distributed::{BASELINE, IDENTITY, METADATA, PROFILE, PROFILE_VALUE},
     layout::{Store, META},
     BlockLayout, Database, Error, Position, Result, Table,
@@ -16,7 +16,7 @@ use std::{fs, io::Read, path::Path, sync::Arc};
 // pair, independent of the shared seed digest and the user-visible schema.
 pub(crate) const DATABASE_ID: &[u8] = &[0, b'J'];
 
-pub(crate) fn new_id() -> Result<[u8; 32]> {
+pub fn new_id() -> Result<[u8; 32]> {
     let mut id = [0; 32];
     fs::File::open("/dev/urandom")?.read_exact(&mut id)?;
     Ok(id)
@@ -56,7 +56,11 @@ impl Database {
         }
         fs::create_dir(directory::control_path(path))?;
         let mut directory = directory::lock(path, true)?;
-        directory.rebuild_id = Some(id);
+        directory.creation = Some(Creation {
+            id,
+            settings: Vec::new(),
+            journal: None,
+        });
         Self::open_locked(directory, group, true, tables, Placement::Local)
     }
 
@@ -128,6 +132,14 @@ impl Evidence {
         database_id(&self.rocks)
     }
 
+    pub fn has_rows(&self) -> Result<bool> {
+        Ok(self.rocks.native.has_rows(META)?)
+    }
+
+    pub fn pending_import(&self) -> Result<Option<[u8; 32]>> {
+        crate::distributed::read_import(&self.rocks)
+    }
+
     pub fn initial_state_id(&self) -> Result<[u8; 32]> {
         self.rocks.get(BASELINE)?.map_or(Ok([0; 32]), |bytes| {
             bytes
@@ -182,6 +194,8 @@ pub struct Inspection {
     sync: bool,
     placement: Placement,
     native: Option<BlockLayout>,
+    #[cfg(feature = "s3-sim")]
+    dirty: Option<fs::File>,
 }
 
 impl Inspection {
@@ -201,6 +215,7 @@ impl Inspection {
             self.sync,
             self.native.is_none(),
             tables,
+            &self.placement,
         )?;
         Ok(true)
     }
@@ -221,8 +236,94 @@ impl Inspection {
         placement: &Placement,
         native: Option<BlockLayout>,
     ) -> Result<Self> {
-        let directory = directory::lock(path, false)?;
+        Self::locked(
+            directory::lock(path, false)?,
+            group,
+            sync,
+            placement,
+            native,
+        )
+    }
+
+    pub fn locked(
+        directory: Directory,
+        group: u64,
+        sync: bool,
+        placement: &Placement,
+        native: Option<BlockLayout>,
+    ) -> Result<Self> {
+        Self::read_locked(directory, group, sync, placement, native, None)
+    }
+
+    /// Only the pending record permits recovery of an unclean first writer.
+    pub fn creating(
+        directory: Directory,
+        group: u64,
+        sync: bool,
+        placement: &Placement,
+        id: [u8; 32],
+    ) -> Result<Self> {
+        if !directory.pending()?
+            || directory
+                .creation()?
+                .is_none_or(|record| record.id != id || record.settings.is_empty())
+        {
+            return Err(Error::Corruption("unbound creation recovery".into()));
+        }
+        Self::read_locked(directory, group, sync, placement, None, Some(id))
+    }
+
+    /// A member whose own rename finished still needs the parent's pending
+    /// publication. Require the exact sealed member and the matching intent
+    /// on disk while the caller holds the parent lease.
+    pub fn finishing_member(
+        directory: Directory,
+        group: u64,
+        placement: &Placement,
+        expected: &Creation,
+        intent: &Path,
+        contents: &[u8],
+    ) -> Result<Self> {
+        let path = std::path::absolute(intent)?;
+        if expected.journal.is_none()
+            || directory.pending()?
+            || directory.creation()?.as_ref() != Some(expected)
+            || !path
+                .file_name()
+                .is_some_and(|name| expected.has_parent(name))
+            || !path
+                .parent()
+                .is_some_and(|root| directory.root.starts_with(root))
+            || !fs::symlink_metadata(&path)
+                .map_err(Error::required)?
+                .is_file()
+            || fs::read(&path).map_err(Error::required)? != contents
+        {
+            return Err(Error::Corruption(
+                "missing pending parent publication".into(),
+            ));
+        }
+        Self::read_locked(directory, group, true, placement, None, Some(expected.id))
+    }
+
+    fn read_locked(
+        directory: Directory,
+        group: u64,
+        sync: bool,
+        placement: &Placement,
+        native: Option<BlockLayout>,
+        creating: Option<[u8; 32]>,
+    ) -> Result<Self> {
+        #[cfg(feature = "s3-sim")]
+        let mut dirty = None;
         let name = directory::selector(&directory.root)?;
+        if name.starts_with("s3-") == matches!(placement, Placement::Local)
+            && directory.pending()?
+        {
+            return Err(Error::Corruption(
+                "interrupted data placement mismatch".into(),
+            ));
+        }
         let path = directory.root.join(&name);
         let evidence = match placement {
             Placement::Local if name.starts_with("s3-") => {
@@ -260,9 +361,23 @@ impl Inspection {
                     ));
                 }
                 if path.with_extension("dirty").try_exists()? {
-                    return Err(Error::InvalidState(
-                        "cloud writer not clean, rebuild required",
-                    ));
+                    if creating.is_none() {
+                        return Err(Error::InvalidState(
+                            "cloud writer not clean, rebuild required",
+                        ));
+                    }
+                    // Never open this generation for writing or remove its
+                    // fence. Exclude its writer while taking the private copy
+                    // and keep both leases through the replacement rename.
+                    let lease =
+                        fs::File::open(path.with_extension("lease")).map_err(Error::required)?;
+                    lease.try_lock().map_err(std::io::Error::from)?;
+                    let fence = fs::symlink_metadata(path.with_extension("dirty"))
+                        .map_err(Error::required)?;
+                    if !fence.is_file() || fence.len() != 0 {
+                        return Err(Error::Corruption("invalid cloud creation fence".into()));
+                    }
+                    dirty = Some(lease);
                 }
                 // Cloud open refreshes manifests even for a reader. Give it a
                 // private copy of local metadata and WAL, never a writer lease.
@@ -279,7 +394,7 @@ impl Inspection {
                     }
                 }
                 let mut evidence = Evidence::read(
-                    RocksBlobs::inspect_s3(tmp.path(), &scope)?,
+                    RocksBlobs::inspect_s3(tmp.path(), &scope, META)?,
                     group,
                     sync,
                     true,
@@ -288,6 +403,13 @@ impl Inspection {
                 evidence
             }
         };
+        if let Some(expected) = creating {
+            if evidence.database_id()? != expected {
+                return Err(Error::Corruption(
+                    "journal database ID mismatch with creation record".into(),
+                ));
+            }
+        }
         Ok(Self {
             evidence,
             directory,
@@ -295,6 +417,8 @@ impl Inspection {
             sync,
             placement: placement.clone(),
             native,
+            #[cfg(feature = "s3-sim")]
+            dirty,
         })
     }
 
@@ -327,6 +451,17 @@ impl Inspection {
     }
 
     pub fn reopen(self, tables: Option<&[Table]>) -> Result<Arc<Database>> {
+        #[cfg(feature = "s3-sim")]
+        if let (Some(_lease), Placement::Simulation(base)) = (&self.dirty, &self.placement) {
+            // A normal open checks the marker before selecting a writer.
+            // A replacement must pass the same check before rotating CURRENT.
+            self.check_bootstrap(tables)?;
+            // All members and the complete journal prefix have passed their
+            // checks. Import precisely the inspection image (including WAL),
+            // verify a cold read, and publish a clean, independent prefix.
+            self.directory
+                .recover_cloud(&self.evidence.rocks.native, base)?;
+        }
         drop(self.evidence);
         if let Some(layout) = self.native {
             return Database::open_mode(

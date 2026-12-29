@@ -313,6 +313,7 @@ fn journal_publications_restart_at_each_cut() {
         "store/format-written",
         "store/format",
         "store/staged",
+        "store/before-rename",
         "store/renamed",
         "store/opened",
         "bootstrap.allocation-removed",
@@ -479,6 +480,7 @@ fn interrupted_founder_keeps_its_ids_and_layout_through_growth() {
         "store/format-written",
         "store/format",
         "store/staged",
+        "store/before-rename",
         "store/renamed",
         "store/opened",
         "bootstrap.allocation-removed",
@@ -587,6 +589,7 @@ fn repeated_stops_finish_the_same_publications() {
         "store/base",
         "store/header",
         "store/staged",
+        "store/before-rename",
         "store/renamed",
     ] {
         stop(root, point);
@@ -1017,6 +1020,96 @@ fn pending_founder_cannot_adopt_another_allocation() {
 }
 
 #[test]
+fn a_foreign_allocation_cannot_select_a_private_generation() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    stop(&a, "data-id");
+    stop(&b, "bootstrap.allocated");
+    let allocation = log(&a).with_file_name(".log.allocating");
+    fs::create_dir_all(allocation.parent().unwrap()).unwrap();
+    fs::copy(log(&b).with_file_name(".log.allocating"), &allocation).unwrap();
+    check(&dir, &a, "pending founder allocation");
+    fs::remove_file(allocation).unwrap();
+    completed(&a, "data-id");
+}
+
+#[test]
+fn a_foreign_allocation_cannot_create_the_first_group_member() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    let case = Case {
+        shared: true,
+        ..Case::default()
+    };
+    case.stop(&a, "intent-renamed");
+    case.stop(&b, "bootstrap.allocated");
+    let allocation = a.join(".log.allocating");
+    fs::copy(b.join(".log.allocating"), &allocation).unwrap();
+    refused(
+        &dir,
+        ErrorKind::Corruption,
+        "pending founder allocation",
+        || case.open(&a),
+    );
+    fs::remove_file(allocation).unwrap();
+    case.open(&a).unwrap();
+}
+
+#[test]
+fn allocation_must_match_the_record_before_any_native_reopen() {
+    use sha2::{Digest, Sha256};
+    let dir = Directory::new();
+    let root = &dir.0;
+    stop(root, "bootstrap.allocated");
+    let allocation = fs::read(log(root).with_file_name(".log.allocating")).unwrap();
+    let id = u64::from_be_bytes(allocation[..8].try_into().unwrap());
+    let marker = root.join("data.mako/ADOPTING");
+    let saved = fs::read(&marker).unwrap();
+    // A good checksum alone is insufficient. Keep the allocation, data ID,
+    // server and schema intact and change just the group's recorded number.
+    let mut changed = saved.clone();
+    let (body, sum) = changed.split_at_mut(saved.len() - 32);
+    let offset = body.windows(8).position(|b| b == id.to_le_bytes()).unwrap();
+    body[offset..offset + 8].copy_from_slice(&(id ^ if id == 1 { 2 } else { 1 }).to_le_bytes());
+    sum.copy_from_slice(&Sha256::digest(body));
+    fs::write(&marker, changed).unwrap();
+    check(&dir, root, "pending founder allocation");
+    fs::write(marker, saved).unwrap();
+    let db = completed(root, "original allocation");
+    assert_eq!(db.replica_status().unwrap().group_id, Some(id));
+}
+
+#[test]
+fn shared_allocation_is_checked_before_any_member_is_reopened() {
+    let dir = Directory::new();
+    let case = Case {
+        shared: true,
+        ..Case::default()
+    };
+    let a = dir.0.join("one");
+    let b = dir.0.join("two");
+    case.stop(&a, "bootstrap.allocated");
+    case.stop(&b, "bootstrap.allocated");
+    let allocation = a.join(".log.allocating");
+    let saved = fs::read(&allocation).unwrap();
+    fs::copy(b.join(".log.allocating"), &allocation).unwrap();
+    refused(
+        &dir,
+        ErrorKind::Corruption,
+        "pending founder allocation",
+        || case.open(&a),
+    );
+    fs::write(allocation, &saved).unwrap();
+    let group = u64::from_be_bytes(saved[..8].try_into().unwrap());
+    assert_eq!(
+        case.open(&a).unwrap().replica_status().unwrap().group_id,
+        Some(group)
+    );
+}
+
+#[test]
 fn pending_group_checks_every_row_layout_before_opening_any_member() {
     for point in ["data-id:3", "member:3"] {
         let dir = Directory::new();
@@ -1128,4 +1221,378 @@ fn temporary_read_and_write_failures_leave_creation_retryable() {
     fs::remove_dir(&path).unwrap();
     fs::rename(root.join("saved"), path).unwrap();
     completed(root, "retried I/O");
+}
+
+#[test]
+fn creation_pins_journal_and_logical_schema_before_publication() {
+    for point in [
+        "marker-renamed",
+        "data-id",
+        "selector-file",
+        "selector-renamed",
+        "link-temp",
+        "link-renamed",
+        "bootstrap.allocation-file",
+        "bootstrap.allocation-renamed",
+        "store/staged",
+        "store/renamed",
+        "bootstrap.first",
+        "journal-pinned",
+        "before-remove",
+        "removed",
+        "finished",
+    ] {
+        let dir = Directory::new();
+        let root = &dir.0;
+        stop(root, point);
+        let mut wrong_log = config(root);
+        wrong_log.persistence.as_mut().unwrap().directory = root.join("other");
+        refused(&dir, ErrorKind::Corruption, "journal", || {
+            DB::open_config(wrong_log)
+        });
+        let mut changed_number = config(root);
+        changed_number.tables[0].id = 6;
+        refused(&dir, ErrorKind::Corruption, "schema", || {
+            DB::open_config(changed_number)
+        });
+        let mut changed_kind = config(root);
+        changed_kind.tables[0].kind = mako_runtime::migration::Kind::Static;
+        refused(&dir, ErrorKind::Corruption, "schema", || {
+            DB::open_config(changed_kind)
+        });
+        check_completed(DB::open_config(config(root)), root, point);
+    }
+}
+
+#[test]
+fn a_pending_journal_cannot_be_redirected_by_its_parent() {
+    let dir = Directory::new();
+    let root = dir.0.join("original");
+    stop(&root, "bootstrap.first");
+    let parent = root.join("data.mako/node");
+    let saved = dir.0.join("first");
+    let other = dir.0.join("second");
+    fs::create_dir(&other).unwrap();
+    fs::rename(&parent, &saved).unwrap();
+    symlink(&other, &parent).unwrap();
+    refused(&dir, ErrorKind::Corruption, "journal", || {
+        DB::open_config(config(&root))
+    });
+    fs::remove_file(&parent).unwrap();
+    fs::rename(saved, parent).unwrap();
+    // A second spelling of the entire, intact pair still locates the same
+    // journal below the same data parent.
+    let alias = dir.0.join("alias");
+    symlink(root, &alias).unwrap();
+    check_completed(DB::open_config(config(&alias)), &alias, "original pair");
+}
+
+#[test]
+fn even_identical_founder_receipts_cannot_substitute_for_the_original_journal() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    stop(&a, "bootstrap.allocated");
+    // The same allocation and application ID, but two independent RocksDB
+    // journals. Both have the identical committed no-op and position.
+    copy(&a, &b);
+    let group = completed(&a, "a").replica_status().unwrap().group_id;
+    assert_eq!(completed(&b, "b").replica_status().unwrap().group_id, group);
+    assert_eq!(data_identity(&data(&a)), data_identity(&data(&b)));
+    assert_ne!(
+        fs::read(log(&a).join("base/IDENTITY")).unwrap(),
+        fs::read(log(&b).join("base/IDENTITY")).unwrap()
+    );
+    replace(&a, &b);
+    check(&dir, &a, "journal identity");
+    fs::rename(log(&a), log(&b)).unwrap();
+    fs::rename(a.join("original"), log(&a)).unwrap();
+    completed(&a, "original").put(b"key", b"value").unwrap();
+}
+
+#[test]
+fn a_group_member_cannot_finish_creation_as_a_standalone_database() {
+    let case = Case {
+        shared: true,
+        ..Case::default()
+    };
+    for point in [
+        "intent",
+        "databases",
+        "controller-created",
+        "controller-locked",
+        "marker",
+        "selector",
+        "member",
+        "store/staged",
+        "store/renamed",
+        "sealed",
+        "removed",
+    ] {
+        let dir = Directory::new();
+        case.stop(&dir.0, point);
+        let path = dir.0.join("databases/11");
+        let error = unchanged(&dir, || DB::open_default(path));
+        assert_eq!(error.kind(), ErrorKind::Corruption, "{point}: {error}");
+        assert!(
+            error.to_string().contains("group") || error.to_string().contains("log missing"),
+            "{point}: {error}"
+        );
+        case.open(&dir.0).unwrap().put(b"key", b"value").unwrap();
+    }
+}
+
+#[test]
+fn learner_settings_survive_data_and_journal_renames() {
+    for shared in [false, true] {
+        let learner = Case {
+            shared,
+            ..Case::replica(2, &[1])
+        };
+        let mut points = vec![
+            "marker-renamed",
+            "selector-renamed",
+            "store/staged",
+            "store/renamed",
+            "bootstrap.empty",
+            "journal-pinned",
+            "before-remove",
+            "removed",
+            "finished",
+        ];
+        if shared {
+            points.extend(["seal-renamed", "group-renamed", "group"]);
+        }
+        for point in points {
+            let dir = Directory::new();
+            let root = &dir.0;
+            learner.stop(root, point);
+            let retry = |replica| {
+                Case {
+                    shared,
+                    replica: Some(replica),
+                    ..Case::default()
+                }
+                .open(root)
+            };
+            let original = learner.replica.clone().unwrap();
+            let mut voter = original.clone();
+            voter.initial_voters = vec![1, 2];
+            let mut wrong_group = original.clone();
+            wrong_group.group_id += 1;
+            let mut wrong_server = original.clone();
+            wrong_server.replica_id = 3;
+            wrong_server
+                .peers
+                .iter_mut()
+                .find(|p| p.id == 2)
+                .unwrap()
+                .id = 3;
+            let different_addresses = Case::replica(2, &[1]).replica.unwrap();
+            for changed in [voter, wrong_group, wrong_server, different_addresses] {
+                let error = unchanged(&dir, || retry(changed));
+                assert_eq!(
+                    error.kind(),
+                    ErrorKind::Corruption,
+                    "{shared}/{point}: {error}"
+                );
+                assert!(
+                    error.to_string().contains("authority")
+                        || error.to_string().contains("founder"),
+                    "{shared}/{point}: {error}"
+                );
+            }
+            let s = learner.open(root).unwrap().replica_status().unwrap();
+            assert!(s.awaiting_snapshot && !s.serving, "{shared}/{point}: {s:?}");
+        }
+    }
+}
+
+#[cfg(feature = "s3-sim")]
+#[test]
+fn group_cannot_change_journal_placement_during_creation() {
+    use mako_rocksdb::{Simulator, StoragePlacement};
+    let case = Case {
+        shared: true,
+        ..Case::default()
+    };
+    for point in [
+        "intent-renamed",
+        "member",
+        "store/staged",
+        "store/renamed",
+        "sealed",
+        "removed",
+    ] {
+        let dir = Directory::new();
+        case.stop(&dir.0, point);
+        let mut options = GroupOptions::new(&dir.0);
+        options.journal = StoragePlacement::Simulation(
+            Simulator::new(
+                std::env::var("MAKO_S3_SIM_PORT")
+                    .ok()
+                    .map(|p| p.parse().unwrap())
+                    .unwrap_or(1),
+                "mako-sim",
+                "wrong",
+            )
+            .unwrap(),
+        );
+        refused(&dir, ErrorKind::Corruption, "placement", || {
+            DatabaseGroup::open(options, [11, 22, 33].map(ApplicationOptions::new).to_vec())
+        });
+        case.open(&dir.0).unwrap();
+    }
+}
+
+#[test]
+fn group_records_member_ids_before_selecting_any_member() {
+    let dir = Directory::new();
+    let case = Case {
+        shared: true,
+        ..Case::replica(2, &[1])
+    };
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    for root in [&a, &b] {
+        case.stop(root, "member");
+    }
+    let path = |root: &Path| root.join("databases/11.mako");
+    let original = dir.0.join("original");
+    fs::rename(path(&a), &original).unwrap();
+    fs::rename(path(&b), path(&a)).unwrap();
+    refused(&dir, ErrorKind::Corruption, "database ID", || case.open(&a));
+    fs::rename(path(&a), path(&b)).unwrap();
+    fs::rename(original, path(&a)).unwrap();
+    for root in [&a, &b] {
+        assert!(
+            case.open(root)
+                .unwrap()
+                .replica_status()
+                .unwrap()
+                .awaiting_snapshot
+        );
+    }
+}
+
+#[cfg(feature = "s3-sim")]
+#[test]
+fn single_cannot_change_placement_during_creation() {
+    use mako_rocksdb::Simulator;
+    use mako_runtime::{node::RunningNode, wire::ErrorCode};
+    for point in [
+        "marker-renamed",
+        "data-id",
+        "selector-renamed",
+        "store/renamed",
+        "journal-pinned",
+    ] {
+        let dir = Directory::new();
+        stop(&dir.0, point);
+        let scope = Simulator::new(
+            std::env::var("MAKO_S3_SIM_PORT")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(1),
+            "mako-sim",
+            "wrong",
+        )
+        .unwrap();
+        for (data, journal) in [(Some(scope.clone()), None), (None, Some(scope))] {
+            let error = unchanged(&dir, || {
+                RunningNode::start_simulated(config(&dir.0), data, journal)
+            });
+            assert_eq!(error.code, ErrorCode::Corruption, "{point}: {error}");
+            assert!(error.message.contains("placement"), "{point}: {error}");
+        }
+        completed(&dir.0, point);
+    }
+}
+
+#[test]
+fn foreign_database_in_a_staging_directory_survives_creation_and_retry() {
+    for point in ["store/lock", "store/images", "store/staged"] {
+        let dir = Directory::new();
+        let root = &dir.0;
+        stop(root, point);
+        // Include a foreign member added to an interrupted, *owned* stage.
+        let stage = log(root).with_file_name(".log.creating");
+        let foreign = stage.join("other");
+        DB::open_default(&foreign)
+            .unwrap()
+            .put(b"key", b"foreign")
+            .unwrap();
+        let mut before = BTreeMap::new();
+        inventory(&stage, &mut before);
+        let check = || {
+            let mut after = BTreeMap::new();
+            inventory(&stage, &mut after);
+            for path in before.keys().chain(after.keys()) {
+                assert!(
+                    before.get(path) == after.get(path),
+                    "{point}: staging cleanup changed {}",
+                    path.display()
+                );
+            }
+        };
+        stop(root, "store/staged");
+        check();
+        let db = completed(root, point);
+        db.put(b"key", b"new").unwrap();
+        let saved = db.replica_status().unwrap().applied_index;
+        drop(db);
+        check();
+        let db = DB::open_default(foreign).unwrap();
+        assert_eq!(db.get(b"key").unwrap().unwrap(), b"foreign");
+        let reopened = DB::open_default(data(root)).unwrap();
+        let s = reopened.replica_status().unwrap();
+        assert_eq!((s.applied_index, s.committed_index), (saved, saved));
+        assert_eq!(reopened.get(b"key").unwrap().unwrap(), b"new");
+    }
+}
+
+#[test]
+fn only_a_private_stage_of_this_database_can_be_discarded() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    stop(&a, "store/lock");
+    stop(&b, "store/staged");
+    let stage = |root: &Path| log(root).with_file_name(".log.creating");
+    fs::rename(stage(&b), stage(&a)).unwrap();
+    let mut before = BTreeMap::new();
+    inventory(&stage(&a), &mut before);
+    completed(&a, "occupied stage");
+    let mut after = BTreeMap::new();
+    inventory(&stage(&a), &mut after);
+    assert!(before == after);
+    fs::rename(stage(&a), stage(&b)).unwrap();
+    completed(&b, "owned stage");
+    assert!(!stage(&b).exists());
+}
+
+#[test]
+fn own_staging_root_does_not_own_a_foreign_native_base() {
+    for point in ["store/images", "store/staged"] {
+        let dir = Directory::new();
+        let root = &dir.0;
+        stop(root, point);
+        let stage = log(root).with_file_name(".log.creating");
+        let base = stage.join("base");
+        if base.exists() {
+            fs::rename(&base, root.join("original-base")).unwrap();
+        }
+        let db = rocksdb::DB::open_default(&base).unwrap();
+        db.put(b"key", b"other").unwrap();
+        drop(db);
+        let mut before = BTreeMap::new();
+        inventory(&stage, &mut before);
+        completed(root, point);
+        let mut after = BTreeMap::new();
+        inventory(&stage, &mut after);
+        assert!(before == after, "{point}");
+        let db =
+            rocksdb::DB::open_for_read_only(&rocksdb::Options::default(), &base, false).unwrap();
+        assert_eq!(db.get(b"key").unwrap().unwrap(), b"other");
+    }
 }

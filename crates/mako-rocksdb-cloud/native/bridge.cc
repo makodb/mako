@@ -149,9 +149,10 @@ extern "C" CloudStatus mako_s3_publish(rocksdb_t* handle, const char* dir, char*
 }
 
 extern "C" CloudStatus mako_s3_checkpoint(rocksdb_t* handle, const char* dest,
-                                   char* error, size_t size) noexcept {
+                                   const char* metadata, char* error,
+                                   size_t size) noexcept {
   return Checked(error, size, [&]() {
-    return mako_cloud::PortableCheckpoint(handle->rep, dest);
+    return mako_cloud::PortableCheckpoint(handle->rep, dest, metadata);
   });
 }
 

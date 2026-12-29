@@ -38,7 +38,7 @@ pub struct Put<'a> {
     pub value: &'a [u8],
 }
 
-fn row_options(layout: BlockLayout) -> Result<Options, BlobError> {
+pub(super) fn row_options(layout: BlockLayout) -> Result<Options, BlobError> {
     let mut rows = layout.family_options()?;
     // Four versions fit a sequential skip in both directions. Longer
     // histories reseek early instead of walking every old timestamp.
@@ -149,6 +149,30 @@ impl RocksBlobs {
         self.ensure_family_with(name, &layout.family_options()?)
     }
 
+    /// Include tombstones and all physical user families, even a family
+    /// that is not mentioned by a caller's requested logical catalog.
+    pub fn has_rows(self: &Arc<Self>, metadata: &str) -> Result<bool, BlobError> {
+        let families = self.families.lock().unwrap().clone();
+        let snapshot = self.snapshot()?;
+        for name in families.iter().filter(|name| *name != metadata) {
+            let mut found = false;
+            snapshot.scan_at::<BlobError>(
+                name,
+                (b"", None),
+                false,
+                [u8::MAX; WIDTH],
+                |_, _, _| {
+                    found = true;
+                    Ok(false)
+                },
+            )?;
+            if found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Read the head during serialized apply without acquiring a second snapshot.
     pub fn read_at<T>(
         &self,
@@ -189,6 +213,23 @@ impl RocksBlobs {
         }
         self.submit_batch(batch, operations)
     }
+}
+
+pub(super) fn history_options() -> ReadOptions {
+    let mut options = at([255; WIDTH]);
+    options.set_iter_start_ts([0; WIDTH]);
+    options
+}
+
+pub(super) fn history_key(internal: &[u8]) -> Result<(&[u8], &Timestamp), BlobError> {
+    let len = internal
+        .len()
+        .checked_sub(WIDTH + 8)
+        .ok_or_else(|| BlobError::corruption("short timestamped internal key".into()))?;
+    Ok((
+        &internal[..len],
+        internal[len..len + WIDTH].try_into().unwrap(),
+    ))
 }
 
 impl Snapshot {
@@ -245,20 +286,16 @@ impl Snapshot {
         end: Option<&[u8]>,
         mut visitor: impl FnMut(&[u8], &[u8], &[u8]) -> Result<bool, E>,
     ) -> Result<(), E> {
-        let mut options = at([255; WIDTH]);
-        options.set_iter_start_ts([0; WIDTH]);
         self.scan_cf_opt(
             family,
             (start, end),
             false,
             usize::MAX,
             |internal, value, _| {
-                let len = internal.len().checked_sub(WIDTH + 8).ok_or_else(|| {
-                    BlobError::corruption("short timestamped internal key".into())
-                })?;
-                visitor(&internal[..len], value, &internal[len..len + WIDTH])
+                let (key, timestamp) = history_key(internal)?;
+                visitor(key, value, timestamp)
             },
-            options,
+            history_options(),
         )
     }
 }

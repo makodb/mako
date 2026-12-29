@@ -355,7 +355,7 @@ impl RocksBlobs {
     pub fn checkpoint(&self, destination: &Path) -> Result<(), BlobError> {
         #[cfg(feature = "s3-sim")]
         if let Some(lease) = &self.cloud {
-            return mako_rocksdb_cloud::checkpoint(&self.db, destination)
+            return mako_rocksdb_cloud::checkpoint_rows(&self.db, destination, &lease.metadata)
                 .map_err(BlobError::from)
                 .inspect_err(|_| lease.fence());
         }

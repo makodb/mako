@@ -136,12 +136,45 @@ fn interrupted_import_retries_only_private_cloud_generations() {
             stop("selector");
             let marker = fs::read(controller.join("ADOPTING")).unwrap();
             let name = fs::read_to_string(controller.join("CURRENT")).unwrap();
+            let fence = controller.join(&name).with_extension("dirty");
+            assert!(fence.is_file());
+            // An incompatible retry cannot rotate a prefix or delete a fence.
+            let mut wrong = cfg.clone();
+            wrong.tables[0].name.push_str("-other");
+            let error = node::RunningNode::start_s3(wrong, sim.clone())
+                .err()
+                .unwrap();
+            assert_eq!(error.code, ErrorCode::Corruption, "{error}");
+            assert_eq!(fs::read(controller.join("ADOPTING")).unwrap(), marker);
+            assert_eq!(
+                fs::read_to_string(controller.join("CURRENT")).unwrap(),
+                name
+            );
+            assert!(fence.is_file());
+            assert!(!root.join("log").exists());
+            let mut child = cloud(cfg.clone(), &spec);
+            assert_ne!(
+                fs::read_to_string(controller.join("CURRENT")).unwrap(),
+                name
+            );
+            assert!(fence.is_file());
+            exercise(&child, None, b"resumed", false);
+            // After completion no combination of the old private copy and
+            // the selected writer's WAL is a substitute for offline recovery.
+            child.crash();
+            drop(child);
+            let name = fs::read_to_string(controller.join("CURRENT")).unwrap();
+            let completed = fs::read(controller.join("CREATED")).unwrap();
+            restart(&mut cfg, &root.join("data"), false);
             let error = node::RunningNode::start_s3(cfg, sim.clone()).err().unwrap();
             assert_eq!(error.code, ErrorCode::Invalid);
             assert!(error.message.contains("cloud writer not clean"), "{error}");
             assert!(controller.join(&name).with_extension("dirty").is_file());
-            assert_eq!(fs::read(controller.join("ADOPTING")).unwrap(), marker);
-            assert!(!root.join("log").exists());
+            assert_eq!(fs::read(controller.join("CREATED")).unwrap(), completed);
+            assert_eq!(
+                fs::read_to_string(controller.join("CURRENT")).unwrap(),
+                name
+            );
         } else {
             for point in [
                 "cloud-lease",
@@ -175,6 +208,177 @@ fn interrupted_import_retries_only_private_cloud_generations() {
             cold.stop();
         }
     }
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn recovery_of_a_selected_cloud_database_can_itself_be_interrupted() {
+    use std::{fs, os::unix::process::ExitStatusExt, process::Command};
+    let (sim, spec) = scope();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut cfg = config(root, false);
+    let controller = sto_rocksdb::control_path(&root.join("data"));
+    let selected = || {
+        let name = fs::read_to_string(controller.join("CURRENT")).unwrap();
+        controller.join(name)
+    };
+    let stop = |cfg: &Config, point: &str| {
+        let config = root.join("config.json");
+        fs::write(&config, serde_json::to_vec(cfg).unwrap()).unwrap();
+        let raft = point.starts_with("bootstrap.");
+        let key = if raft {
+            "RAFT_HOST_CRASH_POINT"
+        } else {
+            "STO_ROCKS_ADOPTION_CRASH"
+        };
+        let output = Command::new(env!("CARGO_BIN_EXE_mako_node"))
+            .arg("--config")
+            .arg(config)
+            .args(["--exit-on-stdin-close", "--s3-sim", &spec])
+            .env(key, point)
+            .output()
+            .unwrap();
+        if raft {
+            assert_eq!(output.status.signal(), Some(6), "{point}: {output:?}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains(point));
+        } else {
+            assert_eq!(output.status.code(), Some(86), "{point}: {output:?}");
+        }
+        assert!(controller.join("ADOPTING").is_file());
+    };
+    stop(&cfg, "selector");
+    let original = selected();
+    let marker = fs::read(controller.join("ADOPTING")).unwrap();
+    restart(&mut cfg, &root.join("data"), false);
+    // A writer lease still held by another opener is not a crash.
+    let lease = fs::File::open(original.with_extension("lease")).unwrap();
+    lease.try_lock().unwrap();
+    let error = node::RunningNode::start_s3(cfg.clone(), sim).err().unwrap();
+    assert_eq!(error.code, ErrorCode::Busy, "{error}");
+    drop(lease);
+    for point in ["cloud-copy", "cloud-recovered"] {
+        stop(&cfg, point);
+        assert_eq!(selected(), original);
+        assert_eq!(fs::read(controller.join("ADOPTING")).unwrap(), marker);
+        assert!(!root.join("log").exists());
+    }
+    stop(&cfg, "selector-renamed");
+    assert_ne!(selected(), original);
+    assert!(original.with_extension("dirty").is_file());
+    stop(&cfg, "bootstrap.first");
+    let journal = root.join("log/base/IDENTITY");
+    let id = fs::read(&journal).unwrap();
+    for point in ["bootstrap.applied", "journal-pinned", "before-remove"] {
+        let previous = selected();
+        stop(&cfg, point);
+        assert_ne!(selected(), previous);
+        assert!(previous.with_extension("dirty").is_file());
+        assert_eq!(fs::read(&journal).unwrap(), id);
+    }
+    let mut child = cloud(cfg.clone(), &spec);
+    exercise(&child, None, b"durable", false);
+    child.stop();
+    assert!(!controller.join("ADOPTING").exists());
+    assert_eq!(fs::read(journal).unwrap(), id);
+    let mut child = cloud(cfg, &spec);
+    exercise(&child, Some(b"durable"), b"again", false);
+    child.stop();
+}
+
+#[test]
+fn recovering_a_cloud_image_preserves_all_row_versions_and_deletions() {
+    use sto_rocksdb::{
+        distributed::Row,
+        recovery::{Creation, Directory, Inspection},
+        CommitTime, MakoTimestamp, Placement, Table,
+    };
+    let (sim, _) = scope();
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("data");
+    let placement = Placement::Simulation(sim);
+    let record = Creation::new(b"history".to_vec()).unwrap();
+    let id = record.id;
+    let tables = [Table {
+        id: 1,
+        name: "rows".into(),
+    }];
+    let db = Directory::acquire(&path, true)
+        .unwrap()
+        .create(record, 0, true, Some(&tables), placement.clone())
+        .unwrap();
+    let versions = [Some(b"first".to_vec()), None, Some(b"latest".to_vec())]
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| Row {
+            table: 1,
+            key: b"\0binary\xff".to_vec(),
+            value,
+            commit_time: CommitTime::new(
+                MakoTimestamp::new(10 + i as u64, 0, 1).unwrap(),
+                Default::default(),
+            ),
+        })
+        .collect::<Vec<_>>();
+    for row in &versions {
+        db.apply_distributed(None, std::slice::from_ref(row), &vec![])
+            .unwrap();
+    }
+    drop(db);
+    let root = sto_rocksdb::control_path(&path);
+    let name = std::fs::read_to_string(root.join("CURRENT")).unwrap();
+    let fence = root.join(&name).with_extension("dirty");
+    std::fs::File::create_new(&fence).unwrap();
+    // A physical-layout mismatch must be diagnosed while this generation
+    // is still selected, even for a caller handing off an existing lease.
+    let directory = Directory::acquire(&path, false).unwrap();
+    let inspection = Inspection::creating(directory, 0, true, &placement, id).unwrap();
+    let other = [Table {
+        id: 2,
+        name: "rows".into(),
+    }];
+    let error = inspection.reopen(Some(&other)).err().unwrap();
+    assert!(
+        matches!(error, sto_rocksdb::Error::Corruption(_)),
+        "{error}"
+    );
+    assert_eq!(name, std::fs::read_to_string(root.join("CURRENT")).unwrap());
+    assert!(fence.is_file());
+    let directory = Directory::acquire(&path, false).unwrap();
+    let inspection = Inspection::creating(directory, 0, true, &placement, id).unwrap();
+    assert!(inspection.check_bootstrap(Some(&tables)).unwrap());
+    let db = inspection.reopen(Some(&tables)).unwrap();
+    assert!(fence.is_file());
+    assert_ne!(name, std::fs::read_to_string(root.join("CURRENT")).unwrap());
+    assert_eq!(db.database_id().unwrap(), id);
+    for row in versions {
+        assert_eq!(
+            db.snapshot_get(1, &row.key, row.commit_time.timestamp())
+                .unwrap(),
+            row
+        );
+    }
+    db.finish_creation(Some([3; 32])).unwrap();
+    drop(db);
+    let name = std::fs::read_to_string(root.join("CURRENT")).unwrap();
+    let fence = root.join(&name).with_extension("dirty");
+    std::fs::File::create_new(&fence).unwrap();
+    let directory = Directory::acquire(&path, false).unwrap();
+    assert!(
+        Inspection::creating(directory, 0, true, &placement, id).is_err(),
+        "a database ID alone must not authorize recovery of an unclean finished writer"
+    );
+    let directory = Directory::acquire(&path, false).unwrap();
+    let completed = directory.creation().unwrap().unwrap();
+    let intent = tmp.path().join("GROUP.creating");
+    std::fs::write(&intent, b"unrelated").unwrap();
+    assert!(
+        Inspection::finishing_member(directory, 0, &placement, &completed, &intent, b"unrelated")
+            .is_err(),
+        "a standalone database has no pending parent"
+    );
+    assert!(fence.is_file());
+    assert_eq!(name, std::fs::read_to_string(root.join("CURRENT")).unwrap());
 }
 
 fn cycle(raft: bool, masstree: bool) {
