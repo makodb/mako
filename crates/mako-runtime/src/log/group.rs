@@ -1,6 +1,7 @@
 //! One host and commit order. A command advances exactly one application's
 //! dense history. The first member records control entries without row effects.
 use super::*;
+use crate::node::group::Publication;
 use ownership::{corrupt, data_error, journal_error};
 use raft_host::{HostError, JournalBinding};
 use sto_rocksdb::recovery::Inspection;
@@ -43,9 +44,34 @@ struct Machine {
     states: BTreeMap<u64, Arc<State>>,
     catalog: [u8; 32],
     cursor: Mutex<Cursor>,
+    publication: Mutex<Option<(Publication, DatabaseIds)>>,
 }
 
 impl StateMachine for Machine {
+    fn complete_bootstrap(&self) -> std::result::Result<(), HostError> {
+        let (mut publication, ids) = self
+            .publication
+            .lock()
+            .take()
+            .ok_or_else(|| HostError::Corruption("missing group bootstrap intent".into()))?;
+        // Finish the first control receipt even for accelerated members.
+        // A sealed intent can then only require marker removals.
+        for state in self.states.values() {
+            state.flush().map_err(ownership::application_error)?;
+        }
+        publication
+            .seal(&ids)
+            .map_err(ownership::application_error)?;
+        for state in self.states.values() {
+            state
+                .persistent
+                .complete_bootstrap()
+                .map_err(engine)
+                .map_err(ownership::application_error)?;
+        }
+        publication.finish().map_err(ownership::application_error)
+    }
+
     fn applied_position(&self) -> std::result::Result<Position, String> {
         Ok(self.cursor.lock().position)
     }
@@ -128,8 +154,8 @@ impl StateMachine for Machine {
     }
 
     fn restore_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), HostError> {
-        self.validate(path, p)
-            .map_err(ownership::application_error)?;
+        // install inspects every member under the cursor lock before the
+        // first publication. Retain the writer-side check in State::publish.
         self.install(path, p).map_err(ownership::application_error)
     }
 
@@ -168,12 +194,40 @@ fn binding(ids: &DatabaseIds) -> Result<Vec<u8>> {
     wire::encode(&(TAG, ids))
 }
 
+/// Before a journal exists, every selected member must still be at zero
+/// and must belong to the catalog in the durable creation intent.
+pub(crate) fn check_unbound(
+    mode: &Mode,
+    data: &Inspection,
+    catalog: [u8; 32],
+    id: u64,
+    local: &[u8; 32],
+) -> Result<()> {
+    let view = &data.evidence;
+    let expected = wire::encode(&(TAG, catalog, id))?;
+    if view
+        .identity()
+        .map_err(data_error)?
+        .is_some_and(|v| v != expected)
+        || view.initial_state_id().map_err(data_error)? != [0; 32]
+    {
+        return Err(corrupt(format!("database {id} group identity mismatch")));
+    }
+    ownership::require_new_journal(
+        mode,
+        data.bootstrap_pending().map_err(data_error)?,
+        local,
+        ownership::Head::read(view)?.position.index,
+    )
+}
+
 pub(crate) fn inspect(
     mode: &mut Mode,
     placement: &JournalPlacement,
     catalog: [u8; 32],
     ids: &DatabaseIds,
     data: &BTreeMap<u64, Inspection>,
+    pending: bool,
 ) -> Result<JournalBinding> {
     let mut applied = BTreeMap::new();
     for (&id, db) in data {
@@ -194,7 +248,10 @@ pub(crate) fn inspect(
     // An empty group learner can stop on either side of its first image.
     let blank = ownership::joining(mode) && applied.values().all(|p| p.index == 0);
     let seed = if blank { [0; 32] } else { catalog };
-    let log = ownership::inspect_journal(mode, placement, seed, &binding(ids)?)?;
+    // Only the lowest member records the initial no-op. Verify the exact
+    // routed positions and receipts for every member below, even during resume.
+    let position = applied.values().map(|p| p.index).max().unwrap_or(0);
+    let log = ownership::inspect_pair(mode, placement, seed, &binding(ids)?, pending, position)?;
     if log.initial_state() != catalog
         && !(blank && log.initial_state() == [0; 32] && log.committed_index() == 0)
     {
@@ -248,7 +305,11 @@ pub(crate) fn inspect(
     Ok(log.into_binding())
 }
 
-fn prepare(catalog: [u8; 32], applications: &BTreeMap<u64, Application>) -> Result<Arc<Machine>> {
+fn prepare(
+    catalog: [u8; 32],
+    applications: &BTreeMap<u64, Application>,
+    publication: Option<(Publication, DatabaseIds)>,
+) -> Result<Arc<Machine>> {
     let mut states = BTreeMap::new();
     let fault = Arc::new(AtomicBool::new(false));
     for (&id, app) in applications {
@@ -268,6 +329,7 @@ fn prepare(catalog: [u8; 32], applications: &BTreeMap<u64, Application>) -> Resu
     }
     Ok(Arc::new(Machine {
         catalog,
+        publication: Mutex::new(publication),
         cursor: Mutex::new(Cursor {
             position: Position::default(),
             local: states.keys().map(|&id| (id, Position::default())).collect(),
@@ -283,7 +345,8 @@ pub(crate) fn start(
     catalog: [u8; 32],
     applications: &BTreeMap<u64, Application>,
     checked: Option<JournalBinding>,
-) -> Result<DatabaseIds> {
+    publication: Option<Publication>,
+) -> Result<()> {
     let ids = applications
         .iter()
         .map(|(&id, app)| Ok((id, app.persistent.database_id().map_err(engine)?)))
@@ -295,11 +358,22 @@ pub(crate) fn start(
         catalog
     };
     let binding = match checked {
-        None => JournalBinding::fresh(expected),
+        None => {
+            for app in applications.values() {
+                let data = &app.persistent;
+                ownership::require_new_journal(
+                    &config,
+                    data.bootstrap_pending().map_err(engine)?,
+                    &expected,
+                    data.position().map_err(engine)?.index,
+                )?;
+            }
+            JournalBinding::fresh(expected)
+        }
         Some(b) if b.database() == expected => b,
         Some(_) => return Err(corrupt("group journal database IDs changed during open")),
     };
-    let machine = prepare(catalog, applications)?;
+    let machine = prepare(catalog, applications, publication.map(|p| (p, ids)))?;
     let (host, group) = Driver::start(config, seed, machine.clone(), journal, binding)?;
     let result = applications.iter().try_for_each(|(&id, app)| {
         if let Some(raft) = host.raft() {
@@ -313,7 +387,6 @@ pub(crate) fn start(
                 .map_err(|_| storage("singleton control already attached"))?;
         }
         let state = machine.states[&id].clone();
-        state.persistent.complete_bootstrap().map_err(engine)?;
         let flusher = state
             .accelerated
             .then(|| materialization::Flusher::start(&state))
@@ -332,7 +405,7 @@ pub(crate) fn start(
     if result.is_err() {
         host.shutdown();
     }
-    result.map(|()| ids)
+    result
 }
 
 /// Restore from the original stopped journal only. Groups start empty, so
@@ -371,7 +444,14 @@ pub(crate) fn rebuild_dirty(
     if dirty.is_empty() {
         return Err(storage("no dirty simulated database generations"));
     }
-    let checked = inspect(&mut config, &journal.existing_only(), catalog, &ids, &clean)?;
+    let checked = inspect(
+        &mut config,
+        &journal.existing_only(),
+        catalog,
+        &ids,
+        &clean,
+        false,
+    )?;
     let mode = match config {
         Mode::Local(c) => offline::Mode::Local(c),
         Mode::Raft(c) => offline::Mode::Replicated(c),
@@ -399,7 +479,7 @@ pub(crate) fn rebuild_dirty(
             member.open(network.clone(), &JournalPlacement::Local, Some(db))?,
         );
     }
-    let machine = prepare(catalog, &applications)?;
+    let machine = prepare(catalog, &applications, None)?;
     let committed = log.recover(&*machine).map_err(ownership::host_error)?;
     // Authenticate the whole reconstructed cut before touching any selector.
     // Keep the log locked until the final replacement has been published.

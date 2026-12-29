@@ -28,6 +28,8 @@ pub use command::{
 pub use database::ApplyFault;
 pub use database::{Database, Table};
 pub use disk_usage::{DiskUsage, FileSystemUsage};
+#[cfg(feature = "test-hooks")]
+pub use mako_rocksdb_store::adoption_crash_point;
 pub use mako_rocksdb_store::{BlockLayout, FileRetention};
 pub use replication::replication_frames;
 pub use transaction::{Prepared, ReadSnapshot, Transaction, Worker};

@@ -604,10 +604,9 @@ impl RunningShard {
         }
         let stopped = Arc::new(AtomicBool::new(false));
         let service = ParticipantService::with_capacity(&store, network.clone(), queue_capacity)?;
-        let mut membership=crate::membership::Worker::start(&store,network.clone())?;
-        let membership_send=membership.send.take().expect("membership sender");
+        let membership = crate::membership::Worker::start(&store, network.clone())?;
         let mut running = Self {
-            membership:Some(membership),
+            membership: Some(membership),
             server: None,
             gateway: None,
             stopped: stopped.clone(),
@@ -623,6 +622,15 @@ impl RunningShard {
                 queue_capacity,
             )?);
         }
+        // Worker::drop disconnects its receiver before joining. Keep the
+        // sender there through gateway startup, which can still fail.
+        let membership_send = running
+            .membership
+            .as_mut()
+            .unwrap()
+            .send
+            .take()
+            .expect("membership sender");
         let gateway = running.gateway.as_ref().map(|gateway| gateway.sender());
         let endpoint = store.clone();
         let weak = Arc::downgrade(&store);

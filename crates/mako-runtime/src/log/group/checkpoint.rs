@@ -359,6 +359,7 @@ mod tests {
             states.insert(id, state);
         }
         let machine = Machine {
+            publication: parking_lot::Mutex::new(None),
             catalog: [5; 32],
             cursor: parking_lot::Mutex::new(Cursor {
                 position: position(0),

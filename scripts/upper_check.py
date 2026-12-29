@@ -85,6 +85,7 @@ def source_inputs():
     files.add(core.HISTORY_ROOT/'src/history_core.rs')
     files.add(core.HISTORY_ROOT/'src/lib.rs')
     files.add(core.HISTORY_ROOT/'Cargo.toml')
+    files.update(core.BOOTSTRAP_ROOT/p for p in (*core.BOOTSTRAP_FILES, 'src/lib.rs', 'Cargo.toml'))
     files.add(ROOT/'crates/mako-runtime/tests/support/gateway_contract.rs')
     files.update(ROOT/p for p in ('crates/Cargo.toml','crates/Cargo.lock','scripts/upper_check.py',
         'scripts/upper_protocol_proof.py','scripts/check_sto_boundary.py','scripts/native_sharding_proof_sources.py',
@@ -245,6 +246,7 @@ def main():
         proof('historical-scalar-coordinator',core.LEGACY_ENTRY,minimum=10)
         proof('raft-log-retention',core.RETENTION_ENTRY,minimum=1)
         proof('historical-version-policy',core.HISTORY_ENTRY,minimum=12)
+        core.bootstrap_proof(proof, workers=min(4, workers))
         core.history_controls(proof, workers=min(4, workers))
         core.controls(proof, workers=min(4, workers))
         core.registry_controls(proof)

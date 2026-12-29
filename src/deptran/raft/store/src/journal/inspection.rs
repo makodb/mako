@@ -92,7 +92,7 @@ pub(super) fn acquire(
     };
     let new = !path.try_exists()?;
     let file = if new {
-        lock(path, true)?
+        lock(path, true).map_err(super::creating)?
     } else {
         lock(&path.canonicalize()?, false)?
     };
@@ -143,7 +143,9 @@ impl Inspection {
             .get(KEY_DATABASE)?
             .ok_or_else(|| invalid("missing journal database ID (unsupported storage format)"))?;
         let recovered = Recovered::read(&base, &id)?;
-        if (recovered.state.snap_index == 0) != recovered.state.image.is_none() {
+        if (recovered.state.snap_index == 0) != recovered.state.image.is_none()
+            || recovered.state.snap_index == 0 && base.get(crate::base::KEY_SNAP)?.is_some()
+        {
             return Err(invalid("invalid journal checkpoint authority"));
         }
         Ok(Self {

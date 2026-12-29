@@ -89,6 +89,24 @@ impl Drop for FileRetention {
     }
 }
 
+/// Stop the test process without dropping native handles. The optional
+/// occurrence number selects e.g. an import batch or a group member.
+#[cfg(feature = "test-hooks")]
+pub fn adoption_crash_point(point: &str) {
+    if let Ok(spec) = std::env::var("STO_ROCKS_ADOPTION_CRASH") {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static VISITS: AtomicUsize = AtomicUsize::new(0);
+        let (name, nth) = spec
+            .split_once(':')
+            .map_or((spec.as_str(), 1), |(name, n)| {
+                (name, n.parse().expect("invalid adoption cut number"))
+            });
+        if name == point && VISITS.fetch_add(1, Ordering::Relaxed) + 1 == nth {
+            std::process::exit(86);
+        }
+    }
+}
+
 /// Synchronous observations around a batch submission, not inside the native WAL.
 #[cfg(feature = "test-hooks")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,7 +229,7 @@ impl RocksBlobs {
         let mut write = WriteOptions::default();
         write.set_sync(durability == Durability::Sync);
         write.disable_wal(durability == Durability::None);
-        let families = if path.join("CURRENT").exists() {
+        let families = if path.join("CURRENT").try_exists()? {
             DB::list_cf(&options, &path).map_err(error)?
         } else {
             vec!["default".to_owned()]

@@ -322,3 +322,164 @@ fn foreign_journal_is_refused_before_touching_member_local_or_documents() {
     let reopened = Store::open_group(&a, cfg).unwrap();
     verify(&[Some(reopened)], 42);
 }
+
+#[test]
+fn durable_fragment_requires_its_own_contiguous_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = Command::create_table(47, BOOTSTRAP, "documents".repeat(16))
+        .unwrap()
+        .encode()
+        .unwrap();
+    let frames = sto_rocksdb::replication_frames(bytes, 96).unwrap();
+    assert!(frames.len() >= 3);
+    for (skip, reason) in [
+        (1, "missing replication prefix"),
+        (2, "discontinuous replication prefix"),
+    ] {
+        let db = sto_rocksdb::Database::open(dir.path().join(skip.to_string()), 47, true).unwrap();
+        let machine = Machine {
+            db,
+            generation: RwLock::new(()),
+            snapshots: Mutex::default(),
+        };
+        let apply = |index, n: usize| {
+            machine.apply_ordered(
+                Position { index, term: 1 },
+                OrderedEntry::local(Some(&frames[n])),
+            )
+        };
+        if skip == 2 {
+            apply(1, 0).unwrap();
+        }
+        let error = apply(skip, skip as usize).unwrap_err();
+        assert!(
+            matches!(error, HostError::Corruption(ref s) if s.contains(reason)),
+            "{error}"
+        );
+    }
+    assert!(matches!(
+        application_error(Error::Storage("read".into())),
+        HostError::Storage(_)
+    ));
+    assert!(matches!(
+        application_error(Error::AppliedGap {
+            expected: 1,
+            received: 2
+        }),
+        HostError::Corruption(_)
+    ));
+}
+
+#[test]
+fn interrupted_document_journal_resumes_before_table_bootstrap() {
+    use std::{fs, os::unix::process::ExitStatusExt, process::Command};
+    const ROOT: &str = "MAKO_DOCUMENT_BOOTSTRAP_ROOT";
+    const ADDRESS: &str = "MAKO_DOCUMENT_BOOTSTRAP_ADDRESS";
+    let config = |path: &Path, address: String, create| Config {
+        group: 47,
+        node: 1,
+        peers: vec![Peer {
+            id: 1,
+            address: address.clone(),
+            endpoint: String::new(),
+        }],
+        listen: address,
+        directory: path.join("raft"),
+        create,
+        ..Config::default()
+    };
+    if let Some(path) = std::env::var_os(ROOT) {
+        let path = Path::new(&path);
+        let cfg = config(
+            path,
+            std::env::var(ADDRESS).unwrap(),
+            !path.join("documents.mako").exists(),
+        );
+        let _store = Store::open_group(path, cfg).unwrap();
+        panic!("missed document bootstrap stop");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let address = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let marker = path.join("documents.mako/ADOPTING");
+    for (key, point, signal) in [
+        ("MAKO_RAFT_CRASH", "bootstrap.header", 9),
+        ("RAFT_HOST_CRASH_POINT", "bootstrap.empty", 6),
+    ] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "storage::backend::raft::tests::interrupted_document_journal_resumes_before_table_bootstrap", "--nocapture"])
+            .env(ROOT, path).env(ADDRESS, &address).env(key, point).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.signal(), Some(signal), "{stderr}");
+        assert!(stderr.contains(point), "{stderr}");
+        assert!(marker.is_file());
+        if point == "bootstrap.header" {
+            // Model a selector which survived before its link was published.
+            fs::remove_file(path.join("documents")).unwrap();
+        }
+    }
+    let saved = fs::read(&marker).unwrap();
+    let cfg = config(path, address, false);
+    // The private store predates the document marker. Even an explicit
+    // repeat of enrollment must not fabricate this voter's missing rows.
+    let private = path.join("member-local");
+    let retained = path.join("retained");
+    fs::rename(&private, &retained).unwrap();
+    let controller = sto_rocksdb::control_path(&private);
+    let saved_controller = sto_rocksdb::control_path(&retained);
+    fs::rename(&controller, &saved_controller).unwrap();
+    for create in [true, false] {
+        let error = Store::open_group(
+            path,
+            Config {
+                create,
+                ..cfg.clone()
+            },
+        )
+        .err()
+        .expect("missing voter-private store");
+        assert_eq!(error.code, 2, "{error}");
+        assert!(!private.exists());
+        assert!(!controller.exists());
+        assert_eq!(fs::read(&marker).unwrap(), saved);
+    }
+    fs::rename(saved_controller, controller).unwrap();
+    fs::rename(retained, private).unwrap();
+    let db = Store::open_group(path, cfg.clone()).unwrap();
+    assert!(!marker.exists());
+    insert(&db, 1).unwrap();
+    drop(db);
+    fs::write(&marker, saved).unwrap();
+    for create in [false, true] {
+        let error = Store::open_group(
+            path,
+            Config {
+                create,
+                ..cfg.clone()
+            },
+        )
+        .err()
+        .expect("marker with documents");
+        assert_eq!(error.code, 301);
+        assert!(error.to_string().contains("bootstrap state"), "{error}");
+    }
+    assert!(marker.exists());
+    fs::remove_file(marker).unwrap();
+    fs::rename(path.join("documents"), path.join("hidden")).unwrap();
+    let error = Store::open_group(path, cfg.clone())
+        .err()
+        .expect("missing document link");
+    assert!(
+        error
+            .to_string()
+            .contains("missing replica application database"),
+        "{error}"
+    );
+    fs::rename(path.join("hidden"), path.join("documents")).unwrap();
+    let restored = Store::open_group(path, cfg).unwrap();
+    verify(&[Some(restored)], 1);
+}

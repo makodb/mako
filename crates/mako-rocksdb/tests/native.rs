@@ -919,6 +919,75 @@ fn native_custom_comparator_is_rejected_without_adopting() {
 }
 
 #[test]
+fn managed_shard_resumes_interrupted_native_adoption() {
+    use std::os::unix::process::ExitStatusExt;
+    const CHILD: &str = "MAKO_MANAGED_ADOPTION";
+    if let Some(saved) = std::env::var_os(CHILD) {
+        let (path, address, connection): (PathBuf, String, mako_runtime::manager::Connection) =
+            serde_json::from_str(saved.to_str().unwrap()).unwrap();
+        let _db = DB::open_shard(&options(false), path, 0, address, connection).unwrap();
+        panic!("missed managed adoption cut");
+    }
+    let root = Directory::new();
+    native_fixture(&root.0);
+    let address = addresses(1).pop().unwrap();
+    let cfg = config(
+        &root.0,
+        0,
+        &BTreeMap::from([(0, address.clone())]),
+        false,
+        false,
+    );
+    let mut manager = manager_process::Manager::for_node(&cfg);
+    let saved = serde_json::to_string(&(&root.0, &address, &manager.connection)).unwrap();
+    for point in ["renamed-source", "bootstrap.first", "before-remove"] {
+        let raft = point == "bootstrap.first";
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "managed_shard_resumes_interrupted_native_adoption",
+                "--nocapture",
+            ])
+            .env(CHILD, &saved)
+            .env(
+                if raft {
+                    "RAFT_HOST_CRASH_POINT"
+                } else {
+                    "STO_ROCKS_ADOPTION_CRASH"
+                },
+                point,
+            )
+            .output()
+            .unwrap();
+        if raft {
+            assert_eq!(output.status.signal(), Some(libc::SIGABRT), "{output:?}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("crash point bootstrap.first"));
+        } else {
+            assert_eq!(output.status.code(), Some(86), "{point}: {output:?}");
+        }
+    }
+    let db = DB::open_shard(
+        &options(false),
+        &root.0,
+        0,
+        address,
+        manager.connection.clone(),
+    )
+    .unwrap();
+    db.wait_ready(Duration::from_secs(20)).unwrap();
+    assert_eq!(db.get(b"a\0\xff").unwrap().unwrap(), b"original");
+    assert_eq!(
+        db.get_cf(db.cf_handle("other").unwrap(), b"a\0\xff")
+            .unwrap()
+            .unwrap(),
+        b"second family"
+    );
+    db.put(b"managed", b"ready").unwrap();
+    drop(db);
+    manager.stop();
+}
+
+#[test]
 fn managed_api_adopts_native_rocksdb_and_survives_manager_restart() {
     let root = Directory::new();
     native_fixture(&root.0);

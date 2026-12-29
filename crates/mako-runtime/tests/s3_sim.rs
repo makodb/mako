@@ -108,6 +108,75 @@ fn restart(cfg: &mut Config, path: &Path, masstree: bool) {
     };
 }
 
+#[cfg(feature = "test-hooks")]
+#[test]
+fn interrupted_import_retries_only_private_cloud_generations() {
+    use std::{fs, process::Command};
+    let (sim, spec) = scope();
+    for selected in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut cfg = config(root, false);
+        let controller = sto_rocksdb::control_path(&root.join("data"));
+        let path = root.join("config.json");
+        fs::write(&path, serde_json::to_vec(&cfg).unwrap()).unwrap();
+        let stop = |point: &str| {
+            let output = Command::new(env!("CARGO_BIN_EXE_mako_node"))
+                .arg("--config")
+                .arg(&path)
+                .args(["--exit-on-stdin-close", "--s3-sim", &spec])
+                .env("STO_ROCKS_ADOPTION_CRASH", point)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(86), "{point}: {output:?}");
+            assert!(controller.join("ADOPTING").is_file());
+            assert!(!root.join("log").exists());
+        };
+        if selected {
+            stop("selector");
+            let marker = fs::read(controller.join("ADOPTING")).unwrap();
+            let name = fs::read_to_string(controller.join("CURRENT")).unwrap();
+            let error = node::RunningNode::start_s3(cfg, sim.clone()).err().unwrap();
+            assert_eq!(error.code, ErrorCode::Invalid);
+            assert!(error.message.contains("cloud writer not clean"), "{error}");
+            assert!(controller.join(&name).with_extension("dirty").is_file());
+            assert_eq!(fs::read(controller.join("ADOPTING")).unwrap(), marker);
+            assert!(!root.join("log").exists());
+        } else {
+            for point in [
+                "cloud-lease",
+                "cloud-location-created",
+                "cloud-location-written",
+                "cloud-location",
+                "cloud-fence-created",
+                "cloud-fence-file",
+                "cloud-dirty",
+                "cloud-open",
+                "cloud-copy",
+                "cloud-flush",
+                "cloud-fence-removed",
+                "cloud-close",
+                "cloud-dirty:2",
+                "cloud-reopen",
+                "cloud-generation",
+                "cloud-parent",
+            ] {
+                stop(point);
+                assert!(!controller.join("CURRENT").exists());
+            }
+            let mut child = cloud(cfg.clone(), &spec);
+            exercise(&child, None, b"recovered", false);
+            child.stop();
+            drop(child);
+            assert!(!controller.join("ADOPTING").exists());
+            restart(&mut cfg, &root.join("data"), false);
+            let mut cold = cloud(cfg, &spec);
+            exercise(&cold, Some(b"recovered"), b"again", false);
+            cold.stop();
+        }
+    }
+}
+
 fn cycle(raft: bool, masstree: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -146,7 +215,7 @@ fn cycle(raft: bool, masstree: bool) {
     assert!(controller.join(&selected).with_extension("dirty").exists());
     std::fs::rename(&controller, root.join("lost")).unwrap();
     let second = root.join("second");
-    let recovered = node::rebuild_s3(&cfg, &token, &second, sim).unwrap();
+    let recovered = node::rebuild_s3(&cfg, &token, &second, sim.clone()).unwrap();
     assert!(recovered.index > 0);
     restart(&mut cfg, &second, masstree);
     let mut child = cloud(cfg.clone(), &spec);
@@ -155,6 +224,23 @@ fn cycle(raft: bool, masstree: bool) {
     drop(child);
     let local = root.join("returned");
     log::rebuild(&cfg, &token, &local).unwrap();
+    if !raft && !masstree {
+        let root = sto_rocksdb::control_path(&local);
+        let selected = std::fs::read_to_string(root.join("CURRENT")).unwrap();
+        let error = sto_rocksdb::import_rebuilt_s3(
+            &local,
+            &root.join(&selected),
+            Default::default(),
+            &node::simulation_scope(&cfg, sim).unwrap(),
+        )
+        .unwrap_err();
+        assert!(matches!(error, sto_rocksdb::Error::Corruption(reason)
+            if reason.contains("cloud import position mismatch")));
+        assert_eq!(
+            std::fs::read_to_string(root.join("CURRENT")).unwrap(),
+            selected
+        );
+    }
     restart(&mut cfg, &local, false);
     let mut child = Process::start(cfg);
     exercise(&child, Some(b"rollback"), b"local", true);
@@ -182,12 +268,21 @@ fn raft_masstree_switch() {
 fn new_cloud_database_reopens() {
     let tmp = tempfile::tempdir().unwrap();
     let mut cfg = config(tmp.path(), false);
-    let (_, spec) = scope();
+    let (sim, spec) = scope();
     let mut p = cloud(cfg.clone(), &spec);
     exercise(&p, None, b"written", false);
     p.stop();
     drop(p);
     restart(&mut cfg, &tmp.path().join("data"), false);
+    let root = sto_rocksdb::control_path(&tmp.path().join("data"));
+    let name = std::fs::read_to_string(root.join("CURRENT")).unwrap();
+    let lease = root.join(&name).with_extension("lease");
+    let hidden = root.join("held");
+    std::fs::rename(&lease, &hidden).unwrap();
+    let error = node::RunningNode::start_s3(cfg.clone(), sim).err().unwrap();
+    assert_eq!(error.code, ErrorCode::Corruption, "{error}");
+    assert!(!lease.exists() && !root.join(name).with_extension("dirty").exists());
+    std::fs::rename(hidden, lease).unwrap();
     let mut p = cloud(cfg, &spec);
     exercise(&p, Some(b"written"), b"after", true);
     p.stop();

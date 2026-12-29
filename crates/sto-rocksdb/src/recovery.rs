@@ -185,6 +185,10 @@ pub struct Inspection {
 }
 
 impl Inspection {
+    pub fn bootstrap_pending(&self) -> Result<bool> {
+        directory::pending(&self.directory.root)
+    }
+
     pub fn open(path: &Path, group: u64, sync: bool, placement: &Placement) -> Result<Self> {
         Self::inspect(path, group, sync, placement, None)
     }
@@ -224,6 +228,12 @@ impl Inspection {
                     ));
                 }
                 let scope = base.child(&name).map_err(Error::Corruption)?;
+                if !fs::symlink_metadata(path.with_extension("lease"))
+                    .map_err(Error::required)?
+                    .is_file()
+                {
+                    return Err(Error::Corruption("invalid cloud generation lease".into()));
+                }
                 if path.with_extension("retired").try_exists()?
                     || fs::read_to_string(path.with_extension("location"))
                         .map_err(Error::required)?

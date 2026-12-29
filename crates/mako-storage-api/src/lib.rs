@@ -181,6 +181,8 @@ pub trait PersistentApplication: Send + Sync {
     /// Immutable owner of this replica's local journal. Checkpoint installation
     /// preserves the recipient's binding, independent of the shared seed.
     fn database_id(&self) -> Result<[u8; 32]>;
+    /// Only an unfinished creation may still need to create its journal.
+    fn bootstrap_pending(&self) -> Result<bool>;
     /// Stable identity of pre-log data. Replicas must agree before voting or
     /// exchanging log entries. New empty databases return zero.
     fn initial_state_id(&self) -> Result<[u8; 32]> {
