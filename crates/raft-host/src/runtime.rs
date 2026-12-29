@@ -9,6 +9,7 @@ use crate::{
 };
 use parking_lot::Mutex;
 use raft_core::{CoreActionKind, CoreOutput, Event, RaftCore, Reply, RAFT_INDEX_LIMIT};
+use srpc::server::Server;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::BuildHasher;
 use std::sync::{mpsc, Arc, Weak};
@@ -243,17 +244,16 @@ pub(crate) fn start(
     }
     let publish = binding
         .as_ref()
-        .is_some_and(|b| matches!(b.step, Step::CreateJournal | Step::Finish))
-        .then(|| machine.clone());
-    launch(cfg, machine, false, move |cfg| {
+        .is_some_and(|b| matches!(b.step, Step::CreateJournal | Step::Finish));
+    launch(cfg, machine.clone(), None, move |cfg| {
         let mut opened = Opened::start(cfg, &placement, binding)?;
         // Voters and joining learners publish the bound, empty journal.
         // An election, snapshot or address change belongs to normal service.
-        if let Some(machine) = publish {
+        if publish {
             crash_point(cfg, "bootstrap.empty");
             machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?;
         }
-        opened.readdress(cfg)?;
+        opened.readdress(cfg, &*machine)?;
         Ok(opened)
     })
 }
@@ -263,16 +263,67 @@ pub(crate) fn resume(
     machine: Arc<dyn StateMachine>,
     opened: Opened,
 ) -> Result<Host, HostError> {
-    launch(cfg, machine, false, move |_| Ok(opened))
+    launch(cfg, machine, None, move |_| Ok(opened))
+}
+
+pub(crate) struct FirstBind {
+    pub avoid: [String; 3],
+    pub deadline: Option<Instant>,
+}
+
+impl FirstBind {
+    fn bind(
+        &self,
+        cfg: &mut Config,
+        listen: &mut impl FnMut(&Config) -> Result<Server, HostError>,
+    ) -> Result<Server, HostError> {
+        let mut addr = cfg
+            .listen
+            .parse::<std::net::SocketAddr>()
+            .map_err(|e| HostError::Unavailable(e.to_string()))?;
+        let automatic = addr.port() == 0;
+        // Retaining each rejected listener rules out a repeat. At most
+        // three addresses are reserved, so a fourth bind must be distinct.
+        let mut rejected: Vec<Server> = Vec::new();
+        for _ in 0..=self.avoid.len() {
+            if self.deadline.is_some_and(|end| Instant::now() >= end) {
+                return Err(HostError::Timeout);
+            }
+            let server = listen(cfg)?;
+            if !automatic {
+                return Ok(server);
+            }
+            let port = u16::try_from(server.get_bound_port())
+                .ok()
+                .filter(|p| *p != 0)
+                .ok_or_else(|| HostError::Storage("invalid bound Raft port".into()))?;
+            addr.set_port(port);
+            let chosen = addr.to_string();
+            if !self.avoid.contains(&chosen) {
+                cfg.listen = chosen;
+                // Server::drop queues a close. Free the learner's ports now,
+                // before a successful add can tell it to start listening.
+                for mut old in rejected {
+                    old.stop_accepting();
+                }
+                return Ok(server);
+            }
+            rejected.push(server);
+        }
+        Err(HostError::Busy(
+            "no distinct founder Raft port available".into(),
+        ))
+    }
 }
 
 pub(crate) fn handoff(
     cfg: Config,
     machine: Arc<dyn StateMachine>,
+    bind: FirstBind,
     take: impl FnOnce(&mut Config) -> Result<Opened, HostError> + Send + 'static,
 ) -> Result<Host, HostError> {
     crash_point(&cfg, "handoff.before-bind");
-    launch(cfg, machine, true, take)
+    launch(cfg, machine, Some(bind), take)
 }
 
 pub(crate) fn spawn_worker(
@@ -302,7 +353,7 @@ pub(crate) fn spawn_worker(
 fn launch(
     mut cfg: Config,
     machine: Arc<dyn StateMachine>,
-    switching: bool,
+    first: Option<FirstBind>,
     open: impl FnOnce(&mut Config) -> Result<Opened, HostError> + Send + 'static,
 ) -> Result<Host, HostError> {
     cfg.peers.sort_by_key(|p| p.id);
@@ -343,6 +394,8 @@ fn launch(
     let (ready, started) = mpsc::sync_channel(1);
     #[cfg(test)]
     let failure = FAIL_WORKER.take();
+    #[cfg(test)]
+    let mut ports = HANDOFF_PORTS.take().into_iter();
     let handle = std::thread::Builder::new()
         .name(format!("raft-group-{}-{}", cfg.group, cfg.node))
         .spawn(move || {
@@ -351,24 +404,24 @@ fn launch(
             // During live expansion bind before making the add irrevocable.
             // A port of zero is replaced by the actual listener in that entry.
             let poll = srpc::reactor::PollThread::create();
-            let listen = |cfg: &Config| {
+            let mut listen = |cfg: &Config| {
+                // Keep each test port reserved until the real SRPC bind.
+                #[cfg(test)]
+                let forced = ports.next().map(|socket| {
+                    assert_eq!(cfg.listen, "127.0.0.1:0");
+                    Config {
+                        listen: socket.local_addr().unwrap().to_string(),
+                        ..cfg.clone()
+                    }
+                });
+                #[cfg(test)]
+                let cfg = forced.as_ref().unwrap_or(cfg);
                 transport::listen(cfg, tx.clone(), poll.clone(), isolation.clone())
                     .map_err(HostError::Storage)
             };
+            let switching = first.is_some();
             let startup = (|| {
-                let early = if switching {
-                    let server = listen(&cfg)?;
-                    let mut addr = cfg.listen.parse::<std::net::SocketAddr>()
-                        .map_err(|e| HostError::Unavailable(e.to_string()))?;
-                    if addr.port() == 0 {
-                        addr.set_port(u16::try_from(server.get_bound_port())
-                            .map_err(|_| HostError::Storage("invalid bound Raft port".into()))?);
-                        cfg.listen = addr.to_string();
-                    }
-                    Some(server)
-                } else {
-                    None
-                };
+                let early = first.map(|plan| plan.bind(&mut cfg, &mut listen)).transpose()?;
                 let opened = open(&mut cfg)?;
                 let recovered = recover(&mut cfg, &*machine, opened)?;
                 let server = match early {
@@ -2824,6 +2877,64 @@ pub(crate) type SpawnTest = (usize, Option<Box<dyn FnOnce() + Send>>);
 #[cfg(test)]
 thread_local! {
     pub(crate) static FAIL_WORKER: std::cell::Cell<Option<SpawnTest>> = const { std::cell::Cell::new(None) };
+    static HANDOFF_PORTS: std::cell::Cell<Vec<std::net::TcpListener>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+#[test]
+fn first_listener_skips_both_learner_addresses_and_the_founder_endpoint() {
+    use crate::{offline::tests::Machine, LocalConfig, LocalHost, Peer};
+    use std::{fs, net::TcpListener};
+
+    let root = std::env::temp_dir().join(format!("raft-first-bind-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let host = LocalHost::start(
+        LocalConfig {
+            directory: root.join("log"),
+            group: 1,
+            initial_state: [0; 32],
+            create: true,
+            sync_writes: true,
+        },
+        Arc::new(Machine::default()),
+    )
+    .unwrap();
+    let sockets = [(); 4].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [address, endpoint, mine, expected] =
+        sockets.each_ref().map(|s| s.local_addr().unwrap().to_string());
+    let learner = Peer { id: 2, address, endpoint };
+    let before = host.status();
+    let add = |deadline| {
+        host.transfer(
+            before.term,
+            before.membership.index,
+            "127.0.0.1:0".into(),
+            mine.clone(),
+            learner.clone(),
+            Some(Arc::new(crate::HandoffDeadline::new(deadline))),
+        )
+    };
+    // Expiration leaves the same term, index and addresses available for retry.
+    assert!(matches!(add(Instant::now()), Err(HostError::Timeout)));
+    assert!(host.raft().is_none());
+    assert_eq!(host.status().durable_sequence, before.durable_sequence);
+    assert_eq!(host.status().membership, before.membership);
+
+    HANDOFF_PORTS.set(sockets.into());
+    let raft = add(Instant::now() + Duration::from_secs(10)).unwrap();
+    let members = raft.status().membership;
+    assert_eq!(members.index, before.committed.index + 1);
+    assert_eq!(
+        members.voters,
+        [Peer { id: 1, address: expected.clone(), endpoint: mine.clone() }]
+    );
+    assert_eq!(members.learners, std::slice::from_ref(&learner));
+    assert!(TcpListener::bind(expected).is_err());
+    for free in [learner.address, learner.endpoint, mine] {
+        drop(TcpListener::bind(free).unwrap());
+    }
+    drop((raft, host));
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(test)]

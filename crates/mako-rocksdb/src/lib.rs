@@ -6,6 +6,13 @@
 //! barrier and durable 2PC. Read-only snapshots select committed versions at a
 //! retained HLC, pinning each logged shard touched. Unmanaged seeds must use
 //! Mako's timestamped row format.
+//!
+//! As with plain RocksDB, close the database before ending the process. Finish
+//! transactions and drop snapshots, iterators and all database handles first.
+//! Calling `std::process::exit` with a live database can run native exit handlers
+//! while RocksDB background threads still use shared state.
+//! After an abrupt exit, Mako recovers acknowledged writes from the synced
+//! log and checkpoints, just as it does after a process kill.
 #![forbid(unsafe_code)]
 
 pub mod backend;

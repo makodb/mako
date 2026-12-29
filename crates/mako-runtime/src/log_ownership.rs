@@ -510,6 +510,18 @@ pub(crate) fn inspect(
             "journal authority has no matching Mako data; restore data and log together",
         ));
     }
+    // Reject an unmanaged native seed without creating a controller or
+    // LOCK. Repeat the check below under the lease in case the path changed.
+    if may_create
+        && joining(mode)
+        && !controller.join("CURRENT").try_exists().map_err(storage)?
+        && path.join("CURRENT").try_exists().map_err(storage)?
+    {
+        return Err(Error::new(
+            ErrorCode::Invalid,
+            "new learner cannot adopt existing rows",
+        ));
+    }
     #[cfg(all(test, feature = "rocksdb-engine"))]
     super::startup::before_data_lock();
     let _parent = crate::node::standalone_lease(path, may_create)?;

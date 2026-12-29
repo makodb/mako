@@ -90,7 +90,8 @@ impl Drop for FileRetention {
     }
 }
 
-/// Stop the test process without dropping native handles. The optional
+/// Stop the test process without dropping native handles or running C++
+/// exit handlers while RocksDB background threads are active. The optional
 /// occurrence number selects e.g. an import batch or a group member.
 #[cfg(feature = "test-hooks")]
 pub fn adoption_crash_point(point: &str) {
@@ -103,7 +104,7 @@ pub fn adoption_crash_point(point: &str) {
                 (name, n.parse().expect("invalid adoption cut number"))
             });
         if name == point && VISITS.fetch_add(1, Ordering::Relaxed) + 1 == nth {
-            std::process::exit(86);
+            signal_hook::low_level::exit(86);
         }
     }
 }

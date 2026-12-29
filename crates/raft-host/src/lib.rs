@@ -27,7 +27,7 @@ mod snapshot;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 #[cfg(feature = "test-hooks")]
-pub use test_hooks::ReplicationRpc;
+pub use test_hooks::{after_snapshot_file, ReplicationRpc};
 mod transport;
 mod wire;
 

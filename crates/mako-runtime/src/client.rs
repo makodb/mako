@@ -483,9 +483,13 @@ impl Transaction<'_, '_> {
                 .as_mut()
                 .expect("transaction epoch")
                 .historical();
-            self.attempt(|this| {
+            self.with_protection(|this| {
                 match this.remotes.call(this.store.owner, Action::SnapshotBegin)? {
-                    Value::Done => Ok(()),
+                    Value::Done => this
+                        .read_snapshot
+                        .as_ref()
+                        .expect("bound snapshot")
+                        .check_registration(),
                     _ => Err(Error::new(ErrorCode::Transport, "snapshot binding failed")),
                 }
             })?;
@@ -499,10 +503,8 @@ impl Transaction<'_, '_> {
         table: TableKey,
         key: &[u8],
     ) -> Result<Option<Vec<u8>>> {
-        self.attempt(|this| {
-            let target = this.routed_target(schema, table, key)?;
-            this.get(&target, key)
-        })
+        let target = self.with_protection(|this| this.routed_target(schema, table, key))?;
+        self.get(&target, key)
     }
     pub fn mutate_routed(
         &mut self,
@@ -674,6 +676,14 @@ impl Transaction<'_, '_> {
     }
 
     fn attempt<T>(&mut self, operation: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.with_protection(|this| {
+            let result = operation(this)?;
+            this.check_read_snapshot()?;
+            Ok(result)
+        })
+    }
+
+    fn with_protection<T>(&mut self, operation: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
@@ -687,11 +697,7 @@ impl Transaction<'_, '_> {
                     .as_ref()
                     .map_or(Ok(()), |pin| pin.check_local())
             })
-            .and_then(|()| operation(self))
-            .and_then(|result| {
-                self.check_read_snapshot()?;
-                Ok(result)
-            });
+            .and_then(|()| operation(self));
         if let Err(error) = &result {
             self.failed = Some(error.clone());
         }

@@ -31,7 +31,8 @@ ADAPTERS = {
         'self.membership_confirmation_index >= self.index', 'self.membership_confirmed > self.voters.len() / 2',
         'self.membership_confirmed <= self.voters.len()', 'host.read_barrier(', 'registry.receipts.get(', 'membership.snapshot()'],
     'crates/mako-runtime/src/membership.rs': ['core::accept_version(', 'core::can_coordinate(', 'core::can_participate(', 'store.epochs.cut()', 'store.epochs.drained(', 'e.unresolved()', 'crate::client::resolve_transaction('],
-    'crates/mako-runtime/src/manager/registry.rs': ['core::allocate(', 'core::activate(', 'core::drain(', 'core::seal(', 'core::cancel(', 'core::retire(', 'self.log.save_registry(', 'actor.retirement_status(', 'core::can_reconfigure(', 'core::replica_complete('],
+    'crates/mako-runtime/src/manager/registry.rs': ['core::allocate(', 'core::activate(', 'core::drain(', 'core::seal(', 'core::cancel(', 'core::retire(', 'self.log.save_registry(', 'actor.retirement_status(', 'core::can_reconfigure(', 'core::replica_complete(',
+        'self.registry()?.receipts.values().any(|r| { r.pending() && matches!(r.request.action, Action::Replica { id, .. } if id == owner)'],
     'src/cluster/manager.rs': ['CoordinatorState::from_metadata(', 'self.metadata_gate()?', 'Operation::Receive', 'Request::Finish', 'wire::PUBLISH', 'self.host.can_migrate('],
     'crates/mako-runtime/src/manager/log.rs': ['impl StateMachine for Machine', 'batch.revision == state.revision',
         'state.registry_write != proposal.position', '.filter(|r| r.pending())',
@@ -49,8 +50,12 @@ ADAPTERS = {
     'crates/mako-runtime/src/scan.rs': ['store.history.check_route(access, timestamp)?'],
     'src/cluster/runtime.rs': ['self.host.acquire_range(plan)', 'self.host.reset_ranges()', 'guard.drained()', 'guard.finish()'],
     'crates/mako-rocksdb/src/lib.rs': ['self.db.check_admission(session)?', 'self.db.check_admission(&**session).err()', 'check(session.authority())'],
+    'crates/mako-rocksdb/src/backend.rs': ['lease.check_registration().map_err(crate::runtime::convert)?',
+        'lease.check().map_err(crate::runtime::convert)?', 'self.set_read_snapshot(pin.check_registration()?)'],
     'crates/mako-rocksdb/src/snapshot.rs': ['self.check_admission(&*session)', 'session.rollback()',
         'self.backend.begin_snapshot(lease)?', 'session.bind_snapshot(lease)',
+        'let token = SnapshotToken::capture(self, Some(at)); token.registration()?', 'token.registration().err()',
+        'lease.check_registration()?; Ok(lease)', 'self.lease.as_ref().map_err(Clone::clone)?.check()',
         'e.kind() == ErrorKind::SnapshotTooOld', 'results.into_iter().map(|_| Err(error.clone())).collect()'],
     'crates/mako-rocksdb/src/runtime.rs': ['tx.authority()', 'authority: Option<u64>', 'client.begin(', 'tx.get_routed(', 'tx.mutate_routed(', 'tx.scan_routed(', 'tx.commit()', 'client::resolve_transaction(',
         'file_exists(&sidecar.join("ADOPTING"))?', '!managed || pending',
@@ -127,7 +132,7 @@ ADAPTERS = {
         'prior == commit_time && *bytes == row.value', 'kind: ErrorKind::Corruption'],
     'crates/sto-core/src/protocol/commit.rs': ['driver::coordinate(&mut adapter, count)', 'impl<E: Effects> driver::Effects for Adapter', 'self.effects.lock(', 'self.effects.register()', 'self.effects.prepare(', 'self.effects.decide(', 'self.effects.complete(', 'self.effects.abort_unprepared('],
     'crates/mako-runtime/src/rpc.rs': ['impl sto_core::protocol::contracts::Transport for Network'],
-    'crates/mako-runtime/src/client.rs': ['remote::Remotes', 'admission::historical_attempt(', 'admission::historical_route(', 'snapshot.belongs_to(&self.store)', 'self.check_read_snapshot()?', 'self.fence_after_failure(false)', 'self.fence_after_failure(registered)', 'let registered = effects.registered', 'self.retain_snapshot = !registered && (self.wrote || !self.store.local_history())', 'impl Effects for NativeEffects', 'commit::coordinate(&mut effects)', 'TransactionAction::Lock', 'TransactionAction::Prepare', 'Record::Begin', 'Record::Decide'],
+    'crates/mako-runtime/src/client.rs': ['remote::Remotes', 'admission::historical_attempt(', 'admission::historical_route(', 'snapshot.belongs_to(&self.store)', 'this.check_read_snapshot()?', 'self.with_protection(|this| this.routed_target(schema, table, key))?', 'self.get(&target, key)', 'self.fence_after_failure(false)', 'self.fence_after_failure(registered)', 'let registered = effects.registered', 'self.retain_snapshot = !registered && (self.wrote || !self.store.local_history())', 'impl Effects for NativeEffects', 'commit::coordinate(&mut effects)', 'TransactionAction::Lock', 'TransactionAction::Prepare', 'Record::Begin', 'Record::Decide'],
     'crates/mako-runtime/src/gateway.rs': ['client.run(', 'transaction.gateway_receipt('],
     'crates/mako-runtime/src/log.rs': ['impl<C: Into<Mode>> Journal for Log<C>', 'Mode::Local', 'Mode::Raft', 'journal::preflight(', 'index.check_unowned(rows)?', '.check_prepare(record.transaction().id, rows)', 'index.journal(', 'binding.host.propose(', 'ProposalStatus::Applied', 'journal::acknowledge(', 'recovery::materialized_replay(', 'recovery::materialized_checkpoint(', 'self.flush_locked(',
         'ownership::bind(', 'config.create = binding.creating()', 'self.flush().map_err(ownership::application_error)?',
@@ -151,7 +156,9 @@ ADAPTERS = {
         'book.check_grant(generation, at)?', 'book.pins.remove(&pin.id)'],
     'crates/mako-runtime/src/history.rs': ['sto_rocksdb::history::choose_cutoff(', 'book.expire()', 'self.pins.insert(id, pin)',
         'sto_rocksdb::history::grant_readable(', 'global_distributed().observe(state.cutoff)', 'peers.check()?',
-        'let limit = peers.check()?; self.check_local()?; self.check_remote_age(peers, limit)?',
+        'pub fn check(&self) -> Result<()> { self.check_pins(true) }',
+        'pub fn check_registration(&self) -> Result<()> { self.check_pins(false) }',
+        'self.check_local()?; self.check_remote_age(peers, limit)?',
         'native != Some(expected)', 'fingerprint(self.position, self.previous)',
         'sto_rocksdb::history::routed_receipt(', 'crate::log::group::envelope(id, &command)',
         'fingerprint(shared, self.previous)', 'self.fingerprint()? != self.digest',
@@ -165,6 +172,8 @@ ADAPTERS = {
         'journal.enrolled(token.descriptor()?)', 'journal.prefix(token.floor)',
         'prefix(&index, committed)? != expected_digest', 'if verified != committed'],
     'crates/mako-runtime/src/log_ownership.rs': ['JournalInspection::check_allocation(', 'JournalInspection::check_local_allocation(',
+        'if may_create && joining(mode) && !controller.join("CURRENT").try_exists().map_err(storage)? && path.join("CURRENT").try_exists().map_err(storage)?',
+        'if joining(mode) && path.join("CURRENT").try_exists().map_err(storage)?',
         'crate::node::standalone_lease(path, may_create)?', 'Directory::acquire(path, may_create)',
         'let root = data_parent(path)?', 'controller = controller.canonicalize().map_err(storage)?',
         'JournalInspection::require_no_allocation(root).map_err(journal_error)?',
@@ -176,6 +185,7 @@ ADAPTERS = {
         'journal.command(index)', 'self.history.digest == journal.prefix(at)',
         'live.verify_same_contents(&data)', 'staged.verify_same_contents(&data)'],
     'crates/mako-runtime/src/log_seed.rs': ['application.pending_import()', 'application.begin_import(source)',
+        'scan(&tables, |_, tree, after| worker.checkpoint_page(tree, after, 128).map_err(engine), |_| Err(nonempty())',
         'application.bootstrap(rows)', 'copied != Some(source) || saved != Some(source)', 'application.finish_import(source)'],
     'crates/mako-runtime/src/node.rs': ['lease.try_lock_shared()', 'let open = inspect(', 'config.storage_identity()?', 'log.start_backing(',
         'expiry_start: crate::log::ExpiryStart::AfterListener', 'store.history.configure(history_scope, history)', 'node.collector = Some(crate::log::history::Collector::start(',
@@ -219,7 +229,9 @@ ADAPTERS = {
         'expected.has_parent(name)', 'fs::read(&path).map_err(Error::required)? != contents', 'self.check_bootstrap(tables)?',
         'fn bootstrap_pending(', 'fn database_id(', 'directory::pending(', 'fn new_id(', 'self.directory.recover_cloud(&self.evidence.rocks.native, base)?'],
     'src/deptran/raft/store/src/journal/inspection.rs': ['lock(&path, false)?', 'if database.is_some() && path.try_exists()?', 'base.get(crate::base::KEY_SNAP)?', 'Recovered::read(&base, &id)?'],
+    'src/deptran/raft/store/src/images.rs': ['fs.sync_dir(dir)?; crash_point("image.dirsync"); Ok(name)'],
     'src/deptran/raft/store/src/journal.rs': ['Journal::create_bound(', 'journal.flush()', 'staging::claim(parent, &name, database.as_deref())', 'staging::pin_base(&side)', 'staging::publish(&side, path)', 'if base.get(KEY_DATABASE)?.is_some()', 'if create && journal.sequence != 0',
+        'fs::create_dir(side.join("images"))', 'RocksBase::placed_journal(&side.join("base"), true, sync, &fresh)',
         'None => vec![0]', 'base::load_checked(base, identity, u16::MAX)?', 'if !base.scan(b"")?.is_empty()',
         'Op::Put(KEY_DATABASE.to_vec(), database.to_vec())', 'base::ops_for(&initial, 0, &mut 0, &mut ops)', 'base.persist(&ops)?',
         'validate_record(&self.state, &record)?', 'self.base.persist(&ops)'],
@@ -241,6 +253,9 @@ ADAPTERS = {
         'self.request.settings()?', 'bootstrap_core::decide(Disk {', 'id: &self.database', 'pin: self.pin.as_ref().map(|p| p.as_slice())',
         'self.decide(create, None, 0, None)?', 'self.decide(false, Some(data), applied, None)? == Step::CreateJournal'],
     'crates/raft-host/src/inspection.rs': ['durable::NewGroup::pending(config, Some(database), Some(&verified.header))?',
+        'members.address_change(config).is_some()', 'self.check_position(state, machine)?',
+        'membership_core::may_replay(self.recovery, applied.index, state.hard.commit)',
+        'applied.index >= state.snap_index && term(state, applied.index) != Some(applied.term)',
         'self.step != Step::Open', 'machine.recovery_position()? != Position::default()',
         'self.verified.replay(self.reader.state(), &self.verified.history, machine)',
         'std::fs::symlink_metadata(durable::allocation_path(directory)?)',
@@ -250,7 +265,7 @@ ADAPTERS = {
         'native: crate::journal_identity(&config.directory)?', 'membership: self.verified.membership.index',
         'self.request != target || direct != self.request.direct() || cfg.create != self.creating()', 'direct != header.direct_founder()', 'entries: state.entries.len()', 'e.1.as_slice() == [0]', 'if config.create && reader.sequence() != 0', 'machine.recovery_origin('],
     'crates/raft-host/src/runtime.rs': ['plan.check_start(&cfg, &placement, false)?', 'Opened::start(cfg, &placement, binding)?',
-        'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?', 'opened.readdress(cfg)?',
+        'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?', 'opened.readdress(cfg, &*machine)?',
         'crate::retention::publish_cut(', 'crate::retention::may_trim(',
         'raft_core::retention::discarded(', 'crate::retention::covered_reply(',
         'crate::retention::admit(', 'self.log_usage().due()', 'self.learner_checkpoint_floor()',
@@ -300,12 +315,15 @@ ADAPTERS = {
         'write(&pending, &identity)?', 'native.ensure_metadata(META, block_layout)?', 'key: crate::recovery::DATABASE_ID', 'write(&root.join("CURRENT"), name.as_bytes())?'],
     'crates/raft-host/src/durable.rs': ['NewGroup::reserve(cfg, database.as_deref(), allocated.take())', 'Self::pending(cfg, database, None)?', 'Self::allocate()?', 'fs::rename(&temp, &path).map_err(allocation_io)?', 'fs::remove_file(&path)?', 'sync_parent(&path)?',
         'if header.format != AUTHORITY_FORMAT', 'format: AUTHORITY_FORMAT.into()',
+        'let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(true))',
+        'raft_store::images::write(&*self.fs, &self.path.join("images"),',
         'self.log.journal.persist(raw)?', 'Membership::bootstrap(cfg.peers.clone())?', 'NewGroup::allocate()', 'random.read_exact(&mut bytes).map_err(allocation_io)?', 'membership.readdress('],
     'crates/raft-host/src/local.rs': ['plan.check_start(&cfg, placement, true)?', 'Opened::start(&cfg, placement, binding)?',
         'disk.journal.persist(', 'ProposalStatus::Applied', 'self.0.machine.apply_ordered(position, entry)', 'raft_core::retention::may_trim(',
-        'Some(Step::CreateJournal | Step::AppendFirst)', 'entries: vec![(1, encode_command(None))]', 'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?', 'opened.readdress(&cfg)?', 'opened.log.journal.flush()',
+        'Some(Step::CreateJournal | Step::AppendFirst)', 'entries: vec![(1, encode_command(None))]', 'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?', 'opened.readdress(&cfg, &*machine)?', 'opened.log.journal.flush()',
         'saved.ordered()', '.apply_ordered(position, entry)',
         'raft_core::retention::publish_cut(', '.checkpoint_barrier()'],
+    'crates/raft-host/src/snapshot.rs': ['sync_generation(&directory)?', 'sync_dir(checkpoints.parent().ok_or("missing journal directory")?)'],
     'crates/raft-host/src/wire.rs': [
         'entry.fingerprint(at, previous)', 'cache.at == position && cache.previous == previous'],
     'crates/raft-host/src/history.rs': [
@@ -342,13 +360,24 @@ CHECKPOINT_STEPS = [
         'let _coordinators = store.coordinators.try_write_until(deadline)',
         'gate.handoff_readers == 0', 'binding.state.history.handoff(term, joined)')),
     ('crates/mako-runtime/src/node.rs', (
-        'let _guard = self.store.journal_owner.try_read()',
-        'host.read_barrier(observed.term, timeout)', 'current.term != observed.term')),
+        'let _owner = self.store.journal_owner.try_read()',
+        'let admission = self.store.coordinators.try_read_until(deadline)', 'drop(admission)',
+        'let remaining = deadline.saturating_duration_since(std::time::Instant::now())',
+        'host.read_barrier(observed.term, remaining)', 'current.term != observed.term')),
     ('crates/mako-rocksdb/src/snapshot.rs', (
         'let results: Vec<_> = values.collect()', 'let failed = expired.or_else(|| self.token.check().err())',
         'Ok(backend::PinnedSnapshot::Native(pin)) if pin.is_sharded()',
         'results.iter().find_map(|row| row.as_ref().err().cloned())',
         'results.into_iter().map(|_| Err(error.clone())).collect()')),
+    ('crates/mako-rocksdb/src/snapshot.rs', (
+        'let lease = token.registration()?', 'let mut session = self.backend.begin_snapshot(lease)?',
+        'session.bind_snapshot(lease)', 'body(&mut *session)', 'let cleanup = session.rollback()',
+        'self.remember(&cleanup); cleanup?', 'lease.check_registration()?; result')),
+    ('crates/mako-rocksdb/src/lib.rs', (
+        'let rows = self.snapshot_read(&token, |session| {', 'iter.snapshot = Some(token)',
+        'if let Err(e) = token.check()', 'let item = self.rows.next()')),
+    ('crates/mako-rocksdb/src/snapshot.rs', (
+        'self.token.check().map(drop)', 'self.status().ok()?', 'self.position.map(|i| (self.rows[i].0.as_ref()')),
     ('src/cluster/runtime.rs', (
         'local.participant = ParticipantState::recover(self.owner,',
         'if !recovery.transactions_restored()? || recovery.authority()? != authority',
@@ -356,6 +385,20 @@ CHECKPOINT_STEPS = [
         'self.publish_admission(&local)?; self.metadata_fenced.store(false,Ordering::Release)',
         'self.authority.store(authority,Ordering::Release)',
         'self.data_ready.store(Status::Ok as u32,Ordering::Release); drop(local)')),
+    ('crates/mako-runtime/src/history.rs', (
+        'fn check_pins(&self, confirm_leadership: bool)', 'let limit = peers.check()?', 'if confirm_leadership {',
+        'let permit = self.log()?.admit()?', 'permit.check()?',
+        'if book.active_term(self.id, self.timestamp)? != permit.authority()',
+        'self.check_local()?; self.check_remote_age(peers, limit)?')),
+    ('crates/mako-runtime/src/log.rs', (
+        'fn admit(&self) -> Result<Box<dyn CommitPermit>>',
+        'let _enter = self.admission.read(); let (binding, term) = self.authority()?',
+        'fn authority(&self) -> Result<(&Binding, u64)>', '.read_barrier(status.term, self.timeout)',
+        'binding.leads(&binding.state.gate.lock(), status.term)?')),
+    ('crates/mako-runtime/src/client.rs', (
+        'fn check_read_snapshot(&self)', '.map_or(Ok(()), |pin| pin.check())',
+        'fn attempt<T>(&mut self, operation:', 'let result = operation(this)?',
+        'this.check_read_snapshot()?; Ok(result)')),
     ('crates/mako-runtime/src/history.rs', (
         'if let Some(version) = self.routing_version', '.and_then(|node| node.admission_view())',
         'sto_core::protocol::verified::admission::historical_route(')),
@@ -381,8 +424,10 @@ CHECKPOINT_STEPS = [
         'protection.close_history(at)?', 'let id = self.history.0.lock().register(Pin',
         'protection.check()?', 'book.verify_remote(at, pin)?; if book.active_term(')),
     ('crates/mako-runtime/src/client.rs', (
+        'let (limit, single_page) = limit; self.attempt(|this| {',
         'snapshot.preflight_scan(&mut this.remotes, &segments)?', 'for segment in segments',
-        'snapshot.touch(&mut self.remotes, target.owner)?', 'Some(snapshot) => Action::SnapshotScanPage')),
+        'snapshot.touch(&mut self.remotes, target.owner)?', 'Some(snapshot) => Action::SnapshotScanPage',
+        'driver.consume(&bytes, rows, limit)?')),
     ('crates/mako-runtime/src/client.rs', (
         'snapshot.touch(&mut this.remotes, target.owner)?', 'Some(snapshot) => Action::SnapshotGet')),
     ('crates/mako-runtime/src/prepared.rs', (
@@ -405,6 +450,46 @@ CHECKPOINT_STEPS = [
     ('crates/mako-runtime/src/log.rs', (
         'fn snapshot_get(', 'MakoTimestamp,) -> Result<Option<Vec<u8>>> { self.flush()?;', '.persistent.snapshot_get(table, key, at)',
         'fn snapshot_scan(', 'MakoTimestamp,) -> Result<Vec<wire::Row>> { self.flush()?;', '.persistent.snapshot_scan(table, lower.as_ref()')),
+    # A new image must survive loss of the process as soon as the base
+    # names it. Include the directories created only on the first transfer.
+    ('src/deptran/raft/store/src/journal.rs', (
+        'fs::create_dir(side.join(', 'RocksBase::placed_journal(&side.join(',
+        'staging::pin_base(&side)', 'journal.flush().map_err(io::Error::other)?',
+        'fs::File::open(&side).and_then(|f| f.sync_all())', 'staging::publish(&side, path)',
+        'for ancestor in path.ancestors()', 'fs::File::open(p).and_then(|f| f.sync_all())?')),
+    ('src/deptran/raft/store/src/images.rs', (
+        'f.sync_data()?', 'fs.rename(&tmp, &dir.join(&name))?', 'fs.sync_dir(dir)?; crash_point(', 'Ok(name)')),
+    ('crates/raft-host/src/snapshot.rs', (
+        'sync_tree(directory)?', 'sync_dir(checkpoints)?', 'sync_dir(checkpoints.parent().ok_or(')),
+    ('crates/raft-host/src/snapshot.rs', (
+        'self.validate_received()?', 'if !authorize(&manifest, &members)',
+        'sync_generation(&self.image.directory)?', 'machine.validate_origin(',
+        'machine.validate_checkpoint(&self.image.directory, self.image.reference.position)?')),
+    ('crates/raft-host/src/runtime.rs', (
+        'let opened = open(&mut cfg)?', 'let recovered = recover(&mut cfg, &*machine, opened)?',
+        'None => listen(&cfg)?')),
+    ('crates/raft-host/src/runtime.rs', (
+        'Opened::start(cfg, &placement, binding)?', 'if publish {',
+        'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?',
+        'opened.readdress(cfg, &*machine)?')),
+    ('crates/raft-host/src/runtime.rs', (
+        '.save_image(p, &crate::wire::encode(&image.reference)?)?',
+        'Event::InstallSnapshot {', 'Some((name, image.manifest()?)),',
+        '.send(Application::Publish(image, token))',
+        'Message::Published(image, result, token) => { result?;', 'self.awaiting_image = false;',
+        'token.send(Response::Snapshot { term: self.core.current_term_, accepted: true, })')),
+    ('crates/mako-runtime/src/log.rs', (
+        'if ownership::joining(&config) && backing.as_ref()', 'ownership::require_empty(&*working)?',
+        'let binding = ownership::bind(')),
+    ('crates/mako-runtime/src/log.rs', (
+        'if ownership::joining(&config) && backing.as_ref()',
+        'seed::require_empty(store)?', 'let open = ownership::inspect(', 'let binding = ownership::bind(')),
+    ('crates/mako-runtime/src/log_ownership.rs', (
+        'if may_create && joining(mode) && !controller.join(',
+        'Directory::acquire(path, may_create)', 'if joining(mode) && path.join(')),
+    ('crates/mako-runtime/src/node.rs', (
+        'let open = inspect(', 'if plan.moves_singleton(cfg)', 'manager.check_replica_move(config.owner)?',
+        'let (db, binding) = open.database(')),
     ('src/deptran/raft/store/src/base.rs', (
         'ops.push(Op::Put(KEY_SNAP.to_vec(), snapshot_bytes(s)))',
         'ops.push(Op::DeleteRange(entry_key(0), entry_key(s.index + 1)))')),

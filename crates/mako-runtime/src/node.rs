@@ -400,18 +400,30 @@ impl Handle {
         if timeout.is_zero() {
             return Err(Error::new(ErrorCode::Invalid, "zero authority timeout"));
         }
-        let _guard = self
+        let deadline = std::time::Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "authority deadline overflow"))?;
+        // Use the transfer's lock order. Only a real handoff can exclude us
+        // here. While the owner is pinned, a coordinator pause is for history.
+        let _owner = self
             .store
             .journal_owner
             .try_read()
             .ok_or_else(|| Error::new(ErrorCode::Busy, "Raft handoff in progress"))?;
+        // Wait out the current cutoff, but never hold up a collector or
+        // transactions behind it while waiting for a fresh quorum.
+        let admission = self.store.coordinators.try_read_until(deadline).ok_or_else(|| {
+            Error::new(ErrorCode::Busy, "authority deadline expired waiting for history collection")
+        })?;
+        drop(admission);
         self.store.health()?;
         let observed = self.store.log.replica_status(self.store.owner);
         if !observed.leader {
             return Err(Error::new(ErrorCode::RouteChanged, "replica is not leader"));
         }
         if let Some(host) = self.store.raft.get() {
-            host.read_barrier(observed.term, timeout)
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            host.read_barrier(observed.term, remaining)
                 .map_err(|e| Error::new(ErrorCode::RouteChanged, e.to_string()))?;
         }
         self.store.health()?;
@@ -806,7 +818,7 @@ impl RunningNode {
             .map(|c| &c.directory)
             .or_else(|| config.replication.as_ref().map(|c| &c.directory))
         {
-            use crate::log::ownership::{corrupt, inspect, journal_error, Request};
+            use crate::log::ownership::{corrupt, inspect, journal_error, Open, Request};
             let data = match &config.engine {
                 EngineConfig::Masstree => root.join("data"),
                 EngineConfig::RocksDb { directory, .. } => directory.clone(),
@@ -840,6 +852,16 @@ impl RunningNode {
                 &schema,
                 &config.storage_identity()?,
             )?;
+            // A move advances the membership index reserved by a manager
+            // request. Read again under both leases, when the sole voter
+            // cannot serve a new request against the old index.
+            if let (Some(manager), crate::log::Mode::Raft(cfg), Open::Selected(_, Some(plan))) =
+                (&config.manager, &mode, &open)
+            {
+                if plan.moves_singleton(cfg) {
+                    manager.check_replica_move(config.owner)?;
+                }
+            }
             let (db, binding) = open.database(
                 config.owner,
                 sync,

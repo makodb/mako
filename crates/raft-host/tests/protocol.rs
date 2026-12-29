@@ -1505,6 +1505,68 @@ fn recovery_refuses_application_newer_than_raft_authority() {
     assert!(Host::start(config(&root.0, 88, 1, &members, true), machine).is_err());
 }
 
+fn check_move_against_original_commit(direct: bool) {
+    use raft_host::{HostError, JournalPlacement, LocalHost};
+    let root = Directory::new();
+    let machine = Machine::open(root.0.join("rows"));
+    let mut cfg = config(&root.0, 0, 1, &peers(1), true);
+    cfg.namespace = Some(5);
+    cfg.listen = "127.0.0.1:0".into();
+    let open =
+        |cfg, machine| LocalHost::start_singleton(cfg, machine, &JournalPlacement::Local, None);
+    let before = open(cfg.clone(), machine.clone()).unwrap().status();
+    cfg.create = false;
+    cfg.peers[0].address = "192.0.2.1:7000".into();
+    // The first position would exactly match the term and index of the move.
+    // Even refusal after saving that entry would change the journal.
+    for position in [
+        Position {
+            index: before.committed.index + 1,
+            term: before.term + 1,
+        },
+        Position {
+            index: before.committed.index + 2,
+            term: before.term + 1,
+        },
+        Position {
+            index: before.committed.index,
+            term: before.term + 1,
+        },
+    ] {
+        let path = root.0.join("unrelated");
+        Machine::open(path.clone())
+            .save(position, b"not-consensus")
+            .unwrap();
+        let unrelated = Machine::open(path);
+        let result = if direct {
+            open(cfg.clone(), unrelated).map(drop)
+        } else {
+            Host::start(cfg.clone(), unrelated).map(drop)
+        };
+        assert!(
+            matches!(result, Err(HostError::Corruption(_))),
+            "{position:?} {result:?}"
+        );
+        let mut saved = cfg.clone();
+        saved.peers[0].address.clear(); // Observe the saved pair without moving back.
+        let after = open(saved, machine.clone()).unwrap().status();
+        assert_eq!(after.membership, before.membership);
+        assert_eq!(after.committed, before.committed);
+        assert_eq!(after.term, before.term);
+        assert_eq!(after.durable_sequence, before.durable_sequence);
+    }
+}
+
+#[test]
+fn direct_move_checks_application_before_saving_the_address() {
+    check_move_against_original_commit(true);
+}
+
+#[test]
+fn raft_move_checks_application_before_saving_the_address() {
+    check_move_against_original_commit(false);
+}
+
 #[test]
 fn unavailable_quorum_is_unknown_not_an_abort_and_can_later_commit() {
     let root = Directory::new();
@@ -1786,6 +1848,25 @@ fn a_lone_founder_moves_before_and_after_a_checkpoint_and_keeps_the_direct_write
     // The first learner is told the saved pair, although the listener differs.
     let learner = Peer { id: 2, address: "192.0.2.2:7000".into(), endpoint: "192.0.2.2:7001".into() };
     let s = host.status();
+    // This is still the first add, but index zero is stale after the move.
+    let stale = host.add_first_learner(
+        s.term,
+        0,
+        "127.0.0.1:0".into(),
+        at(7100).endpoint,
+        learner.clone(),
+    );
+    assert!(matches!(stale, Err(raft_host::HostError::NotLeader)));
+    let changed = host.add_first_learner(
+        s.term,
+        s.membership.index,
+        "127.0.0.1:0".into(),
+        at(7000).endpoint,
+        learner.clone(),
+    );
+    assert!(matches!(changed, Err(raft_host::HostError::Unavailable(_))));
+    assert!(host.raft().is_none());
+    assert_eq!(host.status().durable_sequence, s.durable_sequence);
     let raft = host.add_first_learner(s.term, s.membership.index, "127.0.0.1:0".into(), at(7100).endpoint, learner.clone()).unwrap();
     assert_eq!(raft.status().membership.voters, [at(7100)]);
     drop(raft);

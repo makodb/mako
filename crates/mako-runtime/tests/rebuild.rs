@@ -329,11 +329,13 @@ fn interrupted_group_checkpoint_reclamation() {
         RunningGroup::start(members, StoragePlacement::Local).unwrap()
     }
     const ROOT: &str = "MAKO_GROUP_RECLAIM_ROOT";
+    const FIRST_US: &str = "MAKO_GROUP_RECLAIM_FIRST_US";
     if let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) {
+        let first = std::env::var(FIRST_US).unwrap().parse::<u64>().unwrap();
         let group = open(&root, true);
         let active = group.handle(7).unwrap();
         let log = &active.store.log;
-        append(log, &active.store, b"key", Some(b"first"), 1, true);
+        append(log, &active.store, b"key", Some(b"first"), first, true);
         let (index, term) = group.checkpoint().unwrap();
         // Every record so far belongs to 7. Use an actual lagging receiver
         // to reproduce the unselected copy left by older checkpoint creation.
@@ -354,7 +356,7 @@ fn interrupted_group_checkpoint_reclamation() {
             .unwrap();
         drop(db);
         fs::rename(sto_rocksdb::control_path(&receiver).join(name), old).unwrap();
-        append(log, &active.store, b"key", Some(b"second"), 2, true);
+        append(log, &active.store, b"key", Some(b"second"), first + 1, true);
         group.checkpoint().unwrap();
         panic!("missed reclamation cut");
     }
@@ -368,11 +370,15 @@ fn interrupted_group_checkpoint_reclamation() {
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("group");
+        // append uses its id as Unix microseconds. Keep both versions inside
+        // the default history window even if collection runs between writes.
+        let first = u64::try_from(std::time::UNIX_EPOCH.elapsed().unwrap().as_micros()).unwrap();
         kill_when_ready(
             tmp.path(),
             Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "interrupted_group_checkpoint_reclamation"])
                 .env(ROOT, &root)
+                .env(FIRST_US, first.to_string())
                 .env("STO_ROCKS_RECLAIM_CRASH", point)
                 .env("STO_ROCKS_RECLAIM_READY", tmp.path().join("ready")),
         );
@@ -400,9 +406,18 @@ fn interrupted_group_checkpoint_reclamation() {
             let group = open(&root, false);
             assert!(!discard.exists());
             let active = group.handle(7).unwrap();
-            assert_eq!(read(&active.store.log, b"key", 1), Some(b"first".to_vec()));
-            assert_eq!(read(&active.store.log, b"key", 2), Some(b"second".to_vec()));
-            assert_eq!(read(&group.handle(9).unwrap().store.log, b"key", 2), None);
+            assert_eq!(
+                read(&active.store.log, b"key", first),
+                Some(b"first".to_vec())
+            );
+            assert_eq!(
+                read(&active.store.log, b"key", first + 1),
+                Some(b"second".to_vec())
+            );
+            assert_eq!(
+                read(&group.handle(9).unwrap().store.log, b"key", first + 1),
+                None
+            );
             if retry == 0 {
                 group.checkpoint().unwrap();
                 assert!(old.as_ref().is_none_or(|e| !e.path().exists()));

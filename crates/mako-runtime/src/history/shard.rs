@@ -335,3 +335,291 @@ fn a_slow_first_registration_counts_against_the_remote_age_limit() {
         assert_eq!(node.store.log.history(None).unwrap().open_snapshots, 0);
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "logging",
+    feature = "rocksdb-engine",
+    any(feature = "test-hooks", feature = "adoption-test-hooks")
+))]
+#[test]
+fn a_partitioned_coordinator_cannot_release_a_buffered_sharded_read() {
+    use crate::{
+        client::Client,
+        node::{ReplicaPeer, RunningNode},
+        storage::CommitPermit,
+        wire,
+    };
+    use std::{
+        net::TcpListener,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Once,
+        },
+        thread,
+    };
+    use sto_core::{
+        clock::distributed::CommitTime,
+        protocol::journal::{Entry, Journal, Record, TransactionId},
+    };
+
+    // Count actual admissions through this lease, independently of ordinary
+    // transaction and participant admission, elections and background work.
+    struct LeaseLog {
+        log: Arc<dyn CommitLog>,
+        confirmations: AtomicUsize,
+    }
+    impl Journal for LeaseLog {
+        fn durable(&self) -> bool {
+            self.log.durable()
+        }
+        fn apply(&self, record: &Record) -> Result<Entry> {
+            self.log.apply(record)
+        }
+        fn lookup(&self, id: TransactionId) -> Result<Option<Entry>> {
+            self.log.lookup(id)
+        }
+        fn entries(&self) -> Result<Vec<Entry>> {
+            self.log.entries()
+        }
+    }
+    impl CommitLog for LeaseLog {
+        fn replica_status(&self, owner: u32) -> wire::ReplicaStatus {
+            self.log.replica_status(owner)
+        }
+        fn admit(&self) -> Result<Box<dyn CommitPermit>> {
+            self.confirmations.fetch_add(1, Ordering::Relaxed);
+            self.log.admit()
+        }
+        fn append(&self, bytes: &[u8], time: CommitTime) -> Result<()> {
+            self.log.append(bytes, time)
+        }
+    }
+
+    const WAIT: Duration = Duration::from_secs(30);
+    const EXTRA_ROWS: usize = 2 * mako_sharding::full_scan_core::PAGE_ROWS;
+    let dir = tempfile::tempdir().unwrap();
+    let shard = |owner: u32| {
+        let sockets: Vec<_> = (20_000..32_000)
+            .filter_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+            .take(6)
+            .collect();
+        assert_eq!(sockets.len(), 6);
+        let peers: Vec<_> = sockets
+            .chunks_exact(2)
+            .enumerate()
+            .map(|(i, pair)| ReplicaPeer {
+                id: i as u16 + 1,
+                address: pair[0].local_addr().unwrap().to_string(),
+                endpoint: pair[1].local_addr().unwrap().to_string(),
+            })
+            .collect();
+        drop(sockets);
+        [0, 1, 2].map(|i| {
+            let local = &peers[i];
+            let root = dir.path().join(format!("{owner}-{i}"));
+            RunningNode::start(serde_json::from_value(serde_json::json!({
+                "owner":owner, "nodes":2, "listen":local.endpoint,
+                "tables":[
+                    {"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0},
+                    {"id":2,"name":"other","kind":"governed","warehouse":false,"initial_owner":1}
+                ],
+                "engine":{"kind":"rocksdb","directory":root.join("data"),"history":{"window":"keep_all"}},
+                "replication":{"directory":root,"create":true,"group":8021+owner,"id":local.id,
+                    "listen":local.address,"peers":peers}
+            })).unwrap()).unwrap()
+        })
+    };
+    fn leader(nodes: &[Arc<Store>; 3], after: u64) -> usize {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            for (i, store) in nodes.iter().enumerate() {
+                let host = store.raft.get().unwrap();
+                let status = host.status();
+                assert!(status.failure.is_none(), "{status:?}");
+                if status.is_leader
+                    && status.term > after
+                    && host
+                        .read_barrier(status.term, Duration::from_millis(500))
+                        .is_ok()
+                {
+                    return i;
+                }
+            }
+            assert!(Instant::now() < deadline, "no quorum after term {after}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    // Delay the real remote pin check after the coordinator has buffered a
+    // row. Partition Raft alone, leaving both participant services reachable.
+    struct Partition {
+        network: Arc<dyn Transport>,
+        nodes: [Arc<Store>; 3],
+        original: usize,
+        switched: Once,
+    }
+    impl Transport for Partition {
+        fn call(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
+            if let Message::SnapshotPin {
+                timestamp,
+                action: PinAction::Check(_),
+                ..
+            } = &message
+            {
+                self.switched.call_once(|| {
+                    let old = self.nodes[self.original].raft.get().unwrap();
+                    let term = old.leader_term().unwrap();
+                    old.set_isolated(true);
+                    let next = &self.nodes[leader(&self.nodes, term)];
+                    next.log.history(Some(HistoryOptions {
+                        window: Some(HistoryWindow::Seconds(0)),
+                        ..Default::default()
+                    })).unwrap();
+                    let deadline = Instant::now() + WAIT;
+                    while next.log.history(None).unwrap().cutoff <= *timestamp {
+                        assert!(Instant::now() < deadline, "new leader did not advance the cutoff");
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    let status = next.raft.get().unwrap().status();
+                    assert!(status.term > term);
+                    assert!(status.applied.index > old.status().applied.index);
+                    assert_eq!(old.leader_term(), Some(term));
+                    eprintln!("old term {term}, applied {:?}, successor applied {:?}, read {timestamp:?}, cutoff {:?}",
+                        old.status().applied, status.applied, next.log.history(None).unwrap().cutoff);
+                });
+                let reply = self.network.call(endpoint, message, timeout)?;
+                assert!(
+                    matches!(&reply, Reply::SnapshotPin { pin: Ok(_), .. }),
+                    "{reply:?}"
+                );
+                return Ok(reply);
+            }
+            self.network.call(endpoint, message, timeout)
+        }
+    }
+
+    let [local, remote] = [0, 1].map(shard);
+    let stores = local.each_ref().map(|n| n.store.clone());
+    let original = leader(&stores, 0);
+    let a = &local[original];
+    let b = &remote[leader(&remote.each_ref().map(|n| n.store.clone()), 0)];
+    let mut client = Client::new(
+        a.network.clone(),
+        BTreeMap::from([(1, b.address().to_owned())]),
+        wire::Stream { node: 0, worker: 0 },
+        0,
+        WAIT,
+    )
+    .unwrap();
+    let mut worker = a.store.database.worker().unwrap();
+    let [here, there] = [1, 2].map(|table| wire::TableKey {
+        table,
+        warehouse: 0,
+    });
+    client
+        .run(a.store.clone(), &mut worker, |tx| {
+            for key in [here, there] {
+                tx.mutate_routed(&a.schema, key, wire::Mutation::Put, b"k", b"before")?;
+            }
+            for i in 0..EXTRA_ROWS {
+                tx.mutate_routed(
+                    &a.schema,
+                    there,
+                    wire::Mutation::Put,
+                    &i.to_be_bytes(),
+                    b"before",
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let at = a.store.read_snapshot().unwrap().timestamp;
+    client
+        .run(a.store.clone(), &mut worker, |tx| {
+            for key in [here, there] {
+                tx.mutate_routed(&a.schema, key, wire::Mutation::Put, b"k", b"after")?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let mut lease = a.store.read_snapshot_at(at).unwrap();
+    let counted = Arc::new(LeaseLog {
+        log: lease.log().unwrap(),
+        confirmations: AtomicUsize::new(0),
+    });
+    let log: Arc<dyn CommitLog> = counted.clone();
+    Arc::get_mut(&mut lease).unwrap().log = Arc::downgrade(&log);
+    let confirmations = || counted.confirmations.load(Ordering::Relaxed);
+    let mut tx = client
+        .begin_snapshot(a.store.clone(), &mut worker, lease.clone())
+        .unwrap();
+    assert_eq!(confirmations(), 0, "binding a lease exposed no result");
+    assert_eq!(
+        tx.get_routed(&a.schema, there, b"k").unwrap().unwrap(),
+        b"before"
+    );
+    assert_eq!(confirmations(), 1);
+    assert_eq!(
+        tx.get_routed(&a.schema, here, b"k").unwrap().unwrap(),
+        b"before"
+    );
+    assert_eq!(confirmations(), 2);
+    // Two full pages of binary keys, followed by the older version of k.
+    let rows = tx
+        .scan_routed(
+            &a.schema,
+            there,
+            wire::Bound::Unbounded,
+            wire::Bound::Unbounded,
+            false,
+            EXTRA_ROWS + 2,
+        )
+        .unwrap();
+    assert_eq!(confirmations(), 3, "one confirmation for the whole scan");
+    assert_eq!(rows.len(), EXTRA_ROWS + 1);
+    for (i, row) in rows[..EXTRA_ROWS].iter().enumerate() {
+        assert_eq!(row.key, i.to_be_bytes());
+    }
+    assert_eq!(rows[EXTRA_ROWS].key, b"k");
+    for row in &rows {
+        assert_eq!(row.value, b"before");
+        assert!(row.commit_time.is_valid() && row.commit_time.timestamp() <= at);
+    }
+    tx.abort().unwrap();
+    lease.check_registration().unwrap();
+    assert_eq!(confirmations(), 3, "cleanup exposed no result");
+    lease.check().unwrap();
+    assert_eq!(confirmations(), 4, "revisiting buffered rows");
+    let mut tx = client
+        .begin_snapshot(a.store.clone(), &mut worker, lease.clone())
+        .unwrap();
+    assert_eq!(confirmations(), 4, "rebinding a lease exposed no result");
+    for node in [a, b] {
+        assert_eq!(
+            node.store.log.history(None).unwrap().oldest_snapshot,
+            Some(at)
+        );
+    }
+    let partition = {
+        let mut pins = lease.shards.as_ref().unwrap().pins.lock();
+        let peer = pins.get_mut(&1).unwrap();
+        let partition = Arc::new(Partition {
+            network: peer.network.clone(),
+            nodes: stores,
+            original,
+            switched: Once::new(),
+        });
+        peer.network = partition.clone();
+        partition
+    };
+    let answer = tx.get_routed(&a.schema, here, b"k");
+    assert!(partition.switched.is_completed());
+    assert!(a.store.raft.get().unwrap().status().is_leader);
+    tx.abort().unwrap();
+    a.store.raft.get().unwrap().set_isolated(false);
+    assert_eq!(answer.unwrap_err().code, ErrorCode::RouteChanged);
+    assert_eq!(confirmations(), 5, "one refused confirmation");
+    drop(lease);
+    assert_eq!(b.store.log.history(None).unwrap().open_snapshots, 0);
+}

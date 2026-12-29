@@ -315,7 +315,7 @@ importing it. No unverified export cache or access to a private repository is
 required. CI selects this gate on Raft changes, independently of the five-minute
 upper check. The original four-CPU qualification took 157.134 seconds with 617 specification,
 543 concrete-core and 18 host obligations, plus 33 semantic negative controls.
-The current gate requires at least 38 host obligations and checks 92 semantic
+The current gate requires at least 44 host obligations and checks 107 semantic
 negative controls. These include fabricated delivery, wrong routing, false
 no-op histories, incorrect learner copies and a reject-all capture. Promotion
 controls reject stale terms, absent or expired replies, incomplete snapshots,
@@ -326,6 +326,10 @@ progress, a rejected probe or a compacted prefix, and let a learner confirm
 entries while it installs a snapshot. Voter batch controls reject a skipped
 entry, a wrong end or previous term, ignored batch limits, an entry the follower
 did not mark for saving, and credit that is early, partial or past the batch.
+The sole-voter checks cover a move with an uncommitted tail and the first
+learner after a move. They reject losing tail entries, ignoring a pending
+membership change, accepting a stale membership index or rebinding an address
+already saved by the founder.
 No new trusted body was added.
 The
 [qualification record](testing/protocol-composition-2026-11-30/README.md) identifies
@@ -348,8 +352,8 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 42 accounting units across 4,821 owned source files:
-**874,748 nonblank lines**
-and 945,401 physical lines including blanks. Excluded
+**876,541 nonblank lines**
+and 947,248 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -361,10 +365,10 @@ and 945,401 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 15,053 | 3,378 | 11,646 | 0 | 29 | 0 | 3 / 0 | 196 |
+| `mako-rocksdb` | 15,315 | 3,404 | 11,882 | 0 | 29 | 0 | 3 / 0 | 196 |
 | `mako-rocksdb-cloud` | 1,933 | 979 | 650 | 0 | 304 | 0 | 0 / 2 | 14 |
-| `mako-rocksdb-store` | 3,160 | 2,144 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
-| `mako-runtime` | 46,503 | 25,378 | 20,533 | 0 | 592 | 0 | 9 / 2 | 405 |
+| `mako-rocksdb-store` | 3,161 | 2,145 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
+| `mako-runtime` | 47,381 | 26,058 | 20,731 | 0 | 592 | 0 | 9 / 2 | 407 |
 | `mako-sharding` | 31,777 | 16,043 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,023 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
@@ -380,10 +384,10 @@ and 945,401 physical lines including blanks. Excluded
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
 | `raft-core` | 17,332 | 10,267 | 1,110 | 5,955 | 0 | 0 | 0 / 2 | 518 |
-| `raft-host` | 16,954 | 11,677 | 4,612 | 665 | 0 | 0 | 3 / 2 | 239 |
+| `raft-host` | 17,438 | 11,956 | 4,709 | 773 | 0 | 0 | 3 / 2 | 245 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 6,062 | 4,542 | 1,520 | 0 | 0 | 0 | 1 / 1 | 211 |
-| `repository-tooling` | 23,567 | 0 | 1,761 | 0 | 21,806 | 0 | 0 / 0 | 0 |
+| `raft-store` | 6,074 | 4,542 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
+| `repository-tooling` | 23,723 | 0 | 1,761 | 0 | 21,962 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -396,7 +400,7 @@ and 945,401 physical lines including blanks. Excluded
 | `sto-rocksdb` | 12,118 | 7,593 | 3,804 | 721 | 0 | 0 | 2 / 3 | 287 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **874,748** | **363,427** | **337,626** | **51,207** | **122,372** | **116** | | |
+| **Total** | **876,541** | **364,413** | **338,169** | **51,315** | **122,528** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -486,7 +490,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
 | [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,816 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 3,277 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 3,383 |
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,004 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
@@ -494,10 +498,10 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
 | [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,257 |
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,112 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,974 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,835 |
@@ -1403,6 +1407,13 @@ Every committed write reaches the configured local or Raft decision log.
 The API supports direct RocksDB and RocksDB with optional Masstree through the
 same types and methods. It does not introduce another native RocksDB binding.
 
+As with plain RocksDB, close the database before ending the process. Finish
+transactions, release iterators and snapshots, then drop all database handles
+and any owning `DatabaseGroup`. Calling `std::process::exit` with the database
+open can run native exit handlers while RocksDB threads are still working.
+If the process ends abruptly, reopening follows the same recovery path as
+after a process kill. The synced log and checkpoints preserve acknowledged writes.
+
 Enable the `rocksdb-engine` Cargo feature. Enable `masstree-engine` as well to
 allow `Options::set_masstree(true)`. With default features disabled, the crate
 contains only the facade and backend contracts, which the fast upper gate tests
@@ -1518,7 +1529,9 @@ the data to a new replica.
 If a paged import stops, resume with the complete original source. Mako
 keeps the partial copy out of service and skips cleanup until the import
 finishes. A new learner must start empty even when compaction has removed
-the last deleted row from an earlier database.
+the last deleted row from an earlier database. This applies to both the
+working tables and their backing store. A preloaded row or a timestamped
+delete in either prevents the join before Mako binds the stores to the group.
 
 Checkpoint installation still replaces whole generations. The public native
 path is a relative symlink to the selected generation in a sibling control
@@ -1723,6 +1736,10 @@ has passed it, or that still has an unfinished vote at or below it, returns
 through that time. A batch cannot return just one side of a transaction.
 If a shard is unreachable, all rows in the batch report the connection error.
 Scans check every participating range before returning the first page.
+After checking the other shards' pins, a replicated coordinator confirms
+its leadership with a majority before returning a point read or a complete
+scan. Internal pages share that confirmation. A later call to inspect
+buffered rows checks again, even if it needs no more data from storage.
 Each shard enforces its own snapshot age, measured from the original capture.
 If any check fails, discard the entire read and restart with a fresh snapshot.
 
@@ -2475,6 +2492,11 @@ A new learner always starts with empty directories, including in a group that
 adopted native RocksDB rows. Its first snapshot carries the original rows and
 their identity. A learner with rows of its own is refused.
 
+If a managed shard has one server and a membership change is pending, reopen
+that server at its saved addresses. A move returns `Busy` until the manager
+resolves the request against the saved membership index. Check the resulting
+membership before retrying the move.
+
 Every entry in `replication.peers` needs `id`, `address` for Raft and `endpoint`
 for transactions. All three are saved at creation. A managed shard refuses to be
 created without the registered endpoints, because no later learner could then be
@@ -3081,9 +3103,11 @@ let second = DB::open(&options, "/srv/orders-2")?;
 Start the learner on an empty directory. A snapshot supplies all column
 families, the original row identity, retained versions, transaction results and
 committed membership. This also works when the founder adopted existing RocksDB
-rows. A learner rejects ordinary log traffic until it installs that image. The
-leader takes a covering checkpoint if its current one predates the add, even
-when the entire log is still present.
+rows. The learner finishes creating its own database and journal before it
+receives an image. It rejects ordinary log traffic until installation finishes.
+The leader takes a covering checkpoint if its current one predates the add,
+even when the entire log is still present. Writes can commit during transfer.
+The learner replays those entries after installing the checkpoint.
 
 Call `Promote` with the term and membership index returned by the add.
 The call waits for the learner to meet both limits, then for a majority of
@@ -3137,6 +3161,10 @@ that has never grown and for the last server of a group that shrank to one
 voter without learners. The new pair is saved in the log before the server
 listens on it. A crash leaves either the old pair or the new one, and later
 opens keep the saved pair even when they name no addresses.
+
+The server checks the application's saved position against the committed log
+before moving. A move can commit ordinary entries left at the end of the log.
+An uncommitted membership change blocks the move.
 
 In a larger group the other members hold the address, so an open with a
 different one is refused. Add a replacement server under a new server ID and

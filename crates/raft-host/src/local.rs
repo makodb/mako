@@ -219,7 +219,7 @@ impl LocalHost {
         } else {
             None
         };
-        opened.readdress(&cfg)?;
+        opened.readdress(&cfg, &*machine)?;
         opened.checked.history.extend(&opened.log.journal.state, None).map_err(HostError::Corruption)?;
         let membership = opened.checked.membership.clone();
         let state = &opened.log.journal.state;
@@ -364,10 +364,31 @@ impl LocalHost {
             cfg.listen = if saved.is_empty() { listen } else { saved.clone() };
         }
         cfg.endpoint = endpoint;
+        // The saved address and the local listener can differ behind a port
+        // mapping. Neither can take an address the caller has already named.
+        let avoid = [&learner.address, &learner.endpoint, &cfg.endpoint]
+            .map(|s| crate::membership::address_key(s));
+        if !cfg.endpoint.is_empty() && avoid[..2].contains(&avoid[2]) {
+            return Err(HostError::Unavailable(format!(
+                "learner duplicates founder transaction address {}",
+                cfg.endpoint
+            )));
+        }
+        for address in [&saved, &cfg.listen] {
+            if !address.is_empty() && avoid.contains(&crate::membership::address_key(address)) {
+                return Err(HostError::Unavailable(format!(
+                    "duplicate founder Raft address {address}"
+                )));
+            }
+        }
+        let bind = crate::runtime::FirstBind {
+            avoid,
+            deadline: deadline.as_ref().map(|limit| limit.expires),
+        };
         let this = self.clone();
         let taken = Arc::new(AtomicBool::new(false));
         let started = taken.clone();
-        let result = crate::runtime::handoff(cfg, self.0.machine.clone(), move |cfg| {
+        let result = crate::runtime::handoff(cfg, self.0.machine.clone(), bind, move |cfg| {
             let mut slot = match &deadline {
                 Some(limit) => this
                     .0
@@ -378,7 +399,12 @@ impl LocalHost {
             };
             let opened = slot.as_mut().ok_or(HostError::NotLeader)?;
             let status = this.status();
-            if !status.is_leader || status.failure.is_some() || status.membership.index != expected_index {
+            if !policy::may_request_first(
+                status.is_leader,
+                status.failure.is_none(),
+                status.membership.index,
+                expected_index,
+            ) {
                 return Err(HostError::NotLeader);
             }
             if status.log.full() {

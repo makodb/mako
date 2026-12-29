@@ -589,6 +589,151 @@ mod tests {
         assert_eq!(cfg.validate().unwrap_err().code, ErrorCode::Invalid);
     }
 
+    #[cfg(feature = "rocksdb-engine")]
+    #[test]
+    fn pending_replica_change_survives_a_requested_singleton_move() {
+        use crate::{node::RunningNode, replication::ReplicaChange};
+        use registry::{Action, Change, Promotion, Receipt};
+        const CHILD: &str = "MAKO_MOVING_SHARD";
+        fn until(mut done: impl FnMut() -> bool) {
+            let deadline = std::time::Instant::now() + Duration::from_secs(30);
+            while !done() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "waiting for managed shard"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        // Migration retains a closed owner's fences until process exit.
+        if let Ok(json) = std::env::var(CHILD) {
+            let config: NodeConfig = serde_json::from_str(&json).unwrap();
+            let client = config.manager.clone().unwrap();
+            let node = RunningNode::start(config).unwrap();
+            until(|| node.ready() && client.replication(0).is_ok());
+            let before = client.replication(0).unwrap();
+            fs::write(
+                std::env::var_os("MAKO_MOVE_REPORT").unwrap(),
+                serde_json::to_vec(&before).unwrap(),
+            )
+            .unwrap();
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let sockets = [(); 6].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let [control, endpoint, first, saved, other, raft] =
+            sockets.map(|socket| socket.local_addr().unwrap().to_string());
+        let mut cfg = config(&root.path().join("manager"));
+        cfg.listen = control;
+        cfg.manifest.tables.push(TableSpec {
+            id: 1,
+            name: "default".into(),
+            kind: Kind::Governed,
+            warehouse: false,
+            initial_owner: 0,
+        });
+        cfg.manifest.peers.insert(0, endpoint.clone());
+        cfg.manifest.replica_groups.insert(
+            0,
+            ReplicaSet {
+                group: 800,
+                endpoints: vec![endpoint.clone()],
+            },
+        );
+        let client = Connection {
+            cluster: cfg.cluster.clone(),
+            endpoints: vec![cfg.listen.clone()],
+        };
+        let manager = RunningManager::start(cfg).unwrap();
+        until(|| manager.ready());
+        let config = |address: &str, create: bool| {
+            serde_json::from_value::<NodeConfig>(serde_json::json!({
+                "manager":client, "listen":endpoint, "owner":0, "nodes":1, "tables":[],
+                "engine":{"kind":"rocksdb","directory":root.path().join("data")},
+                "replication":{"group":800, "id":1, "listen":address, "create":create,
+                    "peers":[{"id":1, "address":address, "endpoint":endpoint}],
+                    "directory":root.path().join("shard")}
+            }))
+            .unwrap()
+        };
+        let report = root.path().join("report");
+        for (address, create) in [(&first, true), (&saved, false)] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "manager::log::tests::pending_replica_change_survives_a_requested_singleton_move", "--nocapture"])
+                .env(CHILD, serde_json::to_string(&config(address, create)).unwrap())
+                .env("MAKO_MOVE_REPORT", &report)
+                .output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        // A normal move succeeds. The saved address now differs from the bootstrap.
+        let before: crate::replication::Report =
+            serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        assert_eq!(before.voters[0].address, saved);
+
+        // Reproduce a stop after the manager saves the intent and reserves the
+        // endpoint, before the shard receives the first membership request.
+        let change = ReplicaChange::AddLearner {
+            id: 2,
+            raft,
+            endpoint: other.clone(),
+        };
+        before.validate_change(&change).unwrap();
+        let mut next = manager.log.registry().unwrap();
+        let expected_version = next.version;
+        let request = Change {
+            client: 7,
+            sequence: 1,
+            expected_version,
+            action: Action::Replica {
+                id: 0,
+                expected_index: before.index,
+                change: change.clone(),
+            },
+        };
+        next.version += 1;
+        next.shards
+            .get_mut(&0)
+            .unwrap()
+            .replicas
+            .as_mut()
+            .unwrap()
+            .endpoints
+            .push(other);
+        next.receipts.insert(
+            (7, 1),
+            Receipt {
+                request: request.clone(),
+                version: next.version,
+                complete: false,
+                promotion: Promotion::None,
+                quorum: None,
+            },
+        );
+        next.validate(1).unwrap();
+        manager.log.save_registry(expected_version, next).unwrap();
+        let error = RunningNode::start(config(&first, false))
+            .err()
+            .expect("move stranded the pending add");
+        assert_eq!(error.code, ErrorCode::Busy, "{error:?}");
+        assert!(error.message.contains("replica change"), "{error:?}");
+        assert!(client.change(&request).unwrap().pending());
+
+        let _node = RunningNode::start(config(&saved, false)).unwrap();
+        until(|| {
+            client
+                .change(&request)
+                .is_ok_and(|receipt| receipt.complete)
+        });
+        let after = client.replication(0).unwrap();
+        assert_eq!(after.voters, before.voters);
+        assert!(after.contains_change(&change));
+        assert_eq!(client.change(&request).unwrap().request, request);
+    }
+
     #[test]
     fn replaced_metadata_writer_cannot_overwrite_a_newer_revision() {
         let root = tempfile::tempdir().unwrap();

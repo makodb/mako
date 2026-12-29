@@ -877,15 +877,23 @@ fn a_history_drain_does_not_announce_a_change_of_journal_owner() {
     let dir = tempfile::tempdir().unwrap();
     let node = open_shard(dir.path());
     let handle = crate::node::Handle::from(&node);
-    let term = handle.check_authority(Duration::from_secs(5)).unwrap();
-    let _pause = node.store.coordinators.write();
-    assert_eq!(
-        handle.check_authority(Duration::from_secs(5)).unwrap(),
-        term
-    );
-    // The local coordinator already owns a permit. Its own participant must
-    // be able to enter even after the collector paused new coordinators.
-    drop(node.store.protect_participant(0).unwrap());
+    let wait = Duration::from_secs(5);
+    let term = handle.check_authority(wait).unwrap();
+    thread::scope(|scope| {
+        let pause = node.store.coordinators.write();
+        let deadline = Instant::now() + wait;
+        let check = scope.spawn(|| handle.check_authority(wait));
+        while !node.store.journal_owner.is_locked() {
+            assert!(Instant::now() < deadline && !check.is_finished());
+            thread::yield_now();
+        }
+        // The local coordinator already owns a permit. Its own participant must
+        // be able to enter even after the collector paused new coordinators.
+        drop(node.store.protect_participant(0).unwrap());
+        assert!(!check.is_finished());
+        drop(pause);
+        assert_eq!(check.join().unwrap().unwrap(), term);
+    });
 }
 
 #[cfg(feature = "masstree-engine")]
@@ -1182,6 +1190,88 @@ fn new_learner_checks_the_actual_rows_in_every_table() {
     }
 }
 
+#[test]
+fn empty_backing_cannot_hide_preloaded_learner_rows() {
+    for (deleted, compact) in [(false, false), (true, false), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let log = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
+        let engine = mako_storage_rocksdb::database(root.join("engine"), 0, true).unwrap();
+        let working = engine.persistent().unwrap();
+        let store = Store::with_engine(0, false, log.clone(), engine).unwrap();
+        {
+            let mut worker = store.database.worker().unwrap();
+            let table = store
+                .open(
+                    &mut worker,
+                    wire::TableKey {
+                        table: 1,
+                        warehouse: 0,
+                    },
+                    1,
+                )
+                .unwrap();
+            if compact {
+                let before =
+                    CommitTime::new(MakoTimestamp::new(10, 0, 1).unwrap(), Default::default());
+                worker
+                    .replay(&table.tree, b"row", Some(b"value"), before)
+                    .unwrap();
+            }
+            worker
+                .replay(
+                    &table.tree,
+                    b"row",
+                    (!deleted).then_some(b"value".as_slice()),
+                    crate::application::tests::transaction().commit_time,
+                )
+                .unwrap();
+            assert_eq!(table.tree.is_empty(), deleted);
+        }
+        let mut rows = working.page(1, None, 1).unwrap().rows;
+        assert_eq!(rows.len(), 1);
+        if compact {
+            // The separate working engine has lost even its last tombstone.
+            // The data generation must still disqualify it as a fresh learner.
+            let cutoff = rows[0].commit_time.timestamp();
+            working
+                .apply_history(
+                    api::LogPosition { index: 1, term: 1 },
+                    [1; 32],
+                    cutoff,
+                    &vec![],
+                )
+                .unwrap();
+            mako_storage_rocksdb::native_database(&store.database)
+                .unwrap()
+                .compact_history()
+                .unwrap();
+            rows = working.page(1, None, 1).unwrap().rows;
+            assert!(rows.is_empty());
+            assert!(working.has_rows().unwrap());
+        }
+        let backing = mako_storage_rocksdb::backing(root.join("data"), 0, true).unwrap();
+        let marker = root.join("data.mako/ADOPTING");
+        let before = std::fs::read(&marker).unwrap();
+        let error = log
+            .start_materialized(
+                learner(root),
+                &store,
+                schema(),
+                b"rows".to_vec(),
+                backing.clone(),
+                Default::default(),
+            )
+            .expect_err("empty backing hid a preloaded working image");
+        assert_eq!(error.code, ErrorCode::Invalid, "{error}");
+        assert!(error.message.contains("empty"), "{error}");
+        assert_eq!(std::fs::read(marker).unwrap(), before);
+        assert!(!root.join("log").exists() && !root.join(".log.lock").exists());
+        assert_eq!(working.page(1, None, 1).unwrap().rows, rows);
+        assert!(!backing.has_rows().unwrap());
+    }
+}
+
 #[cfg(feature = "masstree-engine")]
 #[test]
 fn new_learner_cannot_import_a_nonempty_working_image() {
@@ -1212,6 +1302,9 @@ fn new_learner_cannot_import_a_nonempty_working_image() {
         tx.put(&table.tree, b"row", b"value").unwrap();
         tx.commit().unwrap();
     }
+    let marker = root.join("data.mako/ADOPTING");
+    let before = std::fs::read(&marker).unwrap();
+    let tables = application.table_ids().unwrap();
     let error = log
         .start_materialized(
             learner(root),
@@ -1223,10 +1316,104 @@ fn new_learner_cannot_import_a_nonempty_working_image() {
         )
         .expect_err("learner imported a seed");
     assert!(error.message.contains("empty"), "{error}");
-    assert!(!root.join("log").exists());
+    assert!(!root.join("log").exists() && !root.join(".log.lock").exists());
+    assert_eq!(std::fs::read(marker).unwrap(), before);
+    assert_eq!(application.table_ids().unwrap(), tables);
     if application.table_ids().unwrap().contains(&1) {
         assert!(application.page(1, None, 1).unwrap().rows.is_empty());
     }
+}
+
+#[cfg(feature = "masstree-engine")]
+#[test]
+fn empty_learner_can_keep_the_callers_loader_attached() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let log = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
+    let store = Store::with_engine(
+        0,
+        false,
+        log.clone(),
+        mako_storage_masstree::database().unwrap(),
+    )
+    .unwrap();
+    // A loader can still be attached after preparing the tables. It owns
+    // the only worker slot on this thread, just as for a founding server.
+    let mut worker = store.database.worker().unwrap();
+    let table = store
+        .open(
+            &mut worker,
+            wire::TableKey {
+                table: 1,
+                warehouse: 0,
+            },
+            1,
+        )
+        .unwrap();
+    log.start_engine(learner(root), &store, schema(), b"rows".to_vec())
+        .unwrap();
+    assert!(log.host().unwrap().status().awaiting_snapshot);
+    assert!(worker
+        .checkpoint_page(&table.tree, None, 1)
+        .unwrap()
+        .rows
+        .is_empty());
+}
+
+#[cfg(feature = "masstree-engine")]
+#[test]
+fn learner_checks_timed_deletes_before_creating_implicit_backing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let log = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
+    let store = Store::with_engine(
+        0,
+        false,
+        log.clone(),
+        mako_storage_masstree::database().unwrap(),
+    )
+    .unwrap();
+    let time = crate::application::tests::transaction().commit_time;
+    let tree = {
+        let mut worker = store.database.worker().unwrap();
+        let table = store
+            .open(
+                &mut worker,
+                wire::TableKey {
+                    table: 1,
+                    warehouse: 0,
+                },
+                1,
+            )
+            .unwrap();
+        worker.replay(&table.tree, b"deleted", None, time).unwrap();
+        assert!(table.tree.is_empty());
+        assert_eq!(
+            worker
+                .checkpoint_page(&table.tree, None, 1)
+                .unwrap()
+                .rows
+                .len(),
+            1
+        );
+        table.tree
+    };
+    let error = log
+        .start_engine(learner(root), &store, schema(), b"rows".to_vec())
+        .expect_err("learner accepted a working tombstone");
+    assert_eq!(error.code, ErrorCode::Invalid, "{error}");
+    assert!(error.message.contains("empty"), "{error}");
+    assert!(files(root).is_empty(), "learner created a backing or log");
+
+    // A sweep can discard the old chain. The Masstree row header still
+    // carries the time of the delete, even though the live count is zero.
+    tree.collect_history(time.timestamp()).unwrap();
+    let error = log
+        .start_engine(learner(root), &store, schema(), b"rows".to_vec())
+        .expect_err("learner accepted a swept Masstree tombstone");
+    assert_eq!(error.code, ErrorCode::Invalid, "{error}");
+    assert!(error.message.contains("empty"), "{error}");
+    assert!(files(root).is_empty(), "learner created a backing or log");
 }
 
 #[test]

@@ -425,6 +425,10 @@ fn send_snapshot(
                 }
             },
         )?;
+        #[cfg(feature = "test-hooks")]
+        if file != snapshot::MANIFEST && transferred != 0 {
+            crate::test_hooks::file_sent(cfg.group, recipient, position.index);
+        }
         eprintln!(
             "raft-host snapshot file group={} node={} position={:?} file={} bytes={} elapsed={:?}",
             cfg.group,

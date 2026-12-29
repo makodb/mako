@@ -385,6 +385,18 @@ impl Connection {
     pub fn registry(&self) -> Result<Registry> {
         self.read_registry(&Network::default())
     }
+    #[cfg(feature = "logging")]
+    pub(crate) fn check_replica_move(&self, owner: u32) -> Result<()> {
+        if self.registry()?.receipts.values().any(|r| {
+            r.pending() && matches!(r.request.action, Action::Replica { id, .. } if id == owner)
+        }) {
+            return Err(Error::new(
+                ErrorCode::Busy,
+                "reopen at the saved address to finish the pending manager replica change",
+            ));
+        }
+        Ok(())
+    }
     pub(crate) fn read_registry(&self, network: &Network) -> Result<Registry> {
         crate::wire::decode(&self.call(network, REGISTRY, &[])?)
     }

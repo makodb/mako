@@ -370,15 +370,48 @@ impl SnapshotLease {
         Arc::ptr_eq(&self.registry, &store.history)
     }
 
+    /// Validate the entire result, including rows already buffered locally.
     pub fn check(&self) -> Result<()> {
+        self.check_pins(true)
+    }
+
+    /// Check pin lifetime and routing during setup or cleanup. This cannot
+    /// authorize a result. Use `check` after gathering the rows.
+    pub fn check_registration(&self) -> Result<()> {
+        self.check_pins(false)
+    }
+
+    fn check_pins(&self, confirm_leadership: bool) -> Result<()> {
         self.check_local()?;
         if let Some(peers) = &self.shards {
-            // A network call can span local expiry or loss of authority.
             let limit = peers.check()?;
+            if confirm_leadership {
+                // A partitioned coordinator can still think it leads. Like a
+                // remote pin check, admit against a fresh quorum outside the
+                // registry. The closed timestamp covers all internal pages.
+                let permit = self.log()?.admit()?;
+                permit.check()?;
+                let mut book = self.registry.0.lock();
+                if book.active_term(self.id, self.timestamp)? != permit.authority() {
+                    book.pins.remove(&self.id);
+                    return Err(Error::new(
+                        ErrorCode::RouteChanged,
+                        "snapshot authority changed",
+                    ));
+                }
+            }
+            // Both the peer calls and the local barrier count against the
+            // lease. Recheck routing and lifetime after the last wait.
             self.check_local()?;
             self.check_remote_age(peers, limit)?;
         }
         Ok(())
+    }
+
+    fn log(&self) -> Result<Arc<dyn CommitLog>> {
+        self.log
+            .upgrade()
+            .ok_or_else(|| Error::new(ErrorCode::Closed, "snapshot owner closed"))
     }
 
     pub(crate) fn check_local(&self) -> Result<()> {
@@ -388,10 +421,7 @@ impl SnapshotLease {
             .lock()
             .active_term(self.id, self.timestamp)?;
         if let Some(term) = term {
-            let log = self
-                .log
-                .upgrade()
-                .ok_or_else(|| Error::new(ErrorCode::Closed, "snapshot owner closed"))?;
+            let log = self.log()?;
             let status = log.replica_status(self.owner);
             if !status.healthy || !status.leader || status.term != term {
                 // The first learner handoff holds admission exclusively until

@@ -14,6 +14,11 @@ impl SnapshotToken {
             lease: db.backend.pin_snapshot(at),
         })
     }
+    fn registration(&self) -> Result<&backend::PinnedSnapshot> {
+        let lease = self.lease.as_ref().map_err(Clone::clone)?;
+        lease.check_registration()?;
+        Ok(lease)
+    }
     pub(crate) fn check(&self) -> Result<ReadSnapshot> {
         self.lease.as_ref().map_err(Clone::clone)?.check()
     }
@@ -166,7 +171,7 @@ impl DB {
     /// still admit that HLC when first accessed.
     pub fn snapshot_at(&self, at: MakoTimestamp) -> Result<Snapshot<'_>> {
         let token = SnapshotToken::capture(self, Some(at));
-        token.check()?;
+        token.registration()?;
         Ok(SnapshotWithThreadMode {
             db: self,
             token,
@@ -212,8 +217,7 @@ impl DB {
                 "snapshot belongs to another database handle",
             ));
         }
-        let lease = token.lease.as_ref().map_err(Clone::clone)?;
-        lease.check()?;
+        let lease = token.registration()?;
         let mut session = self.backend.begin_snapshot(lease)?;
         let result = self
             .check_admission(&*session)
@@ -222,7 +226,10 @@ impl DB {
         let cleanup = session.rollback();
         self.remember(&cleanup);
         cleanup?;
-        token.check()?;
+        // Each native get or scan already confirmed the complete result
+        // before returning it to this session. Still reject pins that have
+        // expired during cleanup. Later buffered reads call token.check().
+        lease.check_registration()?;
         result
     }
     pub fn raw_iterator(&self) -> DBRawIterator<'_> {
@@ -269,7 +276,7 @@ impl<'a> DBRawIteratorWithThreadMode<'a, DB> {
                     "snapshot belongs to another database handle",
                 ))
             } else {
-                token.check().err()
+                token.registration().err()
             }
         });
         Self {
