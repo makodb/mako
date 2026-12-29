@@ -134,6 +134,15 @@ impl std::ops::Deref for PlannedJournal {
 }
 
 impl PlannedJournal {
+    /// Check for an address change under the journal lease, before a
+    /// managed server opens its application and journal for writing.
+    pub fn moves_singleton(&self, config: &Config) -> bool {
+        let members = &self.verified.membership;
+        members.voters.len() == 1
+            && members.learners.is_empty()
+            && members.address_change(config).is_some()
+    }
+
     /// Reconstruct a stopped application's committed state for enrollment
     /// without opening either existing store for writing. Only an ordinary
     /// paired reopen with a covering checkpoint may take this path.
@@ -532,18 +541,36 @@ pub(crate) fn term(state: &SavedState<Vec<u8>>, index: u64) -> Option<u64> {
 }
 
 impl Verified {
-    /// The direct writer, Raft and offline restoration consume exactly the
-    /// same authenticated checkpoint, tagged bytes and committed suffix.
-    pub(crate) fn replay(&self, state: &SavedState<Vec<u8>>, history: &crate::history::History,
-                         machine: &dyn StateMachine)
-        -> Result<Position, HostError>
-    {
-        let mut applied = machine.recovery_position()?;
+    /// Check the original committed prefix before a move or replay. A
+    /// position below the retained log can still recover from the image.
+    pub(crate) fn check_position(
+        &self,
+        state: &SavedState<Vec<u8>>,
+        machine: &dyn StateMachine,
+    ) -> Result<Position, HostError> {
+        let applied = machine.recovery_position()?;
         if !membership_core::may_replay(self.recovery, applied.index, state.hard.commit)
             || applied.index == 0 && applied.term != 0
         {
             return Err(HostError::Corruption("application exceeds committed authority or lacks its origin".into()));
         }
+        if applied.index >= state.snap_index && term(state, applied.index) != Some(applied.term) {
+            return Err(HostError::Corruption(
+                "application prefix differs from journal authority".into(),
+            ));
+        }
+        Ok(applied)
+    }
+
+    /// The direct writer, Raft and offline restoration consume exactly the
+    /// same authenticated checkpoint, tagged bytes and committed suffix.
+    pub(crate) fn replay(
+        &self,
+        state: &SavedState<Vec<u8>>,
+        history: &crate::history::History,
+        machine: &dyn StateMachine,
+    ) -> Result<Position, HostError> {
+        let mut applied = self.check_position(state, machine)?;
         if let Some(image) = &self.image {
             let expected = image.reference.position;
             if applied.index <= expected.index {

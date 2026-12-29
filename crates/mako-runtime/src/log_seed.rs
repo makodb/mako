@@ -59,18 +59,56 @@ fn scan<T>(
     Ok(nonempty.then(|| hash.finalize().into()))
 }
 
-pub(super) fn export(
-    store: &Store,
-    worker: &mut Worker,
-    application: &dyn PersistentApplication,
-    allow: bool,
-) -> Result<()> {
+fn working_tables(store: &Store) -> Vec<(u16, mako_storage_api::Table)> {
     let mut tables = store
         .tables()
         .into_iter()
         .map(|(_, table)| (table.log_id, table.tree))
         .collect::<Vec<_>>();
     tables.sort_by_key(|(id, _)| *id);
+    tables
+}
+
+fn nonempty() -> Error {
+    Error::new(
+        ErrorCode::Invalid,
+        "replica must start with an empty working image",
+    )
+}
+
+/// Use the export's definition of a row, including a timed delete even
+/// when the table's live key count is zero. Stop at the first such page.
+pub(super) fn require_empty(store: &Store) -> Result<()> {
+    let tables = working_tables(store);
+    if tables.is_empty() {
+        return Ok(());
+    }
+    // The caller can still hold its loader. STO allows one worker per
+    // thread, so inspect the same tables from a separate worker.
+    let database = store.database.clone();
+    std::thread::Builder::new()
+        .name("mako-check-learner".into())
+        .spawn(move || {
+            let mut worker = database.worker().map_err(engine)?;
+            scan(
+                &tables,
+                |_, tree, after| worker.checkpoint_page(tree, after, 128).map_err(engine),
+                |_| Err(nonempty()),
+            )
+            .map(|_| ())
+        })
+        .map_err(super::storage)?
+        .join()
+        .map_err(|_| super::storage("learner row check panicked"))?
+}
+
+pub(super) fn export(
+    store: &Store,
+    worker: &mut Worker,
+    application: &dyn PersistentApplication,
+    allow: bool,
+) -> Result<()> {
+    let tables = working_tables(store);
     let mut read = |_, tree: &mako_storage_api::Table, after: Option<&[u8]>| {
         worker.checkpoint_page(tree, after, 128).map_err(engine)
     };
@@ -89,10 +127,7 @@ pub(super) fn export(
         return Ok(());
     }
     if !allow {
-        return Err(Error::new(
-            ErrorCode::Invalid,
-            "replica must start with an empty working image",
-        ));
+        return Err(nonempty());
     }
     application.begin_import(source).map_err(engine)?;
     let copied = scan(&tables, read, |rows| {

@@ -12,6 +12,7 @@ use std::{
     net::TcpListener,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -82,6 +83,46 @@ fn join(status: &ReplicaStatus, path: &Path, id: u16) -> DB {
     options.create_if_missing(true);
     options.set_replication(status.learner_options(id).unwrap()).unwrap();
     DB::open(&options, path).unwrap()
+}
+
+struct ImageTransfer {
+    cut: mpsc::Receiver<u64>,
+    resume: mpsc::SyncSender<()>,
+}
+
+impl ImageTransfer {
+    fn pause(group: u64, id: u16) -> Self {
+        let (paused, cut) = mpsc::channel();
+        let (resume, wait) = mpsc::sync_channel(0);
+        mako_runtime::log::after_snapshot_file(group, id, move |index| {
+            if paused.send(index).is_ok() {
+                let _ = wait.recv_timeout(WAIT);
+            }
+        });
+        Self { cut, resume }
+    }
+
+    fn through_write(self, first: &DB, membership: u64, mut write: impl FnMut()) -> (u64, u64) {
+        let start = Instant::now();
+        // Continue the original stream while the learner opens. After the
+        // first file has arrived, commit a whole new write before releasing it.
+        let cut = loop {
+            match self.cut.try_recv() {
+                Ok(cut) => break cut,
+                Err(mpsc::TryRecvError::Empty) if start.elapsed() < WAIT => write(),
+                Err(e) => panic!("snapshot file was not acknowledged: {e:?}"),
+            }
+        };
+        assert!(cut >= membership);
+        let before = first.replica_status().unwrap().committed_index;
+        write();
+        let committed = first.check_authority(WAIT).unwrap().committed_index;
+        assert!(committed > before && before >= cut);
+        self.resume
+            .send(())
+            .expect("snapshot resumed before the write committed");
+        (cut, committed)
+    }
 }
 
 fn caught_up(first: &DB, added: &DB, member_index: u64) {
@@ -391,22 +432,37 @@ fn grow(initial: InitialRows) {
             }
         };
         advance(1);
+        let join_during_write = |id, membership: &ReplicaStatus| {
+            let transfer = ImageTransfer::pause(group, id);
+            let learner = open(id, Some(membership));
+            let (cut, committed) =
+                transfer.through_write(&first, membership.membership_index, || {
+                    // One write may already have committed without updating count.
+                    advance(count.load(Ordering::Acquire) + 2);
+                    let waiting = learner.replica_status().unwrap();
+                    assert!(
+                        waiting.awaiting_snapshot && waiting.applied_index == 0,
+                        "{waiting:?}"
+                    );
+                });
+            caught_up(&first, &learner, cut);
+            assert!(learner.replica_status().unwrap().applied_index >= committed);
+            learner
+        };
         let start = Instant::now();
         let two = add(&first, 2);
         eprintln!("in-place first add took {:?}, adopted={adopt}", start.elapsed());
         assert_eq!(two.term, original.term + 1);
         assert_eq!(two.checkpoint_index, 0);
         assert!(two.peers.iter().all(|p| !p.raft_address.is_empty() && !p.transaction_address.is_empty()));
-        let second = open(2, Some(&two));
-        caught_up(&first, &second, two.membership_index);
+        let second = join_during_write(2, &two);
         let promoted = promote(&first, 2);
         assert_eq!(promoted.voters, [1, 2]);
         assert!(promoted.checkpoint_index >= two.membership_index);
         advance(count.load(Ordering::Acquire) + 1);
         let three = add(&first, 3);
         assert!(three.checkpoint_index < three.membership_index);
-        let third = open(3, Some(&three));
-        caught_up(&first, &third, three.membership_index);
+        let third = join_during_write(3, &three);
         assert_eq!(promote(&first, 3).voters, [1, 2, 3]);
         advance(count.load(Ordering::Acquire) + 1);
         drop(guard);
@@ -594,7 +650,13 @@ fn plain_open_keeps_live_limits_and_waits_for_each_promotion_during_growth_to_fi
             write();
             assert!(!waiting.is_finished());
             let path = root.path(id);
+            let transfer = ImageTransfer::pause(group, id);
+            let index = added.membership_index;
             let opening = scope.spawn(move || join(&added, &path, id));
+            transfer.through_write(&first, index, || {
+                write();
+                assert!(!waiting.is_finished());
+            });
             while !waiting.is_finished() {
                 write();
             }
@@ -646,8 +708,11 @@ fn wait_for_automatic_cut(leader: &DB, others: &[&DB]) -> u64 {
     for db in std::iter::once(leader).chain(others.iter().copied()) {
         loop {
             let s = db.replica_status().unwrap();
-            assert!(s.healthy && s.checkpoint_error.is_none(), "{s:?}");
-            if s.checkpoint_index >= through && !s.checkpointing {
+            // A server whose entries were cut first installs an image. That is
+            // the only reason to be unhealthy here, and it has to end in time.
+            assert!(s.healthy || s.awaiting_snapshot, "{s:?}");
+            assert!(s.checkpoint_error.is_none(), "{s:?}");
+            if s.healthy && s.checkpoint_index >= through && !s.checkpointing {
                 assert_eq!(s.checkpoint_bytes, 1);
                 break;
             }
@@ -825,9 +890,14 @@ fn invalid_membership_is_final_on_the_first_and_subsequent_adds() {
     reject(MembershipChange::AddPeer(peer(2)), "ID");
     reject(MembershipChange::Promote(3), "learner");
     reject(MembershipChange::Remove(1), "voter");
-    let mut duplicate = peer(3);
+    let [mut duplicate] = fresh_peers([3], &two.peers[1]);
     duplicate.raft_address = two.peers[1].transaction_address.clone();
-    reject(MembershipChange::AddPeer(duplicate), "address");
+    reject(MembershipChange::AddPeer(duplicate.clone()), "address");
+    duplicate.raft_address = duplicate.raft_address.replace(':', ":00000");
+    reject(
+        MembershipChange::AddPeer(duplicate),
+        &two.peers[1].transaction_address,
+    );
     db.change_membership(
         two.term,
         two.membership_index,
@@ -1058,7 +1128,13 @@ fn a_numbered_insert_survives_continuous_cuts_and_both_promotions() {
                 .put(gateway_target(), b"stream", &node.to_be_bytes())
                 .unwrap();
             assert!(!waiting.is_finished());
+            let transfer = ImageTransfer::pause(group, node);
             let opening = scope.spawn(|| join(&added, &root.path(node), node));
+            transfer.through_write(&first, added.membership_index, || {
+                write(node as u8);
+                assert!(!waiting.is_finished());
+                thread::sleep(Duration::from_millis(15));
+            });
             while !waiting.is_finished() {
                 write(node as u8);
                 thread::sleep(Duration::from_millis(15));
@@ -1238,6 +1314,25 @@ fn wrong_group_and_nonempty_learner_cannot_acquire_the_log() {
         "{refusal}"
     );
     assert!(!root.path(5).with_extension("mako").exists());
+    // A configured node can bypass the embedded API's seed check. It must
+    // leave the valid native source and its parent untouched too.
+    let voter = s.peers.iter().find(|p| p.id == 1).unwrap();
+    let me = s.peers.iter().find(|p| p.id == 2).unwrap();
+    let config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":root.path(5)},
+        "replication":{"directory":root.path(6),"group":s.group_id.unwrap(),"id":2,
+            "listen":me.raft_address,"create":true,
+            "peers":[{"id":1,"address":voter.raft_address,"endpoint":voter.transaction_address}]},
+        "owner":0,"nodes":1,"listen":me.transaction_address,
+        "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+    }))
+    .unwrap();
+    let error = mako_runtime::node::RunningNode::start(config)
+        .err()
+        .unwrap();
+    assert!(error.message.contains("new learner"), "{error}");
+    assert!(!root.path(5).with_extension("mako").exists());
+    assert!(!root.path(6).exists());
     assert_eq!(
         layout::get(&layout::reopen(&root.path(5), true), "default", b"foreign").unwrap(),
         b"rows"
@@ -1939,6 +2034,76 @@ fn configured_singletons_resolve_their_own_group_on_creation_and_reopen() {
 }
 
 #[test]
+fn duplicate_founder_addresses_are_refused_before_the_first_add() {
+    let root = Directory::new();
+    let [raft, transactions, other_raft, other_transactions] =
+        [(); 4].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let founder = ReplicaPeer {
+        id: 1,
+        raft_address: raft.local_addr().unwrap().to_string(),
+        transaction_address: transactions.local_addr().unwrap().to_string(),
+    };
+    let learner = ReplicaPeer {
+        id: 2,
+        raft_address: other_raft.local_addr().unwrap().to_string(),
+        transaction_address: other_transactions.local_addr().unwrap().to_string(),
+    };
+    let mut options = Options::default();
+    options.create_if_missing(true);
+    options.set_history_window(mako_rocksdb::HistoryWindow::KeepAll);
+    options
+        .set_replication(mako_rocksdb::ReplicationOptions {
+            group_id: 123,
+            replica_id: 1,
+            initial_voters: vec![1],
+            peers: vec![founder.clone()],
+        })
+        .unwrap();
+    drop(transactions);
+    let db = DB::open(&options, root.path(1)).unwrap();
+    db.put(b"key", b"before").unwrap();
+    let before = db.check_authority(WAIT).unwrap();
+    let add = |peer| {
+        db.change_membership(
+            before.term,
+            before.membership_index,
+            MembershipChange::AddPeer(peer),
+            WAIT,
+        )
+    };
+    let refuse = |address: &str| {
+        for conflict in [
+            ReplicaPeer { raft_address: address.to_owned(), ..learner.clone() },
+            ReplicaPeer { transaction_address: address.to_owned(), ..learner.clone() },
+        ] {
+            let error = add(conflict).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::InvalidArgument, "{error}");
+            let message = error.to_string();
+            assert!(message.contains("founder") && message.contains(address), "{error}");
+            let after = db.check_authority(WAIT).unwrap();
+            assert!(after.healthy && after.serving);
+            assert_eq!(after.peers, before.peers);
+            assert_eq!(after.membership_index, before.membership_index);
+            assert_eq!(after.committed_index, before.committed_index);
+            assert_eq!(after.applied_index, before.applied_index);
+        }
+    };
+    // A configuration conflict must be reported even if a bind would fail.
+    refuse(&founder.raft_address);
+    drop(raft);
+    refuse(&founder.raft_address);
+    refuse(&founder.transaction_address);
+    assert_eq!(db.get(b"key").unwrap().unwrap(), b"before");
+    db.put(b"key", b"after refusal").unwrap();
+    drop((other_raft, other_transactions));
+    // Reuse the term, index and learner ID with just the conflict corrected.
+    let added = add(learner.clone()).unwrap();
+    assert_eq!(added.peers, [founder, learner]);
+    assert_eq!(added.learners, [2]);
+    assert_eq!(db.get(b"key").unwrap().unwrap(), b"after refusal");
+}
+
+#[test]
 fn identical_singleton_bootstrap_labels_allocate_different_groups() {
     let root = Directory::new();
     let mut options = Options::default();
@@ -1958,17 +2123,77 @@ fn identical_singleton_bootstrap_labels_allocate_different_groups() {
     assert_eq!(before.term, 1);
     // Supplying a pair of sockets up front does not need a live Raft server.
     let reserved = TcpListener::bind(&before.peers[0].raft_address).unwrap();
-    assert!(first.change_membership(before.term, 0, MembershipChange::AddPeer(peer(2)), WAIT).is_err());
+    let learner = peer(2);
+    let request = || {
+        first.change_membership(before.term, 0, MembershipChange::AddPeer(learner.clone()), WAIT)
+    };
+    let error = request().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::IOError, "{error}");
+    assert!(error.to_string().contains(&before.peers[0].raft_address), "{error}");
     assert_eq!(first.replica_status().unwrap().membership_index, 0);
+    let after = first.check_authority(WAIT).unwrap();
+    assert!(after.healthy && after.serving);
+    assert_eq!(after.peers, before.peers);
+    assert_eq!(after.term, before.term);
+    assert_eq!(after.committed_index, before.committed_index);
     first.put(b"key", b"after failed bind").unwrap();
+    assert_eq!(first.get(b"key").unwrap().unwrap(), b"after failed bind");
     drop(reserved);
-    let added = add(&first, 2);
+    let tip = first.replica_status().unwrap();
+    let added = request().unwrap();
+    assert_eq!(added.learners, [2]);
+    assert_eq!(added.group_id, tip.group_id);
+    assert!(added.membership_index > tip.committed_index);
+    assert_eq!(added.peers[1], learner);
     assert_eq!(added.group_id, Some(a));
     assert_eq!(added.term, 2);
     assert_eq!(added.peers[0], before.peers[0]);
     let second = join(&added, &root.path(3), 2);
     caught_up(&first, &second, added.membership_index);
     assert_eq!(first.get(b"key").unwrap().unwrap(), b"after failed bind");
+}
+
+#[test]
+fn refused_first_add_can_retry_the_same_peer_after_reopening_on_another_socket() {
+    let root = Directory::new();
+    let path = root.path(1);
+    let [shared, endpoint, next] = [(); 3].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let learner = ReplicaPeer {
+        id: 2,
+        raft_address: shared.local_addr().unwrap().to_string(),
+        transaction_address: endpoint.local_addr().unwrap().to_string(),
+    };
+    let moved = next.local_addr().unwrap().to_string();
+    drop(shared);
+    // The direct writer has a live transaction socket and no published pair.
+    let db = open_session_founder(&path, &learner.raft_address, true);
+    let before = db.check_authority(WAIT).unwrap();
+    let add = |db: &DB| {
+        db.change_membership(
+            before.term,
+            before.membership_index,
+            MembershipChange::AddPeer(learner.clone()),
+            WAIT,
+        )
+    };
+    let error = add(&db).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidArgument, "{error}");
+    assert!(error.to_string().contains(&learner.raft_address), "{error}");
+    assert_eq!(db.check_authority(WAIT).unwrap().peers, before.peers);
+    db.put(b"key", b"after conflict").unwrap();
+    drop(db);
+
+    // Only the caller changes the transaction listener. The original add
+    // must still be valid with exactly the same term, index and peer.
+    drop(next);
+    let db = open_session_founder(&path, &moved, false);
+    drop(endpoint);
+    let added = add(&db).unwrap();
+    assert_eq!(added.group_id, before.group_id);
+    assert_eq!(added.learners, [2]);
+    assert_eq!(added.peers[0].transaction_address, moved);
+    assert_eq!(added.peers[1], learner);
+    assert_eq!(db.get(b"key").unwrap().unwrap(), b"after conflict");
 }
 
 // Only this subprocess sees the requested abort point. The parent requires
@@ -2083,6 +2308,23 @@ fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
         first.put(b"before", point).unwrap();
         let s = add(&first, 2);
         stop(&root, &s, point, true);
+        let data = root.path(2).with_extension("mako");
+        let log = data.join("node/log");
+        let creating = point == "bootstrap.empty";
+        assert_eq!(
+            data.join("ADOPTING").try_exists().unwrap(),
+            creating,
+            "{point}"
+        );
+        assert_eq!(
+            data.join("CREATED").try_exists().unwrap(),
+            !creating,
+            "{point}"
+        );
+        if creating {
+            assert!(!log.join("checkpoints").try_exists().unwrap());
+            assert!(fs::read_dir(log.join("images")).unwrap().next().is_none());
+        }
         first.put(b"suffix", point).unwrap();
         let second = join(&s, &root.path(2), 2);
         caught_up(&first, &second, s.membership_index);

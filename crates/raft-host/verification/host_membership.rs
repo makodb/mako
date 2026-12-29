@@ -179,6 +179,33 @@ pub proof fn removal_and_restart_preserve_durable_authority(s:LState,c:LConstant
 pub open spec fn single_commit(s:LState, value:int) -> LState {
     LState { commit_index:s.log.len() as int + 1, ..proposed(s,LConfChange::NoChange,value) }
 }
+/// A current-term record at the end commits every retained entry before
+/// it, even when the old commit was strictly below the end of the log.
+pub proof fn sole_voter_append_and_commit(s:LState, c:LConstants, value:int)
+    requires s.role is Leader, 0 <= s.commit_index <= s.log.len(),
+        s.config == set![c.my_id], s.outgoing == Set::<int>::empty(),
+    ensures
+        LClientRequest(s,proposed(s,LConfChange::NoChange,value),c,value,Seq::empty()),
+        LAdvanceCommitIndex(proposed(s,LConfChange::NoChange,value),
+            single_commit(s,value),c,s.log.len() as int+1,Seq::empty()),
+        RawActionProducesT(Set::empty(),c.my_id,s,proposed(s,LConfChange::NoChange,value),
+            c,Seq::empty(),None,None),
+        RawActionProducesT(Set::empty(),c.my_id,proposed(s,LConfChange::NoChange,value),
+            single_commit(s,value),c,Seq::empty(),None,None),
+        single_commit(s,value).log.take(s.log.len() as int) == s.log,
+{
+    let append = proposed(s,LConfChange::NoChange,value);
+    let last = s.log.len() as int;
+    let q = replicator_set(append,c,last+1);
+    assert(s.config.len() == 1);
+    assert(q.intersect(s.config) =~= s.config);
+    assert(commit_quorum_ok(append,c,last+1));
+    assert(append.log[last].term == s.current_term);
+    assert(LClientRequest(s,append,c,value,Seq::empty()));
+    assert(LAdvanceCommitIndex(append,single_commit(s,value),c,last+1,Seq::empty()));
+    assert(single_commit(s,value).log.take(last) =~= s.log);
+}
+
 pub proof fn direct_batch_is_append_and_self_commit(s:LState, c:LConstants, value:int)
     requires s.role is Leader, s.log.len() == s.commit_index,
         s.config == set![c.my_id], s.outgoing == Set::<int>::empty(),
@@ -192,22 +219,16 @@ pub proof fn direct_batch_is_append_and_self_commit(s:LState, c:LConstants, valu
             single_commit(s,value),c,Seq::empty(),None,None),
         single_commit(s,value).log.take(s.commit_index) == s.log,
 {
-    let append = proposed(s,LConfChange::NoChange,value);
-    let q = replicator_set(append,c,s.commit_index+1);
-    assert(s.config.len() == 1);
-    assert(q.intersect(s.config) =~= s.config);
-    assert(commit_quorum_ok(append,c,s.commit_index+1));
-    assert(append.log[s.commit_index].term == s.current_term);
-    assert(LClientRequest(s,append,c,value,Seq::empty()));
-    assert(LAdvanceCommitIndex(append,single_commit(s,value),c,s.commit_index+1,Seq::empty()));
-    assert(single_commit(s,value).log.take(s.commit_index) =~= s.log);
+    sole_voter_append_and_commit(s,c,value);
 }
 
 /// Both results of a stop across the atomic add are legal recoveries. The
-/// new authority cannot satisfy the founding guard even with one voter.
+/// driver checks whether membership has ever been shared. An address
+/// change alone need not leave the configuration index at zero.
 pub proof fn handoff_recovery(s:LState, c:LConstants, p:policy::Prefix, q:policy::Prefix,
-    me:u16, learner:u16, value:int, persisted:bool)
-    requires policy::direct_authority(p,me,true,p.term), policy::committed_add(p,q),
+    me:u16, learner:u16, value:int, prior_index:u64, requested:u64, persisted:bool)
+    requires policy::direct_authority(p,me,policy::never_shared(1,true,0,0),p.term),
+        policy::committed_add(p,q),
         c.my_id == me as int, learner != me,
         s.config == set![c.my_id], s.outgoing == Set::<int>::empty(), s.role is Leader,
         s.current_term == p.term, s.has_voted, s.voted_for == p.vote,
@@ -216,8 +237,11 @@ pub proof fn handoff_recovery(s:LState, c:LConstants, p:policy::Prefix, q:policy
         ({
             let after = if persisted {single_commit(s,value)} else {s};
             let saved = if persisted {q} else {p};
-            let index = if persisted {q.commit} else {0u64};
+            let index = if persisted {q.commit} else {prior_index};
             let original = policy::founding(index,1,true,if persisted {1usize} else {0usize},0);
+            let unshared = policy::never_shared(1,true,if persisted {1usize} else {0usize},0);
+            let binding = policy::FirstBinding {unshared,address:true,endpoint:true,
+                published:true,unchanged:true};
             &&& stopped(after).current_term == saved.term
             &&& stopped(after).has_voted && stopped(after).voted_for == saved.vote
             &&& stopped(after).commit_index == saved.commit
@@ -225,7 +249,15 @@ pub proof fn handoff_recovery(s:LState, c:LConstants, p:policy::Prefix, q:policy
             &&& stopped(after).log.take(s.commit_index) == s.log
             &&& stopped(after).config == s.config
             &&& !stopped(after).config.contains(learner as int)
-            &&& (policy::direct_authority(saved,me,original,p.term) <==> !persisted)
+            &&& (policy::direct_authority(saved,me,original,p.term) <==> !persisted && prior_index == 0)
+            &&& (policy::direct_authority(saved,me,unshared,p.term) <==> !persisted)
+            &&& (policy::first_binding(binding) <==> !persisted)
+            &&& (policy::current_first_request(true,true,index,requested)
+                && policy::first_binding(binding) <==> !persisted && requested == prior_index)
+            &&& (policy::first_binding(policy::FirstBinding {published:false,unchanged:false,..binding})
+                <==> !persisted)
+            &&& !policy::first_binding(policy::FirstBinding {unchanged:false,..binding})
+            &&& !policy::direct_authority(saved,me,policy::never_shared(1,true,0,1),p.term)
             &&& LStepAside(after,stopped(after),c,Seq::empty())
         }),
 {
@@ -243,6 +275,23 @@ pub open spec fn elected(s:LState,c:LConstants) -> LState {
     LState {role:LServerRole::Leader,match_index:Map::empty(),next_index:Map::empty(),
         ..campaign(s,c)}
 }
+pub proof fn sole_voter_election(s:LState,c:LConstants)
+    requires s.role is Follower, s.config == set![c.my_id], s.outgoing == Set::<int>::empty(),
+    ensures
+        exists|sent:Seq<LRaftMessage>| LTimeout(s,campaign(s,c),c,sent),
+        LBecomeLeader(campaign(s,c),elected(s,c),c,Seq::empty()),
+        RawActionProducesT(Set::empty(),c.my_id,campaign(s,c),elected(s,c),c,Seq::empty(),None,None),
+{
+    let sent = seq![LRaftMessage::RequestVote {term:s.current_term+1,candidate:c.my_id,
+        last_log_index:s.log.len() as int,
+        last_log_term:if s.log.len() == 0 {0int} else {s.log[s.log.len()-1].term}}];
+    assert(LTimeout(s,campaign(s,c),c,sent));
+    assert(s.config.len() == 1);
+    assert(campaign(s,c).votes_granted.intersect(s.config) =~= s.config);
+    assert(election_quorum_ok(campaign(s,c)));
+    assert(LBecomeLeader(campaign(s,c),elected(s,c),c,Seq::empty()));
+}
+
 pub proof fn sole_voter_campaign_preserves_handoff(s:LState,c:LConstants,noop:int)
     requires s.role is Follower, s.config == set![c.my_id], s.outgoing == Set::<int>::empty(),
         s.commit_index == s.log.len(),
@@ -259,16 +308,78 @@ pub proof fn sole_voter_campaign_preserves_handoff(s:LState,c:LConstants,noop:in
             &&& stopped(next).voted_for == next.voted_for && stopped(next).has_voted
         }),
 {
-    let sent = seq![LRaftMessage::RequestVote {term:s.current_term+1,candidate:c.my_id,
-        last_log_index:s.log.len() as int,
-        last_log_term:if s.log.len() == 0 {0int} else {s.log[s.log.len()-1].term}}];
-    assert(LTimeout(s,campaign(s,c),c,sent));
-    assert(s.config.len() == 1);
-    assert(campaign(s,c).votes_granted.intersect(s.config) =~= s.config);
-    assert(election_quorum_ok(campaign(s,c)));
-    assert(LBecomeLeader(campaign(s,c),elected(s,c),c,Seq::empty()));
+    sole_voter_election(s,c);
     direct_batch_is_append_and_self_commit(elected(s,c),c,noop);
     removal_and_restart_preserve_durable_authority(single_commit(elected(s,c),noop),c);
+}
+
+/// A move changes addresses only. The host scans the entire uncommitted
+/// suffix for membership records, including learner changes that project to
+/// NoChange. The single durable batch represents a fresh election followed
+/// by append and self-commit. A stop can recover either side of that batch.
+pub proof fn readdress_recovery(s:LState,c:LConstants,p:policy::Prefix,q:policy::Prefix,
+    me:u16,removed:usize,records:Seq<bool>,value:int,persisted:bool)
+    requires
+        me != u16::MAX, c.my_id == me as int, policy::self_elected(p,q,me),
+        s.role is Follower, s.config == set![c.my_id], s.outgoing == Set::<int>::empty(),
+        s.current_term == p.term, s.has_voted == (p.vote != u16::MAX),
+        s.has_voted ==> s.voted_for == p.vote,
+        s.commit_index == p.commit, s.log.len() == p.last,
+        0 <= s.conf_index <= s.commit_index <= s.log.len(),
+        committed_confs_applied(s), log_mapping(s,records),
+        forall|i:int| s.commit_index <= i < records.len() ==> !records[i],
+    ensures
+        confs_applied(s),
+        exists|sent:Seq<LRaftMessage>| LTimeout(s,campaign(s,c),c,sent)
+            && RawActionProducesT(Set::empty(),c.my_id,s,campaign(s,c),c,sent,None,None),
+        RawActionProducesT(Set::empty(),c.my_id,campaign(s,c),elected(s,c),c,Seq::empty(),None,None),
+        ({
+            let leader = elected(s,c);
+            let appended = proposed(leader,LConfChange::NoChange,value);
+            let next = single_commit(leader,value);
+            let after = if persisted {next} else {s};
+            let saved = if persisted {q} else {p};
+            let unshared = policy::never_shared(1,true,0,removed);
+            let binding = policy::FirstBinding {unshared,address:true,endpoint:true,
+                published:true,unchanged:true};
+            &&& LBecomeLeader(campaign(s,c),leader,c,Seq::empty())
+            &&& LClientRequest(leader,appended,c,value,Seq::empty())
+            &&& RawActionProducesT(Set::empty(),c.my_id,leader,appended,c,Seq::empty(),None,None)
+            &&& RawActionProducesT(Set::empty(),c.my_id,appended,next,c,Seq::empty(),None,None)
+            &&& LAdvanceCommitIndex(appended,next,c,q.commit as int,Seq::empty())
+            &&& confs_applied(next)
+            &&& next.log[p.last as int] == (LLogEntry {term:q.term as int,value,change:LConfChange::NoChange})
+            &&& q.term > p.term && q.commit == p.last + 1
+            &&& stopped(after).log.take(p.last as int) == s.log
+            &&& stopped(after).log.len() == saved.last && stopped(after).commit_index == saved.commit
+            &&& stopped(after).current_term == saved.term
+            &&& stopped(after).has_voted == (saved.vote != u16::MAX)
+            &&& (stopped(after).has_voted ==> stopped(after).voted_for == saved.vote)
+            &&& stopped(after).config == s.config && stopped(after).outgoing == s.outgoing
+            &&& LStepAside(after,stopped(after),c,Seq::empty())
+            &&& !policy::founding(q.commit,1,true,0,removed)
+            &&& (policy::direct_authority(q,me,unshared,q.term) <==> removed == 0)
+            &&& (policy::first_binding(binding) <==> removed == 0)
+            &&& policy::current_first_request(true,true,q.commit,q.commit)
+            &&& (forall|old:u64| old <= p.commit ==>
+                !policy::current_first_request(true,true,q.commit,old))
+            &&& !policy::first_binding(policy::FirstBinding {unchanged:false,..binding})
+        }),
+{
+    pending_scan_establishes_configuration_serialization(s,records);
+    sole_voter_election(s,c);
+    assert(timeout_ok(s,c));
+    let sent = choose|sent:Seq<LRaftMessage>| LTimeout(s,campaign(s,c),c,sent);
+    assert(RawActionProducesT(Set::empty(),c.my_id,s,campaign(s,c),c,sent,None,None));
+    sole_voter_append_and_commit(elected(s,c),c,value);
+    let next = single_commit(elected(s,c),value);
+    assert forall|i:int| next.conf_index < i <= next.log.len()
+        implies !#[trigger] conf_entry_at(next,i) by {
+        if i <= s.log.len() { assert(!conf_entry_at(s,i)); }
+    }
+    assert(s.log.take(p.last as int) =~= s.log);
+    removal_and_restart_preserve_durable_authority(
+        if persisted {next} else {s},c);
 }
 
 /// A complete, addressed snapshot is the only transition out of the empty

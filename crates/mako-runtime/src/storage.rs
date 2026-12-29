@@ -85,14 +85,14 @@ pub struct Store {
     pub(crate) raft: OnceLock<raft_host::Host>,
     #[cfg(feature = "logging")]
     pub(crate) local: OnceLock<Arc<crate::log::Log<crate::log::Mode>>>,
+    // A first add takes this before pausing coordinators and holds it
+    // through replay, even if the caller times out. Cleanup never needs it.
+    #[cfg(feature = "logging")]
+    pub(crate) journal_owner: RwLock<()>,
     // Pause new coordinators during a history advance or the first add.
     // Protected participants must still be able to finish their log operations.
     #[cfg(feature = "logging")]
     pub(crate) coordinators: RwLock<()>,
-    // Only the first add transfers leadership checks between drivers.
-    // A history cutoff pauses new transactions without changing authority.
-    #[cfg(feature = "logging")]
-    pub(crate) authority_checks: RwLock<()>,
     pub(crate) history: Arc<crate::history::Registry>,
     pub database: sto::Database,
     pub owner: u32,
@@ -134,9 +134,9 @@ impl Store {
             #[cfg(feature = "logging")]
             local: OnceLock::new(),
             #[cfg(feature = "logging")]
-            coordinators: RwLock::new(()),
+            journal_owner: RwLock::new(()),
             #[cfg(feature = "logging")]
-            authority_checks: RwLock::new(()),
+            coordinators: RwLock::new(()),
             database,
             history: Arc::default(),
             owner,

@@ -1,8 +1,30 @@
 //! Fault injection at the peer worker, outside the group and application loops.
-//! Only built by the protocol suite.
+//! Only built by the protocol and storage integration suites.
 use crate::{wire::Request, Host, Position};
 use parking_lot::Mutex;
 use std::sync::Arc;
+
+// An embedded client has no Host handle. Scope each one-shot pause to the
+// assigned group and recipient, and release the lock before blocking a sender.
+type FileHook = Box<dyn FnOnce(u64) + Send>;
+static FILE_HOOKS: Mutex<std::collections::BTreeMap<(u64, u16), FileHook>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+/// Pause the sender after the recipient acknowledges the first nonempty
+/// file following the manifest. The callback receives the checkpoint index.
+pub fn after_snapshot_file(group: u64, recipient: u16, hook: impl FnOnce(u64) + Send + 'static) {
+    assert!(FILE_HOOKS
+        .lock()
+        .insert((group, recipient), Box::new(hook))
+        .is_none());
+}
+
+pub(crate) fn file_sent(group: u64, recipient: u16, index: u64) {
+    let hook = FILE_HOOKS.lock().remove(&(group, recipient));
+    if let Some(hook) = hook {
+        hook(index);
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum ReplicationRpc {

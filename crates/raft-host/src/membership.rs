@@ -30,7 +30,7 @@ impl Peer {
             return Err("missing membership address".into());
         }
         if self.address == self.endpoint {
-            return Err("duplicate membership address".into());
+            return Err(format!("duplicate membership address {}", self.address));
         }
         Ok(())
     }
@@ -68,6 +68,21 @@ impl Membership {
 
     pub(crate) fn peers(&self) -> impl Iterator<Item = &Peer> {
         self.voters.iter().chain(&self.learners)
+    }
+
+    /// Compare the advertised pair with committed membership. A caller
+    /// supplying only a Raft address keeps its saved transaction endpoint.
+    pub(crate) fn address_change(&self, cfg: &crate::Config) -> Option<(&Peer, Peer)> {
+        let saved = self.peers().find(|p| p.id == cfg.node)?;
+        let mut owner = cfg.advertised()?;
+        if owner.endpoint.is_empty() {
+            owner.endpoint = saved.endpoint.clone();
+        }
+        // Inspection normalizes a copy of the caller's config. An alias of
+        // the saved pair must not count as a move. Invalid input still has
+        // to pass the normal open and readdress checks.
+        let unchanged = owner.normalize().is_ok() && owner == *saved;
+        (!unchanged).then_some((saved, owner))
     }
 
     pub(crate) fn original(&self, node: u16) -> bool {
@@ -123,7 +138,7 @@ impl Membership {
                     return Err("noncanonical membership address".into());
                 }
                 if !addresses.insert(address) {
-                    return Err("duplicate membership address".into());
+                    return Err(format!("duplicate membership address {address}"));
                 }
             }
         }
@@ -189,9 +204,14 @@ impl Membership {
         learner: Peer,
     ) -> Result<Self, String> {
         owner.normalize()?;
-        if !self.unshared(owner.id) || owner.address.is_empty() || owner.endpoint.is_empty()
-            || (!self.voters[0].address.is_empty() && self.voters[0] != owner)
-        {
+        let saved = self.voters.first();
+        if !crate::membership_core::may_bind_first(crate::membership_core::FirstBinding {
+            unshared: self.unshared(owner.id),
+            address: !owner.address.is_empty(),
+            endpoint: !owner.endpoint.is_empty(),
+            published: saved.is_some_and(|p| !p.address.is_empty()),
+            unchanged: saved == Some(&owner),
+        }) {
             return Err("cannot rebind a published member".into());
         }
         Self::bootstrap(vec![owner])?.change(index, &MembershipChange::AddLearner(learner))
@@ -265,6 +285,19 @@ mod tests {
         original.address = "127.0.0.1:012001".into();
         let saved = Membership::bootstrap(vec![original]).unwrap();
         assert_eq!(saved.voters, [peer(1)]);
+        let mut alias = peer(1);
+        alias.address = "127.0.0.1:012001".into();
+        alias.endpoint = "127.0.0.1:013001".into();
+        let config = crate::Config {
+            node: 1,
+            peers: vec![alias.clone()],
+            ..Default::default()
+        };
+        assert!(saved.address_change(&config).is_none());
+        assert_eq!(
+            saved.first_learner(7, alias, peer(2)).unwrap().voters,
+            saved.voters
+        );
         let mut added = peer(2);
         added.endpoint = "127.0.0.1:013002".into();
         let changed = saved

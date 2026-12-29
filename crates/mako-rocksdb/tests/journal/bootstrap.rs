@@ -150,6 +150,14 @@ fn child() {
     let Some(root) = std::env::var_os(ROOT) else {
         return;
     };
+    if std::env::var_os("STO_ROCKS_ADOPTION_CRASH").is_some() {
+        // A normal exit can return 86 while also running RocksDB destructors.
+        extern "C" fn unexpected_exit_handler() {
+            std::process::abort();
+        }
+        // SAFETY: the callback lives for the process and cannot unwind.
+        assert_eq!(unsafe { libc::atexit(unexpected_exit_handler) }, 0);
+    }
     let replica = std::env::var(REPLICA).ok().map(|saved| {
         type Peers = Vec<(u16, String, String)>;
         let (group_id, replica_id, initial_voters, peers): (u64, u16, Vec<u16>, Peers) =

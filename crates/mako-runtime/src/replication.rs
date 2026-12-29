@@ -196,11 +196,23 @@ impl Report {
                     if peer.id == *id {
                         return Err(invalid("server ID already exists"));
                     }
-                    if [&peer.address, &peer.endpoint]
-                        .iter()
-                        .any(|a| *a == raft || *a == endpoint)
+                    for (service, address) in
+                        [("Raft", &peer.address), ("transactions", &peer.endpoint)]
                     {
-                        return Err(invalid("duplicate membership address"));
+                        if address == raft || address == endpoint {
+                            let owner = if self.voters.len() == 1
+                                && self.learners.is_empty()
+                                && self.removed.is_empty()
+                            {
+                                "founder"
+                            } else {
+                                "server"
+                            };
+                            return Err(invalid(&format!(
+                                "duplicate membership address {address} used by {owner} {} for {service}",
+                                peer.id
+                            )));
+                        }
                     }
                 }
             }
@@ -361,7 +373,7 @@ pub(crate) fn confirm_leader(
                 "replica cannot confirm current leadership",
             ))
         };
-        let Some(_guard) = store.authority_checks.try_read() else {
+        let Some(_guard) = store.journal_owner.try_read() else {
             return refused();
         };
         if timeout_ms == 0 || !eligible(&store.replica_status()) {

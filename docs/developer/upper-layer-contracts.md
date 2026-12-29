@@ -396,6 +396,10 @@ The storage adapters implement these publications in order.
    checks the data generation as well as physical families. Each batch that
    changes rows advances the generation, which survives the removal of the
    last tombstone. The physical check covers native seeds at generation one.
+   When the log adapter receives separate working tables, check them before
+   creating the backing directory or binding either identity. Check persistent
+   working data by the same rule. For Masstree, scan the same rows that an
+   initial export would copy, including timestamped deletes.
 3. Under the journal lease, a sole founder confirms the recorded random
    group ID in `.log.allocating` by file sync, rename and parent sync.
    This binds the startup setting, server, seed, durability and data ID.
@@ -415,6 +419,13 @@ The storage adapters implement these publications in order.
    sync the controller. Only after completion may a founder persist a
    changed address or a Raft driver begin ordinary operation. The initial
    roster remains binding until Raft commits a membership change.
+
+For a move, check the application position against the old committed prefix
+before appending the address change. Committing a retained suffix must never
+make an application that was ahead of the journal look valid. For a managed
+shard, read the manager's registry under the data and journal leases. A pending
+replica change for this shard reserves the saved membership index. Refuse the
+move with `Busy` so the same request can finish at the saved addresses.
 
 For a shared journal, first rename a synced `GROUP.next` to `GROUP.creating`
 and sync the root under the group lock. The intent pins the actual group ID,
@@ -841,6 +852,8 @@ adapter into a verified function.
 |---|---|
 | `new`, `set_identity`, initial `configure` | `membership_coupling::fresh_image`, `initial_configuration_refines` |
 | `append_local`, membership proposal policy | `concrete_append_refines`, host `admitted_proposal_refines`; current-term commit and one pending voter change |
+| Move of a sole voter | `readdress_recovery` follows the election, keeps the entire log including any uncommitted commands, and commits the new address entry under one vote. The pending scan excludes an unresolved membership entry |
+| First learner on the direct path | `handoff_recovery`, `may_request_first` and `may_bind_first` require a healthy sole leader with no learners or removed members. The request must name the current membership index even after a move. Both addresses are required and a published pair must match |
 | `request_vote_effect` through both dispatch entry points | `concrete_vote_refines`; durable term/vote, candidate-log check and exact reply |
 | `start_election`, `election_settle` | `election_refinement`; distinct permanent-ID grants, winning quorum, higher-term or failed settlement |
 | `append_entries_effect`, `append_scan::first_conflict` | `concrete_batch_refines`, `concrete_empty_or_rejected`; contiguous payloads, committed-prefix preservation and bounded acknowledgement |
@@ -867,6 +880,13 @@ even if it persisted an inherited prefix and an election no-op. The leader
 halves the entry count of a multi-entry voter batch on pressure. A successful
 retry can then confirm the election entry independently of a later write.
 Learners may receive log data but do not count in voter quorums.
+
+The receiver finishes local creation before starting its listener. Before
+publishing the first checkpoint, both sender and receiver sync the generation,
+the `checkpoints` directory and the journal root that names it. The base and
+its `images` directory are created under the staged journal root, which is
+synced before publication. Growth tests pause an acknowledged file transfer,
+commit a write on the leader, then require the learner to replay past the cut.
 
 The remaining boundary contracts are explicit:
 

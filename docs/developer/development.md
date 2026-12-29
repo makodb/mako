@@ -117,6 +117,14 @@ the manager, so they keep the selected instrumentation and work with nightly's
 per-package output directories. They must not guess an uninstrumented executable
 from another build tree.
 
+Crash tests that stop a child with a live RocksDB handle must skip native
+exit handlers. The adoption hook uses `signal_hook::low_level::exit(86)`.
+The Raft store WAL fixtures use the same call with status zero. Ordinary
+process exit can destroy C++ globals while RocksDB workers still use them.
+The bootstrap and WAL fixtures register a test callback with `atexit` that
+aborts the child if it runs, so even an otherwise successful exit fails the test.
+Keep this shortcut in test builds and close the database on normal shutdown.
+
 For distributed transaction, sharding and migration work, use:
 
 ```sh

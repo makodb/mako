@@ -1037,6 +1037,61 @@ fn new_learner_checks_the_actual_rows_in_every_table() {
     }
 }
 
+#[test]
+fn empty_backing_cannot_hide_preloaded_learner_rows() {
+    for deleted in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let log = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
+        let engine = mako_storage_rocksdb::database(root.join("engine"), 0, true).unwrap();
+        let working = engine.persistent().unwrap();
+        let store = Store::with_engine(0, false, log.clone(), engine).unwrap();
+        {
+            let mut worker = store.database.worker().unwrap();
+            let table = store
+                .open(
+                    &mut worker,
+                    wire::TableKey {
+                        table: 1,
+                        warehouse: 0,
+                    },
+                    1,
+                )
+                .unwrap();
+            worker
+                .replay(
+                    &table.tree,
+                    b"row",
+                    (!deleted).then_some(b"value".as_slice()),
+                    crate::application::tests::transaction().commit_time,
+                )
+                .unwrap();
+            assert_eq!(table.tree.is_empty(), deleted);
+        }
+        let rows = working.page(1, None, 1).unwrap().rows;
+        assert_eq!(rows.len(), 1);
+        let backing = mako_storage_rocksdb::backing(root.join("data"), 0, true).unwrap();
+        let marker = root.join("data.mako/ADOPTING");
+        let before = std::fs::read(&marker).unwrap();
+        let error = log
+            .start_materialized(
+                learner(root),
+                &store,
+                schema(),
+                b"rows".to_vec(),
+                backing.clone(),
+                Default::default(),
+            )
+            .expect_err("empty backing hid a preloaded working image");
+        assert_eq!(error.code, ErrorCode::Invalid, "{error}");
+        assert!(error.message.contains("empty"), "{error}");
+        assert_eq!(std::fs::read(marker).unwrap(), before);
+        assert!(!root.join("log").exists() && !root.join(".log.lock").exists());
+        assert_eq!(working.page(1, None, 1).unwrap().rows, rows);
+        assert!(!backing.has_rows().unwrap());
+    }
+}
+
 #[cfg(feature = "masstree-engine")]
 #[test]
 fn new_learner_cannot_import_a_nonempty_working_image() {
@@ -1067,6 +1122,9 @@ fn new_learner_cannot_import_a_nonempty_working_image() {
         tx.put(&table.tree, b"row", b"value").unwrap();
         tx.commit().unwrap();
     }
+    let marker = root.join("data.mako/ADOPTING");
+    let before = std::fs::read(&marker).unwrap();
+    let tables = application.table_ids().unwrap();
     let error = log
         .start_materialized(
             learner(root),
@@ -1078,10 +1136,99 @@ fn new_learner_cannot_import_a_nonempty_working_image() {
         )
         .expect_err("learner imported a seed");
     assert!(error.message.contains("empty"), "{error}");
-    assert!(!root.join("log").exists());
+    assert!(!root.join("log").exists() && !root.join(".log.lock").exists());
+    assert_eq!(std::fs::read(marker).unwrap(), before);
+    assert_eq!(application.table_ids().unwrap(), tables);
     if application.table_ids().unwrap().contains(&1) {
         assert!(application.page(1, None, 1).unwrap().rows.is_empty());
     }
+}
+
+#[cfg(feature = "masstree-engine")]
+#[test]
+fn empty_learner_can_keep_the_callers_loader_attached() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let log = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
+    let store = Store::with_engine(
+        0,
+        false,
+        log.clone(),
+        mako_storage_masstree::database().unwrap(),
+    )
+    .unwrap();
+    // A loader can still be attached after preparing the tables. It owns
+    // the only worker slot on this thread, just as for a founding server.
+    let mut worker = store.database.worker().unwrap();
+    let table = store
+        .open(
+            &mut worker,
+            wire::TableKey {
+                table: 1,
+                warehouse: 0,
+            },
+            1,
+        )
+        .unwrap();
+    log.start_engine(learner(root), &store, schema(), b"rows".to_vec())
+        .unwrap();
+    assert!(log.host().unwrap().status().awaiting_snapshot);
+    assert!(worker
+        .checkpoint_page(&table.tree, None, 1)
+        .unwrap()
+        .rows
+        .is_empty());
+}
+
+#[cfg(feature = "masstree-engine")]
+#[test]
+fn learner_checks_timed_deletes_before_creating_implicit_backing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let log = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
+    let store = Store::with_engine(
+        0,
+        false,
+        log.clone(),
+        mako_storage_masstree::database().unwrap(),
+    )
+    .unwrap();
+    {
+        let mut worker = store.database.worker().unwrap();
+        let table = store
+            .open(
+                &mut worker,
+                wire::TableKey {
+                    table: 1,
+                    warehouse: 0,
+                },
+                1,
+            )
+            .unwrap();
+        worker
+            .replay(
+                &table.tree,
+                b"deleted",
+                None,
+                crate::application::tests::transaction().commit_time,
+            )
+            .unwrap();
+        assert!(table.tree.is_empty());
+        assert_eq!(
+            worker
+                .checkpoint_page(&table.tree, None, 1)
+                .unwrap()
+                .rows
+                .len(),
+            1
+        );
+    }
+    let error = log
+        .start_engine(learner(root), &store, schema(), b"rows".to_vec())
+        .expect_err("learner accepted a working tombstone");
+    assert_eq!(error.code, ErrorCode::Invalid, "{error}");
+    assert!(error.message.contains("empty"), "{error}");
+    assert!(files(root).is_empty(), "learner created a backing or log");
 }
 
 #[test]

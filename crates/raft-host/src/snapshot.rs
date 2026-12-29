@@ -633,6 +633,10 @@ fn sync_tree(directory: &Path) -> Result<(), String> {
     sync_dir(directory)
 }
 fn sync_dir(path: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    if FAIL_SYNC.with_borrow(|failure| failure.as_deref() == Some(path)) {
+        return Err("injected checkpoint directory sync failure".into());
+    }
     File::open(path).map_err(err)?.sync_all().map_err(err)
 }
 fn err(e: impl std::fmt::Display) -> String {
@@ -669,6 +673,7 @@ fn inventory(
 #[cfg(test)]
 thread_local! {
     pub(crate) static VALIDATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FAIL_SYNC: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -756,6 +761,56 @@ mod tests {
         incoming.chunk(MANIFEST.into(), 0, &bytes, true).unwrap();
         incoming
     }
+
+    #[test]
+    fn first_checkpoint_needs_both_parent_syncs_on_sender_and_receiver() {
+        let machine = crate::offline::tests::Machine::default();
+        let at = Position { index: 1, term: 1 };
+        machine.apply(at, Some(b"rows")).unwrap();
+        let members = Membership::bootstrap(vec![crate::Peer {
+            id: 1,
+            address: "127.0.0.1:1".into(),
+            endpoint: String::new(),
+        }])
+        .unwrap();
+        let local = |root: &Path| {
+            freeze(root, 9, at, &machine, &members, [0; 32], Default::default())
+                .unwrap()
+                .finish(&machine)
+        };
+        let source = Directory::new();
+        let image = local(&source.0).unwrap();
+        let receive = |root: &Path| {
+            let mut copy = Incoming::begin(root, 9, at, image.reference.digest).unwrap();
+            for name in [MANIFEST, MEMBERSHIP, "state"] {
+                let bytes = fs::read(image.directory.join(name)).unwrap();
+                copy.chunk(name.into(), 0, &bytes, true).unwrap();
+            }
+            copy.finish(&machine, |_, seen| *seen == members)
+        };
+        for incoming in [false, true] {
+            for parent in ["checkpoints", ""] {
+                let root = Directory::new();
+                FAIL_SYNC.set(Some(root.0.join(parent)));
+                let result = if incoming {
+                    receive(&root.0)
+                } else {
+                    local(&root.0).map(Some)
+                };
+                FAIL_SYNC.set(None);
+                assert_eq!(
+                    result.err().as_deref(),
+                    Some("injected checkpoint directory sync failure")
+                );
+                assert!(fs::read_dir(root.0.join("checkpoints"))
+                    .unwrap()
+                    .next()
+                    .is_none());
+                assert!(receive(&root.0).unwrap().unwrap().validate().is_ok());
+            }
+        }
+    }
+
     #[test]
     fn abandoned_transfers_reclaim_their_private_files() {
         let root = Directory::new();

@@ -159,18 +159,15 @@ impl Opened {
     /// Save the addresses given to this open before anything listens on them.
     /// The record is a normal committed configuration, so a crash leaves
     /// either the old pair or the new one, and a checkpoint retains it.
-    pub fn readdress(&mut self, cfg: &Config) -> Result<(), HostError> {
+    pub fn readdress(
+        &mut self,
+        cfg: &Config,
+        machine: &dyn crate::StateMachine,
+    ) -> Result<(), HostError> {
         let membership = &self.checked.membership;
-        let saved = membership.peers().find(|p| p.id == cfg.node);
-        let (Some(mut owner), Some(saved)) = (cfg.advertised(), saved) else {
+        let Some((saved, owner)) = membership.address_change(cfg) else {
             return Ok(());
         };
-        if owner.endpoint.is_empty() {
-            owner.endpoint = saved.endpoint.clone();
-        }
-        if owner == *saved {
-            return Ok(());
-        }
         let state = &self.log.journal.state;
         let tail = (state.hard.commit - state.snap_index) as usize;
         let pending = state.entries[tail..].iter().any(|(_, bytes)| bytes.first() == Some(&2));
@@ -182,6 +179,9 @@ impl Opened {
             while it is alone. In a larger group add a replacement server, then remove this one",
             saved.id, saved.address, saved.endpoint,
         )))?;
+        // The move commits the retained tail and one new entry. Compare
+        // the application with the original commit before saving either.
+        self.checked.check_position(state, machine)?;
         let position = Position { index: next.commit, term: next.term };
         let members = membership.readdress(position.index, owner).map_err(HostError::Unavailable)?;
         membership.successor(&members, position).map_err(HostError::Corruption)?;
@@ -832,7 +832,24 @@ mod tests {
             cfg.peers = vec![peer(1, 13)];
             let mut opened = Opened::open(&cfg, &crate::JournalPlacement::Local, None).unwrap();
             let before = opened.log.journal.sequence;
-            let result = opened.readdress(&cfg);
+            if !membership_in_tail {
+                // Even an application matching the retained command exactly
+                // has applied too much if that command was never committed.
+                use crate::StateMachine;
+                let ahead = crate::offline::tests::Machine::default();
+                ahead.apply(Position { index: 1, term: 3 }, None).unwrap();
+                ahead
+                    .apply(Position { index: 2, term: 3 }, Some(b"written"))
+                    .unwrap();
+                assert!(matches!(
+                    opened.readdress(&cfg, &ahead),
+                    Err(HostError::Corruption(_))
+                ));
+                assert_eq!(opened.log.journal.sequence, before);
+                assert_eq!(opened.checked.membership.voters, [peer(1, 11)]);
+            }
+            let machine = crate::offline::tests::Machine::default();
+            let result = opened.readdress(&cfg, &machine);
             if membership_in_tail {
                 assert!(matches!(&result, Err(HostError::Unavailable(e)) if e.contains("127.0.0.1:11")), "{result:?}");
                 assert_eq!(opened.log.journal.sequence, before);
@@ -843,7 +860,7 @@ mod tests {
             // The vote of term 4 belongs to another server and stays binding.
             let hard = opened.log.journal.state.hard;
             assert_eq!((hard.term, hard.vote, hard.commit, opened.log.journal.state.last()), (5, 1, last + 1, last + 1));
-            opened.readdress(&cfg).unwrap();
+            opened.readdress(&cfg, &machine).unwrap();
             assert_eq!(opened.log.journal.sequence, before + 1);
             drop(opened);
             cfg.peers = vec![peer(9, 19)];
