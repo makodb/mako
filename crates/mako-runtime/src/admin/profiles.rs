@@ -44,7 +44,14 @@ impl Profile {
     }
 }
 pub fn endpoint(value: &str) -> Result<(), Failure> {
-    if crate::manager::registry::valid_endpoint(value) {
+    // A connection profile may resolve a manager name. No DNS name is
+    // accepted for a server published in a membership or registry request.
+    if value.len() <= 512
+        && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+        && value.rsplit_once(':').is_some_and(|(host, port)| {
+            !host.is_empty() && port.parse::<u16>().is_ok_and(|p| p != 0)
+        })
+    {
         Ok(())
     } else {
         Err(Failure::usage(format!("invalid endpoint: {value}")))

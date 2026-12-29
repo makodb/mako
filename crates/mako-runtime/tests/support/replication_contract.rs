@@ -413,6 +413,92 @@ fn lost_quorum_before_prepare_never_installs_and_rejects_new_admission() {
     drop(worker);
 }
 
+#[cfg(feature = "test-hooks")]
+#[test]
+fn discovery_requires_fresh_authority_and_status_expires_without_contact() {
+    use mako_runtime::receiver::RunningShard;
+    use sto_core::protocol::contracts::CommitLog;
+    let root = tempfile::tempdir().unwrap();
+    let peers = peers(3);
+    let replicas: Vec<_> = (1..=3)
+        .map(|id| {
+            Replica::start(
+                &root.path().join(format!("rows-{id}")),
+                config(root.path(), id, &peers, true),
+            )
+        })
+        .collect();
+    let network = Arc::new(Network::default());
+    let servers: Vec<_> = replicas
+        .iter()
+        .map(|replica| {
+            RunningShard::start(
+                replica.store.clone(),
+                network.clone(),
+                "127.0.0.1:0",
+                1,
+                1,
+                16,
+            )
+            .unwrap()
+        })
+        .collect();
+    let host = |i: usize| replicas[i].log.host().unwrap();
+    let current = || (0..3).find(|&i| host(i).status().is_leader);
+    wait(|| current().is_some());
+    let old = current().unwrap();
+    let stale = servers[old].address().to_owned();
+    host(old)
+        .read_barrier(host(old).status().term, Duration::from_secs(5))
+        .unwrap();
+    host(old).set_isolated(true);
+    // Even within the grace period for status, a cached leader bit is insufficient.
+    let only_old = ReplicaSet {
+        group: 37,
+        endpoints: vec![stale.clone()],
+    };
+    assert!(network
+        .find_leader(0, &only_old, Duration::from_millis(200))
+        .is_err());
+    let others: Vec<_> = (0..3).filter(|&i| i != old).collect();
+    wait(|| others.iter().any(|&i| host(i).status().is_leader));
+    let new = *others
+        .iter()
+        .find(|&&i| host(i).status().is_leader)
+        .unwrap();
+    let both = ReplicaSet {
+        group: 37,
+        endpoints: vec![stale, servers[new].address().into()],
+    };
+    assert_eq!(
+        network
+            .find_leader(0, &both, Duration::from_secs(3))
+            .unwrap(),
+        servers[new].address()
+    );
+    wait(|| !replicas[old].log.replica_status(0).healthy);
+    assert!(!replicas[old].log.ready());
+    assert!(replicas[old]
+        .log
+        .replica_status(0)
+        .stalled
+        .unwrap()
+        .contains("majority"));
+    host(old).set_isolated(false);
+    wait(|| replicas[old].log.ready() && !host(old).status().is_leader);
+    host(old).set_isolated(true);
+    wait(|| !replicas[old].log.replica_status(0).healthy);
+    assert!(!replicas[old].log.ready());
+    assert!(replicas[old]
+        .log
+        .replica_status(0)
+        .stalled
+        .unwrap()
+        .contains("leader"));
+    host(old).set_isolated(false);
+    wait(|| replicas[old].log.ready() && replicas[old].log.replica_status(0).healthy);
+}
+
 #[test]
 fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     use mako_runtime::{gateway, gateway_client::GatewayClient, receiver::RunningShard};

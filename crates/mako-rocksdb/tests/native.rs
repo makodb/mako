@@ -850,7 +850,8 @@ fn adopted_raft_seed_survives_engine_reopen() {
 }
 fn adopted_reopen(raft: bool) {
     let root = Directory::new();
-    let peers = BTreeMap::from([(0, "127.0.0.1:0".into())]);
+    // The helper supplies this socket as both a bind and a peer address.
+    let peers = BTreeMap::from([(0, addresses(1).remove(0))]);
     let cfg = config(&root.0, 0, &peers, false, raft);
     let EngineConfig::RocksDb { directory, .. } = &cfg.engine else {
         unreachable!()

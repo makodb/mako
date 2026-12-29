@@ -66,8 +66,36 @@ If the new voter knows about the promotion but lacks the write, the old voter
 will reject its vote request. Freezing the confirmation target at the switch
 covers this case without requiring the learner to match a moving tip.
 
-On a managed replica, status reads use a separate bounded worker and the
-same fresh Raft read barrier. An observation advertising a configuration
+Ordinary `Host::status()` and `Message::ReplicaStatus` read a published value
+without waiting for I/O or quorum. Embedded status reads a single host
+publication so snapshot progress and health agree even as installation
+finishes. It checks the log and shard failure flags separately, without
+taking the application lock. The reader computes `contact_age_ms` from
+a private monotonic timestamp, so a blocked writer cannot freeze a healthy
+report. A follower or learner records contact on authoritative AppendEntries
+or validated snapshot traffic, timed from receipt. Changing terms, voting or
+resetting an election timer cannot renew it. A leader uses a won election or
+a newly confirmed current-term voting round, timed from the start of the
+request. An old match index, a learner reply or the promotion confirmation
+count cannot renew it. A sole voting leader already has a majority.
+
+After three configured election timeouts without contact, `contact_expired`
+sets `healthy()` false and `stalled` identifies the missing leader or majority.
+The initial grace period starts at group startup. There is no age before
+first contact. Installation, storage failure and known removal independently
+prevent a healthy report. Contact expiry does not change the Raft role or
+establish a lease. The runtime's process health poll still reports storage
+failures separately. A temporary partition must allow the process to stay
+up, receive new heartbeats and recover.
+
+The first add excludes `check_authority` and `ConfirmLeader` while the
+direct writer hands the journal to Raft. The worker keeps that exclusion
+until it settles ownership, even if the caller times out. Both a handoff
+and a history advance can pause new coordinators. A history advance leaves
+the driver in place and can still allow a fresh leadership check.
+
+On a managed replica, authoritative membership queries use a separate
+bounded worker and a fresh Raft read barrier. An observation advertising a configuration
 newer than the barrier is retried. A manager awaiting a status reply can therefore
 finish the read while a membership change is calling back into that manager
 to check the durable receipt. All membership changes and lifecycle requests
@@ -99,7 +127,7 @@ learns the committed removal can leave that survivor waiting for the old quorum.
 
 The notice to the departing server is best effort. An offline server can
 reopen with its last local membership. A learner cannot campaign, even if
-its old snapshot makes it look healthy. A former voter can still list itself
+its old snapshot looks healthy during the initial grace period. A former voter can still list itself
 as a voter, but cannot win a quorum from the current group. An embedded open
 rejects a locally recorded removal. Raw `Host::start` can reopen a known retired member as an
 inert host. Use the current leader's committed configuration to determine
@@ -111,8 +139,23 @@ has stopped and cannot restart.
 Start a new replica with a fresh permanent ID and an empty directory. Supply
 the committed group ID and voter seeds, excluding the learner from the voters.
 Members learn both the Raft address and the transaction endpoint from the log.
-The lifetime limit counts 256 active and retired IDs together. An empty
-learner rejects the leader's tip probe. Its first full snapshot must name
+The lifetime limit counts 256 active and retired IDs together. The host
+checks uniqueness of each current Raft and transaction address after
+normalization. A removed server's ID stays retired. Once the owner is stopped
+its addresses may be used for another ID.
+
+`crates/replica_address.rs` is the common parser in the host and transaction
+protocol. A bind may use the wildcard or port zero. An advertised address
+requires numeric IPv4, a nonzero decimal port and at most 512 input bytes.
+Multicast is refused. Ports are stored in decimal without padding.
+Bootstrap and membership requests are normalized before admission.
+Membership validation rejects any address whose spelling would change
+during normalization, including in a committed entry or checkpoint.
+`Config::listen` is the Raft bind. An initial voter advertises its `Peer`
+pair. A learner with a mapped bind supplies `Config::address` explicitly.
+Both the journal and the first image check the advertised addresses.
+
+An empty learner rejects the leader's tip probe. Its first full snapshot must name
 the recipient as a learner with the matching addresses and the sender as a
 voter. The leader creates a checkpoint if its existing cut predates the
 required membership. Only after publication can the learner accept the

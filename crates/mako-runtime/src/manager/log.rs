@@ -152,6 +152,7 @@ impl StateMachine for Machine {
             return Err("manager checkpoint cut mismatch".into());
         }
         let body = bincode::serialize(&*state).map_err(|e| e.to_string())?;
+        drop(state);
         fs::create_dir_all(path).map_err(|e| e.to_string())?;
         let mut file = fs::File::create(path.join("manager.bin")).map_err(|e| e.to_string())?;
         file.write_all(&Sha256::digest(&body))
@@ -220,7 +221,15 @@ impl Log {
                         group: replica.group,
                         initial_state,
                         node: replica.id,
-                        endpoint: config.listen.clone(),
+                        // The manager may bind a different interface. Compare
+                        // the journal with the configured voter advertisement.
+                        endpoint: replica
+                            .peers
+                            .iter()
+                            .find(|p| p.id == replica.id)
+                            .ok_or_else(|| invalid("manager replica missing from bootstrap"))?
+                            .endpoint
+                            .clone(),
                         peers: replica
                             .peers
                             .iter()
@@ -288,8 +297,10 @@ impl Log {
             leader: status.leader,
             is_leader: status.is_leader,
             term: status.term,
-            ready: ready && status.is_leader && status.failure.is_none(),
-            healthy: status.failure.is_none(),
+            ready: ready && status.is_leader && status.healthy(),
+            healthy: status.healthy(),
+            contact_age_ms: status.contact_age_ms,
+            stalled: status.stalled,
             uptime_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
             committed_index: status.committed.index,
             applied_index: status.applied.index,
@@ -335,7 +346,7 @@ impl Log {
             Host::Local(h) => h.status(),
             Host::Raft(h) => h.status(),
         };
-        if !status.is_leader || status.failure.is_some() {
+        if !status.is_leader || !status.healthy() {
             return Err(Status::Retry);
         }
         if let Host::Raft(host) = &self.host {

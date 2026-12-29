@@ -104,3 +104,50 @@ fn hlc_and_epoch_survive_wire_and_journal_without_truncation() {
     )
     .is_err());
 }
+
+#[test]
+fn discovery_preserves_status_fields_and_uses_distinct_challenge_tags() {
+    use wire::{ReplicaStatus, Reply};
+    let message = Message::ConfirmLeader {
+        owner: 3,
+        group: 7,
+        term: u64::MAX - 1,
+        timeout_ms: 100,
+    };
+    let bytes = wire::encode(&message).unwrap();
+    assert_eq!(&bytes[..8], &[3, 0, 0, 0, 18, 0, 0, 0]);
+    let decoded: Message = wire::decode(&bytes).unwrap();
+    assert!(matches!(decoded, Message::ConfirmLeader {
+        owner: 3, group: 7, term, timeout_ms: 100
+    } if term == u64::MAX - 1));
+    let status = ReplicaStatus {
+        owner: 3,
+        group: Some(7),
+        term: 12,
+        leader_id: Some(9),
+        leader_endpoint: Some("127.0.0.1:7001".into()),
+        endpoints: vec!["127.0.0.1:7001".into(), "127.0.0.1:7002".into()],
+        healthy: true,
+        contact_age_ms: Some(17),
+        durable_receipts: true,
+        ..Default::default()
+    };
+    let bytes = wire::encode(&Reply::ReplicaStatus(status.clone())).unwrap();
+    assert_eq!(&bytes[..8], &[3, 0, 0, 0, 1, 0, 0, 0]);
+    let Reply::ReplicaStatus(decoded) = wire::decode(&bytes).unwrap() else {
+        panic!("status")
+    };
+    assert_eq!(decoded.leader_id, Some(9));
+    assert_eq!(decoded.leader_endpoint, status.leader_endpoint);
+    assert_eq!(decoded.endpoints, status.endpoints);
+    assert_eq!(decoded.contact_age_ms, Some(17));
+    let bytes = wire::encode(&Reply::LeaderConfirmed(ReplicaStatus {
+        leader: true,
+        ..status
+    }))
+    .unwrap();
+    assert_eq!(&bytes[..8], &[3, 0, 0, 0, 14, 0, 0, 0]);
+    assert!(
+        matches!(wire::decode(&bytes).unwrap(), Reply::LeaderConfirmed(s) if s.leader && s.healthy)
+    );
+}

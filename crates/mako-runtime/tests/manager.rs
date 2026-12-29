@@ -302,6 +302,35 @@ fn replicated_manager_fences_partitioned_leader_and_recovers_checkpoint() {
             .is_err(),
         "isolated old leader cannot serve authority"
     );
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        use mako_runtime::manager::inspection;
+        let bytes = connection(first)
+            .call(&network, inspection::STATUS, &[])
+            .unwrap();
+        let status: inspection::Status = mako_runtime::wire::decode(&bytes).unwrap();
+        assert!(!status.ready, "{status:?}");
+        if !status.healthy {
+            assert!(
+                status.failure.is_none(),
+                "isolation is recoverable: {status:?}"
+            );
+            assert!(
+                status
+                    .stalled
+                    .as_deref()
+                    .is_some_and(|s| s.contains("majority")),
+                "{status:?}"
+            );
+            assert!(
+                status.contact_age_ms.is_some_and(|ms| ms >= 9_000),
+                "{status:?}"
+            );
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{status:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert_eq!(
         connection(second)
             .call(&network, mako_sharding::wire::SNAPSHOT, &[])
@@ -1038,7 +1067,9 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         });
         config
     };
-    let mut first = node_process::Process::start(node_config(0));
+    let mut mapped = node_config(0);
+    mapped.listen = mapped.listen.replace("127.0.0.1", "0.0.0.0");
+    let mut first = node_process::Process::start(mapped);
     let registry = manager.connection.registry().unwrap();
     let assigned = registry.replicas()[&0].group;
     assert_ne!(assigned, 0);
@@ -1048,7 +1079,7 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         assigned
     );
     assert_eq!(manager.connection.replication(0).unwrap().group, assigned);
-    let mut client = GatewayClient::connect(first.address.clone(), Duration::from_secs(5)).unwrap();
+    let mut client = GatewayClient::connect(endpoints[0].clone(), Duration::from_secs(5)).unwrap();
     let query = RouteRequest {
         table: Some(1),
         name: None,
@@ -1079,6 +1110,52 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
     let wait = |connection: &Connection, request: &Change| {
         wait_registry(|| connection.change(request).is_ok_and(|r| r.complete));
     };
+    // Send an unnormalized request on the wire, bypassing the CLI and SDK.
+    // A spelling alias of an occupied address must not leave pending work.
+    let group_state = manager.connection.replication(0).unwrap();
+    let alias = |addr: &str| addr.replace(':', ":0");
+    for (change, reason) in [
+        (ReplicaChange::Promote(2), "learner"),
+        (ReplicaChange::Remove(1), "voter"),
+        (
+            ReplicaChange::AddLearner {
+                id: 2,
+                raft: alias(&endpoints[0]),
+                endpoint: endpoints[1].clone(),
+            },
+            "address",
+        ),
+        (
+            ReplicaChange::AddLearner {
+                id: 2,
+                raft: "[::1]:9".into(),
+                endpoint: endpoints[1].clone(),
+            },
+            "IPv4",
+        ),
+    ] {
+        let invalid = Change {
+            client: 901,
+            sequence: 1,
+            expected_version: registry.version,
+            action: Action::Replica {
+                id: 0,
+                expected_index: group_state.index,
+                change,
+            },
+        };
+        let error = manager
+            .connection
+            .call(
+                &Network::default(),
+                mako_runtime::manager::registry::CHANGE,
+                &mako_runtime::wire::encode(&invalid).unwrap(),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, mako_runtime::wire::ErrorCode::Invalid);
+        assert!(error.message.contains(reason), "{error:?}");
+        assert_eq!(manager.connection.registry().unwrap(), registry);
+    }
     let add = submit(
         1,
         ReplicaChange::AddLearner {
@@ -1088,6 +1165,27 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         },
     );
     wait(&manager.connection, &add);
+    // The raw RPC path normalizes before checking the saved request ID.
+    let mut retry = add.clone();
+    if let Action::Replica {
+        change: ReplicaChange::AddLearner { raft, endpoint, .. },
+        ..
+    } = &mut retry.action
+    {
+        *raft = alias(raft);
+        *endpoint = alias(endpoint);
+    }
+    let bytes = manager
+        .connection
+        .call(
+            &Network::default(),
+            mako_runtime::manager::registry::CHANGE,
+            &mako_runtime::wire::encode(&retry).unwrap(),
+        )
+        .unwrap();
+    let receipt: mako_runtime::manager::registry::Receipt =
+        mako_runtime::wire::decode(&bytes).unwrap();
+    assert_eq!(receipt.request, add);
     let mut wrong = node_config(1);
     wrong.replication.as_mut().unwrap().id = 1;
     assert!(mako_runtime::manager::configure(&mut wrong).is_err());
@@ -1144,6 +1242,7 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
     #[cfg(unix)]
     {
         let mut updated = node_config(0);
+        updated.listen = updated.listen.replace("127.0.0.1", "0.0.0.0");
         let limits = mako_runtime::replication::PromotionLimits {
             max_entries: 17,
             max_bytes: 8096,
@@ -1318,7 +1417,7 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
     let mut second = node_process::Process::start(reopen);
     let mut replacement =
         GatewayClient::connect(endpoints[1].clone(), Duration::from_secs(5)).unwrap();
-    let route = replacement.resolve(query).unwrap();
+    let route = replacement.resolve(query.clone()).unwrap();
     assert_eq!(
         replacement.get(route, b"key").unwrap().as_deref(),
         Some(b"new leader".as_slice())
@@ -1340,7 +1439,92 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         },
     };
     assert!(manager.connection.change(&final_remove).is_err());
+    // Only the server ID is retired. Both former addresses can be used by
+    // another learner, even if the removed voter was the default endpoint.
+    let directory = manager.connection.registry().unwrap();
+    assert_eq!(directory.shards[&0].endpoint, endpoints[1]);
+    assert_eq!(directory.replicas()[&0].endpoints, [endpoints[1].clone()]);
+    let readd = Change {
+        client: 901,
+        sequence: 6,
+        expected_version: directory.version,
+        action: Action::Replica {
+            id: 0,
+            expected_index: state.index,
+            change: ReplicaChange::AddLearner {
+                id: 3,
+                raft: rafts[0].clone(),
+                endpoint: endpoints[0].clone(),
+            },
+        },
+    };
+    manager.connection.change(&readd).unwrap();
+    wait(&manager.connection, &readd);
+    let mut fresh = node_config(0);
+    fresh.engine = EngineConfig::RocksDb {
+        history: Default::default(),
+        directory: root.path().join("new/rows"),
+        masstree: false,
+    };
+    let replica = fresh.replication.as_mut().unwrap();
+    replica.id = 3;
+    replica.group = assigned;
+    replica.address = Some(rafts[0].clone());
+    replica.listen = rafts[0].replace("127.0.0.1", "0.0.0.0");
+    replica.directory = root.path().join("new/journal");
+    replica.peers = vec![ReplicaPeer {
+        id: 2,
+        address: rafts[1].clone(),
+        endpoint: endpoints[1].clone(),
+    }];
+    let mut third = node_process::Process::spawn(fresh);
+    wait_registry(|| {
+        manager
+            .connection
+            .replication(0)
+            .is_ok_and(|r| r.learner_status.iter().any(|p| p.id == 3 && p.ready))
+    });
+    // A managed server announces readiness only after taking authority.
+    let change = |sequence, change| {
+        let request = Change {
+            client: 902,
+            sequence,
+            expected_version: manager.connection.registry().unwrap().version,
+            action: Action::Replica {
+                id: 0,
+                expected_index: manager.connection.replication(0).unwrap().index,
+                change,
+            },
+        };
+        manager.connection.change(&request).unwrap();
+        wait(&manager.connection, &request);
+    };
+    change(7, ReplicaChange::Promote(3));
+    change(8, ReplicaChange::Remove(2));
+    third.wait_ready();
+    let mut current = GatewayClient::connect(endpoints[0].clone(), Duration::from_secs(5)).unwrap();
+    let route = current.resolve(query).unwrap();
+    assert_eq!(
+        current.get(route, b"key").unwrap().as_deref(),
+        Some(b"new leader".as_slice())
+    );
     second.stop();
+    // The original reservation for 2 remains replayable, but cannot veto 4.
+    change(
+        9,
+        ReplicaChange::AddLearner {
+            id: 4,
+            raft: rafts[1].clone(),
+            endpoint: endpoints[1].clone(),
+        },
+    );
+    assert_eq!(manager.connection.change(&add).unwrap().request, add);
+    let mut next = node_config(1);
+    let replica = next.replication.as_mut().unwrap();
+    replica.id = 4;
+    replica.peers[0].id = 3;
+    mako_runtime::manager::configure(&mut next).unwrap();
+    third.stop();
     manager.stop();
 }
 

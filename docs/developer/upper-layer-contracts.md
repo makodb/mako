@@ -637,10 +637,39 @@ The physical commit rule uses current voter identities and authenticated reply
 credit. These local correspondence results do not yet complete the arbitrary
 message-history composition; that remains an open obligation in the proof plan.
 
-Transaction decisions use cached discovery during ordinary operation. Historical
-recovery adds current same-owner replica endpoints without modifying the frozen
-2PC descriptor. A failed discovery or RPC preserves Unknown and retained prepare
-protection; it never chooses Abort or discards a saved Commit.
+The manager checks a proposed change against an authoritative report before
+writing an intent. The direct first add and later proposals also validate the
+change before queueing, then check the term, index and transition again under
+journal ownership. Permanent errors carry an invalid-argument reason. A
+catch-up gap or pending change can be retried. Losing a reply after admission
+still leaves the outcome unknown.
+
+Server addresses use the single IPv4 parser in `crates/replica_address.rs`
+before comparisons, nonce lookup, reservation or journal creation. The limit
+of 256 counts server IDs, including removed IDs. A completed membership removal
+releases its addresses from the current directory. A registry publication
+that shrinks a directory must preserve group identity and include completed
+removal receipts newer than the reader's view. Logical shard tombstones and
+exact request receipts remain durable.
+
+`ReplicaStatus` contains local health, contact age, the known leader and
+committed transaction addresses. The ordinary request uses the published
+observation, including during a slow sync. See [host contact expiry](../dev/raft_live_membership.md#host-api-and-ordering).
+`discover_leader` accepts directory hints only from a matching owner and
+group with durable receipts. `ConfirmLeader` runs on a bounded worker and
+requires a fresh applied read barrier. The owner, group, term and health
+must still match and the returned configuration must be covered by the
+barrier. These wire additions require upgrading clients and servers together.
+The gateway keeps the confirmed directory across calls. Each public operation
+uses one discovery, with up to 256 distinct status probes, a 500 ms cap per
+discovery RPC and a shared deadline for session setup and delivery.
+Status and confirmation use separate SRPC connections from application
+requests so cancelling a probe cannot cancel a concurrent write.
+
+Transaction attempts pin their participant. Historical recovery adds current
+same-owner replica endpoints without modifying the frozen 2PC descriptor.
+A failed discovery or RPC preserves Unknown and retained prepare protection.
+It never chooses Abort or discards a saved Commit.
 
 ## Conditional completion and reconciliation
 

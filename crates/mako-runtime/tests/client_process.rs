@@ -101,6 +101,12 @@ fn config(owner: u32, peers: BTreeMap<u32, String>) -> Config {
         replica_groups: BTreeMap::new(),
     }
 }
+fn standalone() -> Config {
+    let mut node = config(0, BTreeMap::from([(0, "127.0.0.1:0".into())]));
+    // Only the listener can use port zero. This shard has no remote peers.
+    node.peers.clear();
+    node
+}
 fn connect(address: &str) -> BufReader<TcpStream> {
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -301,10 +307,7 @@ fn redis_exec_is_atomic_across_shards_and_idle_clients_do_not_own_workers() {
 #[test]
 fn redis_large_records_long_keys_and_large_atomic_batches() {
     let directory = tempfile::tempdir().unwrap();
-    let mut server = Server::start(
-        directory.path(),
-        config(0, BTreeMap::from([(0, "127.0.0.1:0".into())])),
-    );
+    let mut server = Server::start(directory.path(), standalone());
     let mut stream = connect(&server.redis);
     let key = vec![b'k'; 4096];
     for size in [1, 100 * 1024, 1024 * 1024, 10 * 1024 * 1024, 0] {
@@ -345,10 +348,7 @@ fn redis_large_records_long_keys_and_large_atomic_batches() {
 #[test]
 fn native_gateway_cli_roundtrips_binary_values_and_session_contract() {
     let directory = tempfile::tempdir().unwrap();
-    let mut server = Server::start(
-        directory.path(),
-        config(0, BTreeMap::from([(0, "127.0.0.1:0".into())])),
-    );
+    let mut server = Server::start(directory.path(), standalone());
     let requests = [
         serde_json::json!({"op":"put","table":"records","warehouse":1,"key":[0,255],"value":[]}),
         serde_json::json!({"op":"get","table":"records","warehouse":1,"key":[0,255]}),
@@ -409,10 +409,7 @@ fn native_gateway_cli_roundtrips_binary_values_and_session_contract() {
 #[test]
 fn the_cli_closes_its_session_at_the_end_of_its_input() {
     let directory = tempfile::tempdir().unwrap();
-    let mut server = Server::start(
-        directory.path(),
-        config(0, BTreeMap::from([(0, "127.0.0.1:0".into())])),
-    );
+    let mut server = Server::start(directory.path(), standalone());
     // With one place for all clients, each needs the place of the one before.
     for run in 0..3u8 {
         let mut child = Command::new(env!("CARGO_BIN_EXE_mako_client"))

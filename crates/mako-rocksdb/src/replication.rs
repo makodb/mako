@@ -1,6 +1,9 @@
 //! Embedded replication configuration and observations. Status is not a lease.
 use crate::{Error, Result};
-use std::{collections::{BTreeSet, BTreeMap}, net::SocketAddr, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplicaPeer {
@@ -10,17 +13,14 @@ pub struct ReplicaPeer {
 }
 
 impl ReplicaPeer {
-    pub(crate) fn validate(&self, addresses: &mut BTreeSet<SocketAddr>) -> Result<()> {
-        let invalid = || Error::invalid("invalid embedded replica ID or socket pair");
+    pub(crate) fn normalize(&mut self, addresses: &mut BTreeSet<String>) -> Result<()> {
         if self.id == u16::MAX {
-            return Err(invalid());
+            return Err(Error::invalid("replica ID 65535 is reserved"));
         }
-        for endpoint in [&self.raft_address, &self.transaction_address] {
-            let address: SocketAddr = endpoint.parse().map_err(|_| invalid())?;
-            if address.port() == 0 || address.ip().is_unspecified() || address.ip().is_multicast()
-                || !addresses.insert(address)
-            {
-                return Err(invalid());
+        for endpoint in [&mut self.raft_address, &mut self.transaction_address] {
+            *endpoint = sto_core::replica_address::advertised(endpoint).map_err(Error::invalid)?;
+            if !addresses.insert(endpoint.clone()) {
+                return Err(Error::invalid("duplicate replica address"));
             }
         }
         Ok(())
@@ -44,6 +44,10 @@ pub struct ReplicationOptions {
 }
 impl ReplicationOptions {
     pub fn validate(&self) -> Result<()> {
+        self.clone().normalize()
+    }
+
+    pub(crate) fn normalize(&mut self) -> Result<()> {
         let invalid = || Error::invalid("invalid embedded replica IDs, voters or endpoints");
         if self.group_id == 0
             || self.peers.is_empty()
@@ -55,11 +59,11 @@ impl ReplicationOptions {
         }
         let mut ids = BTreeSet::new();
         let mut addresses = BTreeSet::new();
-        for peer in &self.peers {
+        for peer in &mut self.peers {
             if !ids.insert(peer.id) {
                 return Err(invalid());
             }
-            peer.validate(&mut addresses)?;
+            peer.normalize(&mut addresses)?;
         }
         if !ids.contains(&self.replica_id)
             || self.initial_voters.iter().any(|id| !ids.contains(id))
@@ -90,6 +94,9 @@ pub struct ReplicaStatus {
     pub leader_id: Option<u16>,
     pub term: u64,
     pub healthy: bool,
+    /// Milliseconds since a leader contact (or confirmed majority on a
+    /// leader). None before first contact or when no remote voter is needed.
+    pub contact_age_ms: Option<u64>,
     /// Locally observed recovered leadership; use check_authority for a quorum.
     pub serving: bool,
     pub committed_index: u64,
@@ -162,6 +169,9 @@ impl ReplicaWatch<'_> {
             .ok_or_else(|| Error::invalid("replica watch deadline overflow"))?;
         loop {
             let next = self.db.replica_status()?;
+            // Elapsed time alone is not a state transition. Expiration
+            // still wakes the watch through healthy, serving and stalled.
+            self.last.contact_age_ms = next.contact_age_ms;
             if next != self.last {
                 self.last = next.clone();
                 return Ok(Some(next));
@@ -211,6 +221,40 @@ mod tests {
             let mut c = config();
             c.peers[0].raft_address = address.into();
             assert!(c.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn options_keep_only_numeric_ipv4_addresses_in_standard_form() {
+        let mut c = config();
+        c.peers[0].raft_address = "127.0.0.1:09001".into();
+        c.peers[1].transaction_address = "127.0.0.1:09102".into();
+        let mut options = crate::Options::default();
+        options.set_replication(c).unwrap();
+        assert_eq!(options.replication.as_ref().unwrap(), &config());
+        let mut at_limit = config();
+        at_limit.peers[1].transaction_address = format!("127.0.0.1:{:0502}", 9102);
+        assert_eq!(at_limit.peers[1].transaction_address.len(), 512);
+        options.set_replication(at_limit).unwrap();
+        assert_eq!(options.replication.as_ref().unwrap(), &config());
+        for (text, reason) in [
+            (&*format!("127.0.0.1:{:0503}", 9102), "long"),
+            ("127.0.0.1:09001", "duplicate"),
+            ("127.0.0.1:65536", "port"),
+            ("127.0.0.1:+9102", "port"),
+            ("[::1]:9102", "IPv4"),
+            ("localhost:9102", "IPv4"),
+            ("0.0.0.0:9102", "wildcard"),
+            ("224.0.0.1:9102", "multicast"),
+            ("127.0.0.1:0", "port"),
+            (&format!("127.0.0.1:{}1", "0".repeat(4096)), "long"),
+        ] {
+            let mut c = config();
+            c.peers[1].transaction_address = text.into();
+            let error = options.set_replication(c).unwrap_err();
+            assert_eq!(error.kind(), crate::ErrorKind::InvalidArgument);
+            assert!(error.to_string().contains(reason), "{error}");
+            assert_eq!(options.replication.as_ref().unwrap(), &config());
         }
     }
 }

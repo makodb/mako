@@ -69,6 +69,14 @@ pub struct Replication {
 impl Config {
     /// Offline validation; does not bind listeners, install schemas or open storage.
     pub fn validate(&self) -> Result<()> {
+        self.clone().normalize()
+    }
+    fn normalize(&mut self) -> Result<()> {
+        self.listen = crate::rpc::listener(&self.listen)?;
+        crate::configuration::normalize_directory(
+            &mut self.manifest.peers,
+            &mut self.manifest.replica_groups,
+        )?;
         if self.cluster.is_empty()
             || self.cluster.len() > 256
             || self.cluster.chars().any(char::is_control)
@@ -92,40 +100,18 @@ impl Config {
             }
         }
         registry::Registry::bootstrap(&self.manifest)?;
-        if !registry::valid_endpoint(&self.listen) {
-            return Err(invalid("invalid manager listen endpoint"));
-        }
-        if let Some(replica) = &self.replication {
-            let mut ids = std::collections::BTreeSet::new();
-            let mut addresses = std::collections::BTreeSet::new();
+        if let Some(replica) = &mut self.replication {
+            replica.listen = crate::rpc::listener(&replica.listen)?;
+            crate::configuration::normalize_voters(&mut replica.peers)?;
             if self.create && replica.peers.len() > 1 && replica.group == 0 {
                 return Err(invalid(
                     "initial manager voters need an assigned Raft group ID",
                 ));
             }
-            if replica.id == u16::MAX
-                || replica.peers.is_empty()
-                || !registry::valid_endpoint(&replica.listen)
-                || replica.listen == self.listen
-            {
-                return Err(invalid("invalid manager replication configuration"));
+            if replica.listen == self.listen {
+                return Err(invalid("duplicate manager listener"));
             }
-            for peer in &replica.peers {
-                if peer.id == u16::MAX
-                    || !ids.insert(peer.id)
-                    || !addresses.insert(&peer.address)
-                    || !registry::valid_endpoint(&peer.address)
-                {
-                    return Err(invalid(
-                        "invalid/duplicate manager replica identity or endpoint",
-                    ));
-                }
-            }
-            if !replica
-                .peers
-                .iter()
-                .any(|p| p.id == replica.id && p.address == replica.listen)
-            {
+            if !replica.peers.iter().any(|p| p.id == replica.id) {
                 return Err(invalid(
                     "manager replica missing from its bootstrap peer list",
                 ));
@@ -214,6 +200,7 @@ impl ManagerClient for Client {
 }
 /// Resolve authoritative configuration before opening any local data directory.
 pub fn configure(node: &mut NodeConfig) -> Result<()> {
+    node.normalize_addresses()?;
     let Some(connection) = &node.manager else {
         return Ok(());
     };
@@ -224,13 +211,26 @@ pub fn configure(node: &mut NodeConfig) -> Result<()> {
         return Err(invalid("shard identity/durability differs from manager"));
     }
     let shard = &registry.shards[&node.owner];
+    let advertised = node
+        .replication
+        .as_ref()
+        .map_or(node.listen.as_str(), |r| {
+            r.transaction_endpoint(&node.listen)
+        })
+        .to_owned();
     let valid_endpoint = shard.replicas.as_ref().map_or_else(
-        || shard.endpoint == node.listen,
-        |group| group.endpoints.contains(&node.listen),
+        || shard.endpoint == advertised,
+        // A mapped listener may differ, but cannot be another member's
+        // registered endpoint. Otherwise a copied voter list could let a
+        // learner start under the ID of its founder.
+        |group| {
+            group.endpoints.contains(&advertised)
+                && (node.listen == advertised || !group.endpoints.contains(&node.listen))
+        },
     );
     if !valid_endpoint {
         return Err(invalid(
-            "shard listen endpoint is not registered with manager",
+            "shard transaction endpoint is not registered with manager",
         ));
     }
     if manifest.workers == 0 || manifest.workers > 64 {
@@ -257,27 +257,34 @@ pub fn configure(node: &mut NodeConfig) -> Result<()> {
     // The durable reservation binds a learner's data endpoint to its Raft
     // identity. A copied voter configuration must never bootstrap a second
     // process under the original voter's ID.
-    for receipt in registry.receipts.values() {
-        if let registry::Action::Replica {
-            id: owner,
-            change: crate::replication::ReplicaChange::AddLearner { id, raft, endpoint },
-            ..
-        } = &receipt.request.action
-        {
-            if *owner == node.owner && *endpoint == node.listen {
-                let replica = node
-                    .replication
-                    .as_ref()
-                    .ok_or_else(|| invalid("learner requires replication"))?;
-                if replica.id != *id
-                    || replica.listen != *raft
-                    || (replica.create && replica.peers.iter().any(|peer| peer.id == *id))
-                {
-                    return Err(invalid(
-                        "learner configuration differs from reserved identity/bootstrap",
-                    ));
-                }
+    // A removed server's receipt remains replayable, but a later addition
+    // may have reused that endpoint. Check only its current reservation.
+    let reservation = registry
+        .receipts
+        .values()
+        .filter_map(|receipt| match &receipt.request.action {
+            registry::Action::Replica {
+                id: owner,
+                change: crate::replication::ReplicaChange::AddLearner { id, raft, endpoint },
+                ..
+            } if *owner == node.owner && *endpoint == advertised => {
+                Some((receipt.version, *id, raft))
             }
+            _ => None,
+        })
+        .max_by_key(|(version, _, _)| *version);
+    if let Some((_, id, raft)) = reservation {
+        let replica = node
+            .replication
+            .as_ref()
+            .ok_or_else(|| invalid("learner requires replication"))?;
+        if replica.id != id
+            || replica.advertised_raft() != *raft
+            || (replica.create && replica.peers.iter().any(|peer| peer.id == id))
+        {
+            return Err(invalid(
+                "learner configuration differs from reserved identity/bootstrap",
+            ));
         }
     }
     node.workers = manifest.workers;
@@ -368,12 +375,13 @@ pub struct RunningManager {
     manager: Arc<mako_sharding::manager::Manager>,
     log: Arc<log::Log>,
     worker: Option<std::thread::JoinHandle<()>>,
+    observer: Option<std::thread::JoinHandle<()>>,
     operations: Arc<operations::Operations>,
 }
 #[cfg(feature = "logging")]
 impl RunningManager {
-    pub fn start(config: Config) -> Result<Self> {
-        config.validate()?;
+    pub fn start(mut config: Config) -> Result<Self> {
+        config.normalize()?;
         let schema = Schema::new(
             config.manifest.tables.clone(),
             config.manifest.nodes,
@@ -419,6 +427,8 @@ impl RunningManager {
         let operation_state = operations.clone();
         let cluster_name = config.cluster.clone();
         let started = std::time::Instant::now();
+        let config = Arc::new(config);
+        let observed = config.clone();
         let actor = manager.clone();
         let journal = log.clone();
         let listen = config.listen.clone();
@@ -459,14 +469,6 @@ impl RunningManager {
                                 crate::wire::decode(&payload).map_err(|_| Status::Invalid)?;
                             journal.isolate(isolated);
                             return Ok(Vec::new());
-                        }
-                        if operation == inspection::STATUS && payload.is_empty() {
-                            return crate::wire::encode(&journal.inspect(
-                                &config,
-                                started,
-                                actor.ready(),
-                            ))
-                            .map_err(|_| Status::Invalid);
                         }
                         if !actor.ready() {
                             return Err(Status::Retry);
@@ -547,6 +549,33 @@ impl RunningManager {
                 log.shutdown();
                 Error::new(ErrorCode::Fatal, e.to_string())
             })?;
+        // Status needs a fresh readiness barrier, but must not queue behind
+        // registry work, checkpoint syncs or other blocked control requests.
+        // Never run the barrier on SRPC's reactor.
+        let (inspect, queries) = std::sync::mpsc::sync_channel::<crate::rpc::Respond>(1);
+        let actor = manager.clone();
+        let journal = log.clone();
+        let observer = std::thread::Builder::new()
+            .name("manager-status".into())
+            .spawn(move || {
+                while let Ok(respond) = queries.recv() {
+                    let status = journal.inspect(&observed, started, actor.ready());
+                    respond(match crate::wire::encode(&status) {
+                        Ok(payload) => Reply::Migration { status: 0, payload },
+                        Err(error) => Reply::Error(error),
+                    });
+                }
+            });
+        let observer = match observer {
+            Ok(observer) => observer,
+            Err(error) => {
+                drop(send);
+                let _ = worker.join();
+                manager.shutdown();
+                log.shutdown();
+                return Err(Error::new(ErrorCode::Fatal, error.to_string()));
+            }
+        };
         let incoming = operations.clone();
         let server = match crate::rpc::RpcServer::start(
             &network,
@@ -572,6 +601,21 @@ impl RunningManager {
                     )));
                     return;
                 }
+                if matches!(&message, Message::Manager { cluster, operation: inspection::STATUS, payload }
+                    if cluster == &cluster_name && payload.is_empty())
+                {
+                    if let Err(
+                        std::sync::mpsc::TrySendError::Full(respond)
+                        | std::sync::mpsc::TrySendError::Disconnected(respond),
+                    ) = inspect.try_send(respond)
+                    {
+                        respond(Reply::Error(Error::new(
+                            ErrorCode::Busy,
+                            "manager status queue full",
+                        )));
+                    }
+                    return;
+                }
                 incoming.queued.fetch_add(1, Ordering::Relaxed);
                 if let Err(error) = send.try_send((message, respond)) {
                     incoming.queued.fetch_sub(1, Ordering::Relaxed);
@@ -594,6 +638,7 @@ impl RunningManager {
                 manager.shutdown();
                 log.shutdown();
                 let _ = worker.join();
+                let _ = observer.join();
                 return Err(error);
             }
         };
@@ -602,6 +647,7 @@ impl RunningManager {
             manager,
             log,
             worker: Some(worker),
+            observer: Some(observer),
             operations,
         })
     }
@@ -622,6 +668,13 @@ impl RunningManager {
         {
             return Some("manager control worker stopped unexpectedly".into());
         }
+        if self
+            .observer
+            .as_ref()
+            .is_some_and(|observer| observer.is_finished())
+        {
+            return Some("manager status worker stopped unexpectedly".into());
+        }
         if self.manager.worker_finished() {
             return Some("manager migration driver stopped unexpectedly".into());
         }
@@ -632,6 +685,9 @@ impl RunningManager {
         self.server.take();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+        if let Some(observer) = self.observer.take() {
+            let _ = observer.join();
         }
         self.manager.shutdown();
         self.log.shutdown();

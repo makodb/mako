@@ -113,8 +113,7 @@ impl Membership {
         if registry.next_id < view.registry.next_id
             || view.registry.shards.iter().any(|(id, old)| {
                 registry.shards.get(id).is_none_or(|new| {
-                    new.endpoint != old.endpoint
-                        || !crate::manager::registry::same_group_expanded(old, new)
+                    !registry.continues(old, new, view.registry.version)
                         || new.phase < old.phase
                 })
             })
@@ -238,10 +237,23 @@ impl Worker {
             .name("shard-membership".into())
             .spawn(move || {
                 while let Ok((message, respond)) = receive.recv() {
+                    let Some(store) = weak.upgrade() else {
+                        respond(Reply::Error(Error::new(ErrorCode::Closed, "shard stopped")));
+                        continue;
+                    };
+                    if let Message::ConfirmLeader {
+                        owner,
+                        group,
+                        term,
+                        timeout_ms,
+                    } = message
+                    {
+                        respond(crate::replication::confirm_leader(
+                            &store, owner, group, term, timeout_ms,
+                        ));
+                        continue;
+                    }
                     let result = (|| {
-                        let store = weak
-                            .upgrade()
-                            .ok_or_else(|| Error::new(ErrorCode::Closed, "shard stopped"))?;
                         if let Message::ShardReplication {cluster, payload} = &message {
                             return crate::replication::handle(&store, &network, cluster, payload);
                         }

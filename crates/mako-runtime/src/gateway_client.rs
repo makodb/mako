@@ -10,6 +10,7 @@ use std::{sync::Arc, time::Duration};
 pub struct GatewayClient(crate::gateway_protocol::GatewayClient);
 impl GatewayClient {
     pub fn connect(endpoint: String, timeout: Duration) -> Result<Self> {
+        let endpoint = crate::rpc::advertised(&endpoint)?;
         crate::gateway_protocol::GatewayClient::connect(
             Arc::new(Network::default()),
             endpoint,
@@ -24,6 +25,7 @@ impl GatewayClient {
         first: u64,
         timeout: Duration,
     ) -> Result<Self> {
+        let endpoint = crate::rpc::advertised(&endpoint)?;
         crate::gateway_protocol::GatewayClient::with_identity(
             network, endpoint, client, first, timeout,
         )
@@ -47,6 +49,27 @@ mod tests {
     use super::*;
     use crate::rpc::RpcServer;
     use parking_lot::Mutex;
+    #[test]
+    fn native_gateway_validates_seeds_before_opening_or_resuming_a_session() {
+        let timeout = Duration::from_secs(1);
+        let error = GatewayClient::connect("0.0.0.0:8001".into(), timeout)
+            .err()
+            .expect("wildcard gateway");
+        assert_eq!(error.code, ErrorCode::Invalid);
+        assert!(error.message.contains("wildcard"));
+        let error = GatewayClient::with_identity(
+            Arc::new(Network::default()),
+            "[::1]:8001".into(),
+            1 << 63,
+            1,
+            timeout,
+        )
+        .err()
+        .expect("IPv6 gateway");
+        assert_eq!(error.code, ErrorCode::Invalid);
+        assert!(error.message.contains("IPv4"));
+    }
+
     #[test]
     fn unresolved_sdk_request_retains_identity_and_original_routing_tuple() {
         let network = Arc::new(Network::default());

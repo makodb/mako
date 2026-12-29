@@ -89,6 +89,10 @@ pub struct Store {
     // Protected participants must still be able to finish their log operations.
     #[cfg(feature = "logging")]
     pub(crate) coordinators: RwLock<()>,
+    // Only the first add transfers leadership checks between drivers.
+    // A history cutoff pauses new transactions without changing authority.
+    #[cfg(feature = "logging")]
+    pub(crate) authority_checks: RwLock<()>,
     pub(crate) history: Arc<crate::history::Registry>,
     pub database: sto::Database,
     pub owner: u32,
@@ -131,6 +135,8 @@ impl Store {
             local: OnceLock::new(),
             #[cfg(feature = "logging")]
             coordinators: RwLock::new(()),
+            #[cfg(feature = "logging")]
+            authority_checks: RwLock::new(()),
             database,
             history: Arc::default(),
             owner,
@@ -264,12 +270,35 @@ impl Store {
         let fault = self.fault.read().clone();
         fault.map_or_else(|| self.log.health(), Err)
     }
+    #[cfg(feature = "logging")]
+    pub(crate) fn raft_status(&self) -> Option<raft_host::Status> {
+        let mut status = self
+            .raft
+            .get()
+            .map(raft_host::Host::status)
+            .or_else(|| self.local.get()?.status().ok())?;
+        // Keep role, installation progress and health from the same host
+        // publication. Only the application and shard fences are independent.
+        if status.failure.is_none() {
+            status.failure = self.log.published_fault().map(str::to_owned).or_else(|| {
+                self.fault
+                    .read()
+                    .as_ref()
+                    .map(|fault| fault.message.clone())
+            });
+        }
+        Some(status)
+    }
     /// Published host and storage faults, including this shard's fence.
     /// Observing a replica must not queue behind a flush or checkpoint.
-    #[cfg(feature = "logging")]
     pub fn replica_status(&self) -> ReplicaStatus {
         let mut observed = self.log.replica_status(self.owner);
-        observed.healthy &= self.fault.read().is_none();
+        if let Some(fault) = &*self.fault.read() {
+            observed.healthy = false;
+            observed
+                .stalled
+                .get_or_insert_with(|| fault.message.clone());
+        }
         observed
     }
     pub fn shutdown(&self) {

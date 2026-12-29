@@ -2,7 +2,10 @@
 //! It can be built without the native-storage feature or any Masstree library.
 use sto_core::protocol::{contracts::Transport, wire::*};
 use mako_sharding::{gateway as core, types::NO_SNAPSHOT};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use sto_core::protocol::sessions::{numbered, Limits, SessionKey};
 
 pub fn intent(request: &GatewayRequest) -> Result<core::Request> {
@@ -117,10 +120,26 @@ enum Delivery {
     Pending,
 }
 
+/// Session setup, an implicit BEGIN and delivery share one discovery and
+/// one deadline. A retry starts a new attempt with the same pending identity.
+struct Attempt {
+    started: Instant,
+    endpoint: Option<String>,
+}
+
+impl Attempt {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            endpoint: None,
+        }
+    }
+}
+
 pub struct GatewayClient {
     network: Arc<dyn Transport>,
     endpoint: String,
-    replicas: Option<(u32, ReplicaSet)>,
+    replicas: Option<(u32, Mutex<ReplicaSet>)>,
     sequencer: core::Client,
     identity: SessionKey,
     connection: Connection,
@@ -160,6 +179,9 @@ impl GatewayClient {
         if timeout.is_zero() {
             return Err(Error::new(ErrorCode::Invalid, "zero gateway deadline"));
         }
+        if Instant::now().checked_add(timeout).is_none() {
+            return Err(Error::new(ErrorCode::Invalid, "gateway deadline overflow"));
+        }
         let client = client.into();
         let sequencer = core::Client::new(client.id, first)
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "invalid gateway client identity"))?;
@@ -190,23 +212,26 @@ impl GatewayClient {
     /// refreshes an idle session if no request is pending. Use request_id to
     /// save the sequence as well, including after an implicit BEGIN.
     pub fn session_id(&mut self) -> Result<SessionKey> {
+        self.select_session(&mut Attempt::new())
+    }
+    fn select_session(&mut self, attempt: &mut Attempt) -> Result<SessionKey> {
         // A resumed sequence may already have run on another connection.
         // Only a new, unbound request can start in a different session.
         if matches!(self.connection, Connection::Numbered { resumed: false })
             && self.delivery != Delivery::Pending
         {
-            match self.open_session(Some((self.identity, u64::MAX))) {
+            match self.open_session(Some((self.identity, u64::MAX)), attempt) {
                 Err(e) if e.code == ErrorCode::SessionExpired => self.reset(),
                 other => {
                     other?;
                 }
             }
         }
-        let key = self.connected()?;
+        let key = self.connected(attempt)?;
         // Finish the hidden request before exposing the user's number. If its
         // reply is lost, the same BEGIN must be retried first.
         if self.regroup {
-            let begun = self.request(core::BEGIN, None, &[], &[])?;
+            let begun = self.request(core::BEGIN, None, &[], &[], attempt)?;
             terminal(&begun)?;
             self.regroup = false;
         }
@@ -218,8 +243,11 @@ impl GatewayClient {
     /// Save this pair with the exact operation before sending. Repeated calls
     /// return the selected or pending identity. Resume with `with_identity`.
     pub fn request_id(&mut self) -> Result<(SessionKey, u64)> {
+        self.select_request(&mut Attempt::new())
+    }
+    fn select_request(&mut self, attempt: &mut Attempt) -> Result<(SessionKey, u64)> {
         if self.delivery != Delivery::Selected {
-            self.session_id()?;
+            self.select_session(attempt)?;
         }
         let sequence = self
             .sequencer
@@ -227,12 +255,12 @@ impl GatewayClient {
             .ok_or_else(|| Error::new(ErrorCode::Capacity, "gateway sequence exhausted"))?;
         Ok((self.identity, sequence))
     }
-    fn open_session(&self, resume: Option<(SessionKey, u64)>) -> Result<Option<GatewaySession>> {
-        match self.network.call(
-            &self.endpoint()?,
-            Message::OpenSession(resume),
-            self.timeout,
-        )? {
+    fn open_session(
+        &self,
+        resume: Option<(SessionKey, u64)>,
+        attempt: &mut Attempt,
+    ) -> Result<Option<GatewaySession>> {
+        match self.call(Message::OpenSession(resume), attempt)? {
             Reply::Session(Ok(Some(opened)))
                 if !numbered(opened.client.id)
                     || resume.is_some_and(|(key, _)| key != opened.client) =>
@@ -273,10 +301,7 @@ impl GatewayClient {
         }
         if matches!(self.connection, Connection::Numbered { .. }) {
             let message = Message::CloseSession(self.identity);
-            match self
-                .network
-                .call(&self.endpoint()?, message, self.timeout)?
-            {
+            match self.call(message, &mut Attempt::new())? {
                 Reply::SessionClosed(Ok(())) => (),
                 // Someone else removed it.
                 Reply::SessionClosed(Err(e)) if e.code == ErrorCode::SessionExpired => (),
@@ -293,13 +318,13 @@ impl GatewayClient {
         }
         Ok(())
     }
-    fn connected(&mut self) -> Result<SessionKey> {
+    fn connected(&mut self, attempt: &mut Attempt) -> Result<SessionKey> {
         let resume = match self.connection {
             Connection::Open => None,
             Connection::Resume(first) => Some((self.identity, first)),
             Connection::Numbered { .. } | Connection::MultiOwner => return Ok(self.identity),
         };
-        match self.open_session(resume)? {
+        match self.open_session(resume, attempt)? {
             Some(opened) => {
                 if resume.is_none() {
                     self.sequencer =
@@ -325,11 +350,7 @@ impl GatewayClient {
         self.limits(Some(limits))
     }
     fn limits(&self, limits: Option<Limits>) -> Result<Limits> {
-        match self.network.call(
-            &self.endpoint()?,
-            Message::SessionLimits(limits),
-            self.timeout,
-        )? {
+        match self.call(Message::SessionLimits(limits), &mut Attempt::new())? {
             Reply::SessionLimits(result) => result,
             Reply::Error(e) => Err(e),
             _ => Err(Error::new(
@@ -339,11 +360,7 @@ impl GatewayClient {
         }
     }
     pub fn resolve(&self, request: RouteRequest) -> Result<Target> {
-        let endpoint = self.endpoint()?;
-        match self
-            .network
-            .call(&endpoint, Message::Route(request), self.timeout)?
-        {
+        match self.call(Message::Route(request), &mut Attempt::new())? {
             Reply::Route(result) => result,
             Reply::Error(error) => Err(error),
             _ => Err(Error::new(
@@ -352,18 +369,50 @@ impl GatewayClient {
             )),
         }
     }
-    pub fn set_replicas(&mut self, owner: u32, replicas: ReplicaSet) -> Result<()> {
-        if replicas.endpoints.is_empty() {
-            return Err(Error::new(ErrorCode::Invalid, "empty replica group"));
-        }
-        self.replicas = Some((owner, replicas));
+    pub fn set_replicas(&mut self, owner: u32, mut replicas: ReplicaSet) -> Result<()> {
+        replicas.normalize()?;
+        self.replicas = Some((owner, Mutex::new(replicas)));
         Ok(())
     }
-    fn endpoint(&self) -> Result<String> {
-        let selected = match &self.replicas {
-            Some((owner, replicas)) => self.network.find_leader(*owner, replicas, self.timeout),
-            None => Ok(self.endpoint.clone()),
-        }?;
+    fn remaining(&self, attempt: &Attempt) -> Result<Duration> {
+        self.timeout
+            .checked_sub(attempt.started.elapsed())
+            .filter(|left| !left.is_zero())
+            .ok_or_else(|| Error::new(ErrorCode::Transport, "gateway deadline elapsed"))
+    }
+    fn call(&self, message: Message, attempt: &mut Attempt) -> Result<Reply> {
+        let endpoint = self.endpoint(attempt)?;
+        self.network
+            .call(&endpoint, message, self.remaining(attempt)?)
+    }
+    fn endpoint(&self, attempt: &mut Attempt) -> Result<String> {
+        if let Some(endpoint) = &attempt.endpoint {
+            return Ok(endpoint.clone());
+        }
+        let selected = if let Some((owner, directory)) = &self.replicas {
+            let seeds = directory.lock().expect("replica directory").clone();
+            let (leader, status) = sto_core::protocol::contracts::discover_leader(
+                &*self.network,
+                *owner,
+                &seeds,
+                self.remaining(attempt)?,
+            )?;
+            // Retain the confirmed directory across calls, never authority.
+            // Groups without published transaction addresses keep their seeds.
+            let mut current = ReplicaSet {
+                group: seeds.group,
+                endpoints: status.endpoints,
+            };
+            if current.normalize().is_ok() {
+                if let Some(index) = current.endpoints.iter().position(|s| s == &leader) {
+                    current.endpoints.swap(0, index);
+                    *directory.lock().expect("replica directory") = current;
+                }
+            }
+            leader
+        } else {
+            self.endpoint.clone()
+        };
         if self
             .session_endpoint
             .as_ref()
@@ -374,6 +423,7 @@ impl GatewayClient {
                 "gateway session ended with its replica; create a new client",
             ));
         }
+        attempt.endpoint = Some(selected.clone());
         Ok(selected)
     }
     /// Unknown and in-flight responses retain the exact request. Calling again
@@ -388,9 +438,10 @@ impl GatewayClient {
         key: &[u8],
         value: &[u8],
     ) -> Result<GatewayResponse> {
+        let attempt = &mut Attempt::new();
         let result = self
-            .request_id()
-            .and_then(|_| self.request(kind, target, key, value));
+            .select_request(attempt)
+            .and_then(|_| self.request(kind, target, key, value, attempt));
         if matches!(&result, Err(e) if e.code == ErrorCode::SessionExpired) {
             self.reset();
         }
@@ -402,6 +453,7 @@ impl GatewayClient {
         target: Option<Target>,
         key: &[u8],
         value: &[u8],
+        attempt: &mut Attempt,
     ) -> Result<GatewayResponse> {
         let proposed = GatewayRequest {
             client: 0,
@@ -428,7 +480,7 @@ impl GatewayClient {
             self.delivery = Delivery::Pending;
         }
         let request = request(&prepared)?;
-        let endpoint = self.endpoint()?;
+        let endpoint = self.endpoint(attempt)?;
         let message = if numbered {
             // This SDK keeps exactly one request pending. Pipelined callers
             // of the wire protocol supply their own contiguous prefix.
@@ -440,7 +492,10 @@ impl GatewayClient {
         } else {
             Message::Gateway(request)
         };
-        let reply = match self.network.call(&endpoint, message, self.timeout)? {
+        let reply = match self
+            .network
+            .call(&endpoint, message, self.remaining(attempt)?)?
+        {
             Reply::Gateway(reply) => reply,
             // A transport rejection can follow a previously committed
             // attempt. Keep its identity pending until the journal answers.

@@ -67,6 +67,8 @@ fn linked_replica_child() {
                 match result {
                     Ok(s) => json!({"ok": true, "healthy": s.healthy, "serving": s.serving,
                         "leader": s.leader_id, "term": s.term, "commit": s.committed_index,
+                        "node": s.replica_id, "age_ms": s.contact_age_ms, "stalled": s.stalled,
+                        "awaiting_snapshot": s.awaiting_snapshot,
                         "applied": s.applied_index, "membership": s.membership_index,
                         "voters": s.voters, "learners": s.learners, "removed": s.removed}),
                     Err(e) => json!({"ok": false, "error": e.to_string()}),
@@ -253,16 +255,52 @@ impl Drop for Application {
     }
 }
 
+// Killing a leader can leave its followers without contact for an entire
+// election. Check the expiry boundary as well as health on recovery.
+fn check_contact(i: usize, status: &Value) -> bool {
+    assert_eq!(status["ok"], true, "{status}");
+    assert_eq!(status["node"], i + 1, "{status}");
+    assert_eq!(status["awaiting_snapshot"], false, "{status}");
+    let reason = status["stalled"].as_str().unwrap_or_default();
+    let expired = match status["age_ms"].as_u64() {
+        Some(ms) => ms >= 9_000,
+        None => reason.contains("(none since startup)"),
+    };
+    if !expired {
+        assert_eq!(status["healthy"], true, "{status}");
+        return true;
+    }
+    assert_eq!(status["healthy"], false, "{status}");
+    assert_eq!(status["serving"], false, "{status}");
+    let expected = if status["leader"] == status["node"] {
+        "no contact with a voting majority for three election timeouts"
+    } else {
+        "no contact with a leader for three election timeouts"
+    };
+    assert!(reason.starts_with(expected), "{status}");
+    false
+}
+
 fn leader(apps: &mut [Option<Application>]) -> usize {
     let end = Instant::now() + TIMEOUT;
     loop {
+        let mut all_healthy = true;
+        let mut candidates = Vec::new();
         for (i, app) in apps.iter_mut().enumerate() {
             if let Some(app) = app {
                 let status = app.request(json!({"command":"status"}));
-                assert_eq!(status["healthy"], true, "{status}");
-                if status["serving"] == true
-                    && app.request(json!({"command":"authority"}))["ok"] == true
-                {
+                all_healthy &= check_contact(i, &status);
+                if status["serving"] == true {
+                    candidates.push(i);
+                }
+            }
+        }
+        // Require every surviving application to recover before accepting
+        // the fresh authority check, even those after the leader in the list.
+        if all_healthy {
+            for i in candidates {
+                let app = apps[i].as_mut().unwrap();
+                if app.request(json!({"command":"authority"}))["ok"] == true {
                     return i;
                 }
             }
@@ -374,6 +412,22 @@ fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
         isolated["ok"], false,
         "isolated leader acknowledged a write"
     );
+    // Observe the whole loss of quorum, including the period before
+    // the old leader's last confirmed round becomes too old for health.
+    let end = Instant::now() + TIMEOUT;
+    loop {
+        let status = apps[next]
+            .as_mut()
+            .unwrap()
+            .request(json!({"command":"status"}));
+        if !check_contact(next, &status) {
+            assert_eq!(status["leader"], next + 1, "{status}");
+            assert!(status["age_ms"].as_u64().is_some(), "{status}");
+            break;
+        }
+        assert!(Instant::now() < end, "contact expiry deadline: {status}");
+        thread::sleep(Duration::from_millis(40));
+    }
     apps[first] = Some(Application::start(&root, first + 1, &ports));
     apps[other] = Some(Application::start(&root, other + 1, &ports));
     let current = leader(&mut apps);

@@ -33,7 +33,7 @@ pub struct Client {
 impl Client {
     pub fn new(
         network: Arc<Network>,
-        endpoints: BTreeMap<u32, String>,
+        mut endpoints: BTreeMap<u32, String>,
         stream: Stream,
         term: u32,
         timeout: Duration,
@@ -44,6 +44,7 @@ impl Client {
                 "invalid term or RPC deadline",
             ));
         }
+        crate::configuration::normalize_peers(&mut endpoints)?;
         let mut nonce = [0; 8];
         std::fs::File::open("/dev/urandom")
             .and_then(|mut file| file.read_exact(&mut nonce))
@@ -76,10 +77,8 @@ impl Client {
     pub fn is_fenced(&self) -> bool {
         self.fenced
     }
-    pub fn set_replicas(&mut self, owner: u32, replicas: ReplicaSet) -> Result<()> {
-        if replicas.endpoints.is_empty() {
-            return Err(Error::new(ErrorCode::Invalid, "empty replica group"));
-        }
+    pub fn set_replicas(&mut self, owner: u32, mut replicas: ReplicaSet) -> Result<()> {
+        replicas.normalize()?;
         self.replicas.insert(owner, replicas);
         Ok(())
     }
@@ -1017,4 +1016,24 @@ impl Effects for NativeEffects<'_> {
             .call(self.owners[member], Action::Abort)
             .map(|_| ())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn native_client_canonicalizes_participants_before_an_attempt_can_save_them() {
+    let network = Arc::new(Network::default());
+    let open = |endpoint: &str| {
+        Client::new(
+            network.clone(),
+            BTreeMap::from([(1, endpoint.to_owned())]),
+            Stream { node: 0, worker: 0 },
+            0,
+            Duration::from_secs(1),
+        )
+    };
+    let client = open("127.0.0.1:08001").unwrap();
+    assert_eq!(client.endpoints[&1], "127.0.0.1:8001");
+    let invalid = open("node:8001").err().expect("participant hostname");
+    assert_eq!(invalid.code, ErrorCode::Invalid);
+    assert!(invalid.message.contains("IPv4"));
 }

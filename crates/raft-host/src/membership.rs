@@ -20,8 +20,39 @@ pub enum MembershipChange {
     Remove(u16),
 }
 
+impl Peer {
+    pub(crate) fn normalize_learner(&mut self) -> Result<(), String> {
+        self.normalize()?;
+        if self.id == u16::MAX {
+            return Err("replica ID 65535 is reserved".into());
+        }
+        if self.address.is_empty() {
+            return Err("missing membership address".into());
+        }
+        if self.address == self.endpoint {
+            return Err("duplicate membership address".into());
+        }
+        Ok(())
+    }
+
+    fn normalize(&mut self) -> Result<(), String> {
+        // A direct founder can be unpublished and control groups have no
+        // transaction listener. Membership::validate checks those exceptions.
+        if !self.address.is_empty() {
+            self.address = crate::address::advertised(&self.address)?;
+        }
+        if !self.endpoint.is_empty() {
+            self.endpoint = crate::address::advertised(&self.endpoint)?;
+        }
+        Ok(())
+    }
+}
+
 impl Membership {
     pub(crate) fn bootstrap(mut voters: Vec<Peer>) -> Result<Self, String> {
+        for peer in &mut voters {
+            peer.normalize()?;
+        }
         voters.sort_by_key(|p| p.id);
         let result = Self {
             voters,
@@ -62,8 +93,11 @@ impl Membership {
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.voters.is_empty() || self.peers().count() + self.removed.len() > 256 {
-            return Err("membership requires a voter and at most 256 lifetime endpoints".into());
+        if self.voters.is_empty() {
+            return Err("cannot remove the last voter".into());
+        }
+        if self.peers().count() + self.removed.len() > 256 {
+            return Err("membership permits at most 256 lifetime server IDs".into());
         }
         let mut ids = BTreeSet::new();
         let mut addresses = BTreeSet::new();
@@ -85,10 +119,11 @@ impl Membership {
                 if address.is_empty() {
                     continue; // No transaction service on control-only hosts.
                 }
-                let key = address.parse::<std::net::SocketAddr>()
-                    .map(|a| a.to_string()).unwrap_or_else(|_| address.clone());
-                if address.contains('\0') || address.len() > 4096 || !addresses.insert(key) {
-                    return Err("invalid or duplicate membership address".into());
+                if crate::address::advertised(address)? != *address {
+                    return Err("noncanonical membership address".into());
+                }
+                if !addresses.insert(address) {
+                    return Err("duplicate membership address".into());
                 }
             }
         }
@@ -117,7 +152,9 @@ impl Membership {
                 if self.peers().any(|p| p.id == peer.id) || self.removed.contains(&peer.id) {
                     return Err("node ID already exists or was removed".into());
                 }
-                next.learners.push(peer.clone());
+                let mut learner = peer.clone();
+                learner.normalize()?;
+                next.learners.push(learner);
                 next.learners.sort_by_key(|p| p.id);
             }
             MembershipChange::Promote(id) => {
@@ -145,7 +182,13 @@ impl Membership {
 
     /// Bind a previously unadvertised sole voter exactly once, in the same
     /// committed record that first exposes its addresses to another server.
-    pub(crate) fn first_learner(&self, index: u64, owner: Peer, learner: Peer) -> Result<Self, String> {
+    pub(crate) fn first_learner(
+        &self,
+        index: u64,
+        mut owner: Peer,
+        learner: Peer,
+    ) -> Result<Self, String> {
+        owner.normalize()?;
         if !self.unshared(owner.id) || owner.address.is_empty() || owner.endpoint.is_empty()
             || (!self.voters[0].address.is_empty() && self.voters[0] != owner)
         {
@@ -155,7 +198,8 @@ impl Membership {
     }
 
     /// New addresses for a server that is alone. Nobody else can hold the old ones.
-    pub(crate) fn readdress(&self, index: u64, owner: Peer) -> Result<Self, String> {
+    pub(crate) fn readdress(&self, index: u64, mut owner: Peer) -> Result<Self, String> {
+        owner.normalize()?;
         if index <= self.index || owner.address.is_empty() || !self.learners.is_empty()
             || !matches!(&self.voters[..], [saved] if saved.id == owner.id && *saved != owner)
         {
@@ -212,6 +256,44 @@ mod tests {
             id,
             address: format!("127.0.0.1:{}", 12000 + id),
             endpoint: format!("127.0.0.1:{}", 13000 + id),
+        }
+    }
+
+    #[test]
+    fn bootstrap_and_changes_store_only_usable_ipv4_addresses() {
+        let mut original = peer(1);
+        original.address = "127.0.0.1:012001".into();
+        let saved = Membership::bootstrap(vec![original]).unwrap();
+        assert_eq!(saved.voters, [peer(1)]);
+        let mut added = peer(2);
+        added.endpoint = "127.0.0.1:013002".into();
+        let changed = saved
+            .change(7, &MembershipChange::AddLearner(added))
+            .unwrap();
+        assert_eq!(changed.learners, [peer(2)]);
+        let mut ambiguous = changed.clone();
+        ambiguous.learners[0].endpoint = "127.0.0.1:013002".into();
+        assert!(
+            ambiguous.validate().is_err(),
+            "noncanonical durable membership"
+        );
+        for bad in [
+            "[::1]:8",
+            "host:8",
+            "0.0.0.0:1",
+            "239.0.0.1:2",
+            "127.0.0.1:0",
+        ] {
+            let learner = Peer {
+                address: bad.into(),
+                ..peer(2)
+            };
+            assert!(
+                saved
+                    .change(7, &MembershipChange::AddLearner(learner))
+                    .is_err(),
+                "{bad}"
+            );
         }
     }
 

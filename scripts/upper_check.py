@@ -78,7 +78,7 @@ def audit_tree(output, journal=False):
     return sorted(seen)
 
 def source_inputs():
-    files=set()
+    files={ROOT/'crates/replica_address.rs'}
     for directory in ('src/cluster','tla/mako/src','crates/sto-core',
                       'crates/shard-host-core','crates/mako-storage-api','crates/mako-rocksdb',
                       'crates/sto-rocksdb/verification'):

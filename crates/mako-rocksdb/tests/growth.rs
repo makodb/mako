@@ -60,6 +60,23 @@ fn peer(id: u16) -> ReplicaPeer {
     }
 }
 
+// A stopped server's ports are free but its addresses still appear in
+// the supplied directory. Reserve the new pairs together, excluding both.
+fn fresh_peers<const N: usize>(ids: [u16; N], saved: &ReplicaPeer) -> [ReplicaPeer; N] {
+    let sockets: Vec<_> = std::iter::repeat_with(|| TcpListener::bind("127.0.0.1:0").unwrap())
+        .filter(|socket| {
+            let address = socket.local_addr().unwrap().to_string();
+            address != saved.raft_address && address != saved.transaction_address
+        })
+        .take(2 * N)
+        .collect();
+    std::array::from_fn(|i| ReplicaPeer {
+        id: ids[i],
+        raft_address: sockets[2 * i].local_addr().unwrap().to_string(),
+        transaction_address: sockets[2 * i + 1].local_addr().unwrap().to_string(),
+    })
+}
+
 fn join(status: &ReplicaStatus, path: &Path, id: u16) -> DB {
     let mut options = Options::default();
     options.create_if_missing(true);
@@ -679,6 +696,162 @@ fn gateway_target() -> mako_runtime::wire::Target {
 }
 
 #[test]
+fn gateway_with_one_old_seed_finds_a_leader_added_after_that_seed() {
+    use mako_runtime::{gateway_client::GatewayClient, wire::ReplicaSet};
+    let root = Directory::new();
+    let first = DB::open_default(root.path(1)).unwrap();
+    let two = add(&first, 2);
+    let second = join(&two, &root.path(2), 2);
+    caught_up(&first, &second, two.membership_index);
+    promote(&first, 2);
+    let three = add(&first, 3);
+    let third = join(&three, &root.path(3), 3);
+    caught_up(&first, &third, three.membership_index);
+    promote(&first, 3);
+    // The original voter is the only address this client has ever seen.
+    // Removing it while online leaves it able to report the new directory.
+    let status = first.check_authority(WAIT).unwrap();
+    let seed = status
+        .peers
+        .iter()
+        .find(|p| p.id == 1)
+        .unwrap()
+        .transaction_address
+        .clone();
+    let mut client = GatewayClient::connect(seed.clone(), Duration::from_secs(3)).unwrap();
+    client
+        .set_replicas(
+            0,
+            ReplicaSet {
+                group: status.group_id.unwrap(),
+                endpoints: vec![seed],
+            },
+        )
+        .unwrap();
+    let result = first.change_membership(
+        status.term,
+        status.membership_index,
+        MembershipChange::Remove(1),
+        WAIT,
+    );
+    if let Err(e) = result {
+        assert_eq!(e.kind(), ErrorKind::Incomplete, "{e}");
+    }
+    let leader = survivor(&second, &third);
+    assert_eq!(leader.replica_status().unwrap().voters, [2, 3]);
+    client.put(gateway_target(), b"follow", b"voters").unwrap();
+    assert_eq!(leader.get(b"follow").unwrap().unwrap(), b"voters");
+}
+
+#[test]
+fn learner_and_isolated_leader_stop_reporting_healthy_after_contact_expires() {
+    let root = Directory::new();
+    let first = DB::open_default(root.path(1)).unwrap();
+    let two = add(&first, 2);
+    let second = join(&two, &root.path(2), 2);
+    caught_up(&first, &second, two.membership_index);
+    promote(&first, 2);
+    let three = add(&first, 3);
+    let third = join(&three, &root.path(3), 3);
+    caught_up(&first, &third, three.membership_index);
+    first.check_authority(WAIT).unwrap();
+    let mut watch = first.watch_replica().unwrap();
+    assert!(watch.current().serving);
+    drop(second);
+    let end = Instant::now() + Duration::from_secs(15);
+    while watch.current().healthy && Instant::now() < end {
+        watch.wait_for_change(Duration::from_millis(250)).unwrap();
+    }
+    let leader = first.replica_status().unwrap();
+    assert!(
+        !leader.healthy && !leader.serving && !first.ready(),
+        "{leader:?}"
+    );
+    assert!(
+        leader
+            .stalled
+            .as_deref()
+            .is_some_and(|s| s.contains("majority")),
+        "{leader:?}"
+    );
+    assert!(
+        leader.contact_age_ms.is_some_and(|ms| ms >= 9_000),
+        "{leader:?}"
+    );
+    assert!(third.replica_status().unwrap().healthy);
+    // A learner's own traffic cannot count towards a voter majority.
+    drop(first);
+    let end = Instant::now() + Duration::from_secs(15);
+    let mut watch = third.watch_replica().unwrap();
+    while watch.current().healthy && Instant::now() < end {
+        watch.wait_for_change(Duration::from_millis(250)).unwrap();
+    }
+    let learner = third.replica_status().unwrap();
+    assert!(
+        !learner.healthy && !learner.serving && !third.ready(),
+        "{learner:?}"
+    );
+    assert!(
+        learner
+            .stalled
+            .as_deref()
+            .is_some_and(|s| s.contains("leader")),
+        "{learner:?}"
+    );
+    assert!(
+        learner.contact_age_ms.is_some_and(|ms| ms >= 9_000),
+        "{learner:?}"
+    );
+}
+
+#[test]
+fn invalid_membership_is_final_on_the_first_and_subsequent_adds() {
+    let root = Directory::new();
+    let db = DB::open_default(root.path(1)).unwrap();
+    let reject = |change, reason: &str| {
+        let s = db.check_authority(WAIT).unwrap();
+        let error = db
+            .change_membership(s.term, s.membership_index, change, WAIT)
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidArgument, "{error}");
+        assert!(error.to_string().contains(reason), "{error}");
+        assert_eq!(
+            db.replica_status().unwrap().membership_index,
+            s.membership_index
+        );
+    };
+    reject(MembershipChange::AddPeer(peer(1)), "ID");
+    let two = add(&db, 2);
+    reject(MembershipChange::AddPeer(peer(2)), "ID");
+    reject(MembershipChange::Promote(3), "learner");
+    reject(MembershipChange::Remove(1), "voter");
+    let mut duplicate = peer(3);
+    duplicate.raft_address = two.peers[1].transaction_address.clone();
+    reject(MembershipChange::AddPeer(duplicate), "address");
+    db.change_membership(
+        two.term,
+        two.membership_index,
+        MembershipChange::Remove(2),
+        WAIT,
+    )
+    .unwrap();
+    reject(MembershipChange::AddPeer(peer(2)), "removed");
+    let mut reused = two.peers[1].clone();
+    reused.id = 3;
+    let s = db.check_authority(WAIT).unwrap();
+    let added = db
+        .change_membership(
+            s.term,
+            s.membership_index,
+            MembershipChange::AddPeer(reused),
+            WAIT,
+        )
+        .unwrap();
+    assert_eq!(added.learners, [3]);
+    assert_eq!(added.removed, [2]);
+}
+
+#[test]
 fn open_sessions_follow_the_direct_log_to_an_empty_server() {
     use mako_runtime::{gateway_client::GatewayClient, rpc::Network, wire::ErrorCode};
     let root = Directory::new();
@@ -737,6 +910,51 @@ fn open_sessions_follow_the_direct_log_to_an_empty_server() {
     assert!(status.checkpoint_index >= two.membership_index);
     assert!(status.checkpoint_index >= raft_cut);
     assert_eq!(status.checkpoint_bytes, 1 << 20);
+    // Start with only the surviving follower. It knows the new leader and
+    // the current addresses even though it cannot serve the request itself.
+    let follower = status
+        .peers
+        .iter()
+        .find(|p| p.id != 1 && Some(p.id) != status.replica_id)
+        .unwrap()
+        .transaction_address
+        .clone();
+    let wire = Network::default()
+        .call(&follower, mako_runtime::wire::Message::ReplicaStatus, WAIT)
+        .unwrap();
+    let mako_runtime::wire::Reply::ReplicaStatus(observed) = wire else {
+        panic!("{wire:?}")
+    };
+    assert_eq!(observed.leader_id, status.replica_id);
+    assert_eq!(
+        observed.endpoints,
+        status
+            .peers
+            .iter()
+            .map(|p| p.transaction_address.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        observed.leader_endpoint,
+        status
+            .peers
+            .iter()
+            .find(|p| Some(p.id) == status.replica_id)
+            .map(|p| p.transaction_address.clone())
+    );
+    let mut old = GatewayClient::connect(follower.clone(), WAIT).unwrap();
+    old.set_replicas(
+        0,
+        mako_runtime::wire::ReplicaSet {
+            group: group.unwrap(),
+            endpoints: vec![follower],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        old.get(target(), b"saved").unwrap().as_deref(),
+        Some(b"two".as_slice())
+    );
     assert_eq!(
         elected.resolve(recorded).unwrap_err().kind(),
         ErrorKind::OldNumber
@@ -1436,22 +1654,7 @@ fn a_server_that_is_alone_reopens_at_a_new_address_across_a_crash() {
             shrink_to(&root, id)
         };
         let group = old.group_id.unwrap();
-        // Reserve all the new addresses together. Each retry must name the
-        // same founder and neither address can alias the old server's pair.
-        let sockets: Vec<_> = std::iter::repeat_with(|| TcpListener::bind("127.0.0.1:0").unwrap())
-            .filter(|socket| {
-                let address = socket.local_addr().unwrap().to_string();
-                address != old.peers[0].raft_address && address != old.peers[0].transaction_address
-            })
-            .take(6)
-            .collect();
-        let reserved = |id, i: usize| ReplicaPeer {
-            id,
-            raft_address: sockets[i].local_addr().unwrap().to_string(),
-            transaction_address: sockets[i + 1].local_addr().unwrap().to_string(),
-        };
-        let (founder, new, rejected) = (reserved(1, 0), reserved(id, 2), reserved(id, 4));
-        drop(sockets);
+        let [founder, new, rejected] = fresh_peers([1, id, id], &old.peers[0]);
         let given = |me: &ReplicaPeer| if id == 1 { vec![me.clone()] } else { vec![founder.clone(), me.clone()] };
         let saved = |me: &ReplicaPeer| {
             let db = if id == 1 {
@@ -1610,7 +1813,14 @@ fn a_removed_server_is_told_that_it_needs_an_empty_directory() {
         drop(DB::open_default(root.path(1)).unwrap());
         let s = shrink_to(&root, keep);
         let gone = 3 - keep;
-        let mut results = vec![try_open_as(&root.path(gone), s.group_id.unwrap(), gone, keep, &[s.peers[0].clone(), peer(gone)])];
+        let [removed, founder] = fresh_peers([gone, 1], &s.peers[0]);
+        let mut results = vec![try_open_as(
+            &root.path(gone),
+            s.group_id.unwrap(),
+            gone,
+            keep,
+            &[s.peers[0].clone(), removed],
+        )];
         if gone == 1 {
             results.push(DB::open_default(root.path(gone)));
         }
@@ -1622,7 +1832,7 @@ fn a_removed_server_is_told_that_it_needs_an_empty_directory() {
         }
         // Following that advice works.
         let db = if keep == 1 { DB::open_default(root.path(1)).unwrap() } else {
-            try_open_as(&root.path(2), s.group_id.unwrap(), 2, 1, &[peer(1), s.peers[0].clone()]).unwrap()
+            try_open_as(&root.path(2), s.group_id.unwrap(), 2, 1, &[founder, s.peers[0].clone()]).unwrap()
         };
         db.wait_ready(WAIT).unwrap();
         let added = add(&db, 3);

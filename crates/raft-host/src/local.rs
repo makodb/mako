@@ -165,6 +165,7 @@ impl LocalHost {
         binding: Option<crate::JournalBinding>,
     ) -> Result<Self, HostError> {
         use crate::bootstrap_core::Step;
+        cfg.normalize_addresses().map_err(HostError::Unavailable)?;
         if cfg.group != 0 || cfg.namespace.is_none() || cfg.peers.len() != 1
             || cfg.peers[0].id != cfg.node
         {
@@ -341,9 +342,12 @@ impl LocalHost {
         expected_index: u64,
         listen: String,
         endpoint: String,
-        learner: Peer,
+        mut learner: Peer,
         deadline: Option<Arc<HandoffDeadline>>,
     ) -> Result<Host, HostError> {
+        learner
+            .normalize_learner()
+            .map_err(HostError::Unavailable)?;
         // A completed freeze releases the disk mutex while the old writer
         // still owns publication and cleanup. Serialize the entire cut with
         // transfer, using the same deadline as the subsequent journal lock.
@@ -468,7 +472,11 @@ impl LocalHost {
         if let Some(host) = self.raft() {
             return host.read_barrier(expected_term, timeout);
         }
-        let gate = self.0.disk.lock();
+        let gate = self
+            .0
+            .disk
+            .try_lock_for(timeout)
+            .ok_or(HostError::Timeout)?;
         if gate.is_none() {
             return Err(HostError::NotLeader);
         }

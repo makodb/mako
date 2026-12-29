@@ -662,7 +662,7 @@ fn stopped_raft_replica_replays_its_own_log_and_rejoins() {
         id: 3,
         peers: vec![],
         address: None,
-        listen: "unused".into(),
+        listen: "127.0.0.1:0".into(),
         create: false,
         sync_writes: true,
     });

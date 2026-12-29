@@ -347,9 +347,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 42 accounting units across 4,816 owned source files:
-**870,761 nonblank lines**
-and 941,268 physical lines including blanks. Excluded
+Counted 42 accounting units across 4,817 owned source files:
+**873,351 nonblank lines**
+and 943,930 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -361,10 +361,10 @@ and 941,268 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 13,866 | 3,360 | 10,477 | 0 | 29 | 0 | 3 / 0 | 196 |
+| `mako-rocksdb` | 14,175 | 3,409 | 10,737 | 0 | 29 | 0 | 3 / 0 | 196 |
 | `mako-rocksdb-cloud` | 1,933 | 979 | 650 | 0 | 304 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,160 | 2,144 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
-| `mako-runtime` | 44,636 | 24,391 | 19,653 | 0 | 592 | 0 | 9 / 2 | 402 |
+| `mako-runtime` | 46,295 | 25,457 | 20,246 | 0 | 592 | 0 | 9 / 2 | 402 |
 | `mako-sharding` | 31,759 | 16,025 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,022 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,568 | 548 | 1,020 | 0 | 0 | 0 | 1 / 5 | 59 |
@@ -380,23 +380,23 @@ and 941,268 physical lines including blanks. Excluded
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
 | `raft-core` | 17,332 | 10,267 | 1,110 | 5,955 | 0 | 0 | 0 / 2 | 518 |
-| `raft-host` | 16,954 | 11,677 | 4,612 | 665 | 0 | 0 | 3 / 2 | 239 |
+| `raft-host` | 17,364 | 11,977 | 4,722 | 665 | 0 | 0 | 3 / 2 | 240 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,062 | 4,542 | 1,520 | 0 | 0 | 0 | 1 / 1 | 211 |
-| `repository-tooling` | 23,364 | 0 | 1,761 | 0 | 21,603 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 23,373 | 0 | 1,763 | 0 | 21,610 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 39,914 | 25,053 | 12,662 | 1,294 | 905 | 0 | 0 / 9 | 911 |
+| `sto-core` | 40,117 | 25,210 | 12,708 | 1,294 | 905 | 0 | 0 / 9 | 917 |
 | `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
 | `sto-rocksdb` | 11,735 | 7,516 | 3,804 | 415 | 0 | 0 | 2 / 3 | 275 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **870,761** | **362,163** | **335,412** | **50,901** | **122,169** | **116** | | |
+| **Total** | **873,351** | **363,735** | **336,423** | **50,901** | **122,176** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -455,7 +455,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`crates/sto-core/src/protocol/verified/driver.rs`](../crates/sto-core/src/protocol/verified/driver.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
-| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 19 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 20 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 3 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 5 |
@@ -486,7 +486,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
 | [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,816 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 3,277 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 3,340 |
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,004 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
@@ -497,7 +497,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,016 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,133 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,974 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,835 |
@@ -2015,7 +2015,10 @@ false. The process prints `MAKO_MANAGER_LISTEN` after binding and
 `MAKO_MANAGER_READY` after recovering authority. It handles SIGINT/SIGTERM and
 supports `--exit-on-stdin-close` for a supervising launcher.
 Replicated followers remain listening on standby without a readiness deadline;
-only the authoritative leader announces READY.
+only the authoritative leader announces READY. Use `mako_admin status` for
+current health. A manager that loses its voting majority can retain the local
+leader role while its readiness check fails. `contact_age_ms` and `stalled`
+report how long it has lacked contact and why it cannot make progress.
 
 ```rust,ignore
 use mako_rocksdb::{DB, ManagerConnection, Options};
@@ -2164,7 +2167,7 @@ opening files. Wait for storage readiness, then send a new request with
 `"action": {"Activate": 1}` and the current version. Activation probes the
 recovered host and fails if it is unavailable or not ready. For a replicated
 shard, `Add.replicas` is
-`{"group": 8236140975632508417, "endpoints": ["host1:7101", "host2:7101", "host3:7101"]}`.
+`{"group": 8236140975632508417, "endpoints": ["10.0.0.1:7101", "10.0.0.2:7101", "10.0.0.3:7101"]}`.
 Generate a random group ID for each shard and use the same one in the settings
 of its servers. `mako_admin shard add` generates one if you give replicas alone.
 Start its configured Raft group through `DB::open_config` or `mako_node`.
@@ -2201,9 +2204,10 @@ so an offline shard cannot be declared removed using cached readiness.
 The identity domain has 256 IDs and the receiver has 256 participant stream
 slots. The lifetime allocation bound is `(highest allocated ID + 1) * workers <= 256`.
 For example, four workers allow IDs 0 through 63 over the cluster's lifetime.
-IDs, data endpoints and replica-group IDs are never reused, including after
-removal. Unallocated IDs need no endpoint or running process. Increasing this
-bound requires changing the receiver contract, not editing a manifest counter.
+Removing a logical shard leaves a tombstone that reserves its shard ID,
+registered data endpoints and group ID. Replacing a server within a live
+shard keeps that logical identity. Unallocated IDs need no endpoint or
+running process. Increasing this bound requires a receiver contract change.
 
 The schema and warehouse population remain fixed. A newly added shard opens
 warehouse tables lazily when ranges arrive. Replicated reference tables remain
@@ -2231,6 +2235,15 @@ ownership. Adding, promoting or removing a replica does not move a key range or
 create a new transaction participant. Raft retains the same group and logical
 owner throughout the change.
 
+Use numeric IPv4 and a decimal port from 1 to 65535 for each advertised
+Raft or transaction address. For example, `10.0.0.4:07100` is stored and
+compared as `10.0.0.4:7100`. Each active address must be unique across both
+roles. Host names, IPv6, multicast, `0.0.0.0`, port zero and inputs over 512
+bytes are refused before the address is recorded. The same rules apply to
+bootstrap settings, embedded applications and requests through the manager.
+Saved membership entries and snapshots must already use the standard spelling.
+The host rejects a malformed entry during validation and leaves it intact.
+
 Inspect both the registry version and committed Raft configuration index:
 
 ```sh
@@ -2252,8 +2265,8 @@ Submit a learner request using the reported values:
       "change": {
         "AddLearner": {
           "id": 4,
-          "raft": "host4:24004",
-          "endpoint": "host4:7100"
+          "raft": "10.0.0.4:24004",
+          "endpoint": "10.0.0.4:7100"
         }
       }
     }
@@ -2270,10 +2283,16 @@ Raft to admit the learner. Repeat the exact request until `complete` is true.
 Then start the new `mako_node`, or open its embedded shard library, with the same
 owner, manager, schema, group and durability policy. Give it the new replica ID,
 its own Raft and data listeners, and fresh data/log directories. `replication.peers`
-contains the group's original bootstrap voters and excludes the new ID. A
-joining process listens before it becomes ready to serve transactions.
-Startup checks the reserved replica ID and Raft listener before opening local
-files. A new learner whose seed list makes itself a bootstrap voter is rejected.
+lists voter seeds and excludes the new ID. A joining process listens before
+it becomes ready to serve transactions. Startup checks the reserved ID and
+advertised addresses before opening local files. A new learner whose seed
+list makes itself a bootstrap voter is rejected.
+
+A listener may bind all interfaces if peers have a separate address to dial.
+For the learner above, set `replication.listen` to `0.0.0.0:24004`,
+`replication.address` to `10.0.0.4:24004` and the node's `listen` to
+`10.0.0.4:7100`. The first image must name the advertised pair. An initial
+voter gets its advertised addresses from its own entry in `replication.peers`.
 
 The leader sends a snapshot that includes the learner's committed addition
 and both addresses. It takes a new checkpoint if the last one is too old.
@@ -2323,8 +2342,9 @@ its log even if the learner is now offline, far behind or installing a
 snapshot. The readiness check governs new proposals only.
 
 Pending operations serialize changes on one shard. Other shards continue.
-Nonce reuse with changed contents, stale versions, reused IDs or endpoints
-and removal of the last voter are rejected. Use separate add and promote
+Nonce reuse with changed contents, stale versions, retired IDs, addresses
+still in use and removal of the last voter are rejected. The manager compares
+the normalized request on retry. Use separate add and promote
 steps when increasing replication. `"change": {"Remove": 2}` removes replica ID 2.
 
 ### Moving through two voters
@@ -2422,14 +2442,29 @@ their fixed voter lists.
 
 ### Replica identity and recovery
 
-The data endpoint directory has at most 256 lifetime entries per shard, matching
-the transaction descriptor limit. It grows monotonically and retains historical endpoints
-as permanent identities. A removed endpoint can remain in discovery attempts,
-but only a healthy current leader can serve a transaction. New requests use the
-current directory. Saved 2PC descriptors remain unchanged; decision and completion
-recovery also consult the cached directory for replacement replicas of the same
-logical owner. Failed recovery refreshes discovery before retry. Ordinary
-transaction decisions do not need a manager round trip.
+The lifetime limit is **256 server IDs per Raft group**, counting active
+and removed IDs. Admission checks the limit when adding a server. After the
+manager confirms a committed removal it drops the departed address from the
+directory and selects a surviving voter if the default changed. Once the
+old server is stopped, a new ID can use its addresses. Old addresses have
+no separate lifetime quota. Exact request receipts and saved 2PC descriptors
+keep their original contents. Recovery also consults the current directory
+for replicas of the same logical owner.
+
+For a replicated gateway, call `GatewayClient::set_replicas(owner, replicas)`
+with the group ID and at least one reachable transaction address. A member
+can point the client to a leader added after the client was configured. Even
+a follower can supply its current voter and learner addresses and its last
+known leader. The client checks the owner and group, tries the suggested
+leader first and asks the candidate for a fresh quorum in the observed term.
+It remembers the confirmed directory for future calls. If every seed is
+offline and the client has learned no other addresses, supply a reachable
+member.
+
+One operation probes at most 256 distinct addresses. Discovery, session
+setup and the request share the caller's deadline. Failure to confirm a
+leader returns a routing error. Discovery never sends the transaction body
+to another server on its own. Ordinary transactions need no manager round trip.
 
 Bootstrap membership is created atomically with the common RocksDB log identity.
 Configuration changes use that replicated log. Snapshots and offline engine
@@ -2685,7 +2720,8 @@ Use `--help` at any level, for example `mako_admin replica add-learner --help`.
 `--version` prints the client version; `status` includes the daemon version.
 The manager address is separate from data-shard and Raft replication addresses.
 Repeated `--endpoint` options or a comma-separated list enable manager failover.
-Hostnames resolve to IPv4 addresses because SRPC's TCP transport uses IPv4.
+The CLI resolves host names in manager connection profiles to IPv4. Addresses
+published for servers must already be numeric IPv4.
 Retries rotate resolved addresses and use bounded exponential backoff with jitter.
 DNS entries and cached connections are limited to 256 per CLI session.
 `--timeout-ms` is a total budget per command, including DNS, connection setup,
@@ -2699,7 +2735,7 @@ budget to return after Ctrl-C; interrupting a client does not cancel server work
 |---|---|
 | `status` | Inspect every configured manager, including followers: authority, term, log positions, revisions, uptime and pending registry requests |
 | `metrics` | Inspect local admission, worker liveness, queue occupancy and request counters, including while control work is blocked |
-| `health [--shards]` | Require all configured managers to respond without a local failure and at least one manager to confirm authority; optionally require a healthy leader for each participating shard |
+| `health [--shards]` | Require all configured managers to report health and at least one to confirm authority. With `--shards`, check fresh leadership for each participating replica group |
 | `check` | Health plus registry validation and routing ownership checks |
 | `diagnostics` | Collect status, local metrics, catalog, registry, routing and the first migration-history page; failures produce a partial report and nonzero exit |
 | `cluster manifest` / `cluster capabilities` | Show deployment metadata or the supported/unsupported administrative feature set |
@@ -3076,7 +3112,9 @@ Existing handles, column families and snapshots stay valid during the first add.
 Transactions that are already open keep running. New transactions wait for the
 change to finish. Waiting transactions count toward
 `Options::set_max_transactions`, 4 by default, and one more than that gets
-`Busy` as usual. `check_authority` reports `Busy` during the change.
+`Busy` as usual. `check_authority` reports `Busy` during the handoff.
+A history update can also pause new transactions. During that pause the
+same server can still prove leadership within the caller's deadline.
 
 The deadline covers waiting for open transactions, a checkpoint holding the
 journal, and the switch to Raft. A timeout before submission returns `Busy`
@@ -3111,7 +3149,8 @@ the old one.
 If a server saved its removal, the embedded database refuses to reopen its
 old directory. A server that was offline may have missed the notice. It can
 reopen with stale membership. A former learner may still be waiting for its
-first snapshot or report healthy with its old rows. It cannot serve writes.
+first snapshot. An installed learner may look healthy during the initial
+grace period. Without a leader it then reports lost contact. It cannot serve writes.
 A former voter can still list itself among the voters, even when reopened with
 its original single-server settings. The current group ignores its requests
 for votes. Check the current leader's committed membership to confirm removal.
@@ -3170,11 +3209,21 @@ removed members. Keep both listeners on a trusted private network.
 Opening a follower returns before election. `replica_status()` reports health,
 leader, term, committed and applied positions, checkpoint and membership.
 Inspect `awaiting_snapshot`, `stalled` and `peer_errors` to diagnose missing
-progress. The `serving` bit describes an observation. `watch_replica()` offers
-bounded caller-driven polling and may coalesce intermediate observations.
-`check_authority(timeout)` requires a
-fresh quorum and applied read barrier. Transaction admission and commit retain
-term fences even after that check returns.
+progress. A follower or learner needs contact with a leader. A leader needs
+a voting majority. After three election timeouts without that contact
+(nine seconds by default), `healthy`, `serving` and `ready()` are false.
+The local role can still say leader. `stalled` identifies the missing contact.
+`contact_age_ms` is the elapsed time in milliseconds since the last evidence.
+It is absent before first contact and on a sole voting leader, which already
+has a majority. Before first contact the grace period starts at startup.
+
+Status reads one published snapshot of the host state, even during a disk
+stall. It also checks the local storage and shard failure flags.
+`watch_replica().wait_for_change(timeout)` polls within the supplied budget
+and may coalesce observations. Expiry wakes the watch. An increase in age
+alone does not. For authority use `check_authority(timeout)`, which requires
+a fresh quorum and applied read barrier. Transaction admission and commit
+retain term fences even after that check returns.
 
 Applications must finish recovery for each new leadership term before serving.
 Followers should keep replication and liveness running while declining
@@ -3187,8 +3236,11 @@ admission for an unmanaged embedded group. Add a learner, call `Promote` with
 the new membership index and remove the old voter only after promotion. The
 call shares one deadline across the initial health check, readiness,
 application, confirmation by a new majority and the final status observation.
-A readiness timeout returns `Busy` with the gap. A term change requires a
-new authority check.
+A readiness timeout returns `Busy` with the gap. An impossible transition,
+such as adding a duplicate address or a retired ID, returns `InvalidArgument`
+with a reason on the first add as well as later changes. The manager reports
+`Invalid` and leaves the registry unchanged. A term change requires a new
+authority check.
 `Incomplete` means the proposal may have taken effect. Inspect committed
 membership, the leader's `membership_confirmed` count and the required
 `membership_confirmation_index` before retrying.

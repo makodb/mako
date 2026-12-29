@@ -1,6 +1,7 @@
 //! Backend contracts; see docs/developer/upper-layer-contracts.md.
 use crate::protocol::wire::*;
-use std::time::Duration;
+use std::collections::{BTreeSet, VecDeque};
+use std::time::{Duration, Instant};
 
 /// Owned request/reply transport. Replies may be lost and a failed call may
 /// already have executed remotely. Implementations use configured trusted peers
@@ -12,27 +13,103 @@ pub trait Transport: Send + Sync {
     /// Discovery observes authority but does not pin it. A transaction selects
     /// its endpoint once, then retains that participant for the entire attempt.
     fn find_leader(&self, owner: u32, replicas: &ReplicaSet, timeout: Duration) -> Result<String> {
-        for endpoint in &replicas.endpoints {
-            if let Ok(Reply::ReplicaStatus(status)) = self.call(
-                endpoint,
-                Message::ReplicaStatus,
-                timeout.min(Duration::from_millis(500)),
-            ) {
-                if status.owner == owner
-                    && status.group == Some(replicas.group)
-                    && status.leader
-                    && status.healthy
-                    && status.durable_receipts
-                {
-                    return Ok(endpoint.clone());
+        discover_leader(self, owner, replicas, timeout).map(|(endpoint, _)| endpoint)
+    }
+}
+
+/// Treat a member's directory as hints only, even if it claims leadership.
+/// Every candidate must confirm the same owner, group and term in a fresh
+/// round. The caller pins that endpoint only for its next transaction attempt.
+pub fn discover_leader<T: Transport + ?Sized>(
+    network: &T,
+    owner: u32,
+    replicas: &ReplicaSet,
+    timeout: Duration,
+) -> Result<(String, ReplicaStatus)> {
+    use crate::replica_address::advertised;
+    const RPC_LIMIT: Duration = Duration::from_millis(500);
+    let start = Instant::now();
+    let remaining = || timeout.saturating_sub(start.elapsed());
+    let matches = |s: &ReplicaStatus| {
+        s.owner == owner && s.group == Some(replicas.group) && s.durable_receipts
+    };
+    let mut pending = VecDeque::new();
+    let mut seen = BTreeSet::new();
+    for seed in replicas.endpoints.iter().take(ReplicaSet::MAX_SERVERS) {
+        let endpoint = advertised(seed).map_err(|why| Error::new(ErrorCode::Invalid, why))?;
+        if seen.insert(endpoint.clone()) {
+            pending.push_back(endpoint);
+        }
+    }
+    // Bound both memory and the number of probes, even across a cycle
+    // of stale directories or a different list in every single reply.
+    for _ in 0..ReplicaSet::MAX_SERVERS {
+        let Some(endpoint) = pending.pop_front() else {
+            break;
+        };
+        let left = remaining();
+        let budget = RPC_LIMIT.min(if pending.is_empty() { left } else { left / 2 });
+        if budget.is_zero() {
+            break;
+        }
+        let Ok(Reply::ReplicaStatus(status)) =
+            network.call(&endpoint, Message::ReplicaStatus, budget)
+        else {
+            continue;
+        };
+        if !matches(&status) {
+            continue;
+        }
+        for hint in status.endpoints.iter().take(ReplicaSet::MAX_SERVERS) {
+            if seen.len() >= 2 * ReplicaSet::MAX_SERVERS {
+                break;
+            }
+            if let Ok(address) = advertised(hint) {
+                if seen.insert(address.clone()) {
+                    pending.push_back(address);
                 }
             }
         }
-        Err(Error::new(
-            ErrorCode::RouteChanged,
-            "no healthy leader in configured replica group",
-        ))
+        // A leader hint only reorders a committed directory. Never dial
+        // an arbitrary address from a separate hint field.
+        if let Some(leader) = status
+            .leader_endpoint
+            .as_deref()
+            .and_then(|s| advertised(s).ok())
+        {
+            if let Some(index) = pending.iter().position(|p| *p == leader) {
+                pending.swap(0, index);
+            }
+        }
+        if !status.leader || !status.healthy {
+            continue;
+        }
+        let left = remaining();
+        let budget = RPC_LIMIT.min(if pending.is_empty() { left } else { left / 2 });
+        if budget.is_zero() {
+            break;
+        }
+        let challenge = Message::ConfirmLeader {
+            owner,
+            group: replicas.group,
+            term: status.term,
+            timeout_ms: budget.as_millis().max(1) as u32,
+        };
+        if let Ok(Reply::LeaderConfirmed(current)) = network.call(&endpoint, challenge, budget) {
+            if matches(&current)
+                && current.term == status.term
+                && current.leader
+                && current.healthy
+                && !remaining().is_zero()
+            {
+                return Ok((endpoint, current));
+            }
+        }
     }
+    Err(Error::new(
+        ErrorCode::RouteChanged,
+        "no healthy leader confirmed a quorum in the replica group",
+    ))
 }
 
 /// One affine execution worker. The lane validates identity, bounds and sequence
@@ -144,6 +221,12 @@ pub trait CommitLog: crate::protocol::journal::Journal {
     fn health(&self) -> Result<()> {
         Ok(())
     }
+    /// Storage failures published independently of Raft. An observer must
+    /// be able to sample this without I/O, the apply lock or a new Raft read.
+    /// Admission still uses the authoritative health and term checks.
+    fn published_fault(&self) -> Option<&'static str> {
+        None
+    }
     fn shutdown(&self) {}
     fn replica_status(&self, owner: u32) -> ReplicaStatus {
         ReplicaStatus {
@@ -154,6 +237,7 @@ pub trait CommitLog: crate::protocol::journal::Journal {
             healthy: true,
             stalled: None,
             durable_receipts: false,
+            ..ReplicaStatus::default()
         }
     }
     fn retains_gateway_receipts(&self) -> bool {

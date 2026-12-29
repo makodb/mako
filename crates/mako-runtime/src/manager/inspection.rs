@@ -38,6 +38,8 @@ pub struct Status {
     pub term: u64,
     pub ready: bool,
     pub healthy: bool,
+    pub contact_age_ms: Option<u64>,
+    pub stalled: Option<String>,
     pub uptime_ms: u64,
     pub committed_index: u64,
     pub applied_index: u64,

@@ -262,7 +262,13 @@ fn save_request(path: &Path, saved: &Saved) -> Result<(), Failure> {
     .sync_all()?;
     Ok(())
 }
-fn submit(client: &Client<'_>, cli: &Cli, request: Intent) -> Result<Value, Failure> {
+fn submit(client: &Client<'_>, cli: &Cli, mut request: Intent) -> Result<Value, Failure> {
+    if let Intent::Registry(change) = &mut request {
+        change
+            .action
+            .normalize()
+            .map_err(|e| Failure::usage(e.message))?;
+    }
     let saved = Saved {
         schema_version: 1,
         cluster: client.profile.cluster.clone(),
@@ -364,8 +370,9 @@ fn change(
     client: &Client<'_>,
     cli: &Cli,
     mutation: &Mutation,
-    action: Action,
+    mut action: Action,
 ) -> Result<Value, Failure> {
+    action.normalize().map_err(|e| Failure::usage(e.message))?;
     let registry = client.registry()?;
     let request = if let Some(receipt) = registry
         .receipts
@@ -412,8 +419,9 @@ fn replica_change(
     owner: u32,
     expected: Option<u64>,
     mutation: &Mutation,
-    action: ReplicaChange,
+    mut action: ReplicaChange,
 ) -> Result<Value, Failure> {
+    action.normalize().map_err(|e| Failure::usage(e.message))?;
     let registry = client.registry()?;
     let expected_index = match expected {
         Some(i) => i,
@@ -540,32 +548,32 @@ fn shard_endpoint(
     client: &Client<'_>,
     shard: &registry::Shard,
 ) -> Result<(String, Value), Failure> {
-    let endpoints = shard
-        .replicas
-        .as_ref()
-        .map_or_else(|| vec![shard.endpoint.clone()], |g| g.endpoints.clone());
-    let mut failures = Vec::new();
-    for address in endpoints {
-        match client.direct(&address, Message::ReplicaStatus) {
-            Ok(Reply::ReplicaStatus(s))
-                if s.owner == shard.id
-                    && s.group == shard.replicas.as_ref().map(|g| g.group)
-                    && s.healthy
-                    && s.leader =>
-            {
-                return Ok((address, value(s)?))
-            }
-            Ok(reply) => failures.push(format!("{address}: {reply:?}")),
-            Err(e) => failures.push(format!("{address}: {}", e.message)),
-        }
+    if let Some(group) = &shard.replicas {
+        let (address, status) = sto_core::protocol::contracts::discover_leader(
+            client.transport,
+            shard.id,
+            group,
+            client.remaining()?,
+        )
+        .map_err(|error| Failure::new(6, "unhealthy", format!("shard {}: {error}", shard.id)))?;
+        return Ok((address, value(status)?));
     }
+    let address = &shard.endpoint;
+    let reason = match client.direct(address, Message::ReplicaStatus) {
+        Ok(Reply::ReplicaStatus(s))
+            if s.owner == shard.id && s.group.is_none() && s.healthy && s.leader =>
+        {
+            return Ok((address.clone(), value(s)?));
+        }
+        Ok(reply) => format!("{reply:?}"),
+        Err(error) => error.message,
+    };
     Err(Failure::new(
         6,
         "unhealthy",
         format!(
-            "shard {} has no healthy leader: {}",
-            shard.id,
-            failures.join("; ")
+            "shard {} has no healthy leader: {address}: {reason}",
+            shard.id
         ),
     ))
 }
@@ -830,9 +838,9 @@ pub fn run(client: &Client<'_>, cli: &Cli, command: &Command) -> Result<Value, F
                 replicas,
                 mutation,
             } => {
-                profiles::endpoint(address)?;
+                crate::rpc::advertised(address).map_err(|e| Failure::usage(e.message))?;
                 for endpoint in replicas {
-                    profiles::endpoint(endpoint)?;
+                    crate::rpc::advertised(endpoint).map_err(|e| Failure::usage(e.message))?;
                 }
                 let group = match group {
                     None if !replicas.is_empty() => Some(assign_group(client, mutation)?),
@@ -873,8 +881,6 @@ pub fn run(client: &Client<'_>, cli: &Cli, command: &Command) -> Result<Value, F
                 expected_index,
                 mutation,
             } => {
-                profiles::endpoint(raft)?;
-                profiles::endpoint(address)?;
                 replica_change(
                     client,
                     cli,

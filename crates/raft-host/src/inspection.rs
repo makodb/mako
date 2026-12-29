@@ -221,6 +221,13 @@ impl JournalInspection {
         placement: &JournalPlacement,
         database: &[u8],
     ) -> io::Result<Self> {
+        let mut normalized = config.clone();
+        // Offline rebuild can inspect an existing journal without any voter
+        // seeds. No supplied directory is used or persisted in that case.
+        if normalized.create || !normalized.peers.is_empty() {
+            normalized.normalize_addresses().map_err(invalid)?;
+        }
+        let config = &normalized;
         let mut header = None;
         let reader = Inspection::open(&config.directory, config.sync_writes, placement, |saved| {
             let (id, bytes, resolved) = durable::authority(config, Some(saved))?;

@@ -64,6 +64,8 @@ SUPPORT = {
 FILE_OWNERS = {path: 'native-masstree-rows' for path in (
     'src/mako/storage/mtree_rows.cc', 'src/mako/storage/mtree_rows.h',
 )}
+# Public through sto-core, also compiled privately by the independent Raft host.
+FILE_OWNERS['crates/replica_address.rs'] = 'sto-core'
 CONTRACTS = {
     'src/cluster/manager.rs': ['Host'],
     'src/cluster/host.rs': ['ManagerClient'],

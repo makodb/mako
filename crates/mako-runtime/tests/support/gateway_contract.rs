@@ -122,3 +122,116 @@ fn gateway_loss_preserves_original_intent_until_exact_receipt_arrives() {
     assert_eq!(state.1, 1);
     assert_eq!(state.0[1].target, Some(target));
 }
+
+#[test]
+fn session_open_discovery_and_delivery_share_one_gateway_deadline() {
+    #[derive(Default)]
+    struct Slow(Mutex<Vec<Duration>>);
+    impl Transport for Slow {
+        fn call(&self, _: &str, message: Message, timeout: Duration) -> Result<Reply> {
+            self.0.lock().unwrap().push(timeout);
+            let status = ReplicaStatus {
+                group: Some(7),
+                owner: 1,
+                leader: true,
+                healthy: true,
+                term: 10,
+                durable_receipts: true,
+                ..Default::default()
+            };
+            if matches!(message, Message::Gateway(_)) {
+                return Err(Error::new(ErrorCode::Transport, "lost reply"));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            Ok(match message {
+                Message::ReplicaStatus => Reply::ReplicaStatus(status),
+                Message::ConfirmLeader {
+                    owner: 1,
+                    group: 7,
+                    term: 10,
+                    ..
+                } => Reply::LeaderConfirmed(status),
+                Message::OpenSession(None) => Reply::Session(Ok(None)),
+                other => panic!("unexpected message {other:?}"),
+            })
+        }
+    }
+    let budget = Duration::from_secs(1);
+    let net = Arc::new(Slow::default());
+    let mut client = GatewayClient::connect(net.clone(), "127.0.0.1:1".into(), budget).unwrap();
+    client
+        .set_replicas(
+            1,
+            ReplicaSet {
+                group: 7,
+                endpoints: vec!["127.0.0.1:1".into()],
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        client.begin_session().unwrap_err().code,
+        ErrorCode::Transport
+    );
+    let calls = net.0.lock().unwrap();
+    assert!(calls.len() >= 4);
+    assert_eq!(calls.len(), 4, "one status, one proof, open and delivery");
+    assert!(
+        *calls.last().unwrap() + Duration::from_millis(5 * (calls.len() - 1) as u64) <= budget,
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn proven_directory_survives_loss_of_the_original_gateway_seed() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    #[derive(Default)]
+    struct Directory(AtomicBool);
+    impl Transport for Directory {
+        fn call(&self, address: &str, message: Message, _: Duration) -> Result<Reply> {
+            let moved = self.0.load(Ordering::Acquire);
+            if moved && address != "127.0.0.1:3" {
+                return Err(Error::new(ErrorCode::Transport, "old seed offline"));
+            }
+            let leader = if moved { "127.0.0.1:3" } else { "127.0.0.1:2" };
+            let status = ReplicaStatus {
+                group: Some(7),
+                owner: 1,
+                leader: address == leader,
+                healthy: true,
+                leader_endpoint: Some(leader.into()),
+                term: 10 + u64::from(moved),
+                endpoints: vec!["127.0.0.1:2".into(), "127.0.0.1:3".into()],
+                durable_receipts: true,
+                ..Default::default()
+            };
+            match message {
+                Message::ReplicaStatus => Ok(Reply::ReplicaStatus(status)),
+                Message::ConfirmLeader {
+                    owner: 1,
+                    group: 7,
+                    term,
+                    ..
+                } if status.leader && term == status.term => Ok(Reply::LeaderConfirmed(status)),
+                Message::SessionLimits(None) if status.leader => {
+                    Ok(Reply::SessionLimits(Ok(Default::default())))
+                }
+                other => panic!("unexpected {address} {other:?}"),
+            }
+        }
+    }
+    let net = Arc::new(Directory::default());
+    let mut client =
+        GatewayClient::connect(net.clone(), "127.0.0.1:1".into(), Duration::from_secs(1)).unwrap();
+    client
+        .set_replicas(
+            1,
+            ReplicaSet {
+                group: 7,
+                endpoints: vec!["127.0.0.1:1".into()],
+            },
+        )
+        .unwrap();
+    client.session_limits().unwrap();
+    net.0.store(true, Ordering::Release);
+    client.session_limits().unwrap();
+}

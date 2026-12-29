@@ -12,9 +12,21 @@ use srpc::{
 use std::{
     collections::HashMap,
     ffi::CString,
-    sync::{mpsc, Arc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     time::{Duration, Instant},
 };
+
+pub(crate) fn advertised(text: &str) -> Result<String> {
+    sto_core::replica_address::advertised(text).map_err(|why| Error::new(ErrorCode::Invalid, why))
+}
+
+#[cfg(feature = "runtime-storage")]
+pub(crate) fn listener(text: &str) -> Result<String> {
+    sto_core::replica_address::listener(text).map_err(|why| Error::new(ErrorCode::Invalid, why))
+}
 
 pub type Respond = Box<dyn FnOnce(Reply) + Send>;
 type Handler = dyn Fn(Message, Respond) + Send + Sync;
@@ -134,18 +146,48 @@ impl RpcServer {
     }
 }
 
+type Connections = HashMap<String, Arc<Client>>;
+
+// SRPC cancels all pending calls when a connection closes. A short
+// discovery deadline must not cancel an unrelated transaction or write.
+#[derive(Default)]
+struct ClientCache {
+    discovery: Connections,
+    requests: Connections,
+}
+impl ClientCache {
+    fn connections(&mut self, discovery: bool) -> &mut Connections {
+        if discovery {
+            &mut self.discovery
+        } else {
+            &mut self.requests
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.discovery.len() + self.requests.len()
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 pub struct Network {
     poll: Arc<PollThread>,
-    clients: Mutex<HashMap<String, Arc<Client>>>,
+    clients: Mutex<ClientCache>,
     client_limit: usize,
+    cleanup_pending: AtomicBool,
     payloads: ByteBudget,
 }
 impl Default for Network {
     fn default() -> Self {
         Self {
             poll: PollThread::create(),
-            clients: Mutex::new(HashMap::new()),
+            clients: Mutex::new(ClientCache::default()),
             client_limit: usize::MAX,
+            cleanup_pending: AtomicBool::new(false),
             payloads: ByteBudget::new(128 << 20),
         }
     }
@@ -169,12 +211,18 @@ impl Network {
         sto_core::protocol::contracts::Transport::find_leader(self, owner, replicas, timeout)
     }
 
-    fn client(&self, endpoint: &str, deadline: Instant) -> Result<Arc<Client>> {
+    fn client(&self, endpoint: &str, deadline: Instant, discovery: bool) -> Result<Arc<Client>> {
         let mut clients = self
             .clients
             .try_lock_for(deadline.saturating_duration_since(Instant::now()))
             .ok_or_else(|| Error::new(ErrorCode::Transport, "connection deadline elapsed"))?;
-        if let Some(client) = clients.get(endpoint) {
+        // A timed-out call can close a connection while another connect
+        // owns this cache. Reclaim those slots before lookup or capacity checks.
+        if self.cleanup_pending.swap(false, Ordering::AcqRel) {
+            clients.discovery.retain(|_, client| client.connected());
+            clients.requests.retain(|_, client| client.connected());
+        }
+        if let Some(client) = clients.connections(discovery).get(endpoint) {
             return Ok(client.clone());
         }
         if clients.len() >= self.client_limit {
@@ -205,7 +253,9 @@ impl Network {
                 format!("connect {endpoint}: SRPC {code}"),
             ));
         }
-        clients.insert(endpoint.into(), client.clone());
+        clients
+            .connections(discovery)
+            .insert(endpoint.into(), client.clone());
         Ok(client)
     }
     pub fn call(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
@@ -227,7 +277,11 @@ impl Network {
             .reserve(wire::encoded_size(&message)?)
             .ok_or_else(|| Error::new(ErrorCode::Busy, "outbound RPC byte budget full"))?;
         let bytes = wire::encode(&message)?;
-        let client = self.client(endpoint, deadline)?;
+        let discovery = matches!(
+            message,
+            Message::ReplicaStatus | Message::ConfirmLeader { .. }
+        );
+        let client = self.client(endpoint, deadline, discovery)?;
         if Instant::now() >= deadline {
             return Err(Error::new(
                 ErrorCode::Transport,
@@ -274,12 +328,18 @@ impl Network {
             // Cancel the pending future as well as the caller's wait. Subsequent
             // calls reconnect; they never silently replay a transaction body.
             client.close();
-            let mut clients = self.clients.lock();
-            if clients
-                .get(endpoint)
-                .is_some_and(|current| Arc::ptr_eq(current, &client))
-            {
-                clients.remove(endpoint);
+            if let Some(mut cache) = self.clients.try_lock() {
+                let clients = cache.connections(discovery);
+                if clients
+                    .get(endpoint)
+                    .is_some_and(|current| Arc::ptr_eq(current, &client))
+                {
+                    clients.remove(endpoint);
+                }
+            } else {
+                // close() has already marked the client disconnecting.
+                // Never wait beyond this RPC's deadline to remove it.
+                self.cleanup_pending.store(true, Ordering::Release);
             }
         }
         result.map_err(|mut error| {
@@ -292,7 +352,8 @@ impl Network {
 }
 impl Drop for Network {
     fn drop(&mut self) {
-        for (_, client) in self.clients.get_mut().drain() {
+        let clients = self.clients.get_mut();
+        for (_, client) in clients.discovery.drain().chain(clients.requests.drain()) {
             client.close();
         }
         self.poll.shutdown();
@@ -329,6 +390,97 @@ mod tests {
         assert_eq!(call.join().unwrap().unwrap_err().code, ErrorCode::Transport);
         assert!(start.elapsed() < Duration::from_secs(1));
         drop(guard);
+    }
+    #[test]
+    fn discovery_timeout_does_not_wait_for_an_unrelated_connect_on_cleanup() {
+        let network = Arc::new(Network::bounded(1));
+        let (hold, received) = mpsc::sync_channel(1);
+        let slow = RpcServer::start(&network, "127.0.0.1:0", move |request, reply| {
+            assert!(matches!(request, Message::ReplicaStatus));
+            hold.send(reply).unwrap();
+        })
+        .unwrap();
+        let seeds = wire::ReplicaSet {
+            group: 7,
+            endpoints: vec![slow.address().to_owned()],
+        };
+        let (done, completed) = mpsc::sync_channel(1);
+        let other = network.clone();
+        let caller = std::thread::spawn(move || {
+            done.send(other.find_leader(0, &seeds, Duration::from_millis(250)))
+                .unwrap();
+        });
+        let pending = received.recv_timeout(Duration::from_secs(3)).unwrap();
+        // A concurrent connect owns this lock past the status deadline.
+        // Cleanup must still cancel the request and let discovery return.
+        let cache = network.clients.lock();
+        let result = completed.recv_timeout(Duration::from_secs(1));
+        drop(cache);
+        caller.join().unwrap();
+        assert_eq!(result.unwrap().unwrap_err().code, ErrorCode::RouteChanged);
+        drop(pending);
+        let replacement = RpcServer::start(&network, "127.0.0.1:0", |_, reply| {
+            reply(Reply::ReplicaStatus(wire::ReplicaStatus::default()))
+        })
+        .unwrap();
+        assert!(matches!(
+            network.call(
+                replacement.address(),
+                Message::ReplicaStatus,
+                Duration::from_secs(1)
+            ),
+            Ok(Reply::ReplicaStatus(_))
+        ));
+    }
+    #[test]
+    fn discovery_timeout_cannot_cancel_an_in_flight_mutation() {
+        let network = Arc::new(Network::default());
+        let (save, pending) = mpsc::sync_channel(1);
+        let (hold, delayed) = mpsc::sync_channel(1);
+        let server = RpcServer::start(
+            &network,
+            "127.0.0.1:0",
+            move |request, reply| match request {
+                Message::CloseSession(_) => save.send(reply).unwrap(),
+                Message::ReplicaStatus => reply(Reply::ReplicaStatus(wire::ReplicaStatus {
+                    owner: 0,
+                    group: Some(7),
+                    term: 3,
+                    leader: true,
+                    healthy: true,
+                    durable_receipts: true,
+                    ..Default::default()
+                })),
+                Message::ConfirmLeader { .. } => hold.send(reply).unwrap(),
+                _ => panic!("unexpected request"),
+            },
+        )
+        .unwrap();
+        let endpoint = server.address().to_owned();
+        let sending = network.clone();
+        let caller = std::thread::spawn(move || {
+            sending.call(
+                &endpoint,
+                Message::CloseSession(1.into()),
+                Duration::from_secs(3),
+            )
+        });
+        let complete = pending.recv_timeout(Duration::from_secs(3)).unwrap();
+        let group = wire::ReplicaSet {
+            group: 7,
+            endpoints: vec![server.address().to_owned()],
+        };
+        let error = network
+            .find_leader(0, &group, Duration::from_millis(250))
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::RouteChanged);
+        let _stalled = delayed.recv_timeout(Duration::from_secs(1)).unwrap();
+        complete(Reply::SessionClosed(Ok(())));
+        let response = caller.join().unwrap();
+        assert!(
+            matches!(response, Ok(Reply::SessionClosed(Ok(())))),
+            "{response:?}"
+        );
     }
     #[test]
     fn native_srpc_preserves_owned_request_and_reply_across_worker_threads() {

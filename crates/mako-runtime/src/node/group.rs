@@ -256,7 +256,10 @@ impl Publication {
 }
 
 impl Plan {
-    fn acquire(members: Vec<Member>, journal: StoragePlacement, offline: bool) -> Result<Self> {
+    fn acquire(mut members: Vec<Member>, journal: StoragePlacement, offline: bool) -> Result<Self> {
+        for member in &mut members {
+            member.config.normalize_addresses()?;
+        }
         let first = &members
             .first()
             .ok_or_else(|| invalid("empty database group"))?

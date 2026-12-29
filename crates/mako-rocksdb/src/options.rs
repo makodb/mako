@@ -43,8 +43,8 @@ impl Options {
     }
     /// Run Raft inside the calling process. Replicated open returns before
     /// election; monitor replica_status and check_authority before serving.
-    pub fn set_replication(&mut self, replication: crate::ReplicationOptions) -> Result<()> {
-        replication.validate()?;
+    pub fn set_replication(&mut self, mut replication: crate::ReplicationOptions) -> Result<()> {
+        replication.normalize()?;
         self.replication = Some(replication);
         Ok(())
     }

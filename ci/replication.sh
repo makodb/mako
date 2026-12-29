@@ -39,6 +39,7 @@ cmake --build "$build_dir" --parallel "$CARGO_BUILD_JOBS" \
 # test-only hooks out of the ordinary runtime build and dependency audit.
 python3 scripts/run_native_rust_tests.py --manifest "$root/crates/Cargo.toml" \
     --package mako-runtime --features logging,rocksdb-engine,test-hooks --test rocks_replication \
+    --case contract::discovery_requires_fresh_authority_and_status_expires_without_contact \
     --case contract::sessions::an_old_leader_can_apply_a_foreign_record_during_a_gateway_retry \
     --case contract::sessions::an_old_leader_can_apply_a_foreign_record_during_orphan_completion \
     --case contract::sessions::a_gateway_reservation_cannot_return_a_saved_group_reply_without_a_quorum \

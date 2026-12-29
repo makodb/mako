@@ -2,6 +2,8 @@
 //! Explicit async mode is a weak persistence experiment, never a durable quorum.
 //! Admission is not commitment. Only `Applied` is a successful write; losing
 //! leadership after an append yields `Unknown`, never an invented abort.
+#[path = "../../replica_address.rs"]
+mod address;
 pub mod bootstrap_core;
 mod creation;
 pub use creation::{journal_identity, Bootstrap, Founding};
@@ -221,6 +223,56 @@ impl Default for Config {
 }
 
 impl Config {
+    pub(crate) fn normalize_addresses(&mut self) -> Result<(), String> {
+        self.listen = address::listener(&self.listen)?;
+        if !self.address.is_empty() {
+            self.address = address::advertised(&self.address)?;
+        }
+        if !self.endpoint.is_empty() {
+            self.endpoint = address::advertised(&self.endpoint)?;
+        }
+        self.peers = Membership::bootstrap(std::mem::take(&mut self.peers))?.voters;
+        if let Some(peer) = self.peers.iter().find(|p| p.id == self.node) {
+            if !self.address.is_empty() && self.address != peer.address {
+                return Err("conflicting advertised addresses for this server".into());
+            }
+            // A direct singleton supplies its pair once in the sole voter.
+            // Multi-server hosts must also identify the transaction service.
+            if self.namespace.is_some() && self.peers.len() == 1 && self.endpoint.is_empty() {
+                self.endpoint.clone_from(&peer.endpoint);
+            }
+            if !peer.address.is_empty() && self.endpoint != peer.endpoint {
+                return Err("transaction address differs from the supplied voter".into());
+            }
+        } else if self.create {
+            let raft = address::advertised(self.joining_address())?;
+            if self.endpoint.is_empty() != self.peers[0].endpoint.is_empty() {
+                return Err("either every member or none has a transaction address".into());
+            }
+            if raft == self.endpoint
+                || self.peers.iter().any(|p| {
+                    p.address == raft
+                        || p.endpoint == raft
+                        || p.address == self.endpoint
+                        || (!self.endpoint.is_empty() && p.endpoint == self.endpoint)
+                })
+            {
+                return Err("duplicate membership address".into());
+            }
+        }
+        Ok(())
+    }
+
+    // A joining node is absent from the bootstrap voters. Its first image
+    // must name the advertised pair, even when the listener is behind a map.
+    pub(crate) fn joining_address(&self) -> &str {
+        if self.address.is_empty() {
+            &self.listen
+        } else {
+            &self.address
+        }
+    }
+
     /// The addresses that this open gives to the server itself, if any.
     pub(crate) fn advertised(&self) -> Option<Peer> {
         self.peers.iter().find(|p| p.id == self.node).cloned()
@@ -237,6 +289,10 @@ pub struct Status {
     pub node: u16,
     /// Recoverable local stall, independent of a fatal storage failure.
     pub stalled: Option<String>,
+    /// Age of the most recent leader contact, or of a confirmed voting
+    /// majority on the leader. None before first contact or when alone.
+    pub contact_age_ms: Option<u64>,
+    pub contact_expired: bool,
     /// A new non-voter cannot accept appends until its first snapshot.
     pub awaiting_snapshot: bool,
     pub peer_errors: std::collections::BTreeMap<u16, String>,
@@ -266,6 +322,14 @@ pub struct Status {
 }
 
 impl Status {
+    /// Local diagnostics only. Authority still requires a fresh read barrier.
+    pub fn healthy(&self) -> bool {
+        self.failure.is_none()
+            && !self.awaiting_snapshot
+            && !self.contact_expired
+            && !self.membership.removed.contains(&self.node)
+    }
+
     fn leader_term(&self) -> Option<u64> {
         (self.is_leader && self.failure.is_none()).then_some(self.term)
     }
@@ -462,9 +526,47 @@ impl Isolation {
     }
 }
 
+/// Keep the monotonic timestamp private. Compute age on the caller's thread
+/// so even a stalled journal owner cannot freeze its last healthy observation.
+#[derive(Default)]
+struct PublishedStatus {
+    value: Status,
+    contact: Option<Instant>,
+    expires: Option<Instant>,
+}
+
+impl PublishedStatus {
+    fn observe(&self, now: Instant) -> Status {
+        let mut status = self.value.clone();
+        status.contact_age_ms = self.contact.map(|at| {
+            now.saturating_duration_since(at)
+                .as_millis()
+                .min(u64::MAX as u128) as u64
+        });
+        if self.expires.is_some_and(|end| now >= end) {
+            status.contact_expired = true;
+            let who = if status.is_leader {
+                "a voting majority"
+            } else {
+                "a leader"
+            };
+            let mut why = format!("no contact with {who} for three election timeouts");
+            if self.contact.is_none() {
+                why.push_str(" (none since startup)");
+            }
+            if let Some(stall) = status.stalled {
+                why.push_str(". ");
+                why.push_str(&stall);
+            }
+            status.stalled = Some(why);
+        }
+        status
+    }
+}
+
 struct Shared {
     tx: mpsc::SyncSender<runtime::Message>,
-    status: Arc<Mutex<Status>>,
+    status: Arc<Mutex<PublishedStatus>>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     max_command_bytes: usize,
     payloads: srpc::request_queue::ByteBudget,
@@ -519,13 +621,13 @@ impl Host {
         runtime::start(config, machine, placement.clone(), binding)
     }
     pub fn status(&self) -> Status {
-        self.shared.status.lock().clone()
+        self.shared.status.lock().observe(Instant::now())
     }
 
-    /// Observe the same healthy leader term as status() without copying
+    /// Observe the local Raft role and term without copying
     /// membership and diagnostics. This does not replace a read barrier.
     pub fn leader_term(&self) -> Option<u64> {
-        self.shared.status.lock().leader_term()
+        self.shared.status.lock().value.leader_term()
     }
 
     /// Drain any already dispatched apply before returning the stable prefix.
@@ -685,9 +787,13 @@ impl Host {
         &self,
         expected_term: u64,
         expected_index: Option<u64>,
-        change: MembershipChange,
+        mut change: MembershipChange,
         deadline: Option<Instant>,
     ) -> Result<Proposal, AdmissionError> {
+        if let MembershipChange::AddLearner(peer) = &mut change {
+            peer.normalize_learner()
+                .map_err(AdmissionError::InvalidMembership)?;
+        }
         if deadline.is_some_and(|end| Instant::now() >= end) {
             return Err(AdmissionError::Unavailable(
                 "deadline expired, change not submitted".into(),
@@ -802,6 +908,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_frozen_publication_expires_even_without_a_first_contact() {
+        let now = Instant::now();
+        let mut observed = PublishedStatus {
+            value: Status {
+                stalled: Some("disk pressure".into()),
+                ..Status::default()
+            },
+            contact: None,
+            expires: Some(now + Duration::from_secs(9)),
+        };
+        assert!(observed.observe(now).healthy());
+        let expired = observed.observe(now + Duration::from_secs(9));
+        assert!(!expired.healthy());
+        assert_eq!(expired.contact_age_ms, None);
+        let why = expired.stalled.unwrap();
+        assert!(
+            why.contains("leader")
+                && why.contains("since startup")
+                && why.contains("disk pressure")
+        );
+        observed.contact = Some(now);
+        observed.value.is_leader = true;
+        let timed_out = observed.observe(now + Duration::from_secs(14));
+        assert!(!timed_out.healthy());
+        assert_eq!(timed_out.contact_age_ms, Some(14_000));
+        assert!(timed_out.stalled.unwrap().contains("majority"));
+    }
+
+    #[test]
     fn membership_deadline_distinguishes_a_refusal_from_a_missing_admission_reply() {
         // Keep the real admission queue open without letting the owner reply.
         let (tx, queue) = mpsc::sync_channel(1);
@@ -816,6 +951,16 @@ mod tests {
                 isolation: Isolation::default(),
             }),
         };
+        let invalid = MembershipChange::AddLearner(Peer {
+            id: 2,
+            address: "server:4000".into(),
+            endpoint: String::new(),
+        });
+        assert!(matches!(
+            host.change_membership_before(1, 0, invalid, Instant::now() + Duration::from_millis(100)),
+            Err(AdmissionError::InvalidMembership(why)) if why.contains("IPv4")
+        ));
+        assert!(matches!(queue.try_recv(), Err(mpsc::TryRecvError::Empty)));
         let change = |end| host.change_membership_before(1, 0, MembershipChange::Promote(2), end);
         assert!(matches!(
             change(Instant::now()),

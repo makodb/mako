@@ -133,13 +133,42 @@ pub struct ReplicaSet {
     pub group: u64,
     pub endpoints: Vec<String>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+impl ReplicaSet {
+    pub const MAX_SERVERS: usize = 256;
+
+    pub fn normalize(&mut self) -> Result<()> {
+        if self.endpoints.is_empty() || self.endpoints.len() > Self::MAX_SERVERS {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "replica directory requires 1 to 256 servers",
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for endpoint in &mut self.endpoints {
+            *endpoint = crate::replica_address::advertised(endpoint)
+                .map_err(|why| Error::new(ErrorCode::Invalid, why))?;
+            if !seen.insert(endpoint.as_str()) {
+                return Err(Error::new(ErrorCode::Invalid, "duplicate replica address"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ReplicaStatus {
     pub owner: u32,
     pub group: Option<u64>,
+    /// Locally observed role. Only a fresh quorum check establishes authority.
     pub leader: bool,
+    pub leader_id: Option<u16>,
+    pub leader_endpoint: Option<String>,
+    /// Committed transaction addresses, voters followed by learners.
+    pub endpoints: Vec<String>,
     pub term: u64,
     pub healthy: bool,
+    /// Age of the last leader or voting majority contact, when known.
+    pub contact_age_ms: Option<u64>,
     /// Why this replica makes no progress, if it knows.
     pub stalled: Option<String>,
     pub durable_receipts: bool,
@@ -450,6 +479,13 @@ pub enum Message {
         owner: u32,
         change: Option<HistoryOptions>,
     },
+    /// Challenge a local observation without making ordinary status wait for disk or a quorum.
+    ConfirmLeader {
+        owner: u32,
+        group: u64,
+        term: u64,
+        timeout_ms: u32,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -482,6 +518,7 @@ pub enum Reply {
         owner: u32,
         status: Result<HistoryStatus>,
     },
+    LeaderConfirmed(ReplicaStatus),
 }
 
 fn codec() -> impl Options {

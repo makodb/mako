@@ -305,8 +305,8 @@ fn replica_commands_preserve_registry_and_raft_cas() {
             "add-learner",
             "2",
             "9",
-            "127.0.0.1:8",
-            "127.0.0.1:9",
+            "127.0.0.1:0008",
+            "127.0.0.1:0009",
             "--request-id",
             "1:1",
         ],
@@ -321,8 +321,38 @@ fn replica_commands_preserve_registry_and_raft_cas() {
         )
         .unwrap();
     }
+    for bad in [
+        "localhost:8",
+        "[::1]:8",
+        "0.0.0.0:8",
+        "224.0.0.1:8",
+        "127.0.0.1:09",
+    ] {
+        let parsed = cli(&[
+            "replica",
+            "add-learner",
+            "2",
+            "9",
+            bad,
+            "127.0.0.1:9",
+            "--request-id",
+            "1:4",
+        ]);
+        let error = execute::run(
+            &connection::Client::new(&profile, &transport),
+            &parsed,
+            parsed.action.as_ref().unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(error.exit, 2, "{error:?}");
+    }
     let actions = transport.actions.lock().unwrap();
     assert_eq!(actions.len(), 3);
+    assert!(matches!(
+        &actions[0].action,
+        Action::Replica { change: crate::replication::ReplicaChange::AddLearner { raft, endpoint, .. }, .. }
+            if raft == "127.0.0.1:8" && endpoint == "127.0.0.1:9"
+    ));
     for (i, request) in actions.iter().enumerate() {
         assert_eq!(request.expected_version, 12);
         assert_eq!((request.client, request.sequence), (1, i as u64 + 1));
@@ -460,6 +490,8 @@ fn manager_status_rejects_another_cluster_or_unknown_api() {
                 term: 1,
                 ready: true,
                 healthy: true,
+                contact_age_ms: None,
+                stalled: None,
                 uptime_ms: 1,
                 committed_index: 1,
                 applied_index: 1,

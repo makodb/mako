@@ -40,6 +40,89 @@ fn change(host: &Host, request: MembershipChange) -> raft_host::Proposal {
 }
 
 #[test]
+fn invalid_or_conflicting_advertisements_never_create_the_journal() {
+    let root = Directory::new();
+    let machine = Machine::open(root.0.join("rows"));
+    let members = peers(2);
+    let reject = |cfg: Config, reason: &str| {
+        let journal = cfg.directory.clone();
+        let error = Host::start(cfg, machine.clone())
+            .err()
+            .expect("invalid addresses");
+        assert!(error.to_string().contains(reason), "{error}");
+        assert!(
+            !journal.exists(),
+            "created journal on invalid configuration"
+        );
+    };
+    let cfg = config(&root.0, 612, 2, &members, true);
+    for (bad, reason) in [
+        ("host:8000", "IPv4"),
+        ("[::1]:8000", "IPv4"),
+        ("0.0.0.0:8000", "wildcard"),
+        ("239.1.2.3:8000", "multicast"),
+        ("127.0.0.1:0", "nonzero"),
+        (&format!("127.0.0.1:{}1", "0".repeat(512)), "too long"),
+    ] {
+        let mut invalid = cfg.clone();
+        invalid.peers[0].address = bad.into();
+        reject(invalid, reason);
+    }
+    let mut alias = cfg.clone();
+    alias.peers[1].address = members[0].address.replace(':', ":0");
+    reject(alias, "duplicate");
+    let mut learner = cfg.clone();
+    learner.peers.truncate(1);
+    learner.address = members[0].address.replace(':', ":0");
+    reject(learner, "duplicate");
+    let mut missing = cfg.clone();
+    for peer in &mut missing.peers {
+        peer.endpoint = format!("127.0.0.1:{}", 8000 + peer.id);
+    }
+    reject(missing, "transaction address");
+    let mut conflict = cfg;
+    conflict.address = members[0].address.clone();
+    reject(conflict, "conflicting");
+}
+
+#[test]
+fn idle_heartbeats_renew_contact_and_unsuccessful_campaigns_do_not() {
+    let root = Directory::new();
+    let members = peers(3);
+    let mut hosts = (1..=3)
+        .map(|id| {
+            Some(
+                Host::start(
+                    config(&root.0, 613, id, &members, true),
+                    Machine::open(root.0.join(format!("rows-{id}"))),
+                )
+                .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let current = leader(&hosts);
+    std::thread::sleep(Duration::from_millis(1200));
+    for host in hosts.iter().flatten() {
+        let status = host.status();
+        assert!(
+            status.healthy() && status.contact_age_ms.is_some_and(|ms| ms < 900),
+            "{status:?}"
+        );
+    }
+    let survivor = (current + 1) % hosts.len();
+    let alone = hosts[survivor].take().unwrap();
+    for host in hosts.into_iter().flatten() {
+        host.shutdown();
+    }
+    until(|| alone.status().contact_expired);
+    let status = alone.status();
+    assert!(!status.healthy());
+    assert!(status.contact_age_ms.is_some_and(|ms| ms >= 900));
+    assert!(status.stalled.as_deref().unwrap().contains("leader"));
+    alone.shutdown();
+}
+
+#[test]
 fn a_sole_voter_allocates_its_own_group_and_reopens_with_its_original_config() {
     let members = peers(1);
     let create = || {
@@ -98,6 +181,36 @@ fn a_listener_behind_a_port_mapping_survives_restart() {
         assert_eq!(host.status().membership.voters, std::slice::from_ref(&advertised));
         host.shutdown();
     }
+}
+
+#[test]
+fn wildcard_listener_installs_first_snapshot_at_its_advertised_address() {
+    let root = Directory::new();
+    let members = peers(2);
+    let first = Host::start(
+        config(&root.0, 611, 1, &members[..1], true),
+        Machine::open(root.0.join("app-1")),
+    )
+    .unwrap();
+    until(|| first.status().is_leader);
+    let added = change(&first, MembershipChange::AddLearner(members[1].clone()));
+    assert_eq!(added.wait(Duration::from_secs(10)), ProposalStatus::Applied);
+    let mut cfg = config(&root.0, first.status().group, 2, &members, true);
+    cfg.peers.truncate(1);
+    cfg.address = members[1].address.clone();
+    cfg.listen = cfg.address.replace("127.0.0.1", "0.0.0.0");
+    let second = Host::start(cfg, Machine::open(root.0.join("app-2"))).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while second.status().awaiting_snapshot && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let installed = second.status();
+    assert!(
+        !installed.awaiting_snapshot && installed.applied.index >= added.position.index,
+        "{installed:?}, source {:?}",
+        first.status()
+    );
+    assert_eq!(installed.membership, first.status().membership);
 }
 
 #[test]

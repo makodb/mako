@@ -342,6 +342,7 @@ fn a_busy_discovery_health_snapshot_does_not_refuse_an_authoritative_completion(
                 healthy: false,
                 stalled: None,
                 durable_receipts: false,
+                ..ReplicaStatus::default()
             }
         }
         // The blocking health/admission checks remain successful. A nonblocking

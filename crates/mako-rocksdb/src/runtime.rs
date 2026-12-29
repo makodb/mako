@@ -567,26 +567,27 @@ impl Backend for Native {
             .map_err(convert)
     }
     fn replica_status(&self) -> Result<ReplicaStatus> {
-        let observed = self.0.node.store.replica_status();
         let Some(status) = self.0.node.raft_status() else {
-            let healthy = self.0.node.health().is_ok();
+            let observed = self.0.node.store.replica_status();
             return Ok(ReplicaStatus {
                 term: observed.term,
-                healthy,
-                serving: healthy && observed.leader && self.0.node.store.log.ready(),
+                healthy: observed.healthy,
+                serving: observed.healthy && observed.leader && self.0.node.store.log.ready(),
+                stalled: observed.stalled,
                 ..ReplicaStatus::default()
             });
         };
         // This is also the final observation of a timed membership change.
         // Use the same recovery conditions as Log::ready without reacquiring
         // its application gate after the proposal has completed.
-        let healthy = observed.healthy && status.failure.is_none() && !status.awaiting_snapshot;
+        let healthy = status.healthy();
         Ok(ReplicaStatus {
             group_id: Some(status.group),
             replica_id: Some(status.node),
             leader_id: status.leader,
             term: status.term,
             healthy,
+            contact_age_ms: status.contact_age_ms,
             awaiting_snapshot: status.awaiting_snapshot,
             serving: healthy
                 && status.is_leader
@@ -645,8 +646,8 @@ impl Backend for Native {
             ));
         }
         let change = match change {
-            MembershipChange::AddPeer(peer) => {
-                peer.validate(&mut BTreeSet::new())?;
+            MembershipChange::AddPeer(mut peer) => {
+                peer.normalize(&mut BTreeSet::new())?;
                 ReplicaChange::AddLearner {
                     id: peer.id,
                     raft: peer.raft_address,
@@ -705,12 +706,10 @@ impl Backend for Native {
     }
 
     fn ready(&self) -> bool {
-        match &self.0.owner {
+        let status = self.0.node.store.replica_status();
+        status.healthy && status.leader && match &self.0.owner {
             Owner::Standalone(owner) => owner.ready.load(std::sync::atomic::Ordering::Acquire),
-            Owner::Group(group) => {
-                let store = &self.0.node.store;
-                group.ready() && store.log.replica_status(store.owner).leader
-            }
+            Owner::Group(group) => group.ready(),
         }
     }
     fn column_families(&self) -> Vec<(String, u64)> {
@@ -1278,6 +1277,7 @@ mod tests {
         };
         let (send, recv) = mpsc::channel();
         let mut replies = Vec::new();
+        let public = DB::from_backend(Arc::new(Native(db.0.clone()))).unwrap();
         thread::scope(|scope| {
             db.0.node
                 .store
@@ -1300,7 +1300,13 @@ mod tests {
                         assert!(db.replica_status().unwrap().serving);
                         send.send("status").unwrap();
                     });
-                    while replies.len() < 2 {
+                    scope.spawn(|| {
+                        let mut watch = public.watch_replica().unwrap();
+                        assert!(watch.current().serving);
+                        watch.wait_for_change(Duration::from_millis(100)).unwrap();
+                        send.send("watch").unwrap();
+                    });
+                    while replies.len() < 3 {
                         let Ok(reply) = recv.recv_timeout(Duration::from_secs(1)) else {
                             break;
                         };
@@ -1310,10 +1316,10 @@ mod tests {
                 })
                 .unwrap();
         });
-        drop(db);
+        drop((public, db));
         std::fs::remove_dir_all(root).unwrap();
         replies.sort();
-        assert_eq!(replies, ["admission", "status"]);
+        assert_eq!(replies, ["admission", "status", "watch"]);
     }
 
     #[test]

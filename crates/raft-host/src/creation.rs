@@ -84,6 +84,8 @@ impl Founding {
         application: Vec<u8>,
         assigned: Option<u64>,
     ) -> io::Result<Self> {
+        let mut cfg = cfg.clone();
+        cfg.normalize_addresses().map_err(invalid)?;
         let mut members = Membership::bootstrap(cfg.peers.clone()).map_err(invalid)?;
         let founder = members.original(cfg.node);
         let group = match (assigned, founder) {

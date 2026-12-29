@@ -13,29 +13,32 @@ pub(crate) const MAX_REGISTRY_BYTES: u64 = crate::wire::MAX_CONTROL_BYTES as u64
 // version, complete, phase and absent quorum. Checked against a real insert.
 const WITHDRAWAL_BYTES: u64 = 16 + 24 + (4 + 4 + 16) + 8 + 1 + 4 + 1;
 
-pub(crate) fn valid_endpoint(address: &str) -> bool {
-    address.len() <= 512
-        && !address.chars().any(|c| c.is_whitespace() || c.is_control())
-        && address.rsplit_once(':').is_some_and(|(host, port)| {
-            !host.is_empty() && port.parse::<u16>().is_ok_and(|p| p != 0)
-        })
-}
-pub(crate) fn same_group_expanded(old: &Shard, new: &Shard) -> bool {
+fn same_group(old: &Shard, new: &Shard) -> bool {
     match (&old.replicas, &new.replicas) {
         (None, None) => true,
         (Some(before), Some(after)) => {
             // A publication can skip the version that bound the single
-            // founder. Its old label and all reserved endpoints stay pinned.
+            // founder. Its old label and assigned group ID stay pinned.
             let same = before.group == after.group && old.founder_label == new.founder_label;
             let first = old.founder_label.is_none()
                 && before.endpoints.len() == 1
                 && matches!(old.phase, core::JOINING | core::ACTIVE)
                 && new.founder_label == Some(before.group)
                 && after.group != 0;
-            (same || first) && after.endpoints.starts_with(&before.endpoints)
+            same || first
         }
         _ => false,
     }
+}
+
+fn same_group_expanded(old: &Shard, new: &Shard) -> bool {
+    old.endpoint == new.endpoint
+        && same_group(old, new)
+        && old
+            .replicas
+            .as_ref()
+            .zip(new.replicas.as_ref())
+            .is_none_or(|(before, after)| after.endpoints.starts_with(&before.endpoints))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -59,7 +62,7 @@ impl Shard {
             .replicas
             .as_mut()
             .ok_or_else(|| invalid("missing replica group"))?;
-        if self.endpoint != endpoint || group == 0 {
+        if self.endpoint != crate::rpc::advertised(endpoint)? || group == 0 {
             return Err(invalid("founder differs from registered shard"));
         }
         if self.founder_label == Some(label) && replicas.group == group {
@@ -100,6 +103,25 @@ pub enum Action {
     },
 }
 impl Action {
+    pub(crate) fn normalize(&mut self) -> Result<()> {
+        match self {
+            Self::Add {
+                endpoint, replicas, ..
+            } => {
+                *endpoint = crate::rpc::advertised(endpoint)?;
+                if let Some(group) = replicas {
+                    group.normalize()?;
+                    if !group.endpoints.contains(endpoint) {
+                        return Err(invalid("shard address must belong to the replica group"));
+                    }
+                }
+            }
+            Self::Replica { change, .. } => change.normalize()?,
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(crate) fn owner(&self) -> u32 {
         match self {
             Self::Add { id, .. }
@@ -174,6 +196,55 @@ pub struct Registry {
     pub receipts: BTreeMap<(u64, u64), Receipt>,
 }
 impl Registry {
+    /// Publications may skip versions. A shrinking replica directory needs
+    /// completed removals since the last view, in the same permanent group.
+    pub(crate) fn continues(&self, old: &Shard, new: &Shard, version: u64) -> bool {
+        if same_group_expanded(old, new) {
+            return true;
+        }
+        let (Some(before), Some(after)) = (&old.replicas, &new.replicas) else {
+            return false;
+        };
+        if !same_group(old, new) {
+            return false;
+        }
+        let mut removals = 0;
+        let mut additions = std::collections::BTreeSet::new();
+        for receipt in self
+            .receipts
+            .values()
+            .filter(|r| r.version > version && r.version <= self.version)
+        {
+            if let Action::Replica { id, change, .. } = &receipt.request.action {
+                if *id == old.id {
+                    match change {
+                        crate::replication::ReplicaChange::Remove(_) if receipt.complete => {
+                            removals += 1
+                        }
+                        crate::replication::ReplicaChange::AddLearner { endpoint, .. } => {
+                            additions.insert(endpoint);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        removals > 0
+            && before
+                .endpoints
+                .iter()
+                .filter(|e| !after.endpoints.contains(e))
+                .count()
+                <= removals
+            && after
+                .endpoints
+                .iter()
+                .all(|e| before.endpoints.contains(e) || additions.contains(e))
+            && (old.endpoint == new.endpoint
+                || !after.endpoints.contains(&old.endpoint)
+                || additions.contains(&old.endpoint))
+    }
+
     #[cfg(feature = "logging")]
     fn advance_promotion(&mut self, from: &Receipt, to: Promotion) -> Result<Receipt> {
         let key = (from.request.client, from.request.sequence);
@@ -240,7 +311,10 @@ impl Registry {
         }
         let mut shards = BTreeMap::new();
         for id in 0..manifest.nodes {
-            let replicas = manifest.replica_groups.get(&id).cloned();
+            let mut replicas = manifest.replica_groups.get(&id).cloned();
+            if let Some(group) = &mut replicas {
+                group.normalize()?;
+            }
             let endpoint = manifest
                 .peers
                 .get(&id)
@@ -251,7 +325,7 @@ impl Registry {
                 id,
                 Shard {
                     id,
-                    endpoint,
+                    endpoint: crate::rpc::advertised(&endpoint)?,
                     replicas,
                     founder_label: None,
                     phase: core::ACTIVE,
@@ -324,11 +398,11 @@ impl Registry {
             if addresses.is_empty() || addresses.len() > 256 || !addresses.contains(&shard.endpoint)
             {
                 return Err(invalid(
-                    "shard endpoint must belong to its permanent replica directory",
+                    "shard endpoint must belong to its replica directory",
                 ));
             }
             for address in addresses {
-                if !valid_endpoint(&address) || !endpoints.insert(address) {
+                if crate::rpc::advertised(&address)? != address || !endpoints.insert(address) {
                     return Err(invalid("invalid, duplicate or reused shard endpoint"));
                 }
             }
@@ -367,6 +441,7 @@ impl Connection {
         label: u64,
         group: u64,
     ) -> Result<()> {
+        let endpoint = crate::rpc::advertised(endpoint)?;
         self.call(
             &Network::default(),
             BIND_FOUNDER,
@@ -389,10 +464,12 @@ impl Connection {
         crate::wire::decode(&self.call(network, REGISTRY, &[])?)
     }
     pub fn change(&self, request: &Change) -> Result<Receipt> {
+        let mut request = request.clone();
+        request.action.normalize()?;
         crate::wire::decode(&self.call(
             &Network::default(),
             CHANGE,
-            &crate::wire::encode(request)?,
+            &crate::wire::encode(&request)?,
         )?)
     }
 }
@@ -427,8 +504,9 @@ impl Host {
     pub(super) fn registry_change(
         &self,
         actor: &mako_sharding::manager::Manager,
-        request: Change,
+        mut request: Change,
     ) -> Result<Receipt> {
+        request.action.normalize()?;
         let old = self.log.registry()?;
         let key = (request.client, request.sequence);
         if let Some(receipt) = old.receipts.get(&key) {
@@ -709,6 +787,34 @@ impl Host {
                 .version
                 .checked_add(1)
                 .ok_or_else(|| invalid("registry version exhausted"))?;
+            if matches!(change, crate::replication::ReplicaChange::Remove(_)) {
+                // Only a fresh report of the committed removal can release
+                // an address. Keep surviving seeds in their original order.
+                let shard = next
+                    .shards
+                    .get_mut(id)
+                    .ok_or_else(|| invalid("unknown shard"))?;
+                let group = shard
+                    .replicas
+                    .as_mut()
+                    .ok_or_else(|| invalid("missing replica group"))?;
+                let live = report
+                    .voters
+                    .iter()
+                    .chain(&report.learners)
+                    .map(|p| &p.endpoint)
+                    .collect::<std::collections::BTreeSet<_>>();
+                group.endpoints.retain(|endpoint| live.contains(endpoint));
+                if group.endpoints.len() != live.len() || report.voters.is_empty() {
+                    return Err(invalid(
+                        "committed membership differs from registered addresses",
+                    ));
+                }
+                if !group.endpoints.contains(&shard.endpoint) {
+                    shard.endpoint = report.voters[0].endpoint.clone();
+                }
+                next.validate(self.manifest.workers)?;
+            }
             let receipt = next.receipts.get_mut(&key).unwrap();
             if matches!(change, crate::replication::ReplicaChange::Promote(_)) {
                 receipt.promotion = Promotion::Confirmed;
@@ -956,6 +1062,106 @@ mod tests {
         registry.shards.insert(0, changed);
         assert!(registry.validate(2).is_err());
     }
+    #[test]
+    fn retiring_replica_endpoints_requires_new_completed_removals_in_the_same_group() {
+        let mut registry = registry();
+        let mut old = registry.shards[&0].clone();
+        let other = "127.0.0.1:42002".to_owned();
+        old.replicas = Some(ReplicaSet {
+            group: 77,
+            endpoints: vec![old.endpoint.clone(), other.clone()],
+        });
+        let mut new = old.clone();
+        new.replicas.as_mut().unwrap().endpoints.remove(0);
+        new.endpoint = other;
+        assert!(!registry.continues(&old, &new, 1));
+        registry.version = 2;
+        let key = (9, 1);
+        registry.receipts.insert(
+            key,
+            Receipt {
+                version: 2,
+                request: Change {
+                    client: key.0,
+                    sequence: key.1,
+                    expected_version: 1,
+                    action: Action::Replica {
+                        id: 0,
+                        expected_index: 8,
+                        change: crate::replication::ReplicaChange::Remove(1),
+                    },
+                },
+                complete: false,
+                promotion: Promotion::None,
+                quorum: None,
+            },
+        );
+        assert!(!registry.continues(&old, &new, 1));
+        let receipt = registry.receipts.get_mut(&key).unwrap();
+        receipt.complete = true;
+        receipt.version = 3;
+        assert!(!registry.continues(&old, &new, 1));
+        registry.version = 3;
+        assert!(registry.continues(&old, &new, 1));
+        assert!(!registry.continues(&old, &new, 3));
+        let mut foreign = new.clone();
+        foreign.replicas.as_mut().unwrap().group = 78;
+        assert!(!registry.continues(&old, &foreign, 1));
+        let mut extra = new.clone();
+        extra
+            .replicas
+            .as_mut()
+            .unwrap()
+            .endpoints
+            .push("127.0.0.1:42003".into());
+        assert!(!registry.continues(&old, &extra, 1));
+        old.replicas
+            .as_mut()
+            .unwrap()
+            .endpoints
+            .push("127.0.0.1:42004".into());
+        assert!(!registry.continues(&old, &new, 1));
+    }
+
+    #[test]
+    fn manager_canonicalizes_before_comparing_and_persisting_addresses() {
+        let mut manifest = Manifest {
+            workers: 1,
+            nodes: 1,
+            tables: Vec::new(),
+            warehouses_per_shard: 0,
+            peers: BTreeMap::from([(0, "127.0.0.1:07001".into())]),
+            replica_groups: BTreeMap::from([(
+                0,
+                ReplicaSet {
+                    group: 7,
+                    endpoints: vec!["127.0.0.1:7001".into()],
+                },
+            )]),
+            durable_shards: true,
+        };
+        let registry = Registry::bootstrap(&manifest).unwrap();
+        assert_eq!(registry.shards[&0].endpoint, "127.0.0.1:7001");
+        let group = manifest.replica_groups.get_mut(&0).unwrap();
+        group.endpoints.push("127.0.0.1:07001".into());
+        assert!(Registry::bootstrap(&manifest).is_err());
+        manifest.replica_groups.clear();
+        for bad in [
+            "localhost:1234",
+            "[::1]:5",
+            "127.0.0.1:0",
+            "0.0.0.0:3",
+            "224.0.0.1:2",
+        ] {
+            manifest.peers.insert(0, bad.into());
+            assert_eq!(
+                Registry::bootstrap(&manifest).unwrap_err().code,
+                ErrorCode::Invalid,
+                "{bad}"
+            );
+        }
+    }
+
     #[test]
     fn identity_budget_counts_tombstones_and_rejects_overlapping_replica_endpoints() {
         let mut registry = registry();

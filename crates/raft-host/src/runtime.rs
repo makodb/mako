@@ -5,7 +5,7 @@ use crate::{
     transport::{self, Job, ReplyToken, Tag},
     wire::{Batch, Command, Envelope, Request, Response, BATCHABLE, BATCH_BYTES, BATCH_ENTRIES},
     AdmissionError, Config, Host, HostError, Membership, MembershipChange, Position, Proposal,
-    ProposalStatus, Shared, StateMachine, Status,
+    ProposalStatus, PublishedStatus, Shared, StateMachine, Status,
 };
 use parking_lot::Mutex;
 use raft_core::{CoreActionKind, CoreOutput, Event, RaftCore, Reply, RAFT_INDEX_LIMIT};
@@ -194,7 +194,9 @@ struct Group {
     core: RaftCore<Command>,
     disk: Disk,
     shared: Weak<Shared>,
-    status: Arc<Mutex<Status>>,
+    status: Arc<Mutex<PublishedStatus>>,
+    last_leader: Option<Instant>,
+    last_quorum: Option<Instant>,
     isolation: crate::Isolation,
     application: mpsc::Sender<Application>,
     peers: BTreeMap<u16, mpsc::SyncSender<Job>>,
@@ -305,14 +307,8 @@ fn launch(
     switching: bool,
     open: impl FnOnce(&mut Config) -> Result<Opened, HostError> + Send + 'static,
 ) -> Result<Host, HostError> {
-    cfg.peers.sort_by_key(|p| p.id);
-    if cfg.peers.is_empty()
-        || cfg.node == u16::MAX
-        || cfg
-            .peers
-            .iter()
-            .any(|p| p.id == u16::MAX || p.address.contains('\0'))
-        || cfg.peers.windows(2).any(|w| w[0].id == w[1].id)
+    cfg.normalize_addresses().map_err(HostError::Unavailable)?;
+    if cfg.node == u16::MAX
         || cfg.directory.as_os_str().is_empty()
         || cfg.queue_capacity == 0
         || cfg.snapshot_chunk_bytes == 0
@@ -328,7 +324,7 @@ fn launch(
         ));
     }
     let (tx, rx) = mpsc::sync_channel(cfg.queue_capacity);
-    let status = Arc::new(Mutex::new(Status::default()));
+    let status = Arc::new(Mutex::new(PublishedStatus::default()));
     let isolation = crate::Isolation::default();
     let shared = Arc::new(Shared {
         tx: tx.clone(),
@@ -495,6 +491,8 @@ fn launch(
                 elect_after: Instant::now(),
                 recovering: false,
                 origin: Instant::now(),
+                last_leader: None,
+                last_quorum: None,
                 last_tick: Instant::now(),
                 failure: None,
                 election_random: std::collections::hash_map::RandomState::new(),
@@ -796,6 +794,12 @@ impl Group {
             self.reset_timer();
         }
         if noop {
+            // Only a won election emits APPEND_NOOP. Proposing it recursively
+            // publishes the new role, so publish its evidence at the same time.
+            if let Some(campaign) = &self.campaign {
+                debug_assert_eq!(self.core.current_term_, campaign.term);
+                self.last_quorum = Some(campaign.deadline - self.cfg.election_timeout);
+            }
             self.step(
                 Event::Propose {
                     cmd: Command::Noop,
@@ -974,7 +978,9 @@ impl Group {
             }
             log.stall()
         };
-        *self.status.lock() = Status {
+        let value = Status {
+            contact_age_ms: None,
+            contact_expired: false,
             group: self.cfg.group,
             node: self.cfg.node,
             awaiting_snapshot: self.awaiting_image || self.maintenance || self.incoming.is_some(),
@@ -1014,7 +1020,40 @@ impl Group {
             durable_sequence: self.disk.sequence,
             failure: self.failure.clone(),
         };
+        // A sole voter has a majority by itself, regardless of learners.
+        // Open gives an installed follower one grace period. Campaigns,
+        // votes cast and election timer resets cannot extend that grace.
+        let alone = value.is_leader && self.membership.voters.len() == 1;
+        let contact = if alone {
+            None
+        } else if value.is_leader {
+            debug_assert!(
+                self.last_quorum.is_some(),
+                "leader published without election quorum evidence"
+            );
+            self.last_quorum
+        } else {
+            self.last_leader
+        };
+        let expires = if alone {
+            None
+        } else {
+            contact
+                .unwrap_or(self.origin)
+                .checked_add(self.cfg.election_timeout.saturating_mul(3))
+        };
+        *self.status.lock() = PublishedStatus {
+            value,
+            contact,
+            expires,
+        };
     }
+
+    fn leader_contact(&mut self, received: Instant) {
+        // Finishing an old snapshot can race a newer AppendEntries.
+        self.last_leader = Some(self.last_leader.map_or(received, |old| old.max(received)));
+    }
+
     fn handle(&mut self, message: Message) -> Result<(), String> {
         match message {
             Message::Pause(lease, reply) => {
@@ -1329,6 +1368,7 @@ impl Group {
                     )?
                     .into_install_contact();
                 if contact {
+                    self.leader_contact(token.received);
                     self.reset_timer();
                 }
                 if !contact || !install || self.applying {
@@ -1671,7 +1711,7 @@ impl Group {
                 }
                 let pressure = self.limit_append(term, previous, &mut batch);
                 let matched = previous.index + batch.0.len() as u64;
-                let (_, accepted, term, last) = self
+                let (report, accepted, term, last) = self
                     .step_member(
                         Event::RecvAppendEntries {
                             wire: &batch,
@@ -1690,6 +1730,12 @@ impl Group {
                         sender,
                     )?
                     .into_append();
+                if report.term_ok()
+                    && !report.unauthoritative()
+                    && !report.refused_committed_conflict()
+                {
+                    self.leader_contact(token.received);
+                }
                 if covered && accepted != 0 {
                     token.send(self.covered(term)?);
                     return Ok(());
@@ -1796,6 +1842,9 @@ impl Group {
                 // only resets on an actual role transition. Every accepted
                 // chunk/keepalive is leader contact, even while already following.
                 if contact {
+                    if !self.awaiting_image {
+                        self.leader_contact(token.received);
+                    }
                     self.reset_timer();
                 }
                 if matches!(request, Request::SnapshotContact { .. }) {
@@ -2239,7 +2288,7 @@ impl Group {
         Ok(())
     }
     fn settle(&mut self, timed_out: bool) -> Result<(), String> {
-        let Some(campaign) = self.campaign.take() else {
+        let Some(campaign) = self.campaign.as_ref() else {
             return Ok(());
         };
         let voters = campaign.votes.keys().copied().collect::<Vec<_>>();
@@ -2265,6 +2314,7 @@ impl Group {
             },
             None,
         )?;
+        self.campaign = None;
         self.reset_timer();
         Ok(())
     }
@@ -2455,6 +2505,10 @@ impl Group {
                     _ => (false, 0, 0, None, false),
                 };
                 let before_commit = self.core.commit_index_;
+                let before_authority = (
+                    self.core.read_quorum_confirmed_term_,
+                    self.core.read_quorum_confirmed_round_,
+                );
                 if status && term == self.core.current_term_ && last >= end {
                     self.catch_up.matched(peer, end, before_commit);
                 }
@@ -2505,6 +2559,16 @@ impl Group {
                     self.core.read_quorum_confirmed_term_,
                     self.core.read_quorum_confirmed_round_,
                 );
+                // Use only a newly confirmed round from the core's current
+                // membership. A historical match, one reply or a learner
+                // cannot keep a partitioned leader healthy.
+                if self.core.is_leader_
+                    && authority != before_authority
+                    && authority == (sent_term, round)
+                    && sent_term == self.core.current_term_
+                {
+                    self.last_quorum = Some(started);
+                }
                 let fresh_read_waiting = self.core.is_leader_
                     && self
                         .reads
@@ -2712,7 +2776,8 @@ fn application_loop(
                         policy::join_image(policy::ImageAuthority {
                             sender_voter: members.is_voter(transfer.sender),
                             addressed_learner: members.learners.iter().any(|p|
-                                p.id == cfg.node && p.address == cfg.listen && p.endpoint == cfg.endpoint),
+                                p.id == cfg.node && p.endpoint == cfg.endpoint
+                                    && p.address == cfg.joining_address()),
                             group: cfg.group,
                             offered_group: manifest.group,
                             same_origin: transfer.origin == manifest.initial_state,

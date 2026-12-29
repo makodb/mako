@@ -290,7 +290,7 @@ def digest(path):
 
 def inputs():
     paths = list(CORE.glob('*.rs')) + list((HOST/'verification').glob('*.rs'))
-    paths += list((HOST/'src').rglob('*.rs')) + [HOST/'Cargo.toml']
+    paths += list((HOST/'src').rglob('*.rs')) + [HOST/'Cargo.toml', ROOT/'crates/replica_address.rs']
     paths += list(SPEC.rglob('*.patch')) + [SPEC/'SPEC_VERSION.toml', SPEC/'BASE_SOURCES.json', SPEC/'base-1bb2f142.tar.gz', Path(__file__)]
     paths += [ROOT/p for p in ('scripts/verus/verified_functions.txt', 'scripts/verus/core_trusted.txt',
                                'scripts/verus/verus_gate.py', 'scripts/upper_check.py',

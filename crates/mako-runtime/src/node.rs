@@ -173,7 +173,7 @@ impl Config {
                 node: c.id,
                 listen: c.listen.clone(),
                 address: c.address.clone().unwrap_or_default(),
-                endpoint: self.listen.clone(),
+                endpoint: c.transaction_endpoint(&self.listen).to_owned(),
                 peers: c
                     .peers
                     .iter()
@@ -193,6 +193,7 @@ impl Config {
     }
 
     pub fn schema(&self) -> Result<Arc<Schema>> {
+        self.validate_addresses()?;
         if let EngineConfig::RocksDb {
             history, masstree, ..
         } = &self.engine
@@ -366,8 +367,7 @@ impl Handle {
     }
     /// Local Raft observation for embedded applications; never a quorum lease.
     pub fn raft_status(&self) -> Option<raft_host::Status> {
-        self.store.raft.get().map(raft_host::Host::status)
-            .or_else(|| self.store.local.get()?.status().ok())
+        self.store.raft_status()
     }
     /// Term hint for reserving recovered coordinator streams. Like coordinator
     /// admission, wait out the interval between the two journal owners. The
@@ -403,7 +403,7 @@ impl Handle {
         if timeout.is_zero() {
             return Err(Error::new(ErrorCode::Invalid, "zero authority timeout"));
         }
-        let _guard = self.store.coordinators.try_read()
+        let _guard = self.store.authority_checks.try_read()
             .ok_or_else(|| Error::new(ErrorCode::Busy, "Raft handoff in progress"))?;
         self.store.health()?;
         let observed = self.store.log.replica_status(self.store.owner);
@@ -446,7 +446,7 @@ impl Handle {
         &self,
         term: u64,
         index: u64,
-        change: crate::replication::ReplicaChange,
+        mut change: crate::replication::ReplicaChange,
         deadline: std::time::Instant,
     ) -> Result<()> {
         if self.store.membership.get().is_some() || self.store.migration {
@@ -454,6 +454,23 @@ impl Handle {
                 ErrorCode::Invalid,
                 "membership requires an unmanaged embedded group and deadline",
             ));
+        }
+        change.normalize()?;
+        // Refuse impossible requests before waiting for admission, including
+        // the first handoff. The writer still checks the term, index and
+        // transition atomically at admission.
+        if let Some(status) = self.raft_status() {
+            if status.contact_expired {
+                return Err(Error::new(
+                    ErrorCode::RouteChanged,
+                    status
+                        .stalled
+                        .unwrap_or_else(|| "replica lost contact".into()),
+                ));
+            }
+            if status.is_leader && status.term == term && status.membership.index == index {
+                crate::replication::report(status).validate_change(&change)?;
+            }
         }
         if !self.store.replica_status().healthy {
             return Err(Error::new(ErrorCode::Fatal, "replica requires recovery"));
@@ -479,14 +496,7 @@ impl Handle {
         };
         let proposal = host
             .change_membership_at_until(term, index, change, deadline)
-            .map_err(|error| {
-                let code = match error {
-                    raft_host::AdmissionError::Unknown => ErrorCode::Unknown,
-                    raft_host::AdmissionError::NotLeader { .. } => ErrorCode::RouteChanged,
-                    _ => ErrorCode::Busy,
-                };
-                Error::new(code, format!("membership admission: {error}"))
-            })?;
+            .map_err(crate::replication::admission_error)?;
         match proposal.wait_until(deadline) {
             raft_host::ProposalStatus::Applied => Ok(()),
             raft_host::ProposalStatus::Discarded => Err(Error::new(
@@ -1020,7 +1030,12 @@ impl RunningNode {
                 let group = log.status()?.group;
                 if let Some(manager) = &config.manager {
                     if group != replica.group {
-                        manager.bind_founder(config.owner, &config.listen, replica.group, group)?;
+                        manager.bind_founder(
+                            config.owner,
+                            replica.transaction_endpoint(&config.listen),
+                            replica.group,
+                            group,
+                        )?;
                     }
                 }
                 if let Some(route) = config.replica_groups.get_mut(&config.owner) {
@@ -1067,7 +1082,15 @@ impl RunningNode {
                 workers: config.gateway_workers as usize,
             },
         )?);
-        config.peers.insert(config.owner, node.address().to_owned());
+        let endpoint = config
+            .replication
+            .as_ref()
+            .map(|r| r.transaction_endpoint(node.address()))
+            .filter(|endpoint| !endpoint.is_empty())
+            .unwrap_or_else(|| node.address())
+            .to_owned();
+        *store.endpoint.write() = Some(endpoint.clone());
+        config.peers.insert(config.owner, endpoint);
         if config.migration {
             node.migration = Some(RunningMigration::start_with_replicas(
                 node.store.clone(),

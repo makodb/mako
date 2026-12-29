@@ -414,6 +414,10 @@ def audit_configuration():
         raise SystemExit('STO protocol declaration has alternate attributes')
     if root.count('mod protocol') != 1 or parent.count('pub mod verified;') != 1:
         raise SystemExit('STO verified module mapping changed')
+    for path, declaration in ((crate/'src/lib.rs', 'pub mod replica_address;'),
+                              (BOOTSTRAP_ROOT/'src/lib.rs', 'mod address;')):
+        if ('#[path = "../../replica_address.rs"]\n' + declaration) not in path.read_text():
+            raise SystemExit(f'{path}: shared replica address mapping changed')
     # Module declarations cannot replace the canonical files via cfg/path/include.
     expected = {'admission','commit','contracts','epoch','history','journal','participant','range_lock','redo','remote','sessions','wire','verified'}
     stripped = parent.replace('#![forbid(unsafe_code)]','')

@@ -85,3 +85,6 @@ pub mod clock;
 /// Backend-independent distributed transaction protocols.
 #[cfg(feature = "protocol")]
 pub mod protocol;
+#[cfg(feature = "protocol")]
+#[path = "../../replica_address.rs"]
+pub mod replica_address;

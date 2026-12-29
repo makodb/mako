@@ -38,11 +38,12 @@ impl GroupOptions {
         if self.checkpoint_bytes == Some(0) {
             return Err(Error::invalid("checkpoint bytes must be positive"));
         }
-        if let Some(replication) = &self.replication {
-            replication.validate()?;
+        let mut replication = self.replication.clone();
+        if let Some(replication) = &mut replication {
+            replication.normalize()?;
         }
         let mut options = Options {
-            replication: self.replication.clone(),
+            replication,
             promotion: self.promotion,
             ..Options::default()
         };

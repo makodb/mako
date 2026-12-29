@@ -1349,7 +1349,7 @@ impl Log<Mode> {
         }
     }
 
-    /// This worker owns both admission guards until the journal has one
+    /// This worker owns the admission guards until the journal has one
     /// settled owner again. Replay needs the state gate, so release it first.
     fn transfer(
         &self,
@@ -1370,12 +1370,15 @@ impl Log<Mode> {
         };
         let endpoint = store.endpoint.read().clone()
             .ok_or_else(|| storage("no local transaction endpoint"))?;
-        let mut listen = endpoint.parse::<std::net::SocketAddr>()
+        let endpoint = crate::rpc::advertised(&endpoint)?;
+        let mut listen = endpoint
+            .parse::<std::net::SocketAddrV4>()
             .map_err(|e| Error::new(ErrorCode::Invalid, e.to_string()))?;
-        if listen.port() == 0 || listen.ip().is_unspecified() || listen.ip().is_multicast() {
-            return Err(Error::new(ErrorCode::Invalid, "founder must advertise a reachable transaction address"));
-        }
         listen.set_port(0);
+        let _authority = store
+            .authority_checks
+            .try_write_until(deadline)
+            .ok_or_else(add_expired)?;
         let _coordinators = store
             .coordinators
             .try_write_until(deadline)
@@ -1585,15 +1588,27 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
     }
 
     fn ready(&self) -> bool {
-        self.health().is_ok()
-            && self.status().is_ok_and(|status| {
-                status.leader.is_some()
-                    && status.applied.index > 0
-                    && status.applied.term == status.term
-            })
+        self.binding.get().is_some_and(|binding| {
+            let status = binding.host.status();
+            !binding.state.faulted.load(Ordering::Acquire)
+                && status.healthy()
+                && status.leader.is_some()
+                && status.applied.index > 0
+                && status.applied.term == status.term
+        })
     }
     fn health(&self) -> Result<()> {
         Log::health(self)
+    }
+    fn published_fault(&self) -> Option<&'static str> {
+        let Some(binding) = self.binding.get() else {
+            return Some("transaction log not started");
+        };
+        binding
+            .state
+            .faulted
+            .load(Ordering::Acquire)
+            .then_some("transaction log requires recovery")
     }
     fn shutdown(&self) {
         Log::shutdown(self);
@@ -1608,18 +1623,38 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
                 healthy: false,
                 stalled: Some("transaction log not started".into()),
                 durable_receipts: true,
+                ..wire::ReplicaStatus::default()
             };
         };
         let status = binding.host.status();
+        let fault = self.published_fault();
+        let healthy = status.healthy() && fault.is_none();
         wire::ReplicaStatus {
             owner,
             group: binding.host.raft().map(|_| status.group).or(binding.group),
             leader: status.is_leader,
+            leader_id: status.leader,
+            leader_endpoint: status
+                .membership
+                .voters
+                .iter()
+                .find(|p| Some(p.id) == status.leader && !p.endpoint.is_empty())
+                .map(|p| p.endpoint.clone()),
+            endpoints: status
+                .membership
+                .voters
+                .into_iter()
+                .chain(status.membership.learners)
+                .filter(|p| !p.endpoint.is_empty())
+                .map(|p| p.endpoint)
+                .collect(),
             term: status.term,
-            healthy: status.failure.is_none()
-                && !status.awaiting_snapshot
-                && !binding.state.faulted.load(Ordering::Acquire),
-            stalled: status.failure.or(status.stalled),
+            healthy,
+            contact_age_ms: status.contact_age_ms,
+            stalled: status
+                .failure
+                .or(status.stalled)
+                .or_else(|| fault.map(str::to_owned)),
             durable_receipts: true,
         }
     }
@@ -1924,17 +1959,77 @@ mod handoff_tests {
     };
     use std::{net::TcpListener, thread};
 
+    fn direct_node(root: &Path) -> RunningNode {
+        RunningNode::start(serde_json::from_value(serde_json::json!({
+            "engine":{"kind":"rocksdb","directory":root.join("rows")},
+            "persistence":{"directory":root,"create":true},
+            "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+            "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+        })).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_history_pause_is_not_an_authority_handoff() {
+        let root = tempfile::tempdir().unwrap();
+        let node = direct_node(root.path());
+        let handle = Handle::from(&node);
+        let term = handle.check_authority(Duration::from_secs(1)).unwrap();
+        // The history collector pauses new coordinators while ordering the
+        // cutoff. It neither changes drivers nor invalidates the term.
+        thread::scope(|scope| {
+            let pause = node.store.coordinators.write();
+            let (send, receive) = mpsc::channel();
+            scope.spawn(move || {
+                send.send(handle.check_authority(Duration::from_secs(1)))
+                    .unwrap();
+            });
+            let observed = receive.recv_timeout(Duration::from_secs(2));
+            drop(pause);
+            assert_eq!(observed.unwrap().unwrap(), term);
+        });
+    }
+
+    #[test]
+    fn published_status_includes_both_fences_without_waiting_for_apply() {
+        for log_fault in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let node = direct_node(root.path());
+            let handle = Handle::from(&node);
+            assert!(handle.raft_status().unwrap().healthy());
+            let log = node.store.local.get().unwrap();
+            let state = &log.binding.get().unwrap().state;
+            let mut gate = state.gate.lock();
+            if log_fault {
+                state.fail(&mut gate, &storage("apply failed"));
+            } else {
+                node.store.fence(storage("shard failed"));
+            }
+            let (status, wire) = thread::scope(|scope| {
+                let (send, receive) = mpsc::channel();
+                scope.spawn(move || {
+                    send.send((handle.raft_status().unwrap(), handle.store.replica_status()))
+                        .unwrap();
+                });
+                let observed = receive.recv_timeout(Duration::from_secs(1));
+                drop(gate);
+                observed.expect("status waited for the application gate")
+            });
+            assert!(!wire.healthy);
+            assert!(
+                !status.healthy(),
+                "missing published fence, log fault {log_fault}"
+            );
+            assert_eq!(status.failure, wire.stalled);
+            assert!(status.failure.is_some());
+        }
+    }
+
     // Block a real checkpoint before the transfer, or the first replay after
     // the journal has changed hands. Neither operation can finish until we
     // release the application index. No disk timing or test hooks required.
     fn held_index(checkpoint: bool) {
         let root = tempfile::tempdir().unwrap();
-        let node = RunningNode::start(serde_json::from_value(serde_json::json!({
-            "engine":{"kind":"rocksdb","directory":root.path().join("rows")},
-            "persistence":{"directory":root.path(),"create":true},
-            "owner":0,"nodes":1,"listen":"127.0.0.1:0",
-            "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
-        })).unwrap()).unwrap();
+        let node = direct_node(root.path());
         let handle = Handle::from(&node);
         let log = node.store.local.get().unwrap();
         let state = &log.binding.get().unwrap().state;
@@ -2036,6 +2131,32 @@ mod handoff_tests {
             assert!(after.term > status.term);
             assert_eq!(after.membership.learners[0].id, 2);
             assert_eq!(after.membership.index, status.committed.index + 1);
+
+            // With Raft attached the local and wire checks must both
+            // prove authority during a history pause, and neither may
+            // return a proof across a blocked driver transfer.
+            let confirm = || {
+                crate::replication::confirm_leader(
+                    &node.store,
+                    node.store.owner,
+                    after.group,
+                    after.term,
+                    500,
+                )
+            };
+            {
+                let _pause = node.store.coordinators.write();
+                assert_eq!(
+                    handle.check_authority(Duration::from_secs(1)).unwrap(),
+                    after.term
+                );
+                assert!(matches!(confirm(), wire::Reply::LeaderConfirmed(_)));
+            }
+            let _transfer = node.store.authority_checks.write();
+            assert!(matches!(
+                confirm(),
+                wire::Reply::Error(error) if error.code == ErrorCode::RouteChanged
+            ));
         }
     }
 

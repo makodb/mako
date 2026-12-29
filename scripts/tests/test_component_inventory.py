@@ -14,10 +14,12 @@ SPEC.loader.exec_module(inv)
 
 class InventoryTests(unittest.TestCase):
     def test_categories_do_not_confuse_inline_proofs_or_tests_with_separate_files(self):
+        self.assertEqual(inv.FILE_OWNERS['crates/replica_address.rs'], 'sto-core')
         cases = [
             ('src/cluster/transfer.rs', 'mako-sharding', 'source'),
             ('src/cluster/transfer_proofs.rs', 'mako-sharding', 'proofs'),
             ('src/cluster/durable_test_store.rs', 'mako-sharding', 'tests'),
+            ('crates/replica_address.rs', inv.FILE_OWNERS['crates/replica_address.rs'], 'source'),
             ('crates/a/src/lib.rs', 'a', 'source'),
             ('crates/a/tests/contract.rs', 'a', 'tests'),
             ('crates/a/src/tests.rs', 'a', 'tests'),

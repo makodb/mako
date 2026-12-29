@@ -18,6 +18,7 @@ use std::sync::{mpsc, Arc};
 mod history_tests;
 
 pub(crate) struct ReplyToken {
+    pub(crate) received: std::time::Instant,
     xid: i64,
     connection: WeakServerConnection,
     _pending: Option<Box<PendingRequestGuard>>,
@@ -64,6 +65,7 @@ impl Service for RpcService {
         let permit = self.payloads.reserve(request.body.len());
         let admitted = permit.is_some();
         let token = ReplyToken {
+            received: std::time::Instant::now(),
             xid: request.xid,
             connection,
             _pending: request.pending_guard.take(),

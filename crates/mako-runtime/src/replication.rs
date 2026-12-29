@@ -1,10 +1,18 @@
 //! Manager effects for live replica groups. Raft alone decides voter quorums.
 #[cfg(feature = "logging")]
 use crate::manager::registry::{Promotion, Registry};
-use crate::{manager::registry::Receipt, rpc::Network, wire::*};
+use crate::{
+    manager::registry::Receipt,
+    rpc::{advertised, Network},
+    wire::*,
+};
 use serde::{Deserialize, Serialize};
 #[cfg(any(feature = "logging", test))]
 use std::time::Duration;
+
+fn invalid(message: &str) -> Error {
+    Error::new(ErrorCode::Invalid, message)
+}
 
 /// Node configuration and manager wire types are also available to clients
 /// built without the Raft engine.
@@ -97,6 +105,35 @@ pub enum ReplicaChange {
     Promote(u16),
     Remove(u16),
 }
+
+impl ReplicaChange {
+    pub(crate) fn normalize(&mut self) -> Result<()> {
+        if let Self::AddLearner { id, raft, endpoint } = self {
+            if *id == u16::MAX {
+                return Err(invalid("server ID 65535 is reserved"));
+            }
+            *raft = advertised(raft)?;
+            *endpoint = advertised(endpoint)?;
+            if raft == endpoint {
+                return Err(invalid("Raft and transaction addresses must differ"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "logging")]
+pub(crate) fn admission_error(error: raft_host::AdmissionError) -> Error {
+    use raft_host::AdmissionError;
+    let code = match error {
+        AdmissionError::InvalidMembership(reason) => return invalid(&reason),
+        AdmissionError::TooLarge => return invalid("membership entry too large"),
+        AdmissionError::NotLeader { .. } => ErrorCode::RouteChanged,
+        AdmissionError::Unknown => ErrorCode::Unknown,
+        _ => ErrorCode::Busy,
+    };
+    Error::new(code, format!("membership admission: {error}"))
+}
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Peer {
     pub id: u16,
@@ -117,7 +154,13 @@ pub struct Report {
 }
 impl Report {
     pub fn contains_change(&self, change: &ReplicaChange) -> bool {
-        match change {
+        // The caller may still have the original spelling of an accepted
+        // address. Compare the same pair used by admission and the journal.
+        let mut change = change.clone();
+        if change.normalize().is_err() {
+            return false;
+        }
+        match &change {
             ReplicaChange::AddLearner { id, raft, endpoint } => self
                 .learners
                 .iter()
@@ -136,33 +179,41 @@ impl Report {
                     && self.membership_confirmed <= self.voters.len()))
     }
     pub fn validate_change(&self, change: &ReplicaChange) -> Result<()> {
-        let invalid = || Error::new(ErrorCode::Invalid, "invalid replica transition");
-        match change {
+        let mut change = change.clone();
+        change.normalize()?;
+        let mut members = self.voters.iter().chain(&self.learners);
+        match &change {
             ReplicaChange::AddLearner { id, raft, endpoint } => {
-                if self.voters.len() + self.learners.len() + self.removed.len() >= 256
-                    || *id == u16::MAX
-                    || self.removed.contains(id)
-                    || self
-                        .voters
+                if self.removed.contains(id) {
+                    return Err(invalid("removed server ID cannot be reused"));
+                }
+                if self.voters.len() + self.learners.len() + self.removed.len() >= 256 {
+                    return Err(invalid(
+                        "membership permits at most 256 lifetime server IDs",
+                    ));
+                }
+                for peer in members {
+                    if peer.id == *id {
+                        return Err(invalid("server ID already exists"));
+                    }
+                    if [&peer.address, &peer.endpoint]
                         .iter()
-                        .chain(&self.learners)
-                        .any(|p| p.id == *id || p.address == *raft || p.endpoint == *endpoint
-                            || p.address == *endpoint || p.endpoint == *raft)
-                    || !crate::manager::registry::valid_endpoint(raft)
-                    || !crate::manager::registry::valid_endpoint(endpoint)
-                    || raft == endpoint
-                {
-                    return Err(invalid());
+                        .any(|a| *a == raft || *a == endpoint)
+                    {
+                        return Err(invalid("duplicate membership address"));
+                    }
                 }
             }
             ReplicaChange::Promote(id) if !self.learners.iter().any(|p| p.id == *id) => {
-                return Err(invalid())
+                return Err(invalid("promotion requires an existing learner"));
             }
-            ReplicaChange::Remove(id)
-                if !self.learners.iter().any(|p| p.id == *id)
-                    && !(self.voters.len() > 1 && self.voters.iter().any(|p| p.id == *id)) =>
-            {
-                return Err(invalid())
+            ReplicaChange::Remove(id) => {
+                if !members.any(|p| p.id == *id) {
+                    return Err(invalid("server is not a member"));
+                }
+                if self.voters.len() == 1 && self.voters[0].id == *id {
+                    return Err(invalid("cannot remove the last voter"));
+                }
             }
             _ => {}
         }
@@ -285,26 +336,98 @@ pub(crate) fn dispatch(
     }
 }
 
+/// The ordinary status path is always local. Run discovery challenges on
+/// a bounded worker so a slow quorum never blocks the network reactor.
+pub(crate) fn confirm_leader(
+    store: &crate::storage::Store,
+    owner: u32,
+    group: u64,
+    term: u64,
+    timeout_ms: u32,
+) -> Reply {
+    #[cfg(feature = "logging")]
+    {
+        let eligible = |s: &ReplicaStatus| {
+            s.owner == owner
+                && s.group == Some(group)
+                && s.term == term
+                && s.leader
+                && s.healthy
+                && s.durable_receipts
+        };
+        let refused = || {
+            Reply::Error(Error::new(
+                ErrorCode::RouteChanged,
+                "replica cannot confirm current leadership",
+            ))
+        };
+        let Some(_guard) = store.authority_checks.try_read() else {
+            return refused();
+        };
+        if timeout_ms == 0 || !eligible(&store.replica_status()) {
+            return refused();
+        }
+        let timeout = Duration::from_millis(u64::from(timeout_ms.min(500)));
+        let barrier = if let Some(host) = store.raft.get() {
+            host.read_barrier(term, timeout)
+        } else if let Some(host) = store.local.get().and_then(|log| log.local_host()) {
+            host.read_barrier(term, timeout)
+        } else {
+            return refused();
+        };
+        let Ok(barrier) = barrier else {
+            return refused();
+        };
+        // Read the directory before the final membership check. If another
+        // configuration committed while copying it, require a new barrier.
+        let status = store.replica_status();
+        if eligible(&status)
+            && store.log.ready()
+            && store
+                .raft_status()
+                .is_some_and(|current| covers(group, barrier, &current))
+        {
+            Reply::LeaderConfirmed(status)
+        } else {
+            refused()
+        }
+    }
+    #[cfg(not(feature = "logging"))]
+    {
+        let _ = (store, owner, group, term, timeout_ms);
+        Reply::Error(invalid("leadership requires a durable log"))
+    }
+}
+
+#[cfg(feature = "logging")]
+fn covers(group: u64, barrier: raft_host::Position, status: &raft_host::Status) -> bool {
+    // A second membership can commit in the same term between ReadIndex
+    // and this observation. It needs its own quorum before we report it.
+    status.group == group
+        && status.is_leader
+        && status.term == barrier.term
+        && status.healthy()
+        && status.committed.index >= barrier.index
+        && status.membership.index <= barrier.index
+}
+
 #[cfg(feature = "logging")]
 fn report_after_barrier(
     group: u64,
     barrier: raft_host::Position,
     status: raft_host::Status,
 ) -> Result<Report> {
-    // A second membership can commit in the same term between ReadIndex
-    // and this observation. It needs its own quorum before we report it.
-    if status.group != group
-        || !status.is_leader
-        || status.term != barrier.term
-        || status.failure.is_some()
-        || status.committed.index < barrier.index
-        || status.membership.index > barrier.index
-    {
+    if !covers(group, barrier, &status) {
         return Err(Error::new(ErrorCode::Busy, "replica authority changed"));
     }
+    Ok(report(status))
+}
+
+#[cfg(feature = "logging")]
+pub(crate) fn report(status: raft_host::Status) -> Report {
     let m = status.membership;
-    Ok(Report {
-        group,
+    Report {
+        group: status.group,
         membership_confirmed: status.membership_confirmed,
         membership_confirmation_index: status.membership_confirmation_index,
         index: m.index,
@@ -329,7 +452,7 @@ fn report_after_barrier(
             })
             .collect(),
         removed: m.removed,
-    })
+    }
 }
 
 pub(crate) fn handle(
@@ -448,7 +571,7 @@ pub(crate) fn handle(
                     Err(_) => crate::wire::encode(&Dispatch::Refused),
                 };
             }
-            let proposal = admission.map_err(|e| Error::new(ErrorCode::Busy, e.to_string()))?;
+            let proposal = admission.map_err(admission_error)?;
             if proposal.wait_until(deadline) != raft_host::ProposalStatus::Applied {
                 return Err(Error::new(
                     ErrorCode::Busy,
@@ -594,6 +717,55 @@ mod tests {
         report.membership_confirmed = 2;
         report.membership_confirmation_index = pos.index - 1;
         assert!(!report.completed(&change));
+    }
+
+    #[test]
+    fn manager_rejects_permanent_errors_before_reserving_a_change() {
+        let mut report = Report {
+            group: 7,
+            index: 9,
+            membership_confirmed: 1,
+            membership_confirmation_index: 9,
+            voters: vec![Peer {
+                id: 1,
+                address: "127.0.0.1:8001".into(),
+                endpoint: "127.0.0.1:9001".into(),
+            }],
+            learners: vec![],
+            removed: vec![2],
+            promotion: Default::default(),
+            learner_status: vec![],
+        };
+        // A caller can query the normalized report with its original request,
+        // even after the learner became a voter. Both addresses must match.
+        let recorded = |port: &str| ReplicaChange::AddLearner {
+            id: 1,
+            raft: "127.0.0.1:08001".into(),
+            endpoint: format!("127.0.0.1:{port}"),
+        };
+        assert!(report.contains_change(&recorded("09001")));
+        assert!(!report.contains_change(&recorded("09002")));
+        let add = |id, raft: &str| ReplicaChange::AddLearner {
+            id,
+            raft: raft.into(),
+            endpoint: "127.0.0.1:9003".into(),
+        };
+        let refused = |report: &Report, change: ReplicaChange, reason: &str| {
+            let error = report.validate_change(&change).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Invalid);
+            assert!(error.message.contains(reason), "{error:?}");
+        };
+        refused(&report, add(3, "127.0.0.1:09001"), "address");
+        refused(&report, add(3, "127.0.0.1:09003"), "address");
+        refused(&report, add(3, "node:9004"), "IPv4");
+        refused(&report, add(3, "[::1]:9004"), "IPv4");
+        refused(&report, add(2, "127.0.0.1:8002"), "removed");
+        refused(&report, ReplicaChange::Promote(3), "learner");
+        refused(&report, ReplicaChange::Remove(1), "voter");
+        report.removed = (2..=255).collect();
+        report.validate_change(&add(256, "127.0.0.1:8002")).unwrap();
+        report.removed.push(256);
+        refused(&report, add(257, "127.0.0.1:8002"), "256");
     }
 
     #[test]

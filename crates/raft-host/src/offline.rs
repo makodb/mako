@@ -552,7 +552,7 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|id| crate::Peer {
                     id,
-                    address: format!("unused:{id}"),
+                    address: format!("127.0.0.1:{id}"),
                     endpoint: String::new(),
                 })
                 .collect(),

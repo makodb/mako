@@ -107,6 +107,18 @@ impl ParticipantService {
                     let Some(store) = service.store.upgrade() else {
                         break;
                     };
+                    if let Some(Message::ConfirmLeader {
+                        owner,
+                        group,
+                        term,
+                        timeout_ms,
+                    }) = work.message
+                    {
+                        (work.respond)(crate::replication::confirm_leader(
+                            &store, owner, group, term, timeout_ms,
+                        ));
+                        continue;
+                    }
                     if let Some(Message::History { owner, change }) = &work.message {
                         let status = if *owner == store.owner {
                             store.log.history(*change)
@@ -125,10 +137,8 @@ impl ParticipantService {
                     let result = (|| {
                         store.health()?;
                         let status = store.log.replica_status(store.owner);
-                        // The status's `healthy` flag reports recorded
-                        // faults only and never waits for the log gate.
-                        // This worker relies on the authoritative blocking
-                        // health check above.
+                        // A status observation never replaces the blocking
+                        // health check above or a read barrier.
                         if !status.leader {
                             // On the leader the participant lane must consume
                             // the sequence even when the read has expired.
@@ -313,7 +323,7 @@ impl ParticipantService {
                         if matches!(message, Message::ReplicaStatus) {
                             if let Some(store) = service.store.upgrade() {
                                 respond(Reply::ReplicaStatus(
-                                    store.log.replica_status(store.owner),
+                                    store.replica_status(),
                                 ));
                             } else {
                                 respond(Reply::Error(Error::new(
@@ -800,7 +810,7 @@ impl RunningShard {
                 };
                 match message {
                     Message::ReplicaStatus => {
-                        respond(Reply::ReplicaStatus(store.log.replica_status(store.owner)))
+                        respond(Reply::ReplicaStatus(store.replica_status()))
                     }
                     message @ (Message::Gateway(_)
                     | Message::NumberedGateway { .. }
@@ -828,8 +838,11 @@ impl RunningShard {
                             crate::migration::dispatch(owner, operation, payload, respond);
                         }
                     }
-                    message @ (Message::ShardRegistry {..} | Message::ShardReplication {..}) => {
+                    message @ (Message::ShardRegistry { .. }
+                    | Message::ShardReplication { .. }
+                    | Message::ConfirmLeader { .. }) => {
                         let sender = match (&message, &inspection_send) {
+                            (Message::ConfirmLeader { .. }, Some(reader)) => reader,
                             (Message::ShardReplication { payload, .. }, Some(reader))
                                 if crate::replication::is_inspection(payload) =>
                             {
