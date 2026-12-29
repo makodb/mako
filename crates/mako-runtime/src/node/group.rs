@@ -579,6 +579,13 @@ impl RunningGroup {
     pub fn ready(&self) -> bool {
         self.log().ready()
     }
+    pub fn set_promotion_limits(&self, limits: crate::replication::PromotionLimits) -> Result<()> {
+        self.handles
+            .values()
+            .next()
+            .expect("nonempty group")
+            .set_promotion_limits(limits)
+    }
     pub fn checkpoint(&self) -> Result<(u64, u64)> {
         self.log().checkpoint()
     }

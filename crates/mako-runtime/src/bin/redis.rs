@@ -32,9 +32,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown argument: {argument}").into()),
         }
     }
-    let file: File = configuration::read(path.ok_or("provide --config FILE")?)?;
+    let path = path.ok_or("provide --config FILE")?;
+    let file: File = configuration::read(&path)?;
     transactions::Settings::default().validate(&file.node)?;
-    process::run(
+    process::run_with_reload(
         vec![file.node],
         Options {
             startup_timeout_seconds: 120,
@@ -44,6 +45,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             owner: None,
             done_marker: "MAKO_REDIS_DONE",
         },
+        Some(&|| Ok(vec![configuration::read::<File>(&path)?.node])),
         |host, node, stop| redis::serve(host, node, &file.redis_listen, stop),
     )
 }

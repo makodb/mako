@@ -78,6 +78,7 @@ fn reopen_case(replicated: bool, migration: bool, toggle: bool) {
         let address = listener.local_addr().unwrap().to_string();
         drop(listener);
         config.replication = Some(mako_runtime::node::ReplicaConfig {
+            promotion: Default::default(),
             group: 77,
             id: 7,
             address: None,

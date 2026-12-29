@@ -15,8 +15,14 @@ mod membership;
 mod membership_core;
 pub use membership::{Membership, MembershipChange};
 pub use wire::OrderedEntry;
+mod promotion;
+pub use promotion::{LearnerStatus, PromotionLimits};
 mod runtime;
 mod snapshot;
+#[cfg(feature = "test-hooks")]
+mod test_hooks;
+#[cfg(feature = "test-hooks")]
+pub use test_hooks::ReplicationRpc;
 mod transport;
 mod wire;
 
@@ -47,6 +53,9 @@ pub struct Position {
 /// between durable Raft authority and publication of the application generation.
 pub trait StateMachine: Send + Sync + 'static {
     fn applied_position(&self) -> Result<Position, String>;
+    /// Let the protocol suite hold retirement I/O after the last lease leaves.
+    #[cfg(feature = "test-hooks")]
+    fn before_retire_checkpoint(&self, _position: Position) {}
     /// Publish a newly bound application before a second entry, address change
     /// or election can be saved. The journal lease is held throughout.
     fn complete_bootstrap(&self) -> Result<(), HostError> {
@@ -138,6 +147,8 @@ pub struct Config {
     pub election_timeout: Duration,
     pub heartbeat_interval: Duration,
     pub rpc_timeout: Duration,
+    pub promotion: PromotionLimits,
+    /// Local proposals only. A follower must accept every legal protocol entry.
     pub max_command_bytes: usize,
     pub snapshot_chunk_bytes: usize,
     pub queue_capacity: usize,
@@ -161,6 +172,7 @@ impl Default for Config {
             election_timeout: Duration::from_secs(3),
             heartbeat_interval: Duration::from_millis(40),
             rpc_timeout: Duration::from_secs(1),
+            promotion: PromotionLimits::default(),
             max_command_bytes: MAX_COMMAND_BYTES,
             snapshot_chunk_bytes: 1 << 20,
             queue_capacity: 1024,
@@ -189,6 +201,15 @@ pub struct Status {
     pub awaiting_snapshot: bool,
     pub peer_errors: std::collections::BTreeMap<u16, String>,
     pub membership: Membership,
+    /// Voters that confirmed the committed configuration, including the leader.
+    /// On promotion, confirmation covers all entries sent before the switch.
+    /// Zero on a follower. This count provides no read authority.
+    pub membership_confirmed: usize,
+    /// Fixed log position required for confirmation by this leader.
+    pub membership_confirmation_index: u64,
+    pub promotion: PromotionLimits,
+    /// Only the leader has current-term observations about learner replication.
+    pub learners: Vec<LearnerStatus>,
     pub term: u64,
     pub leader: Option<u16>,
     pub is_leader: bool,
@@ -224,7 +245,7 @@ pub enum AdmissionError {
     Unavailable(String),
     TooLarge,
     MembershipPending,
-    LearnerNotCaughtUp,
+    LearnerNotCaughtUp(LearnerStatus),
     InvalidMembership(String),
     /// The event reached admission but its result was lost. It is not abortable.
     Unknown,
@@ -285,7 +306,10 @@ impl Proposal {
         self.committed.load(Ordering::Acquire)
     }
     pub fn wait(&self, timeout: Duration) -> ProposalStatus {
-        let deadline = Instant::now() + timeout;
+        self.wait_until(Instant::now() + timeout)
+    }
+    /// Share the admission deadline with application and voter confirmation.
+    pub fn wait_until(&self, deadline: Instant) -> ProposalStatus {
         let mut guard = self.completion.0.lock();
         while matches!(&*guard, ProposalStatus::Pending | ProposalStatus::Committed) {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -314,6 +338,10 @@ impl Proposal {
 pub(crate) struct Isolation {
     #[cfg(feature = "test-hooks")]
     flag: Arc<AtomicBool>,
+    #[cfg(feature = "test-hooks")]
+    hook: test_hooks::Hook,
+    #[cfg(feature = "test-hooks")]
+    peer: u16,
 }
 impl Isolation {
     pub(crate) fn active(&self) -> bool {
@@ -508,9 +536,11 @@ impl Host {
         rx.recv().unwrap_or(Err(AdmissionError::Unknown))
     }
     /// Admit one replicated configuration change. Wait for `Applied` on the
-    /// returned proposal before treating it as complete. A timeout or loss of
+    /// returned proposal before treating it as complete. For a promotion this
+    /// also waits for a majority of the new voters to report the committed
+    /// configuration, even if local application finished first. A timeout or loss of
     /// leadership is an unknown outcome; inspect `status().membership` before retrying.
-    /// Add a learner first, then promote it after it has caught up. Removing
+    /// Add a learner first, then promote it within the configured limits. Removing
     /// the last voter and reusing removed node IDs are refused.
     pub fn change_membership(
         &self,

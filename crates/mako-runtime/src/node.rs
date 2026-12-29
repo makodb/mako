@@ -31,6 +31,8 @@ pub struct ReplicaPeer {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplicaConfig {
+    #[serde(default)]
+    pub promotion: crate::replication::PromotionLimits,
     pub group: u64,
     pub id: u16,
     pub listen: String,
@@ -160,6 +162,7 @@ impl Config {
                 sync_writes: c.sync_writes,
             })),
             (None, Some(c)) => Ok(crate::log::Mode::Raft(raft_host::Config {
+                promotion: c.promotion.into(),
                 group: c.group,
                 // A founding voter allocates its group ID. A reopen checks its
                 // shard number, whether or not addresses are configured yet.
@@ -387,16 +390,31 @@ impl Handle {
         change: crate::replication::ReplicaChange,
         timeout: std::time::Duration,
     ) -> Result<()> {
-        if self.store.membership.get().is_some() || self.store.migration || timeout.is_zero() {
+        if timeout.is_zero() {
+            return Err(Error::new(ErrorCode::Invalid, "zero membership deadline"));
+        }
+        let deadline = std::time::Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "membership deadline overflow"))?;
+        self.change_embedded_membership_until(term, index, change, deadline)
+    }
+    /// Include time spent validating the request in the caller's budget.
+    pub fn change_embedded_membership_until(
+        &self,
+        term: u64,
+        index: u64,
+        change: crate::replication::ReplicaChange,
+        deadline: std::time::Instant,
+    ) -> Result<()> {
+        if self.store.membership.get().is_some() || self.store.migration {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "membership requires an unmanaged embedded group and deadline",
             ));
         }
-        let deadline = std::time::Instant::now()
-            .checked_add(timeout)
-            .ok_or_else(|| Error::new(ErrorCode::Invalid, "membership deadline overflow"))?;
-        self.store.health()?;
+        if !self.store.replica_status().healthy {
+            return Err(Error::new(ErrorCode::Fatal, "replica requires recovery"));
+        }
         let change = match change {
             crate::replication::ReplicaChange::AddLearner { id, raft, endpoint } => {
                 raft_host::MembershipChange::AddLearner(raft_host::Peer { id, address: raft, endpoint })
@@ -417,16 +435,16 @@ impl Handle {
             return Err(Error::new(ErrorCode::Invalid, "add a first learner before changing Raft membership"));
         };
         let proposal = host
-            .change_membership_before(term, index, change, deadline)
+            .change_membership_at_until(term, index, change, deadline)
             .map_err(|error| {
-                if matches!(error, raft_host::AdmissionError::Unknown) {
-                    Error::new(ErrorCode::Unknown,
-                        "change may have been admitted, inspect committed membership before retrying")
-                } else {
-                    Error::new(ErrorCode::Busy, format!("membership admission: {error:?}"))
-                }
+                let code = match error {
+                    raft_host::AdmissionError::Unknown => ErrorCode::Unknown,
+                    raft_host::AdmissionError::NotLeader { .. } => ErrorCode::RouteChanged,
+                    _ => ErrorCode::Busy,
+                };
+                Error::new(code, format!("membership admission: {error}"))
             })?;
-        match proposal.wait(deadline.saturating_duration_since(std::time::Instant::now())) {
+        match proposal.wait_until(deadline) {
             raft_host::ProposalStatus::Applied => Ok(()),
             raft_host::ProposalStatus::Discarded => Err(Error::new(
                 ErrorCode::Conflict,

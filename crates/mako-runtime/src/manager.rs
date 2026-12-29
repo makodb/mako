@@ -59,6 +59,8 @@ pub struct Config {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Replication {
+    #[serde(default)]
+    pub promotion: crate::replication::PromotionLimits,
     pub group: u64,
     pub id: u16,
     pub listen: String,
@@ -605,6 +607,9 @@ impl RunningManager {
     }
     pub fn address(&self) -> &str {
         self.server.as_ref().expect("manager running").address()
+    }
+    pub fn set_promotion_limits(&self, limits: crate::replication::PromotionLimits) -> Result<()> {
+        self.log.set_promotion_limits(limits)
     }
     pub fn ready(&self) -> bool {
         self.manager.ready()

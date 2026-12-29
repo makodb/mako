@@ -195,6 +195,7 @@ fn two_managed_founders_discover_each_other_before_loading() {
         config.replica_groups = groups.clone();
         let raft = address(owner as usize + 2);
         config.replication = Some(ReplicaConfig {
+            promotion: Default::default(),
             group: groups[&owner].group,
             id: 1,
             listen: raft.clone(),
@@ -275,6 +276,7 @@ fn replicated_shards_run_transaction_example() {
             config.replica_groups = groups.clone();
             config.volatile = false;
             config.replication = Some(ReplicaConfig {
+                promotion: Default::default(),
                 group: owner as u64 + 900,
                 id: replica as u16 + 1,
                 address: None,

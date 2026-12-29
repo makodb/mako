@@ -10,6 +10,7 @@ index_key::tests::positional_index_selects_whole_values_and_tracks_only_expanded
 index_key::tests::positional_key_is_fixed_across_sibling_expansion
 index_key::tests::positional_prefix_must_be_unambiguous_even_when_child_is_missing
 query::secondary::tests::positional_bounds_retain_scalar_ranges_and_fetch_member_predicates
+replica::tests::raft_promotion_parameters_reach_the_live_group
 router::peer::catalog::tests::distribution_requires_complete_nonnegative_exact_totals
 router::peer::decision::tests::coordination_messages_reject_extra_data_or_a_claimed_outcome
 router::peer::decision::tests::coordinator_restart_distinguishes_a_lost_vote_from_a_durable_commit

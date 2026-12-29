@@ -1238,6 +1238,7 @@ fn membership_fork(grouped: bool) {
         cfg.persistence = None;
         cfg.listen = ports[1].clone();
         cfg.replication = Some(ReplicaConfig {
+            promotion: Default::default(),
             group: 913,
             id: 1,
             address: None,

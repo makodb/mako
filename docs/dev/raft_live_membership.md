@@ -22,12 +22,72 @@ that point the transfer must finish or fence the writer, even if the caller
 has already received Incomplete.
 
 `status().membership` reports voters, learners, removed IDs and the committed
-configuration index. The majority contains voters only. Promotion requires the
-learner to acknowledge the leader's whole log in the current term. One
+configuration index. The majority contains voters only. One
 configuration entry may be uncommitted, and a new leader must commit its
 current-term no-op before admitting a change. The old configuration commits the
 change; it activates before the next protocol event. These rules follow the
 single-member approach in [etcd Raft's implementation notes](https://github.com/etcd-io/raft/blob/main/README.md).
+
+The leader exposes `status().learners` and `status().promotion`. A learner needs
+an accepted current-term reply through its addition. Less than one configured
+election timeout may have elapsed since the start of that RPC. Its missing
+suffix, through the last uncommitted entry, must fit both inclusive
+`Config::promotion` limits. Defaults are 5,000 entries
+and 2 MiB of command payloads. Either zero requires an exact match.
+A learner that needs a snapshot, or is receiving or installing one, is never
+ready. The leader counts entries as compacted from the moment it starts the
+checkpoint that will drop them. A pending promotion returns `HostError::Busy`
+for a checkpoint that would discard entries through a cut the learner still
+needs. Confirming the cut or committing the promotion unpins it. An installing
+learner saves new entries but answers with an error, so a newly elected
+leader cannot count it as caught up.
+`LocalHost::set_promotion_limits` updates both limits on a direct founder.
+The first add transfers this pair when it retires the direct writer.
+`Host::set_promotion_limits` updates the pair locally in the serialized loop.
+Each leader uses its own limits. A refusal includes the gap, freshness and
+snapshot state. `change_membership_at_until` waits for known admission
+refusals on promotion and preserves the requested term and index. Use the
+remaining time on the same deadline to wait for application. A successor can
+commit a promotion it inherited even if the learner is offline or now needs
+a snapshot. Readiness applies at proposal time.
+
+The old quorum commits the promotion. The proposal remains `Committed` after
+local application until a majority of the new voters acknowledges that
+committed membership. The leader counts itself and successful current-term
+appends that report the installed configuration and cover both the change
+and the highest entry already sent before the switch.
+`status().membership_confirmed` exposes this count, and
+`status().membership_confirmation_index` gives the required index. The
+leader gathers fresh evidence after a leadership or configuration change.
+
+During 2 to 3, an old voter can store a promotion and a later write together
+while missing the commit notice. It still campaigns with the old voter set.
+If the new voter knows about the promotion but lacks the write, the old voter
+will reject its vote request. Freezing the confirmation target at the switch
+covers this case without requiring the learner to match a moving tip.
+
+On a managed replica, status reads use a separate bounded worker and the
+same fresh Raft read barrier. An observation advertising a configuration
+newer than the barrier is retried. A manager awaiting a status reply can therefore
+finish the read while a membership change is calling back into that manager
+to check the durable receipt. All membership changes and lifecycle requests
+stay on the serialized worker. A waiting promotion has no authority to
+propose. Dispatch and withdrawal compete for the same manager registry
+version. Only the winner of the dispatch write may send the first attempt,
+to one endpoint. A definite refusal allows withdrawal again. An unknown
+result or recovery while dispatching closes withdrawal permanently. Subsequent
+attempts still require the exact durable receipt and configuration index.
+The registry reserves space for the withdrawal receipt until withdrawal
+is permanently closed or the request is withdrawn.
+
+During a leadership term with learners, a deque of cumulative payload sizes
+indexes the retained log. The host initializes it once, extends it on append,
+trims it on compaction and discards it on stepdown or removal of the last
+learner. Acknowledgements retain the byte total captured at send time.
+Subtracting two totals gives the gap without rescanning the log. A 128-bit
+total accommodates up to `u64::MAX` entries of at most `u64::MAX` bytes each.
+Missing bytes from before the initial checkpoint are unknown, so a learner
+below that checkpoint reports a lower bound and needs a snapshot.
 
 Every transition clears previous heartbeat/read evidence and transport
 correlations. Old worker replies carry the old configuration index and cannot
@@ -51,15 +111,37 @@ has stopped and cannot restart.
 Start a new replica with a fresh permanent ID and an empty directory. Supply
 the committed group ID and voter seeds, excluding the learner from the voters.
 Members learn both the Raft address and the transaction endpoint from the log.
-The lifetime limit counts 256 active and retired IDs together. The first full
-snapshot must name the recipient as a learner with the matching addresses and
-the sender as a voter. Only after publication can it accept the suffix. It
-cannot campaign before promotion. Inbound
+The lifetime limit counts 256 active and retired IDs together. An empty
+learner rejects the leader's tip probe. Its first full snapshot must name
+the recipient as a learner with the matching addresses and the sender as a
+voter. The leader creates a checkpoint if its existing cut predates the
+required membership. Only after publication can the learner accept the
+retained suffix. A completed snapshot confirms only its own cut. A newer
+cut overtaking the learner triggers another installation. Only the confirmed
+prefix enters voter progress upon promotion. Learners cannot campaign or
+contribute to quorum. Inbound
 traffic carries the sender's committed configuration index. A replica may accept
 a leader/candidate from a newer configuration even when its bootstrap list never
 contained that ID. The header permits catch-up traffic; it never installs a
 configuration. Known removed IDs remain rejected. This assumes trusted,
 non-Byzantine peers, as does the rest of the transport.
+
+A peer may have compacted farther than the leader's last known match.
+On rejection the leader checks the reported boundary against its own retained
+index and term, then tries an ordinary append with that previous entry. The
+hint only changes the next probe. Only a successful check earns match credit.
+Snapshot transfers are ordered by leader term, membership index and a
+per-worker counter. Begin, Chunk and Finish must identify the same transfer,
+sender and cut. Superseded messages are refused before touching staging.
+
+One fixed 64 MiB data allowance covers voters, learners and snapshot workers
+per group. It includes room for a command up to the fixed protocol limit.
+Retiring workers retain their permits until the send finishes. Votes and
+empty heartbeat probes can proceed without a permit. Two missed multi-entry
+replies halve that peer's attempted count, down to one. A successful data
+append doubles the cap up to 4,096 entries. Ordinary batches still carry at
+most 4 MiB, with a single larger command sent alone. Local command limits
+apply at proposal admission.
 
 `step_from_member` is the explicit core entry for newer-configuration append/vote
 messages. Snapshot contact carries an explicit membership classification. The
@@ -78,10 +160,11 @@ cut. Internal entries advance the application's prefix as `apply(None)`.
 Offline engine conversion preserves both committed membership and uncommitted
 suffixes. Missing membership in a Raft checkpoint is an error.
 
-Peer wire versions are 5 for synchronous durability and 6 for asynchronous
-experiments. Authority is `raft-host/3`. Old Mako log formats, membership files and
-wire versions are not upgraded. The current development contract requires fresh
-compatible logs; ordinary native RocksDB user-file adoption remains supported.
+All peers use wire version 9. The receiver checks the separate
+`sync_writes` flag, group and destination before dispatching a request.
+Authority is `raft-host/3`. Old Mako log formats, membership files and wire
+versions are not upgraded. Use compatible logs. Ordinary native RocksDB
+user-file adoption remains supported.
 An empty learner learns the group's original row identity from the first
 authorized image, including when the founder adopted preexisting rows. The
 durable image reference precedes publication into the working store. A restart
@@ -90,9 +173,11 @@ publication against the same local database identity before suffix replay.
 
 ## Verification scope
 
-Core invariant verification covers the explicit admission methods. The existing
-Raft refinement proves fixed membership; it does not prove the dynamic host
-protocol. Its original fixed-membership API contracts and tests remain intact.
+Core invariant verification covers the explicit admission methods. The
+[dynamic-history theorem](../developer/upper-layer-contracts.md#dynamic-raft-histories-and-production-correspondence)
+uses authenticated match evidence and serialized one-voter changes. It permits
+promotion short of the tip. The verified host policy checks readiness separately.
+The fixed-membership API contracts and tests remain intact.
 Separate host tests cover growth, shrink, loss of quorum, failover, stale read
 authority, removed nodes, CAS, late joins after all original voters leave,
 checkpoint transfer, restart and offline conversion. Upper-layer Verus targets

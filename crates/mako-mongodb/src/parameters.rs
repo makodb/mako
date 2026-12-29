@@ -25,6 +25,8 @@ const NO_TABLE_SCAN: &str = "notablescan";
 const LIFETIME: &str = "transactionLifetimeLimitSeconds";
 const HISTORY: &str = "minSnapshotHistoryWindowInSeconds";
 const DRIFT: &str = "maxAcceptableLogicalClockDriftSecs";
+const PROMOTION_BYTES: &str = "makoRaftPromotionMaxBytes";
+const PROMOTION_ENTRIES: &str = "makoRaftPromotionMaxEntries";
 const INTERVAL: &str = "periodicNoopIntervalSecs";
 const NOOPS: &str = "writePeriodicNoops";
 const RESHARD_MIN: &str = "reshardingMinimumOperationDurationMillis";
@@ -49,6 +51,7 @@ pub(crate) struct TtlPolicy {
 }
 
 pub(crate) struct Limits {
+    promotion: std::sync::Mutex<raft_host::PromotionLimits>,
     verbosity: Verbosity,
     no_table_scan: AtomicBool,
     check_log: AtomicI32,
@@ -76,6 +79,7 @@ pub(crate) struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
+            promotion: Default::default(),
             verbosity: Verbosity::default(),
             no_table_scan: AtomicBool::new(false),
             check_log: AtomicI32::new(25),
@@ -103,6 +107,35 @@ impl Default for Limits {
 }
 
 impl Limits {
+    pub(crate) fn promotion(&self) -> raft_host::PromotionLimits {
+        *self.promotion.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn update_promotion(
+        &self,
+        name: &str,
+        count: i64,
+        store: Option<&crate::storage::Store>,
+    ) -> Result<i64> {
+        let value = u64::try_from(count)
+            .map_err(|_| Error::bad_value(format!("{name} must be nonnegative")))?;
+        // Serialize partial updates so a concurrent setter cannot restore
+        // the other limit from an old observation.
+        let mut current = self.promotion.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = *current;
+        let field = match name {
+            PROMOTION_BYTES => &mut next.max_bytes,
+            PROMOTION_ENTRIES => &mut next.max_entries,
+            _ => unreachable!(),
+        };
+        let previous = std::mem::replace(field, value);
+        if let Some(group) = store.and_then(crate::storage::Store::group) {
+            group.set_promotion_limits(next)?;
+        }
+        *current = next;
+        Ok(previous as i64)
+    }
+
     pub(crate) fn no_table_scan(&self) -> bool {
         self.no_table_scan.load(Ordering::Relaxed)
     }
@@ -219,6 +252,14 @@ impl Limits {
     }
 
     pub(crate) fn startup(&self, name: &str, value: &str) -> std::result::Result<bool, String> {
+        if matches!(name, PROMOTION_BYTES | PROMOTION_ENTRIES) {
+            let count = value
+                .parse()
+                .map_err(|_| format!("{name} must be an integer"))?;
+            self.update_promotion(name, count, None)
+                .map_err(|e| String::from_utf8_lossy(&e.message).into_owned())?;
+            return Ok(true);
+        }
         if name == COMPONENTS {
             let patch = log_argument::parse(value)?;
             self.verbosity
@@ -304,7 +345,7 @@ pub(crate) fn integer(name: &str, value: &Bson) -> Result<i32> {
         .ok_or_else(bounds)
 }
 
-const NAMES: [&str; 36] = [
+const NAMES: [&str; 38] = [
     DISK,
     "authenticationMechanisms",
     CHECK_LOG,
@@ -317,6 +358,8 @@ const NAMES: [&str; 36] = [
     COMPONENTS,
     LOG_LEVEL,
     "logicalSessionRefreshMillis",
+    PROMOTION_BYTES,
+    PROMOTION_ENTRIES,
     DRIFT,
     CHECK_RATE,
     "maxSessions",
@@ -348,6 +391,8 @@ fn available(name: &str, routed: bool) -> bool {
         || !matches!(
             name,
             HISTORY
+                | PROMOTION_BYTES
+                | PROMOTION_ENTRIES
                 | NO_TABLE_SCAN
                 | CHECK_LOG
                 | CHECK_QUEUE
@@ -376,6 +421,8 @@ fn runtime(name: &str) -> bool {
     matches!(
         name,
         DISK | CHECK_LOG
+            | PROMOTION_BYTES
+            | PROMOTION_ENTRIES
             | COMPONENTS
             | LOG_LEVEL
             | NO_TABLE_SCAN
@@ -442,6 +489,7 @@ struct RouterSettings {
 
 pub(crate) struct Parameters {
     pub limits: Arc<Limits>,
+    pub(crate) store: std::sync::Weak<crate::storage::Store>,
     pub ttl: crate::storage::ttl::Metrics,
     pub authentication: std::sync::Arc<crate::authorization::Settings>,
     pub tls: crate::tls::Listener,
@@ -465,6 +513,7 @@ impl Parameters {
             tls: crate::tls::Listener::default(),
             log: None,
             limits: Arc::default(),
+            store: Default::default(),
             ttl: Default::default(),
             authentication: Default::default(),
             scripting: true,
@@ -582,6 +631,8 @@ impl Parameters {
             let value = match name {
                 DISK => Bson::Boolean(self.allow_disk()),
                 DRIFT => Bson::Int64(self.limits.clock_drift()),
+                PROMOTION_BYTES => Bson::Int64(self.limits.promotion().max_bytes as i64),
+                PROMOTION_ENTRIES => Bson::Int64(self.limits.promotion().max_entries as i64),
                 COMPONENTS => Bson::Document(verbosity.document()),
                 LOG_LEVEL => Bson::Int32(verbosity.root),
                 NO_TABLE_SCAN | NOOPS | TTL_BATCH | TTL_ENABLED => {
@@ -665,6 +716,19 @@ impl Parameters {
         let mut first = None;
         for (key, value) in settings {
             let result = match key {
+                PROMOTION_BYTES | PROMOTION_ENTRIES => {
+                    let count = match value {
+                        Bson::Int32(n) => i64::from(*n),
+                        Bson::Int64(n) => *n,
+                        _ => return Err(Error::bad_value(format!("{key} must be an integer"))),
+                    };
+                    let old = self.limits.update_promotion(
+                        key,
+                        count,
+                        self.store.upgrade().as_deref(),
+                    )?;
+                    doc! {"was":old,"ok":1.0}
+                }
                 CHECK_LOG | CHECK_QUEUE | CHECK_RATE | HISTORY | LIFETIME | ORPHAN_DELAY
                 | RESHARD_MIN | RESHARD_DELAY | TTL_DOCS | TTL_TIME | TTL_SLEEP | TTL_SUBPASS
                 | SAMPLE_REFRESH | SAMPLE_WRITE | SAMPLE_TTL => {

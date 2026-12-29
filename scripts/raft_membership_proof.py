@@ -41,9 +41,57 @@ CONTROLS = [
     ('current-term-commit', 'host', 'src/membership_core.rs',
      'a.committed_term != a.current || a.pending', 'a.pending', 'membership_core', 'admit'),
     ('promotion-term', 'host', 'src/membership_core.rs',
-     '{ current == captured && matched >= last }', '{ matched >= last }', 'membership_core', 'learner_ready'),
+     'p.captured != p.current || ', '', 'membership_core', 'learner_ready'),
     ('promotion-prefix', 'host', 'src/membership_core.rs',
-     '{ current == captured && matched >= last }', '{ current == captured }', 'membership_core', 'learner_ready'),
+     'p.last - p.matched <= p.max_entries', 'true', 'membership_core', 'learner_ready'),
+    ('promotion-bytes', 'host', 'src/membership_core.rs',
+     'p.bytes <= p.max_bytes as u128', 'true', 'membership_core', 'learner_ready'),
+    ('promotion-unanswered', 'host', 'src/membership_core.rs',
+     'None => return false,', 'None => 0,', 'membership_core', 'learner_ready'),
+    ('promotion-offline', 'host', 'src/membership_core.rs',
+     'age < p.timeout_ns', 'true', 'membership_core', 'learner_ready'),
+    ('promotion-snapshot', 'host', 'src/membership_core.rs',
+     'if snapshot_required(p.compacted, p.next, p.matched, p.installing) { return false; }', '',
+     'membership_core', 'learner_ready'),
+    ('snapshot-installing', 'host', 'src/membership_core.rs',
+     '{ installing || next <= compacted || matched < compacted }',
+     '{ next <= compacted || matched < compacted }', 'membership_core', 'snapshot_required'),
+    ('snapshot-rejected-probe', 'host', 'src/membership_core.rs',
+     '{ installing || next <= compacted || matched < compacted }',
+     '{ installing || matched < compacted }', 'membership_core', 'snapshot_required'),
+    ('snapshot-compacted-prefix', 'host', 'src/membership_core.rs',
+     '{ installing || next <= compacted || matched < compacted }',
+     '{ installing || next <= compacted }', 'membership_core', 'snapshot_required'),
+    ('learner-confirms-while-installing', 'host', 'src/membership_core.rs',
+     '{ accepted && (voter || !installing) }', '{ accepted }', 'membership_core', 'confirms_append'),
+    ('promotion-before-admission', 'host', 'src/membership_core.rs',
+     'p.matched < p.admitted || ', '', 'membership_core', 'learner_ready'),
+    ('promotion-expired-at-timeout', 'host', 'src/membership_core.rs',
+     'age < p.timeout_ns', 'age <= p.timeout_ns', 'membership_core', 'learner_ready'),
+    ('promotion-entry-boundary', 'host', 'src/membership_core.rs',
+     'p.last - p.matched <= p.max_entries', 'p.last - p.matched < p.max_entries',
+     'membership_core', 'learner_ready'),
+    ('promotion-byte-boundary', 'host', 'src/membership_core.rs',
+     'p.bytes <= p.max_bytes as u128', 'p.bytes < p.max_bytes as u128',
+     'membership_core', 'learner_ready'),
+    ('promotion-entry-over-limit', 'host', 'src/membership_core.rs',
+     'p.last - p.matched <= p.max_entries', '(p.last - p.matched) as u128 <= p.max_entries as u128 + 1',
+     'membership_core', 'learner_ready'),
+    ('promotion-byte-over-limit', 'host', 'src/membership_core.rs',
+     'p.bytes <= p.max_bytes as u128', 'p.bytes <= p.max_bytes as u128 + 1',
+     'membership_core', 'learner_ready'),
+    ('promotion-zero-byte-limit', 'host', 'src/membership_core.rs',
+     '&& (p.max_bytes > 0 || p.last == p.matched)', '', 'membership_core', 'learner_ready'),
+    # The former exact-only policy checked both the term and the full
+    # prefix. Keep those controls specific to exact mode as well.
+    ('promotion-exact-term', 'host', 'src/membership_core.rs',
+     'p.captured != p.current || ',
+     '(p.max_entries != 0 && p.max_bytes != 0 && p.captured != p.current) || ',
+     'membership_core', 'learner_ready'),
+    ('promotion-zero-entry-limit', 'host', 'src/membership_core.rs',
+     'p.last - p.matched <= p.max_entries',
+     '(p.max_entries == 0 || p.last - p.matched <= p.max_entries)',
+     'membership_core', 'learner_ready'),
     ('learner-reply-term', 'host', 'src/membership_core.rs',
      '{ leader && captured == current && reply == current && accepted && end <= last }',
      '{ leader && captured == current && accepted && end <= last }', 'membership_core', 'learner_reply'),
@@ -152,6 +200,83 @@ CONTROLS = [
     ('history-false-stutter', 'core', 'history_composition.rs',
      'None=>a.after==a.before && a.sent.len()==0 && a.received is None,',
      'None=>a.sent.len()==0 && a.received is None,', 'history_composition', 'concrete_component_step'),
+    ('voter-batch-gap', 'core', 'heartbeat.rs',
+     'if !raft_server_log_index_has_successor(idx) {\n                break;\n            }\n            idx += 1;',
+     'if !raft_server_log_index_has_successor(idx) {\n                break;\n            }\n            idx += 2;',
+     'heartbeat', 'heartbeat_select_payload'),
+    ('voter-batch-end', 'core', 'heartbeat.rs',
+     'raft_server_append_sent_end(prev_log_index,\n                                                           batched);',
+     'raft_server_append_sent_end(prev_log_index, 1);', 'heartbeat', 'heartbeat_select_payload'),
+    ('voter-batch-entry-limit', 'core', 'heartbeat.rs',
+     'idx <= core.raft_log_.last_index() && batched < max_batch_entries',
+     'idx <= core.raft_log_.last_index()', 'heartbeat', 'heartbeat_select_payload'),
+    ('voter-batch-byte-limit', 'core', 'heartbeat.rs',
+     '&& batch_bytes.saturating_add(entry_bytes) > max_batch_bytes', '&& false',
+     'heartbeat', 'heartbeat_select_payload'),
+    ('voter-batch-previous-term', 'core', 'heartbeat.rs',
+     'send.prev_log_term_ = instance.unwrap().term() as u64;', '',
+     'heartbeat', 'heartbeat_tick'),
+    ('voter-batch-credit-at-send', 'core', 'heartbeat.rs',
+     'send.slot_ = slot;  // [fix, F23]',
+     'send.slot_ = slot; core.peers_.accept_through(ord, send.sent_end_index_, false, 0);',
+     'heartbeat', 'heartbeat_tick'),
+    ('voter-batch-credit-past-end', 'core', 'heartbeat.rs',
+     'raft_server_append_acknowledged_through(\n        reply.last_log_index_, sent.end_index_, log_last_index);',
+     'raft_server_append_acknowledged_through(\n        reply.last_log_index_, reply.last_log_index_, log_last_index);',
+     'heartbeat', 'heartbeat_apply_append_reply'),
+    ('voter-batch-partial-credit', 'core', 'heartbeat.rs',
+     'if reply.last_log_index_ < sent.end_index_ {', 'if false {',
+     'heartbeat', 'heartbeat_apply_append_reply'),
+    ('voter-batch-refused-credit', 'core', 'heartbeat.rs',
+     'if !reply.status_ {', 'if false {', 'heartbeat', 'heartbeat_apply_append_reply'),
+    ('newer-member-lost-persist-note', 'core', 'event.rs',
+     'if valid { Some(self.step(ev, out)) } else { None }',
+     'if valid { let mut lost = CoreOutput::new(); Some(self.step(ev, &mut lost)) } else { None }',
+     'event', 'RaftCore::step_from_member'),
+    ('pending-wrong-follower', 'core', 'pending.rs',
+     'follower_: follower,', 'follower_: 0,', 'pending', 'PendingAppend::new'),
+    ('pending-wrong-end', 'core', 'pending.rs',
+     'sent_end_index_: sent_end_index,', 'sent_end_index_: sent_prev_index,',
+     'pending', 'PendingAppend::new'),
+    ('pending-lost-insert', 'core', 'pending.rs',
+     'self.slots_[ordinal] = Some(pending);', 'self.slots_[ordinal] = None;',
+     'pending', 'PendingTable::place'),
+    ('probe-credits-rejection', 'core', 'progress.rs',
+     'self.progress_[ordinal].set_next_index(value);',
+     'self.progress_[ordinal].set_next_index(value); self.progress_[ordinal].match_ = value;',
+     'progress', 'PeerTable::set_next_index'),
+    ('batch-cap-manufactures-match', 'core', 'progress.rs',
+     'self.progress_[ordinal].batch_limit_ = entries;',
+     'self.progress_[ordinal].batch_limit_ = entries; self.progress_[ordinal].match_ = entries;',
+     'progress', 'PeerTable::set_batch_limit'),
+    ('voter-batch-slot-peer', 'core', 'heartbeat.rs',
+     'self.site_id_, self.term_, self.sent_round_,\n            self.sent_end_index_,',
+     '0, self.term_, self.sent_round_,\n            self.sent_end_index_,',
+     'heartbeat', 'AppendSend::pending_append'),
+    ('voter-batch-slot-end', 'core', 'heartbeat.rs',
+     'self.sent_end_index_, self.payload_ !=', 'self.prev_log_index_, self.payload_ !=',
+     'heartbeat', 'AppendSend::pending_append'),
+    ('voter-batch-slot-prev', 'core', 'heartbeat.rs',
+     'self.prev_log_index_, now_us, self.sent_bytes_', 'self.sent_end_index_, now_us, self.sent_bytes_',
+     'heartbeat', 'AppendSend::pending_append'),
+    ('voter-batch-slot-term', 'core', 'heartbeat.rs',
+     'self.term_, self.sent_round_,\n            self.sent_end_index_,',
+     '0, self.sent_round_,\n            self.sent_end_index_,',
+     'heartbeat', 'AppendSend::pending_append'),
+    ('voter-batch-slot-round', 'core', 'heartbeat.rs',
+     'self.sent_round_,\n            self.sent_end_index_,',
+     '0,\n            self.sent_end_index_,', 'heartbeat', 'AppendSend::pending_append'),
+    ('follower-previous-entry', 'core', 'node.rs',
+     'let prev_term_ok = leader_prev_log_index == 0 || local_prev_term == leader_prev_log_term;',
+     'let prev_term_ok = true;', 'node', 'append_entries_effect'),
+    ('follower-previous-gap', 'core', 'node.rs',
+     'leader_prev_log_index <= core.raft_log_.last_index() && !compacted_prefix_miss;',
+     '!compacted_prefix_miss;', 'node', 'append_entries_effect'),
+    ('follower-unsaved-entry', 'core', 'output.rs',
+     'self.log_from_ = index;', 'self.log_from_ = if index<u64::MAX {index+1} else {index};',
+     'output', 'CoreOutput::note_log_write'),
+    ('follower-unsaved-batch', 'core', 'output.rs',
+     'log_from_: self.log_from_,', 'log_from_: 0,', 'output', 'CoreOutput::finish_persist'),
     ('term-notice-false-credit', 'core', 'term_refinement.rs',
      'ActionLabel::ShareCommit {commit:0,commit_term:0}', 'ActionLabel::ShareCommit {commit:1,commit_term:0}',
      'term_refinement', 'current_term_notice'),
@@ -171,6 +296,49 @@ def inputs():
                                'scripts/verus/verus_gate.py', 'scripts/upper_check.py',
                                'scripts/upper_protocol_proof.py')]
     return {str(p.relative_to(ROOT)): digest(p) for p in sorted(paths)}
+
+
+# The host half of "no entry counts before its follower saved it". The core
+# proves that the persistence note covers every entry an accepted batch adds
+# (voter_batch_refinement::accepted_batch_is_saved). These functions must write that note
+# to the journal before the reply, in this order.
+SAVE_ORDER = [
+    ('src/durable.rs', 'persist',
+     ('output.take_persist()', 'record.replace_from = Some(note.log_from_);',
+      'for i in note.log_from_..=core.raft_log_.last_index()', 'self.log.journal.persist(raw)?;', 'Ok(())\n')),
+    ('src/runtime.rs', 'finish_output',
+     ('self.disk.persist(&self.core, output, image)?;', 'self.apply_committed_membership()?;', 'self.resolve();')),
+    ('src/runtime.rs', 'step',
+     ('.step_checked(event, &mut output)', 'self.finish_output(&mut output, image)?;', 'Ok(reply)')),
+    ('src/runtime.rs', 'step_member',
+     ('return self.step(event, None);', '.step_from_member(event, &mut output)',
+      'self.finish_output(&mut output, None)?;', 'Ok(reply)')),
+    ('src/runtime.rs', 'inbound',
+     ('Event::RecvAppendEntries {', '.into_append();', 'token.send(Response::Append {')),
+    ('src/runtime.rs', 'collect_retired',
+     ('if !self.retired_images[index].exclusively_retained()', 'self.retired_images.swap_remove(index)',
+      '.send(Application::Retire(')),
+    ('src/snapshot.rs', 'retire',
+     ('fs::remove_dir_all(self.directory)', 'fs::remove_file(images.join(',
+      'storage.sync_dir(&root.join("checkpoints"))', 'storage.sync_dir(&images)')),
+]
+
+
+def function_body(source, name):
+    # Unit test helpers after the first test module may reuse these names.
+    production = source.split('\n#[cfg(test)]\n')[0]
+    found = re.findall(r'^    (?:pub )?fn '+name+r'\(.*?^    }$', production, re.M | re.S)
+    if len(found) != 1:
+        raise RuntimeError('review save order: function '+name)
+    return found[0]
+
+
+def save_order(sources):
+    for name, function, steps in SAVE_ORDER:
+        body = function_body(sources[name], function)
+        places = [body.find(step) for step in steps]
+        if -1 in places or places != sorted(places) or any(body.count(step) != 1 for step in steps[:-1]):
+            raise RuntimeError('review save order: '+name+': '+function)
 
 
 def audit(manifest):
@@ -193,31 +361,106 @@ def audit(manifest):
                  HOST/'verification/host_membership.rs']:
         protocol.audit_file(path, path.read_text())
     callsites = {
-        'src/lib.rs': ('mod membership_core;',),
+        'src/lib.rs': ('mod membership_core;', 'self.wait_until(Instant::now() + timeout)',
+            'deadline.is_some_and(|end| Instant::now() >= end)', '.unwrap_or(Err(AdmissionError::Unknown))'),
         'src/local.rs': ('policy::direct(', 'policy::handoff(', 'crate::runtime::handoff(', 'opened.readdress(',
-            'crate::runtime::resume(', 'opened.checked.replay('),
+            'crate::runtime::resume(', 'opened.checked.replay(', 'cfg.promotion = status.promotion;',
+            'deadline.is_some_and(|limit| !limit.admit())'),
+        'src/promotion.rs': ('self.submit_membership(term, Some(index), change.clone(), Some(deadline))',
+            'if matches!(change, MembershipChange::Promote(_))', 'deadline.saturating_duration_since(Instant::now())'),
         'src/membership.rs': ('crate::membership_core::original(', 'crate::membership_core::unshared('),
         'src/durable.rs': ('policy::readdress(', 'membership.successor(&members, position)'),
         'src/inspection.rs': ('membership_core::recover_origin(', 'membership_core::may_replay('),
         'src/runtime_membership.rs': ('policy::admit(', 'policy::learner_ready(', 'policy::learner_reply(',
+            'if !status.ready {', 'policy::snapshot_required(compacted, p.next, matched, installing_snapshot);',
+            'self.core.snapidx_.max(self.applied.index)', 'compacted,\n            next: p.next,',
+            'installing: installing_snapshot,',
+            '&self.core,\n                if deferred { last + 1 } else { next },\n                self.outbound.limit(peer) as usize,\n                BATCH_BYTES,',
+            'reply_age_ns: age.map(|a| a.as_nanos())',
+            'timeout_ns: self.cfg.election_timeout.as_nanos()', 'admitted: p.admitted,',
+            'max_entries: self.cfg.promotion.max_entries,', 'max_bytes: self.cfg.promotion.max_bytes,',
+            'self.learner_log.update(&self.core)?;', 'progress.confirmed_since = Some(started);',
+            'if matches!(result, Ok(Response::NeedsSnapshot))', 'progress.minimum_snapshot = self.membership.index;',
+            'self.core.snapidx_ < progress.minimum_snapshot', 'progress.admitted.max(progress.minimum_snapshot)',
+            'self.image.clone(), grants.take(peer)', 'progress.matched_bytes = transfer.bytes;',
+            'fingerprint: self.disk.cumulative_fingerprint(previous)',
+            'fingerprint: self.disk.cumulative_fingerprint(image.reference.position)',
+            'p.term != self.core.current_term_ || p.matched < cut',
+            'self.confirm_through = if next.voters.len() > self.membership.voters.len()',
+            'self.membership.index.max(self.confirm_through)',
             'policy::install(', 'self.core.install_voters(', 'raft_core::send_capture::capture(',
             'raft_core::send_capture::notice(', 'self.membership.successor(&next, position)?;',
             'for index in first..=self.core.commit_index_'),
         'src/runtime.rs': ('opened.readdress(cfg)?;', 'policy::receive(', 'policy::join_image(', 'group.start_campaign(false)',
+            'envelope.version != crate::wire::VERSION', 'envelope.sync_writes != self.cfg.sync_writes',
+            'envelope.recipient != self.cfg.node', 'self.disk.cumulative_fingerprint(previous) != fingerprint',
+            'self.disk.cumulative_fingerprint(position) != *fingerprint', 'self.incoming != Some(transfer)',
+            '&& matches!(request, Request::SnapshotBegin { .. })',
+            '.accept(sender, envelope.membership_index, &request)', 'token.send(Response::NeedsSnapshot);',
+            'let mut grants = self.reserve_sends();', 'self.replicate_learners(&mut grants);',
+            'fingerprint: self.disk.cumulative_fingerprint(previous)',
+            'fingerprint: self.disk.cumulative_fingerprint(image.reference.position)',
             '.restore_with_membership_history(', 'self.core.observe_term(',
             'self.core.step::<Batch>(', 'output.finish_persist(', 'self.finish_output(&mut output, None)?;',
-            'batching: false,', 'max_batch_entries: 1,'),
+            # Voter batches. The core's send theorem holds for any batch, but
+            # only with a positive entry limit, which wire.rs asserts when it
+            # is compiled. The host keeps the order of the copies and takes each
+            # term as voter_batch_refinement::sent_term describes.
+            'batching: true,', 'max_batch_entries: BATCH_ENTRIES,',
+            'max_batch_bytes: BATCH_BYTES,', 'is_tpc_commit: BATCHABLE,',
+            'Batch::of(send.cmds_, &send.terms_, send.entry_term_);',
+            # An installing learner cannot vouch for its log. A pending
+            # promotion pins entries through the cut it has yet to confirm.
+            '!policy::confirms_append(accepted, self.maintenance, voter)',
+            'self.core.is_leader_ && self.checkpoint_pinned(self.applied.index)',
+            'self.core.pending_rpcs_.sent_term(slot) != sent_term',
+            'self.core.pending_rpcs_.follower(slot) != peer',
+            'self.core.pending_rpcs_.sent_round(slot) != round',
+            'self.probe_after_rejection(previous, cut, last)',
+            'self.core.peers_.set_next_index(ordinal, next);',
+            'installed: self.membership.index == envelope.membership_index,',
+            'self.failure.is_none() && index == self.membership.index',
+            'self.membership_confirmed() > self.membership.voters.len() / 2',
+            'self.sent_through = self.sent_through.max(end);',
+            '&& end >= self.confirmation_index()',
+            '|| !batch.valid_entries()',
+            'self.confirmed.insert(peer);'),
+        'src/outbound.rs': ('entries: BATCH_ENTRIES,', 'limit.entries = count / 2;',
+            '(limit.entries * 2).min(BATCH_ENTRIES)', 'self.bytes.reserve(cost)',
+            'core.peers_.set_batch_limit(ordinal, limit);'),
+        'src/snapshot.rs': ('let id = (term, generation, transfer);', 'id <= last',
+            'self.latest != Some((term, generation, transfer))', 'self.active != Some((sender, position))'),
+        'src/transport.rs': ('version: wire::VERSION,', 'sync_writes: cfg.sync_writes,',
+            'if let Response::SnapshotCurrent { term } = begin {',
+            'Message::Network(membership_index, peer.id, tag, result, started)', '*counter = transfer;'),
+        'src/wire.rs': ('BATCH_ENTRIES > 0 && BATCH_BYTES + 32 * BATCH_ENTRIES + 1024 < FRAME_LIMIT',
+            'const VERSION: u32 = 9;', 'pub recipient: u16,', 'pub sync_writes: bool,',
+            'const BATCHABLE: bool = true;', 'true, BATCHABLE, 0, self.size())',
+            '.map(|(i, c)| (terms.get(i).map_or(entry_term, |t| *t as u64), c))'),
     }
     for name, sites in callsites.items():
         source = (HOST/name).read_text()
         for site in sites:
             if site not in source:
                 raise RuntimeError('review adapter mapping drift: '+name+': '+site)
+    sources = {name: (HOST/name).read_text() for name, _, _ in SAVE_ORDER}
+    save_order(sources)
+    # Negative controls for the order check itself: answering or counting
+    # before the save must be noticed.
+    for name, function, steps in SAVE_ORDER:
+        for step in steps[:-1]:
+            body = function_body(sources[name], function)
+            moved = body.replace(step, '', 1).rstrip()[:-1] + step + '\n    }'
+            try:
+                save_order({**sources, name: sources[name].replace(body, moved, 1)})
+            except RuntimeError:
+                continue
+            raise RuntimeError('save order control was not rejected: '+function+': '+step)
     core_entry = (CORE/'lib.rs').read_text()
     for module in ('membership', 'membership_coupling', 'append_scan', 'append_refinement',
                    'batch_refinement', 'election_refinement', 'response_refinement',
                    'snapshot_refinement', 'configuration_replay', 'send_refinement',
-                   'send_capture', 'term_refinement', 'history_composition'):
+                   'send_capture', 'term_refinement', 'history_composition', 'voter_batch_refinement'):
         if not re.search(r'^pub mod '+module+r';$', core_entry, re.M):
             raise RuntimeError('core proof module omitted: '+module)
     return callsites
@@ -349,7 +592,7 @@ def main():
             if core.returncode or problems:
                 raise RuntimeError(str(problems))
             result = invoke('host', verify + ['--no-cheating', str(HOST/'verification/membership.rs'), *imports])
-            upper.validate_proof(result, minimum=33)
+            upper.validate_proof(result, minimum=38)
 
             def control(item):
                 label, component, file, old, new, module, function = item

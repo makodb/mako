@@ -14,6 +14,55 @@ extern "C" fn stop(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
 
+#[cfg(feature = "logging")]
+pub mod promotion {
+    use super::*;
+    use crate::wire::{Error, ErrorCode, Result};
+
+    static RELOAD: AtomicBool = AtomicBool::new(false);
+    extern "C" fn reload(_: libc::c_int) {
+        RELOAD.store(true, Ordering::Relaxed);
+    }
+
+    /// Standalone processes only. Embedded callers use their own host handle.
+    pub fn install() -> std::io::Result<()> {
+        // SAFETY: the handler only sets a lock-free flag with static lifetime.
+        if unsafe { libc::signal(libc::SIGHUP, reload as *const () as libc::sighandler_t) }
+            == libc::SIG_ERR
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    pub fn poll(apply: impl FnOnce() -> Result<()>) {
+        if RELOAD.swap(false, Ordering::Relaxed) {
+            if let Err(error) = apply() {
+                eprintln!("cannot reload promotion limits: {error}");
+            }
+        }
+    }
+
+    pub fn changed_replica() -> Error {
+        Error::new(ErrorCode::Invalid, "replica identity changed on reload")
+    }
+
+    pub(super) fn apply(configs: &[Config], hosts: &[Handle], next: Vec<Config>) -> Result<()> {
+        // Check the whole list before updating any host. Only the limits
+        // change, including when a process serves several distinct groups.
+        let identity = |c: &Config| (c.owner, c.replication.as_ref().map(|r| (r.group, r.id)));
+        if !configs.iter().map(identity).eq(next.iter().map(identity)) {
+            return Err(changed_replica());
+        }
+        for (host, config) in hosts.iter().zip(next) {
+            if let Some(r) = config.replication {
+                host.set_promotion_limits(r.promotion)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Options {
     pub startup_timeout_seconds: u64,
     pub stdin_close: bool,
@@ -28,6 +77,17 @@ pub struct Options {
 pub fn run(
     configs: Vec<Config>,
     options: Options,
+    application: impl Fn(&Handle, &Config, Arc<AtomicBool>) -> crate::wire::Result<()> + Sync,
+) -> Result<(), Box<dyn std::error::Error>> {
+    run_with_reload(configs, options, None, application)
+}
+
+/// Reread only the promotion settings on SIGHUP. The loader parses the
+/// original application-specific file without starting nodes or doing discovery.
+pub fn run_with_reload(
+    configs: Vec<Config>,
+    options: Options,
+    load: Option<&dyn Fn() -> crate::wire::Result<Vec<Config>>>,
     application: impl Fn(&Handle, &Config, Arc<AtomicBool>) -> crate::wire::Result<()> + Sync,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if configs.is_empty() || options.startup_timeout_seconds == 0 {
@@ -53,6 +113,12 @@ pub fn run(
             return Err(std::io::Error::last_os_error().into());
         }
     }
+    #[cfg(feature = "logging")]
+    if load.is_some() && configs.iter().any(|c| c.replication.is_some()) {
+        promotion::install()?;
+    }
+    #[cfg(not(feature = "logging"))]
+    let _ = load;
     let cancelled = Arc::new(AtomicBool::new(false));
     let (send_input, input) = mpsc::channel();
     if options.stdin_close {
@@ -86,6 +152,10 @@ pub fn run(
                 if STOP.load(Ordering::Relaxed) || (options.stdin_close && input.try_recv().is_ok())
                 {
                     break;
+                }
+                #[cfg(feature = "logging")]
+                if let Some(load) = load {
+                    promotion::poll(|| promotion::apply(&configs, &hosts, load()?));
                 }
                 for (index, node) in nodes.iter().enumerate() {
                     node.health()?;

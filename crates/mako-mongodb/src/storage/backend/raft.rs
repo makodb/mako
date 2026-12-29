@@ -367,6 +367,12 @@ impl Database {
 }
 
 impl Group {
+    pub(crate) fn set_promotion_limits(&self, limits: raft_host::PromotionLimits) -> Result<()> {
+        self.host
+            .set_promotion_limits(limits)
+            .map_err(|e| Error::Storage(e.to_string()))
+    }
+
     pub(super) fn read_generation(&self) -> Result<RwLockReadGuard<'_, ()>> {
         self.machine
             .generation
@@ -427,7 +433,11 @@ impl Group {
         match self.host.checkpoint() {
             Ok(_) => Ok(()),
             // An incoming snapshot can race with the local maintenance tick.
-            Err(raft_host::HostError::Unavailable(_)) if self.status().failure.is_none() => Ok(()),
+            Err(raft_host::HostError::Unavailable(_) | raft_host::HostError::Busy(_))
+                if self.status().failure.is_none() =>
+            {
+                Ok(())
+            }
             Err(e) => Err(Error::Storage(format!("replica checkpoint failed: {e}"))),
         }
     }

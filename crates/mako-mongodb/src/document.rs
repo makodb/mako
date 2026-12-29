@@ -687,7 +687,8 @@ impl Engine {
         self.parameters.endpoint_tls()
     }
 
-    fn configured(store: Arc<Store>, parameters: crate::parameters::Parameters) -> Arc<Self> {
+    fn configured(store: Arc<Store>, mut parameters: crate::parameters::Parameters) -> Arc<Self> {
+        parameters.store = Arc::downgrade(&store);
         Arc::new(Self {
             store,
             profiler: Arc::default(),

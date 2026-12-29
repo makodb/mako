@@ -279,6 +279,7 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
                     EngineConfig::Masstree
                 },
                 replication: Some(ReplicaConfig {
+                    promotion: Default::default(),
                     group: 900 + u64::from(owner),
                     id: (i % 3 + 1) as u16,
                     address: None,

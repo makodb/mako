@@ -95,8 +95,18 @@ pub struct ReplicaStatus {
     pub committed_index: u64,
     pub applied_index: u64,
     pub membership_index: u64,
+    /// Voters confirming the committed configuration and, on promotion,
+    /// entries already sent before the switch. Zero on followers.
+    pub membership_confirmed: usize,
+    /// Fixed confirmation target observed on the leader. Zero on followers.
+    pub membership_confirmation_index: u64,
     pub voters: Vec<u16>,
     pub learners: Vec<u16>,
+    /// Observed by the current leader. Follower observations are empty.
+    #[cfg(feature = "rocksdb-engine")]
+    pub learner_status: Vec<crate::LearnerStatus>,
+    #[cfg(feature = "rocksdb-engine")]
+    pub promotion: Option<crate::PromotionLimits>,
     pub removed: Vec<u16>,
     /// Committed voters and learners. A direct founder advertises its
     /// addresses atomically with the first learner.

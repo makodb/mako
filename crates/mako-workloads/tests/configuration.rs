@@ -159,7 +159,7 @@ fn existing_topologies_and_raft_fragments_translate_to_reviewable_native_configu
         let error = Args::parse(changed).unwrap().load().map(|_| ()).unwrap_err();
         assert!(error.to_string().contains("--raft-group"), "{error}");
     }
-    let (file, notices) = Args::parse(arguments).unwrap().load().unwrap();
+    let (file, notices) = Args::parse(arguments.clone()).unwrap().load().unwrap();
     let (nodes, settings) = file.into_parts().unwrap();
     assert_eq!(nodes.len(), 1);
     let node = &nodes[0];
@@ -172,6 +172,23 @@ fn existing_topologies_and_raft_fragments_translate_to_reviewable_native_configu
     assert_eq!(raft.listen, "127.0.0.1:56101");
     assert_eq!(raft.peers[0].address, "127.0.0.1:56001");
     assert_eq!(raft.directory, data.join("replica-1/shard-1"));
+    assert_eq!(raft.promotion, Default::default());
+    let settings_file = directory.path().join("promotion.yml");
+    std::fs::write(
+        &settings_file,
+        "promotion: {max_entries: 0, max_bytes: 8192}\n",
+    )
+    .unwrap();
+    let mut with_limits = arguments;
+    with_limits.extend(["-F".to_owned(), format!("1={}", settings_file.display())]);
+    let (configured, _) = Args::parse(with_limits.clone()).unwrap().load().unwrap();
+    let configured = configured.into_parts().unwrap().0;
+    let limits = configured[0].replication.as_ref().unwrap().promotion;
+    assert_eq!((limits.max_entries, limits.max_bytes), (0, 8192));
+    let conflict = directory.path().join("conflict.yml");
+    std::fs::write(&conflict, "promotion: {max_bytes: 1024}\n").unwrap();
+    with_limits.extend(["-F".to_owned(), conflict.display().to_string()]);
+    assert!(Args::parse(with_limits).unwrap().load().is_err());
     assert_eq!(
         node.replica_groups[&0].endpoints,
         vec!["127.0.0.1:31000", "127.0.0.1:32000", "127.0.0.1:33000"]

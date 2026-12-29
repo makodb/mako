@@ -160,6 +160,7 @@ fn replicated_manager_fences_partitioned_leader_and_recovers_checkpoint() {
             create: true,
             manifest: manifest.clone(),
             replication: Some(Replication {
+                promotion: Default::default(),
                 group: 987,
                 id: i as u16 + 1,
                 listen: rafts[i].clone(),
@@ -730,6 +731,7 @@ fn newly_registered_replica_group_recovers_after_leader_loss() {
                 masstree: false,
             };
             config.replication = Some(ReplicaConfig {
+                promotion: Default::default(),
                 group: group.group,
                 id: i as u16 + 1,
                 address: None,
@@ -888,6 +890,89 @@ fn never_activated_shard_can_be_cancelled_through_cli_without_reusing_its_identi
     manager.stop();
 }
 
+fn replica_cli(connection: &Connection, timeout: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mako_admin"));
+    command
+        .env_remove("MAKO_ADMIN_CONFIG")
+        .env_remove("MAKO_CONTEXT")
+        .env("XDG_CONFIG_HOME", "/nonexistent-mako-admin-fixture")
+        .args([
+            "--cluster",
+            &connection.cluster,
+            "--endpoint",
+            &connection.endpoints.join(","),
+            "--format",
+            "json",
+            "--timeout-ms",
+            timeout,
+            "replica",
+        ]);
+    command
+}
+
+fn promote_cli(connection: &Connection, timeout: &str) -> std::process::Command {
+    let mut command = replica_cli(connection, timeout);
+    command.args(["promote", "0", "2", "--request-id", "901:2"]);
+    command
+}
+
+// Restart assertions can fail while the CLI is still polling. Reap that
+// command before the fixture releases the manager and replica addresses.
+struct WaitingPromotion(Option<std::process::Child>);
+
+impl WaitingPromotion {
+    fn child(&mut self) -> &mut std::process::Child {
+        self.0.as_mut().unwrap()
+    }
+    fn output(mut self) -> std::process::Output {
+        self.0.take().unwrap().wait_with_output().unwrap()
+    }
+}
+
+impl Drop for WaitingPromotion {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn waiting_promote(connection: &Connection, timeout: &str) -> WaitingPromotion {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let child = promote_cli(connection, timeout)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut cli = WaitingPromotion(Some(child));
+    let mut stderr = BufReader::new(cli.child().stderr.take().unwrap());
+    let progress = (&mut stderr)
+        .lines()
+        .map_while(Result::ok)
+        .find(|s| s.contains("learner 2 is"))
+        .expect("progress before completion");
+    cli.child().stderr = Some(stderr.into_inner());
+    assert!(progress.contains("bytes behind") && progress.contains("offline=true"));
+    cli
+}
+
+#[cfg(unix)]
+fn interrupt_promote(connection: &Connection) {
+    let mut cli = waiting_promote(connection, "15000");
+    // SAFETY: signal only our own waiting CLI after its receipt is durable.
+    assert_eq!(
+        unsafe { libc::kill(cli.child().id() as i32, libc::SIGINT) },
+        0
+    );
+    let output = cli.output();
+    assert_eq!(output.status.code(), Some(130), "{output:?}");
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["data"]["learner_status"]["offline"], true);
+    assert_eq!(result["data"]["request"]["sequence"], 2);
+}
+
 #[test]
 fn manager_replaces_live_replica_and_recovers_durable_intent() {
     use mako_runtime::{
@@ -934,6 +1019,7 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
             masstree: false,
         };
         config.replication = Some(ReplicaConfig {
+            promotion: Default::default(),
             group: 800,
             id: i as u16 + 1,
             address: None,
@@ -1020,8 +1106,65 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
     client
         .put(route.clone(), b"key", b"while learner offline")
         .unwrap();
+    let abandoned = submit(8, ReplicaChange::Promote(2));
+    let withdraw = |connection: &Connection, target: &str, request: &str| {
+        replica_cli(connection, "15000")
+            .args(["withdraw", "0", target, "--request-id", request])
+            .output()
+            .unwrap()
+    };
+    let output = withdraw(&manager.connection, "901:8", "901:9");
+    assert!(output.status.success(), "{output:?}");
+    assert!(withdraw(&manager.connection, "901:8", "901:9")
+        .status
+        .success());
+    let old = manager.connection.change(&abandoned).unwrap();
+    assert_eq!(
+        serde_json::to_value(&old).unwrap()["promotion"],
+        "Withdrawn"
+    );
+    assert!(!old.pending() && !old.complete);
+    let output = replica_cli(&manager.connection, "15000")
+        .args(["promote", "0", "2", "--request-id", "901:8"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["error"]["code"], "withdrawn");
+    // The old ID is terminal, and another operation on this shard is allowed.
     let promote = submit(2, ReplicaChange::Promote(2));
     assert!(!manager.connection.change(&promote).unwrap().complete);
+    let report = manager.connection.replication(0).unwrap();
+    assert_eq!(report.promotion, Default::default());
+    let gap = report.learner_status[0];
+    assert!(gap.offline && !gap.ready && gap.entries_behind > 0 && gap.bytes_behind > 0);
+    #[cfg(unix)]
+    {
+        let mut updated = node_config(0);
+        let limits = mako_runtime::replication::PromotionLimits {
+            max_entries: 17,
+            max_bytes: 8096,
+        };
+        updated.replication.as_mut().unwrap().promotion = limits;
+        first.reload_promotion(&updated);
+        wait_registry(|| {
+            manager
+                .connection
+                .replication(0)
+                .is_ok_and(|s| s.promotion == limits)
+        });
+        interrupt_promote(&manager.connection);
+    }
+    let output = promote_cli(&manager.connection, "1500").output().unwrap();
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["error"]["code"], "pending");
+    let pending = &result["data"];
+    assert_eq!(pending["request"], serde_json::to_value(&promote).unwrap());
+    assert_eq!(
+        pending["learner_status"],
+        serde_json::to_value(gap).unwrap()
+    );
     let forbidden = Change {
         client: 901,
         sequence: 3,
@@ -1029,6 +1172,7 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         action: Action::Drain(0),
     };
     assert!(manager.connection.change(&forbidden).is_err());
+    let mut cli = waiting_promote(&manager.connection, "30000");
     manager.call(mako_runtime::manager::CHECKPOINT, &[]);
     manager.crash();
     manager.restart();
@@ -1040,9 +1184,69 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         restored.shards[&0].replicas.as_ref().unwrap().group,
         assigned
     );
+    // Keep the same CLI wait alive through both a manager restart and
+    // a new leader term. No learner has answered in either term yet.
+    first.crash();
+    let mut reopen = node_config(0);
+    reopen.replication.as_mut().unwrap().create = false;
+    first = node_process::Process::start(reopen);
+    wait_registry(|| {
+        manager.connection.replication(0).is_ok_and(|report| {
+            report
+                .learner_status
+                .first()
+                .is_some_and(|next| next.offline && !next.ready && next.last > gap.last)
+        })
+    });
+    assert!(
+        cli.child().try_wait().unwrap().is_none(),
+        "promotion stopped before the learner started: {:?}",
+        cli.output()
+    );
     let mut second = node_process::Process::spawn(node_config(1));
     wait(&manager.connection, &promote);
-    assert_eq!(manager.connection.replication(0).unwrap().voters.len(), 2);
+    let output = cli.output();
+    assert!(output.status.success(), "{output:?}");
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["data"]["complete"], true);
+    assert_eq!(result["data"]["promotion"], "Confirmed");
+    assert_eq!(result["data"]["quorum"]["voters"], 2);
+    assert_eq!(result["data"]["quorum"]["confirmed"], 2);
+    let elected = manager.connection.replication(0).unwrap();
+    let through = elected.membership_confirmation_index;
+    assert!(through >= elected.index && elected.index > 0);
+    assert_eq!(result["data"]["quorum"]["through"], through);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(&format!("through log index {through}"))
+    );
+    assert_eq!(
+        result["data"]["request"],
+        serde_json::to_value(&promote).unwrap()
+    );
+    assert_eq!(elected.voters.len(), 2);
+    assert_eq!(elected.group, assigned);
+    for (voter, endpoint) in elected.voters.iter().zip(&endpoints) {
+        assert_eq!(&voter.endpoint, endpoint);
+    }
+    // A checkpoint must retain both terminal outcomes and their original
+    // request IDs, the confirmation cut and the founder's allocated group.
+    let confirmed = manager.connection.change(&promote).unwrap();
+    assert_eq!(confirmed.quorum.unwrap().through, through);
+    let saved = manager.connection.registry().unwrap();
+    assert!(saved.receipts.values().all(|receipt| !receipt.pending()));
+    manager.call(mako_runtime::manager::CHECKPOINT, &[]);
+    manager.crash();
+    manager.restart();
+    assert_eq!(manager.connection.registry().unwrap(), saved);
+    assert_eq!(manager.connection.change(&promote).unwrap(), confirmed);
+    assert_eq!(manager.connection.change(&abandoned).unwrap(), old);
+    assert_eq!(
+        withdraw(&manager.connection, "901:2", "901:10")
+            .status
+            .code(),
+        Some(4)
+    );
+    assert_eq!(manager.connection.change(&abandoned).unwrap(), old);
     // A retained nonce with changed contents is always rejected.
     let mut conflict = promote.clone();
     conflict.action = Action::Drain(0);
@@ -1179,6 +1383,7 @@ fn prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_remov
     }
     configs[0].persistence = None;
     configs[0].replication = Some(ReplicaConfig {
+        promotion: Default::default(),
         group: 801,
         id: 1,
         address: None,

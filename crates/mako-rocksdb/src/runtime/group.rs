@@ -15,6 +15,7 @@ pub struct GroupOptions {
     pub root: PathBuf,
     pub create: bool,
     pub replication: Option<ReplicationOptions>,
+    pub promotion: crate::PromotionLimits,
     pub journal: StoragePlacement,
 }
 
@@ -25,6 +26,7 @@ impl GroupOptions {
             root: root.into(),
             create: false,
             replication: None,
+            promotion: crate::PromotionLimits::default(),
             journal: StoragePlacement::Local,
         }
     }
@@ -35,6 +37,7 @@ impl GroupOptions {
         }
         let mut options = Options {
             replication: self.replication.clone(),
+            promotion: self.promotion,
             ..Options::default()
         };
         let mut members = Vec::with_capacity(applications.len());
@@ -111,6 +114,12 @@ impl DatabaseGroup {
         let members = group.members(applications)?;
         let configs: Vec<_> = members.iter().map(|m| (m.id, m.config.clone())).collect();
         let owner = Arc::new(RunningGroup::start(members, group.journal).map_err(convert)?);
+        // A local group has one direct writer and no ReplicaConfig.
+        if group.replication.is_none() && group.promotion != crate::PromotionLimits::default() {
+            owner
+                .set_promotion_limits(group.promotion)
+                .map_err(convert)?;
+        }
         let mut databases = BTreeMap::new();
         for (id, config) in configs {
             let node = owner.handle(id).map_err(convert)?;
@@ -148,6 +157,11 @@ impl DatabaseGroup {
             .get(&id)
             .cloned()
             .ok_or_else(|| Error::invalid("unknown database ID"))
+    }
+
+    /// Replace the shared replica's limits for the entire group.
+    pub fn set_promotion_limits(&self, limits: crate::PromotionLimits) -> Result<()> {
+        self.owner.set_promotion_limits(limits).map_err(convert)
     }
 
     /// Checkpoint all applications at a common journal (index, term).

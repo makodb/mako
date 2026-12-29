@@ -954,6 +954,12 @@ impl<C: Into<Mode>> Log<C> {
             .map(|binding| binding.host.status())
             .ok_or_else(|| storage("log not started"))
     }
+    pub(crate) fn local_host(&self) -> Option<&raft_host::LocalHost> {
+        match &self.binding.get()?.host {
+            Driver::Local(host) => Some(host),
+            Driver::Raft(_) => None,
+        }
+    }
     pub fn host(&self) -> Result<&Host> {
         self.binding
             .get()
@@ -971,7 +977,10 @@ impl<C: Into<Mode>> Log<C> {
             Driver::Local(host) => host.checkpoint(),
             Driver::Raft(host) => host.checkpoint(),
         }
-        .map_err(storage)
+        .map_err(|error| match error {
+            raft_host::HostError::Busy(message) => Error::new(ErrorCode::Busy, message),
+            other => storage(other),
+        })
     }
     pub fn health(&self) -> Result<()> {
         let binding = self
@@ -1055,7 +1064,10 @@ impl Log<Mode> {
             return Err(add_expired());
         }
         // Shutdown fences the store before taking this lock and joining us.
-        store.health()?;
+        // Use published faults here. The worker checks the gate under deadline.
+        if !store.replica_status().healthy {
+            return Err(Error::new(ErrorCode::Fatal, "replica requires recovery"));
+        }
         let limit = Arc::new(raft_host::HandoffDeadline::new(deadline));
         let claim = limit.clone();
         let log = self.clone();

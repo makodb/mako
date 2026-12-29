@@ -4,6 +4,12 @@ use crate::{Outcome, Result, TransactionId, WriteOptions};
 use sto_core::protocol::wire::{Bound, Row};
 
 pub trait Backend: Send + Sync {
+    #[cfg(feature = "rocksdb-engine")]
+    fn set_promotion_limits(&self, _: crate::PromotionLimits) -> Result<()> {
+        Err(crate::Error::unsupported(
+            "replica promotion settings unavailable",
+        ))
+    }
     fn replica_status(&self) -> Result<crate::ReplicaStatus> {
         Err(crate::Error::unsupported("replica status unavailable"))
     }

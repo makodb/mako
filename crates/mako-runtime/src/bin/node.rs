@@ -1,4 +1,6 @@
 use mako_runtime::node::{Config, RunningNode};
+#[cfg(feature = "logging")]
+use mako_runtime::process::promotion;
 use std::{
     io::{BufRead, Write},
     sync::{
@@ -56,7 +58,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(format!("unknown argument: {argument}").into()),
         }
     }
-    let config: Config = mako_runtime::configuration::read(config.ok_or("--config is required")?)?;
+    let path = config.ok_or("--config is required")?;
+    let config: Config = mako_runtime::configuration::read(&path)?;
+    #[cfg(feature = "logging")]
+    let replica = config
+        .replication
+        .as_ref()
+        .map(|r| (config.owner, r.group, r.id));
+    #[cfg(feature = "logging")]
+    if replica.is_some() {
+        promotion::install()?;
+    }
     // SAFETY: the signal callback only writes a lock-free atomic flag. Its
     // static address remains valid throughout this standalone process.
     unsafe {
@@ -87,6 +99,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let deadline = Instant::now() + Duration::from_secs(300);
     let mut announced = false;
     while !STOP.load(Ordering::Relaxed) {
+        #[cfg(feature = "logging")]
+        promotion::poll(|| {
+            let next: Config = mako_runtime::configuration::read(&path)?;
+            let r = next.replication.ok_or_else(promotion::changed_replica)?;
+            if Some((next.owner, r.group, r.id)) != replica {
+                return Err(promotion::changed_replica());
+            }
+            mako_runtime::node::Handle::from(&node).set_promotion_limits(r.promotion)
+        });
         node.health()?;
         if !announced && node.ready() {
             println!("MAKO_READY {}", node.address());

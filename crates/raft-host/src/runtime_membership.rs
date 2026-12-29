@@ -2,6 +2,66 @@
 //! component proof connects these transitions to the pinned dynamic Raft model.
 use super::*;
 use crate::membership_core as policy;
+use crate::LearnerStatus;
+use std::collections::VecDeque;
+
+#[derive(Default)]
+pub(super) struct LearnerProgress {
+    admitted: u64,
+    next: u64,
+    minimum_snapshot: u64,
+    matched: u64,
+    matched_bytes: u128,
+    term: u64,
+    inflight: Option<Transfer>,
+    // Lower bound on the time of the answer, measured on the leader.
+    confirmed_since: Option<Instant>,
+}
+struct Transfer {
+    snapshot: bool,
+    entries: u64,
+    deferred: bool,
+    // Preserve the cut even if the leader compacts during the RPC.
+    bytes: u128,
+}
+
+/// Only the leader needs this index, and only while it has learners. Within
+/// one leadership term the retained log only grows at the back and compacts
+/// at the front. A suffix replacement on a follower invalidates the whole
+/// index. The first total belongs to the checkpoint, the last to the tip.
+#[derive(Default)]
+pub(super) struct LearnerLog {
+    term: u64,
+    base: u64,
+    totals: VecDeque<u128>,
+}
+impl LearnerLog {
+    fn update(&mut self, core: &RaftCore<Command>) -> Result<(), String> {
+        if self.term != core.current_term_ || self.totals.is_empty() {
+            self.term = core.current_term_;
+            self.base = core.snapidx_;
+            self.totals = VecDeque::from([0]);
+        }
+        if self.base < core.snapidx_ {
+            self.totals.drain(..(core.snapidx_ - self.base) as usize);
+            self.base = core.snapidx_;
+        }
+        for index in self.base + self.totals.len() as u64..=core.raft_log_.last_index() {
+            let entry = core
+                .raft_log_
+                .get(index)
+                .ok_or("missing learner log entry")?;
+            // At most u64::MAX entries of at most u64::MAX bytes in any term.
+            self.totals
+                .push_back(self.totals.back().unwrap() + u128::from(entry.payload_bytes()));
+        }
+        Ok(())
+    }
+
+    fn through(&self, index: u64) -> u128 {
+        self.totals[(index - self.base) as usize]
+    }
+}
 
 pub(super) fn membership_at(
     disk: &Disk,
@@ -36,6 +96,68 @@ pub(super) fn membership_at(
 }
 
 impl Group {
+    fn learner_status(&self, id: u16, p: &LearnerProgress, now: Instant) -> LearnerStatus {
+        let current = self.core.current_term_;
+        let last = self.core.raft_log_.last_index();
+        let matched = if p.term == current { p.matched } else { 0 };
+        let bytes = self.learner_log.through(last)
+            - if p.term == current {
+                p.matched_bytes
+            } else {
+                0
+            };
+        let age = p
+            .confirmed_since
+            .map(|at| now.saturating_duration_since(at));
+        let installing_snapshot = p.inflight.as_ref().is_some_and(|t| t.snapshot);
+        // Nothing is applied while a checkpoint is created, so its cut is the
+        // applied index. Entries through it leave the log when it completes.
+        let compacted = if self.creating {
+            self.core.snapidx_.max(self.applied.index)
+        } else {
+            self.core.snapidx_
+        };
+        let snapshot_required =
+            policy::snapshot_required(compacted, p.next, matched, installing_snapshot);
+        let ready = policy::learner_ready(policy::Readiness {
+            current,
+            captured: p.term,
+            reply_age_ns: age.map(|a| a.as_nanos()),
+            timeout_ns: self.cfg.election_timeout.as_nanos(),
+            compacted,
+            next: p.next,
+            installing: installing_snapshot,
+            admitted: p.admitted,
+            matched,
+            last,
+            bytes,
+            max_entries: self.cfg.promotion.max_entries,
+            max_bytes: self.cfg.promotion.max_bytes,
+        });
+        LearnerStatus {
+            id,
+            matched,
+            last,
+            entries_behind: last.saturating_sub(matched),
+            bytes_behind: bytes,
+            offline: p.term != current || age.is_none_or(|a| a >= self.cfg.election_timeout),
+            snapshot_required,
+            installing_snapshot,
+            ready,
+        }
+    }
+
+    pub(super) fn learner_statuses(&self) -> Vec<LearnerStatus> {
+        if !self.core.is_leader_ || self.failure.is_some() || self.maintenance {
+            return Vec::new();
+        }
+        let now = Instant::now();
+        self.learners
+            .iter()
+            .map(|(&id, p)| self.learner_status(id, p, now))
+            .collect()
+    }
+
     pub(super) fn refresh_transports(&mut self) {
         // Each worker tags replies with the configuration that launched it.
         // Clearing queues retires old workers without blocking the event loop.
@@ -66,14 +188,11 @@ impl Group {
         for peer in &self.membership.learners {
             self.learners
                 .entry(peer.id)
-                .or_insert(LearnerProgress {
-                    needs_image: false,
-                    next: self.core.raft_log_.last_index() + 1,
-                    matched: 0,
-                    term: 0,
-                    inflight: false,
+                .or_insert_with(|| LearnerProgress {
+                    admitted: self.membership.index,
+                    ..Default::default()
                 })
-                .inflight = false;
+                .inflight = None;
         }
         // Reap finished workers so repeated changes do not retain thread handles.
         let mut slot = 0;
@@ -86,6 +205,44 @@ impl Group {
         }
     }
 
+    pub(super) fn membership_confirmed(&self) -> usize {
+        if self.core.is_leader_ {
+            1 + self.confirmed.len()
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn confirmation_index(&self) -> u64 {
+        if self.core.is_leader_ {
+            self.membership.index.max(self.confirm_through)
+        } else {
+            0
+        }
+    }
+
+    fn pending_change(&self) -> Option<&Membership> {
+        (self.core.commit_index_ + 1..=self.core.raft_log_.last_index()).find_map(
+            |index| match self.core.raft_log_.get(index)?.cmd() {
+                Command::Membership(next) => Some(next),
+                _ => None,
+            },
+        )
+    }
+
+    /// The uncommitted suffix itself is always above the applied cut. Only a
+    /// newly admitted voter can depend on retaining earlier entries. Once it
+    /// confirms this cut, even an uncommitted promotion no longer pins it.
+    pub(super) fn checkpoint_pinned(&self, cut: u64) -> bool {
+        self.pending_change().is_some_and(|next| {
+            next.voters.iter().any(|peer| {
+                self.learners
+                    .get(&peer.id)
+                    .is_some_and(|p| p.term != self.core.current_term_ || p.matched < cut)
+            })
+        })
+    }
+
     pub(super) fn admit_membership(
         &mut self,
         term: u64,
@@ -93,36 +250,32 @@ impl Group {
         reply: AdmissionReply,
     ) -> Result<(), String> {
         let result = (|| {
-            let pending = (self.core.commit_index_ + 1..=self.core.raft_log_.last_index()).any(|index| {
-                self.core.raft_log_.get(index).is_some_and(|e| matches!(e.cmd(), Command::Membership(_)))
-            });
             // The event loop supplies one stable observation. Descriptor checks
             // below preserve their existing priority over learner readiness.
-            match policy::admit(policy::Admission {
+            let admission = policy::Admission {
                 healthy: self.failure.is_none(), maintenance: self.maintenance,
                 leader: self.core.is_leader_, current: self.core.current_term_, requested: term,
-                committed_term: self.position(self.core.commit_index_).term, pending,
-                promote: false, learner_term: 0, matched: 0, last: self.core.raft_log_.last_index(),
-            }) {
+                committed_term: self.position(self.core.commit_index_).term,
+                pending: self.propagating.is_some() || self.pending_change().is_some(),
+                last: self.core.raft_log_.last_index(),
+            };
+            match policy::admit(admission) {
                 Some(policy::Refusal::Unavailable) => return Err(AdmissionError::Unavailable("host unavailable".into())),
                 Some(policy::Refusal::NotLeader) => return Err(AdmissionError::NotLeader {
                     term: self.core.current_term_,
                     leader: (self.core.current_leader_id_ != u16::MAX).then_some(self.core.current_leader_id_),
                 }),
                 Some(policy::Refusal::Pending) => return Err(AdmissionError::MembershipPending),
-                Some(policy::Refusal::LearnerBehind) => return Err(AdmissionError::LearnerNotCaughtUp),
                 None => (),
             }
             let next = self
                 .membership
-                .change(self.core.raft_log_.last_index() + 1, &change)
+                .change(admission.last + 1, &change)
                 .map_err(AdmissionError::InvalidMembership)?;
             if let MembershipChange::Promote(id) = &change {
-                let caught_up = self.learners.get(id).is_some_and(|p| {
-                    policy::learner_ready(term, p.term, p.matched, self.core.raft_log_.last_index())
-                });
-                if !caught_up {
-                    return Err(AdmissionError::LearnerNotCaughtUp);
+                let status = self.learner_status(*id, &self.learners[id], Instant::now());
+                if !status.ready {
+                    return Err(AdmissionError::LearnerNotCaughtUp(status));
                 }
             }
             Ok(next)
@@ -142,6 +295,11 @@ impl Group {
     }
 
     pub(super) fn apply_committed_membership(&mut self) -> Result<(), String> {
+        if !self.core.is_leader_ {
+            self.confirmed.clear();
+            self.sent_through = 0;
+            self.confirm_through = 0;
+        }
         let first = (self.membership_scanned + 1).max(self.core.raft_log_.base());
         let mut changes = Vec::new();
         for index in first..=self.core.commit_index_ {
@@ -155,6 +313,11 @@ impl Group {
         for (position, next) in changes {
             self.membership.successor(&next, position)?;
             self.install_membership(next)?;
+        }
+        if self.core.is_leader_ && !self.learners.is_empty() {
+            self.learner_log.update(&self.core)?;
+        } else if !self.learner_log.totals.is_empty() {
+            self.learner_log = LearnerLog::default();
         }
         Ok(())
     }
@@ -175,6 +338,7 @@ impl Group {
                 self.send(
                     peer,
                     Job::Rpc {
+                        permit: None,
                         request: Request::Append {
                             term: notice.term,
                             previous,
@@ -214,6 +378,16 @@ impl Group {
             read.minimum_round = self.core.heartbeat_round_;
         }
         self.campaign = None;
+        self.confirmed.clear();
+        // In a 2→3 change B may have saved P and a later write together.
+        // C must have that write to win B's vote if B missed the commit
+        // and A stops. Later appends do not move the confirmation target.
+        self.confirm_through = if next.voters.len() > self.membership.voters.len() {
+            self.sent_through
+        } else {
+            0
+        };
+        self.sent_through = 0;
         self.membership = next;
         self.refresh_transports();
         self.reset_timer();
@@ -221,7 +395,40 @@ impl Group {
         Ok(())
     }
 
-    pub(super) fn replicate_learners(&mut self) {
+    pub(super) fn reserve_sends(&mut self) -> outbound::Grants {
+        let mut waiting = self.outbound.start_round();
+        let base = self.core.raft_log_.base();
+        let last = self.core.raft_log_.last_index();
+        for ordinal in 0..self.core.peers_.len() {
+            let peer = self.core.peer_site_at(ordinal);
+            let next = self.core.peers_.next_index(ordinal);
+            // Phase 0 can retire old-term slots between here and selection.
+            // Only this round's grants may authorize cloning a payload.
+            self.core.peers_.set_batch_limit(ordinal, 0);
+            if next == 0 || next > last || self.core.pending_rpcs_.in_flight(peer).count_ > 0 {
+                continue;
+            }
+            if next < base && (self.image.is_none() || self.snapshot_sending.contains(&peer)) {
+                continue;
+            }
+            waiting.add(peer, next, Some(ordinal));
+        }
+        for (&peer, p) in &self.learners {
+            if p.term != self.core.current_term_
+                || p.inflight.is_some()
+                || p.next > last
+                || (p.next < base && self.image.is_none())
+                || (p.next == 0 && self.core.snapidx_ < p.minimum_snapshot)
+            {
+                continue;
+            }
+            waiting.add(peer, p.next, None);
+        }
+        self.outbound
+            .reserve(&mut self.core, self.cfg.snapshot_chunk_bytes, waiting)
+    }
+
+    pub(super) fn replicate_learners(&mut self, grants: &mut outbound::Grants) {
         let term = self.core.current_term_;
         let last = self.core.raft_log_.last_index();
         let mut jobs = Vec::new();
@@ -233,27 +440,37 @@ impl Group {
             if progress.term != term {
                 progress.term = term;
                 progress.next = last + 1;
+                progress.minimum_snapshot = 0;
                 progress.matched = 0;
-                progress.inflight = false;
+                progress.matched_bytes = 0;
+                progress.confirmed_since = None;
+                progress.inflight = None;
             }
-            if progress.inflight {
+            if progress.inflight.is_some() {
                 continue;
             }
             let next = progress.next.min(last + 1);
-            if progress.needs_image && self.image.as_ref().is_none_or(|image|
-                    image.reference.position.index < self.membership.index) {
-                // An empty learner must see its committed add in the image.
-                // Coalesce simultaneous joins, and let application reach that
-                // cut before scheduling capture. An offline peer cannot force it.
-                capture = true;
+            // Defer capture until the peer responds. An established learner
+            // may reuse an older image and replay the retained history.
+            if next == 0 && (self.image.is_none() || self.core.snapidx_ < progress.minimum_snapshot)
+            {
+                // A new learner must receive an image authorizing its add.
+                // Coalesce captures and wait for the required cut to apply.
+                capture |= self.applied.index >= progress.admitted.max(progress.minimum_snapshot);
                 continue;
             }
-            if progress.needs_image || next < self.core.raft_log_.base() {
-                if let Some(image) = self.image.clone() {
-                    progress.inflight = true;
+            if next < self.core.raft_log_.base() {
+                if let (Some(image), Some(permit)) = (self.image.clone(), grants.take(peer)) {
+                    progress.inflight = Some(Transfer {
+                        snapshot: true,
+                        entries: 0,
+                        deferred: false,
+                        bytes: self.learner_log.through(image.reference.position.index),
+                    });
                     jobs.push((
                         peer,
                         Job::Snapshot {
+                            permit,
                             tag: Tag::LearnerSnapshot {
                                 peer,
                                 term,
@@ -269,17 +486,30 @@ impl Group {
                 }
                 continue;
             }
+            let permit = grants.take(peer);
+            let deferred = next <= last && permit.is_none();
+            // A tip probe is safe while the data budget is exhausted. A
+            // rejection of this speculative probe cannot rewind real progress.
             let Some(batch) = raft_core::send_capture::capture(
-                &self.core, next, 64, self.cfg.max_command_bytes as u64,
+                &self.core,
+                if deferred { last + 1 } else { next },
+                self.outbound.limit(peer) as usize,
+                BATCH_BYTES,
             ) else {
                 continue;
             };
             let end = batch.previous + batch.entries.len() as u64;
             let previous = Position { index: batch.previous, term: batch.previous_term };
-            progress.inflight = true;
+            progress.inflight = Some(Transfer {
+                snapshot: false,
+                entries: batch.entries.len() as u64,
+                deferred,
+                bytes: self.learner_log.through(end),
+            });
             jobs.push((
                 peer,
                 Job::Rpc {
+                    permit,
                     request: Request::Append {
                         term: batch.term,
                         previous,
@@ -303,6 +533,23 @@ impl Group {
         }
     }
 
+    /// A follower can compact a committed prefix independently. Its boundary
+    /// is a hint for the next prevLogIndex, never a durable acknowledgement.
+    pub(super) fn probe_after_rejection(
+        &self,
+        previous: u64,
+        cut: Position,
+        last: u64,
+    ) -> Option<u64> {
+        (previous < cut.index
+            && cut.index <= last
+            && cut.term > 0
+            && self.core.snapidx_ <= cut.index
+            && cut.index <= self.core.raft_log_.last_index()
+            && self.position(cut.index) == cut)
+            .then(|| cut.index + 1)
+    }
+
     pub(super) fn learner_reply(
         &mut self,
         peer: u16,
@@ -310,32 +557,87 @@ impl Group {
         end: u64,
         result: Result<Response, String>,
         snapshot: bool,
+        started: Instant,
     ) {
+        let probe = match &result {
+            Ok(Response::Append {
+                accepted: false,
+                compacted: Some(compacted),
+                last,
+                ..
+            }) if !snapshot => self.learners.get(&peer).and_then(|p| {
+                self.probe_after_rejection(p.next.saturating_sub(1), *compacted, *last)
+            }),
+            _ => None,
+        };
         let Some(progress) = self.learners.get_mut(&peer) else {
             return;
         };
         if progress.term != term || self.core.current_term_ != term || !self.core.is_leader_ {
             return;
         }
-        progress.inflight = false;
+        let Some(transfer) = progress.inflight.take() else {
+            return;
+        };
+        self.outbound.observe(peer, transfer.entries, &result);
         if matches!(result, Ok(Response::NeedsSnapshot)) {
-            progress.needs_image = true;
+            // A blank learner cannot use an older image or log entries alone.
+            // Zero next forces the snapshot path through the same byte budget.
+            progress.next = 0;
+            progress.minimum_snapshot = self.membership.index;
             progress.matched = 0;
+            progress.matched_bytes = 0;
+            progress.confirmed_since = None;
+            self.last_tick = Instant::now() - self.cfg.heartbeat_interval;
             return;
         }
-        let (reply_term, accepted) = match result {
-            Ok(Response::Append { term: reply_term, accepted, .. }) if !snapshot => (reply_term, accepted),
-            Ok(Response::Snapshot { term: reply_term, accepted }) if snapshot => (reply_term, accepted),
-            Ok(Response::SnapshotCurrent { term: reply_term }) if snapshot => (reply_term, true),
-            _ => (term, false),
+        let (reply_term, accepted, remote_last) = match result {
+            Ok(Response::Append {
+                term,
+                accepted,
+                last,
+                ..
+            }) if !snapshot && (!accepted || last >= end) => (term, accepted, last),
+            // The transport normalizes SnapshotCurrent only at Begin.
+            // A raw SnapshotCurrent at Finish cannot certify a prefix.
+            Ok(Response::Snapshot { term, accepted }) if snapshot => (term, accepted, 0),
+            // A transport failure says nothing about the durable prefix.
+            // Retry on the next heartbeat instead of spinning while offline.
+            _ => return,
         };
         if policy::learner_reply(self.core.is_leader_, term, self.core.current_term_,
             reply_term, accepted, end, self.core.raft_log_.last_index()) {
-            progress.needs_image = false;
-            progress.matched = progress.matched.max(end);
+            if end >= progress.matched {
+                progress.matched = end;
+                progress.matched_bytes = transfer.bytes;
+            }
             progress.next = progress.matched + 1;
-        } else if !snapshot {
-            progress.next = (progress.next / 2).max(1);
+            progress.confirmed_since = Some(started);
+        } else if !snapshot && !accepted && reply_term == term && !transfer.deferred {
+            // A returning learner can have compacted past our image. Its last
+            // index is only a probe hint, never a match or a fresh answer.
+            if let Some(next) = probe {
+                progress.next = next;
+            } else if remote_last > 0
+                && remote_last >= self.core.snapidx_
+                && remote_last < progress.next.saturating_sub(1)
+            {
+                progress.next = remote_last + 1;
+            } else {
+                progress.next = 0;
+                // If even the learner's own tip conflicts, don't keep
+                // offering an old cut that the peer can no longer replay.
+                progress.minimum_snapshot = if remote_last > self.core.snapidx_ {
+                    self.core.commit_index_.max(self.core.raft_log_.base())
+                } else {
+                    0
+                };
+            }
+            progress.matched = 0;
+            progress.matched_bytes = 0;
+            progress.confirmed_since = None;
+        } else {
+            return;
         }
         if progress.matched < self.core.raft_log_.last_index() {
             self.last_tick = Instant::now() - self.cfg.heartbeat_interval;

@@ -3,7 +3,7 @@
 
 use mako_rocksdb::{
     ApplicationOptions, DatabaseGroup, ErrorKind, GroupOptions, MembershipChange, Outcome,
-    ReadOptions, ReplicaPeer, ReplicationOptions, TransactionId, WriteBatch, DB,
+    PromotionLimits, ReadOptions, ReplicaPeer, ReplicationOptions, TransactionId, WriteBatch, DB,
 };
 use std::{
     fs,
@@ -98,11 +98,25 @@ fn concurrent_streams_replay_before_the_first_checkpoint() {
 #[test]
 fn handles_share_their_own_database_only() {
     let dir = Directory::new();
-    let group = DatabaseGroup::open(options(&dir.0, true), catalog()).unwrap();
+    let mut opts = options(&dir.0, true);
+    let limits = PromotionLimits {
+        max_entries: 0,
+        max_bytes: 123,
+    };
+    opts.promotion = limits;
+    let group = DatabaseGroup::open(opts, catalog()).unwrap();
     assert!(group.database(99).is_err());
     let a = group.database(11).unwrap();
     let b = group.database(22).unwrap();
     let alias = group.database(11).unwrap();
+    assert_eq!(a.replica_status().unwrap().promotion, Some(limits));
+    group
+        .set_promotion_limits(PromotionLimits::default())
+        .unwrap();
+    assert_eq!(
+        b.replica_status().unwrap().promotion,
+        Some(PromotionLimits::default())
+    );
     let a_id = write(&a, b"first");
     // Each DB has a single stream. Another handle to 11 must wait, while 22
     // can commit to the exact same key and table while 11 is still active.
@@ -665,6 +679,10 @@ fn replica_installs_every_database_and_keeps_its_own_journal_on_failover() {
     };
     let start = |id: u16, create| {
         let mut opts = options(&dir.0.join(id.to_string()), create);
+        opts.promotion = PromotionLimits {
+            max_entries: 64,
+            max_bytes: 0,
+        };
         opts.replication = Some(ReplicationOptions {
             group_id: 784,
             replica_id: id,
@@ -733,6 +751,28 @@ fn replica_installs_every_database_and_keeps_its_own_journal_on_failover() {
     assert_eq!(a.resolve(id).unwrap(), Outcome::Commit);
     assert_eq!(group.database(33).unwrap().get(b"key").unwrap(), None);
     let status = a.replica_status().unwrap();
+    assert_eq!(
+        status.promotion,
+        Some(PromotionLimits {
+            max_entries: 64,
+            max_bytes: 0
+        })
+    );
+    assert_eq!(
+        a.set_promotion_limits(PromotionLimits::default())
+            .unwrap_err()
+            .kind(),
+        ErrorKind::NotSupported
+    );
+    group
+        .set_promotion_limits(PromotionLimits::default())
+        .unwrap();
+    for db in [&a, &b] {
+        assert_eq!(
+            db.replica_status().unwrap().promotion,
+            Some(PromotionLimits::default())
+        );
+    }
     let denied = a.change_membership(
         status.term,
         status.membership_index,

@@ -121,6 +121,8 @@ fn receipt() -> Receipt {
         },
         version: 13,
         complete: false,
+        promotion: Default::default(),
+        quorum: None,
     }
 }
 #[test]
@@ -263,9 +265,13 @@ fn replica_commands_preserve_registry_and_raft_cas() {
                     wire::encode(&crate::replication::Report {
                         group: 23,
                         index: 17,
+                        membership_confirmed: 0,
+                        membership_confirmation_index: 17,
                         voters: vec![],
                         learners: vec![],
                         removed: vec![],
+                        promotion: Default::default(),
+                        learner_status: vec![],
                     })?
                 }
                 manager::registry::CHANGE => {
@@ -275,6 +281,8 @@ fn replica_commands_preserve_registry_and_raft_cas() {
                         request,
                         version: 13,
                         complete: true,
+                        promotion: Default::default(),
+                        quorum: None,
                     })?
                 }
                 _ => panic!("unexpected operation"),

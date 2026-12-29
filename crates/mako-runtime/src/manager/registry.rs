@@ -9,6 +9,9 @@ pub(super) const BIND_FOUNDER: u32 = 209;
 /// Reserve space for nested wire versions, cluster identity and membership/RPC
 /// envelopes. Never commit a registry that clients cannot subsequently read.
 pub(crate) const MAX_REGISTRY_BYTES: u64 = crate::wire::MAX_CONTROL_BYTES as u64 - 1024;
+// Fixed-width bincode map entry: key, request header, WithdrawPromotion,
+// version, complete, phase and absent quorum. Checked against a real insert.
+const WITHDRAWAL_BYTES: u64 = 16 + 24 + (4 + 4 + 16) + 8 + 1 + 4 + 1;
 
 pub(crate) fn valid_endpoint(address: &str) -> bool {
     address.len() <= 512
@@ -90,12 +93,18 @@ pub enum Action {
         expected_index: u64,
         change: crate::replication::ReplicaChange,
     },
+    WithdrawPromotion {
+        id: u32,
+        client: u64,
+        sequence: u64,
+    },
 }
 impl Action {
     pub(crate) fn owner(&self) -> u32 {
         match self {
             Self::Add { id, .. }
             | Self::Replica { id, .. }
+            | Self::WithdrawPromotion { id, .. }
             | Self::Activate(id)
             | Self::Drain(id)
             | Self::Remove(id) => *id,
@@ -114,6 +123,48 @@ pub struct Receipt {
     pub request: Change,
     pub version: u64,
     pub complete: bool,
+    pub promotion: Promotion,
+    pub quorum: Option<Quorum>,
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Promotion {
+    #[default]
+    None,
+    Waiting,
+    Dispatching,
+    Proposed,
+    Uncertain,
+    Confirmed,
+    Withdrawn,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Quorum {
+    pub voters: usize,
+    pub confirmed: usize,
+    /// The log index voters must have saved. Zero before the first observation.
+    pub through: u64,
+}
+impl Receipt {
+    pub fn pending(&self) -> bool {
+        !self.complete && self.promotion != Promotion::Withdrawn
+    }
+
+    #[cfg(feature = "logging")]
+    pub(crate) fn authorizes(&self, sent: &Receipt) -> bool {
+        self == sent
+            && self.pending()
+            && match &self.request.action {
+                Action::Replica {
+                    change: crate::replication::ReplicaChange::Promote(_),
+                    ..
+                } => matches!(
+                    self.promotion,
+                    Promotion::Dispatching | Promotion::Proposed | Promotion::Uncertain
+                ),
+                Action::Replica { .. } => self.promotion == Promotion::None,
+                _ => false,
+            }
+    }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Registry {
@@ -123,6 +174,60 @@ pub struct Registry {
     pub receipts: BTreeMap<(u64, u64), Receipt>,
 }
 impl Registry {
+    #[cfg(feature = "logging")]
+    fn advance_promotion(&mut self, from: &Receipt, to: Promotion) -> Result<Receipt> {
+        let key = (from.request.client, from.request.sequence);
+        let current = self
+            .receipts
+            .get_mut(&key)
+            .ok_or_else(|| invalid("unknown promotion request"))?;
+        if current != from
+            || !current.pending()
+            || !matches!(
+                (current.promotion, to),
+                (Promotion::Waiting, Promotion::Dispatching)
+                    | (
+                        Promotion::Dispatching,
+                        Promotion::Proposed | Promotion::Uncertain | Promotion::Waiting
+                    )
+            )
+        {
+            return Err(Error::new(
+                ErrorCode::Busy,
+                "promotion authorization changed",
+            ));
+        }
+        self.version = self
+            .version
+            .checked_add(1)
+            .ok_or_else(|| invalid("registry version exhausted"))?;
+        current.promotion = to;
+        current.version = self.version;
+        Ok(current.clone())
+    }
+
+    #[cfg(feature = "logging")]
+    fn withdraw(&mut self, owner: u32, key: (u64, u64)) -> Result<()> {
+        let receipt = self
+            .receipts
+            .get_mut(&key)
+            .ok_or_else(|| invalid("unknown promotion request"))?;
+        if !matches!(receipt.request.action, Action::Replica {
+            id, change: crate::replication::ReplicaChange::Promote(_), ..
+        } if id == owner)
+        {
+            return Err(invalid("request is not a promotion on this shard"));
+        }
+        if receipt.complete || receipt.promotion != Promotion::Waiting {
+            return Err(invalid(
+                "only a waiting promotion can be withdrawn; inspect the original receipt",
+            ));
+        }
+        receipt.promotion = Promotion::Withdrawn;
+        receipt.version = self.version;
+        Ok(())
+    }
+
     pub fn bootstrap(manifest: &Manifest) -> Result<Self> {
         if manifest.nodes == 0
             || manifest.nodes > core::ID_LIMIT
@@ -168,7 +273,18 @@ impl Registry {
             .map_err(|error| Error::new(ErrorCode::Capacity, error.to_string()))
     }
     pub fn validate(&self, workers: u32) -> Result<()> {
-        if self.encoded_bytes()? > MAX_REGISTRY_BYTES {
+        // Other shards must leave space to withdraw each waiting promotion.
+        // Dispatching can still return to Waiting on a definitive refusal.
+        let reserved = self
+            .receipts
+            .values()
+            .filter(|r| matches!(r.promotion, Promotion::Waiting | Promotion::Dispatching))
+            .count() as u64;
+        if self
+            .encoded_bytes()?
+            .saturating_add(reserved.saturating_mul(WITHDRAWAL_BYTES))
+            > MAX_REGISTRY_BYTES
+        {
             return Err(Error::new(ErrorCode::Capacity,
                 "registry capacity reached; retained receipts are preserved and this change was not applied"));
         }
@@ -330,16 +446,29 @@ impl Host {
         let pending = old
             .receipts
             .values()
-            .any(|r| !r.complete && r.request.action.owner() == request.action.owner());
-        if pending {
+            .any(|r| r.pending() && r.request.action.owner() == request.action.owner());
+        if pending && !matches!(request.action, Action::WithdrawPromotion { .. }) {
             return Err(Error::new(
                 ErrorCode::Busy,
                 "another operation on this shard is pending",
             ));
         }
         let mut next = old.clone();
+        next.version = next
+            .version
+            .checked_add(1)
+            .ok_or_else(|| invalid("registry version exhausted"))?;
         let mut complete = true;
+        let mut promotion = Promotion::None;
+        let mut quorum = None;
         match &request.action {
+            Action::WithdrawPromotion {
+                id,
+                client,
+                sequence,
+            } => {
+                next.withdraw(*id, (*client, *sequence))?;
+            }
             Action::Replica {
                 id,
                 expected_index,
@@ -356,6 +485,16 @@ impl Host {
                     return Err(invalid("stale Raft membership index"));
                 }
                 report.validate_change(change)?;
+                if matches!(change, crate::replication::ReplicaChange::Promote(_)) {
+                    promotion = Promotion::Waiting;
+                    // Reserve the full serialized size up front, even at the
+                    // registry capacity limit. Completion needs no extra space.
+                    quorum = Some(Quorum {
+                        voters: report.voters.len() + 1,
+                        confirmed: 0,
+                        through: 0,
+                    });
+                }
                 if let crate::replication::ReplicaChange::AddLearner { endpoint, .. } = change {
                     let group = next
                         .shards
@@ -425,14 +564,12 @@ impl Host {
                 }
             }
         }
-        next.version = next
-            .version
-            .checked_add(1)
-            .ok_or_else(|| invalid("registry version exhausted"))?;
         let receipt = Receipt {
             request,
             version: next.version,
             complete,
+            promotion,
+            quorum,
         };
         next.receipts.insert(key, receipt.clone());
         next.validate(self.manifest.workers)?;
@@ -478,9 +615,19 @@ impl Host {
             )),
         }
     }
+    fn advance_promotion(&self, from: &Receipt, to: Promotion) -> Result<Receipt> {
+        // Other shards can change the registry while the network call runs.
+        // Compare the receipt itself, then CAS the freshly read registry.
+        let mut next = self.log.registry()?;
+        let version = next.version;
+        let receipt = next.advance_promotion(from, to)?;
+        self.log.save_registry(version, next)?;
+        Ok(receipt)
+    }
+
     pub(super) fn reconcile_registry(&self) -> Result<()> {
         let old = self.log.registry()?;
-        let pending: Vec<_> = old.receipts.iter().filter(|(_, r)| !r.complete).collect();
+        let pending: Vec<_> = old.receipts.iter().filter(|(_, r)| r.pending()).collect();
         if pending.is_empty() {
             return Ok(());
         }
@@ -496,18 +643,65 @@ impl Host {
             change,
         } = &receipt.request.action
         {
+            if let crate::replication::ReplicaChange::Promote(peer) = change {
+                match receipt.promotion {
+                    Promotion::Waiting => {
+                        // Polling a lagging or offline learner grants no right
+                        // to propose. Withdrawal can win until the following CAS.
+                        let group = old
+                            .shards
+                            .get(id)
+                            .and_then(|s| s.replicas.as_ref())
+                            .ok_or_else(|| invalid("shard has no Raft group"))?;
+                        let (leader, report) = crate::replication::call_group(
+                            &*self.network,
+                            &self.cluster,
+                            *id,
+                            group,
+                            None,
+                        )?;
+                        if report.index != *expected_index
+                            || !report
+                                .learner_status
+                                .iter()
+                                .any(|p| p.id == *peer && p.ready)
+                        {
+                            return Ok(());
+                        }
+                        let sent = self.advance_promotion(receipt, Promotion::Dispatching)?;
+                        let state = match crate::replication::dispatch(
+                            &*self.network,
+                            &self.cluster,
+                            &leader,
+                            group.group,
+                            sent.clone(),
+                        ) {
+                            Ok(crate::replication::Dispatch::Refused) => Promotion::Waiting,
+                            Ok(crate::replication::Dispatch::Proposed) => Promotion::Proposed,
+                            Err(_) => Promotion::Uncertain,
+                        };
+                        self.advance_promotion(&sent, state)?;
+                        return Ok(());
+                    }
+                    Promotion::Dispatching => {
+                        // Restart or manager hand-off during the first RPC.
+                        // Invalidate its authorization before any retry. Even a
+                        // late refusal cannot reopen withdrawal after this CAS.
+                        self.advance_promotion(receipt, Promotion::Uncertain)?;
+                        return Ok(());
+                    }
+                    Promotion::Proposed | Promotion::Uncertain => {}
+                    _ => return Err(invalid("invalid pending promotion")),
+                }
+            }
             let report = crate::replication::call(
                 &self.network,
                 &self.cluster,
                 &old,
                 *id,
-                Some(receipt.request.clone()),
+                Some(receipt.clone()),
             )?;
-            if !core::replica_complete(
-                *expected_index,
-                report.index,
-                report.contains_change(change),
-            ) {
+            if !core::replica_complete(*expected_index, report.index, report.completed(change)) {
                 return Err(Error::new(ErrorCode::Busy, "replica change not committed"));
             }
             let mut next = old.clone();
@@ -516,6 +710,14 @@ impl Host {
                 .checked_add(1)
                 .ok_or_else(|| invalid("registry version exhausted"))?;
             let receipt = next.receipts.get_mut(&key).unwrap();
+            if matches!(change, crate::replication::ReplicaChange::Promote(_)) {
+                receipt.promotion = Promotion::Confirmed;
+                receipt.quorum = Some(Quorum {
+                    voters: report.voters.len(),
+                    confirmed: report.membership_confirmed,
+                    through: report.membership_confirmation_index,
+                });
+            }
             receipt.complete = true;
             receipt.version = next.version;
             self.log.save_registry(old.version, next)?;
@@ -555,6 +757,150 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "logging")]
+    fn waiting_promotion() -> Receipt {
+        Receipt {
+            request: Change {
+                client: 1,
+                sequence: 2,
+                expected_version: 0,
+                action: Action::Replica {
+                    id: 0,
+                    expected_index: 7,
+                    change: crate::replication::ReplicaChange::Promote(3),
+                },
+            },
+            version: 1,
+            complete: false,
+            promotion: Promotion::Waiting,
+            quorum: Some(Quorum {
+                voters: 3,
+                confirmed: 0,
+                through: 0,
+            }),
+        }
+    }
+
+    #[cfg(feature = "logging")]
+    #[test]
+    fn withdrawal_serializes_with_first_dispatch_and_never_reopens_an_unknown_attempt() {
+        let mut initial = registry();
+        initial.version = 1;
+        let key = (1, 2);
+        let waiting = waiting_promotion();
+        initial.receipts.insert(key, waiting.clone());
+        assert!(!waiting.authorizes(&waiting));
+        let mut malformed = waiting.clone();
+        malformed.promotion = Promotion::None;
+        assert!(!malformed.authorizes(&malformed));
+        let mut cancelled = initial.clone();
+        cancelled.version += 1;
+        assert!(cancelled.withdraw(1, key).is_err());
+        assert!(cancelled.withdraw(0, (1, 3)).is_err());
+        cancelled.withdraw(0, key).unwrap();
+        assert!(!cancelled.receipts[&key].pending());
+        assert!(!cancelled.receipts[&key].complete);
+        assert!(cancelled
+            .advance_promotion(&waiting, Promotion::Dispatching)
+            .is_err());
+
+        let sent = initial
+            .advance_promotion(&waiting, Promotion::Dispatching)
+            .unwrap();
+        assert!(sent.authorizes(&sent));
+        assert!(!cancelled.receipts[&key].authorizes(&sent));
+        assert!(initial.withdraw(0, key).is_err());
+        for state in [Promotion::Proposed, Promotion::Uncertain] {
+            let mut recovered = initial.clone();
+            let receipt = recovered.advance_promotion(&sent, state).unwrap();
+            assert!(!receipt.authorizes(&sent));
+            assert!(receipt.authorizes(&receipt));
+            assert!(recovered.withdraw(0, key).is_err());
+            // A late refusal from the previous manager cannot rearm a retry.
+            assert!(recovered
+                .advance_promotion(&sent, Promotion::Waiting)
+                .is_err());
+            assert!(recovered
+                .advance_promotion(&receipt, Promotion::Waiting)
+                .is_err());
+            assert_eq!(recovered.receipts[&key], receipt);
+        }
+        // A definitive rejection of the sole first attempt allows withdrawal.
+        let again = initial
+            .advance_promotion(&sent, Promotion::Waiting)
+            .unwrap();
+        assert!(!again.authorizes(&sent));
+        let second = initial
+            .advance_promotion(&again, Promotion::Dispatching)
+            .unwrap();
+        assert!(!second.authorizes(&sent));
+        initial
+            .advance_promotion(&second, Promotion::Waiting)
+            .unwrap();
+        initial.withdraw(0, key).unwrap();
+    }
+
+    #[cfg(feature = "logging")]
+    #[test]
+    fn filling_the_registry_preserves_room_for_a_withdrawal_after_a_refusal() {
+        let mut full = registry();
+        let key = (1, 2);
+        full.version = 1;
+        full.receipts.insert(key, waiting_promotion());
+        let sent = full
+            .advance_promotion(&waiting_promotion(), Promotion::Dispatching)
+            .unwrap();
+        let filler = |sequence| Receipt {
+            request: Change {
+                client: 2,
+                sequence,
+                expected_version: sequence - 1,
+                action: Action::Drain(0),
+            },
+            version: sequence,
+            complete: true,
+            promotion: Promotion::None,
+            quorum: None,
+        };
+        let size = bincode::serialized_size(&((2u64, 1u64), filler(1))).unwrap();
+        let count = (MAX_REGISTRY_BYTES - full.encoded_bytes().unwrap()) / size;
+        for sequence in 1..=count {
+            full.receipts.insert((2, sequence), filler(sequence));
+        }
+        full.version += count;
+        assert!(full.encoded_bytes().unwrap() <= MAX_REGISTRY_BYTES);
+        assert_eq!(full.validate(2).unwrap_err().code, ErrorCode::Capacity);
+        let _ = full.receipts.split_off(&(2, count - 1));
+        full.validate(2).unwrap();
+        full.advance_promotion(&sent, Promotion::Waiting).unwrap();
+        full.validate(2).unwrap();
+        let expected_version = full.version;
+        full.version += 1;
+        full.withdraw(0, key).unwrap();
+        let before = full.encoded_bytes().unwrap();
+        full.receipts.insert(
+            (3, 1),
+            Receipt {
+                request: Change {
+                    client: 3,
+                    sequence: 1,
+                    expected_version,
+                    action: Action::WithdrawPromotion {
+                        id: 0,
+                        client: key.0,
+                        sequence: key.1,
+                    },
+                },
+                version: full.version,
+                complete: true,
+                promotion: Promotion::None,
+                quorum: None,
+            },
+        );
+        assert_eq!(full.encoded_bytes().unwrap() - before, WITHDRAWAL_BYTES);
+        full.validate(2).unwrap();
+    }
+
     fn registry() -> Registry {
         Registry::bootstrap(&Manifest {
             workers: 2,
@@ -686,6 +1032,8 @@ mod capacity_tests {
                     },
                     version: sequence,
                     complete: true,
+                    promotion: Default::default(),
+                    quorum: None,
                 },
             );
         }

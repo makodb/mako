@@ -329,7 +329,7 @@ fn grow(initial: InitialRows) {
                     first.put(b"stream", n.to_be_bytes()).unwrap();
                 }
                 count.store(n, Ordering::Release);
-                // Exercise the unchanged exact-match promotion policy.
+                // Leave time for the history and snapshot checks between writes.
                 thread::sleep(Duration::from_millis(15));
             }
             n
@@ -486,6 +486,100 @@ fn grow(initial: InitialRows) {
 #[test]
 fn singleton_grows_during_writes_and_survives_founder_loss() {
     grow(InitialRows::Empty);
+}
+
+#[test]
+fn plain_open_keeps_live_limits_and_waits_for_each_promotion_during_growth_to_five() {
+    use mako_rocksdb::PromotionLimits;
+
+    let root = Directory::new();
+    let mut options = Options::default();
+    options.create_if_missing(true);
+    let exact = PromotionLimits {
+        max_entries: 0,
+        ..Default::default()
+    };
+    options.set_promotion_limits(exact);
+    let first = DB::open(&options, root.path(1)).unwrap();
+    let initial = first.replica_status().unwrap();
+    let group = initial.group_id.unwrap();
+    assert_eq!(initial.promotion, Some(exact));
+    assert_eq!(initial.membership_confirmed, 1);
+    assert_eq!(
+        initial.membership_confirmation_index,
+        initial.membership_index
+    );
+    let live = PromotionLimits {
+        max_entries: 4_000,
+        max_bytes: 1 << 20,
+    };
+    first.set_promotion_limits(live).unwrap();
+    let mut copies = Vec::new();
+    let mut writes = 0_u64;
+    let mut write = || {
+        writes += 1;
+        first.put(b"stream", writes.to_be_bytes()).unwrap();
+    };
+    for id in 2..=5 {
+        thread::scope(|scope| {
+            let adding = scope.spawn(|| add(&first, id));
+            write();
+            while !adding.is_finished() {
+                write();
+            }
+            let added = adding.join().unwrap();
+            assert_eq!(added.group_id, Some(group));
+            assert_eq!(added.promotion, Some(live));
+            assert_eq!(added.learners, [id]);
+            assert!(added.learner_status[0].offline);
+            // One call spans the missing peer, its mandatory first image and
+            // the confirmation by a majority of the new voter set.
+            let db = &first;
+            let waiting = scope.spawn(move || {
+                db.change_membership(
+                    added.term,
+                    added.membership_index,
+                    MembershipChange::Promote(id),
+                    WAIT,
+                )
+            });
+            write();
+            assert!(!waiting.is_finished());
+            let path = root.path(id);
+            let opening = scope.spawn(move || join(&added, &path, id));
+            while !waiting.is_finished() {
+                write();
+            }
+            let promoted = waiting.join().unwrap().unwrap();
+            assert_eq!(promoted.voters, (1..=id).collect::<Vec<_>>());
+            assert!(promoted.learners.is_empty() && promoted.learner_status.is_empty());
+            assert!(promoted.membership_confirmed > promoted.voters.len() / 2);
+            assert!(promoted.membership_confirmation_index >= promoted.membership_index);
+            copies.push(opening.join().unwrap());
+            write();
+        });
+    }
+    let cut = first.check_authority(WAIT).unwrap().committed_index;
+    let deadline = Instant::now() + WAIT;
+    for copy in &copies {
+        loop {
+            let status = copy.replica_status().unwrap();
+            assert_eq!(status.group_id, Some(group));
+            if status.applied_index >= cut {
+                assert_eq!(status.voters, [1, 2, 3, 4, 5]);
+                break;
+            }
+            assert!(Instant::now() < deadline, "{status:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert_eq!(first.get(b"stream").unwrap().unwrap(), writes.to_be_bytes());
+    drop(first);
+    let reopened = DB::open(&options, root.path(1)).unwrap();
+    let status = reopened.replica_status().unwrap();
+    assert_eq!(status.group_id, Some(group));
+    assert_eq!(status.voters, [1, 2, 3, 4, 5]);
+    assert_eq!(status.promotion, Some(exact));
 }
 
 #[test]

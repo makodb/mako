@@ -27,6 +27,9 @@ pub enum BackoffKind {
 pub struct FollowerProgress {
     pub next_: u64,
     pub match_: u64,
+    // Host scheduling only. Zero requests a tip heartbeat while the shared
+    // transport window is full. Neither index changes when the cap changes.
+    pub batch_limit_: u64,
 }
 
 #[allow(clippy::new_without_default)]
@@ -34,7 +37,7 @@ impl FollowerProgress {
     pub fn new(next: u64, matched: u64) -> (r: FollowerProgress)
         ensures r.next_ == next && r.match_ == matched,  // [M12]
     {
-        FollowerProgress { next_: next, match_: matched }
+        FollowerProgress { next_: next, match_: matched, batch_limit_: u64::MAX }
     }
 
     pub fn next_index(&self) -> (r: u64)
@@ -150,6 +153,10 @@ impl PeerTable {
         self.progress_@[ordinal].next_
     }
 
+    pub closed spec fn spec_batch_limit(&self, ordinal: int) -> u64 {
+        self.progress_@[ordinal].batch_limit_
+    }
+
     // [M12] A follower's match index, and all of them in ordinal order
     // (ghost).
     pub closed spec fn spec_match(&self, ordinal: int) -> u64 {
@@ -255,6 +262,27 @@ impl PeerTable {
         ensures r == self.spec_next(ordinal as int),
     {
         self.progress_[ordinal].next_index()
+    }
+
+    pub fn batch_limit(&self, ordinal: usize) -> (r: u64)
+        requires ordinal < self.spec_len(),
+        ensures r == self.spec_batch_limit(ordinal as int),
+    {
+        self.progress_[ordinal].batch_limit_
+    }
+
+    pub fn set_batch_limit(&mut self, ordinal: usize, entries: u64)
+        requires ordinal < old(self).spec_len(),
+        ensures
+            final(self).spec_len() == old(self).spec_len(),
+            final(self).spec_batch_limit(ordinal as int) == entries,
+            forall|i:int| 0 <= i < old(self).spec_len() ==> {
+                &&& final(self).spec_match(i) == old(self).spec_match(i)
+                &&& final(self).spec_next(i) == old(self).spec_next(i)
+                &&& (i != ordinal ==> final(self).spec_batch_limit(i) == old(self).spec_batch_limit(i))
+            },
+    {
+        self.progress_[ordinal].batch_limit_ = entries;
     }
 
     pub fn set_next_index(&mut self, ordinal: usize, value: u64)

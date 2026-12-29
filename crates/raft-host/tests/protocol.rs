@@ -12,6 +12,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "test-hooks")]
+#[path = "protocol/promotion.rs"]
+mod promotion;
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 fn change(host: &Host, request: MembershipChange) -> raft_host::Proposal {
@@ -19,7 +23,7 @@ fn change(host: &Host, request: MembershipChange) -> raft_host::Proposal {
     loop {
         match host.change_membership(host.status().term, request.clone()) {
             Ok(proposal) => return proposal,
-            Err(AdmissionError::MembershipPending | AdmissionError::LearnerNotCaughtUp) => {
+            Err(AdmissionError::MembershipPending | AdmissionError::LearnerNotCaughtUp(_)) => {
                 assert!(
                     Instant::now() < deadline,
                     "membership admission timed out: {:?}",
@@ -124,7 +128,8 @@ fn live_membership_growth_shrink_snapshot_and_restart() {
     assert_eq!(host.status().membership.learners.len(), 1);
     assert!(matches!(
         host.change_membership(host.status().term, MembershipChange::Promote(4)),
-        Err(AdmissionError::LearnerNotCaughtUp)
+        Err(AdmissionError::LearnerNotCaughtUp(gap))
+            if gap.id == 4 && gap.offline && gap.entries_behind > 0 && gap.bytes_behind > 0
     ));
     let write = host
         .propose(host.status().term, b"before-join".to_vec())
@@ -254,7 +259,12 @@ fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
         .unwrap();
     second.set_isolated(true);
     let promotion = change(&first, MembershipChange::Promote(2));
-    applied(&promotion, &hosts);
+    until(|| first.status().applied == promotion.position);
+    assert!(promotion.is_committed());
+    assert_eq!(
+        promotion.wait(Duration::from_millis(100)),
+        ProposalStatus::Committed
+    );
     assert_eq!(first.status().membership.voters.len(), 2);
     assert!(first
         .read_barrier(old_term, Duration::from_millis(120))
@@ -266,6 +276,7 @@ fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
         "learner must not leave cached quorum authority"
     );
     second.set_isolated(false);
+    applied(&promotion, &hosts);
     applied(&write, &hosts);
     until(|| second.status().membership.voters.len() == 2);
     until(|| {
@@ -616,6 +627,9 @@ impl Drop for Directory {
     }
 }
 
+#[cfg(feature = "test-hooks")]
+type RetirementHook = Box<dyn FnOnce(Position) + Send>;
+
 /// An actual durable append state machine used only by the protocol tests.
 /// Position plus content are published by a synced atomic rename.
 struct Machine {
@@ -624,6 +638,8 @@ struct Machine {
     fail: AtomicBool,
     block_apply: AtomicBool,
     pause_checkpoint: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    #[cfg(feature = "test-hooks")]
+    pause_retirement: Mutex<Option<RetirementHook>>,
 }
 impl Machine {
     fn open(path: PathBuf) -> Arc<Self> {
@@ -639,6 +655,8 @@ impl Machine {
             fail: AtomicBool::new(false),
             block_apply: AtomicBool::new(false),
             pause_checkpoint: Mutex::new(None),
+            #[cfg(feature = "test-hooks")]
+            pause_retirement: Mutex::new(None),
         })
     }
     fn bytes(&self) -> Vec<u8> {
@@ -673,6 +691,12 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 impl StateMachine for Machine {
+    #[cfg(feature = "test-hooks")]
+    fn before_retire_checkpoint(&self, position: Position) {
+        if let Some(pause) = self.pause_retirement.lock().take() {
+            pause(position);
+        }
+    }
     fn applied_position(&self) -> Result<Position, String> {
         Ok(self.state.lock().0)
     }
@@ -2013,6 +2037,31 @@ fn local_checkpoint_failure_keeps_log_and_retry_uses_another_generation() {
 }
 
 #[test]
+fn a_shared_wire_version_still_requires_matching_durability() {
+    let root = Directory::new();
+    let members = peers(2);
+    let hosts = [1, 2].map(|id| {
+        let mut cfg = config(&root.0, 881, id, &members, true);
+        cfg.sync_writes = id == 1;
+        let machine = Machine::open(root.0.join(format!("machine-{id}")));
+        Host::start(cfg, machine).unwrap()
+    });
+    until(|| {
+        hosts.iter().all(|host| {
+            let status = host.status();
+            assert!(
+                !status.is_leader && status.committed.index == 0,
+                "{status:?}"
+            );
+            status.stalled.as_deref() == Some("wrong Raft version or durability policy")
+        })
+    });
+    for host in hosts {
+        host.shutdown();
+    }
+}
+
+#[test]
 fn different_initial_application_states_cannot_form_a_quorum() {
     let root = Directory::new();
     let members = peers(2);
@@ -2061,34 +2110,87 @@ fn offline_conversion_keeps_membership_and_configuration_cas_rejects_stale_index
 }
 
 #[test]
-fn late_learner_after_original_voters_leave_replays_configuration_history() { late_learner(false); }
+fn late_learner_after_original_voters_leave_replays_configuration_history() {
+    late_learner(false);
+}
 #[test]
-fn late_learner_after_original_voters_leave_installs_snapshot_membership() { late_learner(true); }
+fn late_learner_after_original_voters_leave_installs_snapshot_membership() {
+    late_learner(true);
+}
 fn late_learner(compact: bool) {
-    let root=Directory::new(); let all=peers(3); let seeds=all[..1].to_vec();
-    let start=|id:u16, group| {
-        let mut cfg=config(&root.0,group,id,&all,true); cfg.peers=seeds.clone();
-        Host::start(cfg,Machine::open(root.0.join(format!("app-{id}")))).unwrap()
+    let root = Directory::new();
+    let all = peers(4);
+    let seeds = all[..1].to_vec();
+    let start = |id: u16, group, create| {
+        let mut cfg = config(&root.0, group, id, &all, create);
+        cfg.peers = seeds.clone();
+        Host::start(cfg, Machine::open(root.0.join(format!("app-{id}")))).unwrap()
     };
-    let first=start(1, 412);
-    let group=first.status().group;
-    let second=start(2, group);
-    until(||first.status().is_leader);
-    first.read_barrier(first.status().term,Duration::from_secs(5)).unwrap();
-    for request in [MembershipChange::AddLearner(all[1].clone()),MembershipChange::Promote(2)] {
-        assert_eq!(change(&first,request).wait(Duration::from_secs(5)),ProposalStatus::Applied);
+    let first = start(1, 412, true);
+    let group = first.status().group;
+    let second = start(2, group, true);
+    until(|| first.status().is_leader);
+    first
+        .read_barrier(first.status().term, Duration::from_secs(5))
+        .unwrap();
+    for request in [
+        MembershipChange::AddLearner(all[1].clone()),
+        MembershipChange::Promote(2),
+    ] {
+        assert_eq!(
+            change(&first, request).wait(Duration::from_secs(5)),
+            ProposalStatus::Applied
+        );
     }
-    until(||second.status().membership.is_voter(2));
-    let removal=change(&first,MembershipChange::Remove(1));
-    assert!(matches!(removal.wait(Duration::from_secs(5)),ProposalStatus::Applied|ProposalStatus::Committed|ProposalStatus::Unknown));
-    until(||second.status().is_leader);
+    until(|| second.status().membership.is_voter(2));
+    let removal = change(&first, MembershipChange::Remove(1));
+    assert!(matches!(
+        removal.wait(Duration::from_secs(5)),
+        ProposalStatus::Applied | ProposalStatus::Committed | ProposalStatus::Unknown
+    ));
+    until(|| second.status().is_leader);
     first.shutdown();
-    second.read_barrier(second.status().term,Duration::from_secs(5)).unwrap();
-    assert_eq!(change(&second,MembershipChange::AddLearner(all[2].clone())).wait(Duration::from_secs(5)),ProposalStatus::Applied);
-    if compact {second.checkpoint().unwrap();}
-    let third=start(3, group);
-    assert_eq!(change(&second,MembershipChange::Promote(3)).wait(Duration::from_secs(5)),ProposalStatus::Applied);
-    until(||third.status().membership.is_voter(3));
-    assert_eq!(third.status().membership.removed,vec![1]);
-    second.shutdown();third.shutdown();
+    second
+        .read_barrier(second.status().term, Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(
+        change(&second, MembershipChange::AddLearner(all[2].clone())).wait(Duration::from_secs(5)),
+        ProposalStatus::Applied
+    );
+    // A blank learner always needs an image that authorizes its own add,
+    // even if the leader already has an image from the original voter.
+    let joined_at = second.status().membership.index;
+    if compact {
+        second.checkpoint().unwrap();
+    }
+    let third = start(3, group, true);
+    until(|| third.status().applied.index >= joined_at);
+    assert_eq!(third.status().checkpoint.index, joined_at);
+    assert_eq!(third.status().membership, second.status().membership);
+    third.shutdown();
+    drop(third);
+
+    // An established learner can replay a later configuration from the
+    // retained log, or install a newer image if the leader compacted it.
+    let add = change(&second, MembershipChange::AddLearner(all[3].clone()));
+    assert_eq!(add.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    let added_at = add.position.index;
+    if compact {
+        assert_eq!(second.checkpoint().unwrap(), add.position);
+    }
+    let third = start(3, group, false);
+    until(|| third.status().membership.index == added_at);
+    assert_eq!(third.status().membership, second.status().membership);
+    assert_eq!(
+        change(&second, MembershipChange::Promote(3)).wait(Duration::from_secs(5)),
+        ProposalStatus::Applied
+    );
+    until(|| third.status().membership.is_voter(3));
+    assert_eq!(third.status().membership.removed, vec![1]);
+    let installed = third.status().checkpoint.index;
+    assert!(installed > 0);
+    assert_eq!(installed >= added_at, compact);
+    assert_eq!(installed, if compact { added_at } else { joined_at });
+    second.shutdown();
+    third.shutdown();
 }

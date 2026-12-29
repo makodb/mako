@@ -26,11 +26,17 @@ BOOTSTRAP_ROOT = ROOT / 'crates/raft-host'
 BOOTSTRAP_ENTRY = 'crates/raft-host/verification/bootstrap.rs'
 BOOTSTRAP_FILES = ('src/bootstrap_core.rs', 'verification/bootstrap.rs', 'verification/bootstrap_proofs.rs')
 ADAPTERS = {
-    'crates/mako-runtime/src/replication.rs': ['host.change_membership_at(', 'host.read_barrier(', 'registry.receipts.get(', 'membership.snapshot()'],
+    'crates/mako-runtime/src/replication.rs': [
+        'host.change_membership_before(', 'host.status().term, *expected_index, desired, deadline,',
+        'Err(raft_host::AdmissionError::Unknown)', 'proposal.wait_until(deadline)',
+        'self.membership_confirmation_index >= self.index', 'self.membership_confirmed > self.voters.len() / 2',
+        'self.membership_confirmed <= self.voters.len()', 'host.read_barrier(', 'registry.receipts.get(', 'membership.snapshot()'],
     'crates/mako-runtime/src/membership.rs': ['core::accept_version(', 'core::can_coordinate(', 'core::can_participate(', 'store.epochs.cut()', 'store.epochs.drained(', 'e.unresolved()', 'crate::client::resolve_transaction('],
     'crates/mako-runtime/src/manager/registry.rs': ['core::allocate(', 'core::activate(', 'core::drain(', 'core::seal(', 'core::cancel(', 'core::retire(', 'self.log.save_registry(', 'actor.retirement_status(', 'core::can_reconfigure(', 'core::replica_complete('],
     'src/cluster/manager.rs': ['CoordinatorState::from_metadata(', 'self.metadata_gate()?', 'Operation::Receive', 'Request::Finish', 'wire::PUBLISH', 'self.host.can_migrate('],
-    'crates/mako-runtime/src/manager/log.rs': ['impl StateMachine for Machine', 'batch.revision == state.revision', 'host.read_barrier(', 'ProposalStatus::Applied', 'file.sync_all()'],
+    'crates/mako-runtime/src/manager/log.rs': ['impl StateMachine for Machine', 'batch.revision == state.revision',
+        'state.registry_write != proposal.position', '.filter(|r| r.pending())',
+        'host.read_barrier(', 'ProposalStatus::Applied', 'file.sync_all()'],
     'crates/mako-runtime/src/gateway_protocol.rs': ['core::Request', 'core::COMMITTED'],
     'crates/mako-runtime/src/migration_ranges.rs': ['impl contract::RangeLocks for Provider', 'impl contract::RangeGuard for Guard', 'self.inner.enter()', 'active.io.point(', 'active.io.range('],
     'crates/mako-runtime/src/migration_storage.rs': ['crate::migration_ranges::scan(', 'crate::migration_ranges::point(', 'commit::coordinate(&mut effects)', '.prepared_rows_for(transaction.id, transaction.commit_time)'],

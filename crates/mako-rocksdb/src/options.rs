@@ -8,6 +8,8 @@ pub struct Options {
     pub(crate) masstree: bool,
     pub(crate) max_transactions: u32,
     pub(crate) replication: Option<crate::ReplicationOptions>,
+    #[cfg(feature = "rocksdb-engine")]
+    pub(crate) promotion: crate::PromotionLimits,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -17,10 +19,17 @@ impl Default for Options {
             masstree: false,
             max_transactions: 4,
             replication: None,
+            #[cfg(feature = "rocksdb-engine")]
+            promotion: crate::PromotionLimits::default(),
         }
     }
 }
 impl Options {
+    /// Configure this replica's limits at open. Either zero requires exact catch-up.
+    #[cfg(feature = "rocksdb-engine")]
+    pub fn set_promotion_limits(&mut self, limits: crate::PromotionLimits) {
+        self.promotion = limits;
+    }
     /// Run Raft inside the calling process. Replicated open returns before
     /// election; monitor replica_status and check_authority before serving.
     pub fn set_replication(&mut self, replication: crate::ReplicationOptions) -> Result<()> {

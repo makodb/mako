@@ -1143,9 +1143,32 @@ and [host details](dev/raft_live_membership.md). The separate RocksDB/Raft servi
 and C++ shell are retired.
 
 One configuration change commits under the old voters before it activates.
-Learners must catch up before promotion. Changes clear old read/quorum evidence,
-retire removed IDs and survive checkpoint/restart. Original bootstrap membership
-is part of the atomic RocksDB log identity. A newer-configuration admission path
+A new learner starts from a snapshot. It must acknowledge at least the entry
+that added it. The leader must receive that acknowledgement in its current
+term, less than one election timeout after starting the RPC. A learner
+needing or installing a snapshot cannot be newly promoted. The remaining log, including
+uncommitted entries, must fit both
+[promotion limits](mako-book.md#promotion-limits-and-status). By default
+these are 5,000 entries and 2 MiB of payloads. Setting either to zero
+requires the exact tip. The new voter copies any remaining entries in batches.
+A successor can commit a promotion already saved in its log regardless of the
+learner's current state. Completion waits for a majority of the new voters
+to acknowledge the committed configuration and the entries sent before the
+switch. An old voter might have saved another write in the promotion batch
+without yet learning that the promotion committed. Its vote can depend on
+that write. The confirmation index stays fixed as new writes arrive.
+
+When one voter grows to two, the next commit needs both replicas. A disk
+stall of about three seconds can cause a leadership change at the default
+election timeout. Three voters are the first group size that tolerates one
+failure. Wait for promotion to finish before taking one down. If one of two
+voters is lost, recover that voter with its original durable state. A lone
+survivor cannot change membership. See
+[two-voter recovery](mako-book.md#moving-through-two-voters).
+
+Changes clear old read/quorum evidence, retire removed IDs and survive
+checkpoint/restart. Original bootstrap membership is part of the atomic
+RocksDB log identity. A newer-configuration admission path
 lets later replicas catch up after all original voters have left.
 
 The fixed-membership refinement retains its original API contracts. Core

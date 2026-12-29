@@ -221,6 +221,7 @@ lib::heartbeat::AppendReplyOutcome::old_next
 lib::heartbeat::AppendReplyOutcome::previous_term
 lib::heartbeat::AppendReplyOutcome::rung
 lib::heartbeat::AppendSend::heartbeat
+lib::heartbeat::AppendSend::pending_append
 lib::heartbeat::CommitAdvance::advanced
 lib::heartbeat::CommitAdvance::from_index
 lib::heartbeat::CommitAdvance::to_index
@@ -459,6 +460,7 @@ lib::progress::FollowerProgress::next_index
 lib::progress::FollowerProgress::set_next_index
 lib::progress::PeerTable::accept_through
 lib::progress::PeerTable::back_off_after_reject
+lib::progress::PeerTable::batch_limit
 lib::progress::PeerTable::is_empty
 lib::progress::PeerTable::lemma_matches
 lib::progress::PeerTable::len
@@ -467,6 +469,7 @@ lib::progress::PeerTable::match_index
 lib::progress::PeerTable::new
 lib::progress::PeerTable::next_index
 lib::progress::PeerTable::reset
+lib::progress::PeerTable::set_batch_limit
 lib::progress::PeerTable::set_next_index
 lib::progress::count_ge
 lib::progress::count_lt
@@ -500,3 +503,9 @@ lib::snapshot_refinement::replaced_snapshot_refines
 lib::snapshot_refinement::retained_snapshot_refines
 lib::term_refinement::current_term_notice
 lib::term_refinement::observation_refines
+lib::voter_batch_refinement::accepted_batch_is_saved
+lib::voter_batch_refinement::credit_for_send
+lib::voter_batch_refinement::record_empty
+lib::voter_batch_refinement::record_send
+lib::voter_batch_refinement::selected_batch
+lib::voter_batch_refinement::tick_batches

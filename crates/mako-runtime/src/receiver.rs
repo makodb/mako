@@ -537,6 +537,7 @@ fn lane_loop(
 
 pub struct RunningShard {
     membership: Option<crate::membership::Worker>,
+    replica_inspection: Option<crate::membership::Worker>,
     server: Option<RpcServer>,
     gateway: Option<crate::gateway::RunningGateway>,
     stopped: Arc<AtomicBool>,
@@ -606,9 +607,16 @@ impl RunningShard {
         }
         let stopped = Arc::new(AtomicBool::new(false));
         let service = ParticipantService::with_capacity(&store, network.clone(), queue_capacity)?;
-        let membership = crate::membership::Worker::start(&store, network.clone())?;
+        // A change calls back into the manager to check its durable receipt.
+        // The same manager may be waiting here for a status read. Let that
+        // read finish on a separate bounded worker, with the same Raft barrier.
+        let managed_replica = store.membership.get().is_some()
+            && store.log.replica_status(store.owner).group.is_some();
         let mut running = Self {
-            membership: Some(membership),
+            membership: Some(crate::membership::Worker::start(&store, network.clone())?),
+            replica_inspection: managed_replica
+                .then(|| crate::membership::Worker::start(&store, network.clone()))
+                .transpose()?,
             server: None,
             gateway: None,
             stopped: stopped.clone(),
@@ -634,6 +642,10 @@ impl RunningShard {
             .take()
             .expect("membership sender");
         let gateway = running.gateway.as_ref().map(|gateway| gateway.sender());
+        let inspection_send = running
+            .replica_inspection
+            .as_mut()
+            .and_then(|w| w.send.take());
         let endpoint = store.clone();
         let weak = Arc::downgrade(&store);
         running.server = Some(RpcServer::start(
@@ -677,7 +689,15 @@ impl RunningShard {
                         }
                     }
                     message @ (Message::ShardRegistry {..} | Message::ShardReplication {..}) => {
-                        if let Err(error)=membership_send.try_send((message,respond)) {
+                        let sender = match (&message, &inspection_send) {
+                            (Message::ShardReplication { payload, .. }, Some(reader))
+                                if crate::replication::is_inspection(payload) =>
+                            {
+                                reader
+                            }
+                            _ => &membership_send,
+                        };
+                        if let Err(error)=sender.try_send((message,respond)) {
                             let (_,respond)=match error {mpsc::TrySendError::Full(x)|mpsc::TrySendError::Disconnected(x)=>x};
                             respond(Reply::Error(Error::new(ErrorCode::Busy,"membership queue full")));
                         }
@@ -717,6 +737,7 @@ impl Drop for RunningShard {
             server.shutdown();
         }
         self.membership.take();
+        self.replica_inspection.take();
         self.gateway.take();
         // The Store owns prepared workers. Closing a listener is not an Abort.
     }

@@ -1,8 +1,8 @@
 //! Direct ordering for the founding voter. The full driver takes ownership
 //! of the very same locked journal when this server adds its first learner.
 use crate::{
-    durable::Opened, inspection, membership_core as policy, AdmissionError, Config, Host, HostError,
-    Peer, Position, Proposal, ProposalStatus, StateMachine, Status,
+    durable::Opened, inspection, membership_core as policy, AdmissionError, Config, Host,
+    HostError, Peer, Position, PromotionLimits, Proposal, ProposalStatus, StateMachine, Status,
 };
 use parking_lot::{Condvar, Mutex, RwLock};
 use raft_store::{journal::encode_command, Codec, Hard, RealFs, Record, SnapRef};
@@ -176,6 +176,9 @@ impl LocalHost {
             let status = Status {
                 group: cfg.group,
                 node,
+                promotion: cfg.promotion,
+                membership_confirmed: 1,
+                membership_confirmation_index: membership.index,
                 membership,
                 term: p.term,
                 leader: Some(node),
@@ -219,6 +222,20 @@ impl LocalHost {
 
     pub fn status(&self) -> Status {
         self.raft().map_or_else(|| self.0.status.read().clone(), Host::status)
+    }
+
+    /// The same lock publishes both limits and retires direct leadership.
+    /// A successful update cannot be lost while the listener is binding.
+    pub fn set_promotion_limits(&self, limits: PromotionLimits) -> Result<(), HostError> {
+        if let Some(host) = self.raft() {
+            return host.set_promotion_limits(limits);
+        }
+        let mut status = self.0.status.write();
+        if !status.is_leader || status.failure.is_some() {
+            return Err(HostError::Busy("direct writer unavailable".into()));
+        }
+        status.promotion = limits;
+        Ok(())
     }
 
     /// Called with new application admission paused and existing permits
@@ -304,8 +321,11 @@ impl LocalHost {
             // advertise the retired direct writer during that interval.
             {
                 let mut status = this.0.status.write();
+                cfg.promotion = status.promotion;
                 status.is_leader = false;
                 status.leader = None;
+                status.membership_confirmed = 0;
+                status.membership_confirmation_index = 0;
             }
             opened.log.journal.persist(Record {
                 hard: Some(Hard { term: next.term, vote: next.vote, commit: next.commit }),

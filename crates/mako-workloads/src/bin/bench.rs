@@ -28,7 +28,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let (configs, settings) = file.into_parts()?;
-    process::run(
+    process::run_with_reload(
         configs,
         Options {
             startup_timeout_seconds: settings.startup_timeout_seconds,
@@ -38,6 +38,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             owner: None,
             done_marker: "MAKO_BENCH_DONE",
         },
+        Some(&|| {
+            let (file, _) = args.load()?;
+            Ok(file.node.into_iter().chain(file.nodes).collect())
+        }),
         |host, config, cancelled| {
             let mut printed = 0;
             let loaded = benchmark::prepare(host, config, &settings, &cancelled, |progress| {

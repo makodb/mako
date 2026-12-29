@@ -223,11 +223,19 @@ pub enum Replica {
         #[command(flatten)]
         mutation: Mutation,
     },
+    /// Wait for promotion until --timeout-ms. Interrupting the wait leaves the durable intent pending.
     Promote {
         owner: u32,
         id: u16,
         #[arg(long)]
         expected_index: Option<u64>,
+        #[command(flatten)]
+        mutation: Mutation,
+    },
+    /// Withdraw a waiting promotion by its original CLIENT:SEQUENCE. Use a new request ID.
+    Withdraw {
+        owner: u32,
+        promotion: Id,
         #[command(flatten)]
         mutation: Mutation,
     },

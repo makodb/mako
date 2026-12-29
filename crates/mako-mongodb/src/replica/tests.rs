@@ -888,6 +888,76 @@ fn snapshot_window_releases_history_without_revoking_a_cursor() {
 }
 
 #[test]
+fn raft_promotion_parameters_reach_the_live_group() {
+    let root = tempfile::tempdir().unwrap();
+    let sockets = (0..4)
+        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+        .collect::<Vec<_>>();
+    let address = |i: usize| sockets[i].local_addr().unwrap();
+    let bind = address(0);
+    let peers = format!("{}@{},{}@{}", bind, address(1), address(2), address(3));
+    let parse = |client: std::net::SocketAddr, bytes: &str| {
+        Startup::parse(vec![
+            "mako-mongodb".into(),
+            "--dbpath".into(),
+            root.path()
+                .join(client.port().to_string())
+                .display()
+                .to_string(),
+            "--bind".into(),
+            client.to_string(),
+            "--replSet".into(),
+            "rs".into(),
+            "--makoRaftPeers".into(),
+            peers.clone(),
+            "--makoRaftBootstrap".into(),
+            "72".into(),
+            "--setParameter".into(),
+            "makoRaftPromotionMaxEntries=0".into(),
+            "--setParameter".into(),
+            format!("makoRaftPromotionMaxBytes={bytes}"),
+        ])
+    };
+    assert!(parse(bind, "-1").is_err());
+    let startup = parse(bind, "4294967296").unwrap().unwrap();
+    let other = parse(address(2), "4294967296").unwrap().unwrap();
+    drop(sockets);
+    let peer = std::thread::spawn(move || other.open_store().unwrap());
+    let store = startup.open_store().unwrap();
+    let peer = peer.join().unwrap();
+    let group = store.group().unwrap();
+    let initial = group.status().promotion;
+    assert_eq!((initial.max_entries, initial.max_bytes), (0, 1 << 32));
+    let engine = Engine::for_listener(store.clone(), startup, bind).unwrap();
+    let mut ctx = Context::new(engine).unwrap();
+    run(
+        &mut ctx,
+        doc! {
+            "setParameter":1,"makoRaftPromotionMaxEntries":73,"makoRaftPromotionMaxBytes":0_i64
+        },
+    );
+    let current = group.status().promotion;
+    assert_eq!((current.max_entries, current.max_bytes), (73, 0));
+    assert_eq!(peer.group().unwrap().status().promotion, initial);
+    let values = run(
+        &mut ctx,
+        doc! {
+            "getParameter":1,"makoRaftPromotionMaxEntries":1,"makoRaftPromotionMaxBytes":1
+        },
+    );
+    assert_eq!(values.get_i64("makoRaftPromotionMaxEntries"), Ok(73));
+    assert_eq!(values.get_i64("makoRaftPromotionMaxBytes"), Ok(0));
+    let bad = ctx.execute(
+        &doc! {
+            "setParameter":1,"makoRaftPromotionMaxBytes":-1,"$db":"admin"
+        },
+        2,
+    );
+    assert_eq!(bad.get_f64("ok"), Ok(0.0));
+    assert_eq!(group.status().promotion, current);
+}
+
+#[test]
 fn startup_limits_are_shared_by_the_member_and_server_parameters() {
     let parse = |value: &str| {
         Startup::parse(

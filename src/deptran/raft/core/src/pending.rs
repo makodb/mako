@@ -61,13 +61,20 @@ pub struct PendingAppend {
 }
 
 impl PendingAppend {
+    /// Identity of the exact request whose reply can use this slot.
+    pub closed spec fn key(&self) -> (u16,u64,u64,u64,u64) {
+        (self.follower_, self.sent_term_, self.sent_round_, self.sent_prev_index_, self.sent_end_index_)
+    }
+
     // One argument per field: the record is built whole, where the tick
     // decides the send.
     #[allow(clippy::too_many_arguments)]
     // [fix, F23] prev, the send time and the bytes are F23's.
     pub fn new(follower: u16, sent_term: u64, sent_round: u64,
                sent_end_index: u64, has_entries: bool, sent_prev_index: u64,
-               sent_at_us: u64, sent_bytes: u64) -> PendingAppend {
+               sent_at_us: u64, sent_bytes: u64) -> (r: PendingAppend)
+        ensures r.key() == (follower, sent_term, sent_round, sent_prev_index, sent_end_index),
+    {
         PendingAppend {
             follower_: follower,
             sent_term_: sent_term,
@@ -100,13 +107,23 @@ impl PendingTable {
         self.slots_@.len() as int
     }
 
+    pub closed spec fn spec_slot(&self, ordinal: int) -> Option<(u16,u64,u64,u64,u64)> {
+        match self.slots_@[ordinal] {
+            Some(p) => Some(p.key()),
+            None => None,
+        }
+    }
+
     // [M12] The follower an in-flight slot was sent to (0 when empty)
     // (ghost).
-    pub closed spec fn spec_follower(&self, ordinal: int) -> u16 {
-        match self.slots_@[ordinal] {
-            Some(p) => p.follower_,
-            None => 0,
-        }
+    pub open spec fn spec_follower(&self, ordinal: int) -> u16 {
+        match self.spec_slot(ordinal) { Some(key) => key.0, None => 0 }
+    }
+
+    // The last index an in-flight slot's entries reach (0 when empty)
+    // (ghost).
+    pub open spec fn spec_sent_end(&self, ordinal: int) -> u64 {
+        match self.spec_slot(ordinal) { Some(key) => key.4, None => 0 }
     }
 }
 
@@ -157,8 +174,9 @@ impl PendingTable {
         self.slots_.is_empty()
     }
 
-    pub fn occupied(&self, ordinal: usize) -> bool
+    pub fn occupied(&self, ordinal: usize) -> (r: bool)
         requires ordinal < self.spec_len(),
+        ensures r == (self.spec_slot(ordinal as int) is Some),
      {
         self.slots_[ordinal].is_some()
     }
@@ -166,6 +184,9 @@ impl PendingTable {
     pub fn place(&mut self, ordinal: usize, pending: PendingAppend)
         requires ordinal < old(self).spec_len(),
         ensures final(self).spec_len() == old(self).spec_len(),
+            final(self).spec_slot(ordinal as int) == Some(pending.key()),
+            forall|i:int| 0 <= i < old(self).spec_len() && i != ordinal
+                ==> #[trigger] final(self).spec_slot(i) == old(self).spec_slot(i),
      {
         self.slots_[ordinal] = Some(pending);
     }
@@ -173,6 +194,9 @@ impl PendingTable {
     pub fn release(&mut self, ordinal: usize)
         requires ordinal < old(self).spec_len(),
         ensures final(self).spec_len() == old(self).spec_len(),
+            final(self).spec_slot(ordinal as int) == None,
+            forall|i:int| 0 <= i < old(self).spec_len() && i != ordinal
+                ==> #[trigger] final(self).spec_slot(i) == old(self).spec_slot(i),
      {
         self.slots_[ordinal] = None;
     }
@@ -187,8 +211,9 @@ impl PendingTable {
         self.slots_[ordinal].as_ref().unwrap().follower_
     }
 
-    pub fn sent_term(&self, ordinal: usize) -> u64
+    pub fn sent_term(&self, ordinal: usize) -> (r: u64)
         requires ordinal < self.spec_len(),
+        ensures r == match self.spec_slot(ordinal as int) { Some(key) => key.1, None => 0 },
      {
         if self.slots_[ordinal].is_none() {
             return 0;
@@ -196,8 +221,9 @@ impl PendingTable {
         self.slots_[ordinal].as_ref().unwrap().sent_term_
     }
 
-    pub fn sent_round(&self, ordinal: usize) -> u64
+    pub fn sent_round(&self, ordinal: usize) -> (r: u64)
         requires ordinal < self.spec_len(),
+        ensures r == match self.spec_slot(ordinal as int) { Some(key) => key.2, None => 0 },
      {
         if self.slots_[ordinal].is_none() {
             return 0;
@@ -205,8 +231,9 @@ impl PendingTable {
         self.slots_[ordinal].as_ref().unwrap().sent_round_
     }
 
-    pub fn sent_end_index(&self, ordinal: usize) -> u64
+    pub fn sent_end_index(&self, ordinal: usize) -> (r: u64)
         requires ordinal < self.spec_len(),
+        ensures r == self.spec_sent_end(ordinal as int),
      {
         if self.slots_[ordinal].is_none() {
             return 0;
@@ -225,8 +252,9 @@ impl PendingTable {
     }
 
     // [fix, F23] (whole item) The in-flight RPC's prevLogIndex.
-    pub fn sent_prev_index(&self, ordinal: usize) -> u64
+    pub fn sent_prev_index(&self, ordinal: usize) -> (r: u64)
         requires ordinal < self.spec_len(),
+        ensures r == match self.spec_slot(ordinal as int) { Some(key) => key.3, None => 0 },
      {
         if self.slots_[ordinal].is_none() {
             return 0;
@@ -264,6 +292,7 @@ impl PendingTable {
     // never the case once the table holds a window per follower).
     pub fn free_slot(&self) -> (r: usize)
         ensures r <= self.spec_len(),
+            r < self.spec_len() ==> self.spec_slot(r as int) == None,
     {
         let mut i: usize = 0;
         while i < self.slots_.len()

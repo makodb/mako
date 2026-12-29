@@ -555,6 +555,7 @@ fn stopped_raft_replica_replays_its_own_log_and_rejoins() {
     let mut c = config(root);
     c.persistence = None;
     c.replication = Some(mako_runtime::node::ReplicaConfig {
+        promotion: Default::default(),
         directory: root.to_owned(),
         group: 91,
         id: 3,
@@ -695,6 +696,7 @@ fn unfinished_votes_survive_the_first_add_and_the_learners_checkpoint() {
     let added = founder.raft_status().unwrap();
     let me = &added.membership.voters[0];
     second.replication = Some(ReplicaConfig {
+        promotion: Default::default(),
         group: added.group,
         id: 2,
         listen: address,
