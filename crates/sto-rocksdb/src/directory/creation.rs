@@ -199,6 +199,7 @@ impl Database {
         if !self.bootstrap_pending()? {
             return Ok(());
         }
+        self.ensure_import_complete()?;
         let (layout, mut record) = Creation::read(&self.root, true)?;
         if record.id != self.database_id()?
             || (record.journal.is_some() && record.journal != journal)

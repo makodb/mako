@@ -181,7 +181,11 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
                 RocksBlobs::check_rows(&root.join(name), META, BlockLayout::Default)?;
             }
         } else if create && public.join("CURRENT").try_exists()? {
-            RocksBlobs::check_rows(&public, META, BlockLayout::Default)?;
+            check_seed_history(&RocksBlobs::inspect_rows(
+                &public,
+                META,
+                BlockLayout::Default,
+            )?)?;
         }
     }
     if create {
@@ -283,9 +287,21 @@ fn check_private_generation(
     }
     let native = RocksBlobs::inspect_rows(generation, META, layout)?;
     if !native.has_family(META) {
-        return Ok(());
+        return check_seed_history(&native);
     }
     let db = Store::from_native(Arc::new(native))?;
+    // A private generation may contain the unmanaged seed, but neither
+    // journal metadata nor a paged import can precede its publication.
+    let mut logged = false;
+    db.for_each_entry_from(crate::distributed::METADATA, 1, &mut |key, _| {
+        logged = key.starts_with(crate::distributed::METADATA);
+        Ok(false)
+    })?;
+    if logged || db.history_mark().1 != 0 || db.get(crate::distributed::IMPORTING)?.is_some() {
+        return Err(Error::Corruption(
+            "private generation contains journal or import state".into(),
+        ));
+    }
     let Some(format) = db.get(FORMAT)? else {
         if db.get(crate::recovery::DATABASE_ID)?.is_some()
             || db.get(APPLIED)?.is_some()
@@ -537,7 +553,7 @@ pub(crate) fn open(
         sync(&root)?;
         sync(public.parent().unwrap())?;
     }
-    let native = Arc::new(RocksBlobs::open_rows(
+    let native = Arc::new(RocksBlobs::open_rows_with_filter::<crate::row::Collapsed>(
         &generation,
         META,
         durability(durable),
@@ -614,7 +630,22 @@ pub(crate) fn open(
         lock,
     })
 }
+// An unmanaged seed has no log or authenticated mark. Refuse a preexisting
+// native low before creating the controller, then recheck under the writer
+// lease before moving any files or recording ADOPTING.
+fn check_seed_history(native: &RocksBlobs) -> Result<()> {
+    for family in native.row_families(META) {
+        if native.history_low(&family)?.is_some() {
+            return Err(Error::InvalidCommand(
+                "cannot adopt a seed with an unowned history low",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_rows(native: &Arc<RocksBlobs>, tables: &[Table]) -> Result<()> {
+    check_seed_history(native)?;
     let snapshot = native.snapshot()?;
     for table in tables {
         crate::row::visit_seed(&snapshot, &table.name, |_, _| Ok(()))?;

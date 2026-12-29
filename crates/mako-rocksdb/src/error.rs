@@ -12,6 +12,8 @@ pub enum ErrorKind {
     Aborted,
     Incomplete,
     UnknownCommit,
+    /// The read predates the retained history or exceeded its maximum lifetime.
+    SnapshotTooOld,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

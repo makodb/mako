@@ -457,11 +457,15 @@ impl ParticipantEngine for NativeEngine {
                 .fetch_max(request.identity.term, Ordering::AcqRel);
             if request.action != Action::Abort {
                 self.protection = Some(store.protect()?);
-                self.worker
-                    .begin_participant(request.identity.term)
-                    .map_err(engine)?
-                    .retain();
-                self.retained = true;
+                // A fresh historical participant needs the authority
+                // check, but never a RocksDB sequence snapshot.
+                if request.action != Action::SnapshotBegin || !store.local_history() {
+                    self.worker
+                        .begin_participant(request.identity.term)
+                        .map_err(engine)?
+                        .retain();
+                    self.retained = true;
+                }
             }
         }
         self.last_progress = Instant::now();
@@ -471,7 +475,7 @@ impl ParticipantEngine for NativeEngine {
         }
         let historical = matches!(
             request.action,
-            Action::SnapshotGet { .. } | Action::SnapshotScanPage { .. }
+            Action::SnapshotBegin | Action::SnapshotGet { .. } | Action::SnapshotScanPage { .. }
         );
         if !sto_core::protocol::verified::admission::historical_operation(
             self.snapshot_only,
@@ -489,7 +493,22 @@ impl ParticipantEngine for NativeEngine {
                 "snapshot participant is read-only",
             ));
         }
-        self.snapshot_only |= historical;
+        if historical && !self.snapshot_only {
+            if store.local_history() {
+                // Historical reads go through the log. End the unused STO
+                // transaction and its native sequence snapshot before the
+                // lease becomes the only protection against compaction.
+                if self.retained {
+                    self.worker.abort().map_err(engine)?;
+                    self.retained = false;
+                }
+                self.protection
+                    .as_mut()
+                    .expect("executing epoch")
+                    .historical();
+            }
+            self.snapshot_only = true;
+        }
         if let Action::Stage { writes } = &request.action {
             self.wrote = true;
             let limit = if store.journal.durable() {
@@ -509,15 +528,23 @@ impl ParticipantEngine for NativeEngine {
             }
             self.staged_bytes = bytes;
         }
-        let mut participant = self.worker.resume_participant().map_err(engine)?;
-        let result = execute(
-            &store,
-            self.protection.as_ref().expect("executing epoch"),
-            &mut participant,
-            request.identity,
-            &request.action,
-        );
-        participant.retain();
+        let result = {
+            let mut participant = self
+                .retained
+                .then(|| self.worker.resume_participant().map_err(engine))
+                .transpose()?;
+            let result = execute(
+                &store,
+                self.protection.as_ref().expect("executing epoch"),
+                participant.as_mut(),
+                request.identity,
+                &request.action,
+            );
+            if let Some(participant) = participant {
+                participant.retain();
+            }
+            result
+        };
         if result.is_err() {
             self.abort_unprepared()?;
         }
@@ -631,7 +658,9 @@ pub(crate) fn resolve_idle(lane: &mut Lane<NativeEngine>) {
     if engine.last_progress.elapsed() < Duration::from_secs(30) {
         return;
     }
-    if engine.retained && matches!(engine.phase, Phase::Executing | Phase::Locked) {
+    if (engine.retained || engine.snapshot_only)
+        && matches!(engine.phase, Phase::Executing | Phase::Locked)
+    {
         if engine.abort_unprepared().is_ok() {
             lane.finish_external(Outcome::Abort);
         }
@@ -742,20 +771,27 @@ fn decision(
 fn execute(
     store: &Store,
     protection: &Protection,
-    participant: &mut sto::Participant<'_>,
+    participant: Option<&mut sto::Participant<'_>>,
     identity: Identity,
     action: &Action,
 ) -> Result<Value> {
     protection.check()?;
+    let current = || {
+        participant.ok_or_else(|| {
+            Error::new(
+                ErrorCode::Invalid,
+                "snapshot participant has no current transaction",
+            )
+        })
+    };
     match action {
         Action::ScanPage { access, request } => crate::scan::produce(
             store,
             protection,
-            participant,
+            crate::scan::Source::Current(current()?),
             identity,
             access,
             request,
-            None,
         ),
         Action::SnapshotScanPage {
             access,
@@ -764,11 +800,10 @@ fn execute(
         } => crate::scan::produce(
             store,
             protection,
-            participant,
+            crate::scan::Source::History(*timestamp),
             identity,
             access,
             request,
-            Some(*timestamp),
         ),
         Action::SnapshotGet {
             access,
@@ -785,7 +820,7 @@ fn execute(
         Action::Get { access, key } => {
             protection.point(access, key)?;
             let table = store.table(access.table)?;
-            let result = participant.get(&table.tree, key).map_err(engine)?;
+            let result = current()?.get(&table.tree, key).map_err(engine)?;
             Ok(Value::Point {
                 value: result.value,
                 commit_time: result.commit_time,
@@ -798,6 +833,7 @@ fn execute(
             reverse,
             limit,
         } => {
+            let participant = current()?;
             protection.range(access, lower, upper)?;
             let table = store.table(access.table)?;
             let mut lower = lower.clone();
@@ -852,6 +888,7 @@ fn execute(
             Ok(value)
         }
         Action::Stage { writes } => {
+            let participant = current()?;
             for write in writes {
                 protection.point(&write.access, &write.key)?;
                 let table = store.table(write.access.table)?;
@@ -879,7 +916,7 @@ fn execute(
             }
             Ok(Value::Done)
         }
-        Action::Begin => Ok(Value::Done),
+        Action::Begin | Action::SnapshotBegin => Ok(Value::Done),
         Action::Timestamp | Action::Validate | Action::Install { .. } => Err(Error::new(
             ErrorCode::Invalid,
             "use the OCC prepare/decision protocol",

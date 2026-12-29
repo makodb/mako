@@ -103,6 +103,7 @@ fn restart(cfg: &mut Config, path: &Path, masstree: bool) {
         r.create = false;
     }
     cfg.engine = EngineConfig::RocksDb {
+        history: Default::default(),
         directory: path.into(),
         masstree,
     };

@@ -1,7 +1,5 @@
 //! Physical range estimates retain the native generation used to locate a table.
-use crate::{
-    layout::Snapshot, row::Version, Database, Error, MakoTimestamp, Result, MAX_KEY_BYTES,
-};
+use crate::{layout::Snapshot, Database, Error, MakoTimestamp, Result, MAX_KEY_BYTES};
 use std::sync::Arc;
 
 pub struct DiskUsage {
@@ -67,7 +65,8 @@ impl DiskUsage {
                     interrupted = true;
                     return Ok(false);
                 }
-                Version::from_entry(value, MakoTimestamp::MAX, suffix)?;
+                self.snapshot
+                    .decode_entry(value, MakoTimestamp::MAX, suffix)?;
                 // Physical key = raw key, HLC and sequence/type trailer.
                 let occupied = key.len() as u64 + suffix.len() as u64 + 8 + value.len() as u64;
                 remaining = remaining.saturating_sub(occupied);
@@ -82,7 +81,11 @@ impl DiskUsage {
         Self::check_range(start, end)?;
         if start < end {
             let (native, name) = self.snapshot.native_family(self.table)?;
-            native.compact_range_cf(name, start, end)?;
+            if self.snapshot.published_cutoff().is_zero() {
+                native.compact_range_cf(name, start, end)?;
+            } else {
+                native.compact_history_range(name, start, end)?;
+            }
         }
         Ok(())
     }
@@ -102,7 +105,7 @@ impl DiskUsage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, CommitTime, Position, RequestId};
+    use crate::{row::Version, Command, CommitTime, Position, RequestId};
 
     fn version(value: &[u8], n: u64) -> Version<&[u8]> {
         Version {

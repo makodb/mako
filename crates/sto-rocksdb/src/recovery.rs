@@ -114,18 +114,17 @@ impl Evidence {
         distributed: bool,
     ) -> Result<Self> {
         crate::checkpoint::validate_identity(path, group, expected, sync, distributed)?;
-        let evidence = Self::read(
-            RocksBlobs::inspect_rows(path, META, BlockLayout::Default)?,
-            group,
-            sync,
-            distributed,
-        )?;
-        if evidence.position()? != expected {
-            return Err(Error::Corruption(
-                "checkpoint applied position mismatch".into(),
-            ));
-        }
-        Ok(evidence)
+        let rocks = Store::from_native(Arc::new(RocksBlobs::inspect_rows(
+            path,
+            META,
+            BlockLayout::Default,
+        )?))?;
+        crate::checkpoint::validate_contents(&rocks, group, expected, sync, distributed)?;
+        Ok(Self {
+            rocks,
+            #[cfg(feature = "s3-sim")]
+            _temporary: None,
+        })
     }
 
     pub fn database_id(&self) -> Result<[u8; 32]> {
@@ -133,7 +132,7 @@ impl Evidence {
     }
 
     pub fn has_rows(&self) -> Result<bool> {
-        Ok(self.rocks.native.has_rows(META)?)
+        crate::distributed::has_rows(&self.rocks)
     }
 
     pub fn pending_import(&self) -> Result<Option<[u8; 32]>> {
@@ -150,6 +149,14 @@ impl Evidence {
 
     pub fn identity(&self) -> Result<Option<Vec<u8>>> {
         Ok(self.rocks.get(IDENTITY)?)
+    }
+
+    pub fn history_mark(&self) -> crate::history::Mark {
+        self.rocks.history_mark()
+    }
+
+    pub fn history_cutoff(&self) -> crate::MakoTimestamp {
+        self.rocks.cutoff()
     }
 
     pub fn position(&self) -> Result<Position> {

@@ -510,6 +510,7 @@ pub(crate) fn rebuild_dirty(
         member.config.engine = EngineConfig::RocksDb {
             directory: stage.0.join(id.to_string()),
             masstree: false,
+            history: Default::default(),
         };
         member.placement = StoragePlacement::Local;
         let db = sto_rocksdb::Database::create_for_rebuild(

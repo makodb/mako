@@ -44,6 +44,7 @@ fn cycle(raft: bool, masstree: bool, cloud_working: bool) {
     let mut cfg = config(root, raft);
     let data = root.join("data");
     cfg.engine = EngineConfig::RocksDb {
+        history: Default::default(),
         directory: data.clone(),
         masstree,
     };

@@ -1,7 +1,11 @@
 //! Timestamped data families and plain application metadata in one atomic WAL batch.
 //! User keys are passed to RocksDB without the trailing 16-byte timestamp.
 use super::*;
-use std::cmp::Ordering;
+use rocksdb::{
+    compaction_filter::{CompactionFilter, Decision},
+    compaction_filter_factory::{CompactionFilterContext, CompactionFilterFactory},
+};
+use std::{cmp::Ordering, ffi::CStr, marker::PhantomData, time::Duration};
 
 pub type Timestamp = [u8; 16];
 /// The creation intent and every generation must name this same row ordering.
@@ -38,6 +42,36 @@ pub struct Put<'a> {
     pub value: &'a [u8],
 }
 
+/// Only the row codec can recognize a deletion. A previous bottommost
+/// compaction must already have collapsed its history and zeroed the suffix.
+/// A filter consulting the latest database low instead could run in a job
+/// with an *older* low and expose the predecessor of an uncollapsed delete.
+pub trait CollapsedRow: Send + Sync + 'static {
+    fn is_delete(value: &[u8]) -> bool;
+}
+struct Filter<T>(PhantomData<T>);
+impl<T: CollapsedRow> CompactionFilterFactory for Filter<T> {
+    type Filter = Self;
+    fn create(&mut self, _: CompactionFilterContext) -> Self {
+        Self(PhantomData)
+    }
+    fn name(&self) -> &CStr {
+        c"mako.CollapsedRowFactory"
+    }
+}
+impl<T: CollapsedRow> CompactionFilter for Filter<T> {
+    fn filter(&mut self, _: u32, key: &[u8], value: &[u8]) -> Decision {
+        if key.ends_with(&[0; WIDTH]) && T::is_delete(value) {
+            Decision::Remove
+        } else {
+            Decision::Keep
+        }
+    }
+    fn name(&self) -> &CStr {
+        c"mako.CollapsedRow"
+    }
+}
+
 pub(super) fn row_options(layout: BlockLayout) -> Result<Options, BlobError> {
     let mut rows = layout.family_options()?;
     // Four versions fit a sequential skip in both directions. Longer
@@ -51,6 +85,29 @@ pub(super) fn row_options(layout: BlockLayout) -> Result<Options, BlobError> {
         Box::new(compare_raw),
     );
     Ok(rows)
+}
+
+fn install_filter<T: CollapsedRow>(rows: &mut Options, period_seconds: u64) {
+    rows.set_compaction_filter_factory(Filter::<T>(PhantomData));
+    // With only L0 populated, periodic compaction rewrites each file
+    // back into L0. Two overlapping runs could then hide a deleted row
+    // forever. Let the leveled picker merge the pair, including on idle
+    // databases. It can merge within L0 when the base level is large.
+    rows.set_level_zero_file_num_compaction_trigger(2);
+    // Let RocksDB select individual cold SSTs, including the last level.
+    // Revisit files that retained a lease or a just-collapsed marker.
+    rows.set_periodic_compaction_seconds(period_seconds);
+}
+
+/// Leave room for foreground writes between dirty families. The budget
+/// bounds the extra wait for a whole hourly pass even on a busy database.
+fn flush_delay(previous: Option<u64>, current: u64, remaining: &mut Duration) -> Option<Duration> {
+    if remaining.is_zero() || previous.is_none_or(|seq| seq == current) {
+        return None;
+    }
+    let gap = (*remaining).min(Duration::from_millis(100));
+    *remaining -= gap;
+    Some(gap)
 }
 
 fn open_error(cause: rocksdb::Error) -> BlobError {
@@ -114,6 +171,29 @@ impl RocksBlobs {
         layout: BlockLayout,
         create: bool,
     ) -> Result<Self, BlobError> {
+        Self::open_row_families(path, metadata, durability, layout, create, |_| {})
+    }
+
+    pub fn open_rows_with_filter<T: CollapsedRow>(
+        path: &Path,
+        metadata: &str,
+        durability: Durability,
+        layout: BlockLayout,
+        create: bool,
+    ) -> Result<Self, BlobError> {
+        Self::open_row_families(path, metadata, durability, layout, create, |rows| {
+            install_filter::<T>(rows, 24 * 60 * 60);
+        })
+    }
+
+    fn open_row_families(
+        path: &Path,
+        metadata: &str,
+        durability: Durability,
+        layout: BlockLayout,
+        create: bool,
+        install: impl FnOnce(&mut Options),
+    ) -> Result<Self, BlobError> {
         let path = std::path::absolute(path)?;
         let existing = path.join("CURRENT").try_exists()?;
         let (options, write) = Self::open_options(durability, true, create);
@@ -125,7 +205,8 @@ impl RocksBlobs {
             return Err(BlobError::corruption("missing row database".into()));
         };
         let plain = layout.family_options()?;
-        let rows = row_options(layout)?;
+        let mut rows = row_options(layout)?;
+        install(&mut rows);
         let descriptors = descriptors(&families, metadata, &plain, &rows);
         if existing {
             DB::open_cf_with_opts_for_read_only(&options, &path, descriptors.clone(), false)
@@ -143,6 +224,94 @@ impl RocksBlobs {
             #[cfg(feature = "test-hooks")]
             write_batch_observer: None,
         })
+    }
+
+    pub fn history_low(&self, family: &str) -> Result<Option<Timestamp>, BlobError> {
+        let bytes = self
+            .db
+            .get_full_history_ts_low(&self.family(family)?)
+            .map_err(error)?;
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+        bytes
+            .try_into()
+            .map(Some)
+            .map_err(|_| BlobError::corruption("invalid RocksDB history low".into()))
+    }
+
+    pub fn advance_history(&self, family: &str, low: Timestamp) -> Result<(), BlobError> {
+        self.db
+            .increase_full_history_ts_low(&self.family(family)?, low)
+            .map_err(error)
+    }
+
+    pub fn row_families(&self, metadata: &str) -> Vec<String> {
+        self.families
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|n| *n != metadata)
+            .cloned()
+            .collect()
+    }
+
+    /// Drain dirty memtables one at a time. Include metadata so an idle
+    /// family need not keep a shared WAL live. New tables and later writes
+    /// can wait for the next pass. No family lock spans the native wait.
+    pub fn flush_history(&self, metadata: &str) -> Result<(), BlobError> {
+        let mut options = FlushOptions::default();
+        options.set_wait(true);
+        let rows = self.row_families(metadata);
+        let mut start = None;
+        let mut remaining = Duration::from_secs(1);
+        for name in rows.iter().map(String::as_str).chain([metadata]) {
+            let cf = self.family(name)?;
+            if self
+                .db
+                .property_int_value_cf(&cf, rocksdb::properties::NUM_ENTRIES_ACTIVE_MEM_TABLE)
+                .map_err(error)?
+                != Some(0)
+            {
+                let sequence = self.db.latest_sequence_number();
+                start = Some(
+                    if let Some(gap) = flush_delay(start, sequence, &mut remaining) {
+                        std::thread::sleep(gap);
+                        self.db.latest_sequence_number()
+                    } else {
+                        sequence
+                    },
+                );
+                self.db.flush_cf_opt(&cf, &options).map_err(error)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The per-family MANIFEST edits cannot join the application batch.
+    pub fn sync_wal(&self) -> Result<(), BlobError> {
+        self.db.flush_wal(true).map_err(error)
+    }
+
+    /// Revisit cold bottommost files too. The second pass sees the collapsed
+    /// markers produced by the first. Native manual compaction returns void.
+    pub fn compact_history(&self, family: &str) -> Result<(), BlobError> {
+        self.compact_history_bounds(family, None, None)
+    }
+
+    fn compact_history_bounds(
+        &self,
+        family: &str,
+        start: Option<&[u8]>,
+        end: Option<&[u8]>,
+    ) -> Result<(), BlobError> {
+        let cf = self.family(family)?;
+        let mut options = rocksdb::CompactOptions::default();
+        options.set_bottommost_level_compaction(rocksdb::BottommostLevelCompaction::Force);
+        for _ in 0..2 {
+            self.db.compact_range_cf_opt(&cf, start, end, &options);
+        }
+        Ok(())
     }
 
     pub fn ensure_metadata(&self, name: &str, layout: BlockLayout) -> Result<(), BlobError> {
@@ -233,6 +402,21 @@ pub(super) fn history_key(internal: &[u8]) -> Result<(&[u8], &Timestamp), BlobEr
 }
 
 impl Snapshot {
+    /// Request both passes on the same leased generation as the estimate.
+    pub fn compact_history_range(
+        &self,
+        family: &str,
+        start: &[u8],
+        end: &[u8],
+    ) -> Result<(), BlobError> {
+        if start < end {
+            self.lease
+                .borrow_owner()
+                .compact_history_bounds(family, Some(start), Some(end))?;
+        }
+        Ok(())
+    }
+
     pub fn read_at<T>(
         &self,
         family: &str,
@@ -303,6 +487,281 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    struct Tagged;
+    impl CollapsedRow for Tagged {
+        fn is_delete(bytes: &[u8]) -> bool {
+            bytes == b"delete"
+        }
+    }
+
+    #[test]
+    fn idle_periodic_compactions_remove_a_collapsed_marker_and_keep_the_anchor() {
+        let root = std::env::temp_dir().join(format!(
+            "mako-cold-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db = Arc::new(
+            RocksBlobs::open_row_families(
+                &root,
+                "meta",
+                Durability::Sync,
+                BlockLayout::Default,
+                true,
+                |rows| install_filter::<Tagged>(rows, 1),
+            )
+            .unwrap(),
+        );
+        let put = |key, value, t: u128| Put {
+            family: "default",
+            key,
+            value,
+            timestamp: t.to_be_bytes(),
+        };
+        db.write_versioned(
+            &[
+                put(b"a", b"first", 1),
+                put(b"b", b"first", 1),
+                put(b"a", b"delete", 2),
+                put(b"b", b"last", 2),
+            ],
+            "meta",
+            &[],
+        )
+        .unwrap();
+        db.flush().unwrap();
+        db.advance_history("default", 3u128.to_be_bytes()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(45);
+        loop {
+            let mut entries = Vec::new();
+            db.snapshot()
+                .unwrap()
+                .scan_versions::<BlobError>("default", b"", None, |k, v, t| {
+                    entries.push((k.to_vec(), v.to_vec(), t.to_vec()));
+                    Ok(true)
+                })
+                .unwrap();
+            assert!(entries.iter().any(|(k, v, _)| k == b"b" && v == b"last"));
+            if entries.len() == 1 {
+                assert_eq!(entries[0].2, vec![0; WIDTH]);
+                break;
+            }
+            assert!(Instant::now() < deadline, "cold entries: {entries:?}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn idle_separately_flushed_delete_reclaims_both_ssts() {
+        let root = std::env::temp_dir().join(format!(
+            "mako-cold-two-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db = Arc::new(
+            RocksBlobs::open_row_families(
+                &root,
+                "meta",
+                Durability::Sync,
+                BlockLayout::Default,
+                true,
+                |rows| {
+                    install_filter::<Tagged>(rows, 1);
+                    // Observe both flushes before letting the picker run.
+                    rows.set_disable_auto_compactions(true);
+                },
+            )
+            .unwrap(),
+        );
+        for (t, value) in [(10u128, b"old".as_slice()), (20, b"delete")] {
+            db.write_versioned(
+                &[Put {
+                    family: "default",
+                    key: b"k",
+                    value,
+                    timestamp: t.to_be_bytes(),
+                }],
+                "meta",
+                &[],
+            )
+            .unwrap();
+            db.advance_history("default", (t + 1).to_be_bytes())
+                .unwrap();
+            db.flush().unwrap();
+        }
+        let files = || {
+            db.db
+                .live_files()
+                .unwrap()
+                .into_iter()
+                .map(|f| (f.name, f.level, f.num_entries))
+                .collect::<Vec<_>>()
+        };
+        let initial = files();
+        assert_eq!(initial.len(), 2);
+        assert!(initial
+            .iter()
+            .all(|(_, level, entries)| (*level, *entries) == (0, 1)));
+        let versions = || {
+            let mut entries = Vec::new();
+            db.snapshot()
+                .unwrap()
+                .scan_versions::<BlobError>("default", b"", None, |k, v, t| {
+                    assert_eq!(k, b"k");
+                    entries.push((v.to_vec(), u128::from_be_bytes(t.try_into().unwrap())));
+                    Ok(true)
+                })
+                .unwrap();
+            entries
+        };
+        assert_eq!(
+            versions(),
+            [(b"delete".to_vec(), 20), (b"old".to_vec(), 10)]
+        );
+        db.db
+            .set_options_cf(
+                &db.family("default").unwrap(),
+                &[("disable_auto_compactions", "false")],
+            )
+            .unwrap();
+
+        // No more writes or manual compaction. Check physical entries and
+        // live files, since the absence observed via Get alone proves neither.
+        let deadline = Instant::now() + Duration::from_secs(45);
+        let mut previous = initial;
+        let mut changes = 0;
+        loop {
+            let entries = versions();
+            let live = files();
+            if live != previous {
+                changes += 1;
+                previous = live;
+            }
+            if entries.is_empty() && previous.is_empty() {
+                break;
+            }
+            assert!(entries.first().is_none_or(|(v, _)| v == b"delete"));
+            assert!(
+                Instant::now() < deadline,
+                "after {changes} file changes: {previous:?}, entries {entries:?}"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hourly_flush_only_pauses_for_foreground_writes_with_one_budget_per_pass() {
+        let mut budget = Duration::from_secs(1);
+        assert_eq!(flush_delay(None, 100, &mut budget), None);
+        for _ in 0..32 {
+            assert_eq!(flush_delay(Some(100), 100, &mut budget), None);
+        }
+        assert_eq!(budget, Duration::from_secs(1));
+        let pauses: Vec<_> = (100..132)
+            .filter_map(|seq| flush_delay(Some(seq), seq + 1, &mut budget))
+            .collect();
+        assert_eq!(pauses, [Duration::from_millis(100); 10]);
+        assert_eq!(budget, Duration::ZERO);
+    }
+
+    #[test]
+    fn two_tiny_overlapping_flushes_leave_the_large_base_file_alone() {
+        let root = std::env::temp_dir().join(format!(
+            "mako-large-base-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db = RocksBlobs::open_rows_with_filter::<Tagged>(
+            &root,
+            "meta",
+            Durability::Sync,
+            BlockLayout::Default,
+            true,
+        )
+        .unwrap();
+        let keys: Vec<_> = (0..1024u32).map(u32::to_be_bytes).collect();
+        let mut bytes = vec![0; keys.len() * 2048];
+        let mut word = 12345u64;
+        for chunk in bytes.chunks_exact_mut(8) {
+            word ^= word << 13;
+            word ^= word >> 7;
+            word ^= word << 17;
+            chunk.copy_from_slice(&word.to_be_bytes());
+        }
+        let puts: Vec<_> = keys
+            .iter()
+            .zip(bytes.chunks_exact(2048))
+            .map(|(key, value)| Put {
+                family: "default",
+                key,
+                value,
+                timestamp: 1u128.to_be_bytes(),
+            })
+            .collect();
+        db.write_versioned(&puts, "meta", &[]).unwrap();
+        db.flush().unwrap();
+        // Build the base. All compactions after this point are automatic.
+        db.compact_history("default").unwrap();
+        let files = db.db.live_files().unwrap();
+        assert_eq!(files.len(), 1, "{files:?}");
+        let base = &files[0];
+        assert!(base.size > 1024 * 1024 && base.level > 0, "{base:?}");
+        for (t, value) in [(10u128, b"old".as_slice()), (20, b"delete")] {
+            db.write_versioned(
+                &[Put {
+                    family: "default",
+                    key: &keys[512],
+                    value,
+                    timestamp: t.to_be_bytes(),
+                }],
+                "meta",
+                &[],
+            )
+            .unwrap();
+            db.advance_history("default", (t + 1).to_be_bytes())
+                .unwrap();
+            db.flush().unwrap();
+        }
+        let mut wait = rocksdb::WaitForCompactOptions::default();
+        wait.set_timeout(45_000_000);
+        db.db.wait_for_compact(&wait).unwrap();
+        let files = db.db.live_files().unwrap();
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert!(
+            files
+                .iter()
+                .any(|f| f.name == base.name && f.size == base.size),
+            "{files:?}"
+        );
+        let tiny = files.iter().find(|f| f.level == 0).unwrap();
+        assert!(tiny.size < base.size / 20, "{files:?}");
+        eprintln!(
+            "unchanged base {} bytes, merged L0 {} bytes",
+            base.size, tiny.size
+        );
+        db.read_at("default", &keys[512], 21u128.to_be_bytes(), |v| {
+            assert_eq!(v, Some(b"delete".as_slice()));
+        })
+        .unwrap();
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn timestamp_comparator_handles_raw_and_suffixed_binary_keys() {

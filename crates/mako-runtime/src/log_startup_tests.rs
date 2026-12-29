@@ -46,8 +46,13 @@ fn pending_async_creation_resumes_with_create_disabled() {
     use std::{os::unix::process::ExitStatusExt, process::Command};
     const ROOT: &str = "MAKO_PENDING_ASYNC_TEST";
     let open = |root: &Path, create| {
+        let window = if std::env::var_os(ROOT).is_some() {
+            17
+        } else {
+            0
+        };
         RunningNode::start(serde_json::from_value(serde_json::json!({
-            "engine": {"kind":"rocksdb", "directory":root.join("data")},
+            "engine": {"kind":"rocksdb", "directory":root.join("data"), "history":{"window":window}},
             "persistence": {"directory":root, "create":create, "sync_writes":false},
             "owner":0, "nodes":1, "listen":"127.0.0.1:0",
             "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
@@ -119,7 +124,11 @@ fn pending_async_creation_resumes_with_create_disabled() {
             assert_eq!(before, (files(root), files(other.path())));
         }
     }
-    drop(open(root, false).unwrap());
+    let node = open(root, false).unwrap();
+    let status = node.store.log.history(None).unwrap();
+    assert_eq!(status.window, wire::HistoryWindow::Seconds(0));
+    assert!(status.cutoff.is_zero());
+    drop(node);
     assert!(!root.join("data.mako/ADOPTING").exists());
     std::fs::rename(root.join("log"), root.join("saved")).unwrap();
     assert_eq!(open(root, true).err().unwrap().code, ErrorCode::Corruption);
@@ -757,6 +766,88 @@ fn fail_second_listener(accelerated: bool) {
 #[test]
 fn failed_listener_waits_for_replica_table_worker() {
     fail_second_listener(false);
+}
+
+#[test]
+fn failed_listener_cannot_start_cleanup_before_serving() {
+    use crate::node::{Config, RunningNode};
+    use sto_core::clock::MakoTimestamp;
+    let dir = tempfile::tempdir().unwrap();
+    let config = |create, listen: &str, window: wire::HistoryWindow| -> Config {
+        serde_json::from_value(serde_json::json!({
+            "engine":{"kind":"rocksdb","directory":dir.path().join("data"),"history":{"window":window}},
+            "persistence":{"directory":dir.path(),"create":create,"sync_writes":true},
+            "owner":0,"nodes":1,"listen":listen,
+            "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
+        }))
+        .unwrap()
+    };
+    let (position, clock) = {
+        let node =
+            RunningNode::start(config(true, "127.0.0.1:0", wire::HistoryWindow::KeepAll)).unwrap();
+        let mut worker = node.store.database.worker().unwrap();
+        crate::client::Client::new(
+            node.network.clone(),
+            Default::default(),
+            wire::Stream { node: 0, worker: 1 },
+            0,
+            Duration::from_secs(5),
+        )
+        .unwrap()
+        .run(node.store.clone(), &mut worker, |tx| {
+            tx.mutate_routed(
+                &node.schema,
+                wire::TableKey {
+                    table: 1,
+                    warehouse: 0,
+                },
+                wire::Mutation::Put,
+                b"key",
+                b"value",
+            )
+        })
+        .unwrap();
+        let data = node.store.database.persistent().unwrap();
+        (data.position().unwrap(), data.history_clock().unwrap())
+    };
+    assert!(!clock.is_zero());
+    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = occupied.local_addr().unwrap().to_string();
+    let retry = config(false, &address, wire::HistoryWindow::Seconds(0));
+    BEFORE_LISTENER.set(Some(Box::new(move |store| {
+        let data = store.database.persistent().unwrap();
+        assert!(!data.bootstrap_pending().unwrap());
+        assert_eq!(
+            store.log.history(None).unwrap().window,
+            wire::HistoryWindow::Seconds(0)
+        );
+        // A real poll would propose a cutoff for the row waiting above.
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(data.history_mark(), (MakoTimestamp::ZERO, 0));
+        assert_eq!(data.position().unwrap(), position);
+    })));
+    let error = RunningNode::start(retry.clone())
+        .err()
+        .expect("occupied port");
+    assert_eq!(error.code, ErrorCode::Transport, "{error}");
+    assert!(BEFORE_LISTENER.take().is_none());
+    drop(occupied);
+
+    // The failed opener must release both leases and leave the row for
+    // the successful opener's first collector tick.
+    BEFORE_LISTENER.set(Some(Box::new(move |store| {
+        let data = store.database.persistent().unwrap();
+        assert_eq!(data.position().unwrap(), position);
+        assert_eq!(data.history_mark(), (MakoTimestamp::ZERO, 0));
+    })));
+    let node = RunningNode::start(retry).unwrap();
+    let data = node.store.database.persistent().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while data.history_mark().0 < clock {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(data.position().unwrap().index > position.index);
 }
 
 #[cfg(feature = "masstree-engine")]

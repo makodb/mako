@@ -245,6 +245,7 @@ fn config(
     let mut cfg = Config {
         manager: None,
         engine: EngineConfig::RocksDb {
+            history: Default::default(),
             directory: directory.join("data"),
             masstree,
         },
@@ -362,7 +363,10 @@ fn peer_child() {
             .unwrap();
         let id = tx.transaction_id().unwrap();
         tx.commit().unwrap();
-        std::fs::write(ready, serde_json::to_vec(&id).unwrap()).unwrap();
+        // The parent reads the ID and kills us as soon as ready exists.
+        let writing = Path::new(&ready).with_extension("writing");
+        std::fs::write(&writing, serde_json::to_vec(&id).unwrap()).unwrap();
+        std::fs::rename(writing, ready).unwrap();
         loop {
             std::thread::park();
         }
@@ -450,6 +454,7 @@ fn crash_payload(masstree: bool, raft: bool, large: bool) {
     let id: TransactionId = serde_json::from_slice(&std::fs::read(&peer.ready).unwrap()).unwrap();
     drop(peer);
     cfg.engine = EngineConfig::RocksDb {
+        history: Default::default(),
         directory: root.0.join("node-0/data"),
         masstree: false,
     };
@@ -528,7 +533,7 @@ fn migration_values(adopt: bool, large: bool) {
             unreachable!()
         };
         std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
-        let raw = layout::create(directory);
+        let raw = layout::create(directory, &["default", "other"]);
         layout::seed(&raw, "default", b"a", &stays);
         layout::seed(&raw, "default", b"z", &moves);
     }
@@ -673,6 +678,7 @@ fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
         );
         let directory = root.0.join(format!("replica-{i}"));
         cfg.engine = EngineConfig::RocksDb {
+            history: Default::default(),
             directory: directory.join("data"),
             masstree,
         };
@@ -742,7 +748,7 @@ fn native_fixture(path: &Path) {
 }
 
 fn fixture_with_value(path: &Path, value: &[u8]) {
-    let db = layout::create(path);
+    let db = layout::create(path, &["default", "other"]);
     layout::seed(&db, "default", b"", b"empty");
     layout::seed(&db, "default", b"a\0\xff", value);
     layout::seed(&db, "other", b"a\0\xff", b"second family");
@@ -845,6 +851,7 @@ fn adopted_reopen(raft: bool) {
         fixture_with_value(&other, b"different seed");
         let mut wrong = cfg.clone();
         wrong.engine = EngineConfig::RocksDb {
+            history: Default::default(),
             directory: other,
             masstree: false,
         };
@@ -1257,4 +1264,289 @@ fn paged_raw(masstree: bool) {
         db.property_int_value("mako.nonexistent.property").unwrap(),
         None
     );
+}
+
+fn wait_history(
+    db: &DB,
+    reached: impl Fn(mako_rocksdb::HistoryStatus) -> bool,
+) -> mako_rocksdb::HistoryStatus {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let s = db.history_status().unwrap();
+        if reached(s) {
+            return s;
+        }
+        assert!(Instant::now() < end, "history did not advance: {s:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn history_live_settings_protect_cloned_options_and_persist_the_cutoff() {
+    use mako_rocksdb::{HistoryLimit, HistoryWindow, MakoTimestamp};
+    let root = Directory::new();
+    let db = open(&root.0, false);
+    let status = db.history_status().unwrap();
+    assert_eq!(status.window, HistoryWindow::Seconds(300));
+    assert_eq!(status.max_snapshot_age_seconds, 600);
+    assert_eq!(status.cutoff, MakoTimestamp::ZERO);
+    db.set_history_window(HistoryWindow::KeepAll).unwrap();
+    db.set_max_snapshot_age_seconds(3 * 3600).unwrap();
+    let before = db.snapshot().timestamp().unwrap();
+    db.put(b"k", b"first").unwrap();
+    let snap = db.snapshot();
+    let at = snap.timestamp().unwrap();
+    let mut opt = ReadOptions::default();
+    opt.set_snapshot(&snap);
+    let copy = opt.clone();
+    drop(opt);
+    drop(snap);
+    db.put(b"k", b"second").unwrap();
+    db.put(b"x", b"other").unwrap();
+    db.delete(b"k").unwrap();
+    assert_eq!(db.snapshot_at(before).unwrap().get(b"k").unwrap(), None);
+    assert_eq!(db.history_status().unwrap().held_by, HistoryLimit::KeepAll);
+    db.set_history_window(HistoryWindow::Seconds(0)).unwrap();
+    let status = wait_history(&db, |s| s.cutoff >= at);
+    assert_eq!(status.cutoff, at);
+    assert_eq!(status.oldest_snapshot, Some(at));
+    assert_eq!(status.held_by, HistoryLimit::OpenSnapshot);
+    assert_eq!(status.open_snapshots, 1);
+    assert_eq!(db.get_opt(b"k", &copy).unwrap(), Some(b"first".to_vec()));
+    let newer = db.snapshot();
+    let second = newer.timestamp().unwrap();
+    db.put(b"y", b"after both").unwrap();
+    // Register the older boundary last. Insertion order is not HLC order.
+    let same = db.snapshot_at(at).unwrap();
+    drop(copy);
+    let status = db.history_status().unwrap();
+    assert_eq!(status.open_snapshots, 2);
+    assert_eq!(status.oldest_snapshot, Some(at));
+    assert_eq!(same.get(b"k").unwrap(), Some(b"first".to_vec()));
+    assert_eq!(same.get(b"x").unwrap(), None);
+    assert!(matches!(db.snapshot_at(before), Err(e) if e.kind() == ErrorKind::SnapshotTooOld));
+    for invalid in [MakoTimestamp::ZERO, MakoTimestamp::MAX] {
+        assert!(
+            matches!(db.snapshot_at(invalid), Err(e) if e.kind() == ErrorKind::InvalidArgument)
+        );
+    }
+    drop(same);
+    let status = wait_history(&db, |s| s.cutoff >= second);
+    assert_eq!(status.cutoff, second);
+    assert_eq!(status.oldest_snapshot, Some(second));
+    assert_eq!(newer.get(b"y").unwrap(), None);
+    drop(newer);
+    let cut = wait_history(&db, |s| s.cutoff > second).cutoff;
+    assert_eq!(db.history_status().unwrap().open_snapshots, 0);
+    db.set_history_window(HistoryWindow::KeepAll).unwrap();
+    assert!(matches!(db.snapshot_at(at), Err(e) if e.kind() == ErrorKind::SnapshotTooOld));
+    assert_eq!(db.snapshot_at(cut).unwrap().get(b"k").unwrap(), None);
+    db.put(b"k", b"reborn").unwrap();
+    drop(db);
+    let db = open(&root.0, false);
+    let status = db.history_status().unwrap();
+    assert_eq!(status.cutoff, cut);
+    assert_eq!(status.window, HistoryWindow::KeepAll);
+    assert_eq!(status.max_snapshot_age_seconds, 10800);
+    assert_eq!(db.get(b"k").unwrap(), Some(b"reborn".to_vec()));
+    assert_eq!(db.snapshot_at(cut).unwrap().get(b"k").unwrap(), None);
+    assert!(matches!(db.snapshot_at(at), Err(e) if e.kind() == ErrorKind::SnapshotTooOld));
+}
+
+#[test]
+fn history_expiry_revokes_buffered_iterators_and_idle_snapshots() {
+    use mako_rocksdb::HistoryWindow;
+    let root = Directory::new();
+    let mut opts = options(false);
+    opts.set_history_window(HistoryWindow::Seconds(0));
+    opts.set_max_snapshot_age_seconds(3600);
+    let db = DB::open(&opts, &root.0).unwrap();
+    assert_eq!(db.history_status().unwrap().max_snapshot_age_seconds, 3600);
+    let mut writes = WriteBatch::default();
+    for n in 0..256u32 {
+        writes.put(n.to_be_bytes(), n.to_be_bytes());
+    }
+    db.write(writes).unwrap();
+    let snap = db.snapshot();
+    let at = snap.timestamp().unwrap();
+    let mut raw = snap.raw_iterator();
+    let mut buffered = snap.iterator(IteratorMode::End);
+    let mut before_eof = snap.iterator(IteratorMode::Start);
+    let upper = before_eof.size_hint().1.unwrap();
+    for n in 0..256u32 {
+        assert_eq!(
+            before_eof.next().unwrap().unwrap().0.as_ref(),
+            &n.to_be_bytes()
+        );
+    }
+    assert_eq!(
+        buffered.next().unwrap().unwrap().0.as_ref(),
+        &255u32.to_be_bytes()
+    );
+    raw.seek_to_first();
+    assert_eq!(raw.key(), Some(0u32.to_be_bytes().as_slice()));
+    db.delete(0u32.to_be_bytes()).unwrap();
+    wait_history(&db, |s| {
+        s.cutoff == at && s.oldest_snapshot_age_seconds >= Some(1)
+    });
+    let batch = snap.multi_get((0..2u32).map(|n| {
+        if n == 1 {
+            db.set_max_snapshot_age_seconds(1).unwrap();
+            db.set_max_snapshot_age_seconds(7200).unwrap();
+        }
+        n.to_be_bytes()
+    }));
+    assert_eq!(batch.len(), 2);
+    assert!(batch
+        .into_iter()
+        .all(|r| r.unwrap_err().kind() == ErrorKind::SnapshotTooOld));
+    wait_history(&db, |s| s.open_snapshots == 0 && s.cutoff > at);
+    assert_eq!(
+        snap.timestamp().unwrap_err().kind(),
+        ErrorKind::SnapshotTooOld
+    );
+    assert_eq!(
+        snap.get(b"missing").unwrap_err().kind(),
+        ErrorKind::SnapshotTooOld
+    );
+    assert_eq!(
+        buffered.next().unwrap().unwrap_err().kind(),
+        ErrorKind::SnapshotTooOld
+    );
+    assert!(buffered.next().is_none());
+    assert_eq!(
+        before_eof.next().unwrap().unwrap_err().kind(),
+        ErrorKind::SnapshotTooOld
+    );
+    assert!(upper >= 257);
+    assert!(before_eof.next().is_none());
+    assert!(!raw.valid());
+    assert_eq!(raw.key(), None);
+    raw.next();
+    assert_eq!(raw.item(), None);
+    assert_eq!(raw.status().unwrap_err().kind(), ErrorKind::SnapshotTooOld);
+    raw.seek_to_last();
+    assert_eq!(raw.status().unwrap_err().kind(), ErrorKind::SnapshotTooOld);
+    assert_eq!(db.get(0u32.to_be_bytes()).unwrap(), None);
+    assert_eq!(
+        db.set_max_snapshot_age_seconds(0).unwrap_err().kind(),
+        ErrorKind::InvalidArgument
+    );
+}
+
+#[test]
+fn history_window_rejected_for_several_shards_before_creating_a_database() {
+    use mako_rocksdb::HistoryWindow;
+    let root = Directory::new();
+    let peers = addresses(2)
+        .into_iter()
+        .enumerate()
+        .map(|(i, a)| (i as u32, a))
+        .collect();
+    let mut cfg = config(&root.0, 0, &peers, false, false);
+    for window in [
+        HistoryWindow::Seconds(0),
+        HistoryWindow::Seconds(300),
+        HistoryWindow::KeepAll,
+    ] {
+        let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
+            unreachable!()
+        };
+        history.window = Some(window);
+        let e = DB::open_config(cfg.clone())
+            .err()
+            .expect("refuse explicit window");
+        assert_eq!(e.kind(), ErrorKind::InvalidArgument);
+        assert!(e.to_string().contains("several shards"), "{e}");
+        assert_eq!(std::fs::read_dir(&root.0).unwrap().count(), 0);
+    }
+    let db = open_config(config(&root.0, 0, &peers, false, false));
+    assert_eq!(db.history_status().unwrap().window, HistoryWindow::KeepAll);
+    assert_eq!(
+        db.set_history_window(HistoryWindow::Seconds(1))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidArgument
+    );
+    db.set_max_snapshot_age_seconds(3600).unwrap();
+    assert_eq!(db.history_status().unwrap().max_snapshot_age_seconds, 3600);
+}
+
+#[test]
+fn a_positive_window_advances_after_an_idle_snapshot_expires() {
+    use mako_rocksdb::HistoryWindow;
+    let root = Directory::new();
+    let mut opts = options(false);
+    opts.set_history_window(HistoryWindow::Seconds(1));
+    opts.set_max_snapshot_age_seconds(3);
+    let db = DB::open(&opts, &root.0).unwrap();
+    db.put(b"key", b"old").unwrap();
+    let started = Instant::now();
+    let at = db.snapshot().timestamp().unwrap();
+    let idle = db.snapshot_at(at).unwrap();
+    db.put(b"key", b"new").unwrap();
+    assert_eq!(idle.get(b"key").unwrap(), Some(b"old".to_vec()));
+    // No live reconfiguration, writes or status polls are needed to
+    // release a forgotten lease and make even cold data eligible.
+    std::thread::sleep(Duration::from_secs(4));
+    let status = wait_history(&db, |s| s.cutoff > at);
+    assert!(started.elapsed() >= Duration::from_secs(3));
+    assert_eq!(status.open_snapshots, 0);
+    assert_eq!(status.oldest_snapshot, None);
+    db.set_max_snapshot_age_seconds(7200).unwrap();
+    assert_eq!(
+        idle.get(b"key").unwrap_err().kind(),
+        ErrorKind::SnapshotTooOld
+    );
+    assert!(matches!(db.snapshot_at(at), Err(e) if e.kind() == ErrorKind::SnapshotTooOld));
+    assert_eq!(db.get(b"key").unwrap(), Some(b"new".to_vec()));
+}
+
+#[test]
+fn zero_window_releases_history_under_overlapping_writers() {
+    use mako_rocksdb::HistoryWindow;
+    use std::sync::{atomic::AtomicBool, Barrier};
+    let root = Directory::new();
+    let mut opts = options(false);
+    opts.set_history_window(HistoryWindow::Seconds(0));
+    opts.set_max_transactions(4);
+    let db = DB::open(&opts, &root.0).unwrap();
+    let start = Barrier::new(5);
+    let stop = AtomicBool::new(false);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    std::thread::scope(|scope| {
+        let writers: Vec<_> = (0..4u8)
+            .map(|id| {
+                let (db, start, stop) = (&db, &start, &stop);
+                scope.spawn(move || {
+                    let mut n = 0u64;
+                    start.wait();
+                    while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
+                        n += 1;
+                        db.put([id], n.to_be_bytes()).unwrap();
+                    }
+                    (id, n)
+                })
+            })
+            .collect();
+        start.wait();
+        let mut last = db.history_status().unwrap().cutoff;
+        let mut advances = 0;
+        while advances < 2 && Instant::now() < deadline {
+            let status = db.history_status().unwrap();
+            assert!(status.cutoff >= last);
+            if last < status.cutoff {
+                advances += 1;
+                last = status.cutoff;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        stop.store(true, Ordering::Release);
+        assert_eq!(advances, 2, "cutoff stalled while clients kept writing");
+        for writer in writers {
+            let (key, n) = writer.join().unwrap();
+            assert!(n > 1);
+            assert_eq!(db.get([key]).unwrap(), Some(n.to_be_bytes().to_vec()));
+        }
+    });
 }

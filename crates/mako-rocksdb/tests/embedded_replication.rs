@@ -1,5 +1,8 @@
 //! Every child is an application linking the public DB API, not mako_node.
-use mako_rocksdb::{MembershipChange, Options, ReplicaPeer, ReplicationOptions, DB};
+use mako_rocksdb::{
+    HistoryOptions, HistoryStatus, HistoryWindow, MakoTimestamp, MembershipChange, Options,
+    ReplicaPeer, ReplicationOptions, DB,
+};
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -23,6 +26,14 @@ fn linked_replica_child() {
         serde_json::from_str(&std::env::var("MAKO_EMBEDDED_PORTS").unwrap()).unwrap();
     let mut options = Options::default();
     options.create_if_missing(true);
+    let history: HistoryOptions =
+        serde_json::from_str(&std::env::var("MAKO_EMBEDDED_HISTORY").unwrap()).unwrap();
+    if let Some(window) = history.window {
+        options.set_history_window(window);
+    }
+    if let Some(age) = history.max_snapshot_age_seconds {
+        options.set_max_snapshot_age_seconds(age);
+    }
     options
         .set_replication(ReplicationOptions {
             group_id: 87001,
@@ -59,6 +70,29 @@ fn linked_replica_child() {
                         "applied": s.applied_index, "membership": s.membership_index,
                         "voters": s.voters, "learners": s.learners, "removed": s.removed}),
                     Err(e) => json!({"ok": false, "error": e.to_string()}),
+                }
+            }
+            "history" => serde_json::to_value(db.history_status().unwrap()).unwrap(),
+            "set_history" => {
+                let options = serde_json::from_value(request["value"].clone()).unwrap();
+                match db.set_history(options) {
+                    Ok(status) => serde_json::to_value(status).unwrap(),
+                    Err(e) => json!({"error":format!("{:?}", e.kind())}),
+                }
+            }
+            "window" => {
+                let window = serde_json::from_value(request["value"].clone()).unwrap();
+                json!({"ok": db.set_history_window(window).is_ok()})
+            }
+            "capture" => serde_json::to_value(db.snapshot().timestamp().unwrap()).unwrap(),
+            "at" => {
+                let at = serde_json::from_value(request["at"].clone()).unwrap();
+                match db
+                    .snapshot_at(at)
+                    .and_then(|snapshot| snapshot.get(b"left"))
+                {
+                    Ok(value) => json!({"value":value}),
+                    Err(e) => json!({"error":format!("{:?}", e.kind())}),
                 }
             }
             "admission" => {
@@ -142,12 +176,19 @@ struct Application {
 }
 impl Application {
     fn start(root: &Path, id: usize, ports: &[u16]) -> Self {
+        Self::with_history(root, id, ports, HistoryOptions::default())
+    }
+    fn with_history(root: &Path, id: usize, ports: &[u16], history: HistoryOptions) -> Self {
         let log_path = root.join(format!("replica-{id}.stderr"));
         let log = std::fs::File::create(&log_path).unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "linked_replica_child", "--nocapture"])
             .env("MAKO_EMBEDDED_PATH", root.join(format!("db-{id}")))
             .env("MAKO_EMBEDDED_ID", id.to_string())
+            .env(
+                "MAKO_EMBEDDED_HISTORY",
+                serde_json::to_string(&history).unwrap(),
+            )
             .env("MAKO_EMBEDDED_PORTS", serde_json::to_string(ports).unwrap())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -178,6 +219,12 @@ impl Application {
         };
         assert_eq!(app.receive()["opened"], true, "logs: {}", root.display());
         app
+    }
+    fn history(&mut self) -> HistoryStatus {
+        serde_json::from_value(self.request(json!({"command":"history"}))).unwrap()
+    }
+    fn set_history(&mut self, value: Value) -> Value {
+        self.request(json!({"command":"set_history","value":value}))
     }
     fn receive(&mut self) -> Value {
         let line = self.output.recv_timeout(TIMEOUT).unwrap_or_else(|e| {
@@ -243,8 +290,7 @@ fn member(app: &mut Application, action: &str, id: u16) {
     }
 }
 
-#[test]
-fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
+fn replica_addresses() -> (PathBuf, Vec<u16>) {
     let root: PathBuf = std::env::temp_dir().join(format!(
         "mako-embedded-{}-{}",
         std::process::id(),
@@ -264,7 +310,12 @@ fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
         .iter()
         .map(|s| s.local_addr().unwrap().port())
         .collect();
-    drop(sockets);
+    (root, ports)
+}
+
+#[test]
+fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
+    let (root, ports) = replica_addresses();
     let mut apps: Vec<Option<Application>> = vec![None, None, None, None];
     apps[0] = Some(Application::start(&root, 1, &ports));
     let initial = apps[0]
@@ -359,4 +410,315 @@ fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
     assert_eq!(read["right"], read["left"]);
     drop(apps);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Go through SRPC as well as the public in-process handle. A follower
+/// without a valid stream must still distinguish expiry from a redirect.
+fn expired_requests(
+    ports: &[u16],
+    leader: usize,
+    at: mako_rocksdb::MakoTimestamp,
+    cut: mako_rocksdb::MakoTimestamp,
+) {
+    use mako_runtime::{
+        rpc::Network,
+        wire::{self, Action, Message, Reply},
+    };
+    use mako_sharding::{
+        full_scan_core as scan,
+        types::{Grant, TxnId, NO_SNAPSHOT},
+    };
+    let network = Network::default();
+    let stream = wire::Stream { node: 0, worker: 3 };
+    let call = |idx: usize, msg| {
+        network
+            .call(&format!("127.0.0.1:{}", ports[2 * idx + 1]), msg, TIMEOUT)
+            .unwrap()
+    };
+    let Reply::OpenStream(Ok(incarnation)) =
+        call(leader, Message::OpenStream { stream, nonce: 717 })
+    else {
+        panic!("leader failed to open the participant stream");
+    };
+    let access = wire::Access {
+        table: wire::TableKey {
+            table: 1,
+            warehouse: 0,
+        },
+        route: None,
+    };
+    let get = |timestamp| Action::SnapshotGet {
+        access: access.clone(),
+        key: b"left".to_vec(),
+        timestamp,
+    };
+    let message = |attempt, sequence, action| {
+        Message::Participant(wire::Request {
+            stream,
+            identity: wire::Identity {
+                incarnation,
+                attempt,
+                sequence,
+                // Match the public facade's stream term (independent of Raft).
+                term: 0,
+            },
+            action,
+        })
+    };
+    for attempt in 1..=3 {
+        let action = if attempt == 1 {
+            get(at)
+        } else {
+            let page = scan::BoundRequest {
+                identity: scan::ScanIdentity {
+                    transaction: TxnId {
+                        client: incarnation,
+                        sequence: attempt,
+                    },
+                    grant: Grant {
+                        owner: 0,
+                        ownership_version: 0,
+                    },
+                    snapshot_version: NO_SNAPSHOT,
+                    table: 1,
+                    fixed_coordinate: false,
+                    coordinate: vec![],
+                },
+                bounds: scan::Request {
+                    lo: vec![],
+                    hi: None,
+                    cursor: None,
+                    reverse: attempt == 3,
+                },
+            };
+            let mut request = vec![0; 84];
+            let len = page.encode(&mut request).unwrap();
+            request.truncate(len);
+            Action::SnapshotScanPage {
+                access: access.clone(),
+                request,
+                timestamp: at,
+            }
+        };
+        let expired = message(attempt, 1, action);
+        for idx in 0..3 {
+            let response = call(idx, expired.clone());
+            let err = match response {
+                Reply::Error(e) if idx != leader => e,
+                Reply::Participant(r) if idx == leader => r.result.unwrap_err(),
+                other => panic!("unexpected history response {other:?}"),
+            };
+            assert_eq!(err.code, wire::ErrorCode::SnapshotTooOld, "{err:?}");
+        }
+    }
+    // The expired reads terminated their attempts without poisoning the lane.
+    let response = call(leader, message(4, 1, get(cut)));
+    assert!(
+        matches!(&response, Reply::Participant(r)
+        if matches!(&r.result, Ok(wire::Value::Point { value: Some(v), .. }) if v == b"new")),
+        "{response:?}"
+    );
+    assert!(matches!(call(leader, message(4, 2, Action::Abort)),
+        Reply::Participant(r) if r.result == Ok(wire::Value::Done)));
+}
+
+fn catch_up(apps: &mut [Option<Application>], after: MakoTimestamp) -> MakoTimestamp {
+    let end = Instant::now() + TIMEOUT;
+    loop {
+        let observed: Vec<_> = apps
+            .iter_mut()
+            .flatten()
+            .map(|app| {
+                let status = app.request(json!({"command":"history"}));
+                let cutoff: MakoTimestamp =
+                    serde_json::from_value(status["cutoff"].clone()).unwrap();
+                (status["window"].clone(), cutoff)
+            })
+            .collect();
+        let latest = observed[0].1;
+        if latest > after
+            && observed
+                .iter()
+                .all(|(window, c)| *window == 0 && *c == latest)
+        {
+            return latest;
+        }
+        assert!(
+            Instant::now() < end,
+            "window and cutoff did not converge: {observed:?}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn replicated_history_survives_election_and_restart() {
+    let (root, ports) = replica_addresses();
+    let mut apps: Vec<_> = (1..=3)
+        .map(|id| Some(Application::start(&root, id, &ports)))
+        .collect();
+    let first = leader(&mut apps);
+    let other = apps[(first + 1) % 3].as_mut().unwrap();
+    assert_eq!(
+        other.request(json!({"command":"window","value":0}))["ok"],
+        false
+    );
+    let primary = apps[first].as_mut().unwrap();
+    assert_eq!(
+        primary.request(json!({"command":"window","value":"keep_all"}))["ok"],
+        true
+    );
+    assert_eq!(
+        primary.request(json!({"command":"write","value":"old"}))["ok"],
+        true
+    );
+    let at: MakoTimestamp =
+        serde_json::from_value(primary.request(json!({"command":"capture"}))).unwrap();
+    assert_eq!(
+        primary.request(json!({"command":"write","value":"new"}))["ok"],
+        true
+    );
+    assert_eq!(
+        primary.request(json!({"command":"at","at":at}))["value"],
+        json!(b"old".to_vec())
+    );
+    assert_eq!(
+        primary.request(json!({"command":"window","value":0}))["ok"],
+        true
+    );
+
+    let cut = catch_up(&mut apps, at);
+    expired_requests(&ports, first, at, cut);
+    for app in apps.iter_mut().flatten() {
+        assert_eq!(
+            app.request(json!({"command":"at","at":at}))["error"],
+            "SnapshotTooOld"
+        );
+    }
+    assert_eq!(
+        apps[first]
+            .as_mut()
+            .unwrap()
+            .request(json!({"command":"at","at":cut}))["value"],
+        json!(b"new".to_vec())
+    );
+    drop(apps[first].take());
+    let next = leader(&mut apps);
+    let primary = apps[next].as_mut().unwrap();
+    assert_eq!(
+        primary.request(json!({"command":"write","value":"after"}))["ok"],
+        true
+    );
+    let advanced = catch_up(&mut apps, cut);
+    apps[first] = Some(Application::start(&root, first + 1, &ports));
+    assert!(catch_up(&mut apps, cut) >= advanced);
+    let reopened = apps[first].as_mut().unwrap();
+    assert_eq!(
+        reopened.request(json!({"command":"at","at":cut}))["error"],
+        "SnapshotTooOld"
+    );
+    drop(apps);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn live_history_follows_leadership_and_preserves_unspecified_local_defaults() {
+    let (root, ports) = replica_addresses();
+    let max_window = u64::MAX / 1_000_000;
+    let defaults = |i: usize| HistoryOptions {
+        window: Some(HistoryWindow::Seconds(max_window - i as u64)),
+        max_snapshot_age_seconds: Some(100 + i as u64),
+    };
+    let start = |i| Some(Application::with_history(&root, i + 1, &ports, defaults(i)));
+    let mut apps: Vec<_> = (0..3).map(start).collect();
+    let first = leader(&mut apps);
+    let primary = apps[first].as_mut().unwrap();
+    let initial = primary.history();
+    assert_eq!(Some(initial.window), defaults(first).window);
+    let age = initial.max_snapshot_age_seconds;
+    assert_eq!(Some(age), defaults(first).max_snapshot_age_seconds);
+    // Explicit even when equal to this leader's default. Do not also
+    // replicate the untouched window when logging a partial change.
+    assert_eq!(
+        primary.set_history(json!({"max_snapshot_age_seconds":age}))["max_snapshot_age_seconds"],
+        age
+    );
+    assert_eq!(
+        primary.request(json!({"command":"write","value":"old"}))["ok"],
+        true
+    );
+    let at: MakoTimestamp =
+        serde_json::from_value(primary.request(json!({"command":"capture"}))).unwrap();
+    drop(apps[first].take());
+    let second = leader(&mut apps);
+    let primary = apps[second].as_mut().unwrap();
+    let after = primary.history();
+    assert_eq!(after.cutoff, MakoTimestamp::ZERO);
+    assert_eq!(Some(after.window), defaults(second).window);
+    assert_ne!(after.window, initial.window);
+    assert_eq!(after.max_snapshot_age_seconds, age);
+    for invalid in [
+        json!({}),
+        json!({"window":max_window + 1, "max_snapshot_age_seconds":1}),
+        json!({"window":0, "max_snapshot_age_seconds":0}),
+    ] {
+        assert_eq!(primary.set_history(invalid)["error"], "InvalidArgument");
+        assert_eq!(primary.history(), after);
+    }
+    let full =
+        primary.set_history(json!({"window":max_window, "max_snapshot_age_seconds":u64::MAX}));
+    assert_eq!(full["window"], max_window);
+    assert_eq!(full["max_snapshot_age_seconds"], u64::MAX);
+    assert_eq!(
+        primary.request(json!({"command":"write","value":"new"}))["ok"],
+        true
+    );
+    thread::sleep(Duration::from_millis(1200));
+    assert_eq!(primary.history().cutoff, MakoTimestamp::ZERO);
+    assert_eq!(
+        primary.set_history(json!({"window":"keep_all"}))["window"],
+        "keep_all"
+    );
+    apps[first] = start(first);
+    // Catch the restarted voter up before removing the second leader.
+    let end = Instant::now() + TIMEOUT;
+    while apps[first].as_mut().unwrap().history().window != HistoryWindow::KeepAll {
+        assert!(
+            Instant::now() < end,
+            "restarted voter did not apply settings"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    drop(apps[second].take());
+    let third = leader(&mut apps);
+    let primary = apps[third].as_mut().unwrap();
+    let status = primary.history();
+    assert_eq!(status.window, HistoryWindow::KeepAll);
+    assert_eq!(status.max_snapshot_age_seconds, u64::MAX);
+    assert_eq!(status.cutoff, MakoTimestamp::ZERO);
+    assert_eq!(
+        primary.request(json!({"command":"at","at":at}))["value"],
+        json!(b"old".to_vec())
+    );
+    assert_eq!(primary.set_history(json!({"window":0}))["window"], 0);
+    let cut = catch_up(&mut apps, at);
+    for app in apps.iter_mut().flatten() {
+        assert_eq!(app.history().max_snapshot_age_seconds, u64::MAX);
+        assert_eq!(
+            app.request(json!({"command":"at","at":at}))["error"],
+            "SnapshotTooOld"
+        );
+    }
+    let primary = apps[third].as_mut().unwrap();
+    assert_eq!(
+        primary.set_history(json!({"window":"keep_all"}))["window"],
+        "keep_all"
+    );
+    assert_eq!(primary.history().cutoff, cut);
+    assert_eq!(
+        primary.request(json!({"command":"at","at":at}))["error"],
+        "SnapshotTooOld"
+    );
+    drop(apps);
+    std::fs::remove_dir_all(root).unwrap();
 }

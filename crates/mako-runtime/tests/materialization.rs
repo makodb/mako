@@ -967,12 +967,12 @@ fn incomplete_initial_export_requires_the_matching_full_source() {
         .unwrap();
     assert_eq!(output.status.code(), Some(86), "{output:?}");
     let count = || {
-        mako_storage_rocksdb::backing(root.join("data"), 0, true)
-            .unwrap()
-            .page(1, None, 512)
-            .unwrap()
-            .rows
-            .len()
+        let data = mako_storage_rocksdb::backing(root.join("data"), 0, true).unwrap();
+        let rows = data.page(1, None, 512).unwrap().rows.len();
+        assert_eq!(data.pending_import().unwrap().is_some(), rows != 300);
+        assert_eq!(data.bootstrap_pending().unwrap(), rows != 300);
+        assert_eq!(data.history_mark(), (MakoTimestamp::ZERO, 0));
+        rows
     };
     assert_eq!(count(), 128);
     for (masstree, end) in [(false, 0), (true, 0), (true, 128), (true, 290)] {

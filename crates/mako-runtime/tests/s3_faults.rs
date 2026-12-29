@@ -151,6 +151,7 @@ fn failed_checkpoint_keeps_the_old_authority_and_committed_tail() {
         &["rebuild", token.to_str().unwrap(), local.to_str().unwrap()],
     );
     cfg.engine = EngineConfig::RocksDb {
+        history: Default::default(),
         directory: local,
         masstree: false,
     };
@@ -176,6 +177,7 @@ fn failed_checkpoint_keeps_the_old_authority_and_committed_tail() {
     );
     assert!(!fault.0.exists());
     cfg.engine = EngineConfig::RocksDb {
+        history: Default::default(),
         directory: next,
         masstree: false,
     };

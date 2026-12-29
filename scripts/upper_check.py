@@ -245,7 +245,7 @@ def main():
         proof('distributed-sto-decisions',core.ENTRY,minimum=134)
         proof('historical-scalar-coordinator',core.LEGACY_ENTRY,minimum=10)
         proof('raft-log-retention',core.RETENTION_ENTRY,minimum=1)
-        proof('historical-version-policy',core.HISTORY_ENTRY,minimum=23)
+        proof('historical-version-policy',core.HISTORY_ENTRY,minimum=37)
         core.bootstrap_proof(proof, workers=min(4, workers))
         core.history_controls(proof, workers=min(4, workers))
         core.controls(proof, workers=min(4, workers))

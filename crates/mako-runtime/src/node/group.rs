@@ -40,7 +40,11 @@ impl Member {
             EngineConfig::RocksDb {
                 directory,
                 masstree,
-            } => Ok((directory, *masstree)),
+                history,
+            } if *history == Default::default() => Ok((directory, *masstree)),
+            EngineConfig::RocksDb { .. } => {
+                Err(invalid("database group history settings unavailable"))
+            }
             _ => Err(invalid("database group requires RocksDB working images")),
         }
     }

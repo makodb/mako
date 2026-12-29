@@ -296,6 +296,7 @@ pub fn recovery_identity_with_placements(
         true,
     )
     .map_err(ownership::corrupt)?;
+    index.check_history(data.evidence.history_mark())?;
     let token = source.capture(
         journal.group(),
         &identity,
@@ -439,6 +440,7 @@ fn restore(
         true,
     )
     .map_err(ownership::corrupt)?;
+    index.check_history(check.history_mark())?;
     if prefix(&index, token.floor)? != token.prefix {
         return Err(ownership::corrupt(
             "reopened database differs from trusted history",

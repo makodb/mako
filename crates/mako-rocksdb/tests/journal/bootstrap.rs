@@ -3,10 +3,14 @@
 use super::*;
 use std::{os::unix::process::ExitStatusExt, process::Command};
 
+#[path = "history.rs"]
+mod history;
+
 const ROOT: &str = "MAKO_BOOTSTRAP_TEST_ROOT";
 const SHARED: &str = "MAKO_BOOTSTRAP_TEST_SHARED";
 const REPLICA: &str = "MAKO_BOOTSTRAP_TEST_REPLICA";
 const TWO_FAMILIES: &str = "MAKO_BOOTSTRAP_TEST_TWO_FAMILIES";
+const HISTORY: &str = "MAKO_BOOTSTRAP_TEST_HISTORY";
 const ACCELERATED: &str = "MAKO_BOOTSTRAP_TEST_MASSTREE";
 
 #[derive(Default)]
@@ -14,6 +18,7 @@ struct Case {
     shared: bool,
     accelerated: bool,
     two_families: bool,
+    history: bool,
     replica: Option<ReplicationOptions>,
 }
 
@@ -58,6 +63,10 @@ impl Case {
         let mut options = Options::default();
         options.create_if_missing(true);
         options.set_masstree(self.accelerated);
+        if self.history {
+            options.set_history_window(mako_rocksdb::HistoryWindow::Seconds(17));
+            options.set_max_snapshot_age_seconds(83);
+        }
         if let Some(r) = &self.replica {
             options.set_replication(r.clone())?;
         }
@@ -78,6 +87,9 @@ impl Case {
         }
         if self.two_families {
             child.env(TWO_FAMILIES, "1");
+        }
+        if self.history {
+            child.env(HISTORY, "1");
         }
         if self.accelerated {
             child.env(ACCELERATED, "1");
@@ -152,6 +164,7 @@ fn child() {
         shared: std::env::var_os(SHARED).is_some(),
         accelerated: std::env::var_os(ACCELERATED).is_some(),
         two_families: std::env::var_os(TWO_FAMILIES).is_some(),
+        history: std::env::var_os(HISTORY).is_some(),
         replica,
     };
     let _db = case.open(Path::new(&root)).unwrap();
@@ -196,37 +209,48 @@ fn committed_first_entry_survives_opening_again() {
     assert_eq!(db.get(b"k").unwrap().as_deref(), Some(b"v".as_slice()));
 }
 
+const CONTROLLER_CUTS: &[&str] = &[
+    "controller-created",
+    "controller-locked",
+    "controller-parent",
+    "controller",
+    "marker-created",
+    "marker-written",
+    "marker-file",
+    "marker-renamed",
+    "marker",
+];
+const GENERATION_CUTS: &[&str] = &[
+    "generation",
+    "moved",
+    "native",
+    "family",
+    "catalog",
+    "metadata",
+    "count",
+    "data-id",
+    "ready",
+];
+const SELECTOR_CUTS: &[&str] = &[
+    "selector-created",
+    "selector-written",
+    "selector-file",
+    "selector-renamed",
+    "selector",
+    "link-temp",
+    "link-renamed",
+    "link",
+    "data-published",
+    "schema",
+    "schema-ready",
+];
+
 #[test]
 fn data_publications_restart_at_each_cut() {
-    for point in [
-        "controller-created",
-        "controller-locked",
-        "controller",
-        "marker-created",
-        "marker-written",
-        "marker-file",
-        "marker-renamed",
-        "marker",
-        "generation",
-        "moved",
-        "native",
-        "family",
-        "catalog",
-        "count",
-        "data-id",
-        "ready",
-        "selector-created",
-        "selector-written",
-        "selector-file",
-        "selector-renamed",
-        "selector",
-        "link-temp",
-        "link-renamed",
-        "link",
-        "data-published",
-        "schema",
-        "schema-ready",
-    ] {
+    for &point in [CONTROLLER_CUTS, GENERATION_CUTS, SELECTOR_CUTS]
+        .into_iter()
+        .flatten()
+    {
         restart_at(point);
     }
 }
@@ -263,7 +287,7 @@ fn adoption_restarts_after_move_and_partial_batches() {
     ] {
         let dir = Directory::new();
         {
-            let source = layout::create(&data(&dir.0));
+            let source = layout::create(&data(&dir.0), &["default", "other"]);
             for k in 0..300u32 {
                 layout::seed(&source, "default", &k.to_be_bytes(), &k.to_le_bytes());
             }
@@ -296,34 +320,45 @@ fn adoption_restarts_after_move_and_partial_batches() {
     }
 }
 
+const ALLOCATION_CUTS: &[&str] = &[
+    "store/parent",
+    "store/lock",
+    "bootstrap.allocation-file",
+    "bootstrap.allocation-renamed",
+    "bootstrap.allocated",
+    "store/staging",
+    "store/images",
+    "store/base",
+];
+const JOURNAL_CUTS: &[&str] = &[
+    "store/header",
+    "store/flushed",
+    "store/format-created",
+    "store/format-written",
+    "store/format",
+    "store/staged",
+    "store/before-rename",
+    "store/renamed",
+    "store/directory",
+    "store/opened",
+    "bootstrap.allocation-removed",
+];
+const FIRST_ENTRY_CUTS: &[&str] = &[
+    "bootstrap.before-first",
+    "bootstrap.first",
+    "bootstrap.applied",
+    "journal-pinned",
+    "before-remove",
+    "removed",
+    "finished",
+];
+
 #[test]
 fn journal_publications_restart_at_each_cut() {
-    for point in [
-        "store/parent",
-        "store/lock",
-        "bootstrap.allocation-file",
-        "bootstrap.allocation-renamed",
-        "bootstrap.allocated",
-        "store/staging",
-        "store/images",
-        "store/base",
-        "store/header",
-        "store/flushed",
-        "store/format-created",
-        "store/format-written",
-        "store/format",
-        "store/staged",
-        "store/before-rename",
-        "store/renamed",
-        "store/opened",
-        "bootstrap.allocation-removed",
-        "bootstrap.before-first",
-        "bootstrap.first",
-        "bootstrap.applied",
-        "before-remove",
-        "removed",
-        "finished",
-    ] {
+    for &point in [ALLOCATION_CUTS, JOURNAL_CUTS, FIRST_ENTRY_CUTS]
+        .into_iter()
+        .flatten()
+    {
         restart_at(point);
     }
 }

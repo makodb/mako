@@ -57,6 +57,13 @@ pub trait ParticipantEngine {
 /// Shared transaction-log contract for MemoryLog, LocalLog and ReplicatedLog.
 /// Every backend owns its journal; callers never synthesize a memory fallback.
 pub trait CommitLog: crate::protocol::journal::Journal {
+    /// Query the applied retention status or submit an authoritative update.
+    fn history(&self, _change: Option<HistoryOptions>) -> Result<HistoryStatus> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "history settings unavailable",
+        ))
+    }
     fn storage_property(&self, _name: &str) -> Result<Option<u64>> {
         Err(Error::new(
             ErrorCode::Invalid,
@@ -166,6 +173,9 @@ pub trait CommitLog: crate::protocol::journal::Journal {
     fn append(&self, bytes: &[u8], commit_time: CommitTime) -> Result<()>;
 }
 pub trait CommitPermit: Send + Sync {
+    /// Only after an irreversible switch to historical reads. Keep the
+    /// authority check, but allow retention to depend on the snapshot pin.
+    fn historical(&mut self) {}
     fn authority(&self) -> Option<u64> {
         None
     }

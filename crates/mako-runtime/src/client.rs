@@ -100,6 +100,26 @@ impl Client {
         store: Arc<Store>,
         worker: &'worker mut sto::Worker,
     ) -> Result<Transaction<'a, 'worker>> {
+        self.begin_inner(store, worker, None)
+    }
+
+    /// Start an attempt known to be read-only. The first participant
+    /// message can bind the lease instead of opening a write transaction.
+    pub fn begin_snapshot<'a, 'worker>(
+        &'a mut self,
+        store: Arc<Store>,
+        worker: &'worker mut sto::Worker,
+        lease: Arc<crate::history::SnapshotLease>,
+    ) -> Result<Transaction<'a, 'worker>> {
+        self.begin_inner(store, worker, Some(lease))
+    }
+
+    fn begin_inner<'a, 'worker>(
+        &'a mut self,
+        store: Arc<Store>,
+        worker: &'worker mut sto::Worker,
+        lease: Option<Arc<crate::history::SnapshotLease>>,
+    ) -> Result<Transaction<'a, 'worker>> {
         if self.fenced {
             return Err(Error::new(
                 ErrorCode::Unknown,
@@ -169,13 +189,17 @@ impl Client {
             store.log.clone(),
             self.timeout,
         );
-        if let Err(error) = remotes.call(store.owner, Action::Begin) {
-            if remotes.abort().is_err() {
-                self.fenced = true;
+        // A single direct DB starts its participant with SnapshotBegin
+        // below. Other profiles retain their ordinary admission and routing.
+        if lease.is_none() || !store.local_history() {
+            if let Err(error) = remotes.call(store.owner, Action::Begin) {
+                if remotes.abort().is_err() {
+                    self.fenced = true;
+                }
+                return Err(error);
             }
-            return Err(error);
         }
-        Ok(Transaction {
+        let mut attempt = Transaction {
             worker: std::marker::PhantomData,
             finished: false,
             remotes,
@@ -187,7 +211,14 @@ impl Client {
             retain_snapshot: false,
             read_snapshot: None,
             wrote: false,
-        })
+        };
+        if let Some(snapshot) = lease {
+            if let Err(error) = attempt.set_read_snapshot(snapshot) {
+                attempt.abort()?;
+                return Err(error);
+            }
+        }
+        Ok(attempt)
     }
     /// A body error runs cleanup before returning. Unknown outcomes and failed
     /// cleanup fence this stream; callers cannot retry it.
@@ -312,7 +343,7 @@ pub struct Transaction<'client, 'worker> {
     failed: Option<Error>,
     receipt: Option<GatewayReceipt>,
     retain_snapshot: bool,
-    read_snapshot: Option<ReadSnapshot>,
+    read_snapshot: Option<Arc<crate::history::SnapshotLease>>,
     wrote: bool,
 }
 impl Transaction<'_, '_> {
@@ -347,13 +378,21 @@ impl Transaction<'_, '_> {
         Ok(target)
     }
 
-    /// Restrict this attempt to historical reads and rollback cleanup.
-    pub fn set_read_snapshot(&mut self, snapshot: ReadSnapshot) -> Result<()> {
-        if !sto_core::protocol::verified::admission::historical_attempt(
-            self.wrote,
-            snapshot.timestamp.is_valid(),
-            self.read_snapshot.is_none_or(|old| old == snapshot),
-        ) {
+    /// Bind this attempt to the original lease. A copied HLC alone cannot
+    /// authenticate the database, lifetime or authority of a snapshot.
+    pub fn set_read_snapshot(
+        &mut self,
+        snapshot: Arc<crate::history::SnapshotLease>,
+    ) -> Result<()> {
+        if !snapshot.belongs_to(&self.store)
+            || !sto_core::protocol::verified::admission::historical_attempt(
+                self.wrote,
+                snapshot.timestamp.is_valid(),
+                self.read_snapshot
+                    .as_ref()
+                    .is_none_or(|old| Arc::ptr_eq(old, &snapshot)),
+            )
+        {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "snapshot cannot join a read/write attempt",
@@ -371,7 +410,26 @@ impl Transaction<'_, '_> {
                 "snapshot routing generation changed; create a new snapshot",
             ));
         }
+        snapshot.check()?;
+        if self.read_snapshot.is_some() {
+            return Ok(());
+        }
         self.read_snapshot = Some(snapshot);
+        if self.store.local_history() {
+            // Switch both sides even if this caller never sends a Get.
+            // Neither side can now publish. Only the revocable pin limits
+            // the cutoff, so expiry does not depend on client activity.
+            self.protection
+                .as_mut()
+                .expect("transaction epoch")
+                .historical();
+            self.attempt(|this| {
+                match this.remotes.call(this.store.owner, Action::SnapshotBegin)? {
+                    Value::Done => Ok(()),
+                    _ => Err(Error::new(ErrorCode::Transport, "snapshot binding failed")),
+                }
+            })?;
+        }
         Ok(())
     }
     /// Point access uses the same captured routing epoch as routed scans.
@@ -516,10 +574,11 @@ impl Transaction<'_, '_> {
         let identity = self.remotes.remote_identity(target.owner)?;
         let mut driver = crate::scan::Driver::new(target, identity, lower, upper, reverse)?;
         loop {
+            self.check_read_snapshot()?;
             let request = driver.request()?;
             let response = self.remotes.call(
                 target.owner,
-                match self.read_snapshot {
+                match &self.read_snapshot {
                     Some(snapshot) => Action::SnapshotScanPage {
                         access: target.access.clone(),
                         request,
@@ -540,6 +599,12 @@ impl Transaction<'_, '_> {
         }
     }
 
+    fn check_read_snapshot(&self) -> Result<()> {
+        self.read_snapshot
+            .as_ref()
+            .map_or(Ok(()), |pin| pin.check())
+    }
+
     fn attempt<T>(&mut self, operation: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
@@ -549,7 +614,12 @@ impl Transaction<'_, '_> {
             .as_ref()
             .expect("transaction epoch")
             .check()
-            .and_then(|()| operation(self));
+            .and_then(|()| self.check_read_snapshot())
+            .and_then(|()| operation(self))
+            .and_then(|result| {
+                self.check_read_snapshot()?;
+                Ok(result)
+            });
         if let Err(error) = &result {
             self.failed = Some(error.clone());
         }
@@ -571,7 +641,7 @@ impl Transaction<'_, '_> {
             }
             match this.remotes.call(
                 target.owner,
-                match this.read_snapshot {
+                match &this.read_snapshot {
                     Some(snapshot) => Action::SnapshotGet {
                         access: target.access.clone(),
                         key: key.to_vec(),
@@ -711,13 +781,22 @@ impl Transaction<'_, '_> {
         };
         if matches!(&result, Err(error) if !matches!(error.code, ErrorCode::Conflict | ErrorCode::RouteChanged | ErrorCode::Busy | ErrorCode::Capacity | ErrorCode::Invalid))
         {
-            *self.client_fenced = true;
-            self.retain_snapshot = !effects.registered;
+            let registered = effects.registered;
+            self.fence_after_failure(registered);
         }
         result
     }
     pub fn abort(mut self) -> Result<()> {
         self.abort_inner()
+    }
+    fn fence_after_failure(&mut self, registered: bool) {
+        *self.client_fenced = true;
+        // After registration, the journal tracks unfinished work. Before
+        // registration (including explicit rollback), no Prepare can have
+        // been sent. An unstaged local read cannot publish rows even when
+        // its Abort reply is lost. Participants retain their own permits.
+        // Keep uncertain writes and the routing guards of other scopes.
+        self.retain_snapshot = !registered && (self.wrote || !self.store.local_history());
     }
     fn abort_inner(&mut self) -> Result<()> {
         if self.finished {
@@ -725,8 +804,7 @@ impl Transaction<'_, '_> {
         }
         self.finished = true;
         self.remotes.abort().map_err(|error| {
-            *self.client_fenced = true;
-            self.retain_snapshot = true;
+            self.fence_after_failure(false);
             Error::new(
                 ErrorCode::Unknown,
                 format!("transaction cleanup was not confirmed: {error}"),

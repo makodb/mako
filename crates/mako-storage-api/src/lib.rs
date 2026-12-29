@@ -38,6 +38,7 @@ pub enum ErrorKind {
     Fatal,
     Corruption,
     Busy,
+    SnapshotTooOld,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error {
@@ -166,9 +167,42 @@ impl ApplicationBatch {
     }
 }
 
+/// Inclusive row cutoff and the log index of its last settings or cutoff command.
+pub type HistoryMark = (MakoTimestamp, u64);
+
 pub trait PersistentApplication: Send + Sync {
     fn property_int_value(&self, _name: &str) -> Result<Option<u64>> {
         Err(Error::invalid("storage properties unavailable"))
+    }
+    fn history_mark(&self) -> HistoryMark {
+        (MakoTimestamp::ZERO, 0)
+    }
+    /// True once original row reservations have been released. Check before
+    /// proposing a cutoff and on a former leader before applying one.
+    fn history_idle(&self) -> bool {
+        false
+    }
+    fn history_clock(&self) -> Result<MakoTimestamp> {
+        Err(Error::invalid("history clock unavailable"))
+    }
+    /// One ordered record. Its receipt, metadata and cutoff must recover together.
+    fn apply_history(
+        &self,
+        _position: LogPosition,
+        _fingerprint: [u8; 32],
+        _cutoff: MakoTimestamp,
+        _metadata: &Metadata,
+    ) -> Result<()> {
+        Err(Error::invalid("history cleanup unavailable"))
+    }
+    /// Advance native compaction to the durable mark, outside ordered
+    /// application. A lagging family must retain all permitted reads.
+    fn refresh_history(&self) -> Result<()> {
+        Err(Error::invalid("history compaction unavailable"))
+    }
+    /// Hand cold memtables to RocksDB's background compaction scheduler.
+    fn flush_history(&self) -> Result<()> {
+        Err(Error::invalid("history flush unavailable"))
     }
     /// Relaxed historical reads. Versions are committed, but the HLC is not closed.
     fn snapshot_get(&self, _table: u16, _key: &[u8], _at: MakoTimestamp) -> Result<VersionedValue> {
@@ -211,7 +245,8 @@ pub trait PersistentApplication: Send + Sync {
     fn ensure_tables(&self, ids: &[u16]) -> Result<()>;
     /// Caller holds publication stable across all pages. Tombstones are included.
     fn page(&self, table: u16, after: Option<&[u8]>, limit: usize) -> Result<CheckpointPage>;
-    /// Actual user rows in any data family, including logical tombstones.
+    /// Evidence of user rows in any family, including tombstones and
+    /// prior writes whose last versions have already been compacted away.
     fn has_rows(&self) -> Result<bool>;
     /// A digest of the whole source is durable before its first page.
     fn pending_import(&self) -> Result<Option<[u8; 32]>>;
@@ -239,7 +274,7 @@ pub trait PersistentApplication: Send + Sync {
         path: &std::path::Path,
         position: LogPosition,
         identity: &[u8],
-    ) -> Result<(LogPosition, Metadata)>;
+    ) -> Result<(LogPosition, Metadata, HistoryMark)>;
     fn publish_checkpoint(&self, path: &std::path::Path, position: LogPosition) -> Result<()>;
 }
 pub trait TableBackend: Any + Send + Sync {

@@ -291,6 +291,7 @@ fn interrupted_group_checkpoint_reclamation() {
                 let mut config = config(root);
                 config.persistence.as_mut().unwrap().create = create;
                 config.engine = EngineConfig::RocksDb {
+                    history: Default::default(),
                     directory: root.join("databases").join(id.to_string()),
                     masstree: false,
                 };
@@ -664,6 +665,13 @@ fn unfinished_votes_survive_the_first_add_and_the_learners_checkpoint() {
     let first = RunningNode::start(cfg).unwrap();
     let founder = Handle::from(&first);
     let log = &first.store.log;
+    // These synthetic commit times are microseconds after the epoch. Keep
+    // the pre-vote history through the checkpoint and leadership change.
+    log.history(Some(wire::HistoryOptions {
+        window: Some(wire::HistoryWindow::KeepAll),
+        ..Default::default()
+    }))
+    .unwrap();
     append(log, &first.store, b"k", Some(b"old"), 10, true);
     append(log, &first.store, b"k", None, 20, true);
     let (pending, locks) = prepare(log, &first.store, b"k", Some(b"tentative"), 30);
@@ -741,6 +749,10 @@ fn unfinished_votes_survive_the_first_add_and_the_learners_checkpoint() {
     // This engine never held the original locks. Both a pending vote and
     // a commit awaiting participant completion must still own their rows.
     let log = &learner.store.log;
+    assert_eq!(
+        log.history(None).unwrap().window,
+        wire::HistoryWindow::KeepAll
+    );
     assert_eq!(log.lookup(pending.id).unwrap().unwrap(), saved);
     assert_eq!(log.lookup(decided.id).unwrap().unwrap(), committed);
     assert_eq!(read(log, b"k", 10), Some(b"old".to_vec()));
@@ -814,6 +826,21 @@ fn unfinished_votes_survive_the_first_add_and_the_learners_checkpoint() {
     assert_eq!(read(log, b"x", 40), Some(b"decided".to_vec()));
     append(log, &learner.store, b"k", Some(b"free"), 60, true);
     assert_eq!(read(log, b"k", 60), Some(b"free".to_vec()));
+    log.history(Some(wire::HistoryOptions {
+        window: Some(wire::HistoryWindow::Seconds(0)),
+        ..Default::default()
+    }))
+    .unwrap();
+    wait_beyond(&learner.store, MakoTimestamp::new(60, 0, 1).unwrap());
+    let cutoff = log.history(None).unwrap().cutoff;
+    assert_eq!(
+        log.snapshot_get(1, b"k", cutoff).unwrap(),
+        Some(b"free".to_vec())
+    );
+    assert_eq!(
+        log.snapshot_get(1, b"x", cutoff).unwrap(),
+        Some(b"decided".to_vec())
+    );
 }
 
 #[test]
@@ -910,4 +937,993 @@ fn fresh_journal_vote_requires_the_exact_locked_participant_rows() {
     assert_eq!(read(&log, b"k", 30), None);
     assert_eq!(read(&log, b"k", 31), Some(b"new".to_vec()));
     log.shutdown();
+}
+
+#[test]
+fn zero_window_replays_below_a_decided_unfinished_vote_and_keeps_its_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (token, txn) = {
+        let (log, store) = start(root, true, false);
+        append(&log, &store, b"k", Some(b"old"), 1, true);
+        let token = log.recovery_identity().unwrap();
+        let (txn, worker) = append(&log, &store, b"k", None, 5, false);
+        drop(worker);
+        log.shutdown();
+        (token, txn)
+    };
+    let mut cfg = config(root);
+    let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
+        unreachable!()
+    };
+    history.window = Some(wire::HistoryWindow::Seconds(0));
+    let expected = MakoTimestamp::new(4, u32::MAX, u32::MAX).unwrap();
+    let position = {
+        let node = mako_runtime::node::RunningNode::start(cfg.clone()).unwrap();
+        let log = &node.store.log;
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let status = log.history(None).unwrap();
+            assert_eq!(status.oldest_unfinished, Some(txn.commit_time.timestamp()));
+            assert!(status.cutoff < txn.commit_time.timestamp());
+            if status.cutoff == expected {
+                assert_eq!(status.held_by, wire::HistoryLimit::UnfinishedTransaction);
+                break;
+            }
+            assert!(Instant::now() < until, "{status:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            log.snapshot_get(1, b"k", expected).unwrap().as_deref(),
+            Some(&b"old"[..])
+        );
+        log.history(Some(wire::HistoryOptions {
+            window: Some(wire::HistoryWindow::KeepAll),
+            ..Default::default()
+        }))
+        .unwrap();
+        node.store
+            .database
+            .persistent()
+            .unwrap()
+            .position()
+            .unwrap()
+    };
+    // Start from the original pre-decision image. Only the log suffix knows
+    // the exact cutoff and settings. Replay cannot consult its own clock.
+    remove_data(root);
+    let p = log::rebuild(&cfg, &token, &root.join("data")).unwrap();
+    assert_eq!((p.index, p.term), (position.index, position.term));
+    let node = mako_runtime::node::RunningNode::start(cfg.clone()).unwrap();
+    let log = &node.store.log;
+    let status = log.history(None).unwrap();
+    assert_eq!(status.cutoff, expected);
+    assert_eq!(status.window, wire::HistoryWindow::KeepAll);
+    assert_eq!(status.oldest_unfinished, Some(txn.commit_time.timestamp()));
+    assert_eq!(
+        log.lookup(txn.id).unwrap().unwrap().decision,
+        Some(Outcome::Commit)
+    );
+    complete(log, &txn);
+    assert!(log.history(None).unwrap().oldest_unfinished.is_none());
+    assert_eq!(
+        log.snapshot_get(1, b"k", txn.commit_time.timestamp())
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        log.snapshot_get(1, b"k", expected).unwrap().as_deref(),
+        Some(&b"old"[..])
+    );
+    let old = MakoTimestamp::new(4, 0, 1).unwrap();
+    assert_eq!(
+        log.snapshot_get(1, b"k", old).unwrap_err().code,
+        wire::ErrorCode::SnapshotTooOld
+    );
+    log.checkpoint().unwrap();
+    drop(node);
+    let node = mako_runtime::node::RunningNode::start(cfg).unwrap();
+    assert_eq!(node.store.log.history(None).unwrap().cutoff, expected);
+    assert_eq!(
+        node.store
+            .log
+            .snapshot_get(1, b"k", expected)
+            .unwrap()
+            .as_deref(),
+        Some(&b"old"[..])
+    );
+}
+
+#[test]
+fn zero_window_waits_for_the_local_install_after_completion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    {
+        let (log, store) = start(root, true, false);
+        append(&log, &store, b"k", Some(b"old"), 1, true);
+        log.shutdown();
+    }
+    let mut cfg = config(root);
+    let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
+        unreachable!()
+    };
+    history.window = Some(wire::HistoryWindow::KeepAll);
+    let node = mako_runtime::node::RunningNode::start(cfg).unwrap();
+    let log = &node.store.log;
+    // Use a retained participant directly, without the coordinator's permit.
+    let (txn, mut worker) = append(log, &node.store, b"k", None, 5, false);
+    complete(log, &txn);
+    assert!(log.history(None).unwrap().oldest_unfinished.is_none());
+    log.history(Some(wire::HistoryOptions {
+        window: Some(wire::HistoryWindow::Seconds(0)),
+        ..Default::default()
+    }))
+    .unwrap();
+    let t = txn.commit_time.timestamp();
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = log.history(None).unwrap();
+        assert!(status.cutoff < t, "{status:?}");
+        if status.held_by == wire::HistoryLimit::ActiveTransaction {
+            break;
+        }
+        assert!(Instant::now() < until, "{status:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The status samples current reservations, so let a real collector tick
+    // race the still-retained worker as well.
+    std::thread::sleep(Duration::from_millis(1300));
+    let blocked = log.history(None).unwrap();
+    assert_eq!(blocked.held_by, wire::HistoryLimit::ActiveTransaction);
+    assert!(blocked.cutoff < t);
+    let mut participant = worker.resume_participant().unwrap();
+    participant.install(t).unwrap();
+    participant.finish(true).unwrap();
+    while log.history(None).unwrap().cutoff <= t {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        log.snapshot_get(1, b"k", t).unwrap_err().code,
+        wire::ErrorCode::SnapshotTooOld
+    );
+    // The authenticated retries still succeed even after the delete is gone.
+    let exact = |value| Record::Prepare {
+        transaction: txn.clone(),
+        rows: vec![Row {
+            table: 1,
+            key: b"k".to_vec(),
+            value,
+            commit_time: txn.commit_time,
+        }],
+        receipt: None,
+    };
+    let saved = log.lookup(txn.id).unwrap().unwrap();
+    assert_eq!(log.apply(&exact(None)).unwrap(), saved);
+    complete(log, &txn);
+    assert!(log.apply(&exact(Some(b"changed".to_vec()))).is_err());
+    assert_eq!(log.lookup(txn.id).unwrap().unwrap(), saved);
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn incoming_checkpoint_waits_for_a_former_leaders_delayed_install() {
+    checkpoint_during_local_install(CheckpointCase::Advance);
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn incoming_checkpoint_with_unchanged_cutoff_also_waits_for_install() {
+    checkpoint_during_local_install(CheckpointCase::SameCutoff);
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn stranded_checkpoint_replays_the_installed_image_before_serving_reads() {
+    checkpoint_during_local_install(CheckpointCase::Stranded);
+}
+
+#[cfg(feature = "test-hooks")]
+enum CheckpointCase {
+    Advance,
+    SameCutoff,
+    Stranded,
+}
+
+#[cfg(feature = "test-hooks")]
+fn checkpoint_during_local_install(case: CheckpointCase) {
+    use raft_host::{Config, Peer, ProposalStatus};
+    let tmp = tempfile::tempdir().unwrap();
+    let sockets = [(); 3].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let peers: Vec<_> = sockets
+        .iter()
+        .enumerate()
+        .map(|(i, socket)| Peer {
+            id: i as u16 + 1,
+            address: socket.local_addr().unwrap().to_string(),
+            endpoint: String::new(),
+        })
+        .collect();
+    drop(sockets);
+    let open = |peer: &Peer, create: bool| {
+        let root = tmp.path().join(peer.id.to_string());
+        if create {
+            fs::create_dir(&root).unwrap();
+        }
+        let db = mako_storage_rocksdb::database(root.join("data"), 0, true).unwrap();
+        let log = Log::new(Duration::from_secs(10)).unwrap();
+        let store = Store::with_engine(0, false, log.clone(), db).unwrap();
+        log.start_engine(
+            Mode::Raft(Config {
+                group: 91,
+                node: peer.id,
+                directory: root.join("log"),
+                create,
+                listen: peer.address.clone(),
+                peers: peers.clone(),
+                ..Default::default()
+            }),
+            &store,
+            config(&root).schema().unwrap(),
+            b"checkpoint test".to_vec(),
+        )
+        .unwrap();
+        (log, store)
+    };
+    let nodes: Vec<_> = peers.iter().map(|peer| open(peer, true)).collect();
+    let until = Instant::now() + Duration::from_secs(45);
+    let leader = |exclude| loop {
+        for (i, (log, _)) in nodes.iter().enumerate() {
+            let s = log.status().unwrap();
+            assert!(s.failure.is_none(), "{s:?}");
+            if i != exclude
+                && s.is_leader
+                && log
+                    .host()
+                    .unwrap()
+                    .read_barrier(s.term, Duration::from_secs(3))
+                    .is_ok()
+            {
+                return i;
+            }
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let first = leader(usize::MAX);
+    let (log, store) = &nodes[first];
+    append(log, store, b"k", Some(b"old"), 1, true);
+    let (txn, mut worker) = append(log, store, b"k", None, 5, false);
+    complete(log, &txn);
+    let time = txn.commit_time.timestamp();
+    let old = log.host().unwrap();
+    let before = old.status().applied;
+    let pin = store.read_snapshot().unwrap();
+    let data = store.database.persistent().unwrap();
+    assert!(!data.history_idle());
+    // Force catch-up by image, not by the history command. The departing
+    // leader has logged Complete but its affine worker still owns the vote.
+    old.set_isolated(true);
+    let next = leader(first);
+    let successor = nodes[next].0.host().unwrap();
+    let cutoff = if matches!(case, CheckpointCase::SameCutoff) {
+        // The replacement can also advance through unrelated writes only.
+        append(
+            &nodes[next].0,
+            &nodes[next].1,
+            b"other",
+            Some(b"new"),
+            6,
+            true,
+        );
+        MakoTimestamp::ZERO
+    } else {
+        let cutoff = MakoTimestamp::new(6, 0, 1).unwrap();
+        let command = wire::encode(&(cutoff, wire::HistoryOptions::default())).unwrap();
+        let command = [b"MAKO-HLC".as_slice(), command.as_slice()].concat();
+        let proposal = successor.propose(successor.status().term, command).unwrap();
+        assert_eq!(
+            proposal.wait(Duration::from_secs(10)),
+            ProposalStatus::Applied
+        );
+        cutoff
+    };
+    let saved = nodes[next].0.lookup(txn.id).unwrap().unwrap();
+    assert_eq!(saved.decision, Some(Outcome::Commit));
+    assert_eq!(
+        saved.participant.as_ref().unwrap().outcome,
+        Some(Outcome::Commit)
+    );
+    let cut = successor.checkpoint().unwrap();
+    let expected = nodes[next]
+        .1
+        .database
+        .persistent()
+        .unwrap()
+        .metadata()
+        .unwrap();
+    assert!(expected
+        .iter()
+        .any(|(_, bytes)| *bytes == wire::encode(&saved).unwrap()));
+    assert!(cut.index > before.index);
+    old.set_isolated(false);
+    while old.status().committed.index < cut.index {
+        assert!(
+            Instant::now() < until,
+            "{:?} {:?}",
+            old.status(),
+            successor.status()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Raft has durable authority for the image. Its application callback
+    // must yield the publication gate to this specific installation.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(old.status().applied, before);
+    assert!(data.history_mark().0 < time);
+    if matches!(case, CheckpointCase::Stranded) {
+        let deadline = Instant::now() + Duration::from_secs(75);
+        let failure = loop {
+            if let Some(reason) = old.status().failure {
+                break reason;
+            }
+            assert!(Instant::now() < deadline, "{:?}", old.status());
+            assert_eq!(old.status().applied, before);
+            assert!(data.history_mark().0 < time);
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert!(failure.contains("active row reservations"), "{failure}");
+        assert!(log.health().is_err());
+        assert_eq!(data.position().unwrap().index, before.index);
+        assert!(data.history_mark().0 < time);
+        assert_eq!(
+            data.snapshot_get(1, b"k", time).unwrap().commit_time,
+            txn.commit_time
+        );
+        for (log, _) in &nodes {
+            log.shutdown();
+        }
+        drop((worker, pin, data, nodes));
+
+        // No live peer to rescue the old voter. Recovery must honor the
+        // incoming checkpoint durably recorded before the failed callback.
+        let (log, store) = open(&peers[first], false);
+        let data = store.database.persistent().unwrap();
+        assert_eq!(log.status().unwrap().checkpoint, cut);
+        assert!(data.position().unwrap().index >= cut.index);
+        assert_eq!(data.history_mark().0, cutoff);
+        assert!(data.snapshot_get(1, b"k", cutoff).unwrap().value.is_none());
+        assert_eq!(
+            log.snapshot_get(1, b"k", time).unwrap_err().code,
+            wire::ErrorCode::SnapshotTooOld
+        );
+        assert_eq!(data.metadata().unwrap(), expected);
+        // An isolated voter has the committed data locally, but no
+        // authority to answer the quorum-protected transaction lookup.
+        assert_eq!(
+            log.lookup(txn.id).unwrap_err().code,
+            wire::ErrorCode::RouteChanged
+        );
+        log.health().unwrap();
+        log.shutdown();
+        return;
+    }
+    log.publish(txn.id, &mut || {
+        let mut participant = worker.resume_participant().unwrap();
+        participant.install(time).unwrap();
+        participant.finish(true).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    while old.status().checkpoint.index < cut.index {
+        assert!(
+            Instant::now() < until && old.status().failure.is_none(),
+            "{:?}",
+            old.status()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(old.status().checkpoint, cut);
+    assert_eq!(data.history_mark().0, cutoff);
+    if matches!(case, CheckpointCase::SameCutoff) {
+        assert_eq!(log.snapshot_get(1, b"k", time).unwrap(), None);
+        assert_eq!(
+            log.snapshot_get(1, b"other", MakoTimestamp::new(6, 0, 1).unwrap())
+                .unwrap(),
+            Some(b"new".to_vec())
+        );
+    } else {
+        assert_eq!(log.snapshot_get(1, b"k", cutoff).unwrap(), None);
+        assert_eq!(
+            log.snapshot_get(1, b"k", time).unwrap_err().code,
+            wire::ErrorCode::SnapshotTooOld
+        );
+    }
+    assert!(pin.check().is_err());
+    log.health().unwrap();
+    for (log, _) in &nodes {
+        log.shutdown();
+    }
+}
+
+#[test]
+fn ordered_cutoff_waits_for_a_former_leaders_delayed_install() {
+    cutoff_during_local_install(false, false);
+}
+
+#[test]
+fn ordered_cutoff_allows_a_slow_worker_past_five_seconds() {
+    cutoff_during_local_install(false, true);
+}
+
+#[test]
+fn stranded_reservation_requires_replay_of_the_same_committed_cutoff() {
+    cutoff_during_local_install(true, false);
+}
+
+fn cutoff_during_local_install(stranded: bool, slow: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (log, store) = start(tmp.path(), true, true);
+    append(&log, &store, b"k", Some(b"old"), 1, true);
+    let (txn, mut worker) = append(&log, &store, b"k", None, 5, false);
+    complete(&log, &txn);
+    let time = txn.commit_time.timestamp();
+    assert!(log.history(None).unwrap().oldest_unfinished.is_none());
+
+    // Feed the state machine a committed order directly, as if chosen by
+    // a successor with no knowledge of this worker's original reservation.
+    let cutoff = MakoTimestamp::new(6, 0, 1).unwrap();
+    let record = wire::encode(&(cutoff, wire::HistoryOptions::default())).unwrap();
+    let command = [b"MAKO-HLC".as_slice(), record.as_slice()].concat();
+    let proposal = log
+        .host()
+        .unwrap()
+        .propose(log.status().unwrap().term, command)
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while !proposal.is_committed() {
+        assert!(Instant::now() < until, "{:?}", proposal.status());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        proposal.wait(Duration::from_millis(200)),
+        raft_host::ProposalStatus::Committed
+    );
+    assert!(log.history(None).unwrap().cutoff < time);
+    if slow {
+        assert_eq!(
+            proposal.wait(Duration::from_secs(6)),
+            raft_host::ProposalStatus::Committed
+        );
+        log.health().unwrap();
+        assert!(log.history(None).unwrap().cutoff < time);
+    }
+    if stranded {
+        // This holder cannot be released by any earlier log entry. The
+        // host must stop before the cut and replay it during recovery.
+        assert_eq!(
+            proposal.wait(Duration::from_secs(47)),
+            raft_host::ProposalStatus::Committed
+        );
+        assert!(log.history(None).unwrap().cutoff < time);
+        let status = proposal.wait(Duration::from_secs(15));
+        assert!(
+            matches!(&status, raft_host::ProposalStatus::StorageFailed(why)
+                if why.contains("active row reservations")),
+            "{status:?}"
+        );
+        assert!(proposal.is_committed());
+        assert!(log.health().is_err());
+        let data = store.database.persistent().unwrap();
+        assert!(data.history_mark().0 < time);
+        assert_eq!(data.position().unwrap().index + 1, proposal.position.index);
+        assert_eq!(
+            data.snapshot_get(1, b"k", time).unwrap().commit_time,
+            txn.commit_time
+        );
+    } else {
+        log.publish(txn.id, &mut || {
+            let mut participant = worker.resume_participant().unwrap();
+            participant.install(time).unwrap();
+            participant.finish(true).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            proposal.wait(Duration::from_secs(10)),
+            raft_host::ProposalStatus::Applied
+        );
+        assert_eq!(log.history(None).unwrap().cutoff, cutoff);
+        assert_eq!(log.snapshot_get(1, b"k", cutoff).unwrap(), None);
+        assert_eq!(
+            log.snapshot_get(1, b"k", time).unwrap_err().code,
+            wire::ErrorCode::SnapshotTooOld
+        );
+    }
+    log.shutdown();
+    drop((worker, store, log));
+    let (log, _store) = start(tmp.path(), false, true);
+    let saved = log.lookup(txn.id).unwrap().unwrap();
+    assert_eq!(saved.decision, Some(Outcome::Commit));
+    assert_eq!(saved.participant.unwrap().outcome, Some(Outcome::Commit));
+    assert_eq!(log.history(None).unwrap().cutoff, cutoff);
+    assert_eq!(log.snapshot_get(1, b"k", cutoff).unwrap(), None);
+    assert_eq!(
+        log.snapshot_get(1, b"k", time).unwrap_err().code,
+        wire::ErrorCode::SnapshotTooOld
+    );
+    log.shutdown();
+}
+
+#[test]
+fn history_waits_for_an_idle_transaction_without_repeatedly_pausing_the_shard() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    {
+        let (log, store) = start(root, true, false);
+        append(&log, &store, b"k", Some(b"v"), 1, true);
+        log.shutdown();
+    }
+    let mut cfg = config(root);
+    let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
+        unreachable!()
+    };
+    history.window = Some(wire::HistoryWindow::KeepAll);
+    let node = mako_runtime::node::RunningNode::start(cfg).unwrap();
+    let store = &node.store;
+    let held = store.protect().unwrap();
+    let before = store.epochs.enter().epoch();
+    store
+        .log
+        .history(Some(wire::HistoryOptions {
+            window: Some(wire::HistoryWindow::Seconds(0)),
+            ..Default::default()
+        }))
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while store.epochs.enter().epoch() == before {
+        assert!(Instant::now() < until, "collector did not try to drain");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Only the earlier admission blocks scheduling another drain. A second
+    // permit must still be obtainable while that transaction remains idle.
+    let next = store.protect().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(store.epochs.enter().epoch(), before + 1);
+    let status = store.log.history(None).unwrap();
+    assert_eq!(status.cutoff, MakoTimestamp::ZERO);
+    assert_eq!(status.held_by, wire::HistoryLimit::ActiveTransaction);
+    drop(held);
+    drop(next);
+    while store.log.history(None).unwrap().cutoff.is_zero() {
+        assert!(Instant::now() < until, "collector did not resume");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn history_node(root: &Path) -> mako_runtime::node::RunningNode {
+    let mut cfg = config(root);
+    cfg.persistence.as_mut().unwrap().create = true;
+    let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
+        unreachable!()
+    };
+    history.window = Some(wire::HistoryWindow::KeepAll);
+    mako_runtime::node::RunningNode::start(cfg).unwrap()
+}
+
+fn local_target() -> wire::Target {
+    wire::Target {
+        owner: 0,
+        log_id: 1,
+        access: wire::Access {
+            table: wire::TableKey {
+                table: 1,
+                warehouse: 0,
+            },
+            route: None,
+        },
+    }
+}
+
+fn history_client(
+    node: &mako_runtime::node::RunningNode,
+    worker: u32,
+) -> mako_runtime::client::Client {
+    mako_runtime::client::Client::new(
+        node.network.clone(),
+        Default::default(),
+        wire::Stream { node: 0, worker },
+        0,
+        Duration::from_secs(5),
+    )
+    .unwrap()
+}
+
+fn writer(node: &mako_runtime::node::RunningNode, value: &[u8]) {
+    let mut worker = node.store.database.worker().unwrap();
+    history_client(node, 1)
+        .run(node.store.clone(), &mut worker, |tx| {
+            tx.mutate(&local_target(), wire::Mutation::Put, b"k", value)
+        })
+        .unwrap();
+}
+
+fn wait_beyond(store: &Store, time: MakoTimestamp) {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = store.log.history(None).unwrap();
+        if status.cutoff > time {
+            return;
+        }
+        assert!(Instant::now() < until, "history blocked: {status:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn first_history_tick_with_idle_transactions_does_not_pause_new_clients() {
+    use mako_runtime::wire::*;
+    let tmp = tempfile::tempdir().unwrap();
+    let node = history_node(tmp.path());
+    let store = &node.store;
+    writer(&node, b"old");
+    let held: Vec<_> = (0..8).map(|_| store.protect().unwrap()).collect();
+    let mut client = history_client(&node, 2);
+    let mut lane = store.database.worker().unwrap();
+    client
+        .begin(store.clone(), &mut lane)
+        .unwrap()
+        .abort()
+        .unwrap();
+    let before = store.epochs.enter().epoch();
+    store
+        .log
+        .history(Some(HistoryOptions {
+            window: Some(HistoryWindow::Seconds(0)),
+            ..Default::default()
+        }))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut measure = |epoch| {
+        let mut longest = Duration::ZERO;
+        while store.epochs.enter().epoch() == epoch {
+            assert!(
+                Instant::now() < deadline,
+                "history poll did not observe active permits"
+            );
+            let start = Instant::now();
+            let tx = client.begin(store.clone(), &mut lane).unwrap();
+            longest = longest.max(start.elapsed());
+            tx.abort().unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        eprintln!("epoch {epoch} longest admission {longest:?}");
+        assert!(
+            longest < Duration::from_secs(1),
+            "admission stalled for {longest:?}"
+        );
+        assert_eq!(store.log.history(None).unwrap().cutoff, MakoTimestamp::ZERO);
+    };
+    measure(before);
+    // More idle clients may arrive while the first wave drains. Replacing
+    // them every poll must not make every new admission wait for seconds.
+    let mut held = held;
+    for _ in 0..7 {
+        let next: Vec<_> = (0..8).map(|_| store.protect().unwrap()).collect();
+        let again = store.epochs.enter().epoch();
+        drop(held);
+        measure(again);
+        held = next;
+    }
+    drop(held);
+    wait_beyond(store, MakoTimestamp::ZERO);
+}
+
+#[test]
+fn failed_read_rollback_fences_only_the_stream_and_unknown_write_stays_protected() {
+    check_failed_rollback(false);
+}
+
+#[test]
+fn failed_rollback_before_the_first_vote_releases_only_readers() {
+    check_failed_rollback(true);
+}
+
+fn check_failed_rollback(via_commit: bool) {
+    use mako_runtime::{client::Client, rpc::RpcServer, wire::*};
+    let tmp = tempfile::tempdir().unwrap();
+    let node = history_node(tmp.path());
+    let store = &node.store;
+    writer(&node, b"old");
+    // Lose the rollback reply after an explicit abort or a rejected lock.
+    // The real local participant completes its abort in both cases.
+    let server = RpcServer::start(&node.network, "127.0.0.1:0", |msg, respond| match msg {
+        Message::OpenStream { .. } => respond(Reply::OpenStream(Ok(500))),
+        Message::Transaction(request) if matches!(request.action, TransactionAction::Lock) => {
+            respond(Reply::Error(Error::new(
+                ErrorCode::Conflict,
+                "rejected lock",
+            )))
+        }
+        Message::Participant(request) => {
+            let result = match request.action {
+                Action::SnapshotGet { .. } | Action::Get { .. } => Ok(Value::Point {
+                    value: Some(b"remote".to_vec()),
+                    commit_time: CommitTime::ZERO,
+                }),
+                Action::Abort => Err(Error::new(ErrorCode::Transport, "lost rollback reply")),
+                _ => panic!("unexpected action"),
+            };
+            respond(Reply::Participant(Response {
+                identity: request.identity,
+                result,
+            }));
+        }
+        _ => panic!("unexpected message"),
+    })
+    .unwrap();
+    let remote = Target {
+        owner: 1,
+        ..local_target()
+    };
+    for (worker, historical, write) in [(2, true, false), (3, false, false), (4, false, true)] {
+        if historical && via_commit {
+            continue; // Historical attempts always finish by rollback.
+        }
+        let mut client = Client::new(
+            node.network.clone(),
+            [(1, server.address().into())].into(),
+            Stream { node: 0, worker },
+            0,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let mut lane = store.database.worker().unwrap();
+        let lease = store.read_snapshot().unwrap();
+        let at = lease.timestamp;
+        let mut tx = client.begin(store.clone(), &mut lane).unwrap();
+        if historical {
+            tx.set_read_snapshot(lease.clone()).unwrap();
+        }
+        assert_eq!(
+            tx.get(&local_target(), b"k").unwrap().as_deref(),
+            Some(b"old".as_slice())
+        );
+        assert_eq!(tx.get(&remote, b"k").unwrap().unwrap(), b"remote");
+        if write {
+            tx.mutate(&local_target(), Mutation::Put, b"k", b"uncertain")
+                .unwrap();
+        }
+        let err = if via_commit { tx.commit() } else { tx.abort() }.unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unknown);
+        assert!(err.to_string().contains("lost rollback reply"));
+        assert!(client.is_fenced());
+        drop(lease);
+        let cut = store.epochs.cut().unwrap();
+        assert_eq!(store.epochs.drained(cut).unwrap(), !write);
+        if !write {
+            writer(&node, b"old");
+            store
+                .log
+                .history(Some(HistoryOptions {
+                    window: Some(HistoryWindow::Seconds(0)),
+                    ..Default::default()
+                }))
+                .unwrap();
+            wait_beyond(store, at);
+        }
+    }
+}
+
+#[test]
+fn runtime_attempt_cannot_keep_reading_or_block_cleanup_past_lease_expiry() {
+    use mako_runtime::wire::*;
+    let tmp = tempfile::tempdir().unwrap();
+    let node = history_node(tmp.path());
+    let store = &node.store;
+    writer(&node, b"old");
+    store
+        .log
+        .history(Some(HistoryOptions {
+            max_snapshot_age_seconds: Some(1),
+            ..Default::default()
+        }))
+        .unwrap();
+    let lease = store.read_snapshot().unwrap();
+    let mut reader = history_client(&node, 2);
+    let mut lane = store.database.worker().unwrap();
+    let mut tx = reader.begin(store.clone(), &mut lane).unwrap();
+    tx.set_read_snapshot(lease.clone()).unwrap();
+    assert_eq!(tx.get(&local_target(), b"k").unwrap().unwrap(), b"old");
+    writer(&node, b"new");
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(lease.check().unwrap_err().code, ErrorCode::SnapshotTooOld);
+    assert_eq!(
+        tx.get(&local_target(), b"k").unwrap_err().code,
+        ErrorCode::SnapshotTooOld
+    );
+    store
+        .log
+        .history(Some(HistoryOptions {
+            window: Some(HistoryWindow::Seconds(0)),
+            ..Default::default()
+        }))
+        .unwrap();
+    wait_beyond(store, lease.timestamp);
+    tx.abort().unwrap();
+}
+
+#[test]
+fn a_bound_idle_runtime_attempt_neither_renews_nor_holds_cleanup_past_expiry() {
+    use mako_runtime::wire::*;
+    let tmp = tempfile::tempdir().unwrap();
+    let node = history_node(tmp.path());
+    let store = &node.store;
+    writer(&node, b"old");
+    let lease = store.read_snapshot().unwrap();
+    let time = lease.timestamp;
+    let mut reader = history_client(&node, 2);
+    let mut lane = store.database.worker().unwrap();
+    let mut tx = reader.begin(store.clone(), &mut lane).unwrap();
+    tx.set_read_snapshot(lease.clone()).unwrap();
+    tx.set_read_snapshot(lease).unwrap();
+    // Equal times do not make a later registration the same handle.
+    let other = store.read_snapshot_at(time).unwrap();
+    assert_eq!(
+        tx.set_read_snapshot(other).unwrap_err().code,
+        ErrorCode::Invalid
+    );
+    assert_eq!(
+        tx.mutate(&local_target(), Mutation::Put, b"k", b"x")
+            .unwrap_err()
+            .code,
+        ErrorCode::Invalid
+    );
+    writer(&node, b"new");
+    assert_eq!(store.log.history(None).unwrap().oldest_snapshot, Some(time));
+    std::thread::sleep(Duration::from_millis(1100));
+    // Shorten the age while this transaction has yet to issue its first
+    // historical action. Neither the caller nor an idle timeout releases it.
+    store
+        .log
+        .history(Some(HistoryOptions {
+            window: Some(HistoryWindow::Seconds(0)),
+            max_snapshot_age_seconds: Some(1),
+        }))
+        .unwrap();
+    store
+        .log
+        .history(Some(HistoryOptions {
+            max_snapshot_age_seconds: Some(7200),
+            ..Default::default()
+        }))
+        .unwrap();
+    wait_beyond(store, time);
+    assert_eq!(store.log.history(None).unwrap().open_snapshots, 0);
+    // Releasing only the logical epoch leaves a native sequence snapshot
+    // on the RocksDB participant, still pinning physical versions.
+    assert_eq!(
+        store.log.storage_property("rocksdb.num-snapshots").unwrap(),
+        Some(0)
+    );
+    assert_eq!(
+        tx.scan_routed_page(
+            &node.schema,
+            local_target().access.table,
+            Bound::Unbounded,
+            Bound::Unbounded,
+            false
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::SnapshotTooOld
+    );
+    tx.abort().unwrap();
+}
+
+#[test]
+fn historical_begin_checks_the_owner_and_expires_while_the_handle_is_idle() {
+    use mako_runtime::wire::*;
+    let tmp = tempfile::tempdir().unwrap();
+    let node = history_node(tmp.path());
+    let store = &node.store;
+    let mut client = history_client(&node, 2);
+    let mut lane = store.database.worker().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (foreign, different) = start(other.path(), true, false);
+    let bad = client.begin_snapshot(store.clone(), &mut lane, different.read_snapshot().unwrap());
+    assert!(matches!(bad, Err(ref e) if e.code == ErrorCode::Invalid));
+    drop(bad);
+    foreign.shutdown();
+
+    writer(&node, b"old");
+    let pin = store.read_snapshot().unwrap();
+    let at = pin.timestamp;
+    let mut tx = client
+        .begin_snapshot(store.clone(), &mut lane, pin)
+        .unwrap();
+    assert_eq!(
+        store.log.storage_property("rocksdb.num-snapshots").unwrap(),
+        Some(0)
+    );
+    writer(&node, b"new");
+    assert_eq!(tx.get(&local_target(), b"k").unwrap().unwrap(), b"old");
+    assert_eq!(store.log.history(None).unwrap().oldest_snapshot, Some(at));
+    std::thread::sleep(Duration::from_millis(1100));
+    store
+        .log
+        .history(Some(HistoryOptions {
+            window: Some(HistoryWindow::Seconds(0)),
+            max_snapshot_age_seconds: Some(1),
+        }))
+        .unwrap();
+    wait_beyond(store, at);
+    assert_eq!(
+        tx.get(&local_target(), b"k").unwrap_err().code,
+        ErrorCode::SnapshotTooOld
+    );
+    tx.abort().unwrap();
+    assert!(!client.is_fenced());
+}
+
+#[test]
+fn runtime_snapshot_rechecks_lease_on_receiving_a_slow_reply() {
+    use mako_runtime::{client::Client, rpc::RpcServer, wire::*};
+    let tmp = tempfile::tempdir().unwrap();
+    let node = history_node(tmp.path());
+    let store = &node.store;
+    store
+        .log
+        .history(Some(HistoryOptions {
+            max_snapshot_age_seconds: Some(1),
+            ..Default::default()
+        }))
+        .unwrap();
+    let server = RpcServer::start(&node.network, "127.0.0.1:0", |msg, respond| match msg {
+        Message::OpenStream { .. } => respond(Reply::OpenStream(Ok(500))),
+        Message::Participant(request) => {
+            let result = match request.action {
+                Action::SnapshotGet { .. } => {
+                    std::thread::sleep(Duration::from_millis(1100));
+                    Ok(Value::Point {
+                        value: Some(b"stale".to_vec()),
+                        commit_time: CommitTime::ZERO,
+                    })
+                }
+                Action::Abort => Ok(Value::Done),
+                _ => panic!("unexpected action"),
+            };
+            respond(Reply::Participant(Response {
+                identity: request.identity,
+                result,
+            }));
+        }
+        _ => panic!("unexpected message"),
+    })
+    .unwrap();
+    let mut reader = Client::new(
+        node.network.clone(),
+        [(1, server.address().into())].into(),
+        Stream { node: 0, worker: 2 },
+        0,
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let mut lane = store.database.worker().unwrap();
+    let mut tx = reader.begin(store.clone(), &mut lane).unwrap();
+    tx.set_read_snapshot(store.read_snapshot().unwrap())
+        .unwrap();
+    assert_eq!(
+        tx.get(
+            &Target {
+                owner: 1,
+                ..local_target()
+            },
+            b"k"
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::SnapshotTooOld
+    );
+    tx.abort().unwrap();
 }

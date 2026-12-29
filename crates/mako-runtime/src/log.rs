@@ -28,6 +28,8 @@ use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 
 #[cfg(feature = "rocksdb-engine")]
 pub(crate) mod group;
+#[path = "log_history.rs"]
+pub(crate) mod history;
 mod materialization;
 #[path = "log_seed.rs"]
 mod seed;
@@ -225,15 +227,20 @@ impl Drop for Replay {
 #[derive(Default)]
 struct Gate {
     active: usize,
+    /// Historical attempts no longer participate in cleanup. They still
+    /// own a fixed term until rollback, so a voluntary handoff drains them.
+    handoff_readers: usize,
     /// Permanent once set. Assign only through `State::fail`.
     fault: Option<String>,
-    pending: BTreeMap<(u64, u64), Vec<u8>>,
+    pending: BTreeMap<(u64, u64), (u64, Vec<u8>)>,
     materialization: materialization::Pending,
+    history_pending: Option<u64>,
 }
 struct State {
     owner: u32,
     durable_transactions: bool,
     gate: Mutex<Gate>,
+    idle: parking_lot::Condvar,
     /// Nonblocking status for the entire host. A failed member fences every
     /// application sharing the same checkpoint and journal.
     faulted: Arc<AtomicBool>,
@@ -241,6 +248,7 @@ struct State {
     /// Owner of the live rows and their locks, volatile when accelerated.
     engine: mako_storage_api::Database,
     index: Mutex<Index>,
+    history: Arc<crate::history::Registry>,
     identity: Vec<u8>,
     accelerated: bool,
     limits: MaterializationOptions,
@@ -265,10 +273,12 @@ impl State {
             owner: store.owner,
             durable_transactions: persistent.durable(),
             index: Mutex::new(Index::default()),
+            history: store.history.clone(),
             identity,
             accelerated: store.database.persistent().is_none(),
             limits,
             gate: Mutex::new(Gate::default()),
+            idle: parking_lot::Condvar::new(),
             faulted,
             persistent,
             engine: store.database.clone(),
@@ -340,6 +350,8 @@ impl State {
             sto_core::clock::distributed::global_distributed()
                 .observe(entry.transaction.commit_time.timestamp());
         }
+        index.check_history(application.history_mark())?;
+        self.history.restore(index.history)?;
         *self.index.lock() = index;
 
         Ok(())
@@ -348,7 +360,7 @@ impl State {
         Ok(self.index.lock().position.into())
     }
     fn checkpoint_index(&self, path: &Path, p: Position) -> Result<Index> {
-        let (position, metadata) = self
+        let (position, metadata, mark) = self
             .persistent
             .checkpoint_metadata(
                 path,
@@ -356,8 +368,17 @@ impl State {
                 &self.identity,
             )
             .map_err(engine)?;
-        Index::from_metadata(metadata, position, self.owner, self.durable_transactions)
-            .map_err(ownership::corrupt)
+        let index = Index::from_metadata(metadata, position, self.owner, self.durable_transactions)
+            .map_err(ownership::corrupt)?;
+        index.check_history(mark)?;
+        let applied = self.position()?.index;
+        let local = self.persistent.history_mark();
+        if !crate::history::compatible(applied, local, index.position.index, mark) {
+            return Err(ownership::corrupt(
+                "checkpoint regresses history cutoff or settings",
+            ));
+        }
+        Ok(index)
     }
     fn transaction(&self, id: TransactionId) -> Result<Option<Entry>> {
         Ok(self.index.lock().transactions.get(&id).cloned())
@@ -412,6 +433,9 @@ impl State {
                 index.publish(change);
                 return Ok(());
             };
+            if let Some(command) = bytes.strip_prefix(crate::history::Retained::TAG) {
+                return self.apply_history(&mut gate, p, shared, entry, command);
+            }
             let command: JournalCommand = wire::decode(bytes).map_err(ownership::corrupt)?;
             if command.version != 2
                 || command.incarnation == 0
@@ -430,7 +454,7 @@ impl State {
             let local = gate
                 .pending
                 .get(&(command.incarnation, command.sequence))
-                .is_some_and(|pending| pending == bytes);
+                .is_some_and(|(_, pending)| pending == bytes);
             if !local && gate.active != 0 {
                 return Err(storage(
                     "leadership changed with active prepared transactions; recovery required",
@@ -509,8 +533,8 @@ impl StateMachine for State {
         path: &Path,
         p: Position,
     ) -> std::result::Result<(), raft_host::HostError> {
-        // publish validates the staged index under the application gate.
-        self.publish(path, p).map_err(ownership::application_error)
+        self.install_checkpoint(path, p, true)
+            .map_err(ownership::application_error)
     }
     fn create_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         let mut gate = self.gate.lock();
@@ -582,16 +606,44 @@ impl StateMachine for State {
 }
 impl State {
     fn publish(&self, path: &Path, p: Position) -> Result<()> {
+        self.install_checkpoint(path, p, false)
+    }
+
+    fn install_checkpoint(&self, path: &Path, p: Position, restoring: bool) -> Result<()> {
         let mut gate = self.gate.lock();
         let result = (|| {
             self.ensure(&gate)?;
+            let image = self.checkpoint_index(path, p)?;
+            // The first learner starts Raft on the live direct writer. At
+            // the exact tip restore keeps its generation and snapshot leases.
+            // Authenticate once under the gate, including the history receipt.
+            // Received images still go through normal publication.
+            if restoring && !self.accelerated {
+                let live = self.index.lock();
+                if image.position == live.position {
+                    if image.history != live.history
+                        || image.fingerprints != live.fingerprints
+                        || image.transactions != live.transactions
+                        || image.receipts != live.receipts
+                    {
+                        return Err(ownership::corrupt(
+                            "checkpoint differs from the applied prefix",
+                        ));
+                    }
+                    return Ok(());
+                }
+            }
+            // A new direct generation replaces the worker's row store even
+            // if only unrelated transactions advanced the prefix. A rising
+            // cutoff also implies a newer prefix (checked by checkpoint_index).
+            if !self.accelerated && image.position.index > self.position()?.index {
+                self.wait_for_install(&mut gate, true)?;
+            }
             if gate.active != 0 {
                 return Err(storage(
                     "snapshot publication with active transactions requires recovery",
                 ));
             }
-
-            self.checkpoint_index(path, p)?;
             self.persistent
                 .publish_checkpoint(path, crate::application::Position::from(p).into())
                 .map_err(engine)?;
@@ -601,6 +653,7 @@ impl State {
             // cover a timed-out Prepare without its apply callback. Any
             // remaining suffix must replay against the restored generation.
             gate.pending.clear();
+            gate.history_pending = None;
             Ok(())
         })();
         if let Err(error) = &result {
@@ -1140,7 +1193,11 @@ impl Log<Mode> {
                 .try_lock_until(deadline)
                 .ok_or_else(add_expired)?;
             binding.state.ensure(&gate)?;
-            if gate.active == 0 && gate.pending.is_empty() {
+            if gate.active == 0
+                && gate.handoff_readers == 0
+                && gate.pending.is_empty()
+                && gate.history_pending.is_none()
+            {
                 break exclusive;
             }
             drop(gate);
@@ -1166,9 +1223,18 @@ impl Log<Mode> {
                 raft_host::HostError::Unavailable(message) => Error::new(ErrorCode::Invalid, message),
                 e => ownership::host_error(e),
             })?;
-        store.raft.set(host.clone()).map_err(|_| storage("Raft control already attached"))?;
-        host.read_barrier(host.status().term, remaining()).map_err(|e|
-            Error::new(ErrorCode::Unknown, format!("learner committed, waiting for Raft authority: {e}")))?;
+        store
+            .raft
+            .set(host.clone())
+            .map_err(|_| storage("Raft control already attached"))?;
+        let joined = host.status().term;
+        host.read_barrier(joined, remaining()).map_err(|e| {
+            Error::new(
+                ErrorCode::Unknown,
+                format!("learner committed, waiting for Raft authority: {e}"),
+            )
+        })?;
+        binding.state.history.handoff(term, joined);
         Ok(())
     }
 }
@@ -1184,8 +1250,17 @@ struct Permit {
     state: Arc<State>,
     host: Driver,
     term: u64,
+    historical: bool,
 }
 impl CommitPermit for Permit {
+    fn historical(&mut self) {
+        if !self.historical {
+            let mut gate = self.state.gate.lock();
+            gate.handoff_readers += 1;
+            self.release_active(&mut gate);
+            self.historical = true;
+        }
+    }
     fn authority(&self) -> Option<u64> {
         Some(self.term)
     }
@@ -1204,10 +1279,29 @@ impl CommitPermit for Permit {
 }
 impl Drop for Permit {
     fn drop(&mut self) {
-        self.state.gate.lock().active -= 1;
+        let mut gate = self.state.gate.lock();
+        if self.historical {
+            gate.handoff_readers -= 1;
+        } else {
+            self.release_active(&mut gate);
+        }
+    }
+}
+impl Permit {
+    fn release_active(&self, gate: &mut Gate) {
+        gate.active -= 1;
+        if gate.active == 0 {
+            self.state.idle.notify_all();
+        }
     }
 }
 impl<C: Into<Mode>> CommitLog for Log<C> {
+    fn history(&self, change: Option<wire::HistoryOptions>) -> Result<wire::HistoryStatus> {
+        if let Some(options) = change {
+            self.propose_history(self.history_barrier()?, Some(options))?;
+        }
+        self.history_status().map(|(status, _)| status)
+    }
     fn storage_property(&self, name: &str) -> Result<Option<u64>> {
         self.health()?;
         self.binding
@@ -1374,6 +1468,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
                 "transaction log authority changed",
             ));
         }
+        history::check_pending(&mut gate, now.term)?;
         gate.active = gate
             .active
             .checked_add(1)
@@ -1382,6 +1477,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             state: binding.state.clone(),
             host: binding.host.clone(),
             term: status.term,
+            historical: false,
         }))
     }
     fn append(&self, _bytes: &[u8], _commit_time: CommitTime) -> Result<()> {
@@ -1415,6 +1511,15 @@ impl<C: Into<Mode>> Log<C> {
                 // The permit's barrier applied every earlier vote. One of them
                 // may still wait for its locks after a restart or election.
                 index.check_unowned(rows)?;
+                if !sto_rocksdb::history::above_cutoff(
+                    index.history.cutoff,
+                    record.transaction().commit_time.timestamp(),
+                ) {
+                    return Err(Error::new(
+                        ErrorCode::Conflict,
+                        "first vote is at or below the history cutoff",
+                    ));
+                }
             }
             first_vote
         };
@@ -1465,7 +1570,7 @@ impl<C: Into<Mode>> Log<C> {
             let mut gate = binding.state.gate.lock();
             binding.state.ensure(&gate)?;
             gate.pending
-                .insert((self.incarnation, sequence), command.clone());
+                .insert((self.incarnation, sequence), (authority, command.clone()));
         }
         #[cfg(feature = "rocksdb-engine")]
         let command = match binding.scope {

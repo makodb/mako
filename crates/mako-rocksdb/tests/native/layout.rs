@@ -27,11 +27,11 @@ pub(super) fn options() -> Options {
     options
 }
 
-pub fn create(path: &Path) -> Raw {
+pub fn create(path: &Path, families: &[&str]) -> Raw {
     let mut opts = Options::default();
     opts.create_if_missing(true);
     opts.create_missing_column_families(true);
-    Raw::open_cf_with_opts(&opts, path, [("default", options()), ("other", options())]).unwrap()
+    Raw::open_cf_with_opts(&opts, path, families.iter().map(|&name| (name, options()))).unwrap()
 }
 pub fn seed(db: &Raw, family: &str, key: &[u8], value: &[u8]) {
     let mut bytes = vec![0; 20];

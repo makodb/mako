@@ -97,7 +97,8 @@ impl Database {
         )?;
         let image = self.inspect_source(path, position)?;
         if self.distributed
-            && (image.get(crate::distributed::IDENTITY)?
+            && (image.history_mark() != live.history_mark()
+                || image.get(crate::distributed::IDENTITY)?
                 != live.get(crate::distributed::IDENTITY)?
                 || crate::distributed::read_metadata(&image)?
                     != crate::distributed::read_metadata(live)?)
@@ -112,6 +113,7 @@ impl Database {
     pub fn checkpoint(&self, destination: &Path) -> Result<Checkpoint> {
         self.ensure_serving()?;
         let _gate = mutex(&self.apply_gate);
+        self.ensure_import_complete()?;
         let rocks = self.rocks();
         let position = read_position(&rocks)?;
         rocks.checkpoint(destination)?;
@@ -135,6 +137,7 @@ impl Database {
     pub fn create_checkpoint(&self, destination: &Path, expected: Position) -> Result<()> {
         self.ensure_serving()?;
         let _gate = mutex(&self.apply_gate);
+        self.ensure_import_complete()?;
         let rocks = self.rocks();
         if read_position(&rocks)? != expected {
             return Err(Error::InvalidState("checkpoint position changed"));
@@ -180,6 +183,7 @@ impl Database {
     }
 
     fn stage_if_needed_locked(&self, source: &Path, expected: Position) -> Result<Option<String>> {
+        self.ensure_import_complete()?;
         validate_identity(
             source,
             self.group,
@@ -240,7 +244,7 @@ impl Database {
         source: &Path,
         expected: Position,
         identity: &[u8],
-    ) -> Result<(Position, crate::distributed::Metadata)> {
+    ) -> Result<(Position, crate::distributed::Metadata, crate::history::Mark)> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_distributed()?;
         let rocks = match self.stage_if_needed_locked(source, expected)? {
@@ -255,6 +259,7 @@ impl Database {
         Ok((
             read_position(&rocks)?,
             crate::distributed::read_metadata(&rocks)?,
+            rocks.history_mark(),
         ))
     }
     /// Called after Raft snapshot authority is recorded. Only sync mode promises
@@ -282,6 +287,12 @@ impl Database {
             if read_position(&rocks)? != expected {
                 return Err(Error::Corruption("staged position changed".into()));
             }
+            if rocks.cutoff() < self.history_cutoff() {
+                return Err(Error::Corruption(
+                    "checkpoint regresses history cutoff".into(),
+                ));
+            }
+            rocks.activate_history(rocks.history_mark())?;
             self.retain_database_id(&rocks)?;
             let generation = required_u64(rocks.get(GENERATION)?, "checkpoint generation")?;
             let epoch = self
@@ -430,7 +441,7 @@ fn validate_native(
     let rocks = open_image(path, sync_writes, crate::BlockLayout::Default)?;
     validate_contents(&rocks, group, position, sync_writes, distributed)
 }
-fn validate_contents(
+pub(crate) fn validate_contents(
     rocks: &RocksBlobs,
     group: u64,
     position: Position,
@@ -449,6 +460,11 @@ fn validate_contents(
     }
     required_u64(rocks.get(GENERATION)?, "checkpoint generation")?;
     crate::recovery::database_id(rocks)?;
+    if distributed && crate::distributed::read_import(rocks)?.is_some() {
+        return Err(Error::Corruption(
+            "checkpoint contains an incomplete initial import".into(),
+        ));
+    }
     Ok(())
 }
 fn copy_tree(source: &Path, target: &Path) -> Result<()> {

@@ -277,6 +277,12 @@ zero. Count the uncommitted suffix too. A direct singleton cannot reopen an
 unmarked pristine journal. A joining learner can finish creation at zero and
 still wait for its first snapshot.
 
+History defaults are independent of the creation record. A settings-only
+command at cutoff zero still occupies an ordered position. Neither that
+command nor a positive cutoff is a valid step in the founding journal.
+The direct RocksDB node applies local defaults after recovery and starts
+the collector after listener startup. Replayed settings take precedence.
+
 The storage adapters implement these publications in order.
 
 1. Lock the controller before deciding whether data exists. Validate a
@@ -299,8 +305,12 @@ The storage adapters implement these publications in order.
    the relative public link and sync its parent. Bind the distributed schema.
    For a paged initial export, persist the complete source digest in
    `IMPORTING` before copying. Verify the repeated scan and the saved rows
-   before atomically replacing it with `BASELINE`. A learner also checks
-   every data family for rows, including deletion markers.
+   before atomically replacing it with `BASELINE`. Until then, refuse
+   history changes, sealing, checkpoint transfer and service. An unpublished
+   generation cannot contain a paged import or journal metadata. A learner
+   checks the data generation as well as physical families. Each batch that
+   changes rows advances the generation, which survives the removal of the
+   last tombstone. The physical check covers native seeds at generation one.
 3. Under the journal lease, a sole founder confirms the recorded random
    group ID in `.log.allocating` by file sync, rename and parent sync.
    This binds the startup setting, server, seed, durability and data ID.
@@ -556,11 +566,14 @@ obligations, rather than unconditional whole-process liveness claims.
 
 ## Read-only historical access
 
-`Backend::snapshot` captures an HLC and the routing generation without keeping a
-worker lane. `Session::set_read_snapshot` restricts a fresh attempt to historical
-reads and rollback. The facade refuses snapshot options inside read/write
-transactions. Runtime participants reject writes, locking and preparation once
-historical access starts, and reject historical access after writes or locking.
+`Backend::pin_snapshot` captures an HLC and the routing generation without
+keeping a worker lane. `Session::bind_snapshot` restricts a fresh attempt to
+historical reads and rollback. Native `Transaction::set_read_snapshot` retains
+the same registration as the handle and its `ReadOptions` copies. The runtime
+checks age and authority before and after a read and between scan pages.
+The facade refuses snapshot options inside read/write transactions. Runtime
+participants reject writes, locking and preparation once historical access
+starts, and reject historical access after writes or locking.
 A snapshot never votes Yes based on uncertified historical observations.
 
 `CommitLog::snapshot_get/snapshot_scan` delegate to
@@ -579,11 +592,32 @@ A tagged deletion participates in selection, count changes and OCC validation.
 Scans filter deletions after selection and before counting output rows. The
 predicate dependency still covers deleted keys and keys beyond the result limit.
 
-Historical reads keep normal per-operation admission/range protection. Because
-migration transfers latest rows, the runtime refuses handles after a routing
-generation change. The API does not claim to transfer historical retention with
-a range. This version never prunes history; a future GC policy must account for
-snapshot options as well as handles and coordinate retention across shards.
+On a single direct RocksDB database, including its replicas, the leader orders
+a nondecreasing cutoff through the log. `choose_cutoff` limits advances by
+the history window, the oldest live snapshot and the strict predecessor of
+the oldest unfinished vote. A historical attempt releases ordinary write
+admission once it can only read and roll back. Its lease protects the chosen
+HLC until release, expiry or loss of authority. A read below the applied
+cutoff or through an expired lease returns `SnapshotTooOld`. Discard the
+traversal if any page fails.
+
+The row store persists the cutoff with the log receipt and clock. The cutoff
+applies to reads and votes immediately. The background worker can install
+the native compaction thresholds later. Each threshold may lag the durable
+cutoff's successor, and cannot pass it. Open and checkpoint installation
+catch up any outstanding edits.
+
+Earlier versions are eligible for compaction. For each key the engine keeps
+every newer version and the newest version at or below the cutoff. If the
+latter is a delete, the marker and its predecessors may all disappear. New
+writes must exceed the database cutoff even when no row remains. See the
+[history window and snapshot age](../mako-book.md#retention-on-a-direct-rocksdb-database-and-its-replicas)
+for clock behavior and the timing of physical cleanup.
+
+Several shards and dynamic migration retain all history. These reads keep
+their per-operation admission and range protection. Migration transfers
+latest rows, so a routing generation change invalidates prior handles. The
+API does not claim to transfer historical retention with a range.
 
 The executable `history_core` policy covers HLC ordering, lock and generation
 checks, checked successor, first installation, exact replay and rejection.
