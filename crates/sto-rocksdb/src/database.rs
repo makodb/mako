@@ -31,6 +31,13 @@ pub(crate) struct Generation {
     pub name: String,
     pub rocks: Arc<RocksBlobs>,
 }
+
+// The serialized native submitter can still be waking up on a former
+// leader while another term folds outcomes or installs a checkpoint.
+pub(crate) struct Receipt {
+    pub request: RequestId,
+    pub bytes: std::sync::OnceLock<Vec<u8>>,
+}
 /// Deterministic typed failure at the whole-batch native I/O boundary.
 #[cfg(feature = "test-hooks")]
 #[derive(Clone, Copy)]
@@ -51,6 +58,9 @@ pub struct Database {
     pub(crate) apply_gate: Mutex<()>,
     pub(crate) opened_at: AtomicU64,
     pub(crate) epoch: Arc<AtomicU64>,
+    pub(crate) read_epoch: Arc<AtomicU64>,
+    pub(crate) pins: crate::history::Pins,
+    pub(crate) pending_receipt: Mutex<Weak<Receipt>>,
     pub(crate) fenced: AtomicBool,
     pub(crate) runtime: Arc<Runtime>,
     pub(crate) resource: RegisteredResource<Adapter>,
@@ -230,6 +240,9 @@ impl Database {
                 return Err(Error::Corruption("applied-prefix receipt mismatch".into()));
             }
         }
+        if !distributed {
+            crate::history::validate_native(&rocks, position)?;
+        }
         rocks.activate_history(rocks.history_mark())?;
         let data_generation = required_u64(rocks.get(GENERATION)?, "data generation")?;
         // Only a validated writer holding the controller lease can sweep a
@@ -244,6 +257,14 @@ impl Database {
         let object = runtime.register_object().map_err(core)?;
         let range = Arc::new(RangeState::new(data_generation));
         let epoch = Arc::new(AtomicU64::new(1));
+        // Native sequence reads serialize at begin. A history advance
+        // invalidates writers' generation checks but not those views.
+        // Distributed reads retain their existing validation epoch.
+        let read_epoch = if distributed {
+            Arc::clone(&epoch)
+        } else {
+            Arc::new(AtomicU64::new(1))
+        };
         let (writers, scanner) = Adapter::range_locks(&range);
         let resource = object
             .register_resource(
@@ -254,6 +275,7 @@ impl Database {
                     lock_class: LockClass::new(501).unwrap(),
                     range: Arc::clone(&range),
                     epoch: Arc::clone(&epoch),
+                    read_epoch: Arc::clone(&read_epoch),
                     writers,
                     scanner,
                 },
@@ -272,6 +294,9 @@ impl Database {
             apply_gate: Mutex::new(()),
             opened_at: AtomicU64::new(position.index),
             epoch,
+            read_epoch,
+            pins: Default::default(),
+            pending_receipt: Mutex::default(),
             fenced: AtomicBool::new(false),
             runtime,
             resource,
@@ -333,6 +358,9 @@ impl Database {
         )
     }
     pub(crate) fn snapshot(&self) -> Result<(Arc<Snapshot>, Position, u64)> {
+        self.snapshot_for(false)
+    }
+    pub(crate) fn snapshot_for(&self, read_only: bool) -> Result<(Arc<Snapshot>, Position, u64)> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_serving()?;
         let snapshot = Arc::new(self.rocks().snapshot()?);
@@ -341,7 +369,12 @@ impl Database {
                 .get(APPLIED)?
                 .ok_or_else(|| Error::Corruption("missing applied position".into()))?,
         )?;
-        Ok((snapshot, position, self.epoch.load(Ordering::Acquire)))
+        let epoch = if read_only {
+            &self.read_epoch
+        } else {
+            &self.epoch
+        };
+        Ok((snapshot, position, epoch.load(Ordering::Acquire)))
     }
     pub(crate) fn key_meta(&self, key: &Key) -> Result<Arc<KeyMeta>> {
         let _gate = mutex(&self.apply_gate);
@@ -461,15 +494,37 @@ impl Database {
             .map(|bytes| decode_outcome(request, &bytes).map(|(_, outcome)| outcome))
             .transpose()
     }
+    /// Called under apply_gate, before a local receipt can disappear. Keep
+    /// its exact bytes for the original waiter only. The durable contents
+    /// of all replicas remain independent of the presence of that waiter.
+    pub(crate) fn retain_pending_receipt(&self) -> Result<()> {
+        if let Some(held) = mutex(&self.pending_receipt).upgrade() {
+            if held.bytes.get().is_none() {
+                if let Some(bytes) = self.rocks().get(&outcome_key(held.request))? {
+                    let _ = held.bytes.set(bytes);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn matching_outcome(
         &self,
         request: RequestId,
         expected: [u8; 32],
+        held: Option<&Receipt>,
     ) -> Result<Option<Outcome>> {
         self.rocks()
             .get(&outcome_key(request))?
+            .as_deref()
+            .or_else(|| {
+                held.filter(|r| r.request == request)?
+                    .bytes
+                    .get()
+                    .map(Vec::as_slice)
+            })
             .map(|bytes| {
-                let (actual, outcome) = decode_outcome(request, &bytes)?;
+                let (actual, outcome) = decode_outcome(request, bytes)?;
                 if actual != expected {
                     return Err(Error::RequestReuse);
                 }
@@ -678,6 +733,9 @@ impl Database {
                         mutations,
                         count_deltas,
                     } => {
+                        if !crate::history::above_cutoff(rocks.cutoff(), commit_time.timestamp()) {
+                            return Err(Error::StaleCommitTime);
+                        }
                         for mutation in mutations {
                             let (old, previous, present) = rocks.inspect(
                                 mutation.table,
@@ -809,7 +867,7 @@ pub(crate) fn catalog_key(name: &str) -> Vec<u8> {
     bytes.extend_from_slice(name.as_bytes());
     bytes
 }
-fn outcome_key(request: RequestId) -> Vec<u8> {
+pub(crate) fn outcome_key(request: RequestId) -> Vec<u8> {
     let mut bytes = vec![0, 7];
     put_u64(&mut bytes, request.client);
     put_u64(&mut bytes, request.sequence);

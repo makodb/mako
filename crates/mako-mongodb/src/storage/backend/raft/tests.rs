@@ -106,6 +106,234 @@ fn private_rows(nodes: &[Option<Arc<Store>>], create: bool) {
 }
 
 #[test]
+#[cfg(feature = "adoption-test-hooks")]
+fn stopped_history_application_recovers_the_exact_committed_entry() {
+    const CHILD: &str = "MAKO_HISTORY_CRASH_ROOT";
+    const LISTEN: &str = "MAKO_HISTORY_CRASH_LISTEN";
+    let start = |root: &Path, address: String, create: bool| {
+        let mut cfg = configs(root).remove(0);
+        cfg.peers.truncate(1);
+        cfg.peers[0].address = address.clone();
+        cfg.listen = address;
+        cfg.create = create;
+        let nodes = [Some(open(root, cfg))];
+        primary(&nodes);
+        nodes.into_iter().next().unwrap().unwrap()
+    };
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = Path::new(&root);
+        let store = start(root, std::env::var(LISTEN).unwrap(), true);
+        insert(&store, 1).unwrap();
+        let db = &store.group().unwrap().machine.db;
+        let mut expected = db.native_clock().unwrap().to_be_bytes().to_vec();
+        expected.extend((db.applied().unwrap().index + 1).to_be_bytes());
+        std::fs::write(root.join("expected"), expected).unwrap();
+        store.maintain_history(Duration::ZERO, true, true).unwrap();
+        panic!("history stop missed");
+    }
+    for step in [
+        "mongo-history-ordered",
+        "mongo-history-applied",
+        "mongo-history-low",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let address = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string();
+        let stopped = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","storage::backend::raft::tests::stopped_history_application_recovers_the_exact_committed_entry","--nocapture"])
+            .env(CHILD,root).env(LISTEN,&address).env("STO_ROCKS_ADOPTION_CRASH",step)
+            .output().unwrap();
+        assert_eq!(
+            stopped.status.code(),
+            Some(86),
+            "{step}: {}",
+            String::from_utf8_lossy(&stopped.stderr)
+        );
+        let store = start(root, address, false);
+        let db = &store.group().unwrap().machine.db;
+        let ((time, index), receipt) = db.history_evidence().unwrap();
+        let expected = std::fs::read(root.join("expected")).unwrap();
+        assert_eq!(&expected[..16], time.to_be_bytes(), "{step}");
+        assert_eq!(&expected[16..], index.to_be_bytes(), "{step}");
+        assert_eq!(receipt.unwrap().1, db.entry_fingerprint(index).unwrap());
+        store.maintain_history(Duration::ZERO, true, true).unwrap();
+        assert_eq!(db.history_mark(), (time, index));
+        insert(&store, 2).unwrap();
+        let nodes = [Some(store)];
+        verify(&nodes, 1);
+        verify(&nodes, 2);
+    }
+}
+
+#[test]
+fn history_mark_survives_a_secondary_read_blank_member_checkpoint_election_and_restart() {
+    use crate::storage::{backend::ReadSnapshot, DocumentTransaction};
+    use sto_rocksdb::MakoTimestamp;
+
+    fn db(store: &Store) -> &sto_rocksdb::Database {
+        &store.group().unwrap().machine.db
+    }
+    fn write(store: &Store, value: u8) -> MakoTimestamp {
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.advance_replica_time()?;
+                tx.inner.put(tx.table, b"\x10probe", &[value])?;
+                Ok(())
+            })
+            .unwrap();
+        db(store).native_clock().unwrap()
+    }
+    fn select(store: &Store, at: MakoTimestamp) -> Option<ReadSnapshot> {
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .read_transaction(&mut worker, |tx| {
+                let mut snapshot = tx.capture_read_snapshot()?;
+                let ReadSnapshot::Rocks(view) = &mut snapshot else {
+                    unreachable!()
+                };
+                let found = view.select_version(
+                    tx.table,
+                    DocumentTransaction::REPLICA_TIME,
+                    8,
+                    |time, _| Ok(time == at),
+                )?;
+                Ok(found.then_some(snapshot))
+            })
+            .unwrap()
+    }
+    fn read(store: &Store, view: &ReadSnapshot) -> u8 {
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .read_transaction(&mut worker, |tx| {
+                tx.with_read_snapshot(view, |tx| {
+                    Ok(tx.inner.get_read_only(tx.table, b"\x10probe")?.unwrap()[0])
+                })
+            })
+            .unwrap()
+    }
+    fn compact(store: &Store) {
+        let db = db(store);
+        db.refresh_history().unwrap();
+        db.flush_history().unwrap();
+        db.disk_usage(store.table)
+            .unwrap()
+            .compact_range(&[], &[255])
+            .unwrap();
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut configs = configs(root);
+    let mut nodes = std::thread::scope(|scope| {
+        let first = scope.spawn(|| open(root, configs[0].clone()));
+        let second = open(root, configs[1].clone());
+        [Some(first.join().unwrap()), Some(second), None]
+    });
+    let leader = primary(&nodes);
+    let source = nodes[leader].as_ref().unwrap();
+    let secondary = nodes[1 - leader].as_ref().unwrap();
+    let old = write(source, 1);
+    until(|| (db(secondary).native_clock().unwrap() == old).then_some(()));
+    let current = {
+        let mut worker = secondary.attach_worker().unwrap();
+        secondary
+            .read_transaction(&mut worker, |tx| tx.capture_read_snapshot())
+            .unwrap()
+    };
+    let next = write(source, 2);
+    until(|| (db(secondary).native_clock().unwrap() == next).then_some(()));
+    let held = select(secondary, old).unwrap();
+    assert_eq!(read(secondary, &held), 1);
+    source
+        .maintain_history(Duration::ZERO, true, false)
+        .unwrap();
+    let mark = db(source).history_evidence().unwrap();
+    assert_eq!(mark.0 .0, next);
+    assert_eq!(mark.0 .1, db(source).applied().unwrap().index);
+    assert_eq!(
+        mark.1.unwrap().1,
+        db(source).entry_fingerprint(mark.0 .1).unwrap()
+    );
+    until(|| (db(secondary).history_evidence().unwrap() == mark).then_some(()));
+    // A secondary's clock, setting and open cursor must not change the
+    // ordered mark. Only its local physical low waits for this cursor.
+    secondary
+        .maintain_history(Duration::from_secs(3600), false, true)
+        .unwrap();
+    compact(secondary);
+    assert_eq!(read(secondary, &held), 1);
+    assert!(select(secondary, old).is_none());
+    drop(held);
+    compact(secondary);
+    assert_eq!(read(secondary, &current), 1);
+    drop(current);
+    for store in nodes.iter().flatten() {
+        compact(store);
+        store.group().unwrap().checkpoint().unwrap();
+        assert_eq!(store.group().unwrap().status().checkpoint.index, mark.0 .1);
+    }
+    let after = write(source, 3);
+    // The last configured voter has never opened a database. The log no
+    // longer contains bootstrap or the decisions preceding this checkpoint.
+    nodes[2] = Some(open(root, configs[2].clone()));
+    for config in &mut configs {
+        config.create = false;
+    }
+    for store in nodes.iter().flatten() {
+        until(|| (db(store).native_clock().unwrap() == after).then_some(()));
+        assert_eq!(db(store).history_evidence().unwrap(), mark);
+        assert!(select(store, old).is_none());
+        assert_eq!(read(store, &select(store, next).unwrap()), 2);
+    }
+    assert_eq!(
+        nodes[2]
+            .as_ref()
+            .unwrap()
+            .group()
+            .unwrap()
+            .status()
+            .checkpoint
+            .index,
+        mark.0 .1
+    );
+    drop(nodes[leader].take());
+    let elected = primary(&nodes);
+    let promoted = nodes[elected].as_ref().unwrap();
+    promoted
+        .maintain_history(Duration::from_secs(3600), true, false)
+        .unwrap();
+    assert_eq!(db(promoted).history_evidence().unwrap(), mark);
+    promoted
+        .maintain_history(Duration::ZERO, true, false)
+        .unwrap();
+    let advanced = db(promoted).history_evidence().unwrap();
+    assert_eq!(advanced.0 .0, after);
+    assert!(advanced.0 .1 > mark.0 .1);
+    assert!(advanced.1.unwrap().0 > mark.1.unwrap().0);
+    nodes[leader] = Some(open(root, configs[leader].clone()));
+    for store in nodes.iter().flatten() {
+        until(|| (db(store).history_evidence().unwrap() == advanced).then_some(()));
+    }
+    drop(nodes);
+    let restored: Vec<_> = configs
+        .into_iter()
+        .map(|config| Some(open(root, config)))
+        .collect();
+    let leader = primary(&restored);
+    for store in restored.iter().flatten() {
+        assert_eq!(db(store).history_evidence().unwrap(), advanced);
+        assert!(select(store, next).is_none());
+        assert_eq!(read(store, &select(store, after).unwrap()), 3);
+    }
+    assert!(write(restored[leader].as_ref().unwrap(), 4) > after);
+}
+
+#[test]
 fn quorum_replicates_documents_across_failover_and_restart() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -369,7 +597,7 @@ fn durable_fragment_requires_its_own_contiguous_prefix() {
         let machine = Machine {
             db,
             generation: RwLock::new(()),
-            snapshots: Mutex::default(),
+            redo_bytes: Default::default(),
         };
         let apply = |index, n: usize| {
             machine.apply_ordered(
@@ -561,7 +789,7 @@ fn live_install_rejects_an_existing_copy_from_another_history() {
         )
         .unwrap(),
         generation: RwLock::new(()),
-        snapshots: Mutex::default(),
+        redo_bytes: Default::default(),
     };
     let at = Position { index: 1, term: 1 };
     let make = |name: &str| {
@@ -639,7 +867,7 @@ fn committed_commands_inconsistent_with_the_prefix_are_damage() {
         let machine = Machine {
             db,
             generation: RwLock::new(()),
-            snapshots: Mutex::default(),
+            redo_bytes: Default::default(),
         };
         let apply = |index, cmd: Command| {
             let bytes = cmd.encode().unwrap();

@@ -1,7 +1,7 @@
 //! The Raft application thread only accesses the durable STO database. It
 //! never acquires a document catalog, cursor, session or certification lock.
 use super::{Database, Rocks, TABLE};
-use crate::storage::history::{History, Replicated};
+use crate::storage::history;
 use raft_host::{
     AdmissionError, Bootstrap, Config, Host, HostError, JournalBinding, JournalInspection,
     JournalPlacement, OrderedEntry, Position, ProposalStatus, StateMachine, Status,
@@ -9,7 +9,7 @@ use raft_host::{
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 use sto_rocksdb::recovery::Evidence;
 
@@ -33,23 +33,7 @@ const PROPOSAL_TIMEOUT: Duration = Duration::from_secs(10);
 struct Machine {
     db: Arc<sto_rocksdb::Database>,
     generation: RwLock<()>,
-    snapshots: Mutex<Option<Replicated>>,
-}
-
-impl Machine {
-    fn capture(&self, reset: bool) {
-        if let Some(index) = self
-            .snapshots
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
-            if reset {
-                index.reset();
-            }
-            index.applied(&self.db);
-        }
-    }
+    redo_bytes: Arc<AtomicU64>,
 }
 
 fn storage_position(p: Position) -> sto_rocksdb::Position {
@@ -91,17 +75,26 @@ impl StateMachine for Machine {
         } else {
             [0; 32]
         };
-        let outcome = self
-            .db
-            .apply_ordered_frame(
-                storage_position(p),
-                entry.data(),
-                entry.fingerprint(p, previous),
-            )
-            .map_err(replay_error)?;
-        // Partial frames and Raft no-ops have no application snapshot.
-        if outcome.outcome.is_some() && !outcome.duplicate {
-            self.capture(false);
+        let fingerprint = entry.fingerprint(p, previous);
+        if let Some(bytes) = entry.data().and_then(|b| b.strip_prefix(history::TAG)) {
+            let time = history::decode(self.db.group(), bytes).map_err(replay_error)?;
+            let prefix = sto_rocksdb::distributed::Prefix {
+                position: storage_position(p),
+                fingerprint,
+            };
+            crate::storage::cut("mongo-history-ordered");
+            self.db
+                .record_native_history(&prefix, time, super::LOCAL_CLIENT)
+                .map_err(replay_error)?;
+            crate::storage::cut("mongo-history-applied");
+        } else {
+            self.db
+                .apply_ordered_frame(storage_position(p), entry.data(), fingerprint)
+                .map_err(replay_error)?;
+            if let Some(data) = entry.data() {
+                self.redo_bytes
+                    .fetch_add(data.len() as u64, Ordering::Relaxed);
+            }
         }
         Ok(())
     }
@@ -185,7 +178,6 @@ impl Machine {
         self.db
             .publish_checkpoint(path, storage_position(at))
             .map_err(application_error)?;
-        self.capture(true);
         Ok(())
     }
 }
@@ -333,28 +325,6 @@ fn inspect(native: Native, config: &Config, bootstrap: Bootstrap) -> Result<Docu
 }
 
 impl Database {
-    pub(in crate::storage) fn replica_history(
-        &self,
-        table: u64,
-        limits: &Arc<crate::parameters::Limits>,
-    ) -> Arc<History> {
-        let Some(group) = self.group() else {
-            return Arc::default();
-        };
-        let machine = &group.machine;
-        let mut index = machine.snapshots.lock().unwrap_or_else(|e| e.into_inner());
-        let retained = index.get_or_insert_with(|| {
-            let retained = Replicated {
-                table,
-                limits: Arc::clone(limits),
-                history: Arc::default(),
-            };
-            retained.applied(&machine.db);
-            retained
-        });
-        Arc::clone(&retained.history)
-    }
-
     pub(in crate::storage) fn replicated(
         mut config: Config,
         inspected: Documents,
@@ -383,7 +353,7 @@ impl Database {
         let machine = Arc::new(Machine {
             db: Arc::clone(&db),
             generation: RwLock::new(()),
-            snapshots: Mutex::default(),
+            redo_bytes: Default::default(),
         });
         let host = Host::start_bound(
             config,
@@ -402,6 +372,7 @@ impl Database {
         Ok((
             Self::Rocks(Arc::new(Rocks {
                 db,
+                redo_bytes: Arc::clone(&group.machine.redo_bytes),
                 group: Some(group),
             })),
             table,
@@ -605,6 +576,29 @@ impl Group {
         }
     }
 
+    // The same document gate as commit excludes writes, including all
+    // fragments of a large decision. A cutoff can retire a generation
+    // used for certification, so ambiguity must fence the writer too.
+    pub(in crate::storage) fn advance_history(&self, term: u64, command: Vec<u8>) -> Result<()> {
+        if term == 0 || self.term() != term || !self.confirm(term, Duration::from_secs(2)) {
+            return Ok(());
+        }
+        match self.host.propose(term, command) {
+            Ok(proposal) => match proposal.wait(PROPOSAL_TIMEOUT) {
+                ProposalStatus::Applied | ProposalStatus::Discarded => return Ok(()),
+                _ => (),
+            },
+            Err(AdmissionError::Unavailable(e)) => return Err(Error::Storage(e)),
+            Err(AdmissionError::TooLarge) => return Err(Error::TooLarge),
+            Err(AdmissionError::Unknown) => (),
+            // No admission in this term. Recheck authority on the next tick.
+            Err(_) => return Ok(()),
+        }
+        self.revoke(term);
+        self.machine.db.fence();
+        Err(Error::InvalidState(UNKNOWN))
+    }
+
     pub(super) fn commit(&self, term: u64, prepared: &mut Prepared<'_>) -> Result<()> {
         if term == 0 || self.term() != term {
             return Err(Error::InvalidState(LOST));
@@ -618,6 +612,7 @@ impl Group {
         if !self.confirm(term, Duration::from_secs(2)) {
             return Err(Error::InvalidState(LOST));
         }
+        prepared.retain_native_receipt()?;
         prepared.mark_submitted()?;
         // The document commit gate keeps the frames contiguous. The prefix
         // alone cannot apply a write. Until we attempt terminal admission we

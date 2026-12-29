@@ -22,7 +22,13 @@ use std::{
 struct Recent {
     used: DateTime,
     user: Option<String>,
+    // Keep a secondary's local cursor protected while the replicated TTL
+    // row catches up. Only a new use or a running request needs a new write.
+    relayed: bool,
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) const RELAY_BATCH: usize = 64;
 
 #[derive(Default)]
 struct State {
@@ -62,7 +68,14 @@ impl Cache {
         let user = crate::authorization::access::owner()
             .filter(|u| &u.uid == id.uid())
             .map(|u| u.name.to_string());
-        state.recent.insert(id, Recent { used: now, user });
+        state.recent.insert(
+            id,
+            Recent {
+                used: now,
+                user,
+                relayed: false,
+            },
+        );
         Ok(())
     }
 
@@ -137,6 +150,89 @@ impl Cache {
         Ok(())
     }
 
+    // A secondary cannot write the session catalog. An idle local cursor
+    // must still release its view once neither local use nor the replicated
+    // session record protects it. Leave running operations alone.
+    pub(crate) fn expire_secondary(
+        &self,
+        store: &Store,
+        worker: &mut Worker,
+        until: DateTime,
+        mut candidates: BTreeSet<Id>,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<BTreeSet<Id>> {
+        let _refresh = match self.refresh.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(BTreeSet::new()),
+            Err(std::sync::TryLockError::Poisoned(_)) => return Err(poisoned()),
+        };
+        {
+            let mut state = self.state.lock().map_err(|_| poisoned())?;
+            let State {
+                recent, running, ..
+            } = &mut *state;
+            recent.retain(|id, activity| activity.used > until || running.contains_key(id));
+            candidates.retain(|id| !recent.contains_key(id) && !running.contains_key(id));
+        }
+        let mut expired = BTreeSet::new();
+        for id in candidates {
+            check()?;
+            if store
+                .read_transaction(worker, |tx| {
+                    tx.get("config", "system.sessions", &id.to_document().into())
+                })?
+                .is_none()
+            {
+                expired.insert(id);
+            }
+        }
+        let state = self.state.lock().map_err(|_| poisoned())?;
+        expired.retain(|id| !state.recent.contains_key(id) && !state.running.contains_key(id));
+        Ok(expired)
+    }
+
+    /// An acknowledged secondary read can be the last use of a retryable
+    /// session. The primary must learn about it before reaping its replies.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn forward_secondary(
+        &self,
+        mut send: impl FnMut(Vec<bson::Document>) -> Result<()>,
+    ) -> Result<()> {
+        let pending: Vec<_> = {
+            let state = self.state.lock().map_err(|_| poisoned())?;
+            state
+                .recent
+                .iter()
+                .filter(|(id, r)| !r.relayed && !state.running.contains_key(*id))
+                .map(|(id, r)| (id, Some(r)))
+                .chain(state.running.keys().map(|id| (id, state.recent.get(id))))
+                .filter(|(id, _)| !state.ending.contains(*id))
+                .map(|(id, r)| (id.clone(), r.cloned()))
+                .collect()
+        };
+        for batch in pending.chunks(RELAY_BATCH) {
+            send(
+                batch
+                    .iter()
+                    .map(|(id, recent)| {
+                        let user = recent.as_ref().and_then(|r| r.user.as_deref());
+                        bson::doc! {"_id":id.to_document(), "user":user}
+                    })
+                    .collect(),
+            )?;
+            // Never acknowledge a concurrent touch or a failed batch.
+            let mut state = self.state.lock().map_err(|_| poisoned())?;
+            for (id, sent) in batch {
+                if let (Some(sent), Some(current)) = (sent, state.recent.get_mut(id)) {
+                    if current.used == sent.used {
+                        current.relayed = true;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn refresh(
         &self,
         store: &Store,
@@ -166,8 +262,9 @@ impl Cache {
             )
         };
         let active: BTreeSet<_> = recent
-            .keys()
-            .cloned()
+            .iter()
+            .filter(|(_, r)| !r.relayed)
+            .map(|(id, _)| id.clone())
             .chain(running)
             .filter(|id| !ending.contains(id))
             .collect();
@@ -231,6 +328,20 @@ impl Cache {
             }) {
                 killed.insert(id);
             }
+        }
+        if refresh_error.is_none() {
+            // Keep the refresh mutex until the scan completes. No concurrent
+            // flush can temporarily remove a recent use from both sources.
+            let until = DateTime::from_millis(
+                now.timestamp_millis()
+                    .saturating_sub(i64::from(timeout_minutes) * 60_000),
+            );
+            refresh_error = store
+                .reap_transactions(worker, until, check, |id| {
+                    let state = self.state.lock().map_err(|_| poisoned())?;
+                    Ok(state.recent.contains_key(id) || state.running.contains_key(id))
+                })
+                .err();
         }
         // Return the successful ending/expiration work even when refreshing
         // active records failed. Their restored cache entries protect them.
@@ -391,6 +502,94 @@ mod tests {
                 tx.get("config", "system.sessions", &id.to_document().into())
             })
             .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn secondary_forwards_new_and_running_uses_and_retries_only_unacknowledged_batches() {
+        let cache = Cache::new(RELAY_BATCH + 3);
+        for n in 0..=RELAY_BATCH {
+            cache.touch(&id(n as u8), now(1)).unwrap();
+        }
+        let ended = id(200);
+        cache.touch(&ended, now(2)).unwrap();
+        cache.end([ended]).unwrap();
+        let running = id(201);
+        let token = Arc::new(AtomicI32::new(0));
+        cache.begin(&running, Arc::clone(&token)).unwrap();
+
+        let mut sent = Vec::new();
+        let result = cache.forward_secondary(|batch| {
+            sent.push(batch.len());
+            if sent.len() == 1 {
+                assert_eq!(batch[0], doc! {"_id":id(0).to_document(), "user":null});
+                cache.touch(&id(0), now(3))?;
+                Ok(())
+            } else {
+                Err(poisoned())
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(sent, [RELAY_BATCH, 2]);
+
+        let pending = || {
+            let mut ids = Vec::new();
+            cache
+                .forward_secondary(|batch| {
+                    for record in batch {
+                        ids.push(Id::parse_at(&record["_id"], "_id")?);
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            ids
+        };
+        assert_eq!(pending(), [id(0), id(RELAY_BATCH as u8), running.clone()]);
+        assert_eq!(pending(), std::slice::from_ref(&running));
+        cache.finish(&running, &token);
+        assert!(pending().is_empty());
+        assert_eq!(cache.activity(&id(0)).unwrap().unwrap().0, now(3));
+    }
+
+    #[test]
+    fn secondary_cursor_expiry_respects_new_uses_and_replicated_parent_records() {
+        let store = Store::in_memory().unwrap();
+        let mut worker = store.attach_worker().unwrap();
+        let cache = Cache::new(10);
+        let live = id(1);
+        let old = id(2);
+        let replicated = id(3);
+        let revived = id(4);
+        let running = id(5);
+        cache.touch(&live, now(11)).unwrap();
+        cache.touch(&old, now(9)).unwrap();
+        cache.begin(&running, Arc::new(AtomicI32::new(0))).unwrap();
+        cache.touch(&running, now(1)).unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.refresh_session(&replicated, now(12), None)
+            })
+            .unwrap();
+        let candidates = BTreeSet::from([
+            live.clone(),
+            old.clone(),
+            replicated.clone(),
+            revived.clone(),
+            running,
+        ]);
+        let expired = cache
+            .expire_secondary(&store, &mut worker, now(10), candidates, || {
+                cache.touch(&revived, now(13))
+            })
+            .unwrap();
+        assert_eq!(expired, BTreeSet::from([old]));
+        assert!(record(&store, &mut worker, &live).is_none());
+        assert_eq!(
+            record(&store, &mut worker, &replicated)
+                .unwrap()
+                .get_datetime("lastUse"),
+            Ok(&now(12))
+        );
     }
 
     #[test]

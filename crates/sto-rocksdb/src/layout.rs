@@ -180,8 +180,7 @@ impl Store {
     /// Background work after ordered publication. Capture IDs before
     /// acquiring the immutable catalog and hold neither lock during I/O.
     /// Concurrent writes are above this cutoff and stay pending.
-    pub fn refresh_changed(&self) -> Result<(), BlobError> {
-        let cutoff = self.cutoff();
+    pub fn refresh_changed(&self, cutoff: MakoTimestamp) -> Result<(), BlobError> {
         let ids: Vec<_> = crate::mutex(&self.pending).keys().copied().collect();
         if !cutoff.is_zero() && !ids.is_empty() {
             let names = Arc::clone(&self.names.read().unwrap());

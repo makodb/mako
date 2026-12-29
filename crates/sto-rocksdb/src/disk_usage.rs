@@ -40,6 +40,20 @@ impl Database {
 }
 
 impl DiskUsage {
+    /// Count the raw timestamped entries, including collapsed records and
+    /// delete markers that a normal point read would hide.
+    #[cfg(feature = "test-hooks")]
+    pub fn physical_versions(&self, start: &[u8], end: &[u8]) -> Result<usize> {
+        Self::check_range(start, end)?;
+        let (native, name) = self.snapshot.native_family(self.table)?;
+        let mut count = 0;
+        native.scan_versions::<Error>(name, start, Some(end), |_, _, _| {
+            count += 1;
+            Ok(true)
+        })?;
+        Ok(count)
+    }
+
     fn check_range(start: &[u8], end: &[u8]) -> Result<()> {
         if start.len() > MAX_KEY_BYTES || end.len() > MAX_KEY_BYTES {
             return Err(Error::TooLarge);

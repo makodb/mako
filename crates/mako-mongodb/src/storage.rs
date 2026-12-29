@@ -544,7 +544,8 @@ impl Store {
             )
         };
         if let Some((node, at)) = progress {
-            if self.group().is_none() {
+            #[cfg(any(test, feature = "test-memory"))]
+            if !self.persistent() {
                 node.history
                     .remember(worker.capture_point(at).ok(), node.limits.window());
             }
