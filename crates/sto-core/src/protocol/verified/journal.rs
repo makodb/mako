@@ -185,8 +185,10 @@ pub struct Step {
 
 pub open spec fn history(states: Seq<State>, steps: Seq<Step>) -> bool {
     states.len() == steps.len() + 1 && wf(states[0])
+    // Instantiate at the command used by the induction. Triggering on
+    // states[i] would generate another match at states[i + 1] each time.
     && forall|i: int| 0 <= i < steps.len() ==> enabled(
-        #[trigger] states[i], steps[i].command, steps[i].coordinator, steps[i].comparison)
+        states[i], #[trigger] steps[i].command, steps[i].coordinator, steps[i].comparison)
         && states[i + 1] == next(states[i], steps[i].command)
 }
 
