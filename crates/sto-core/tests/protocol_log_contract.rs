@@ -13,6 +13,46 @@ fn memory_log_obeys_the_common_contract_without_restart_durability() {
 }
 
 #[test]
+fn every_client_reservation_is_sealable_even_when_the_prefix_moves_one_place_at_a_time() {
+    use sto_core::protocol::{
+        journal::TransactionId,
+        sessions::{Kind, Limits},
+        wire::ErrorCode,
+    };
+    let log = MemoryLog::for_database(0, true);
+    let sessions = log.sessions().unwrap();
+    sessions
+        .configure(Limits {
+            window: Limits::MAX_WINDOW,
+            ..Limits::default()
+        })
+        .unwrap();
+    let session = sessions.open(Kind::Client).unwrap();
+    let id = |attempt| TransactionId {
+        coordinator: 0,
+        worker: 0,
+        incarnation: session.id,
+        attempt,
+        token: session.token,
+    };
+    let limit = u64::from(Limits::MAX_WINDOW);
+    assert_eq!(
+        sessions
+            .reserve(id(limit + 1), 0, Kind::Client, 0)
+            .err()
+            .unwrap()
+            .code,
+        ErrorCode::SessionBusy
+    );
+    for prefix in 0..=2 {
+        let issued = id(limit + prefix);
+        drop(sessions.reserve(issued, prefix, Kind::Client, 0).unwrap());
+        assert!(sessions.never_began(issued, true).unwrap());
+        assert!(sessions.never_began(issued, false).unwrap());
+    }
+}
+
+#[test]
 fn volatile_sessions_accept_reordered_numbers_but_never_skip_a_running_or_prepared_one() {
     use sto_core::{
         clock::{
@@ -119,9 +159,15 @@ fn volatile_sessions_accept_reordered_numbers_but_never_skip_a_running_or_prepar
     assert!(log.apply(&Record::Begin(alias)).is_err());
     begin(1);
     prepare(1);
+    let worker = sessions.retain_participant(tx(1).id).unwrap();
     drop(first);
     assert_eq!(reserve(3, 2).err().unwrap().code, ErrorCode::SessionBusy);
     finish(1);
+    // Complete is durable in the journal, but the worker still owns the rows.
+    assert_eq!(reserve(3, 2).err().unwrap().code, ErrorCode::SessionBusy);
+    assert_eq!(sessions.close(id).unwrap_err().code, ErrorCode::SessionBusy);
+    drop(reserve(1, 0).unwrap());
+    drop(worker);
     let third = reserve(3, 2).unwrap();
     // The prefix is on its way to the log. No late body may be admitted
     // underneath it, even if it could otherwise retrieve a saved result.

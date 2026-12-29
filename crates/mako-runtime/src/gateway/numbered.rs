@@ -52,9 +52,9 @@ impl State {
         let service =
             crate::receiver::ParticipantService::for_store(&self.store, self.network.clone())?;
         service.recover()?;
-        let permit = self.store.log.admit()?;
-        // Only here may a request learn that its session expired: nothing of
-        // it has run in this call, so a client may move a new one elsewhere.
+        let permit = sessions.admit_session()?;
+        // Rejection here says nothing about other deliveries of this number.
+        // Once reserved, a loss of the session leaves the outcome unknown.
         let ticket = sessions.reserve(
             id,
             acknowledged,
@@ -168,23 +168,21 @@ impl State {
         {
             return Ok(Some(rejected()));
         }
-        let outcome = match participant.and_then(|p| p.outcome) {
-            Some(Outcome::Commit) => Outcome::Commit,
-            // Also for a saved Abort: its lane may have missed the reply, and
-            // the next run takes away the record it would wait for.
-            _ => crate::client::resolve_transaction(
-                self.network.clone(),
-                self.store.clone(),
-                id,
-                Duration::from_secs(5),
-            )?,
-        };
+        // Either completion can have applied without the participant getting
+        // its reply. Finish on the original lane before returning a Commit or
+        // allowing another run to replace an Abort.
+        let outcome = crate::client::resolve_transaction(
+            self.network.clone(),
+            self.store.clone(),
+            id,
+            Duration::from_secs(5),
+        )?;
         if outcome == Outcome::Abort {
             return Ok(None);
         }
         let saved = self
             .store
-            .gateway_receipt(request)?
+            .gateway_receipt(request, Some(id.session()))?
             .ok_or_else(|| Error::new(ErrorCode::Unknown, "missing gateway receipt"))?;
         Ok(Some(terminal(
             saved.status,

@@ -152,7 +152,18 @@ pub trait CommitLog: crate::protocol::journal::Journal {
     fn retains_gateway_receipts(&self) -> bool {
         false
     }
-    fn gateway_receipt(&self, _: &GatewayRequest) -> Result<Option<GatewayResponse>> {
+    /// Legacy requests carry no token. A numbered session must reject this
+    /// lookup even when the request bytes match a committed operation.
+    fn gateway_receipt(&self, request: &GatewayRequest) -> Result<Option<GatewayResponse>> {
+        self.gateway_receipt_for(request.client.into(), request)
+    }
+    /// Read a committed storage answer under current log authority. Check the
+    /// full key and number against the same live prefix as the receipt.
+    fn gateway_receipt_for(
+        &self,
+        _: crate::protocol::sessions::SessionKey,
+        _: &GatewayRequest,
+    ) -> Result<Option<GatewayResponse>> {
         Ok(None)
     }
     fn append_gateway(

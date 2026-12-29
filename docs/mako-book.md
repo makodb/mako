@@ -1066,7 +1066,7 @@ does a missing registration of a transaction without a number.
 ### Numbered transactions
 
 For one database and its replicas, the first transaction opens a session
-through the log. An external gateway also makes one open RPC. Each session
+through the log. The gateway SDK opens a session by RPC. Each session
 numbers transactions starting at one. Workers sharing the session may finish
 in any order. A later request acknowledges the contiguous prefix of delivered
 results and unused numbers. The database deletes those results and their
@@ -1076,19 +1076,28 @@ the preceding sequence as its prefix. Pipelined clients send their own prefix
 in `Message::NumberedGateway`. A session is named by its ID and a random
 128-bit token from the open reply. Requests with another token, or a bare
 `Message::Gateway` with a session ID, get `SessionExpired`.
-To resume a gateway request, save the key from
-`GatewayClient::session_id()` and its sequence and use `with_identity` with
-that exact request. On reconnect the SDK makes one RPC to recover the original
-group token. It can then retry even a closing request whose reply was lost.
+Before sending a recoverable gateway request, save the pair returned by
+`GatewayClient::request_id()` along with the exact operation. This finishes
+any implicit `begin` needed to reopen a group before returning the session
+key and sequence. The next operation uses that pair. Asking for the pair
+again returns the same one until the operation finishes. A separate call to
+`session_id()` explicitly refreshes the key if no request is pending.
+On reconnect, pass the saved pair to `with_identity` and repeat the exact
+operation. The SDK recovers the original group token by RPC. It can then
+retry even a closing request whose reply was lost.
 Gateway `begin` and `commit` still group operations that commit individually.
 
 The gateway server repeats an operation which conflicts, up to 16 times, under
 the same number. Only its final answer is saved.
 
-A session ends after `idle_ms` without a transaction. Asking for a result
-does not extend it. The next new transaction opens another session by
-itself. Only the retry or `resolve` of an earlier transaction reports
-`SessionExpired`. Dropping the last `DB` handle closes its session, except
+A session ends after `idle_ms` without a transaction. A new transaction
+can open another session before it gets a number. The gateway SDK checks
+its own session before assigning that number. A resumed session or an
+already numbered request can report `SessionExpired` even on its first
+delivery over this connection. Another copy may have committed. The caller
+decides whether to start new work.
+
+Dropping the last `DB` handle closes its session, except
 during a panic, and so does `mako_client` at the end of its input. Call
 `GatewayClient::close` or `Client::close` in other programs. Closing is
 refused while a transaction has no known result. Dropping a `GatewayClient`
@@ -1105,9 +1114,13 @@ limits while the database runs.
 
 These are the defaults. All four values must be positive. The window can
 reach 65,536. At 128, a stalled number 1 permits numbers 2 through 128.
-`result_bytes` limits the saved results of one session. Beyond it, only
-retries and requests which acknowledge enough results are admitted. One
-result, and those of requests already running, can exceed the limit.
+`result_bytes` limits the saved results of one session. The database first
+subtracts results acknowledged by the request. At or above the limit it
+admits retries and the missing number immediately after the acknowledged
+prefix. For example, if number 2 fills the budget before 1 arrives, 1 can
+still run so the client can acknowledge both. Only one new request at a
+time can use this exception in a session. Its result, the result that fills
+the budget and work already running can take the session over the limit.
 `SessionBusy` means the session or database cannot admit more work yet.
 Lowering a limit preserves admitted work. Idle expiry frees sessions with
 no running transaction or outstanding decision or completion. The leader

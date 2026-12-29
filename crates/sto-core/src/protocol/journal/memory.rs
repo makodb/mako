@@ -1,6 +1,6 @@
 //! Same decisions and lock ordering for the explicitly volatile test log.
 use super::*;
-use sessions::{now_ms, Command, Kind, Limits, Reservation, Running, SessionKey, Token};
+use sessions::{now_ms, Command, EndSession, Kind, Limits, Reservation, Running, SessionKey, Token};
 
 impl Volatile {
     pub(super) fn next(&self) -> Result<u64> {
@@ -31,30 +31,31 @@ impl Volatile {
         Ok(position)
     }
 
-    /// Without a time, the client itself ends the session.
-    pub(super) fn expire(&mut self, running: &Running, id: u64, time: Option<u64>) -> Result<bool> {
-        let now = time.map_or_else(now_ms, Ok)?;
-        if !running.begin_expiry(&self.sessions, &self.entries, id, time, 0) {
+    pub(super) fn expire(&mut self, running: &Running, id: u64, end: EndSession) -> Result<bool> {
+        let Some((op, stamp)) = running.begin_expiry(&self.sessions, &self.entries, id, end, 0)?
+        else {
             return Ok(false);
-        }
-        let live = &self.sessions.live[&id];
-        let op = match time {
-            Some(_) => Command::Expire {
-                session: id,
-                revision: live.revision,
-            },
-            None => Command::Close(SessionKey {
-                id,
-                token: live.token,
-            }),
         };
-        let result = self.command(op, sessions::Stamp::at(now));
+        let result = self.command(op, stamp);
         running.end_expiry(id, 0);
         result.map(|_| !self.sessions.live.contains_key(&id))
     }
 }
 
 impl Sessions for MemoryLog {
+    fn admit_session(&self) -> Result<Box<dyn crate::protocol::contracts::CommitPermit + '_>> {
+        Ok(Box::new(()))
+    }
+
+    fn retain_participant(&self, id: TransactionId) -> Result<sessions::ParticipantPin> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let state = self.state.lock();
+        running.retain_participant(&state.sessions, &state.entries, id)
+    }
+
     fn check_packet(&self, id: TransactionId, body: bool) -> Result<()> {
         let running = self
             .running
@@ -91,8 +92,7 @@ impl Sessions for MemoryLog {
             .as_ref()
             .ok_or_else(|| invalid("multi-owner log"))?;
         let mut state = self.state.lock();
-        state.sessions.check_request(session, u64::MAX)?;
-        if state.expire(running, session.id, None)? {
+        if state.expire(running, session.id, EndSession::Close(session.token))? {
             Ok(())
         } else {
             Err(sessions::busy())
@@ -105,7 +105,7 @@ impl Sessions for MemoryLog {
             .ok_or_else(|| invalid("multi-owner log"))?;
         let mut state = self.state.lock();
         let time = now_ms()?;
-        state.expire(running, id.incarnation, Some(time))?;
+        state.expire(running, id.incarnation, EndSession::Idle(time))?;
         state.sessions.check_lookup(id)?;
         if seal && !state.sessions.sealed(id.incarnation, id.attempt) {
             if running.is_running(id.incarnation, id.attempt) {
@@ -133,7 +133,7 @@ impl Sessions for MemoryLog {
             .ok_or_else(|| invalid("multi-owner log"))?;
         let mut state = self.state.lock();
         let time = now_ms()?;
-        state.expire(running, session.id, Some(time))?;
+        state.expire(running, session.id, EndSession::Idle(time))?;
         let op = Command::Touch { session, number };
         let stamp = running.command_stamp(&op, time);
         state.command(op, stamp)?;
@@ -146,9 +146,14 @@ impl Sessions for MemoryLog {
             .ok_or_else(|| invalid("multi-owner log"))?;
         let mut state = self.state.lock();
         if id.attempt != 1 {
-            state.expire(running, id.incarnation, Some(now_ms()?))?;
+            state.expire(running, id.incarnation, EndSession::Idle(now_ms()?))?;
         }
-        running.reserve(&state.sessions, &state.entries, id, ack, kind, term)
+        let pin = running.reserve(&state.sessions, &state.entries, id, ack, kind, term)?;
+        if let Some(op) = pin.pending_prefix(&state.sessions)? {
+            let stamp = running.command_stamp(&op, now_ms()?);
+            state.command(op, stamp)?;
+        }
+        Ok(pin)
     }
     fn respond(
         &self,
@@ -184,7 +189,7 @@ impl Sessions for MemoryLog {
             if count == limit {
                 break;
             }
-            count += usize::from(state.expire(running, id, Some(time))?);
+            count += usize::from(state.expire(running, id, EndSession::Idle(time))?);
         }
         Ok(count)
     }
