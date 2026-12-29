@@ -123,14 +123,14 @@ pub fn unshared(voters:usize, member:bool, learners:usize, removed:usize) -> (ye
     voters == 1 && member && learners == 0 && removed == 0
 }
 
-pub open spec fn direct_authority(p: Prefix, node: u16, original: bool, cut_term: u64) -> bool {
-    original && node != u16::MAX && p.vote == node && p.term > 0
+pub open spec fn direct_authority(p: Prefix, node: u16, unshared: bool, cut_term: u64) -> bool {
+    unshared && node != u16::MAX && p.vote == node && p.term > 0
         && p.term == cut_term && p.commit > 0 && p.commit == p.last
 }
-pub fn direct(p: Prefix, node: u16, original: bool, cut_term: u64) -> (yes: bool)
-    ensures yes <==> direct_authority(p, node, original, cut_term),
+pub fn direct(p: Prefix, node: u16, unshared: bool, cut_term: u64) -> (yes: bool)
+    ensures yes <==> direct_authority(p, node, unshared, cut_term),
 {
-    original && node != u16::MAX && p.vote == node && p.term != 0
+    unshared && node != u16::MAX && p.vote == node && p.term != 0
         && p.term == cut_term && p.commit != 0 && p.commit == p.last
 }
 
@@ -139,18 +139,48 @@ pub open spec fn committed_add(p: Prefix, next: Prefix) -> bool {
 }
 /// The add is itself a normal, self-quorate append. No truncation, term
 /// change or vote reset is part of handing the journal to the event loop.
-pub fn handoff(p: Prefix, node: u16, original: bool, applied: u64, applied_term: u64,
+pub fn handoff(p: Prefix, node: u16, unshared: bool, applied: u64, applied_term: u64,
                expected: u64, limit: u64) -> (next: Option<Prefix>)
     ensures
-        next.is_some() <==> direct_authority(p, node, original, applied_term)
+        next.is_some() <==> direct_authority(p, node, unshared, applied_term)
             && applied == p.commit && expected == p.term && p.last < limit,
         next.is_some() ==> committed_add(p, next.unwrap()),
 {
-    if !direct(p, node, original, applied_term) || applied != p.commit
+    if !direct(p, node, unshared, applied_term) || applied != p.commit
         || expected != p.term || p.last >= limit {
         return None;
     }
     Some(Prefix { term: p.term, vote: p.vote, commit: p.commit + 1, last: p.last + 1 })
+}
+
+/// Recheck the request under the journal lock. An address change advances
+/// the membership index even while the group has never had a learner.
+pub open spec fn current_first_request(leader: bool, healthy: bool, index: u64, expected: u64) -> bool {
+    leader && healthy && expected == index
+}
+pub fn may_request_first(leader: bool, healthy: bool, index: u64, expected: u64) -> (yes: bool)
+    ensures yes <==> current_first_request(leader, healthy, index, expected),
+{
+    leader && healthy && index == expected
+}
+
+/// The first learner can learn a previously unnamed founder's addresses.
+/// If a move already published a pair, only that exact pair is eligible.
+#[derive(Clone, Copy)]
+pub struct FirstBinding {
+    pub unshared: bool,
+    pub address: bool,
+    pub endpoint: bool,
+    pub published: bool,
+    pub unchanged: bool,
+}
+pub open spec fn first_binding(b: FirstBinding) -> bool {
+    b.unshared && b.address && b.endpoint && (b.published ==> b.unchanged)
+}
+pub fn may_bind_first(b: FirstBinding) -> (yes: bool)
+    ensures yes <==> first_binding(b),
+{
+    b.unshared && b.address && b.endpoint && (!b.published || b.unchanged)
 }
 
 pub open spec fn self_elected(p: Prefix, next: Prefix, node: u16) -> bool {

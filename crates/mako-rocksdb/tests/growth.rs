@@ -12,6 +12,7 @@ use std::{
     net::TcpListener,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -65,6 +66,46 @@ fn join(status: &ReplicaStatus, path: &Path, id: u16) -> DB {
     options.create_if_missing(true);
     options.set_replication(status.learner_options(id).unwrap()).unwrap();
     DB::open(&options, path).unwrap()
+}
+
+struct ImageTransfer {
+    cut: mpsc::Receiver<u64>,
+    resume: mpsc::SyncSender<()>,
+}
+
+impl ImageTransfer {
+    fn pause(group: u64, id: u16) -> Self {
+        let (paused, cut) = mpsc::channel();
+        let (resume, wait) = mpsc::sync_channel(0);
+        mako_runtime::log::after_snapshot_file(group, id, move |index| {
+            if paused.send(index).is_ok() {
+                let _ = wait.recv_timeout(WAIT);
+            }
+        });
+        Self { cut, resume }
+    }
+
+    fn through_write(self, first: &DB, membership: u64, mut write: impl FnMut()) -> (u64, u64) {
+        let start = Instant::now();
+        // Continue the original stream while the learner opens. After the
+        // first file has arrived, commit a whole new write before releasing it.
+        let cut = loop {
+            match self.cut.try_recv() {
+                Ok(cut) => break cut,
+                Err(mpsc::TryRecvError::Empty) if start.elapsed() < WAIT => write(),
+                Err(e) => panic!("snapshot file was not acknowledged: {e:?}"),
+            }
+        };
+        assert!(cut >= membership);
+        let before = first.replica_status().unwrap().committed_index;
+        write();
+        let committed = first.check_authority(WAIT).unwrap().committed_index;
+        assert!(committed > before && before >= cut);
+        self.resume
+            .send(())
+            .expect("snapshot resumed before the write committed");
+        (cut, committed)
+    }
 }
 
 fn caught_up(first: &DB, added: &DB, member_index: u64) {
@@ -374,22 +415,37 @@ fn grow(initial: InitialRows) {
             }
         };
         advance(1);
+        let join_during_write = |id, membership: &ReplicaStatus| {
+            let transfer = ImageTransfer::pause(group, id);
+            let learner = open(id, Some(membership));
+            let (cut, committed) =
+                transfer.through_write(&first, membership.membership_index, || {
+                    // One write may already have committed without updating count.
+                    advance(count.load(Ordering::Acquire) + 2);
+                    let waiting = learner.replica_status().unwrap();
+                    assert!(
+                        waiting.awaiting_snapshot && waiting.applied_index == 0,
+                        "{waiting:?}"
+                    );
+                });
+            caught_up(&first, &learner, cut);
+            assert!(learner.replica_status().unwrap().applied_index >= committed);
+            learner
+        };
         let start = Instant::now();
         let two = add(&first, 2);
         eprintln!("in-place first add took {:?}, adopted={adopt}", start.elapsed());
         assert_eq!(two.term, original.term + 1);
         assert_eq!(two.checkpoint_index, 0);
         assert!(two.peers.iter().all(|p| !p.raft_address.is_empty() && !p.transaction_address.is_empty()));
-        let second = open(2, Some(&two));
-        caught_up(&first, &second, two.membership_index);
+        let second = join_during_write(2, &two);
         let promoted = promote(&first, 2);
         assert_eq!(promoted.voters, [1, 2]);
         assert!(promoted.checkpoint_index >= two.membership_index);
         advance(count.load(Ordering::Acquire) + 1);
         let three = add(&first, 3);
         assert!(three.checkpoint_index < three.membership_index);
-        let third = open(3, Some(&three));
-        caught_up(&first, &third, three.membership_index);
+        let third = join_during_write(3, &three);
         assert_eq!(promote(&first, 3).voters, [1, 2, 3]);
         advance(count.load(Ordering::Acquire) + 1);
         drop(guard);
@@ -577,7 +633,13 @@ fn plain_open_keeps_live_limits_and_waits_for_each_promotion_during_growth_to_fi
             write();
             assert!(!waiting.is_finished());
             let path = root.path(id);
+            let transfer = ImageTransfer::pause(group, id);
+            let index = added.membership_index;
             let opening = scope.spawn(move || join(&added, &path, id));
+            transfer.through_write(&first, index, || {
+                write();
+                assert!(!waiting.is_finished());
+            });
             while !waiting.is_finished() {
                 write();
             }
@@ -840,7 +902,13 @@ fn a_numbered_insert_survives_continuous_cuts_and_both_promotions() {
                 .put(gateway_target(), b"stream", &node.to_be_bytes())
                 .unwrap();
             assert!(!waiting.is_finished());
+            let transfer = ImageTransfer::pause(group, node);
             let opening = scope.spawn(|| join(&added, &root.path(node), node));
+            transfer.through_write(&first, added.membership_index, || {
+                write(node as u8);
+                assert!(!waiting.is_finished());
+                thread::sleep(Duration::from_millis(15));
+            });
             while !waiting.is_finished() {
                 write(node as u8);
                 thread::sleep(Duration::from_millis(15));
@@ -1020,6 +1088,25 @@ fn wrong_group_and_nonempty_learner_cannot_acquire_the_log() {
         "{refusal}"
     );
     assert!(!root.path(5).with_extension("mako").exists());
+    // A configured node can bypass the embedded API's seed check. It must
+    // leave the valid native source and its parent untouched too.
+    let voter = s.peers.iter().find(|p| p.id == 1).unwrap();
+    let me = s.peers.iter().find(|p| p.id == 2).unwrap();
+    let config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":root.path(5)},
+        "replication":{"directory":root.path(6),"group":s.group_id.unwrap(),"id":2,
+            "listen":me.raft_address,"create":true,
+            "peers":[{"id":1,"address":voter.raft_address,"endpoint":voter.transaction_address}]},
+        "owner":0,"nodes":1,"listen":me.transaction_address,
+        "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+    }))
+    .unwrap();
+    let error = mako_runtime::node::RunningNode::start(config)
+        .err()
+        .unwrap();
+    assert!(error.message.contains("new learner"), "{error}");
+    assert!(!root.path(5).with_extension("mako").exists());
+    assert!(!root.path(6).exists());
     assert_eq!(
         layout::get(&layout::reopen(&root.path(5), true), "default", b"foreign").unwrap(),
         b"rows"
@@ -1873,6 +1960,23 @@ fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
         first.put(b"before", point).unwrap();
         let s = add(&first, 2);
         stop(&root, &s, point, true);
+        let data = root.path(2).with_extension("mako");
+        let log = data.join("node/log");
+        let creating = point == "bootstrap.empty";
+        assert_eq!(
+            data.join("ADOPTING").try_exists().unwrap(),
+            creating,
+            "{point}"
+        );
+        assert_eq!(
+            data.join("CREATED").try_exists().unwrap(),
+            !creating,
+            "{point}"
+        );
+        if creating {
+            assert!(!log.join("checkpoints").try_exists().unwrap());
+            assert!(fs::read_dir(log.join("images")).unwrap().next().is_none());
+        }
         first.put(b"suffix", point).unwrap();
         let second = join(&s, &root.path(2), 2);
         caught_up(&first, &second, s.membership_index);

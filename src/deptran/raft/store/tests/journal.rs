@@ -155,7 +155,13 @@ fn both_drivers_use_rocks_wal_without_destructor_flush() {
         log.journal
             .persist(record(1, 1, b"decision survives"))
             .unwrap();
-        std::process::exit(0);
+        // Fail the parent test if shutdown runs native exit handlers.
+        extern "C" fn unexpected_exit_handler() {
+            std::process::abort();
+        }
+        // SAFETY: the callback lives for the process and cannot unwind.
+        assert_eq!(unsafe { libc::atexit(unexpected_exit_handler) }, 0);
+        signal_hook::low_level::exit(0);
     }
     let path = std::env::temp_dir().join(format!("shared-rocks-log-{}", std::process::id()));
     assert!(!path.exists());

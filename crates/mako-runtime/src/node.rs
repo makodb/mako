@@ -833,7 +833,7 @@ impl RunningNode {
             .map(|c| &c.directory)
             .or_else(|| config.replication.as_ref().map(|c| &c.directory))
         {
-            use crate::log::ownership::{corrupt, inspect, journal_error, Request};
+            use crate::log::ownership::{corrupt, inspect, journal_error, Open, Request};
             let data = match &config.engine {
                 EngineConfig::Masstree => root.join("data"),
                 EngineConfig::RocksDb { directory, .. } => directory.clone(),
@@ -867,6 +867,16 @@ impl RunningNode {
                 &schema,
                 &config.storage_identity()?,
             )?;
+            // A move advances the membership index reserved by a manager
+            // request. Read again under both leases, when the sole voter
+            // cannot serve a new request against the old index.
+            if let (Some(manager), crate::log::Mode::Raft(cfg), Open::Selected(_, Some(plan))) =
+                (&config.manager, &mode, &open)
+            {
+                if plan.moves_singleton(cfg) {
+                    manager.check_replica_move(config.owner)?;
+                }
+            }
             let (db, binding) = open.database(
                 config.owner,
                 sync,

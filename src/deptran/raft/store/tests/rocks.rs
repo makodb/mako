@@ -70,7 +70,13 @@ fn async_base_wal_survives_process_exit() {
             Op::Put(base::KEY_C.to_vec(), 19u64.to_le_bytes().to_vec()),
             Op::Put(b"payload".to_vec(), b"written without a flush".to_vec()),
         ]).unwrap();
-        std::process::exit(0);
+        // Fail the parent test if shutdown runs native exit handlers.
+        extern "C" fn unexpected_exit_handler() {
+            std::process::abort();
+        }
+        // SAFETY: the callback lives for the process and cannot unwind.
+        assert_eq!(unsafe { libc::atexit(unexpected_exit_handler) }, 0);
+        signal_hook::low_level::exit(0);
     }
     let directory = std::env::temp_dir().join(format!("raft-async-rocks-test-{}-{}",
         std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));

@@ -315,7 +315,7 @@ importing it. No unverified export cache or access to a private repository is
 required. CI selects this gate on Raft changes, independently of the five-minute
 upper check. The original four-CPU qualification took 157.134 seconds with 617 specification,
 543 concrete-core and 18 host obligations, plus 33 semantic negative controls.
-The current gate requires at least 38 host obligations and checks 92 semantic
+The current gate requires at least 44 host obligations and checks 107 semantic
 negative controls. These include fabricated delivery, wrong routing, false
 no-op histories, incorrect learner copies and a reject-all capture. Promotion
 controls reject stale terms, absent or expired replies, incomplete snapshots,
@@ -326,6 +326,10 @@ progress, a rejected probe or a compacted prefix, and let a learner confirm
 entries while it installs a snapshot. Voter batch controls reject a skipped
 entry, a wrong end or previous term, ignored batch limits, an entry the follower
 did not mark for saving, and credit that is early, partial or past the batch.
+The sole-voter checks cover a move with an uncommitted tail and the first
+learner after a move. They reject losing tail entries, ignoring a pending
+membership change, accepting a stale membership index or rebinding an address
+already saved by the founder.
 No new trusted body was added.
 The
 [qualification record](testing/protocol-composition-2026-11-30/README.md) identifies
@@ -1403,6 +1407,13 @@ Every committed write reaches the configured local or Raft decision log.
 The API supports direct RocksDB and RocksDB with optional Masstree through the
 same types and methods. It does not introduce another native RocksDB binding.
 
+As with plain RocksDB, close the database before ending the process. Finish
+transactions, release iterators and snapshots, then drop all database handles
+and any owning `DatabaseGroup`. Calling `std::process::exit` with the database
+open can run native exit handlers while RocksDB threads are still working.
+If the process ends abruptly, reopening follows the same recovery path as
+after a process kill. The synced log and checkpoints preserve acknowledged writes.
+
 Enable the `rocksdb-engine` Cargo feature. Enable `masstree-engine` as well to
 allow `Options::set_masstree(true)`. With default features disabled, the crate
 contains only the facade and backend contracts, which the fast upper gate tests
@@ -1518,7 +1529,9 @@ the data to a new replica.
 If a paged import stops, resume with the complete original source. Mako
 keeps the partial copy out of service and skips cleanup until the import
 finishes. A new learner must start empty even when compaction has removed
-the last deleted row from an earlier database.
+the last deleted row from an earlier database. This applies to both the
+working tables and their backing store. A preloaded row or a timestamped
+delete in either prevents the join before Mako binds the stores to the group.
 
 Checkpoint installation still replaces whole generations. The public native
 path is a relative symlink to the selected generation in a sibling control
@@ -2440,6 +2453,11 @@ A new learner always starts with empty directories, including in a group that
 adopted native RocksDB rows. Its first snapshot carries the original rows and
 their identity. A learner with rows of its own is refused.
 
+If a managed shard has one server and a membership change is pending, reopen
+that server at its saved addresses. A move returns `Busy` until the manager
+resolves the request against the saved membership index. Check the resulting
+membership before retrying the move.
+
 Every entry in `replication.peers` needs `id`, `address` for Raft and `endpoint`
 for transactions. All three are saved at creation. A managed shard refuses to be
 created without the registered endpoints, because no later learner could then be
@@ -3046,9 +3064,11 @@ let second = DB::open(&options, "/srv/orders-2")?;
 Start the learner on an empty directory. A snapshot supplies all column
 families, the original row identity, retained versions, transaction results and
 committed membership. This also works when the founder adopted existing RocksDB
-rows. A learner rejects ordinary log traffic until it installs that image. The
-leader takes a covering checkpoint if its current one predates the add, even
-when the entire log is still present.
+rows. The learner finishes creating its own database and journal before it
+receives an image. It rejects ordinary log traffic until installation finishes.
+The leader takes a covering checkpoint if its current one predates the add,
+even when the entire log is still present. Writes can commit during transfer.
+The learner replays those entries after installing the checkpoint.
 
 Call `Promote` with the term and membership index returned by the add.
 The call waits for the learner to meet both limits, then for a majority of
@@ -3102,6 +3122,10 @@ that has never grown and for the last server of a group that shrank to one
 voter without learners. The new pair is saved in the log before the server
 listens on it. A crash leaves either the old pair or the new one, and later
 opens keep the saved pair even when they name no addresses.
+
+The server checks the application's saved position against the committed log
+before moving. A move can commit ordinary entries left at the end of the log.
+An uncommitted membership change blocks the move.
 
 In a larger group the other members hold the address, so an open with a
 different one is refused. Add a replacement server under a new server ID and

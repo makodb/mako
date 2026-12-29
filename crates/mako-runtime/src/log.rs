@@ -42,6 +42,8 @@ pub(crate) mod startup;
 #[path = "log_ownership.rs"]
 pub(crate) mod ownership;
 pub use materialization::Options as MaterializationOptions;
+#[cfg(feature = "adoption-test-hooks")]
+pub use raft_host::after_snapshot_file;
 #[path = "log_rebuild.rs"]
 mod rebuild;
 pub use rebuild::{
@@ -1038,6 +1040,23 @@ impl<C: Into<Mode>> Log<C> {
             Mode::Raft(config) => config.sync_writes,
         };
         let limits = limits.validate()?;
+        // The caller can preload a working engine independently of its
+        // backing. Check it before creating the implicit data directory or
+        // assigning an existing backing to this journal. bind checks the
+        // persistent image itself under the lease.
+        if ownership::joining(&config)
+            && backing
+                .as_ref()
+                .map(|b| b.application.position().map_err(engine))
+                .transpose()?
+                .is_none_or(|p| p.index == 0)
+        {
+            match store.database.persistent() {
+                Some(working) if backing.is_some() => ownership::require_empty(&*working)?,
+                Some(_) => {} // This engine is itself the backing.
+                None => seed::require_empty(store)?,
+            }
+        }
         let Backing {
             application: persistent,
             checked,

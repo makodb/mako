@@ -39,6 +39,17 @@ impl Membership {
         self.voters.iter().chain(&self.learners)
     }
 
+    /// Compare the advertised pair with committed membership. A caller
+    /// supplying only a Raft address keeps its saved transaction endpoint.
+    pub(crate) fn address_change(&self, cfg: &crate::Config) -> Option<(&Peer, Peer)> {
+        let saved = self.peers().find(|p| p.id == cfg.node)?;
+        let mut owner = cfg.advertised()?;
+        if owner.endpoint.is_empty() {
+            owner.endpoint = saved.endpoint.clone();
+        }
+        (owner != *saved).then_some((saved, owner))
+    }
+
     pub(crate) fn original(&self, node: u16) -> bool {
         crate::membership_core::original(self.index, self.voters.len(), self.is_voter(node),
             self.learners.len(), self.removed.len())
@@ -146,9 +157,14 @@ impl Membership {
     /// Bind a previously unadvertised sole voter exactly once, in the same
     /// committed record that first exposes its addresses to another server.
     pub(crate) fn first_learner(&self, index: u64, owner: Peer, learner: Peer) -> Result<Self, String> {
-        if !self.unshared(owner.id) || owner.address.is_empty() || owner.endpoint.is_empty()
-            || (!self.voters[0].address.is_empty() && self.voters[0] != owner)
-        {
+        let saved = self.voters.first();
+        if !crate::membership_core::may_bind_first(crate::membership_core::FirstBinding {
+            unshared: self.unshared(owner.id),
+            address: !owner.address.is_empty(),
+            endpoint: !owner.endpoint.is_empty(),
+            published: saved.is_some_and(|p| !p.address.is_empty()),
+            unchanged: saved == Some(&owner),
+        }) {
             return Err("cannot rebind a published member".into());
         }
         Self::bootstrap(vec![owner])?.change(index, &MembershipChange::AddLearner(learner))

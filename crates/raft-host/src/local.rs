@@ -219,7 +219,7 @@ impl LocalHost {
         } else {
             None
         };
-        opened.readdress(&cfg)?;
+        opened.readdress(&cfg, &*machine)?;
         opened.checked.history.extend(&opened.log.journal.state, None).map_err(HostError::Corruption)?;
         let membership = opened.checked.membership.clone();
         let state = &opened.log.journal.state;
@@ -378,7 +378,12 @@ impl LocalHost {
             };
             let opened = slot.as_mut().ok_or(HostError::NotLeader)?;
             let status = this.status();
-            if !status.is_leader || status.failure.is_some() || status.membership.index != expected_index {
+            if !policy::may_request_first(
+                status.is_leader,
+                status.failure.is_none(),
+                status.membership.index,
+                expected_index,
+            ) {
                 return Err(HostError::NotLeader);
             }
             if status.log.full() {

@@ -243,17 +243,16 @@ pub(crate) fn start(
     }
     let publish = binding
         .as_ref()
-        .is_some_and(|b| matches!(b.step, Step::CreateJournal | Step::Finish))
-        .then(|| machine.clone());
-    launch(cfg, machine, false, move |cfg| {
+        .is_some_and(|b| matches!(b.step, Step::CreateJournal | Step::Finish));
+    launch(cfg, machine.clone(), false, move |cfg| {
         let mut opened = Opened::start(cfg, &placement, binding)?;
         // Voters and joining learners publish the bound, empty journal.
         // An election, snapshot or address change belongs to normal service.
-        if let Some(machine) = publish {
+        if publish {
             crash_point(cfg, "bootstrap.empty");
             machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?;
         }
-        opened.readdress(cfg)?;
+        opened.readdress(cfg, &*machine)?;
         Ok(opened)
     })
 }

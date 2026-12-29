@@ -31,7 +31,8 @@ ADAPTERS = {
         'self.membership_confirmation_index >= self.index', 'self.membership_confirmed > self.voters.len() / 2',
         'self.membership_confirmed <= self.voters.len()', 'host.read_barrier(', 'registry.receipts.get(', 'membership.snapshot()'],
     'crates/mako-runtime/src/membership.rs': ['core::accept_version(', 'core::can_coordinate(', 'core::can_participate(', 'store.epochs.cut()', 'store.epochs.drained(', 'e.unresolved()', 'crate::client::resolve_transaction('],
-    'crates/mako-runtime/src/manager/registry.rs': ['core::allocate(', 'core::activate(', 'core::drain(', 'core::seal(', 'core::cancel(', 'core::retire(', 'self.log.save_registry(', 'actor.retirement_status(', 'core::can_reconfigure(', 'core::replica_complete('],
+    'crates/mako-runtime/src/manager/registry.rs': ['core::allocate(', 'core::activate(', 'core::drain(', 'core::seal(', 'core::cancel(', 'core::retire(', 'self.log.save_registry(', 'actor.retirement_status(', 'core::can_reconfigure(', 'core::replica_complete(',
+        'self.registry()?.receipts.values().any(|r| { r.pending() && matches!(r.request.action, Action::Replica { id, .. } if id == owner)'],
     'src/cluster/manager.rs': ['CoordinatorState::from_metadata(', 'self.metadata_gate()?', 'Operation::Receive', 'Request::Finish', 'wire::PUBLISH', 'self.host.can_migrate('],
     'crates/mako-runtime/src/manager/log.rs': ['impl StateMachine for Machine', 'batch.revision == state.revision',
         'state.registry_write != proposal.position', '.filter(|r| r.pending())',
@@ -137,6 +138,8 @@ ADAPTERS = {
         'journal.enrolled(token.descriptor()?)', 'journal.prefix(token.floor)',
         'prefix(&index, committed)? != expected_digest', 'if verified != committed'],
     'crates/mako-runtime/src/log_ownership.rs': ['JournalInspection::check_allocation(', 'JournalInspection::check_local_allocation(',
+        'if may_create && joining(mode) && !controller.join("CURRENT").try_exists().map_err(storage)? && path.join("CURRENT").try_exists().map_err(storage)?',
+        'if joining(mode) && path.join("CURRENT").try_exists().map_err(storage)?',
         'crate::node::standalone_lease(path, may_create)?', 'Directory::acquire(path, may_create)',
         'let root = data_parent(path)?', 'controller = controller.canonicalize().map_err(storage)?',
         'JournalInspection::require_no_allocation(root).map_err(journal_error)?',
@@ -148,6 +151,7 @@ ADAPTERS = {
         'journal.command(index)', 'self.history.digest == journal.prefix(at)',
         'live.verify_same_contents(&data)', 'staged.verify_same_contents(&data)'],
     'crates/mako-runtime/src/log_seed.rs': ['application.pending_import()', 'application.begin_import(source)',
+        'scan(&tables, |_, tree, after| worker.checkpoint_page(tree, after, 128).map_err(engine), |_| Err(nonempty())',
         'application.bootstrap(rows)', 'copied != Some(source) || saved != Some(source)', 'application.finish_import(source)'],
     'crates/mako-runtime/src/node.rs': ['lease.try_lock_shared()', 'let open = inspect(', 'config.storage_identity()?', 'log.start_backing(',
         'expiry_start: crate::log::ExpiryStart::AfterListener', 'store.history.configure(scope, options)', 'node.collector = Some(crate::log::history::Collector::start(',
@@ -187,7 +191,9 @@ ADAPTERS = {
         'expected.has_parent(name)', 'fs::read(&path).map_err(Error::required)? != contents', 'self.check_bootstrap(tables)?',
         'fn bootstrap_pending(', 'fn database_id(', 'directory::pending(', 'fn new_id(', 'self.directory.recover_cloud(&self.evidence.rocks.native, base)?'],
     'src/deptran/raft/store/src/journal/inspection.rs': ['lock(&path, false)?', 'if database.is_some() && path.try_exists()?', 'base.get(crate::base::KEY_SNAP)?', 'Recovered::read(&base, &id)?'],
+    'src/deptran/raft/store/src/images.rs': ['fs.sync_dir(dir)?; crash_point("image.dirsync"); Ok(name)'],
     'src/deptran/raft/store/src/journal.rs': ['Journal::create_bound(', 'journal.flush()', 'staging::claim(parent, &name, database.as_deref())', 'staging::pin_base(&side)', 'staging::publish(&side, path)', 'if base.get(KEY_DATABASE)?.is_some()', 'if create && journal.sequence != 0',
+        'fs::create_dir(side.join("images"))', 'RocksBase::placed_journal(&side.join("base"), true, sync, &fresh)',
         'None => vec![0]', 'base::load_checked(base, identity, u16::MAX)?', 'if !base.scan(b"")?.is_empty()',
         'Op::Put(KEY_DATABASE.to_vec(), database.to_vec())', 'base::ops_for(&initial, 0, &mut 0, &mut ops)', 'base.persist(&ops)?',
         'validate_record(&self.state, &record)?', 'self.base.persist(&ops)'],
@@ -209,6 +215,9 @@ ADAPTERS = {
         'self.request.settings()?', 'bootstrap_core::decide(Disk {', 'id: &self.database', 'pin: self.pin.as_ref().map(|p| p.as_slice())',
         'self.decide(create, None, 0, None)?', 'self.decide(false, Some(data), applied, None)? == Step::CreateJournal'],
     'crates/raft-host/src/inspection.rs': ['durable::NewGroup::pending(config, Some(database), Some(&verified.header))?',
+        'members.address_change(config).is_some()', 'self.check_position(state, machine)?',
+        'membership_core::may_replay(self.recovery, applied.index, state.hard.commit)',
+        'applied.index >= state.snap_index && term(state, applied.index) != Some(applied.term)',
         'self.step != Step::Open', 'machine.recovery_position()? != Position::default()',
         'self.verified.replay(self.reader.state(), &self.verified.history, machine)',
         'std::fs::symlink_metadata(durable::allocation_path(directory)?)',
@@ -218,7 +227,7 @@ ADAPTERS = {
         'native: crate::journal_identity(&config.directory)?', 'membership: self.verified.membership.index',
         'self.request != target || direct != self.request.direct() || cfg.create != self.creating()', 'direct != header.direct_founder()', 'entries: state.entries.len()', 'e.1.as_slice() == [0]', 'if config.create && reader.sequence() != 0', 'machine.recovery_origin('],
     'crates/raft-host/src/runtime.rs': ['plan.check_start(&cfg, &placement, false)?', 'Opened::start(cfg, &placement, binding)?',
-        'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?', 'opened.readdress(cfg)?',
+        'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?', 'opened.readdress(cfg, &*machine)?',
         'crate::retention::publish_cut(', 'crate::retention::may_trim(',
         'raft_core::retention::discarded(', 'crate::retention::covered_reply(',
         'crate::retention::admit(', 'self.log_usage().due()', 'self.learner_checkpoint_floor()',
@@ -268,12 +277,15 @@ ADAPTERS = {
         'write(&pending, &identity)?', 'native.ensure_metadata(META, block_layout)?', 'key: crate::recovery::DATABASE_ID', 'write(&root.join("CURRENT"), name.as_bytes())?'],
     'crates/raft-host/src/durable.rs': ['NewGroup::reserve(cfg, database.as_deref(), allocated.take())', 'Self::pending(cfg, database, None)?', 'Self::allocate()?', 'fs::rename(&temp, &path).map_err(allocation_io)?', 'fs::remove_file(&path)?', 'sync_parent(&path)?',
         'if header.format != AUTHORITY_FORMAT', 'format: AUTHORITY_FORMAT.into()',
+        'let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(true))',
+        'raft_store::images::write(&*self.fs, &self.path.join("images"),',
         'self.log.journal.persist(raw)?', 'Membership::bootstrap(cfg.peers.clone())?', 'NewGroup::allocate()', 'random.read_exact(&mut bytes).map_err(allocation_io)?', 'membership.readdress('],
     'crates/raft-host/src/local.rs': ['plan.check_start(&cfg, placement, true)?', 'Opened::start(&cfg, placement, binding)?',
         'disk.journal.persist(', 'ProposalStatus::Applied', 'self.0.machine.apply_ordered(position, entry)', 'raft_core::retention::may_trim(',
-        'Some(Step::CreateJournal | Step::AppendFirst)', 'entries: vec![(1, encode_command(None))]', 'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?', 'opened.readdress(&cfg)?', 'opened.log.journal.flush()',
+        'Some(Step::CreateJournal | Step::AppendFirst)', 'entries: vec![(1, encode_command(None))]', 'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?', 'opened.readdress(&cfg, &*machine)?', 'opened.log.journal.flush()',
         'saved.ordered()', '.apply_ordered(position, entry)',
         'raft_core::retention::publish_cut(', '.checkpoint_barrier()'],
+    'crates/raft-host/src/snapshot.rs': ['sync_generation(&directory)?', 'sync_dir(checkpoints.parent().ok_or("missing journal directory")?)'],
     'crates/raft-host/src/wire.rs': [
         'entry.fingerprint(at, previous)', 'cache.at == position && cache.previous == previous'],
     'crates/raft-host/src/history.rs': [
@@ -286,6 +298,46 @@ ADAPTERS = {
 # The native adapters provide the evidence for may_trim. Check the order
 # inside each adapter in addition to the regular call-site inventory.
 CHECKPOINT_STEPS = [
+    # A new image must survive loss of the process as soon as the base
+    # names it. Include the directories created only on the first transfer.
+    ('src/deptran/raft/store/src/journal.rs', (
+        'fs::create_dir(side.join(', 'RocksBase::placed_journal(&side.join(',
+        'staging::pin_base(&side)', 'journal.flush().map_err(io::Error::other)?',
+        'fs::File::open(&side).and_then(|f| f.sync_all())', 'staging::publish(&side, path)',
+        'for ancestor in path.ancestors()', 'fs::File::open(p).and_then(|f| f.sync_all())?')),
+    ('src/deptran/raft/store/src/images.rs', (
+        'f.sync_data()?', 'fs.rename(&tmp, &dir.join(&name))?', 'fs.sync_dir(dir)?; crash_point(', 'Ok(name)')),
+    ('crates/raft-host/src/snapshot.rs', (
+        'sync_tree(directory)?', 'sync_dir(checkpoints)?', 'sync_dir(checkpoints.parent().ok_or(')),
+    ('crates/raft-host/src/snapshot.rs', (
+        'self.validate_received()?', 'if !authorize(&manifest, &members)',
+        'sync_generation(&self.image.directory)?', 'machine.validate_origin(',
+        'machine.validate_checkpoint(&self.image.directory, self.image.reference.position)?')),
+    ('crates/raft-host/src/runtime.rs', (
+        'let opened = open(&mut cfg)?', 'let recovered = recover(&mut cfg, &*machine, opened)?',
+        'None => listen(&cfg)?')),
+    ('crates/raft-host/src/runtime.rs', (
+        'Opened::start(cfg, &placement, binding)?', 'if publish {',
+        'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?',
+        'opened.readdress(cfg, &*machine)?')),
+    ('crates/raft-host/src/runtime.rs', (
+        '.save_image(p, &crate::wire::encode(&image.reference)?)?',
+        'Event::InstallSnapshot {', 'Some((name, image.manifest()?)),',
+        '.send(Application::Publish(image, token))',
+        'Message::Published(image, result, token) => { result?;', 'self.awaiting_image = false;',
+        'token.send(Response::Snapshot { term: self.core.current_term_, accepted: true, })')),
+    ('crates/mako-runtime/src/log.rs', (
+        'if ownership::joining(&config) && backing.as_ref()', 'ownership::require_empty(&*working)?',
+        'let binding = ownership::bind(')),
+    ('crates/mako-runtime/src/log.rs', (
+        'if ownership::joining(&config) && backing.as_ref()',
+        'seed::require_empty(store)?', 'let open = ownership::inspect(', 'let binding = ownership::bind(')),
+    ('crates/mako-runtime/src/log_ownership.rs', (
+        'if may_create && joining(mode) && !controller.join(',
+        'Directory::acquire(path, may_create)', 'if joining(mode) && path.join(')),
+    ('crates/mako-runtime/src/node.rs', (
+        'let open = inspect(', 'if plan.moves_singleton(cfg)', 'manager.check_replica_move(config.owner)?',
+        'let (db, binding) = open.database(')),
     ('src/deptran/raft/store/src/base.rs', (
         'ops.push(Op::Put(KEY_SNAP.to_vec(), snapshot_bytes(s)))',
         'ops.push(Op::DeleteRange(entry_key(0), entry_key(s.index + 1)))')),

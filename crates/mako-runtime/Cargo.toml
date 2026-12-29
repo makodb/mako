@@ -8,7 +8,7 @@ publish.workspace = true
 [features]
 s3-sim = ["logging", "rocksdb-engine", "mako-storage-rocksdb/s3-sim", "raft-host/s3-sim"]
 test-hooks = ["raft-host?/test-hooks", "mako-sharding/test-hooks", "sto-rocksdb?/test-hooks"]
-adoption-test-hooks = ["sto-rocksdb/test-hooks"]
+adoption-test-hooks = ["sto-rocksdb/test-hooks", "raft-host?/test-hooks"]
 default = []
 runtime-storage = ["dep:serde-saphyr"]
 masstree-engine = ["runtime-storage", "dep:mako-storage-masstree"]
