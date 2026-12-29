@@ -3,7 +3,7 @@
 //! the ordering driver is independent of that immutable identity.
 use crate::{
     base::{self, Base, Op},
-    Hard, Identity, Record, SavedState,
+    Hard, Identity, Record, SavedState, SnapRef,
 };
 use std::io;
 
@@ -53,11 +53,52 @@ pub fn validate_command(bytes: &[u8]) -> Result<(), String> {
     }
 }
 
+/// The actual selector and first range deletion in a single atomic batch.
+/// Check this before submitting anything, including for async journals.
+#[derive(Clone, Copy, Debug)]
+struct CheckpointOrder {
+    select: usize,
+    trim: usize,
+}
+
+fn checkpoint_order(ops: &[Op], cut: &SnapRef) -> Result<CheckpointOrder, String> {
+    let select = ops.iter().position(|op| matches!(op,
+        Op::Put(key, _) if key == base::KEY_SNAP)).ok_or("missing checkpoint selector")?;
+    let trim = ops.iter().position(|op| matches!(op, Op::DeleteRange(..)))
+        .ok_or("missing checkpoint range")?;
+    if select >= trim
+        || ops[select] != Op::Put(base::KEY_SNAP.to_vec(), base::snapshot_bytes(cut))
+        || ops[trim] != Op::DeleteRange(base::entry_key(0), base::entry_key(cut.index + 1))
+    {
+        return Err("checkpoint selector must precede its exact range deletion".into());
+    }
+    Ok(CheckpointOrder { select, trim })
+}
+
+/// Issued only after the persistence barrier and a read of the journal's
+/// selector. The caller also binds this result to its validated image file.
+#[derive(Debug)]
+pub struct SelectedCheckpoint {
+    index: u64,
+    term: u64,
+    image: String,
+    order: CheckpointOrder,
+}
+impl SelectedCheckpoint {
+    pub fn index(&self) -> u64 { self.index }
+    pub fn names(&self, term: u64, image: &str) -> bool {
+        self.term == term && self.image == image
+    }
+    pub fn select_op(&self) -> usize { self.order.select }
+    pub fn trim_op(&self) -> usize { self.order.trim }
+}
+
 pub struct Journal {
     base: Box<dyn Base>,
     pub sequence: u64,
     pub state: SavedState<Vec<u8>>,
     failed: bool,
+    checkpoint_order: Option<CheckpointOrder>,
 }
 
 /// The complete retained range belongs to the lease that read it. Do not
@@ -155,6 +196,7 @@ impl Journal {
             sequence,
             state,
             failed: false,
+            checkpoint_order: None,
         })
     }
     pub fn persist(&mut self, record: Record<Vec<u8>>) -> Result<(), String> {
@@ -169,6 +211,7 @@ impl Journal {
         let mut top = self.state.last();
         let mut ops = Vec::new();
         base::ops_for(&record, sequence, &mut top, &mut ops);
+        let order = record.snapshot.as_ref().map(|cut| checkpoint_order(&ops, cut)).transpose()?;
         if let Err(error) = self.base.persist(&ops) {
             self.failed = true;
             return Err(error.to_string());
@@ -176,6 +219,9 @@ impl Journal {
         // Validation precedes persistence. No validation failure can expose a
         // partially updated in-memory authority after the batch is saved.
         self.state.apply(record)?;
+        if order.is_some() {
+            self.checkpoint_order = order;
+        }
         self.sequence = sequence;
         Ok(())
     }
@@ -216,8 +262,28 @@ impl Journal {
     pub fn flush(&mut self) -> Result<(), String> {
         self.barrier(false)
     }
-    pub fn checkpoint_barrier(&mut self) -> Result<(), String> {
-        self.barrier(true)
+    pub fn checkpoint_barrier(&mut self) -> Result<SelectedCheckpoint, String> {
+        let order = self.checkpoint_order.ok_or("journal has not selected a checkpoint")?;
+        self.barrier(true)?;
+        let result = self.read_selection(order);
+        if result.is_err() {
+            self.failed = true;
+        }
+        result
+    }
+    fn read_selection(&self, order: CheckpointOrder) -> Result<SelectedCheckpoint, String> {
+        let bytes = self.base.get(base::KEY_SNAP).map_err(|e| e.to_string())?;
+        let saved = base::decode_header(None, bytes, u16::MAX)?;
+        if saved.snap_index != self.state.snap_index || saved.snap_term != self.state.snap_term
+            || saved.image != self.state.image {
+            return Err("journal checkpoint selector changed at publication".into());
+        }
+        Ok(SelectedCheckpoint {
+            index: saved.snap_index,
+            term: saved.snap_term,
+            image: saved.image.ok_or("journal checkpoint image missing")?,
+            order,
+        })
     }
     fn barrier(&mut self, checkpoint: bool) -> Result<(), String> {
         if self.failed {
@@ -485,5 +551,24 @@ impl RocksLog {
             journal,
             _lock: lock,
         })
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::*;
+
+    #[test]
+    fn the_atomic_batch_cannot_delete_before_selecting_the_image() {
+        let cut = SnapRef { index: 2, term: 1, image: Some("2-1.img".into()), keep: true };
+        let rec = Record { snapshot: Some(cut.clone()), ..Record::default() };
+        let mut ops = Vec::new();
+        base::ops_for(&rec, 7, &mut 4, &mut ops);
+        let order = checkpoint_order(&ops, &cut).unwrap();
+        let mut reversed = ops.clone();
+        reversed.swap(order.select, order.trim);
+        assert!(checkpoint_order(&reversed, &cut).is_err());
+        ops[order.trim] = Op::DeleteRange(base::entry_key(0), base::entry_key(4));
+        assert!(checkpoint_order(&ops, &cut).is_err());
     }
 }

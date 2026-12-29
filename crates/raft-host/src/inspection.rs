@@ -43,6 +43,9 @@ pub struct JournalInspection {
 }
 
 pub(crate) struct Verified {
+    // Disk takes ownership of history before Raft startup calls replay.
+    // Keep the verified image boundary alongside the startup origin.
+    replay_fingerprint: [u8; 32],
     pub history: crate::history::History,
     pub image: Option<snapshot::Image>,
     pub header: durable::Header,
@@ -153,12 +156,15 @@ impl JournalInspection {
         }
         if let Some((p, path)) = self.checkpoint() {
             let image = checkpoint(p, path)?;
+            // Even an empty or older receiver must authenticate the image
+            // it is about to select, in addition to checking the overlap.
+            let boundary = image(cut)?;
+            if boundary != (p.term, self.prefix(p).map_err(&error)?) {
+                return Err(error(invalid("journal history mismatch at checkpoint boundary")));
+            }
             let index = applied.index.min(cut);
             if index != 0 {
-                let (term, digest) = image(index)?;
-                if index == cut && (term != p.term || digest != self.prefix(p).map_err(&error)?) {
-                    return Err(error(invalid("journal history mismatch at checkpoint boundary")));
-                }
+                let (term, digest) = if index == cut { boundary } else { image(index)? };
                 compare(index, term, digest)?;
             }
         }
@@ -270,7 +276,8 @@ impl Verified {
             }
         }
         let history = crate::history::History::recover(state, seal).map_err(invalid)?;
-        Ok(Self { image, header, membership, origin, recovery, history })
+        Ok(Self { image, header, membership, origin, recovery, history,
+            replay_fingerprint: seal.fingerprint })
     }
 }
 
@@ -298,7 +305,7 @@ impl Verified {
         if let Some(image) = &self.image {
             let expected = image.reference.position;
             if applied.index <= expected.index {
-                machine.validate_origin(&image.directory, expected, self.origin)
+                machine.validate_origin(&image.directory, expected, self.origin, self.replay_fingerprint)
                     .map_err(HostError::Corruption)?;
                 machine.restore_checkpoint(&image.directory, expected)?;
                 applied = machine.recovery_position()?;

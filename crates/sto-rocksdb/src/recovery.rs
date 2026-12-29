@@ -254,7 +254,7 @@ impl Inspection {
                 ));
             }
             Placement::Local => Evidence::read(
-                RocksBlobs::inspect_rows(&path, META, native.unwrap_or_default())?,
+                RocksBlobs::inspect_working_rows(&path, META, native.unwrap_or_default())?,
                 group,
                 sync,
                 native.is_none(),

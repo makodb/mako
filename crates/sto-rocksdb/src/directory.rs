@@ -136,7 +136,7 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
         if root.join("CURRENT").try_exists()? {
             let name = selector(&root)?;
             if !name.starts_with("s3-") {
-                RocksBlobs::check_rows(&root.join(name), META, BlockLayout::Default)?;
+                RocksBlobs::inspect_working_rows(&root.join(name), META, BlockLayout::Default)?;
             }
         } else if create && public.join("CURRENT").try_exists()? {
             RocksBlobs::check_rows(&public, META, BlockLayout::Default)?;
@@ -177,9 +177,12 @@ pub(crate) fn open(
                     "cloud generation requires its explicit placement",
                 ));
             }
-            Placement::Local => {
-                Store::open_existing_strict(&root.join(&name), durability(durable), block_layout)?
-            }
+            Placement::Local => Store::from_native(Arc::new(RocksBlobs::reopen_working_rows(
+                &root.join(&name),
+                META,
+                durability(durable),
+                block_layout,
+            )?))?,
             #[cfg(feature = "s3-sim")]
             Placement::Simulation(base) => {
                 Store::from_native(Arc::new(RocksBlobs::reopen_s3(&root, &name, base)?))?

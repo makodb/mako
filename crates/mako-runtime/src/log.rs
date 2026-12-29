@@ -615,12 +615,15 @@ impl StateMachine for State {
             .map_err(|e| e.to_string())
     }
     fn validate_origin(
-        &self, path: &Path, p: Position, origin: [u8; 32],
+        &self, path: &Path, p: Position, origin: [u8; 32], fingerprint: [u8; 32],
     ) -> std::result::Result<(), String> {
         let image = ownership::checkpoint(path, self.owner, self.durable_transactions, p, &self.identity, None)
             .map_err(|e| e.to_string())?;
         if image.initial_state_id().map_err(|e| e.to_string())? != origin {
             return Err("application checkpoint baseline differs from Raft manifest".into());
+        }
+        if ownership::receipt(&image, p.index).map_err(|e| e.to_string())? != (p.term, fingerprint) {
+            return Err("application checkpoint history differs from Raft manifest".into());
         }
         Ok(())
     }

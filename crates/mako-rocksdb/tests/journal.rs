@@ -490,6 +490,173 @@ fn only_checkpoint(journal: &Path) -> PathBuf {
     generations[0].path()
 }
 
+// The pinned RocksDB format fragments a logical batch into 32 KiB blocks.
+// Choose an interior block of the large value, never an arbitrary file offset
+// that might just discard a complete record or an unrelated trailing batch.
+const WAL_BLOCK: usize = 32 * 1024;
+const LARGE: u8 = 0x5a;
+
+fn last_wal(path: &Path) -> PathBuf {
+    fs::read_dir(path)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "log") && p.metadata().unwrap().len() > 0)
+        .max()
+        .expect("nonempty native WAL")
+}
+
+fn fragment(bytes: &[u8]) -> usize {
+    let offset = bytes
+        .chunks_exact(WAL_BLOCK)
+        .rposition(|block| block[6] == 3 && block[7..].iter().all(|&b| b == LARGE))
+        .expect("MIDDLE record of the last large write");
+    assert!(offset > 0);
+    offset * WAL_BLOCK
+}
+
+fn cut_wal(file: &Path, size: usize) {
+    let writer = fs::OpenOptions::new().write(true).open(file).unwrap();
+    assert!(writer.metadata().unwrap().len() > size as u64);
+    writer.set_len(size as u64).unwrap();
+    writer.sync_all().unwrap();
+}
+
+#[test]
+fn incomplete_working_wal_replays_only_with_its_own_journal() {
+    let dir = Directory::new();
+    let source = dir.0.join("source");
+    let value = vec![LARGE; 7 * WAL_BLOCK];
+    create(&source, Some(b"base"));
+    checkpoint(&source);
+    create(&source, Some(&value));
+    for delta in [0, 3, 7, WAL_BLOCK / 2, WAL_BLOCK - 1] {
+        let root = dir.0.join(delta.to_string());
+        copy(&source, &root);
+        let wal = last_wal(&data(&root));
+        cut_wal(&wal, fragment(&fs::read(&wal).unwrap()) + delta);
+        if delta == 3 {
+            let other = dir.0.join("other");
+            create(&other, Some(b"foreign"));
+            replace(&root, &other);
+            check(&dir, &root, "journal database ID mismatch");
+            fs::rename(log(&root), log(&other)).unwrap();
+            fs::rename(root.join("original"), log(&root)).unwrap();
+        }
+        if delta == WAL_BLOCK / 2 {
+            // Another copy recovered this same prefix and passed the cut.
+            // The restored copy must install that image, then replay the suffix.
+            let later = dir.0.join("later");
+            copy(&root, &later);
+            checkpoint(&later);
+            DB::open_default(data(&later))
+                .unwrap()
+                .put(b"extra", b"after")
+                .unwrap();
+            replace(&root, &later);
+        }
+        for _ in 0..2 {
+            let db = DB::open_default(data(&root)).unwrap();
+            assert!(db.get(b"shared").unwrap().as_ref() == Some(&value));
+            if delta == WAL_BLOCK / 2 {
+                assert_eq!(db.get(b"extra").unwrap().unwrap(), b"after");
+                assert!(data(&root)
+                    .canonicalize()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .starts_with("install-"));
+            }
+        }
+    }
+}
+
+#[test]
+fn incomplete_working_wal_at_checkpoint_receipt_pruning_reopens() {
+    let dir = Directory::new();
+    let source = dir.0.join("source");
+    create(&source, Some(b"published"));
+    let (index, _) = checkpoint(&source);
+    let wal = last_wal(&data(&source));
+    let bytes = fs::read(&wal).unwrap();
+    // The live receipt boundary is the last batch after freezing the image.
+    let marker = [&[0, b'F', 8][..], &index.to_be_bytes()].concat();
+    let at = bytes
+        .windows(marker.len())
+        .rposition(|b| b == marker)
+        .unwrap();
+    for size in [at, at + 5, bytes.len() - 1] {
+        let root = dir.0.join(size.to_string());
+        copy(&source, &root);
+        cut_wal(&last_wal(&data(&root)), size);
+        for _ in 0..2 {
+            let db = DB::open_default(data(&root)).unwrap();
+            assert_eq!(db.get(b"shared").unwrap().unwrap(), b"published");
+            assert_eq!(db.replica_status().unwrap().checkpoint_index, index);
+        }
+    }
+}
+
+#[test]
+fn incomplete_journal_wal_discards_the_whole_last_batch() {
+    let dir = Directory::new();
+    let source = dir.0.join("source");
+    create(&source, Some(b"previous"));
+    let later = dir.0.join("later");
+    copy(&source, &later);
+    create(&later, Some(&vec![LARGE; 7 * WAL_BLOCK]));
+    for delta in [0, 4, WAL_BLOCK / 2] {
+        let root = dir.0.join(delta.to_string());
+        copy(&source, &root);
+        fs::rename(log(&root), root.join("original")).unwrap();
+        copy(&log(&later), &log(&root));
+        let wal = last_wal(&log(&root).join("base"));
+        cut_wal(&wal, fragment(&fs::read(&wal).unwrap()) + delta);
+        let db = DB::open_default(data(&root)).unwrap();
+        assert_eq!(db.get(b"shared").unwrap().unwrap(), b"previous");
+        db.put(b"next", b"after recovery").unwrap();
+        drop(db);
+        let db = DB::open_default(data(&root)).unwrap();
+        assert_eq!(db.get(b"next").unwrap().unwrap(), b"after recovery");
+    }
+}
+
+#[test]
+fn middle_wal_damage_is_refused_before_writable_recovery() {
+    for journal in [false, true] {
+        let dir = Directory::new();
+        let root = dir.0.join("db");
+        create(&root, Some(b"earlier"));
+        let prior = dir.0.join("prior");
+        copy(&root, &prior);
+        {
+            let db = DB::open_default(data(&root)).unwrap();
+            db.put(b"before", b"saved").unwrap();
+            db.put(b"shared", vec![LARGE; 7 * WAL_BLOCK]).unwrap();
+            db.put(b"after", b"intact").unwrap();
+        }
+        let folder = if journal {
+            log(&root).join("base")
+        } else {
+            data(&root)
+        };
+        let wal = last_wal(&folder);
+        let mut bytes = fs::read(&wal).unwrap();
+        let at = fragment(&bytes);
+        bytes[at + 29] ^= 1;
+        fs::write(&wal, bytes).unwrap();
+        // Older data cannot signal the loss of later journal commands.
+        // A point-in-time recovery could silently omit the intact suffix.
+        if journal {
+            replace(&prior, &root);
+            check(&dir, &prior, "checksum mismatch");
+        } else {
+            check(&dir, &root, "checksum mismatch");
+        }
+    }
+}
+
 #[cfg(feature = "native-fixtures")]
 #[test]
 fn changed_earlier_command_with_an_identical_last_entry_is_refused() {

@@ -1,10 +1,17 @@
 //! Durable checkpoint publication bounds log trimming.
 use vstd::prelude::*;
 verus! {
-pub fn may_trim(requested: u64, checkpoint: u64, files_validated: bool, files_published: bool) -> (allowed: bool)
-    ensures allowed <==> files_validated && files_published && requested <= checkpoint,
+/// The journal writes its selector and range tombstone atomically. The
+/// adapter supplies their actual offsets and reads the selector back after
+/// the durability barrier. Only the image it names can authorize cleanup.
+pub fn may_trim(requested: u64, checkpoint: u64, files_validated: bool, files_published: bool,
+                selected: u64, select_op: usize, trim_op: usize) -> (allowed: bool)
+    ensures allowed <==> files_validated && files_published && requested <= checkpoint
+                         && selected == checkpoint && select_op < trim_op,
+            allowed ==> requested <= selected,
 {
     files_validated && files_published && requested <= checkpoint
+        && selected == checkpoint && select_op < trim_op
 }
 
 /// The immutable image is a *past* cut. While it was being sealed both

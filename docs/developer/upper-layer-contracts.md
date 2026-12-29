@@ -410,8 +410,12 @@ frozen state over the shortened sequence returns the same state and query
 answers. The tail keeps its absolute positions, including uncommitted entries.
 The adapter establishes the cut, computes the cumulative fingerprints, syncs
 the image and atomically persists the reference with the range deletion.
-It waits for journal durability before retiring files or pruning working
-receipts. Process crash and storage tests cover these I/O assumptions.
+Before submitting the batch, the journal checks that the selector precedes
+the exact deletion range. After the durability barrier it reads back the
+selected index, term and image name. Both writers pass that evidence and
+the operation offsets to the verified trim rule before retiring files or
+pruning working receipts. The source audit checks the order of the adapter
+calls. Process crash and storage tests cover the underlying I/O assumptions.
 
 The obsolete scalar coordinator
 remains a historical proof/test target under `sto-core/verification`, outside

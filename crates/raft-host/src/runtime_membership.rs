@@ -42,6 +42,7 @@ impl Group {
         self.peers.clear();
         self.snapshot_peers.clear();
         self.snapshot_sending.clear();
+        self.catch_up = catchup::CatchUp::default();
         self.peer_errors.retain(|id, _| self.membership.peers().any(|p| p.id == *id));
         self.learners
             .retain(|id, _| self.membership.learners.iter().any(|p| p.id == *id));
@@ -221,7 +222,15 @@ impl Group {
         Ok(())
     }
 
+    pub(super) fn learner_needs_checkpoint(&self) -> bool {
+        self.core.is_leader_
+            && self.image.as_ref().is_none_or(|image|
+                image.reference.position.index < self.membership.index)
+            && self.learners.iter().any(|(&peer, p)| peer != self.cfg.node && p.needs_image)
+    }
+
     pub(super) fn replicate_learners(&mut self) {
+        let needs_checkpoint = self.learner_needs_checkpoint();
         let term = self.core.current_term_;
         let last = self.core.raft_log_.last_index();
         let mut jobs = Vec::new();
@@ -240,13 +249,21 @@ impl Group {
                 continue;
             }
             let next = progress.next.min(last + 1);
-            if progress.needs_image && self.image.as_ref().is_none_or(|image|
-                    image.reference.position.index < self.membership.index) {
+            if progress.needs_image && needs_checkpoint {
                 // An empty learner must see its committed add in the image.
                 // Coalesce simultaneous joins, and let application reach that
                 // cut before scheduling capture. An offline peer cannot force it.
                 capture = true;
                 continue;
+            }
+            if !progress.needs_image && next < self.core.raft_log_.base() {
+                if let Some((request, end)) = self.catch_up.append(peer, term, progress.matched) {
+                    progress.inflight = true;
+                    jobs.push((peer, Job::Rpc {
+                        request, tag: Tag::LearnerAppend { peer, term, end },
+                    }));
+                    continue;
+                }
             }
             if progress.needs_image || next < self.core.raft_log_.base() {
                 if let Some(image) = self.image.clone() {
@@ -291,7 +308,8 @@ impl Group {
                 },
             ));
         }
-        if capture && self.applied.index >= self.membership.index
+        if capture && Instant::now() >= self.retry_at
+            && self.applied.index >= self.membership.index && self.retirement_available()
             && !self.creating && !self.maintenance && !self.paused() && self.checkpoint_waiter.is_none()
         {
             // The same path as an explicit checkpoint, including the fatal
@@ -319,6 +337,7 @@ impl Group {
         }
         progress.inflight = false;
         if matches!(result, Ok(Response::NeedsSnapshot)) {
+            self.catch_up.finish(peer);
             progress.needs_image = true;
             progress.matched = 0;
             return;
@@ -334,8 +353,12 @@ impl Group {
             progress.needs_image = false;
             progress.matched = progress.matched.max(end);
             progress.next = progress.matched + 1;
-        } else if !snapshot {
-            progress.next = (progress.next / 2).max(1);
+            self.catch_up.matched(peer, end, self.core.commit_index_);
+        } else {
+            self.catch_up.finish(peer);
+            if !snapshot {
+                progress.next = (progress.next / 2).max(1);
+            }
         }
         if progress.matched < self.core.raft_log_.last_index() {
             self.last_tick = Instant::now() - self.cfg.heartbeat_interval;

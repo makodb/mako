@@ -238,3 +238,50 @@ fn format_cutover_preserves_existing_data_and_refuses_concurrent_owners() {
     drop(log);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_barrier_cannot_authorize_cleanup_without_the_saved_selector() {
+    use raft_store::{
+        base::{Op, KEY_SNAP},
+        SnapRef,
+    };
+
+    for changed in [0, 8, 19] {
+        // index, term, same-length image name
+        let mut base = MemBase::new();
+        let mut log = Journal::create(Box::new(base.clone()), &ID, b"raft").unwrap();
+        log.persist(record(1, 1, b"one")).unwrap();
+        log.persist(Record {
+            snapshot: Some(SnapRef {
+                index: 1,
+                term: 1,
+                image: Some("1-1.img".into()),
+                keep: true,
+            }),
+            ..Record::default()
+        })
+        .unwrap();
+        // Fault the physical selector between the atomic batch and the
+        // cleanup barrier. The in-memory journal still has the expected one.
+        let mut bytes = base.get(KEY_SNAP).unwrap().unwrap();
+        bytes[changed] ^= 2;
+        base.persist(&[Op::Put(KEY_SNAP.to_vec(), bytes)]).unwrap();
+        assert_eq!(log.state.image.as_deref(), Some("1-1.img"));
+        assert!(
+            log.checkpoint_barrier().is_err(),
+            "trusted memory at offset {changed}"
+        );
+        assert!(log.persist(record(2, 2, b"unsafe")).is_err());
+        assert!(log.checkpoint_barrier().is_err());
+    }
+}
+
+#[test]
+fn a_barrier_before_any_selection_cannot_authorize_cleanup() {
+    let base = MemBase::new();
+    let mut log = Journal::create(Box::new(base), &ID, b"local").unwrap();
+    log.persist(record(1, 1, b"one")).unwrap();
+    assert!(log.checkpoint_barrier().is_err());
+    assert_eq!(log.state.snap_index, 0);
+    assert_eq!(log.state.entries.len(), 1);
+}

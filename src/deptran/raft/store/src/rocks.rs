@@ -9,7 +9,7 @@ use crate::{
     journal::JournalPlacement,
 };
 use rocksdb::{DBCompressionType, FlushOptions, Options, WriteBatch, WriteOptions, DB};
-use std::{cell::Cell, io, marker::PhantomData, path::Path};
+use std::{cell::Cell, io, marker::PhantomData, path::Path, sync::Arc, thread};
 
 fn read_error(error: rocksdb::Error) -> io::Error {
     match error.kind() {
@@ -23,7 +23,8 @@ fn read_error(error: rocksdb::Error) -> io::Error {
 
 /// A RocksDB base. Not `Sync`; one owner (the applier, or recovery).
 pub struct RocksBase {
-    db: DB,
+    db: Arc<DB>,
+    rotation: Option<thread::JoinHandle<io::Result<()>>>,
     wopts: WriteOptions,
     sync_writes: bool,
     journal: bool,
@@ -92,6 +93,12 @@ impl RocksBase {
         options.set_write_buffer_size(64 << 20);
         options.set_max_write_buffer_number(4);
         options.set_compression_type(DBCompressionType::None);
+        if journal && matches!(bound, JournalPlacement::Local) {
+            // Discard an incomplete final batch after a crash. The default
+            // point-in-time mode can also silently lose intact later commits.
+            options.set_paranoid_checks(true);
+            options.set_wal_recovery_mode(rocksdb::DBRecoveryMode::TolerateCorruptedTailRecords);
+        }
         let db = match bound {
             JournalPlacement::Local if read_only => {
                 DB::open_for_read_only(&options, path, false).map_err(read_error)?
@@ -117,13 +124,42 @@ impl RocksBase {
         wopts.disable_wal(sync_writes && !journal);
         wopts.set_sync(sync_writes && journal);
         Ok(Self {
-            db,
+            db: Arc::new(db),
+            rotation: None,
             wopts,
             sync_writes,
             journal,
             local_journal: journal && matches!(bound, JournalPlacement::Local),
             _not_sync: PhantomData,
         })
+    }
+
+    fn check_rotation(&mut self) -> io::Result<()> {
+        if self
+            .rotation
+            .as_ref()
+            .is_some_and(thread::JoinHandle::is_finished)
+        {
+            self.finish_rotation()?;
+        }
+        Ok(())
+    }
+
+    fn finish_rotation(&mut self) -> io::Result<()> {
+        if let Some(worker) = self.rotation.take() {
+            worker
+                .join()
+                .map_err(|_| io::Error::other("journal flush worker panicked"))??;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RocksBase {
+    fn drop(&mut self) {
+        // A subsequent open must never race a DB handle from the previous
+        // owner. Join before the journal directory lease is released.
+        let _ = self.finish_rotation();
     }
 }
 
@@ -138,6 +174,7 @@ impl Base for RocksBase {
     }
 
     fn write(&mut self, ops: &[Op]) -> io::Result<()> {
+        self.check_rotation()?;
         let mut batch = WriteBatch::default();
         for op in ops {
             match op {
@@ -151,6 +188,7 @@ impl Base for RocksBase {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        self.finish_rotation()?;
         let mut options = FlushOptions::default();
         options.set_wait(self.sync_writes || self.journal);
         self.db.flush_opt(&options).map_err(io::Error::other)
@@ -166,11 +204,22 @@ impl Base for RocksBase {
         if !self.sync_writes {
             self.db.flush_wal(true).map_err(io::Error::other)?;
         }
-        // Rotate the memtable so the next open need not scan old WALs. Do
-        // not stall writers or Raft heartbeats on building the new SST.
-        let mut options = FlushOptions::default();
-        options.set_wait(false);
-        self.db.flush_opt(&options).map_err(io::Error::other)
+        // Rotation saves work at the next open. Even wait=false can block
+        // *before* rotation while RocksDB waits for L0 compaction. Coalesce
+        // requests behind one worker. The synchronous WAL barrier above
+        // covers every cut, including those that share this rotation.
+        self.check_rotation()?;
+        if self.rotation.is_none() {
+            let db = Arc::clone(&self.db);
+            self.rotation = Some(thread::Builder::new().name("journal-rotate".into()).spawn(
+                move || {
+                    let mut options = FlushOptions::default();
+                    options.set_wait(false);
+                    db.flush_opt(&options).map_err(io::Error::other)
+                },
+            )?);
+        }
+        Ok(())
     }
 
     fn get(&self, key: &[u8]) -> io::Result<Option<Vec<u8>>> {
@@ -190,5 +239,102 @@ impl Base for RocksBase {
         }
         iterator.status().map_err(read_error)?;
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::mpsc, time::Duration};
+
+    #[test]
+    fn checkpoint_publication_and_following_writes_do_not_wait_for_compaction() {
+        for sync in [true, false] {
+            let dir =
+                std::env::temp_dir().join(format!("raft-compaction-{}-{sync}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            let mut base = RocksBase::open_journal(&dir.join("journal"), true, sync).unwrap();
+            let (entered, compacting) = mpsc::channel();
+            let (release, pause) = mpsc::channel();
+            let mut opts = Options::default();
+            opts.create_if_missing(true);
+            opts.set_level_zero_file_num_compaction_trigger(2);
+            opts.set_level_zero_slowdown_writes_trigger(3);
+            opts.set_level_zero_stop_writes_trigger(4);
+            let mut first = Some(entered);
+            opts.set_compaction_filter("pause", move |_: u32, _: &[u8], _: &[u8]| {
+                if let Some(tx) = first.take() {
+                    let _ = tx.send(());
+                    let _ = pause.recv_timeout(Duration::from_secs(20));
+                }
+                rocksdb::CompactionDecision::Keep
+            });
+            // Two overlapping L0 files start compaction. A third would
+            // slow writers, so manual flush waits even with wait=false.
+            base.db = DB::open(&opts, dir.join("blocked")).unwrap().into();
+            for n in 0..2 {
+                // Use a range in each file. Single-key files can move
+                // trivially even when they have different versions of one key.
+                base.db.put(b"first", [n]).unwrap();
+                base.db.put(b"last", [n]).unwrap();
+                base.db.flush().unwrap();
+            }
+            compacting.recv_timeout(Duration::from_secs(10)).unwrap();
+            let (done, progress) = mpsc::channel();
+            let published = std::thread::scope(|scope| {
+                let owner = &mut base;
+                scope.spawn(move || {
+                    for n in 1..=8 {
+                        owner.persist(&[Op::Put(b"cut".to_vec(), vec![n])]).unwrap();
+                        owner.checkpoint_barrier().unwrap();
+                        owner
+                            .persist(&[Op::Put(b"vote".to_vec(), vec![n])])
+                            .unwrap();
+                    }
+                    done.send(()).unwrap();
+                });
+                let result = progress.recv_timeout(Duration::from_secs(2));
+                release.send(()).unwrap();
+                result
+            });
+            assert_eq!(base.get(b"vote").unwrap(), Some(vec![8]));
+            if published.is_ok() {
+                // The deferred rotation must actually run after L0 drains.
+                base.finish_rotation().unwrap();
+                assert_eq!(
+                    base.db
+                        .property_int_value("rocksdb.num-entries-active-mem-table")
+                        .unwrap(),
+                    Some(0)
+                );
+            }
+            drop(base);
+            let db = DB::open_default(dir.join("blocked")).unwrap();
+            assert_eq!(db.get(b"cut").unwrap(), Some(vec![8]));
+            drop(db);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert!(
+                published.is_ok(),
+                "sync={sync}, publication blocked by L0 compaction"
+            );
+        }
+    }
+
+    #[test]
+    fn rotation_error_is_reported_before_writing_another_vote() {
+        let dir = std::env::temp_dir().join(format!("raft-rotation-error-{}", std::process::id()));
+        let mut base = RocksBase::open_journal(&dir, true, true).unwrap();
+        let failed = thread::spawn(|| Err(io::Error::other("injected flush failure")));
+        while !failed.is_finished() {
+            thread::yield_now();
+        }
+        base.rotation = Some(failed);
+        let err = base
+            .persist(&[Op::Put(b"vote".to_vec(), vec![1])])
+            .unwrap_err();
+        assert_eq!(err.to_string(), "injected flush failure");
+        assert_eq!(base.get(b"vote").unwrap(), None);
+        drop(base);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

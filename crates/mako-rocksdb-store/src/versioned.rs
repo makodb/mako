@@ -88,7 +88,28 @@ impl RocksBlobs {
         metadata: &str,
         layout: BlockLayout,
     ) -> Result<Self, BlobError> {
-        let options = strict();
+        Self::inspect_rows_with(path, metadata, layout, strict())
+    }
+
+    /// Inspect a selected working generation under its controller lease.
+    /// A crash can interrupt a fragmented final batch. The journal must
+    /// authenticate the surviving prefix before writable recovery.
+    pub fn inspect_working_rows(
+        path: &Path,
+        metadata: &str,
+        layout: BlockLayout,
+    ) -> Result<Self, BlobError> {
+        let mut options = strict();
+        options.set_wal_recovery_mode(DBRecoveryMode::TolerateCorruptedTailRecords);
+        Self::inspect_rows_with(path, metadata, layout, options)
+    }
+
+    fn inspect_rows_with(
+        path: &Path,
+        metadata: &str,
+        layout: BlockLayout,
+        options: Options,
+    ) -> Result<Self, BlobError> {
         let families = Self::inspection_families(&options, path)?;
         let plain = layout.family_options()?;
         let rows = row_options(layout)?;
@@ -112,9 +133,45 @@ impl RocksBlobs {
         layout: BlockLayout,
         create: bool,
     ) -> Result<Self, BlobError> {
+        Self::open_rows_with(
+            path,
+            metadata,
+            durability,
+            layout,
+            create,
+            DBRecoveryMode::AbsoluteConsistency,
+        )
+    }
+
+    /// Use the same WAL policy as inspect_working_rows. Immutable images
+    /// and unmanaged databases keep absolute consistency.
+    pub fn reopen_working_rows(
+        path: &Path,
+        metadata: &str,
+        durability: Durability,
+        layout: BlockLayout,
+    ) -> Result<Self, BlobError> {
+        Self::open_rows_with(
+            path,
+            metadata,
+            durability,
+            layout,
+            false,
+            DBRecoveryMode::TolerateCorruptedTailRecords,
+        )
+    }
+
+    fn open_rows_with(
+        path: &Path,
+        metadata: &str,
+        durability: Durability,
+        layout: BlockLayout,
+        create: bool,
+        recovery: DBRecoveryMode,
+    ) -> Result<Self, BlobError> {
         let path = std::path::absolute(path)?;
         let existing = path.join("CURRENT").try_exists()?;
-        let (options, write) = Self::open_options(durability, true, create);
+        let (options, write) = Self::open_options(durability, recovery, create);
         let families = if existing {
             Self::inspection_families(&options, &path)?
         } else if create {

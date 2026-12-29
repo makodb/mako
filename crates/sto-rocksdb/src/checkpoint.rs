@@ -246,13 +246,18 @@ impl Database {
                 ));
             }
             drop(current);
-            validate_native(
-                &target,
-                self.group,
-                expected,
-                self.sync_writes,
-                self.distributed,
-            )?;
+            // An abandoned transfer can come from another history with the
+            // exact same index and term. Inspect both generations read-only
+            // before consuming private metadata or publishing its selector.
+            validate_identity(&target, self.group, expected, self.sync_writes, self.distributed)?;
+            let offered = self.inspect_source(source, expected)?;
+            let staged = self.inspect_source(&target, expected)?;
+            let receipt = crate::recovery::fingerprint(&offered, expected.index)?;
+            if receipt.0 != expected.term
+                || crate::recovery::fingerprint(&staged, expected.index)? != receipt
+            {
+                return Err(Error::Corruption("staged checkpoint history mismatch".into()));
+            }
             return Ok(Some(name));
         }
         let temporary = self

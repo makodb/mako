@@ -114,6 +114,11 @@ pub(crate) fn listen(
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Tag {
+    CatchUp {
+        ordinal: usize,
+        term: u64,
+        end: u64,
+    },
     LearnerAppend {
         peer: u16,
         term: u64,

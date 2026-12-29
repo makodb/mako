@@ -191,7 +191,7 @@ impl Disk {
         &mut self,
         core: &RaftCore<Command>,
         output: &mut CoreOutput,
-        image: Option<(String, crate::history::Seal)>,
+        image: Option<(String, crate::snapshot::Manifest)>,
     ) -> Result<(), String> {
         let Some(note) = output.take_persist() else {
             return Ok(());
@@ -206,17 +206,18 @@ impl Disk {
         }
         let mut cut = None;
         if let Some(s) = note.snap_ {
-            let (name, seal) = image.ok_or("snapshot lacks durable manifest reference")?;
-            if s.keep_ && self.history.seal(s.index_)? != seal {
+            let (name, manifest) = image.ok_or("snapshot lacks durable manifest reference")?;
+            let at = Position { index: s.index_, term: s.term_ as u64 };
+            if at != manifest.position || s.keep_ && self.history.seal(s.index_)? != manifest.seal {
                 return Err("checkpoint cumulative prefix mismatch".into());
             }
-            cut = Some((s.index_, seal, s.keep_));
             record.snapshot = Some(SnapRef {
-                index: s.index_,
-                term: s.term_ as u64,
-                image: Some(name),
+                index: at.index,
+                term: at.term,
+                image: Some(name.clone()),
                 keep: s.keep_,
             });
+            cut = Some((at, manifest, name, s.keep_));
         }
         if note.log_from_ != 0 {
             record.replace_from = Some(note.log_from_);
@@ -234,8 +235,9 @@ impl Disk {
         raft_store::record::encode(&record, &CommandCodec, &mut bytes);
         let raw = raft_store::record::decode(&bytes, &raft_store::BytesCodec)?;
         self.log.journal.persist(raw)?;
-        if let Some((index, seal, keep)) = cut {
-            self.history.compact(index, seal, keep)?;
+        if let Some((at, manifest, name, keep)) = cut {
+            crate::runtime::confirm_checkpoint(&mut self.log.journal, at, &manifest, &name)?;
+            self.history.compact(at.index, manifest.seal, keep)?;
         }
         self.history.extend(&self.log.journal.state, record.replace_from)?;
         self.sequence = self.log.journal.sequence;
@@ -319,9 +321,6 @@ impl Disk {
             return Err(HostError::Unavailable("recovery floor changed during enrollment".into()));
         }
         self.log.journal.enroll(key).map_err(HostError::Storage)
-    }
-    pub fn checkpoint_base(&mut self) -> Result<(), String> {
-        self.log.journal.checkpoint_barrier()
     }
 }
 fn new_id() -> Result<u64, String> {

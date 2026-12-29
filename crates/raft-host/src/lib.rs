@@ -104,9 +104,12 @@ pub trait StateMachine: Send + Sync + 'static {
     fn install_keys(&self) -> Result<Vec<[u8; 32]>, String> {
         Ok(Vec::new())
     }
-    /// Compare the baseline in an application image with its authenticated
-    /// Raft manifest. Hosts without pre-log application data have no extra ID.
-    fn validate_origin(&self, _directory: &Path, _position: Position, _origin: [u8; 32]) -> Result<(), String> {
+    /// Check the offered baseline and history against the authenticated
+    /// manifest before staging. Composite images check each member's own
+    /// receipt against its frozen catalog during validate_checkpoint.
+    fn validate_origin(
+        &self, _directory: &Path, _position: Position, _origin: [u8; 32], _fingerprint: [u8; 32],
+    ) -> Result<(), String> {
         Ok(())
     }
     fn publish_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;

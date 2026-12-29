@@ -332,3 +332,54 @@ fn foreign_journal_is_refused_before_touching_member_local_or_documents() {
     let reopened = Store::open_group(&a, cfg).unwrap();
     verify(&[Some(reopened)], 42);
 }
+
+#[test]
+fn live_install_rejects_an_existing_copy_from_another_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let open = |name: &str| Machine {
+        db: sto_rocksdb::Database::open_with_layout(
+            root.join(name),
+            47,
+            true,
+            BlockLayout::LargeValues,
+        )
+        .unwrap(),
+        generation: RwLock::new(()),
+        snapshots: Mutex::default(),
+    };
+    let at = Position { index: 1, term: 1 };
+    let make = |name: &str| {
+        let source = open(name);
+        let command = Command::create_table(47, BOOTSTRAP, name.to_owned())
+            .unwrap()
+            .encode()
+            .unwrap();
+        source.apply(at, Some(&command)).unwrap();
+        let path = root.join(format!("{name}-image"));
+        source.create_checkpoint(&path, at).unwrap();
+        let fingerprint = source.db.entry_fingerprint(at.index).unwrap();
+        source.seal_checkpoint(&path, at, fingerprint).unwrap();
+        (path, fingerprint)
+    };
+    let (a, old) = make("old");
+    let (b, offered) = make("offered");
+    assert_ne!(old, offered);
+    let receiver = open("receiver");
+    receiver.validate_origin(&b, at, [0; 32], offered).unwrap();
+    assert!(receiver.validate_origin(&b, at, [0; 32], old).is_err());
+    receiver.validate_checkpoint(&a, at).unwrap();
+    receiver.validate_checkpoint(&a, at).unwrap();
+    let error = receiver.validate_checkpoint(&b, at).unwrap_err();
+    assert!(
+        error.contains("staged checkpoint history mismatch"),
+        "{error}"
+    );
+    assert_eq!(receiver.applied_position().unwrap(), Position::default());
+    assert!(receiver.publish_checkpoint(&b, at).is_err());
+    drop(receiver);
+    let receiver = open("receiver");
+    assert_eq!(receiver.applied_position().unwrap(), Position::default());
+    receiver.restore_checkpoint(&a, at).unwrap();
+    assert_eq!(receiver.db.entry_fingerprint(at.index).unwrap(), old);
+}

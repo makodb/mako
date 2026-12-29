@@ -76,7 +76,7 @@ impl Image {
         }
         fs::remove_dir_all(&self.directory).map_err(err)?;
         let p = self.reference.position;
-        fs::remove_file(root.join("images").join(raft_store::images::name(p.index, p.term))).map_err(err)?;
+        fs.remove_file(&root.join("images").join(raft_store::images::name(p.index, p.term))).map_err(err)?;
         fs.sync_dir(&root.join("checkpoints")).map_err(err)?;
         fs.sync_dir(&root.join("images")).map_err(err)?;
         crate::runtime::checkpoint_point(self.reference.group, "checkpoint.collected");
@@ -481,7 +481,10 @@ impl Incoming {
             return Ok(None);
         }
         sync_generation(&self.image.directory)?;
-        machine.validate_origin(&self.image.directory, self.image.reference.position, manifest.initial_state)?;
+        machine.validate_origin(
+            &self.image.directory, self.image.reference.position, manifest.initial_state,
+            manifest.seal.fingerprint,
+        )?;
         machine.validate_checkpoint(&self.image.directory, self.image.reference.position)?;
         self.image.reference.replaced = machine.install_keys()?;
         self.private = false;
@@ -511,15 +514,45 @@ pub(crate) fn stream_file(
         }
     }
 }
+/// Names emitted by freeze (including old deterministic names), by
+/// RocksDB while linking a frozen directory, or by Incoming::begin.
+/// Never treat an arbitrary directory ending in .tmp as ours.
+pub(crate) fn checkpoint_artifact(name: &str) -> bool {
+    fn positive(s: &str) -> bool {
+        !s.starts_with(['0', '+']) && s.parse::<u64>().is_ok()
+    }
+    let incoming = name.strip_prefix("incoming-");
+    let generation = incoming.unwrap_or_else(|| name.strip_suffix(".tmp").unwrap_or(name));
+    let mut parts = generation.split('-');
+    if !parts.next().is_some_and(positive) || !parts.next().is_some_and(positive) {
+        return false;
+    }
+    match parts.next() {
+        None => true,
+        Some(nonce) => {
+            incoming.is_none()
+                && parts.next().is_none()
+                && (1..=32).contains(&nonce.len())
+                && (nonce == "0" || !nonce.starts_with('0'))
+                && nonce
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }
+    }
+}
+
 pub(crate) fn cleanup(root: &Path, keep: Option<&Image>, sync_writes: bool) -> Result<(), String> {
     let directory = root.join("checkpoints");
     if !directory.exists() {
         return Ok(());
     }
     for entry in fs::read_dir(&directory).map_err(err)? {
-        let path = entry.map_err(err)?.path();
-        if keep.is_none_or(|image| image.directory != path) {
-            fs::remove_dir_all(path).map_err(err)?;
+        let entry = entry.map_err(err)?;
+        if entry.file_type().map_err(err)?.is_dir()
+            && entry.file_name().to_str().is_some_and(checkpoint_artifact)
+            && keep.is_none_or(|image| image.directory != entry.path())
+        {
+            fs::remove_dir_all(entry.path()).map_err(err)?;
         }
     }
     if sync_writes {

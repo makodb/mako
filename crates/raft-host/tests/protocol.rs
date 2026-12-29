@@ -583,6 +583,8 @@ struct Machine {
     pause_checkpoint: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     pause_seal: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     fail_seal: AtomicBool,
+    seal_started: Mutex<Option<std::sync::mpsc::Sender<Instant>>>,
+    pause_validation: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 impl Machine {
     fn open(path: PathBuf) -> Arc<Self> {
@@ -600,6 +602,8 @@ impl Machine {
             pause_checkpoint: Mutex::new(None),
             pause_seal: Mutex::new(None),
             fail_seal: AtomicBool::new(false),
+            seal_started: Mutex::new(None),
+            pause_validation: Mutex::new(None),
         })
     }
     fn bytes(&self) -> Vec<u8> {
@@ -676,6 +680,9 @@ impl StateMachine for Machine {
         Ok(())
     }
     fn seal_checkpoint(&self, _: &Path, _: Position, _: [u8; 32]) -> Result<(), String> {
+        if let Some(tx) = self.seal_started.lock().as_ref() {
+            let _ = tx.send(Instant::now());
+        }
         let pause = self.pause_seal.lock().take();
         if let Some(receiver) = pause {
             receiver.recv_timeout(Duration::from_secs(20)).map_err(err)?;
@@ -686,6 +693,10 @@ impl StateMachine for Machine {
         Ok(())
     }
     fn validate_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String> {
+        let pause = self.pause_validation.lock().take();
+        if let Some(receiver) = pause {
+            receiver.recv_timeout(Duration::from_secs(20)).map_err(err)?;
+        }
         if read_state(&directory.join("state"))?.0 != position {
             return Err("checkpoint position mismatch".into());
         }

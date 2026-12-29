@@ -10,8 +10,8 @@ pub const DEFAULT_CHECKPOINT_BYTES: u64 = 256 << 20;
 // e + index (9), term (8), command tag (1). The setting carries a u64.
 pub(crate) const ENTRY_BYTES: u64 = 18;
 pub(crate) const SETTING_BYTES: u64 = ENTRY_BYTES + 8;
-// A leader must be able to commit an inherited uncommitted suffix with
-// its election no-op. A bounded reserve also covers a singleton readdress.
+// Reserve for optional singleton readdresses. An election can never depend
+// on this space: it may be the only way to make a suffix committable.
 const CONTROL_RESERVE: u64 = 64 << 10;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -79,6 +79,9 @@ pub(crate) struct History {
     base: u64,
     anchor: Point,
     suffix: VecDeque<Point>,
+    // Sparse ordered changes. Admission needs every pending shrink, even
+    // when followed by a pending raise. Never rescan the data suffix.
+    settings: VecDeque<(u64, u64)>,
 }
 impl History {
     pub fn update(&self, status: &mut CheckpointStatus, applied: u64) {
@@ -86,7 +89,10 @@ impl History {
         // be durable, but the application has not yet published the new head.
         let limit = self.point(applied).unwrap_or(&self.anchor).seal.checkpoint_bytes;
         status.checkpoint_bytes = limit;
-        status.hard_limit_bytes = limit.saturating_add(limit.max(1 << 20));
+        let admission = self.settings.iter().rev()
+            .take_while(|(i, _)| *i > applied)
+            .fold(limit, |smallest, &(_, next)| smallest.min(next));
+        status.hard_limit_bytes = admission.saturating_add(admission.max(1 << 20));
         status.applied_bytes = self.bytes(applied);
         status.retained_bytes = self.retained();
     }
@@ -98,6 +104,7 @@ impl History {
             base: state.snap_index,
             anchor: Point { seal, offset: 0 },
             suffix: VecDeque::with_capacity(state.entries.len()),
+            settings: VecDeque::new(),
         };
         history.extend(state, None)?;
         Ok(history)
@@ -144,6 +151,9 @@ impl History {
                 return Err("gap before history replacement".into());
             }
             self.suffix.truncate(n as usize);
+            while self.settings.back().is_some_and(|&(i, _)| i >= index) {
+                self.settings.pop_back();
+            }
         }
         for (term, bytes) in &state.entries[self.suffix.len()..] {
             let index = self.base + self.suffix.len() as u64 + 1;
@@ -162,6 +172,7 @@ impl History {
         next.seal.fingerprint = saved.digest();
         if let Some(limit) = entry.checkpoint_bytes() {
             next.seal.checkpoint_bytes = limit;
+            self.settings.push_back((at.index, limit));
         }
         next.offset = next.offset.wrapping_add(ENTRY_BYTES - 1 + bytes.len() as u64);
         self.suffix.push_back(next);
@@ -177,9 +188,13 @@ impl History {
             let count = crate::retention::drain_count(self.base, cut, self.suffix.len() as u64)
                 .ok_or("checkpoint beyond retained suffix")?;
             self.suffix.drain(..count as usize);
+            while self.settings.front().is_some_and(|&(i, _)| i <= cut) {
+                self.settings.pop_front();
+            }
         } else {
             self.anchor = Point { seal, offset: 0 };
             self.suffix.clear();
+            self.settings.clear();
         }
         self.base = cut;
         Ok(())
@@ -191,7 +206,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn election_noops_have_finite_space_after_a_crossing_command() {
+    fn pending_minimum_survives_restart_and_follows_suffix_replacement_and_trimming() {
+        let setting = |value: u64| (1, [&[3][..], &value.to_be_bytes()].concat());
+        let mut state = SavedState::new(1);
+        state.entries = vec![setting(8192), setting(4096), setting(16384)];
+        let mut history = History::recover(&state, Seal::default()).unwrap();
+        let usage = |history: &History, applied| {
+            let mut status = CheckpointStatus::default();
+            history.update(&mut status, applied);
+            (status.checkpoint_bytes, status.hard_limit_bytes)
+        };
+        assert_eq!(usage(&history, 0), (DEFAULT_CHECKPOINT_BYTES, (1 << 20) + 4096));
+        assert_eq!(usage(&history, 1), (8192, (1 << 20) + 4096));
+        assert_eq!(usage(&history, 3), (16384, (1 << 20) + 16384));
+        state.entries.truncate(1);
+        state.entries.push(setting(32768));
+        history.extend(&state, Some(2)).unwrap();
+        assert_eq!(usage(&history, 1), (8192, (1 << 20) + 8192));
+        history.compact(1, history.seal(1).unwrap(), true).unwrap();
+        assert_eq!(history.settings.len(), 1);
+        assert_eq!(usage(&history, 2), (32768, (1 << 20) + 32768));
+        history.compact(5, Seal::default(), false).unwrap();
+        assert!(history.settings.is_empty());
+    }
+
+    #[test]
+    fn election_noops_consume_space_for_optional_controls_after_a_crossing_command() {
         let mut state = SavedState::new(1);
         let limit = 4096;
         let mut command = vec![3; limit as usize * 2];

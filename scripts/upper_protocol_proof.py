@@ -121,6 +121,66 @@ ADAPTERS = {
     'crates/mako-runtime/src/gateway_client.rs': ['crate::gateway_protocol::GatewayClient'],
 }
 
+
+# The native adapters provide the evidence for may_trim. Check the order
+# inside each adapter in addition to the regular call-site inventory.
+CHECKPOINT_STEPS = [
+    ('src/deptran/raft/store/src/base.rs', (
+        'ops.push(Op::Put(KEY_SNAP.to_vec(), snapshot_bytes(s)))',
+        'ops.push(Op::DeleteRange(entry_key(0), entry_key(s.index + 1)))')),
+    ('src/deptran/raft/store/src/journal.rs', (
+        'base::ops_for(&record, sequence, &mut top, &mut ops)',
+        'checkpoint_order(&ops, cut)', 'self.base.persist(&ops)', 'self.state.apply(record)?')),
+    ('src/deptran/raft/store/src/journal.rs', (
+        'self.barrier(true)?', 'self.read_selection(order)', 'self.base.get(base::KEY_SNAP)',
+        'Ok(SelectedCheckpoint {')),
+    ('crates/raft-host/src/local.rs', (
+        'disk.journal.persist(Record { snapshot: Some(SnapRef',
+        'let selected = disk.journal.checkpoint_barrier().inspect_err(fence)?',
+        'if !raft_core::retention::may_trim(cut.index, manifest.position.index, validated, '
+        'selected.names(manifest.position.term, &name), selected.index(), '
+        'selected.select_op(), selected.trim_op(),)',
+        'opened.checked.history.compact(cut.index, seal, true)?',
+        'self.machine.checkpoint_committed(&image.directory, cut)?',
+        'collect_artifacts(&self.config.directory, Some(&name)')),
+    ('crates/raft-host/src/durable.rs', (
+        'self.log.journal.persist(raw)?',
+        'crate::runtime::confirm_checkpoint(&mut self.log.journal, at, &manifest, &name)?',
+        'self.history.compact(at.index, manifest.seal, keep)?', 'self.state.apply(record)?')),
+    ('crates/raft-host/src/runtime.rs', (
+        'let selected = journal.checkpoint_barrier()?',
+        'if !crate::retention::may_trim(requested.index, manifest.position.index, '
+        'requested == manifest.position, selected.names(manifest.position.term, name), '
+        'selected.index(), selected.select_op(), selected.trim_op(),)')),
+    ('crates/raft-host/src/runtime.rs', (
+        'Event::CreateSnapshot {', '.into_created()',
+        'self.application.send(Application::Compact(image.clone(), reply.clone()))',
+        'self.retired_images.push(old); } self.applied_bytes')),
+]
+for adapter, steps in CHECKPOINT_STEPS:
+    ADAPTERS.setdefault(adapter, []).extend(steps)
+
+
+def audit_checkpoint_order():
+    for name, steps in CHECKPOINT_STEPS:
+        code = re.sub(r'\s+', '', host.core_code((ROOT/name).read_text()))
+        sites = [re.sub(r'\s+', '', step) for step in steps]
+
+        def ordered(source):
+            return (all(source.count(site) == 1 for site in sites)
+                    and all(source.index(a) < source.index(b) for a, b in zip(sites, sites[1:])))
+
+        if not ordered(code):
+            raise SystemExit(f'Checkpoint selection/cleanup order changed: {name}')
+        # Negative control for each edge, including the actual atomic batch
+        # and both host paths. The same call sites remain present.
+        for a, b in zip(sites, sites[1:]):
+            start, end = code.index(a), code.index(b)
+            reversed_pair = code[:start] + b + code[start + len(a):end] + a + code[end + len(b):]
+            if ordered(reversed_pair):
+                raise SystemExit(f'Checkpoint order audit accepted swapped steps: {name}: {a}, {b}')
+
+
 def audit_file(path, source):
     code = host.core_code(source)
     host.audit_core_tokens(path.with_name('lib.rs') if path.name == 'mod.rs' else path, code)
@@ -177,6 +237,7 @@ def audit_configuration():
 
 def audit():
     audit_configuration()
+    audit_checkpoint_order()
     if tomllib.loads((HISTORY_ROOT/'Cargo.toml').read_text())['dependencies']['vstd'] != '='+host.CRATES_VERSION:
         raise SystemExit('Historical version policy pin drift')
     if (ROOT/HISTORY_ENTRY).read_text() != '#[path = "../src/history_core.rs"]\npub mod history_core;\npub mod history_proofs;\n':
@@ -405,7 +466,18 @@ CONTROLS = [
     ('restart loses last retry', 'retention.rs',
      'let new = replay(image, log.skip(count), 0, end - cut, step);',
      'let new = replay(image, log.skip(count), 0, end - cut - 1, step);', 'retention', 'checkpoint_preserves'),
-    ('trim precedes checkpoint publication', 'retention.rs', '    files_validated && files_published && requested <= checkpoint\n}', '    files_validated && requested <= checkpoint\n}', 'retention', 'may_trim'),
+    ('trim precedes checkpoint publication', 'retention.rs',
+     '    files_validated && files_published && requested <= checkpoint\n',
+     '    files_validated && requested <= checkpoint\n', 'retention', 'may_trim'),
+    ('trim trusts an unvalidated image', 'retention.rs',
+     '    files_validated && files_published && requested <= checkpoint\n',
+     '    files_published && requested <= checkpoint\n', 'retention', 'may_trim'),
+    ('trim uses an unselected checkpoint', 'retention.rs',
+     '        && selected == checkpoint && select_op < trim_op\n}',
+     '        && select_op < trim_op\n}', 'retention', 'may_trim'),
+    ('journal deletes before selecting the image', 'retention.rs',
+     '        && selected == checkpoint && select_op < trim_op\n}',
+     '        && selected == checkpoint && trim_op < select_op\n}', 'retention', 'may_trim'),
     ('recovery trusts lost RAM progress', 'recovery.rs', '    checkpoint\n}', '    previous_ram\n}', 'recovery', 'replay_start'),
     ('stale sequence executes', 'admission.rs', 'request.sequence <= prior.sequence', 'request.sequence < prior.sequence', 'admission', 'admit'),
     ('install bypasses validation', 'admission.rs', 'if matches!(operation, Operation::Install) && !matches!(phase, Phase::Sealed)', 'if false && matches!(operation, Operation::Install) && !matches!(phase, Phase::Sealed)', 'admission', 'admit'),

@@ -82,3 +82,105 @@ fn follower_refuses_a_different_prefix_before_append_or_snapshot_credit() {
     follower.shutdown();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn late_covered_replies_preserve_terms_and_only_report_comparable_mismatches() {
+    let root = std::env::temp_dir().join(format!("raft-late-covered-{}", std::process::id()));
+    let listen = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let host = Host::start(
+        Config {
+            node: 1,
+            group: 534,
+            listen: listen.clone(),
+            peers: vec![Peer {
+                id: 1,
+                address: listen,
+                endpoint: String::new(),
+            }],
+            directory: root.clone(),
+            create: true,
+            election_timeout: Duration::from_millis(350),
+            ..Config::default()
+        },
+        Arc::new(Machine::default()),
+    )
+    .unwrap();
+    let until = Instant::now() + Duration::from_secs(15);
+    while !host.status().is_leader || host.status().applied.index == 0 {
+        assert!(Instant::now() < until, "{:?}", host.status());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let first = host.status().applied;
+    let term = first.term;
+    host.set_checkpoint_bytes(1 << 20).unwrap();
+    let cut = host.checkpoint().unwrap();
+    assert!(cut.index > first.index);
+    let generation = host.status().membership.index;
+    // Inject completions into the actual event loop after the leader has
+    // compacted. No live peer can overwrite these diagnostics on the next tick.
+    let complete = |peer, tag, cut, term| {
+        host.shared
+            .tx
+            .send(Message::Network(
+                generation,
+                peer,
+                tag,
+                Ok(Response::Covered {
+                    term,
+                    cut,
+                    fingerprint: [7; 32],
+                }),
+            ))
+            .unwrap();
+    };
+    complete(
+        2,
+        Tag::LearnerSnapshot {
+            peer: 2,
+            position: first,
+            term,
+        },
+        first,
+        term,
+    );
+    complete(
+        3,
+        Tag::LearnerAppend {
+            peer: 3,
+            term,
+            end: cut.index,
+        },
+        cut,
+        term,
+    );
+    complete(
+        4,
+        Tag::Append {
+            slot: usize::MAX,
+            term,
+            round: 1,
+            end: first.index,
+        },
+        first,
+        term + 4,
+    );
+    while host.status().term < term + 4 {
+        assert!(Instant::now() < until, "ignored a higher term");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let status = host.status();
+    host.shutdown();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(status.failure.is_none());
+    assert!(status
+        .peer_errors
+        .get(&3)
+        .unwrap()
+        .contains("fingerprint mismatch"));
+    assert!(!status.peer_errors.contains_key(&2), "{status:?}");
+    assert!(!status.peer_errors.contains_key(&4), "{status:?}");
+}

@@ -1238,14 +1238,22 @@ also depends on RocksDB compaction and checkpoint files. Use
 with `checkpoint_bytes` and `hard_log_limit_bytes`. The retained count also
 includes unapplied and uncommitted entries. New writes pause at the threshold
 plus the larger of the threshold and 1 MiB. An admitted write can cross that
-limit. The host reserves limited space for internal progress. If preparation
-fails, the server reports `checkpoint_error` and retries without waiting for
+limit. Admission uses the smallest of the applied setting and all pending
+changes. A full voter can still campaign and replicate a new leader's inherited
+suffix through its first entry. Each election win adds one 18-byte no-op.
+The 64 KiB reserve for singleton address changes never gates elections.
+If preparation fails, the server reports `checkpoint_error` and retries without waiting for
 another write. An uncertain journal update requires recovery.
 
 The host freezes the exact applied state. Later writes can proceed while a
 worker validates and syncs that private copy. One journal batch names the
 durable image and removes the covered log prefix. A replica that needs entries
 below the new boundary installs a snapshot and then copies the rest of the log.
+While replicas catch up, the leader can resend up to 512 MiB or 2,097,152
+committed entries across newer cuts, whichever limit comes first. This
+in-memory window is shared by all transfers. A receiver that falls outside
+the window needs a newer snapshot. A server defers automatic cuts while two
+old snapshots are awaiting or undergoing deletion.
 
 Each fingerprint covers the preceding digest, index, term and tagged command.
 The checkpoint keeps one cumulative fingerprint for its prefix. The working

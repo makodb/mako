@@ -125,6 +125,17 @@ impl StateMachine for Machine {
         Ok(vec![raft_host::install_key(0, at, digest)])
     }
 
+    fn validate_origin(
+        &self, path: &Path, at: Position, _origin: [u8; 32], fingerprint: [u8; 32],
+    ) -> Result<(), String> {
+        let image = Evidence::checkpoint(path, self.db.group(), true, storage_position(at), false)
+            .map_err(|e| e.to_string())?;
+        if image.fingerprint(at.index).map_err(|e| e.to_string())? != (at.term, fingerprint) {
+            return Err("document checkpoint history differs from Raft manifest".into());
+        }
+        Ok(())
+    }
+
     fn validate_checkpoint(&self, path: &Path, at: Position) -> Result<(), String> {
         self.db
             .validate_checkpoint(path, storage_position(at))

@@ -217,3 +217,460 @@ fn automatic_cuts_repair_a_lagging_voter_by_snapshot_and_replicate_the_limit() {
         h.shutdown();
     }
 }
+
+#[test]
+fn pending_shrink_limits_admission_before_application() {
+    let root = Directory::new();
+    let voters = peers(2);
+    let hosts: Vec<_> = (1..=2).map(|n| {
+        Some(Host::start(config(&root.0, 166, n, &voters, true),
+            Machine::open(root.0.join(format!("app-{n}")))).unwrap())
+    }).collect();
+    let host = hosts[leader(&hosts)].as_ref().unwrap();
+    let term = host.status().term;
+    host.read_barrier(term, Duration::from_secs(10)).unwrap();
+    let paused = host.pause_application(Duration::from_secs(10)).unwrap();
+    let setter = host.clone();
+    let shrink = std::thread::spawn(move || setter.set_checkpoint_bytes(4096));
+    until(|| host.status().committed.index > paused.position.index);
+    assert_eq!(host.status().applied, paused.position);
+    let x = host.propose(term, vec![1; 2 << 20]).unwrap();
+    let y = host.propose(term, vec![2; 128 << 10]);
+    drop(paused);
+    shrink.join().unwrap().unwrap();
+    assert!(matches!(y, Err(AdmissionError::Unavailable(reason)) if reason.contains("log limit")));
+    applied(&x, &hosts);
+    until(|| host.status().checkpoint.index >= x.position.index);
+    applied(&host.propose(term, b"more".to_vec()).unwrap(), &hosts);
+    for host in hosts.into_iter().flatten() {
+        host.shutdown();
+    }
+}
+
+// Recreate the two durable cuts produced by versions which admitted X and Y
+// while the setting was pending. Both voters have applied L. A saved X and Y,
+// B saved either neither or only X, and no acknowledgement advanced commit.
+// Use real journal batches to place the crash exactly before each reply.
+fn restart_with_inherited_suffix(y_len: usize, follower_has_x: bool) {
+    use raft_store::{journal::{encode_command, RocksLog}, Identity, Record};
+    use sha2::{Digest, Sha256};
+
+    let root = Directory::new();
+    let voters = peers(2);
+    let open = |create| (1..=2).map(|n| {
+        let machine = Machine::open(root.0.join(format!("app-{n}")));
+        let host = Host::start(config(&root.0, 167, n, &voters, create), machine.clone()).unwrap();
+        (Some(host), machine)
+    }).unzip::<_, _, Vec<_>, Vec<_>>();
+    let (hosts, _) = open(true);
+    let a = leader(&hosts);
+    let host = hosts[a].as_ref().unwrap();
+    host.set_checkpoint_bytes(4096).unwrap();
+    let setting = host.status().applied;
+    until(|| hosts.iter().flatten().all(|h| h.status().applied == setting));
+    for host in hosts.into_iter().flatten() {
+        host.shutdown();
+    }
+    let x = vec![7; 2 << 20];
+    let y = vec![8; y_len];
+    for i in 0..2 {
+        let cfg = config(&root.0, 167, i + 1, &voters, false);
+        let mut disk = RocksLog::open_resolved(&cfg.directory, false, true, |saved| {
+            let bytes = saved.unwrap();
+            let digest = Sha256::digest(bytes);
+            Ok((Identity {
+                site: u32::from(cfg.node), partition: cfg.group as u32,
+                fingerprint: u64::from_be_bytes(digest[..8].try_into().unwrap()),
+                format: 0x524c_0001,
+            }, bytes.to_vec()))
+        }).unwrap();
+        let log = &mut disk.journal;
+        assert_eq!(log.state.hard.commit, setting.index);
+        assert_eq!(log.state.last(), setting.index);
+        if i as usize == a || follower_has_x {
+            let mut entries = vec![(setting.term, encode_command(Some(&x)))];
+            if i as usize == a {
+                entries.push((setting.term, encode_command(Some(&y))));
+            }
+            log.persist(Record { replace_from: Some(setting.index + 1), entries, ..Record::default() }).unwrap();
+        }
+    }
+    let (hosts, machines) = open(false);
+    let host = hosts[a].as_ref().unwrap();
+    assert!(host.status().log.full());
+    host.campaign().unwrap();
+    until(|| host.status().is_leader);
+    let term = host.status().term;
+    assert!(term > setting.term);
+    host.read_barrier(term, Duration::from_secs(10)).unwrap();
+    assert!(host.status().applied.index >= setting.index + 3);
+    until(|| hosts.iter().flatten().all(|h| h.status().applied.term == term && !h.status().log.full()));
+    host.set_checkpoint_bytes(8 << 20).unwrap();
+    let more = host.propose(term, b"after restart".to_vec()).unwrap();
+    applied(&more, &hosts);
+    until(|| hosts.iter().flatten().all(|h| h.status().applied == more.position));
+    let expected = [x, y, b"after restart".to_vec()].concat();
+    for machine in machines {
+        assert_eq!(machine.bytes().as_slice(), expected.as_slice());
+    }
+    for host in hosts.into_iter().flatten() {
+        assert_eq!(host.status().log.checkpoint_bytes, 8 << 20);
+        host.shutdown();
+    }
+}
+
+#[test]
+fn newest_full_voter_can_campaign_after_restart() {
+    restart_with_inherited_suffix(128 << 10, false);
+}
+
+#[test]
+fn full_voter_accepts_inherited_data_through_election_noop() {
+    restart_with_inherited_suffix(1 << 10, true);
+}
+
+// Hold a real multi-chunk transfer after its final chunk. While it is in
+// flight, advance the committed checkpoint repeatedly. Once released the
+// receiver must finish by appending entries after its *first* image.
+fn catch_up_during_cuts(learner: bool) {
+    let root = Directory::new();
+    let peers = peers(3);
+    let voters = if learner { &peers[..1] } else { &peers[..] };
+    let machines: Vec<_> = (1..=3)
+        .map(|n| Machine::open(root.0.join(format!("app-{n}"))))
+        .collect();
+    let open = |i: usize, create| {
+        let mut cfg = config(&root.0, 167, i as u16 + 1, &peers, create);
+        cfg.peers = voters.to_vec();
+        Host::start(cfg, machines[i].clone()).unwrap()
+    };
+    let mut hosts: Vec<_> = (0..voters.len()).map(|i| Some(open(i, true))).collect();
+    let initial = leader(&hosts);
+    let target = (initial + 1) % 3;
+    if learner {
+        let host = hosts[initial].as_ref().unwrap();
+        applied(
+            &change(host, MembershipChange::AddLearner(peers[target].clone())),
+            &hosts,
+        );
+    } else {
+        hosts[target].take().unwrap().shutdown();
+    }
+    // Stopping and restarting the voter can change leadership during setup.
+    // Every possible sender must have the large file, and the receiver must
+    // obtain it from the first transfer.
+    let large = vec![37; 1 << 20];
+    for (machine, voter) in machines.iter().zip(&hosts) {
+        if voter.is_some() {
+            fs::write(machine.path.join("large-file"), &large).unwrap();
+        }
+    }
+    assert!(!machines[target].path.join("large-file").exists());
+    let creator = hosts[leader(&hosts)].as_ref().unwrap();
+    creator.set_checkpoint_bytes(4096).unwrap();
+    let write = |host: &Host, n| {
+        let p = host.propose(host.status().term, vec![n; 8192]).unwrap();
+        assert_eq!(p.wait(Duration::from_secs(8)), ProposalStatus::Applied);
+        until(|| host.status().checkpoint == p.position && !host.status().log.checkpointing);
+        p.position
+    };
+    let first = write(creator, 0);
+    let (resume, pause) = std::sync::mpsc::channel();
+    *machines[target].pause_validation.lock() = Some(pause);
+    let receiving = open(target, learner);
+    until(|| machines[target].pause_validation.lock().is_none());
+    assert_eq!(receiving.status().log.receiving_snapshot, Some(first));
+    let current = leader(&hosts);
+    let host = hosts[current].as_ref().unwrap();
+    assert_eq!(host.status().checkpoint, first);
+    // The first gap crosses the 64-entry capture boundary while remaining
+    // below the next automatic cut until the large command arrives.
+    // Keep a steady stream of proposals in flight. Check every position
+    // and give the entire stream one application deadline.
+    let term = host.status().term;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let pending: Vec<_> = (0..65)
+        .map(|_| host.propose(term, vec![19]).unwrap())
+        .collect();
+    assert!(pending[0].position.index > first.index);
+    for (offset, p) in pending.iter().enumerate() {
+        assert_eq!(p.position.index, pending[0].position.index + offset as u64);
+        assert_eq!(
+            p.wait(deadline.saturating_duration_since(Instant::now())),
+            ProposalStatus::Applied
+        );
+    }
+    assert_eq!(host.status().checkpoint, first);
+    let mut end = first;
+    for n in 1..=4 {
+        end = write(host, n);
+    }
+    resume.send(()).unwrap();
+    until(|| {
+        let status = receiving.status();
+        assert!(status.failure.is_none(), "{status:?}");
+        status.applied.index >= end.index
+    });
+    assert_eq!(receiving.status().log.last_installed_snapshot, Some(first));
+    assert_eq!(machines[target].bytes(), machines[current].bytes());
+    assert!(fs::read(machines[target].path.join("large-file")).unwrap() == large);
+    let journal = root.0.join(format!("raft-{}", current + 1));
+    until(|| {
+        ["checkpoints", "images"]
+            .iter()
+            .all(|d| fs::read_dir(journal.join(d)).unwrap().count() == 1)
+    });
+    receiving.shutdown();
+    for h in hosts.into_iter().flatten() {
+        h.shutdown();
+    }
+}
+
+#[test]
+fn a_slow_learner_finishes_one_copy_across_automatic_cuts() {
+    catch_up_during_cuts(true);
+}
+
+#[test]
+fn a_slow_voter_finishes_one_copy_across_automatic_cuts() {
+    catch_up_during_cuts(false);
+}
+
+#[test]
+fn leased_images_bound_retirement_and_cleanup_resumes() {
+    let root = Directory::new();
+    let members = peers(3);
+    let host = Host::start(
+        config(&root.0, 168, 1, &members[..1], true),
+        Machine::open(root.0.join("source")),
+    )
+    .unwrap();
+    until(|| host.status().is_leader && host.status().applied.term == host.status().term);
+    for peer in &members[1..] {
+        let p = change(&host, MembershipChange::AddLearner(peer.clone()));
+        assert_eq!(p.wait(Duration::from_secs(8)), ProposalStatus::Applied);
+    }
+    host.checkpoint().unwrap();
+    let mut held = vec![];
+    let write = || {
+        let p = host.propose(host.status().term, vec![1; 512]).unwrap();
+        assert_eq!(p.wait(Duration::from_secs(8)), ProposalStatus::Applied);
+        p.position
+    };
+    for id in [2, 3] {
+        let mut cfg = config(&root.0, 168, id, &members, true);
+        cfg.peers = members[..1].to_vec();
+        let machine = Machine::open(root.0.join(format!("app-{id}")));
+        let (resume, pause) = std::sync::mpsc::channel();
+        *machine.pause_validation.lock() = Some(pause);
+        let replica = Host::start(cfg, machine.clone()).unwrap();
+        until(|| machine.pause_validation.lock().is_none());
+        held.push((resume, replica));
+        let position = write();
+        assert_eq!(host.checkpoint().unwrap(), position);
+    }
+    let next = write();
+    let result = host.checkpoint();
+    let root = root.0.join("raft-1");
+    let count = || fs::read_dir(root.join("checkpoints")).unwrap().count();
+    let before = count();
+    host.set_checkpoint_bytes(256).unwrap();
+    let through = write();
+    for (resume, _) in &held {
+        resume.send(()).unwrap();
+    }
+    assert!(
+        matches!(result, Err(raft_host::HostError::Unavailable(_))),
+        "{result:?}"
+    );
+    assert_eq!(before, 3, "two leased plus the current generation");
+    until(|| host.status().checkpoint.index >= through.index && count() == 1);
+    for (_, replica) in held {
+        until(|| replica.status().applied.index >= next.index);
+        replica.shutdown();
+    }
+    host.shutdown();
+}
+
+fn restart_with_partial_checkpoint(members: Vec<Peer>) {
+    let root = Directory::new();
+    let app = root.0.join("app");
+    let machine = Machine::open(app.clone());
+    let log = Writer::open(&root.0, &members, true, machine.clone());
+    let cut = log.write(b"committed");
+    let published = match &log {
+        Writer::Direct(h) => h.checkpoint().unwrap(),
+        Writer::Raft(h) => h.checkpoint().unwrap(),
+    };
+    assert_eq!(published, cut);
+    log.stop();
+    drop(machine);
+
+    let log_root = root
+        .0
+        .join(if members.is_empty() { "log" } else { "raft-1" });
+    let checkpoints = log_root.join("checkpoints");
+    let retained = fs::read_dir(&checkpoints)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let partial = retained.with_extension("tmp");
+    fs::create_dir(&partial).unwrap();
+    fs::hard_link(retained.join("state"), partial.join("000007.sst")).unwrap();
+    let other = [
+        "notes.tmp",
+        "0-1-ab.tmp",
+        "+8-1-a.tmp",
+        "9-01-ab.tmp",
+        "10-2-0ab.tmp",
+        "11-2-aB.tmp",
+        "11-2-x.tmp",
+        "11-2-.tmp",
+        "9-2-ab.tmp.tmp",
+        "9-2-ab-cd.tmp",
+        "18446744073709551616-2-a.tmp",
+        "11-2-123456789abcdef0123456789abcdef01.tmp",
+        "incoming-11-2.tmp",
+    ];
+    for name in other {
+        fs::create_dir(checkpoints.join(name)).unwrap();
+    }
+    fs::write(checkpoints.join("17-2-aa.tmp"), b"file").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&retained, checkpoints.join("18-2-aa.tmp")).unwrap();
+    let image = log_root.join("images/notes.tmp");
+    fs::write(&image, b"unrelated").unwrap();
+
+    fs::remove_dir_all(&app).unwrap();
+    let machine = Machine::open(app);
+    let log = Writer::open(&root.0, &members, false, machine.clone());
+    assert_eq!(log.status().checkpoint, cut);
+    assert_eq!(machine.bytes(), b"committed");
+    assert!(retained.is_dir());
+    assert!(!partial.exists(), "unfinished links left behind");
+    for name in other {
+        assert!(checkpoints.join(name).is_dir(), "removed {name}");
+    }
+    assert_eq!(fs::read(checkpoints.join("17-2-aa.tmp")).unwrap(), b"file");
+    #[cfg(unix)]
+    assert!(checkpoints.join("18-2-aa.tmp").is_symlink());
+    assert_eq!(fs::read(image).unwrap(), b"unrelated");
+    log.stop();
+}
+
+#[test]
+fn local_restart_removes_only_owned_checkpoint_temporaries() {
+    restart_with_partial_checkpoint(vec![]);
+}
+
+#[test]
+fn raft_restart_removes_only_owned_checkpoint_temporaries() {
+    restart_with_partial_checkpoint(peers(1));
+}
+
+fn failed_learner_checkpoint(remove: bool) {
+    let root = Directory::new();
+    let peers = peers(2);
+    let machine = Machine::open(root.0.join("leader"));
+    let host = Host::start(config(&root.0, 169, 1, &peers[..1], true), machine.clone()).unwrap();
+    until(|| host.status().is_leader && host.status().applied.term == host.status().term);
+    let p = change(&host, MembershipChange::AddLearner(peers[1].clone()));
+    assert_eq!(p.wait(Duration::from_secs(8)), ProposalStatus::Applied);
+    let (started, attempts) = std::sync::mpsc::channel();
+    let (release, pause) = std::sync::mpsc::channel();
+    *machine.seal_started.lock() = Some(started);
+    *machine.pause_seal.lock() = Some(pause);
+    machine.fail_seal.store(true, Ordering::SeqCst);
+    let mut cfg = config(&root.0, 169, 2, &peers, true);
+    cfg.peers = peers[..1].to_vec();
+    let learner = Host::start(cfg, Machine::open(root.0.join("learner"))).unwrap();
+    // The learner has asked for an image. Disconnect before creation fails.
+    attempts.recv_timeout(Duration::from_secs(15)).unwrap();
+    learner.shutdown();
+    let failed_after = Instant::now();
+    release.send(()).unwrap();
+    until(|| host.status().log.checkpoint_error.is_some());
+    if remove {
+        let remove = change(&host, MembershipChange::Remove(2));
+        assert_eq!(remove.wait(Duration::from_secs(8)), ProposalStatus::Applied);
+        assert!(host.status().membership.learners.is_empty());
+        assert!(host.status().log.checkpoint_error.is_none());
+        assert!(host.status().stalled.is_none());
+        host.shutdown();
+        return;
+    }
+    machine.fail_seal.store(false, Ordering::SeqCst);
+    let retry = attempts.recv_timeout(Duration::from_secs(15)).unwrap();
+    assert!(
+        retry.duration_since(failed_after) >= Duration::from_secs(1),
+        "learner retried after {:?}",
+        retry.duration_since(failed_after)
+    );
+    until(|| host.status().checkpoint == p.position && !host.status().log.checkpointing);
+    assert!(host.status().log.checkpoint_error.is_none());
+    host.shutdown();
+}
+
+#[test]
+fn an_offline_learners_failed_checkpoint_observes_retry_delay() {
+    failed_learner_checkpoint(false);
+}
+
+#[test]
+fn removing_the_last_waiting_learner_clears_its_checkpoint_error() {
+    failed_learner_checkpoint(true);
+}
+
+fn cancel_checkpoint_retry(members: Vec<Peer>, while_sealing: bool) {
+    let root = Directory::new();
+    let machine = Machine::open(root.0.join("app"));
+    let log = Writer::open(&root.0, &members, true, machine.clone());
+    log.set(1024).unwrap();
+    machine.fail_seal.store(true, Ordering::SeqCst);
+    let (release, pause) = std::sync::mpsc::channel();
+    if while_sealing {
+        *machine.pause_seal.lock() = Some(pause);
+    }
+    log.write(&vec![1; 2048]);
+    if while_sealing {
+        until(|| log.status().log.checkpointing && machine.pause_seal.lock().is_none());
+    } else {
+        until(|| log.status().log.checkpoint_error.is_some());
+    }
+    log.set(1 << 20).unwrap();
+    if while_sealing {
+        release.send(()).unwrap();
+    }
+    until(|| !log.status().log.checkpointing);
+    let status = log.status();
+    assert!(!status.log.due());
+    assert_eq!(status.checkpoint, Position::default());
+    assert!(status.log.checkpoint_error.is_none(), "{status:?}");
+    assert!(status.stalled.is_none());
+    // Crossing the next threshold must not resurface the previous error.
+    machine.fail_seal.store(false, Ordering::SeqCst);
+    let (resume, pause) = std::sync::mpsc::channel();
+    *machine.pause_seal.lock() = Some(pause);
+    log.set(1024).unwrap();
+    until(|| log.status().log.checkpointing && machine.pause_seal.lock().is_none());
+    assert!(log.status().log.checkpoint_error.is_none());
+    resume.send(()).unwrap();
+    until(|| log.status().checkpoint == log.status().applied && !log.status().log.checkpointing);
+    log.stop();
+}
+
+#[test]
+fn local_raising_the_limit_clears_a_checkpoint_error() {
+    for during in [false, true] {
+        cancel_checkpoint_retry(vec![], during);
+    }
+}
+
+#[test]
+fn raft_raising_the_limit_clears_a_checkpoint_error() {
+    for during in [false, true] {
+        cancel_checkpoint_retry(peers(1), during);
+    }
+}

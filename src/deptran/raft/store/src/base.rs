@@ -16,7 +16,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use crate::bytes::{put_u16, put_u32, put_u64, Reader};
-use crate::record::{Hard, Record};
+use crate::record::{Hard, Record, SnapRef};
 use crate::segment::Identity;
 use crate::state::SavedState;
 
@@ -70,6 +70,19 @@ pub fn identity_bytes(id: &Identity) -> Vec<u8> {
     b
 }
 
+pub(crate) fn snapshot_bytes(s: &SnapRef) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    put_u64(&mut bytes, s.index);
+    put_u64(&mut bytes, s.term);
+    bytes.push(u8::from(s.keep));
+    let name = s.image.as_deref().unwrap_or_default();
+    // Refused, not truncated, as record.rs's encode refuses it.
+    let n = u16::try_from(name.len()).expect("base: image name longer than 65535 bytes");
+    put_u16(&mut bytes, n);
+    bytes.extend_from_slice(name.as_bytes());
+    bytes
+}
+
 /// The batch that folds `rec` (numbered `seq`) into the base: the same
 /// outcome `SavedState::apply` gives, as puts and range deletes, then c.
 /// Records state values at fixed keys, so folding one twice is harmless.
@@ -89,16 +102,7 @@ pub fn ops_for(rec: &Record<Vec<u8>>, seq: u64, top: &mut u64, ops: &mut Vec<Op>
         ops.push(Op::Put(KEY_HARD.to_vec(), v));
     }
     if let Some(s) = &rec.snapshot {
-        let mut v = Vec::new();
-        put_u64(&mut v, s.index);
-        put_u64(&mut v, s.term);
-        v.push(u8::from(s.keep));
-        let name = s.image.clone().unwrap_or_default();
-        // Refused, not truncated, as record.rs's encode refuses it.
-        let n = u16::try_from(name.len()).expect("base: image name longer than 65535 bytes");
-        put_u16(&mut v, n);
-        v.extend_from_slice(name.as_bytes());
-        ops.push(Op::Put(KEY_SNAP.to_vec(), v));
+        ops.push(Op::Put(KEY_SNAP.to_vec(), snapshot_bytes(s)));
         ops.push(Op::DeleteRange(entry_key(0), entry_key(s.index + 1)));
         if !s.keep {
             ops.push(Op::DeleteRange(entry_key(s.index + 1), entry_key(u64::MAX)));

@@ -447,6 +447,9 @@ impl LocalHost {
                     .applied_bytes_since_checkpoint
                     .saturating_add(entry.data().map_or(0, |bytes| bytes.len() as u64));
                 opened.checked.history.update(&mut status.log, index);
+                if !status.log.due() {
+                    status.log.checkpoint_error = None;
+                }
                 status.stalled = status.log.stall();
                 if status.log.due() {
                     let _ = self.1.notify.try_send(());
@@ -498,6 +501,8 @@ impl Inner {
         let mut saving = false;
         let result: Result<(), String> = (|| {
             let image = frozen?.finish(&*self.machine)?;
+            let manifest = image.manifest()?;
+            let validated = manifest.position == cut && manifest.seal == seal;
             let name = match raft_store::images::write(
                 &RealFs::with_sync_writes(true), &self.config.directory.join("images"),
                 cut.index, cut.term, &crate::wire::encode(&image.reference)?,
@@ -514,11 +519,10 @@ impl Inner {
                 let opened = guard.as_mut().ok_or("lost checkpoint ownership")?;
                 let disk = &mut opened.log;
                 let current = self.status.read().clone();
-                if current.failure.is_some()
+                if current.failure.is_some() || !validated
                     || !raft_core::retention::publish_cut(
                         disk.journal.state.snap_index, cut.index, current.applied.index,
                         disk.journal.state.hard.commit, opened.checked.history.seal(cut.index)? == seal)
-                    || !raft_core::retention::may_trim(cut.index, image.reference.position.index, true, true)
                 {
                     return Err("checkpoint does not cover local log prefix".into());
                 }
@@ -535,7 +539,16 @@ impl Inner {
                     ..Record::default()
                 }).inspect_err(fence)?;
                 crate::runtime::crash_point(&self.config, "checkpoint.trimmed");
-                disk.journal.checkpoint_barrier().inspect_err(fence)?;
+                let selected = disk.journal.checkpoint_barrier().inspect_err(fence)?;
+                if !raft_core::retention::may_trim(
+                    cut.index, manifest.position.index, validated,
+                    selected.names(manifest.position.term, &name), selected.index(),
+                    selected.select_op(), selected.trim_op(),
+                ) {
+                    let error = "journal did not select the validated local checkpoint".to_string();
+                    fence(&error);
+                    return Err(error);
+                }
                 crate::runtime::crash_point(&self.config, "snapshot.authority");
                 opened.checked.history.compact(cut.index, seal, true)?;
                 opened.checked.image = Some(image.clone());
@@ -554,7 +567,10 @@ impl Inner {
         })();
         let mut current = self.status.write();
         current.log.checkpointing = false;
-        current.log.checkpoint_error = result.as_ref().err().cloned();
+        // A setting may have raised the threshold while sealing. Report
+        // errors to the caller, but only advertise a retry if one is due.
+        current.log.checkpoint_error = result.as_ref().err()
+            .filter(|_| saving || current.log.due()).cloned();
         current.stalled = current.log.stall();
         if let Err(error) = result {
             if saving {
@@ -575,27 +591,6 @@ fn collect_artifacts(
     image: Option<&str>,
     generation: Option<&str>,
 ) -> Result<(), String> {
-    fn generation_name(name: &str) -> bool {
-        let mut parts = name.split('-');
-        if !parts
-            .next()
-            .is_some_and(|part| part.parse::<u64>().is_ok_and(|n| n > 0))
-            || !parts
-                .next()
-                .is_some_and(|part| part.parse::<u64>().is_ok_and(|n| n > 0))
-        {
-            return false;
-        }
-        match parts.next() {
-            None => true, // Older deterministic generation name.
-            Some(nonce) => {
-                !nonce.is_empty()
-                    && nonce.len() <= 32
-                    && nonce.bytes().all(|b| b.is_ascii_hexdigit())
-                    && parts.next().is_none()
-            }
-        }
-    }
     for (subdir, retained, directory) in
         [("checkpoints", generation, true), ("images", image, false)]
     {
@@ -618,7 +613,7 @@ fn collect_artifacts(
                 continue;
             }
             let kind = entry.file_type().map_err(|e| e.to_string())?;
-            if directory && kind.is_dir() && generation_name(name) {
+            if directory && kind.is_dir() && crate::snapshot::checkpoint_artifact(name) {
                 std::fs::remove_dir_all(entry.path()).map_err(|e| e.to_string())?;
                 removed = true;
             } else if !directory

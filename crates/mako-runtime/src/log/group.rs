@@ -150,7 +150,9 @@ impl StateMachine for Machine {
     fn checkpoint_committed(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         self.for_cut(path, p, |state, directory, at, _| state.checkpoint_committed(directory, at))
     }
-    fn validate_origin(&self, _: &Path, _: Position, origin: [u8; 32]) -> std::result::Result<(), String> {
+    fn validate_origin(
+        &self, _: &Path, _: Position, origin: [u8; 32], _shared: [u8; 32],
+    ) -> std::result::Result<(), String> {
         if origin != self.catalog {
             return Err("group checkpoint origin differs from the local catalog".into());
         }

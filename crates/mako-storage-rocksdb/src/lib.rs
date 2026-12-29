@@ -567,6 +567,7 @@ mod tests {
             worker: 1,
             incarnation: 1,
             attempt: 1,
+            token: [0; 2],
         };
         let mut p = worker.begin_participant(0).unwrap();
         p.mutate(&table, 17, api::Mutation::Put, b"k", b"v", false)
