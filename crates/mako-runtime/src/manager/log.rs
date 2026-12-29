@@ -21,6 +21,10 @@ struct Image {
     last_write: Position,
     rows: BTreeMap<Vec<u8>, Vec<u8>>,
     registry: registry::Registry,
+    // Only a live CAS winner may issue a first promotion attempt. Two leaders
+    // can propose identical registry bytes. Never recover a right to dispatch.
+    #[serde(skip)]
+    registry_write: Position,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Batch {
@@ -86,6 +90,7 @@ impl StateMachine for Machine {
                             == expected.checked_add(1).ok_or("registry exhausted")?
                     {
                         state.registry = registry;
+                        state.registry_write = position;
                     }
                     state.position = position;
                     return Ok(());
@@ -179,6 +184,7 @@ impl Log {
                 last_write: Position::default(),
                 rows: BTreeMap::new(),
                 registry: registry::Registry::bootstrap(&config.manifest)?,
+                registry_write: Position::default(),
             }),
             identity,
         });
@@ -268,7 +274,7 @@ impl Log {
                 .registry
                 .receipts
                 .values()
-                .filter(|r| !r.complete)
+                .filter(|r| r.pending())
                 .count() as u64,
             failure: status.failure,
         }
@@ -288,9 +294,9 @@ impl Log {
             Host::Raft(h) => h.propose(term, bytes),
         }
         .map_err(|e| Error::new(ErrorCode::Unknown, format!("registry proposal: {e:?}")))?;
-        if proposal.wait(Duration::from_secs(10)) != ProposalStatus::Applied
-            || self.machine.state.lock().registry != registry
-        {
+        let applied = proposal.wait(Duration::from_secs(10)) == ProposalStatus::Applied;
+        let state = self.machine.state.lock();
+        if !applied || state.registry_write != proposal.position || state.registry != registry {
             return Err(Error::new(
                 ErrorCode::Unknown,
                 "registry update must be reconciled",
@@ -474,6 +480,8 @@ mod tests {
         registry.version = 1;
         registry.shards.get_mut(&0).unwrap().phase = registry::core::DRAINING;
         log.save_registry(0, registry.clone()).unwrap();
+        // Identical bytes do not give a second dispatcher ownership of the CAS.
+        assert!(log.save_registry(0, registry.clone()).is_err());
         assert!(matches!(
             kv.submit(vec![WriteOp {
                 key: b"route".to_vec(),

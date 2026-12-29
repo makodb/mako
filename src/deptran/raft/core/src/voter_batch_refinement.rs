@@ -7,6 +7,8 @@
 //!    log from that entry or earlier (`accepted_batch_is_saved`).
 //! 3. Credit: a reply raises its sender's match no further than the end of the
 //!    batch it answers and the index the follower reports (`credit_within`).
+//!    `recorded` connects every send, including a heartbeat, to the pending
+//!    table the core actually uses on reply.
 //!    The commit rule counts only those matches (`commit_effect`).
 use crate::*;
 use crate::append_refinement::{accepted_entries,effect,native_wf};
@@ -57,6 +59,42 @@ pub proof fn tick_batches<C:Clone>(core:&RaftCore<C>,tick:HeartbeatTick<C>)
     reveal(sends_selected);
     assert forall|i:int| 0<=i<tick.sends_@.len() implies #[trigger] contiguous(core,&tick.sends_@[i]) by {
         selected_batch(core,&tick.sends_@[i]);
+    }
+}
+
+/// The host keeps the slot, term and round from this exact send. The same
+/// occupied slot must supply the peer and log bounds when the reply arrives.
+pub open spec fn in_slot<C>(slots:&PendingTable,send:&AppendSend<C>)->bool {
+    &&& send.slot_ < slots.spec_len()
+    &&& slots.spec_slot(send.slot_ as int) == Some((send.site_id_,send.term_,send.sent_round_,
+        send.prev_log_index_,send.sent_end_index_))
+}
+#[verifier::opaque]
+pub open spec fn recorded<C>(slots:&PendingTable,sends:Seq<AppendSend<C>>)->bool {
+    forall|i:int| 0<=i<sends.len() ==> #[trigger] in_slot(slots,&sends[i])
+}
+
+pub proof fn record_empty<C>(slots:&PendingTable,sends:Seq<AppendSend<C>>)
+    requires sends.len()==0,
+    ensures recorded(slots,sends),
+{ reveal(recorded); }
+
+/// A fresh slot cannot overwrite any earlier send in this tick.
+pub proof fn record_send<C>(pre:&PendingTable,post:&PendingTable,sends:Seq<AppendSend<C>>,send:AppendSend<C>)
+    requires recorded(pre,sends),pre.spec_len()==post.spec_len(),
+        pre.spec_slot(send.slot_ as int)==None,in_slot(post,&send),
+        forall|i:int| 0<=i<pre.spec_len() && i!=send.slot_ ==>
+            #[trigger] post.spec_slot(i)==pre.spec_slot(i),
+    ensures recorded(post,sends.push(send)),
+{
+    reveal(recorded);
+    assert forall|i:int| 0<=i<sends.push(send).len()
+        implies #[trigger] in_slot(post,&sends.push(send)[i]) by {
+        if i<sends.len() {
+            assert(in_slot(pre,&sends[i]));
+            assert(sends[i].slot_!=send.slot_);
+            assert(post.spec_slot(sends[i].slot_ as int)==pre.spec_slot(sends[i].slot_ as int));
+        }
     }
 }
 
@@ -124,4 +162,11 @@ pub open spec fn credit_within<C>(pre:&RaftCore<C>,post:&RaftCore<C>,peer:u16,en
         after<=pre.peers_.spec_match(o) || pre.peer_sites_@[o]==peer && after<=end
     }
 }
+/// Compose the tick's slot identity with the checked reply postcondition.
+pub proof fn credit_for_send<C>(pre:&RaftCore<C>,post:&RaftCore<C>,send:&AppendSend<C>)
+    requires in_slot(&pre.pending_rpcs_,send),
+        credit_within(pre,post,pre.pending_rpcs_.spec_follower(send.slot_ as int),
+            pre.pending_rpcs_.spec_sent_end(send.slot_ as int)),
+    ensures credit_within(pre,post,send.site_id_,send.sent_end_index_),
+{}
 }

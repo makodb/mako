@@ -134,13 +134,21 @@ fn entry_and_byte_limits_apply_live_to_the_same_confirmed_prefix() {
     assert_eq!(proposal.position.index, gap.last + 1);
     assert_eq!(
         proposal.wait(Duration::from_secs(5)),
-        ProposalStatus::Applied
+        ProposalStatus::Committed
     );
+    assert!(proposal.is_committed());
+    assert_eq!(first.status().applied, proposal.position);
+    assert_eq!(first.status().membership_confirmed, 1);
     assert!(first.status().learners.is_empty());
     // The new voter is behind. No proposal may commit on the old quorum.
     let write = first.propose(status.term, vec![43]).unwrap();
     assert!(!write.is_committed());
     second.set_isolated(false);
+    assert_eq!(
+        proposal.wait(Duration::from_secs(5)),
+        ProposalStatus::Applied
+    );
+    assert_eq!(first.status().membership_confirmed, 2);
     assert_eq!(write.wait(Duration::from_secs(5)), ProposalStatus::Applied);
     until(|| second.status().applied.index >= write.position.index);
     first.shutdown();
@@ -226,10 +234,9 @@ fn a_checkpoint_in_progress_blocks_a_learner_that_lacks_entries_below_its_cut() 
     second.shutdown();
 }
 
-/// The admitted learner may trail the tip. Until its promotion commits, a new
-/// cut could remove what it lacks, so the leader refuses to start one.
+/// A pending promotion protects the entries the learner actually lacks.
 #[test]
-fn no_checkpoint_starts_while_a_promotion_is_uncommitted() {
+fn no_checkpoint_discards_entries_needed_by_an_uncommitted_promotion() {
     let root = Directory::new();
     let all = peers(3);
     let hosts = [1, 2, 3].map(|node| {
@@ -248,21 +255,26 @@ fn no_checkpoint_starts_while_a_promotion_is_uncommitted() {
     );
     until(|| learner(leader).ready);
     let term = leader.status().term;
+    hosts[2].set_isolated(true);
     let write = leader.propose(term, b"row".to_vec()).unwrap();
     assert_eq!(write.wait(Duration::from_secs(5)), ProposalStatus::Applied);
-    until(|| learner(leader).entries_behind == 0);
+    assert_eq!(learner(leader).entries_behind, 1);
     voter.set_isolated(true);
     let promotion = leader
         .change_membership(term, MembershipChange::Promote(3))
         .unwrap();
     let refusal = leader.checkpoint().err();
     let committed = promotion.is_committed();
-    voter.set_isolated(false);
     assert!(!committed);
     assert!(
-        matches!(&refusal, Some(raft_host::HostError::Unavailable(why)) if why.contains("pending")),
+        matches!(&refusal, Some(raft_host::HostError::Busy(why)) if why.contains("pending")),
         "{refusal:?}"
     );
+    hosts[2].set_isolated(false);
+    until(|| learner(leader).matched >= write.position.index);
+    assert!(!promotion.is_committed());
+    assert_eq!(leader.checkpoint().unwrap(), write.position);
+    voter.set_isolated(false);
     assert_eq!(
         promotion.wait(Duration::from_secs(5)),
         ProposalStatus::Applied
@@ -501,3 +513,6 @@ fn uncommitted_entries_count_against_both_limits() {
         host.shutdown();
     }
 }
+
+#[path = "transfers.rs"]
+mod transfers;

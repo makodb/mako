@@ -431,27 +431,36 @@ impl Backend for Native {
     }
 
     fn replica_status(&self) -> Result<ReplicaStatus> {
-        let observed = self.0.node.store.log.replica_status(self.0.config.owner);
-        let healthy = self.0.node.health().is_ok();
-        let serving = healthy && observed.leader && self.0.node.store.log.ready();
+        let observed = self.0.node.store.replica_status();
         let Some(status) = self.0.node.raft_status() else {
+            let healthy = self.0.node.health().is_ok();
             return Ok(ReplicaStatus {
                 term: observed.term,
                 healthy,
-                serving,
+                serving: healthy && observed.leader && self.0.node.store.log.ready(),
                 ..ReplicaStatus::default()
             });
         };
+        // This is also the final observation of a timed membership change.
+        // Use the same recovery conditions as Log::ready without reacquiring
+        // its application gate after the proposal has completed.
+        let healthy = observed.healthy && status.failure.is_none();
         Ok(ReplicaStatus {
             group_id: observed.group,
             replica_id: self.0.config.replication.as_ref().map(|r| r.id),
             leader_id: status.leader,
             term: status.term,
-            healthy: healthy && status.failure.is_none(),
-            serving: serving && status.is_leader,
+            healthy,
+            serving: healthy
+                && status.is_leader
+                && status.leader.is_some()
+                && status.applied.index > 0
+                && status.applied.term == status.term,
             committed_index: status.committed.index,
             applied_index: status.applied.index,
             membership_index: status.membership.index,
+            membership_confirmed: status.membership_confirmed,
+            membership_confirmation_index: status.membership_confirmation_index,
             voters: status.membership.voters.iter().map(|p| p.id).collect(),
             learners: status.membership.learners.iter().map(|p| p.id).collect(),
             learner_status: status.learners.into_iter().map(Into::into).collect(),
@@ -932,6 +941,123 @@ static DROP_COMMIT_REPLY: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn membership_deadline_covers_health_and_final_status_during_a_disk_stall() {
+        let root = std::env::temp_dir().join(format!("rocks-membership-{}", std::process::id()));
+        let sockets: Vec<_> = (0..4)
+            .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .collect();
+        let peers: Vec<_> = sockets
+            .chunks_exact(2)
+            .enumerate()
+            .map(|(i, pair)| ReplicaPeer {
+                id: i as u16 + 1,
+                raft_address: pair[0].local_addr().unwrap().to_string(),
+                transaction_address: pair[1].local_addr().unwrap().to_string(),
+            })
+            .collect();
+        let mut options = Options::default();
+        options.set_max_transactions(1);
+        options
+            .set_replication(ReplicationOptions {
+                group_id: 87003,
+                replica_id: 1,
+                initial_voters: vec![1],
+                peers: peers.clone(),
+            })
+            .unwrap();
+        let mut config = DB::raw_config(
+            &options,
+            &root.join("data"),
+            root.join("node"),
+            true,
+            [DEFAULT_COLUMN_FAMILY_NAME],
+        )
+        .unwrap();
+        config.listen = peers[0].transaction_address.clone();
+        config.replica_groups.insert(
+            0,
+            w::ReplicaSet {
+                group: 87003,
+                endpoints: peers
+                    .iter()
+                    .map(|p| p.transaction_address.clone())
+                    .collect(),
+            },
+        );
+        drop(sockets);
+        let (owner, node) = NodeOwner::start(config.clone()).unwrap();
+        let db = Native(Arc::new(Shared {
+            node,
+            owner: Owner::Standalone(owner),
+            config,
+            lanes: Mutex::new(vec![Lane::Free]),
+            recovered_term: Mutex::new(None),
+            replica_peers: peers,
+        }));
+        let deadline = Instant::now() + TIMEOUT;
+        while !db.ready() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        }
+        let initial = db.check_authority(TIMEOUT).unwrap();
+        let added = db
+            .change_membership(
+                initial.term,
+                initial.membership_index,
+                MembershipChange::AddLearner(2),
+                TIMEOUT,
+            )
+            .unwrap();
+        // A publication holds the same gate as a checkpoint doing disk I/O.
+        // Observe both the admission path and the exact status path used on
+        // successful return, keeping the gate closed until both have replied.
+        let id = TransactionId {
+            coordinator: 0,
+            worker: 0,
+            incarnation: 1,
+            attempt: 1,
+        };
+        let (send, recv) = mpsc::channel();
+        let mut replies = Vec::new();
+        thread::scope(|scope| {
+            db.0.node
+                .store
+                .log
+                .publish(id, &mut || {
+                    scope.spawn(|| {
+                        let err = db
+                            .change_membership(
+                                added.term,
+                                added.membership_index,
+                                MembershipChange::Promote(2),
+                                Duration::from_millis(100),
+                            )
+                            .unwrap_err();
+                        assert_eq!(err.kind(), ErrorKind::Busy, "{err}");
+                        assert!(err.to_string().contains("offline=true"), "{err}");
+                        send.send("admission").unwrap();
+                    });
+                    scope.spawn(|| {
+                        assert!(db.replica_status().unwrap().serving);
+                        send.send("status").unwrap();
+                    });
+                    while replies.len() < 2 {
+                        let Ok(reply) = recv.recv_timeout(Duration::from_secs(1)) else {
+                            break;
+                        };
+                        replies.push(reply);
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        });
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+        replies.sort();
+        assert_eq!(replies, ["admission", "status"]);
+    }
+
     #[test]
     fn storage_corruption_survives_the_runtime_boundary() {
         let error = storage::engine(mako_storage_api::Error {

@@ -256,10 +256,17 @@ impl Store {
         })
     }
     pub(crate) fn health(&self) -> Result<()> {
-        self.fault
-            .read()
-            .clone()
-            .map_or_else(|| self.log.health(), Err)
+        // Don't hold the fence lock across a potentially blocking disk check.
+        let fault = self.fault.read().clone();
+        fault.map_or_else(|| self.log.health(), Err)
+    }
+    /// Published host and storage faults, including this shard's fence.
+    /// Observing a replica must not queue behind a flush or checkpoint.
+    #[cfg(feature = "logging")]
+    pub fn replica_status(&self) -> ReplicaStatus {
+        let mut observed = self.log.replica_status(self.owner);
+        observed.healthy &= self.fault.read().is_none();
+        observed
     }
     pub fn shutdown(&self) {
         self.fence(Error::new(ErrorCode::Closed, "shard shutdown"));

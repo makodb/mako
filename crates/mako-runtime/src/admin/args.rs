@@ -231,6 +231,13 @@ pub enum Replica {
         #[command(flatten)]
         mutation: Mutation,
     },
+    /// Withdraw a waiting promotion by its original CLIENT:SEQUENCE. Use a new request ID.
+    Withdraw {
+        owner: u32,
+        promotion: Id,
+        #[command(flatten)]
+        mutation: Mutation,
+    },
     Remove {
         owner: u32,
         id: u16,

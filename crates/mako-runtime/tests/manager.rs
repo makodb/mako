@@ -887,7 +887,7 @@ fn never_activated_shard_can_be_cancelled_through_cli_without_reusing_its_identi
     manager.stop();
 }
 
-fn promote_cli(connection: &Connection, timeout: &str) -> std::process::Command {
+fn replica_cli(connection: &Connection, timeout: &str) -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_mako_admin"));
     command
         .env_remove("MAKO_ADMIN_CONFIG")
@@ -903,12 +903,13 @@ fn promote_cli(connection: &Connection, timeout: &str) -> std::process::Command 
             "--timeout-ms",
             timeout,
             "replica",
-            "promote",
-            "0",
-            "2",
-            "--request-id",
-            "901:2",
         ]);
+    command
+}
+
+fn promote_cli(connection: &Connection, timeout: &str) -> std::process::Command {
+    let mut command = replica_cli(connection, timeout);
+    command.args(["promote", "0", "2", "--request-id", "901:2"]);
     command
 }
 
@@ -1088,6 +1089,32 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
     client
         .put(route.clone(), b"key", b"while learner offline")
         .unwrap();
+    let abandoned = submit(8, ReplicaChange::Promote(2));
+    let withdraw = |connection: &Connection, target: &str, request: &str| {
+        replica_cli(connection, "15000")
+            .args(["withdraw", "0", target, "--request-id", request])
+            .output()
+            .unwrap()
+    };
+    let output = withdraw(&manager.connection, "901:8", "901:9");
+    assert!(output.status.success(), "{output:?}");
+    assert!(withdraw(&manager.connection, "901:8", "901:9")
+        .status
+        .success());
+    let old = manager.connection.change(&abandoned).unwrap();
+    assert_eq!(
+        serde_json::to_value(&old).unwrap()["promotion"],
+        "Withdrawn"
+    );
+    assert!(!old.pending() && !old.complete);
+    let output = replica_cli(&manager.connection, "15000")
+        .args(["promote", "0", "2", "--request-id", "901:8"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["error"]["code"], "withdrawn");
+    // The old ID is terminal, and another operation on this shard is allowed.
     let promote = submit(2, ReplicaChange::Promote(2));
     assert!(!manager.connection.change(&promote).unwrap().complete);
     let report = manager.connection.replication(0).unwrap();
@@ -1158,11 +1185,28 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
     assert!(output.status.success(), "{output:?}");
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result["data"]["complete"], true);
+    assert_eq!(result["data"]["promotion"], "Confirmed");
+    assert_eq!(result["data"]["quorum"]["voters"], 2);
+    assert_eq!(result["data"]["quorum"]["confirmed"], 2);
+    let elected = manager.connection.replication(0).unwrap();
+    let through = elected.membership_confirmation_index;
+    assert!(through >= elected.index && elected.index > 0);
+    assert_eq!(result["data"]["quorum"]["through"], through);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(&format!("through log index {through}"))
+    );
     assert_eq!(
         result["data"]["request"],
         serde_json::to_value(&promote).unwrap()
     );
-    assert_eq!(manager.connection.replication(0).unwrap().voters.len(), 2);
+    assert_eq!(elected.voters.len(), 2);
+    assert_eq!(
+        withdraw(&manager.connection, "901:2", "901:10")
+            .status
+            .code(),
+        Some(4)
+    );
+    assert_eq!(manager.connection.change(&abandoned).unwrap(), old);
     // A retained nonce with changed contents is always rejected.
     let mut conflict = promote.clone();
     conflict.action = Action::Drain(0);

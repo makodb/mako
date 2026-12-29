@@ -460,6 +460,18 @@ pub struct AppendSend<C> {
 }
 
 impl<C> AppendSend<C> {
+    // Derive the pending slot from the actual wire send. In particular,
+    // a later lookup of the current term or round cannot change its identity.
+    fn pending_append(&self, now_us: u64) -> (r: PendingAppend)
+        ensures r.key() == (self.site_id_, self.term_, self.sent_round_,
+                            self.prev_log_index_, self.sent_end_index_),
+    {
+        PendingAppend::new(
+            self.site_id_, self.term_, self.sent_round_,
+            self.sent_end_index_, self.payload_ != AppendPayload::HEARTBEAT,
+            self.prev_log_index_, now_us, self.sent_bytes_)
+    }
+
     fn heartbeat(ord: usize, site_id: u16, term: u64, prev_log_index: u64,
                  commit_index: u64, sent_round: u64) -> (r: AppendSend<C>)
         ensures  // [M12] the heartbeat at prev
@@ -467,6 +479,7 @@ impl<C> AppendSend<C> {
             r.site_id_ == site_id,
             r.payload_ == AppendPayload::HEARTBEAT,
             r.term_ == term,
+            r.sent_round_ == sent_round,
             r.prev_log_index_ == prev_log_index,
             r.prev_log_term_ == 0,
             r.commit_index_ == commit_index,
@@ -582,6 +595,7 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
         // kept
         final(send).site_id_ == old(send).site_id_,
         final(send).term_ == old(send).term_,
+        final(send).sent_round_ == old(send).sent_round_,
         final(send).prev_log_index_ == old(send).prev_log_index_,
         final(send).prev_log_term_ == old(send).prev_log_term_,
         final(send).commit_index_ == old(send).commit_index_,
@@ -700,6 +714,7 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
                 idx as int <= core.raft_log_.spec_last_index() + 1,
                 send.site_id_ == old(send).site_id_,
                 send.term_ == old(send).term_,
+                send.sent_round_ == old(send).sent_round_,
                 send.prev_log_index_ == old(send).prev_log_index_,
                 send.prev_log_term_ == old(send).prev_log_term_,
                 send.commit_index_ == old(send).commit_index_,
@@ -722,6 +737,7 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
                 },
                 send.site_id_ == old(send).site_id_,
                 send.term_ == old(send).term_,
+                send.sent_round_ == old(send).sent_round_,
                 send.prev_log_index_ == old(send).prev_log_index_,
                 send.prev_log_term_ == old(send).prev_log_term_,
                 send.commit_index_ == old(send).commit_index_,
@@ -855,6 +871,7 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
         old(core).config_members_@.contains(old(core).site_id_),
     ensures
         (!batching || max_batch_entries>0) ==> crate::send_refinement::tick_selected(final(core),r),
+        crate::voter_batch_refinement::recorded(&final(core).pending_rpcs_,r.sends_@),
         crate::send_refinement::commit_effect(old(core),final(core)),
         crate::coupling::log_kept(old(core), final(core)),  // [M12] P2
         crate::coupling::log_fold(old(core), final(core), 0, None),  // [M12] P2
@@ -929,6 +946,7 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
             assert(tick.sends_@ =~= Seq::<AppendSend<C>>::empty());
         }
         proof { crate::send_refinement::empty_tick(core,tick); }
+        proof { crate::voter_batch_refinement::record_empty(&core.pending_rpcs_,tick.sends_@); }
         return tick;
     }
     if outcome.commit_advanced() {
@@ -960,6 +978,7 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
     // [M12] the state the sends are built from: PHASE 0's
     let ghost mid = *core;
     proof { crate::send_refinement::empty_tick(&mid,tick); }
+    proof { crate::voter_batch_refinement::record_empty(&core.pending_rpcs_,tick.sends_@); }
     proof {
         if on {
             assert(tick.sends_@ =~= Seq::<AppendSend<C>>::empty());
@@ -977,6 +996,7 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
     while ord < core.peers_.len()
         invariant
             (!batching || max_batch_entries>0) ==> crate::send_refinement::tick_selected(&mid,tick),
+            crate::voter_batch_refinement::recorded(&core.pending_rpcs_,tick.sends_@),
             out.notes() == old(out).notes(),  // [M12] P2
             core.inv(),
             core.peers_.spec_len() == n0,
@@ -1065,6 +1085,13 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
             core.peers_.set_next_index(ord, repaired);
             prev_log_index = core.peers_.next_index(ord) - 1;
         }
+        // A transport with no room for this payload can still send contact.
+        // Probe the tip without speculating next past any unsent entries.
+        let cap = core.peers_.batch_limit(ord);
+        let deferred = batching && cap == 0 && prev_log_index >= core.snapidx_;
+        if deferred {
+            prev_log_index = core.raft_log_.last_index();
+        }
         let mut send: AppendSend<C> = AppendSend::heartbeat(
             ord, peer, core.round_.term(), prev_log_index, send_commit_index,
             core.round_.round_id());
@@ -1138,10 +1165,11 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
                     send.prev_log_term_ = instance.unwrap().term() as u64;
                 }
             }
-            if !skip_follower {
+            if !skip_follower && !deferred {
+                let entries = if cap < max_batch_entries { cap } else { max_batch_entries };
                 skip_follower = heartbeat_select_payload(
                     core, ord, peer, prev_log_index, batching,
-                    max_batch_entries, max_batch_bytes, &mut send, out);  // [move, M7]
+                    entries, max_batch_bytes, &mut send, out);  // [move, M7]
             }
         }
         // [fix, F23] A pipelined send carries entries, never a heartbeat.
@@ -1161,10 +1189,8 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
         // The slot's protocol half; the shell adds the response handle when
         // it sends.
         let has_entries: bool = send.payload_ != AppendPayload::HEARTBEAT;
-        core.pending_rpcs_.place(slot, PendingAppend::new(  // [fix, F23] the slot, prev, time, bytes
-            peer, core.round_.term(), core.round_.round_id(),
-            send.sent_end_index_, has_entries,
-            send.prev_log_index_, now_us, send.sent_bytes_));
+        let ghost before_slot = core.pending_rpcs_;
+        core.pending_rpcs_.place(slot, send.pending_append(now_us));
         send.slot_ = slot;  // [fix, F23]
         // [fix, F23] The next batch starts after this one. A reply that does
         // not accept it moves the index back (heartbeat_apply_append_reply).
@@ -1191,6 +1217,7 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
         let ghost sends0 = tick.sends_@;  // [M12]
         tick.sends_.push(send);
         proof {
+            crate::voter_batch_refinement::record_send(&before_slot,&core.pending_rpcs_,sends0,sv);
             if !batching || max_batch_entries>0 {
                 crate::send_refinement::push_send(&mid,sends0,tick.snapshots_@,sv);
             }

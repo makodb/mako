@@ -244,7 +244,11 @@ impl Group {
         match self.host.checkpoint() {
             Ok(_) => Ok(()),
             // An incoming snapshot can race with the local maintenance tick.
-            Err(raft_host::HostError::Unavailable(_)) if self.status().failure.is_none() => Ok(()),
+            Err(raft_host::HostError::Unavailable(_) | raft_host::HostError::Busy(_))
+                if self.status().failure.is_none() =>
+            {
+                Ok(())
+            }
             Err(e) => Err(Error::Storage(format!("replica checkpoint failed: {e}"))),
         }
     }

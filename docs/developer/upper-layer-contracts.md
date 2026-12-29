@@ -548,7 +548,8 @@ adapter into a verified function.
 | `start_election`, `election_settle` | `election_refinement`; distinct permanent-ID grants, winning quorum, higher-term or failed settlement |
 | `append_entries_effect`, `append_scan::first_conflict` | `concrete_batch_refines`, `concrete_empty_or_rejected`; contiguous payloads, committed-prefix preservation and bounded acknowledgement |
 | `heartbeat_tick` entry copies | `send_refinement::concrete_send_refines`; actual source positions, header, term and command meaning |
-| Voter batches of any length | `voter_batch_refinement::tick_batches`: consecutive entries, exact end, matching previous term. `accepted_batch_is_saved`: the persistence note covers every entry the follower did not already hold. `credit_within`: one answer raises only its sender, up to the batch's end. The audit checks that the host saves the note before it answers |
+| Voter batches of any length | `voter_batch_refinement::tick_batches` proves consecutive entries, exact end and matching previous term. Both `step_checked` and `step_from_member` export the exact persistence note used by `accepted_batch_is_saved`. The audit checks that the host saves the note before it answers |
+| Pending voter appends | `recorded` ties each tick send to its occupied slot by peer, term, round, previous index and end. `record_send` preserves earlier slots. `credit_for_send` connects the slot to `credit_within`, bounding match credit by that send's actual end |
 | Promotion readiness | `membership_core::learner_ready`: never ready when `needs_snapshot` holds, at any gap. The host supplies the compacted index, including the cut of a checkpoint in progress. `confirms_append` keeps an installing learner silent |
 | Learner catch-up and outgoing-peer notification | Executable `send_capture::capture` and `notice`, then `capture_refines`; successful capture is required when eligible |
 | Append/snapshot replies and commit advance | `response_refinement`; only current-term accepted prefixes earn credit, and actual current-voter quorum establishes commit |
@@ -579,8 +580,10 @@ The remaining boundary contracts are explicit:
   configuration history, and are installed before a successful final receipt.
 - **Identity and causality.** Non-Byzantine, identity-preserving transport delivers
   only messages emitted earlier by that peer, with exact payload and destination.
-  It may drop, delay or repeat them. Host tags bind replies to the original send;
-  stale tags may update term but cannot grant replication credit. Batch splitting
+  It may drop, delay or repeat them. Host tags bind replies to the original send.
+  The host discards replies from retired membership generations, including
+  their terms. It checks the active append slot's term and round before
+  processing the response. Batch splitting
   preserves the same contiguous entries at both ends.
 - **Representation.** Cloning and wire/storage codecs preserve command meaning,
   entry order, terms and configuration descriptors. The interpretation maps voter
@@ -592,7 +595,8 @@ The remaining boundary contracts are explicit:
   nodes start from the corresponding initial state or a previously durable cut.
   Admission/descriptor checks enforce serialized one-member transitions, valid
   nonempty voter sets, current-term learner acknowledgements within the election
-  timeout, bounded entry and byte gaps at promotion, and no identity reuse.
+  timeout measured from RPC start, bounded entry and byte gaps at admission,
+  no snapshot dependency at admission, and no identity reuse.
   Promotion preserves only the acknowledged prefix. The safety theorem permits
   a prefix shorter than the leader's log. The host supplies the observation
   time, prefix payload totals and snapshot state to the verified policy.

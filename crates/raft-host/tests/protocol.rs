@@ -198,7 +198,12 @@ fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
         .unwrap();
     second.set_isolated(true);
     let promotion = change(&first, MembershipChange::Promote(2));
-    applied(&promotion, &hosts);
+    until(|| first.status().applied == promotion.position);
+    assert!(promotion.is_committed());
+    assert_eq!(
+        promotion.wait(Duration::from_millis(100)),
+        ProposalStatus::Committed
+    );
     assert_eq!(first.status().membership.voters.len(), 2);
     assert!(first
         .read_barrier(old_term, Duration::from_millis(120))
@@ -210,6 +215,7 @@ fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
         "learner must not leave cached quorum authority"
     );
     second.set_isolated(false);
+    applied(&promotion, &hosts);
     applied(&write, &hosts);
     until(|| second.status().membership.voters.len() == 2);
     until(|| {

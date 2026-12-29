@@ -366,12 +366,14 @@ impl Handle {
                 "membership requires an unmanaged embedded group and deadline",
             ));
         }
-        self.store.health()?;
         let host = self
             .store
             .raft
             .get()
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "Raft is not configured"))?;
+        if !self.store.replica_status().healthy {
+            return Err(Error::new(ErrorCode::Fatal, "replica requires recovery"));
+        }
         let change = match change {
             crate::replication::ReplicaChange::AddLearner { id, raft, .. } => {
                 raft_host::MembershipChange::AddLearner(raft_host::Peer { id, address: raft })

@@ -1,0 +1,599 @@
+use super::*;
+use raft_host::ReplicationRpc;
+use std::sync::mpsc;
+
+// One-shot rendezvous. A panic in the driver must still release the worker.
+fn pause() -> (
+    impl Fn() + Sync + Send,
+    mpsc::Receiver<()>,
+    mpsc::Sender<()>,
+) {
+    let (ready, waiting) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let held = Mutex::new(held);
+    let once = AtomicBool::new(false);
+    let pause = move || {
+        if !once.swap(true, Ordering::SeqCst) {
+            let _ = ready.send(());
+            let _ = held.lock().recv_timeout(Duration::from_secs(15));
+        }
+    };
+    (pause, waiting, release)
+}
+
+#[track_caller]
+fn wait_for_worker(waiting: &mpsc::Receiver<()>) {
+    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+}
+
+#[test]
+fn promoted_voter_probes_its_own_newer_checkpoint_without_a_term_change() {
+    let root = Directory::new();
+    let (first, second, machine) = pair(&root.0, 431, Duration::from_secs(3));
+    let status = first.status();
+    let cut = status.checkpoint;
+    let (heartbeat, paused, resume) = pause();
+    let (hold, held, release) = pause();
+    let (probe, probing, proceed) = pause();
+    let (confirm, confirming, deliver) = pause();
+    first.set_replication_hook(move |_, generation, rpc, reply| {
+        if let ReplicationRpc::Append {
+            previous, entries, ..
+        } = rpc
+        {
+            if generation == status.membership.index && reply {
+                if entries == 0 {
+                    heartbeat();
+                } else {
+                    hold();
+                }
+            }
+            if generation > status.membership.index && previous.index == cut.index + 1 {
+                if reply {
+                    confirm();
+                } else {
+                    probe();
+                }
+            }
+        }
+        true
+    });
+    // The learner accepts a committed row and locally compacts it before
+    // the leader learns of the append. The old worker's reply is now stale.
+    wait_for_worker(&paused);
+    let row = first.propose(status.term, b"before".to_vec()).unwrap();
+    assert_eq!(row.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    assert_eq!(row.position.index, cut.index + 1);
+    resume.send(()).unwrap();
+    wait_for_worker(&held);
+    until(|| second.status().applied == row.position);
+    assert_eq!(second.checkpoint().unwrap(), row.position);
+    assert_eq!(learner(&first).matched, cut.index);
+    let promote = first
+        .change_membership(status.term, MembershipChange::Promote(2))
+        .unwrap();
+    until(|| promote.is_committed());
+    release.send(()).unwrap();
+    wait_for_worker(&probing);
+    assert_eq!(first.voter_match_index(2), Some(cut.index));
+    let tail = first.propose(status.term, b"-after".to_vec()).unwrap();
+    assert!(!tail.is_committed());
+    proceed.send(()).unwrap();
+    wait_for_worker(&confirming);
+    assert_eq!(first.voter_match_index(2), Some(cut.index));
+    assert!(!tail.is_committed());
+    deliver.send(()).unwrap();
+    assert_eq!(tail.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    assert_eq!(first.voter_match_index(2), Some(tail.position.index));
+    until(|| machine.bytes() == b"before-after");
+    assert_eq!(first.status().term, status.term);
+    assert_eq!(first.status().checkpoint, cut);
+    assert_eq!(second.status().checkpoint, row.position);
+    assert!(second.status().membership.is_voter(2));
+    first.shutdown();
+    second.shutdown();
+}
+
+#[test]
+fn a_retired_snapshots_finish_cannot_consume_the_next_workers_stage() {
+    let root = Directory::new();
+    let all = peers(3);
+    let start = |node| {
+        let mut cfg = config(&root.0, 432, node, &all, true);
+        cfg.peers = all[..1].to_vec();
+        cfg.election_timeout = Duration::from_secs(3);
+        Host::start(cfg, Machine::open(root.0.join(format!("app-{node}")))).unwrap()
+    };
+    let first = start(1);
+    let second = start(2);
+    first.campaign().unwrap();
+    until(|| first.status().is_leader);
+    let (hold_old, old_held, release_old) = pause();
+    let (hold_new, new_held, release_new) = pause();
+    let (notify, done) = mpsc::channel();
+    let first_generation = AtomicU64::new(0);
+    let original = AtomicU64::new(0);
+    first.set_replication_hook(move |peer, generation, rpc, reply| {
+        if peer != 2 {
+            return true;
+        }
+        match rpc {
+            ReplicationRpc::Finish(p) if !reply && first_generation.load(Ordering::SeqCst) == 0 => {
+                first_generation.store(generation, Ordering::SeqCst);
+                original.store(p.index, Ordering::SeqCst);
+                hold_old();
+            }
+            ReplicationRpc::Begin(p)
+                if reply
+                    && generation > first_generation.load(Ordering::SeqCst)
+                    && first_generation.load(Ordering::SeqCst) > 0 =>
+            {
+                assert_eq!(p.index, original.load(Ordering::SeqCst));
+                hold_new();
+            }
+            ReplicationRpc::Finish(_)
+                if reply && generation == first_generation.load(Ordering::SeqCst) =>
+            {
+                let _ = notify.send(());
+            }
+            _ => {}
+        }
+        true
+    });
+    let old = change(&first, MembershipChange::AddLearner(all[1].clone()));
+    assert_eq!(old.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    wait_for_worker(&old_held);
+    let new = change(&first, MembershipChange::AddLearner(all[2].clone()));
+    assert_eq!(new.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    wait_for_worker(&new_held);
+    release_old.send(()).unwrap();
+    wait_for_worker(&done);
+    release_new.send(()).unwrap();
+    assert!(second.status().failure.is_none(), "{:?}", second.status());
+    until(|| second.status().failure.is_some() || second.status().applied == new.position);
+    assert!(second.status().failure.is_none(), "{:?}", second.status());
+    assert_eq!(second.status().membership, first.status().membership);
+    first.shutdown();
+    second.shutdown();
+}
+
+#[test]
+fn a_low_local_proposal_limit_does_not_reject_replicated_commands() {
+    let root = Directory::new();
+    let all = peers(2);
+    let start = |node, max| {
+        let mut cfg = config(&root.0, 433, node, &all, true);
+        cfg.peers = all[..1].to_vec();
+        cfg.election_timeout = Duration::from_secs(3);
+        cfg.max_command_bytes = max;
+        Host::start(cfg, Machine::open(root.0.join(format!("app-{node}")))).unwrap()
+    };
+    let first = start(1, raft_host::MAX_COMMAND_BYTES);
+    let second = start(2, 1024);
+    first.campaign().unwrap();
+    until(|| first.status().is_leader);
+    let addition = change(&first, MembershipChange::AddLearner(all[1].clone()));
+    assert_eq!(
+        addition.wait(Duration::from_secs(5)),
+        ProposalStatus::Applied
+    );
+    until(|| learner(&first).ready);
+    let term = first.status().term;
+    assert!(matches!(
+        second.propose(term, vec![0; 1025]),
+        Err(AdmissionError::TooLarge)
+    ));
+    let promote = change(&first, MembershipChange::Promote(2));
+    assert_eq!(
+        promote.wait(Duration::from_secs(5)),
+        ProposalStatus::Applied
+    );
+    let row = first.propose(term, vec![7; 2048]).unwrap();
+    assert_eq!(row.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    until(|| second.status().applied == row.position);
+    first.shutdown();
+    second.shutdown();
+}
+
+#[test]
+fn a_delayed_confirmation_retains_the_match_but_requires_a_fresh_probe() {
+    let root = Directory::new();
+    let timeout = Duration::from_millis(300);
+    let (first, second, _) = pair(&root.0, 434, timeout);
+    let (hold, held, release) = pause();
+    first.set_replication_hook(move |_, _, rpc, reply| {
+        if reply && matches!(rpc, ReplicationRpc::Append { entries: 1, .. }) {
+            hold();
+        }
+        true
+    });
+    let term = first.status().term;
+    let row = first.propose(term, b"row".to_vec()).unwrap();
+    wait_for_worker(&held);
+    second.set_isolated(true);
+    std::thread::sleep(timeout + Duration::from_millis(20));
+    release.send(()).unwrap();
+    until(|| learner(&first).matched == row.position.index);
+    let refusal = first
+        .change_membership(term, MembershipChange::Promote(2))
+        .err();
+    assert!(
+        matches!(refusal, Some(AdmissionError::LearnerNotCaughtUp(s))
+        if s.offline && !s.ready && s.entries_behind == 0),
+        "{refusal:?}"
+    );
+    second.set_isolated(false);
+    until(|| learner(&first).ready);
+    first.shutdown();
+    second.shutdown();
+}
+
+#[test]
+fn repeatedly_lost_multi_entry_batches_shrink_and_recover_for_learners_and_voters() {
+    let root = Directory::new();
+    let (first, second, _) = pair(&root.0, 435, Duration::from_secs(3));
+    let term = first.status().term;
+    for voter in [false, true] {
+        if voter {
+            let p = change(&first, MembershipChange::Promote(2));
+            assert_eq!(p.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+            until(|| second.status().membership.is_voter(2));
+        }
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sizes = seen.clone();
+        let slow = Arc::new(AtomicBool::new(true));
+        let restricted = slow.clone();
+        let (pause_idle, idle, resume) = pause();
+        first.set_replication_hook(move |_, _, rpc, reply| {
+            if let ReplicationRpc::Append { entries, .. } = rpc {
+                if reply && entries == 0 {
+                    pause_idle();
+                }
+                if !reply && entries > 0 {
+                    sizes.lock().push(entries);
+                    return entries == 1 || !restricted.load(Ordering::SeqCst);
+                }
+            }
+            true
+        });
+        wait_for_worker(&idle);
+        let write = || {
+            for i in 0..15 {
+                first.propose(term, vec![i]).unwrap();
+            }
+            first.propose(term, vec![15]).unwrap()
+        };
+        let tail = write();
+        // All writes are queued while the link is unavailable. A size-dependent
+        // timeout then persists even though single entries can be delivered.
+        resume.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        until(|| {
+            second.status().applied.index >= tail.position.index || Instant::now() >= deadline
+        });
+        assert_eq!(second.status().applied, tail.position, "{:?}", seen.lock());
+        assert!(seen.lock().iter().filter(|n| **n > 1).count() >= 2);
+        slow.store(false, Ordering::SeqCst);
+        second.set_isolated(true);
+        seen.lock().clear();
+        let next = write();
+        second.set_isolated(false);
+        until(|| second.status().applied.index >= next.position.index);
+        assert!(seen.lock().iter().any(|&n| n > 1), "{:?}", seen.lock());
+    }
+    first.shutdown();
+    second.shutdown();
+}
+
+fn two_voters_and_learner(root: &Path, group: u64) -> [Host; 3] {
+    let all = peers(3);
+    let hosts = [1, 2, 3].map(|node| {
+        let mut cfg = config(root, group, node, &all, true);
+        cfg.peers = all[..2].to_vec();
+        cfg.election_timeout = Duration::from_secs(3);
+        Host::start(cfg, Machine::open(root.join(format!("app-{node}")))).unwrap()
+    });
+    hosts[0].campaign().unwrap();
+    until(|| hosts[0].status().is_leader);
+    let addition = change(&hosts[0], MembershipChange::AddLearner(all[2].clone()));
+    assert_eq!(
+        addition.wait(Duration::from_secs(5)),
+        ProposalStatus::Applied
+    );
+    until(|| learner(&hosts[0]).ready);
+    hosts
+}
+
+#[test]
+fn promotion_waits_for_a_new_majority_that_can_elect_after_leader_loss() {
+    elect_after_promotion(false);
+    elect_after_promotion(true);
+}
+
+fn elect_after_promotion(joiner_confirms: bool) {
+    let root = Directory::new();
+    let [leader, survivor, joining] = two_voters_and_learner(&root.0, 436);
+    let term = leader.status().term;
+    let before = leader.status().committed.index;
+    // Let B save P but hide all commit notices, even the best-effort one
+    // on the retired worker. C is still a nonvoter and knows nothing of P.
+    joining.set_isolated(true);
+    let lost = Arc::new(AtomicBool::new(true));
+    let suppress = lost.clone();
+    leader.set_replication_hook(move |peer, _, rpc, reply| {
+        reply
+            || (!suppress.load(Ordering::SeqCst) && peer == if joiner_confirms { 3 } else { 2 })
+            || !matches!(rpc, ReplicationRpc::Append {commit, ..} if commit > before)
+    });
+    let promotion = leader
+        .change_membership(term, MembershipChange::Promote(3))
+        .unwrap();
+    until(|| leader.status().applied == promotion.position);
+    assert!(promotion.is_committed());
+    assert_eq!(survivor.status().membership.voters.len(), 2);
+    assert_eq!(joining.status().membership.voters.len(), 2);
+    assert_eq!(leader.status().membership_confirmed, 1);
+    assert_eq!(
+        promotion.wait(Duration::from_millis(150)),
+        ProposalStatus::Committed
+    );
+    lost.store(false, Ordering::SeqCst);
+    if joiner_confirms {
+        joining.set_isolated(false);
+    }
+    assert_eq!(
+        promotion.wait(Duration::from_secs(5)),
+        ProposalStatus::Applied
+    );
+    assert_eq!(leader.status().membership_confirmed, 2);
+    leader.shutdown();
+    let (candidate, other) = if joiner_confirms {
+        (&joining, &survivor)
+    } else {
+        (&survivor, &joining)
+    };
+    assert!(candidate.status().membership.is_voter(3));
+    assert!(!other.status().membership.is_voter(3));
+    joining.set_isolated(false);
+    candidate.campaign().unwrap();
+    until(|| candidate.status().is_leader);
+    let row = candidate
+        .propose(candidate.status().term, b"after".to_vec())
+        .unwrap();
+    assert_eq!(row.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    until(|| other.status().applied == row.position);
+    survivor.shutdown();
+    joining.shutdown();
+}
+
+#[test]
+fn promotion_confirmation_covers_a_later_write_saved_in_the_old_batch() {
+    let root = Directory::new();
+    let [leader, old, joining] = two_voters_and_learner(&root.0, 441);
+    let term = leader.status().term;
+    joining.set_isolated(true);
+    let gap = leader.propose(term, vec![1; 2 << 20]).unwrap();
+    assert_eq!(gap.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    until(|| old.status().applied == gap.position);
+    let before = gap.position.index;
+    let (idle, waiting, send) = pause();
+    let (tail, held, resume) = pause();
+    leader.set_replication_hook(move |peer, _, rpc, reply| {
+        if let ReplicationRpc::Append {
+            previous,
+            commit,
+            entries,
+        } = rpc
+        {
+            if peer == 2 {
+                if !reply && commit > before {
+                    return false; // B never learns that the change committed.
+                }
+                if reply && entries == 0 {
+                    idle();
+                }
+            } else if !reply && entries > 0 && previous.index > before {
+                if previous.index > before + 1 {
+                    return false; // Never catch up to a moving tip.
+                }
+                tail();
+            }
+        }
+        true
+    });
+    wait_for_worker(&waiting);
+    let promote = leader
+        .change_membership(term, MembershipChange::Promote(3))
+        .unwrap();
+    let write = leader.propose(term, vec![2; 3 << 20]).unwrap();
+    // B saves P and the write in one batch. C can fit the gap and P, but
+    // not the write. C needs the write to win B's vote after A stops.
+    send.send(()).unwrap();
+    assert_eq!(write.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    joining.set_isolated(false);
+    wait_for_worker(&held);
+    assert_eq!(old.status().membership.voters.len(), 2);
+    assert_eq!(joining.status().membership.index, promote.position.index);
+    assert_eq!(leader.voter_match_index(3), Some(promote.position.index));
+    assert_eq!(
+        leader.status().membership_confirmation_index,
+        write.position.index
+    );
+    assert_eq!(leader.status().membership_confirmed, 1);
+    assert_eq!(promote.status(), ProposalStatus::Committed);
+    assert_eq!(
+        promote.wait(Duration::from_millis(100)),
+        ProposalStatus::Committed
+    );
+    let later = leader.propose(term, vec![3]).unwrap();
+    resume.send(()).unwrap();
+    assert_eq!(
+        promote.wait(Duration::from_secs(5)),
+        ProposalStatus::Applied
+    );
+    assert!(!later.is_committed());
+    assert_eq!(
+        leader.status().membership_confirmation_index,
+        write.position.index
+    );
+    assert_eq!(leader.status().membership_confirmed, 2);
+    leader.shutdown();
+    joining.campaign().unwrap();
+    until(|| joining.status().is_leader);
+    let after = joining.propose(joining.status().term, vec![4]).unwrap();
+    assert_eq!(after.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    until(|| old.status().applied == after.position);
+    joining.shutdown();
+    old.shutdown();
+}
+
+#[test]
+fn a_new_leader_may_commit_an_inherited_promotion_while_the_learner_is_offline() {
+    let root = Directory::new();
+    let all = peers(4);
+    let [first, next, other, joining] = [1, 2, 3, 4].map(|node| {
+        let mut cfg = config(&root.0, 440, node, &all, true);
+        cfg.peers = all[..3].to_vec();
+        cfg.election_timeout = Duration::from_secs(3);
+        Host::start(cfg, Machine::open(root.0.join(format!("app-{node}")))).unwrap()
+    });
+    first.campaign().unwrap();
+    until(|| first.status().is_leader);
+    let add = change(&first, MembershipChange::AddLearner(all[3].clone()));
+    assert_eq!(add.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    until(|| {
+        learner(&first).ready
+            && next.status().membership.index == add.position.index
+            && other.status().membership.index == add.position.index
+    });
+    // B saves the promotion, but A never learns that. C and the learner
+    // receive neither the entry nor a commit notice from A.
+    joining.set_isolated(true);
+    let (hold, saved, release) = pause();
+    let previous = add.position;
+    first.set_replication_hook(move |peer, _, rpc, reply| {
+        if peer != 2 {
+            return false;
+        }
+        if reply && matches!(rpc, ReplicationRpc::Append { previous: p, entries: 1, .. } if p == previous) {
+            hold();
+            return false;
+        }
+        true
+    });
+    let promoted = first
+        .change_membership(first.status().term, MembershipChange::Promote(4))
+        .unwrap();
+    wait_for_worker(&saved);
+    assert!(!promoted.is_committed());
+    first.set_isolated(true);
+    release.send(()).unwrap();
+    first.shutdown();
+    assert_eq!(promoted.status(), ProposalStatus::Unknown);
+    // B can elect and commit its no-op with C in the old configuration.
+    // It never obtained a current-term readiness observation from node 4.
+    next.campaign().unwrap();
+    until(|| next.status().membership.index == promoted.position.index);
+    assert!(next.status().term > promoted.position.term);
+    assert!(next.status().membership.is_voter(4));
+    assert_eq!(joining.status().membership.index, previous.index);
+    assert!(next.status().membership_confirmed < 3);
+    joining.set_isolated(false);
+    until(|| next.status().membership_confirmed == 3);
+    next.shutdown();
+    other.shutdown();
+    joining.shutdown();
+}
+
+#[test]
+fn a_pending_removal_or_a_promotion_through_a_confirmed_cut_allows_checkpointing() {
+    for (i, request) in [MembershipChange::Remove(3), MembershipChange::Promote(3)]
+        .into_iter()
+        .enumerate()
+    {
+        let root = Directory::new();
+        let [leader, voter, joining] = two_voters_and_learner(&root.0, 437 + i as u64);
+        let term = leader.status().term;
+        let row = leader.propose(term, b"present".to_vec()).unwrap();
+        assert_eq!(row.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+        until(|| learner(&leader).matched == row.position.index);
+        voter.set_isolated(true);
+        let change = leader.change_membership(term, request).unwrap();
+        let result = leader.checkpoint();
+        assert!(!change.is_committed());
+        voter.set_isolated(false);
+        assert_eq!(result.unwrap(), row.position);
+        assert_eq!(change.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+        leader.shutdown();
+        voter.shutdown();
+        joining.shutdown();
+    }
+}
+
+#[test]
+fn one_outbound_window_covers_voters_and_learners_but_still_sends_heartbeats() {
+    let root = Directory::new();
+    let [leader, voter, joining] = two_voters_and_learner(&root.0, 439);
+    let term = leader.status().term;
+    let old = leader.status().committed.index;
+    let (events, observed) = mpsc::channel();
+    let release = Arc::new(AtomicBool::new(false));
+    let ready = release.clone();
+    leader.set_replication_hook(move |peer, _, rpc, reply| {
+        if !reply {
+            if let ReplicationRpc::Append {
+                previous, entries, ..
+            } = rpc
+            {
+                if entries > 0 {
+                    let _ = events.send((peer, true));
+                    let deadline = Instant::now() + Duration::from_secs(10);
+                    while !ready.load(Ordering::SeqCst) && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    return false;
+                } else if previous.index > old {
+                    let _ = events.send((peer, false));
+                }
+            }
+        }
+        true
+    });
+    // Each legal command is just over 32 MiB. A 64 MiB group-wide window
+    // can only hold one copy at a time, regardless of the peer type.
+    let row = leader
+        .propose(term, vec![7; raft_host::MAX_COMMAND_BYTES])
+        .unwrap();
+    let mut payloads = std::collections::BTreeSet::new();
+    let mut contacts = std::collections::BTreeSet::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while payloads.len() + contacts.len() < 2 && Instant::now() < deadline {
+        if let Ok((peer, has_data)) = observed.recv_timeout(Duration::from_millis(100)) {
+            if has_data {
+                payloads.insert(peer);
+            } else {
+                contacts.insert(peer);
+            }
+        }
+    }
+    release.store(true, Ordering::SeqCst);
+    assert_eq!(
+        payloads.len(),
+        1,
+        "data to {payloads:?}, heartbeats to {contacts:?}"
+    );
+    assert_eq!(contacts.len(), 1);
+    assert!(contacts.is_disjoint(&payloads));
+    assert!(!row.is_committed());
+    // The permit follows the worker and rotates to the other peer on loss.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while payloads.len() < 2 && Instant::now() < deadline {
+        if let Ok((peer, true)) = observed.recv_timeout(Duration::from_millis(100)) {
+            payloads.insert(peer);
+        }
+    }
+    assert_eq!(payloads.len(), 2);
+    leader.shutdown();
+    voter.shutdown();
+    joining.shutdown();
+}

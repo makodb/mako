@@ -2,7 +2,7 @@ use super::{args::*, connection::Client, profiles, Failure};
 use crate::{
     manager::{
         self, inspection,
-        registry::{self, Action, Change, Receipt, Registry},
+        registry::{self, Action, Change, Promotion, Receipt, Registry},
     },
     replication::ReplicaChange,
     wire::{self, Message, Reply},
@@ -126,14 +126,25 @@ fn pending(e: Failure, data: Value) -> Failure {
 fn wait_receipt(client: &Client<'_>, id: Id, mut receipt: Receipt) -> Result<Value, Failure> {
     let original = receipt.request.clone();
     let mut last_gap = None;
+    let mut last_quorum = None;
+    let mut last_phase = Promotion::None;
     let mut next_probe = std::time::Instant::now();
-    while !receipt.complete {
+    while receipt.pending() {
         if let Action::Replica {
             id: owner,
             change: ReplicaChange::Promote(peer),
             ..
         } = original.action
         {
+            if last_phase != receipt.promotion {
+                last_phase = receipt.promotion;
+                last_gap = None;
+                last_quorum = None;
+                if matches!(last_phase, Promotion::Proposed | Promotion::Uncertain) {
+                    let _ = writeln!(std::io::stderr(),
+                        "promotion {last_phase:?}, waiting for a majority of the new voters to confirm the committed configuration and the entries sent before the switch");
+                }
+            }
             // A status lookup needs a fresh Raft barrier. Keep time for the
             // manager receipt even during a shard election or lost reply.
             let now = std::time::Instant::now();
@@ -145,6 +156,7 @@ fn wait_receipt(client: &Client<'_>, id: Id, mut receipt: Receipt) -> Result<Val
                 };
                 if let Ok(report) = probe.replicas(owner) {
                     if let Some(gap) = report.learner_status.into_iter().find(|p| p.id == peer) {
+                        last_quorum = None;
                         if last_gap != Some(gap) {
                             let _ = writeln!(
                                 std::io::stderr(),
@@ -153,6 +165,25 @@ fn wait_receipt(client: &Client<'_>, id: Id, mut receipt: Receipt) -> Result<Val
                                 gap.bytes_behind, gap.offline, gap.snapshot_required, gap.installing_snapshot
                             );
                             last_gap = Some(gap);
+                        }
+                    } else {
+                        last_gap = None;
+                        if report.voters.iter().any(|p| p.id == peer) {
+                            let quorum = registry::Quorum {
+                                voters: report.voters.len(),
+                                confirmed: report.membership_confirmed,
+                                through: report.membership_confirmation_index,
+                            };
+                            if last_quorum != Some(quorum) {
+                                let _ = writeln!(
+                                    std::io::stderr(),
+                                    "{} of {} voters confirmed the committed configuration and saved entries through log index {}",
+                                    quorum.confirmed,
+                                    quorum.voters,
+                                    quorum.through
+                                );
+                                last_quorum = Some(quorum);
+                            }
                         }
                     }
                 }
@@ -163,6 +194,12 @@ fn wait_receipt(client: &Client<'_>, id: Id, mut receipt: Receipt) -> Result<Val
             let mut data = json!(receipt);
             if let Some(gap) = last_gap {
                 data["learner_status"] = json!(gap);
+            }
+            if let Some(quorum) = last_quorum {
+                data["quorum"] = json!(quorum);
+            }
+            if last_gap.is_some() || last_quorum.is_some() {
+                data["last_observation"] = json!(true);
             }
             pending(error, data)
         };
@@ -181,6 +218,21 @@ fn wait_receipt(client: &Client<'_>, id: Id, mut receipt: Receipt) -> Result<Val
                     .with_data(json!(original)),
             );
         }
+    }
+    if receipt.promotion == Promotion::Withdrawn {
+        return Err(
+            Failure::new(4, "withdrawn", "promotion withdrawn before proposal")
+                .with_data(json!(receipt)),
+        );
+    }
+    if let Some(quorum) = receipt.quorum {
+        let _ = writeln!(
+            std::io::stderr(),
+            "{} of {} voters confirmed the committed configuration and saved entries through log index {}",
+            quorum.confirmed,
+            quorum.voters,
+            quorum.through
+        );
     }
     value(receipt)
 }
@@ -813,6 +865,20 @@ pub fn run(client: &Client<'_>, cli: &Cli, command: &Command) -> Result<Value, F
                 mutation,
                 ReplicaChange::Promote(*id),
             ),
+            Replica::Withdraw {
+                owner,
+                promotion,
+                mutation,
+            } => change(
+                client,
+                cli,
+                mutation,
+                Action::WithdrawPromotion {
+                    id: *owner,
+                    client: promotion.client,
+                    sequence: promotion.sequence,
+                },
+            ),
             Replica::Remove {
                 owner,
                 id,
@@ -877,7 +943,7 @@ pub fn run(client: &Client<'_>, cli: &Cli, command: &Command) -> Result<Value, F
             Request::List { pending } => {
                 let r = client.registry()?;
                 Ok(
-                    json!({"version":r.version,"receipts":r.receipts.values().filter(|r|!*pending || !r.complete).collect::<Vec<_>>()}),
+                    json!({"version":r.version,"receipts":r.receipts.values().filter(|r|!*pending || r.pending()).collect::<Vec<_>>()}),
                 )
             }
             Request::Show { id } | Request::Wait { id } => {

@@ -792,7 +792,10 @@ impl<C: Into<Mode>> Log<C> {
             Driver::Local(host) => host.checkpoint(),
             Driver::Raft(host) => host.checkpoint(),
         }
-        .map_err(storage)
+        .map_err(|error| match error {
+            raft_host::HostError::Busy(message) => Error::new(ErrorCode::Busy, message),
+            other => storage(other),
+        })
     }
     pub fn health(&self) -> Result<()> {
         let binding = self

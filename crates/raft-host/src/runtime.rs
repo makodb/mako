@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 #[path = "runtime_membership.rs"]
 mod membership_runtime;
 use membership_runtime::{LearnerLog, LearnerProgress};
+#[path = "outbound.rs"]
+mod outbound;
 
 type AdmissionReply = mpsc::SyncSender<Result<Proposal, AdmissionError>>;
 type CheckpointReply = mpsc::SyncSender<Result<Position, HostError>>;
@@ -29,6 +31,8 @@ pub(crate) enum Message {
     Pause(Weak<()>, CheckpointReply),
     Election(ElectionControl, mpsc::SyncSender<Result<(), HostError>>),
     Inspect(mpsc::Sender<crate::PeerStatus>),
+    #[cfg(feature = "test-hooks")]
+    VoterMatch(u16, mpsc::SyncSender<Option<u64>>),
     PromotionLimits(
         crate::PromotionLimits,
         mpsc::SyncSender<Result<(), HostError>>,
@@ -153,8 +157,15 @@ fn next_election_delay(
 struct Group {
     membership: Membership,
     membership_scanned: u64,
+    confirmed: BTreeSet<u16>,
+    // At a promotion, freeze the highest entry previously sent. An old
+    // voter may already have saved it without learning the commit.
+    sent_through: u64,
+    confirm_through: u64,
+    propagating: Option<Position>,
     learners: BTreeMap<u16, LearnerProgress>,
     learner_log: LearnerLog,
+    outbound: outbound::Outbound,
     events: mpsc::SyncSender<Message>,
     poll: Arc<srpc::reactor::PollThread>,
     peer_threads: Vec<std::thread::JoinHandle<()>>,
@@ -180,6 +191,7 @@ struct Group {
     pause_waiter: Option<CheckpointReply>,
     checkpoint_waiter: Option<CheckpointReply>,
     snapshot_sending: BTreeSet<u16>,
+    transfers: snapshot::Transfers,
     image: Option<Image>,
     retired_images: Vec<Image>,
     campaign: Option<Campaign>,
@@ -289,6 +301,11 @@ pub(crate) fn start(
                 isolation,
                 application,
                 peers: BTreeMap::new(),
+                confirmed: BTreeSet::new(),
+                sent_through: 0,
+                confirm_through: 0,
+                propagating: None,
+                outbound: outbound::Outbound::default(),
                 snapshot_peers: BTreeMap::new(),
                 proposals: BTreeMap::new(),
                 applied,
@@ -301,6 +318,7 @@ pub(crate) fn start(
                 reads: Vec::new(),
                 checkpoint_waiter: None,
                 snapshot_sending: BTreeSet::new(),
+                transfers: snapshot::Transfers::default(),
                 image,
                 retired_images: Vec::new(),
                 campaign: None,
@@ -359,8 +377,8 @@ pub(crate) fn start(
                         group.fence(e);
                     }
                 }
-                group.resolve_reads();
                 group.publish_status();
+                group.resolve_reads();
             }
             if group.failure.is_none() {
                 group.failure = Some("host stopped".into());
@@ -371,8 +389,8 @@ pub(crate) fn start(
                     let _ = waiter.send(Err(HostError::Unavailable("host stopped".into())));
                 }
             }
-            group.resolve_reads();
             group.publish_status();
+            group.resolve_reads();
             // Drop receiver before joining senders: a completion must never block
             // shutdown behind an abandoned full group queue.
             drop(rx);
@@ -637,6 +655,20 @@ impl Group {
         Position { index, term }
     }
     fn resolve(&mut self) {
+        if let Some(p) = self.propagating {
+            if !self.core.is_leader_ || self.core.current_term_ != p.term {
+                // A later leader may still commit the entry. Local application
+                // alone cannot prove which other voters installed it.
+                if let Some(proposal) = self.proposals.remove(&p.index) {
+                    proposal.set(ProposalStatus::Unknown);
+                }
+                self.propagating = None;
+            } else if self.membership.index == p.index
+                && self.membership_confirmed() > self.membership.voters.len() / 2
+            {
+                self.propagating = None;
+            }
+        }
         let mut finished = Vec::new();
         for (&index, proposal) in &self.proposals {
             let state = if index <= self.applied.index {
@@ -672,6 +704,13 @@ impl Group {
                 ProposalStatus::Unknown
             } else {
                 ProposalStatus::Pending
+            };
+            let state = if state == ProposalStatus::Applied
+                && self.propagating == Some(proposal.position)
+            {
+                ProposalStatus::Committed
+            } else {
+                state
             };
             if matches!(state, ProposalStatus::Applied | ProposalStatus::Discarded) {
                 finished.push(index);
@@ -740,6 +779,8 @@ impl Group {
     fn publish_status(&self) {
         *self.status.lock() = Status {
             membership: self.membership.clone(),
+            membership_confirmed: self.membership_confirmed(),
+            membership_confirmation_index: self.confirmation_index(),
             promotion: self.cfg.promotion,
             learners: self.learner_statuses(),
             term: self.core.current_term_,
@@ -859,6 +900,8 @@ impl Group {
                     )));
                 } else {
                     let size = command.size();
+                    let promotion = matches!(&command, Command::Membership(next)
+                        if next.voters.len() > self.membership.voters.len());
                     let index = match self.step(
                         Event::Propose {
                             cmd: command,
@@ -883,10 +926,20 @@ impl Group {
                         )),
                         committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     };
+                    if promotion {
+                        self.propagating = Some(proposal.position);
+                    }
                     self.proposals.insert(index, proposal.clone());
                     let _ = reply.send(Ok(proposal));
                     self.last_tick = Instant::now() - self.cfg.heartbeat_interval;
                 }
+            }
+            #[cfg(feature = "test-hooks")]
+            Message::VoterMatch(peer, reply) => {
+                let ordinal = self.core.peer_ordinal(peer);
+                let matched = (ordinal < self.core.peers_.len())
+                    .then(|| self.core.peers_.match_index(ordinal));
+                let _ = reply.send(matched);
             }
             Message::Inspect(reply) => {
                 // Probes share the snapshot lanes and never delay elections,
@@ -900,9 +953,9 @@ impl Group {
                 }
             }
             Message::Inbound(envelope, token) => self.inbound(envelope, token)?,
-            Message::Network(index, tag, response, received) => {
+            Message::Network(index, tag, response, started) => {
                 if self.failure.is_none() && index == self.membership.index {
-                    self.network(tag, response, received)?;
+                    self.network(tag, response, started)?;
                 }
             }
             Message::Applied(position, result) => {
@@ -1095,11 +1148,9 @@ impl Group {
                 .is_some_and(|i| i.reference.position == self.applied)
             {
                 let _ = reply.send(Ok(self.applied));
-            } else if self.core.is_leader_ && self.membership_pending() {
-                // A new cut could drop entries that an admitted learner still
-                // lacks before its promotion commits.
-                let _ = reply.send(Err(HostError::Unavailable(
-                    "membership change pending".into(),
+            } else if self.core.is_leader_ && self.checkpoint_pinned(self.applied.index) {
+                let _ = reply.send(Err(HostError::Busy(
+                    "checkpoint would discard entries needed by a pending promotion".into(),
                 )));
             } else {
                 self.creating = true;
@@ -1230,11 +1281,7 @@ impl Group {
                     || previous.index >= RAFT_INDEX_LIMIT
                     || previous.term >= RAFT_INDEX_LIMIT
                     || commit >= RAFT_INDEX_LIMIT
-                    || batch.0.iter().any(|(t, c)| {
-                        *t >= RAFT_INDEX_LIMIT
-                            || c.data()
-                                .is_some_and(|b| b.len() > self.cfg.max_command_bytes)
-                    })
+                    || !batch.valid_entries()
                 {
                     token.send(Response::Error("invalid append bounds".into()));
                     return Ok(());
@@ -1267,13 +1314,16 @@ impl Group {
                     term,
                     accepted,
                     last,
+                    compacted: (!accepted && previous.index < self.core.snapidx_)
+                        .then(|| self.position(self.core.snapidx_)),
+                    installed: self.membership.index == envelope.membership_index,
                 });
             }
             request => {
                 let (term, position) = match &request {
                     Request::SnapshotBegin { term, position, .. }
                     | Request::SnapshotChunk { term, position, .. }
-                    | Request::SnapshotFinish { term, position }
+                    | Request::SnapshotFinish { term, position, .. }
                     | Request::SnapshotContact { term, position } => (*term, *position),
                     _ => unreachable!(),
                 };
@@ -1319,18 +1369,25 @@ impl Group {
                     });
                     return Ok(());
                 }
-                if self.maintenance || self.creating || self.paused() {
+                if self.maintenance
+                    || self.creating
+                    || self.paused()
+                    || !contact
+                    || !self
+                        .transfers
+                        .accept(sender, envelope.membership_index, &request)
+                {
                     token.send(Response::Snapshot {
                         term: reply_term,
                         accepted: false,
                     });
                     return Ok(());
                 }
-                if contact && !install && self.applied.index >= position.index {
+                if !install && self.applied.index >= position.index {
                     token.send(Response::SnapshotCurrent { term: reply_term });
                     return Ok(());
                 }
-                if !contact || !install {
+                if !install {
                     token.send(Response::Snapshot {
                         term: reply_term,
                         accepted: false,
@@ -1397,6 +1454,16 @@ impl Group {
             self.peers.get(&peer)
         };
         if let Some(sender) = sender {
+            let end = match &job {
+                Job::Rpc {
+                    request:
+                        Request::Append {
+                            previous, batch, ..
+                        },
+                    ..
+                } if !batch.0.is_empty() => previous.index + batch.0.len() as u64,
+                _ => 0,
+            };
             if let Err(error) = sender.try_send(job) {
                 let (mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job)) = error;
                 let tag = match job {
@@ -1405,6 +1472,9 @@ impl Group {
                 };
                 // Called by the group itself: never block its bounded inbox.
                 let _ = self.network(tag, Err("peer transport queue busy".into()), Instant::now());
+            } else {
+                // A missing answer does not mean the batch was lost.
+                self.sent_through = self.sent_through.max(end);
             }
         }
     }
@@ -1508,6 +1578,7 @@ impl Group {
                 self.send(
                     peer,
                     Job::Rpc {
+                        permit: None,
                         request: Request::Vote {
                             term: campaign.term_,
                             last: Position {
@@ -1542,7 +1613,8 @@ impl Group {
         }
         if self.core.is_leader_ && self.last_tick.elapsed() >= self.cfg.heartbeat_interval {
             self.last_tick = Instant::now();
-            self.replicate_learners();
+            let mut grants = self.reserve_sends();
+            self.replicate_learners(&mut grants);
             let membership_index = self.membership.index;
             let tick = self
                 .step(
@@ -1563,9 +1635,14 @@ impl Group {
             }
             for send in tick.sends_ {
                 let batch = Batch::of(send.cmds_, &send.terms_, send.entry_term_);
+                let permit = grants.take(send.site_id_);
+                if !batch.0.is_empty() && permit.is_none() {
+                    return Err("unreserved voter payload".into());
+                }
                 self.send(
                     send.site_id_,
                     Job::Rpc {
+                        permit,
                         request: Request::Append {
                             term: send.term_,
                             previous: Position {
@@ -1587,6 +1664,7 @@ impl Group {
                 self.send(
                     send.site_id_,
                     Job::Rpc {
+                        permit: None,
                         request: Request::SnapshotContact {
                             term: send.term_,
                             position: Position {
@@ -1601,11 +1679,13 @@ impl Group {
                         },
                     },
                 );
-                if self.snapshot_sending.insert(send.site_id_) {
+                if let Some(permit) = grants.take(send.site_id_) {
                     if let Some(image) = self.image.clone() {
+                        self.snapshot_sending.insert(send.site_id_);
                         self.send(
                             send.site_id_,
                             Job::Snapshot {
+                                permit,
                                 image,
                                 term: send.term_,
                                 tag: Tag::Snapshot {
@@ -1622,6 +1702,7 @@ impl Group {
                     }
                 }
             }
+            self.outbound.recycle(grants);
             self.step(
                 Event::RoundEnd {
                     is_leader: self.core.is_leader_,
@@ -1665,7 +1746,7 @@ impl Group {
         &mut self,
         tag: Tag,
         result: Result<Response, String>,
-        received: Instant,
+        started: Instant,
     ) -> Result<(), String> {
         let result = if self.isolation.active() {
             Err("Raft peer isolated by test hook".into())
@@ -1699,13 +1780,13 @@ impl Group {
         }
         match tag {
             Tag::LearnerAppend { peer, term, end } => {
-                self.learner_reply(peer, term, end, result, false, received)
+                self.learner_reply(peer, term, end, result, false, started)
             }
             Tag::LearnerSnapshot {
                 peer,
                 term,
                 position,
-            } => self.learner_reply(peer, term, position.index, result, true, received),
+            } => self.learner_reply(peer, term, position.index, result, true, started),
             Tag::Retired => {}
             Tag::Vote { campaign, peer } => {
                 if let Some(current) = &mut self.campaign {
@@ -1725,20 +1806,40 @@ impl Group {
                     }
                 }
             }
-            Tag::Append { slot, term, round } => {
+            Tag::Append {
+                slot,
+                term: sent_term,
+                round,
+            } => {
                 if slot >= self.core.pending_rpcs_.len()
-                    || self.core.pending_rpcs_.sent_term(slot) != term
+                    || !self.core.pending_rpcs_.occupied(slot)
+                    || self.core.pending_rpcs_.sent_term(slot) != sent_term
                     || self.core.pending_rpcs_.sent_round(slot) != round
                 {
                     return Ok(());
                 }
-                let (status, term, last) = match result {
+                let peer = self.core.pending_rpcs_.follower(slot);
+                let previous = self.core.pending_rpcs_.sent_prev_index(slot);
+                let end = self.core.pending_rpcs_.sent_end_index(slot);
+                // An empty tip probe ahead of next was sent without a data
+                // allowance. Its rejection must not spin another budget check.
+                let ordinal = self.core.peer_ordinal(peer);
+                if ordinal >= self.core.peers_.len() {
+                    return Ok(());
+                }
+                let deferred = previous == end && previous >= self.core.peers_.next_index(ordinal);
+                self.outbound.observe(peer, end - previous, &result);
+                let (status, term, last, cut, installed) = match result {
                     Ok(Response::Append {
                         accepted,
                         term,
                         last,
-                    }) if term < RAFT_INDEX_LIMIT => (accepted, term, last),
-                    _ => (false, 0, 0),
+                        compacted,
+                        installed,
+                    }) if term < RAFT_INDEX_LIMIT && last < RAFT_INDEX_LIMIT => {
+                        (accepted, term, last, compacted, installed)
+                    }
+                    _ => (false, 0, 0, None, false),
                 };
                 let before_commit = self.core.commit_index_;
                 let membership_index = self.membership.index;
@@ -1756,6 +1857,27 @@ impl Group {
                 )?;
                 if membership_index != self.membership.index {
                     return Ok(());
+                }
+                if self.core.is_leader_ && sent_term == self.core.current_term_ && term == sent_term
+                {
+                    if status
+                        && installed
+                        && last >= end
+                        && end >= self.confirmation_index()
+                        && self.confirmed.len() < self.core.peers_.len()
+                    {
+                        // The response was sent after persistence and installation.
+                        // A stored entry with an older commit index does not count.
+                        self.confirmed.insert(peer);
+                    } else if !status {
+                        if let Some(next) =
+                            cut.and_then(|cut| self.probe_after_rejection(previous, cut, last))
+                        {
+                            // The next append must pass the ordinary prev/term
+                            // check. set_next_index preserves every match.
+                            self.core.peers_.set_next_index(ordinal, next);
+                        }
+                    }
                 }
                 self.step(
                     Event::RoundEnd {
@@ -1776,7 +1898,7 @@ impl Group {
                 // quorum launchable. Do not strand that read until the next
                 // periodic heartbeat on an otherwise idle log.
                 if term != 0
-                    && (last < self.core.raft_log_.last_index()
+                    && ((!deferred && last < self.core.raft_log_.last_index())
                         || before_commit != self.core.commit_index_
                         || (fresh_read_waiting && can_launch_read_quorum(&self.core)))
                 {

@@ -7,6 +7,7 @@ use crate::{
 use srpc::client::{deserialize_from, Client, FutureAttr};
 use srpc::reactor::PollThread;
 use srpc::request_options::RequestOptions;
+use srpc::request_queue::BytePermit;
 use srpc::serializable::{BufferSource, Serialize};
 use srpc::server::{PendingRequestGuard, Request, Server, Service, WeakServerConnection};
 use std::ffi::CString;
@@ -144,8 +145,17 @@ pub(crate) enum Tag {
 }
 pub(crate) enum Job {
     Inspect(mpsc::Sender<crate::PeerStatus>),
-    Rpc { request: WireRequest, tag: Tag },
-    Snapshot { image: Image, tag: Tag, term: u64 },
+    Rpc {
+        request: WireRequest,
+        tag: Tag,
+        permit: Option<BytePermit>,
+    },
+    Snapshot {
+        image: Image,
+        tag: Tag,
+        term: u64,
+        permit: BytePermit,
+    },
 }
 pub(crate) fn peer_thread(
     config: Config,
@@ -155,6 +165,11 @@ pub(crate) fn peer_thread(
     isolation: crate::Isolation,
     membership_index: u64,
 ) -> (mpsc::SyncSender<Job>, std::thread::JoinHandle<()>) {
+    #[cfg(feature = "test-hooks")]
+    let isolation = crate::Isolation {
+        peer: peer.id,
+        ..isolation
+    };
     let (jobs, incoming) = mpsc::sync_channel::<Job>(8);
     let thread = std::thread::Builder::new()
         .name(format!("raft-{}-to-{}", config.group, peer.id))
@@ -165,11 +180,15 @@ pub(crate) fn peer_thread(
                 Err(_) => return,
             };
             let mut connected = false;
+            // One snapshot worker per destination and membership generation.
+            // The receiver orders generations before these worker-local IDs.
+            let mut transfers = 0u64;
             while let Ok(job) = incoming.recv() {
                 let (tag, inspect) = match &job {
                     Job::Rpc { tag, .. } | Job::Snapshot { tag, .. } => (Some(*tag), None),
                     Job::Inspect(reply) => (None, Some(reply.clone())),
                 };
+                let started = std::time::Instant::now();
                 let connect_error = if !connected && !isolation.active() {
                     let code = client.connect(address.as_ptr(), true);
                     connected = code == 0;
@@ -181,19 +200,34 @@ pub(crate) fn peer_thread(
                     Err("Raft peer isolated by test hook".into())
                 } else if connected {
                     match job {
-                        Job::Inspect(_) => {
-                            call(&client, &config, WireRequest::Inspect, &isolation, membership_index)
+                        Job::Inspect(_) => call(
+                            &client,
+                            &config,
+                            WireRequest::Inspect,
+                            &isolation,
+                            membership_index,
+                        ),
+                        Job::Rpc {
+                            request, permit, ..
+                        } => {
+                            let result =
+                                call(&client, &config, request, &isolation, membership_index);
+                            drop(permit);
+                            result
                         }
-                        Job::Rpc { request, .. } => {
-                            call(&client, &config, request, &isolation, membership_index)
-                        }
-                        Job::Snapshot { image, term, .. } => send_snapshot(
+                        Job::Snapshot {
+                            image,
+                            term,
+                            permit,
+                            ..
+                        } => send_snapshot(
                             &client,
                             &config,
                             image,
                             term,
                             &isolation,
-                            membership_index,
+                            (membership_index, &mut transfers),
+                            permit,
                         ),
                     }
                 } else {
@@ -214,12 +248,7 @@ pub(crate) fn peer_thread(
                 }
                 if let Some(tag) = tag {
                     if tx
-                        .send(Message::Network(
-                            membership_index,
-                            tag,
-                            result,
-                            std::time::Instant::now(),
-                        ))
+                        .send(Message::Network(membership_index, tag, result, started))
                         .is_err()
                     {
                         break;
@@ -257,6 +286,12 @@ fn call(
         total_timeout_ms: timeout.as_millis().max(1) as u64,
         ..RequestOptions::new()
     };
+    #[cfg(feature = "test-hooks")]
+    let observe = isolation
+        .hook
+        .observe(isolation.peer, membership_index, &request);
+    #[cfg(feature = "test-hooks")]
+    observe(false)?;
     let bytes = wire::encode(&Envelope {
         version: wire::version(cfg.sync_writes),
         group: cfg.group,
@@ -291,6 +326,8 @@ fn call(
     }
     let mut bytes = Vec::<u8>::new();
     deserialize_from(future.get_reply(), &mut bytes);
+    #[cfg(feature = "test-hooks")]
+    observe(true)?;
     wire::decode(&bytes)
 }
 fn send_snapshot(
@@ -299,14 +336,20 @@ fn send_snapshot(
     image: Image,
     term: u64,
     isolation: &crate::Isolation,
-    membership_index: u64,
+    (membership_index, counter): (u64, &mut u64),
+    permit: BytePermit,
 ) -> Result<Response, String> {
+    let transfer = counter
+        .checked_add(1)
+        .ok_or("snapshot transfer ID exhausted")?;
+    *counter = transfer;
     let position = image.reference.position;
     let begin = call(
         client,
         cfg,
         WireRequest::SnapshotBegin {
             term,
+            transfer,
             position,
             digest: image.reference.digest,
         },
@@ -338,6 +381,7 @@ fn send_snapshot(
                     cfg,
                     WireRequest::SnapshotChunk {
                         term,
+                        transfer,
                         position,
                         file: file.clone(),
                         offset,
@@ -371,10 +415,16 @@ fn send_snapshot(
             started.elapsed()
         );
     }
+    // Release the chunk allowance before the potentially long publication.
+    drop(permit);
     call(
         client,
         cfg,
-        WireRequest::SnapshotFinish { term, position },
+        WireRequest::SnapshotFinish {
+            term,
+            transfer,
+            position,
+        },
         isolation,
         membership_index,
     )

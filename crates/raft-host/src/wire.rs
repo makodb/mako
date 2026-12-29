@@ -20,13 +20,13 @@ const _: () = assert!(BATCH_ENTRIES > 0 && BATCH_BYTES + 32 * BATCH_ENTRIES + 10
 // Every command here has one codec, so all of them may share a batch.
 pub(crate) const BATCHABLE: bool = true;
 
-// Membership-aware peers use a new wire version. Older peers must not vote
-// or acknowledge entries whose configuration semantics they do not implement.
+// Transfer IDs and the confirmed membership and checkpoint in append replies
+// require a coordinated upgrade, including the durability-mode check.
 pub(crate) fn version(sync_writes: bool) -> u32 {
     if sync_writes {
-        5
+        7
     } else {
-        6
+        8
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -68,6 +68,17 @@ impl Command {
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Batch(pub Vec<(u64, Command)>);
 impl Batch {
+    /// Protocol bound, independent of this replica's proposal policy.
+    pub fn valid_entries(&self) -> bool {
+        self.0.iter().all(|(term, command)| {
+            *term > 0
+                && *term < raft_core::RAFT_INDEX_LIMIT
+                && command
+                    .data()
+                    .is_none_or(|b| b.len() <= crate::MAX_COMMAND_BYTES)
+        })
+    }
+
     /// The commands of one core send in log order, each with its own term.
     pub fn of(commands: Vec<Command>, terms: &[i64], entry_term: u64) -> Self {
         Self(
@@ -80,10 +91,13 @@ impl Batch {
     }
 }
 impl InboundBatch<Command> for Batch {
-    fn decode_terms(&self, _: u64, terms: &mut Vec<i64>) -> bool {
+    fn decode_terms(&self, previous: u64, terms: &mut Vec<i64>) -> bool {
         terms.clear();
+        if previous.saturating_add(self.0.len() as u64) >= raft_core::RAFT_INDEX_LIMIT {
+            return false;
+        }
         for (term, _) in &self.0 {
-            if *term >= raft_core::RAFT_INDEX_LIMIT {
+            if *term == 0 || *term >= raft_core::RAFT_INDEX_LIMIT {
                 return false;
             }
             terms.push(*term as i64);
@@ -117,11 +131,13 @@ pub(crate) enum Request {
     },
     SnapshotBegin {
         term: u64,
+        transfer: u64,
         position: Position,
         digest: [u8; 32],
     },
     SnapshotChunk {
         term: u64,
+        transfer: u64,
         position: Position,
         file: String,
         offset: u64,
@@ -134,6 +150,7 @@ pub(crate) enum Request {
     },
     SnapshotFinish {
         term: u64,
+        transfer: u64,
         position: Position,
     },
     SnapshotContact {
@@ -152,6 +169,10 @@ pub(crate) enum Response {
         term: u64,
         accepted: bool,
         last: u64,
+        // Only a probe below our retained boundary needs this hint.
+        compacted: Option<Position>,
+        // Matches the request's exact committed membership generation.
+        installed: bool,
     },
     Snapshot {
         term: u64,
@@ -208,6 +229,22 @@ impl raft_store::Codec<Command> for CommandCodec {
 mod tests {
     use super::*;
     #[test]
+    fn inbound_terms_are_positive_and_batches_end_strictly_below_the_index_limit() {
+        let limit = raft_core::RAFT_INDEX_LIMIT;
+        let mut terms = Vec::new();
+        let batch = |term| Batch(vec![(1, Command::Noop), (term, Command::Noop)]);
+        assert!(batch(limit - 1).decode_terms(limit - 3, &mut terms));
+        assert_eq!(terms, [1, (limit - 1) as i64]);
+        assert!(!batch(0).decode_terms(1, &mut terms));
+        assert!(!batch(limit).decode_terms(1, &mut terms));
+        for previous in [limit - 2, limit, u64::MAX] {
+            assert!(!batch(1).decode_terms(previous, &mut terms));
+        }
+        assert!(Batch(vec![]).decode_terms(limit - 1, &mut terms));
+        assert!(terms.is_empty());
+        assert!(!Batch(vec![]).decode_terms(limit, &mut terms));
+    }
+    #[test]
     fn maximum_application_command_fits_frame_and_preserves_slice_encoding() {
         #[derive(Serialize)]
         enum Plain { Noop, Data(Vec<u8>) }
@@ -220,9 +257,12 @@ mod tests {
         assert!(encoded.len() < FRAME_LIMIT as usize);
         let decoded: Command = decode(&encoded).unwrap();
         assert_eq!(decoded.data().unwrap(), bytes);
+        assert!(Batch(vec![(1, decoded)]).valid_entries());
         assert!(raft_store::journal::decode_command(&raft_store::journal::encode_command(Some(&bytes))).is_ok());
         let oversized = vec![0; crate::MAX_COMMAND_BYTES + 2];
         assert!(raft_store::journal::decode_command(&oversized).is_err());
+        let one_over = Command::Data(Arc::from(&oversized[1..]));
+        assert!(!Batch(vec![(1, one_over)]).valid_entries());
     }
     #[test]
     fn positions_above_u32_survive_wire_and_core_restore() {
@@ -296,10 +336,19 @@ mod tests {
             term: 19,
         };
         let bytes = (0..256 * 1024).map(|i| (i % 251) as u8).collect::<Vec<_>>();
-        let fields =
-            encode(&(23u64, position, "checkpoint/data", 1u64 << 35, &bytes, true)).unwrap();
+        let fields = encode(&(
+            23u64,
+            71u64,
+            position,
+            "checkpoint/data",
+            1u64 << 35,
+            &bytes,
+            true,
+        ))
+        .unwrap();
         let request = Request::SnapshotChunk {
             term: 23,
+            transfer: 71,
             position,
             file: "checkpoint/data".into(),
             offset: 1u64 << 35,
@@ -314,6 +363,7 @@ mod tests {
         match decode::<Request>(&encoded).unwrap() {
             Request::SnapshotChunk {
                 term,
+                transfer,
                 position: decoded,
                 file,
                 offset,
@@ -321,6 +371,7 @@ mod tests {
                 last,
             } => {
                 assert_eq!(term, 23);
+                assert_eq!(transfer, 71);
                 assert_eq!(decoded, position);
                 assert_eq!(file, "checkpoint/data");
                 assert_eq!(offset, 1u64 << 35);

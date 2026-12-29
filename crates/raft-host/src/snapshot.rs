@@ -8,6 +8,60 @@ use std::sync::Arc;
 
 pub(crate) const MEMBERSHIP: &str = "RAFT-HOST-MEMBERSHIP";
 pub(crate) const MANIFEST: &str = "RAFT-HOST-MANIFEST";
+
+/// The group admits jobs to one FIFO application worker. Reject superseded
+/// messages here, before a chunk can clear staging or Finish can take it.
+/// Keep the high-water mark even after Finish to reject a delayed Begin.
+#[derive(Default)]
+pub(crate) struct Transfers {
+    latest: Option<(u64, u64, u64)>,
+    active: Option<(u16, Position)>,
+}
+
+impl Transfers {
+    pub fn accept(&mut self, sender: u16, generation: u64, request: &crate::wire::Request) -> bool {
+        use crate::wire::Request::*;
+        match *request {
+            SnapshotBegin {
+                term,
+                transfer,
+                position,
+                ..
+            } => {
+                let id = (term, generation, transfer);
+                if transfer == 0 || self.latest.is_some_and(|last| id <= last) {
+                    return false;
+                }
+                self.latest = Some(id);
+                self.active = Some((sender, position));
+                true
+            }
+            SnapshotChunk {
+                term,
+                transfer,
+                position,
+                ..
+            }
+            | SnapshotFinish {
+                term,
+                transfer,
+                position,
+            } => {
+                if self.latest != Some((term, generation, transfer))
+                    || self.active != Some((sender, position))
+                {
+                    return false;
+                }
+                if matches!(request, SnapshotFinish { .. }) {
+                    self.active = None;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct FileEntry {
     pub name: String,
@@ -464,6 +518,46 @@ fn inventory(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
+    #[test]
+    fn a_new_transfer_supersedes_every_message_of_the_previous_one() {
+        use crate::wire::Request::*;
+        let position = Position { index: 11, term: 1 };
+        let begin = |transfer| SnapshotBegin {
+            term: 3,
+            transfer,
+            position,
+            digest: [0; 32],
+        };
+        let chunk = |transfer| SnapshotChunk {
+            term: 3,
+            transfer,
+            position,
+            file: "rows".into(),
+            offset: 0,
+            bytes: vec![],
+            last: true,
+        };
+        let finish = |transfer| SnapshotFinish {
+            term: 3,
+            transfer,
+            position,
+        };
+        let mut transfers = Transfers::default();
+        assert!(transfers.accept(2, 7, &begin(15)));
+        assert!(transfers.accept(2, 8, &begin(1)));
+        assert!(!transfers.accept(2, 7, &begin(16)));
+        assert!(!transfers.accept(2, 7, &chunk(15)));
+        assert!(!transfers.accept(2, 7, &finish(15)));
+        assert!(!transfers.accept(3, 8, &chunk(1)));
+        assert!(transfers.accept(2, 8, &begin(2)));
+        assert!(!transfers.accept(2, 8, &finish(1)));
+        assert!(transfers.accept(2, 8, &chunk(2)));
+        assert!(transfers.accept(2, 8, &finish(2)));
+        assert!(!transfers.accept(2, 8, &begin(2)));
+        assert!(!transfers.accept(2, 8, &chunk(2)));
+        assert!(!transfers.accept(2, 8, &finish(2)));
+    }
+
     static NEXT: AtomicU64 = AtomicU64::new(0);
     struct Directory(PathBuf);
     impl Directory {

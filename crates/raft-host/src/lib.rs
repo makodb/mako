@@ -14,6 +14,10 @@ mod promotion;
 pub use promotion::{LearnerStatus, PromotionLimits};
 mod runtime;
 mod snapshot;
+#[cfg(feature = "test-hooks")]
+mod test_hooks;
+#[cfg(feature = "test-hooks")]
+pub use test_hooks::ReplicationRpc;
 mod transport;
 mod wire;
 
@@ -84,6 +88,7 @@ pub struct Config {
     pub heartbeat_interval: Duration,
     pub rpc_timeout: Duration,
     pub promotion: PromotionLimits,
+    /// Local proposals only. A follower must accept every legal protocol entry.
     pub max_command_bytes: usize,
     pub snapshot_chunk_bytes: usize,
     pub queue_capacity: usize,
@@ -115,6 +120,12 @@ impl Default for Config {
 #[derive(Clone, Debug, Default)]
 pub struct Status {
     pub membership: Membership,
+    /// Voters that confirmed the committed configuration, including the leader.
+    /// On promotion, confirmation covers all entries sent before the switch.
+    /// Zero on a follower. This count provides no read authority.
+    pub membership_confirmed: usize,
+    /// Fixed log position required for confirmation by this leader.
+    pub membership_confirmation_index: u64,
     pub promotion: PromotionLimits,
     /// Only the leader has current-term observations about learner replication.
     pub learners: Vec<LearnerStatus>,
@@ -160,6 +171,7 @@ pub enum AdmissionError {
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HostError {
+    Busy(String),
     Unavailable(String),
     NotLeader,
     Timeout,
@@ -229,6 +241,10 @@ impl Proposal {
 pub(crate) struct Isolation {
     #[cfg(feature = "test-hooks")]
     flag: Arc<AtomicBool>,
+    #[cfg(feature = "test-hooks")]
+    hook: test_hooks::Hook,
+    #[cfg(feature = "test-hooks")]
+    peer: u16,
 }
 impl Isolation {
     pub(crate) fn active(&self) -> bool {
@@ -414,7 +430,9 @@ impl Host {
         rx.recv().unwrap_or(Err(AdmissionError::Unknown))
     }
     /// Admit one replicated configuration change. Wait for `Applied` on the
-    /// returned proposal before treating it as complete. A timeout or loss of
+    /// returned proposal before treating it as complete. For a promotion this
+    /// also waits for a majority of the new voters to report the committed
+    /// configuration, even if local application finished first. A timeout or loss of
     /// leadership is an unknown outcome; inspect `status().membership` before retrying.
     /// Add a learner first, then promote it after it has caught up. Removing
     /// the last voter and reusing removed node IDs are refused.

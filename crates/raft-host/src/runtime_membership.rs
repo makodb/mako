@@ -14,10 +14,13 @@ pub(super) struct LearnerProgress {
     matched_bytes: u128,
     term: u64,
     inflight: Option<Transfer>,
-    answered: Option<Instant>,
+    // Lower bound on the time of the answer, measured on the leader.
+    confirmed_since: Option<Instant>,
 }
 struct Transfer {
     snapshot: bool,
+    entries: u64,
+    deferred: bool,
     // Preserve the cut even if the leader compacts during the RPC.
     bytes: u128,
 }
@@ -99,7 +102,9 @@ impl Group {
             } else {
                 0
             };
-        let age = p.answered.map(|at| now.saturating_duration_since(at));
+        let age = p
+            .confirmed_since
+            .map(|at| now.saturating_duration_since(at));
         let installing_snapshot = p.inflight.as_ref().is_some_and(|t| t.snapshot);
         // Nothing is applied while a checkpoint is created, so its cut is the
         // applied index. Entries through it leave the log when it completes.
@@ -195,12 +200,41 @@ impl Group {
         }
     }
 
-    pub(super) fn membership_pending(&self) -> bool {
-        (self.core.commit_index_ + 1..=self.core.raft_log_.last_index()).any(|index| {
-            self.core
-                .raft_log_
-                .get(index)
-                .is_some_and(|e| matches!(e.cmd(), Command::Membership(_)))
+    pub(super) fn membership_confirmed(&self) -> usize {
+        if self.core.is_leader_ {
+            1 + self.confirmed.len()
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn confirmation_index(&self) -> u64 {
+        if self.core.is_leader_ {
+            self.membership.index.max(self.confirm_through)
+        } else {
+            0
+        }
+    }
+
+    fn pending_change(&self) -> Option<&Membership> {
+        (self.core.commit_index_ + 1..=self.core.raft_log_.last_index()).find_map(
+            |index| match self.core.raft_log_.get(index)?.cmd() {
+                Command::Membership(next) => Some(next),
+                _ => None,
+            },
+        )
+    }
+
+    /// The uncommitted suffix itself is always above the applied cut. Only a
+    /// newly admitted voter can depend on retaining earlier entries. Once it
+    /// confirms this cut, even an uncommitted promotion no longer pins it.
+    pub(super) fn checkpoint_pinned(&self, cut: u64) -> bool {
+        self.pending_change().is_some_and(|next| {
+            next.voters.iter().any(|peer| {
+                self.learners
+                    .get(&peer.id)
+                    .is_some_and(|p| p.term != self.core.current_term_ || p.matched < cut)
+            })
         })
     }
 
@@ -217,7 +251,7 @@ impl Group {
                 healthy: self.failure.is_none(), maintenance: self.maintenance,
                 leader: self.core.is_leader_, current: self.core.current_term_, requested: term,
                 committed_term: self.position(self.core.commit_index_).term,
-                pending: self.membership_pending(),
+                pending: self.propagating.is_some() || self.pending_change().is_some(),
                 last: self.core.raft_log_.last_index(),
             };
             match policy::admit(admission) {
@@ -256,6 +290,11 @@ impl Group {
     }
 
     pub(super) fn apply_committed_membership(&mut self) -> Result<(), String> {
+        if !self.core.is_leader_ {
+            self.confirmed.clear();
+            self.sent_through = 0;
+            self.confirm_through = 0;
+        }
         let first = (self.membership_scanned + 1).max(self.core.raft_log_.base());
         let mut changes = Vec::new();
         for index in first..=self.core.commit_index_ {
@@ -294,6 +333,7 @@ impl Group {
                 self.send(
                     peer,
                     Job::Rpc {
+                        permit: None,
                         request: Request::Append {
                             term: notice.term,
                             previous,
@@ -332,6 +372,16 @@ impl Group {
             read.minimum_round = self.core.heartbeat_round_;
         }
         self.campaign = None;
+        self.confirmed.clear();
+        // In a 2→3 change B may have saved P and a later write together.
+        // C must have that write to win B's vote if B missed the commit
+        // and A stops. Later appends do not move the confirmation target.
+        self.confirm_through = if next.voters.len() > self.membership.voters.len() {
+            self.sent_through
+        } else {
+            0
+        };
+        self.sent_through = 0;
         self.membership = next;
         self.refresh_transports();
         self.reset_timer();
@@ -339,7 +389,40 @@ impl Group {
         Ok(())
     }
 
-    pub(super) fn replicate_learners(&mut self) {
+    pub(super) fn reserve_sends(&mut self) -> outbound::Grants {
+        let mut waiting = self.outbound.start_round();
+        let base = self.core.raft_log_.base();
+        let last = self.core.raft_log_.last_index();
+        for ordinal in 0..self.core.peers_.len() {
+            let peer = self.core.peer_site_at(ordinal);
+            let next = self.core.peers_.next_index(ordinal);
+            // Phase 0 can retire old-term slots between here and selection.
+            // Only this round's grants may authorize cloning a payload.
+            self.core.peers_.set_batch_limit(ordinal, 0);
+            if next == 0 || next > last || self.core.pending_rpcs_.in_flight(peer).count_ > 0 {
+                continue;
+            }
+            if next < base && (self.image.is_none() || self.snapshot_sending.contains(&peer)) {
+                continue;
+            }
+            waiting.add(peer, next, Some(ordinal));
+        }
+        for (&peer, p) in &self.learners {
+            if p.term != self.core.current_term_
+                || p.inflight.is_some()
+                || p.next > last
+                || (p.next < base && self.image.is_none())
+                || (p.next == 0 && self.core.snapidx_ < p.minimum_snapshot)
+            {
+                continue;
+            }
+            waiting.add(peer, p.next, None);
+        }
+        self.outbound
+            .reserve(&mut self.core, self.cfg.snapshot_chunk_bytes, waiting)
+    }
+
+    pub(super) fn replicate_learners(&mut self, grants: &mut outbound::Grants) {
         let term = self.core.current_term_;
         let last = self.core.raft_log_.last_index();
         let mut jobs = Vec::new();
@@ -353,7 +436,7 @@ impl Group {
                 progress.minimum_snapshot = 0;
                 progress.matched = 0;
                 progress.matched_bytes = 0;
-                progress.answered = None;
+                progress.confirmed_since = None;
                 progress.inflight = None;
             }
             if progress.inflight.is_some() {
@@ -374,14 +457,17 @@ impl Group {
                 continue;
             }
             if next < self.core.raft_log_.base() {
-                if let Some(image) = self.image.clone() {
+                if let (Some(image), Some(permit)) = (self.image.clone(), grants.take(peer)) {
                     progress.inflight = Some(Transfer {
                         snapshot: true,
+                        entries: 0,
+                        deferred: false,
                         bytes: self.learner_log.through(image.reference.position.index),
                     });
                     jobs.push((
                         peer,
                         Job::Snapshot {
+                            permit,
                             term,
                             tag: Tag::LearnerSnapshot {
                                 peer,
@@ -394,10 +480,14 @@ impl Group {
                 }
                 continue;
             }
+            let permit = grants.take(peer);
+            let deferred = next <= last && permit.is_none();
+            // A tip probe is safe while the data budget is exhausted. A
+            // rejection of this speculative probe cannot rewind real progress.
             let Some(batch) = raft_core::send_capture::capture(
                 &self.core,
-                next,
-                BATCH_ENTRIES as usize,
+                if deferred { last + 1 } else { next },
+                self.outbound.limit(peer) as usize,
                 BATCH_BYTES,
             ) else {
                 continue;
@@ -405,11 +495,14 @@ impl Group {
             let end = batch.previous + batch.entries.len() as u64;
             progress.inflight = Some(Transfer {
                 snapshot: false,
+                entries: batch.entries.len() as u64,
+                deferred,
                 bytes: self.learner_log.through(end),
             });
             jobs.push((
                 peer,
                 Job::Rpc {
+                    permit,
                     request: Request::Append {
                         term: batch.term,
                         previous: Position {
@@ -428,6 +521,23 @@ impl Group {
         }
     }
 
+    /// A follower can compact a committed prefix independently. Its boundary
+    /// is a hint for the next prevLogIndex, never a durable acknowledgement.
+    pub(super) fn probe_after_rejection(
+        &self,
+        previous: u64,
+        cut: Position,
+        last: u64,
+    ) -> Option<u64> {
+        (previous < cut.index
+            && cut.index <= last
+            && cut.term > 0
+            && self.core.snapidx_ <= cut.index
+            && cut.index <= self.core.raft_log_.last_index()
+            && self.position(cut.index) == cut)
+            .then(|| cut.index + 1)
+    }
+
     pub(super) fn learner_reply(
         &mut self,
         peer: u16,
@@ -435,8 +545,19 @@ impl Group {
         end: u64,
         result: Result<Response, String>,
         snapshot: bool,
-        received: Instant,
+        started: Instant,
     ) {
+        let probe = match &result {
+            Ok(Response::Append {
+                accepted: false,
+                compacted: Some(compacted),
+                last,
+                ..
+            }) if !snapshot => self.learners.get(&peer).and_then(|p| {
+                self.probe_after_rejection(p.next.saturating_sub(1), *compacted, *last)
+            }),
+            _ => None,
+        };
         let Some(progress) = self.learners.get_mut(&peer) else {
             return;
         };
@@ -446,12 +567,14 @@ impl Group {
         let Some(transfer) = progress.inflight.take() else {
             return;
         };
+        self.outbound.observe(peer, transfer.entries, &result);
         let (reply_term, accepted, remote_last) = match result {
             Ok(Response::Append {
                 term,
                 accepted,
                 last,
-            }) if !snapshot => (term, accepted, last),
+                ..
+            }) if !snapshot && (!accepted || last >= end) => (term, accepted, last),
             Ok(Response::Snapshot { term, accepted }) if snapshot => (term, accepted, 0),
             Ok(Response::SnapshotCurrent { term }) if snapshot => (term, true, 0),
             // A transport failure says nothing about the durable prefix.
@@ -465,11 +588,13 @@ impl Group {
                 progress.matched_bytes = transfer.bytes;
             }
             progress.next = progress.matched + 1;
-            progress.answered = Some(received);
-        } else if !snapshot && !accepted && reply_term == term {
+            progress.confirmed_since = Some(started);
+        } else if !snapshot && !accepted && reply_term == term && !transfer.deferred {
             // A returning learner can have compacted past our image. Its last
             // index is only a probe hint, never a match or a fresh answer.
-            if remote_last > 0
+            if let Some(next) = probe {
+                progress.next = next;
+            } else if remote_last > 0
                 && remote_last >= self.core.snapidx_
                 && remote_last < progress.next.saturating_sub(1)
             {
@@ -486,7 +611,7 @@ impl Group {
             }
             progress.matched = 0;
             progress.matched_bytes = 0;
-            progress.answered = None;
+            progress.confirmed_since = None;
         } else {
             return;
         }

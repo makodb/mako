@@ -91,7 +91,10 @@ fn validate(cli: &Cli, command: &Command) -> Result<(), Failure> {
         Command::Shard(
             Shard::Add { .. } | Shard::Activate { .. } | Shard::Drain { .. } | Shard::Remove { .. }
         ) | Command::Replica(
-            Replica::AddLearner { .. } | Replica::Promote { .. } | Replica::Remove { .. }
+            Replica::AddLearner { .. }
+                | Replica::Promote { .. }
+                | Replica::Withdraw { .. }
+                | Replica::Remove { .. }
         ) | Command::Migration(Migration::Begin { .. } | Migration::Abort { .. })
             | Command::Request(Request::Apply { .. })
     );
