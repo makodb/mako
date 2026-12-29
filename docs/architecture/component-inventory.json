@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "21efd6764a59e1fb8ad81573a8706162c17b93bbcff75bf0d106ff29efa3611b",
+  "source_sha256": "fdc3efa27cb8126c430b9f17252cde9838d375b4c65bba509cf1aa843b8eb82a",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -532,11 +532,11 @@
       "source": 0,
       "tests": 1763,
       "proofs": 0,
-      "auxiliary": 21969,
+      "auxiliary": 21971,
       "generated": 0,
       "files": 234,
-      "lines": 26206,
-      "nloc": 23732,
+      "lines": 26208,
+      "nloc": 23734,
       "pub_hits": 0,
       "out": [],
       "in": []
@@ -6033,7 +6033,7 @@
     {"path": "scripts/tpccd/tpcc_no_10_nlog_figure_gen_local.py", "component": "repository-tooling", "category": "auxiliary", "lines": 252, "nloc": 206, "pub_hits": 0},
     {"path": "scripts/update_file_fingerprint.cmake", "component": "repository-tooling", "category": "auxiliary", "lines": 30, "nloc": 27, "pub_hits": 0},
     {"path": "scripts/upper_check.py", "component": "repository-tooling", "category": "auxiliary", "lines": 423, "nloc": 392, "pub_hits": 0},
-    {"path": "scripts/upper_protocol_proof.py", "component": "repository-tooling", "category": "auxiliary", "lines": 1285, "nloc": 1258, "pub_hits": 0},
+    {"path": "scripts/upper_protocol_proof.py", "component": "repository-tooling", "category": "auxiliary", "lines": 1287, "nloc": 1260, "pub_hits": 0},
     {"path": "scripts/verify_native_sharding.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 57, "nloc": 57, "pub_hits": 0},
     {"path": "scripts/verify_shard_host_core.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 62, "nloc": 62, "pub_hits": 0},
     {"path": "scripts/verus/core_check.sh", "component": "repository-tooling", "category": "auxiliary", "lines": 38, "nloc": 38, "pub_hits": 0},

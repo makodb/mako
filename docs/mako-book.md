@@ -352,8 +352,8 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 42 accounting units across 4,823 owned source files:
-**881,320 nonblank lines**
-and 952,161 physical lines including blanks. Excluded
+**881,322 nonblank lines**
+and 952,163 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -387,7 +387,7 @@ and 952,161 physical lines including blanks. Excluded
 | `raft-host` | 17,916 | 12,324 | 4,819 | 773 | 0 | 0 | 3 / 2 | 246 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,074 | 4,542 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
-| `repository-tooling` | 23,732 | 0 | 1,763 | 0 | 21,969 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 23,734 | 0 | 1,763 | 0 | 21,971 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -400,7 +400,7 @@ and 952,161 physical lines including blanks. Excluded
 | `sto-rocksdb` | 12,422 | 7,897 | 3,804 | 721 | 0 | 0 | 2 / 3 | 296 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **881,320** | **367,023** | **340,331** | **51,315** | **122,535** | **116** | | |
+| **Total** | **881,322** | **367,023** | **340,331** | **51,315** | **122,537** | **116** | | |
 
 #### Declared local production dependencies
 
