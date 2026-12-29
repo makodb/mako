@@ -5,10 +5,9 @@ The native adapters remain trusted. This checks their entry points, not their
 semantics. See docs/developer/upper-layer-contracts.md for that boundary.
 """
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import ast
 import re
-import shutil
 import tempfile
 import tomllib
 import shard_host_core_proof as host
@@ -415,31 +414,49 @@ CONTROLS = [
     ('2PC rejects every prepared transaction', 'two_phase.rs', 'if !self.refused && self.all_prepared() { Decision::Commit } else { Decision::Abort }', 'Decision::Abort', 'two_phase', 'Coordinator::proposed'),
 ]
 
-def controls(run_proof, workers=1):
-    def run_control(control):
-        name, filename, before, after, module, function = control
+@dataclass(frozen=True)
+class Control:
+    name: str
+    filename: str
+    before: str
+    after: str
+    module: str
+    function: str
+    entry: str
+    sources: dict[str, Path]
+
+    def check(self, proof):
+        # Every invocation still checks a single mutation in its original
+        # crate. Only the changed file is private. Never write through a link.
         with tempfile.TemporaryDirectory(prefix='mako-upper-control-') as tmp:
             dest = Path(tmp)
-            if filename == 'coordinator.rs':
-                (dest/'src').mkdir()
-                shutil.copy2(LEGACY/'legacy_coordinator.rs', dest/'src/coordinator.rs')
-                (dest/'src/mod.rs').write_text('pub mod coordinator;\n')
-            elif function == 'may_trim':
-                (dest/'src').mkdir()
-                shutil.copy2(RETENTION, dest/'src/recovery.rs')
-                (dest/'src/mod.rs').write_text('pub mod recovery;\n')
-            else:
-                shutil.copytree(CORE, dest/'src')
-            path = dest/'src'/filename
-            source = path.read_text()
-            if source.count(before) != 1:
-                raise SystemExit(f'{name}: mutation site changed')
-            path.write_text(source.replace(before,after))
-            run_proof(name, 'src/mod.rs', cwd=dest, reject=True, module=module, function=function)
-    # Each mutant has its own tree and verifier process. Await every submitted
-    # result; parallel execution changes scheduling, never the required coverage.
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(run_control, CONTROLS))
+            source = self.sources[self.filename].read_text()
+            if source.count(self.before) != 1:
+                raise RuntimeError(f'{self.name}: mutation site changed')
+            for filename, original in self.sources.items():
+                path = dest/filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if filename == self.filename:
+                    path.write_text(source.replace(self.before, self.after))
+                else:
+                    path.symlink_to(original)
+            if self.entry not in self.sources:
+                # Standalone legacy coordinator, retention and registry.
+                (dest/self.entry).write_text(f'pub mod {self.module};\n')
+            proof(self.name, self.entry, cwd=dest, reject=True,
+                  module=self.module, function=self.function)
+
+
+def controls():
+    verified = {'src/'+p.name: p for p in CORE.iterdir()}
+    for name, filename, before, after, module, function in CONTROLS:
+        if filename == 'coordinator.rs':
+            sources = {'src/coordinator.rs': LEGACY/'legacy_coordinator.rs'}
+        elif function == 'may_trim':
+            sources = {'src/recovery.rs': RETENTION}
+        else:
+            sources = verified
+        yield Control(name, 'src/'+filename, before, after, module, function, 'src/mod.rs', sources)
 
 
 REGISTRY_CONTROLS = [
@@ -461,17 +478,12 @@ RANGE_BRIDGE_CONTROLS = [
      ('transaction_range_bridge', 'selected_hold_has_pin')),
 ]
 
-def registry_controls(run_proof):
-    path=ROOT/'src/cluster/registry.rs'
-    audit_file(path,path.read_text())
-    for name,before,after,function in REGISTRY_CONTROLS:
-        with tempfile.TemporaryDirectory(prefix='mako-registry-control-') as tmp:
-            dest=Path(tmp)
-            source=path.read_text()
-            if source.count(before)!=1: raise SystemExit(f'{name}: mutation site changed')
-            (dest/'registry.rs').write_text(source.replace(before,after))
-            (dest/'lib.rs').write_text('pub mod registry;\n')
-            run_proof(name,'lib.rs',cwd=dest,reject=True,module='registry',function=function)
+def registry_controls():
+    path = ROOT/'src/cluster/registry.rs'
+    audit_file(path, path.read_text())
+    for name, before, after, function in REGISTRY_CONTROLS:
+        yield Control(name, 'registry.rs', before, after, 'registry', function, 'lib.rs',
+                      {'registry.rs': path})
 
 # The upper gate verifies the production policy source without compiling or
 # linking RocksDB. Concrete iterator/codec obligations have component tests.
@@ -541,23 +553,11 @@ HISTORY_CONTROLS = [
      '&& !r.vote->Some_0.decided', '&& true', 'history_proofs', 'reservation_survives_decision'),
 ]
 
-def history_controls(run_proof, workers=1):
-    def check(control):
-        name, filename, before, after, module, function = control
-        with tempfile.TemporaryDirectory(prefix='mako-history-control-') as tmp:
-            dest = Path(tmp)
-            (dest/'src').mkdir()
-            shutil.copy2(HISTORY_ROOT/'src/history_core.rs', dest/'src/history_core.rs')
-            shutil.copytree(HISTORY_ROOT/'verification', dest/'verification')
-            path = dest/filename
-            source = path.read_text()
-            if source.count(before) != 1:
-                raise SystemExit(f'{name}: mutation site changed')
-            path.write_text(source.replace(before,after))
-            run_proof(name, 'verification/history.rs', cwd=dest, reject=True,
-                      module=module, function=function)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(check, HISTORY_CONTROLS))
+def history_controls():
+    sources = {'src/history_core.rs': HISTORY_ROOT/'src/history_core.rs'}
+    sources.update({'verification/'+p.name: p for p in (HISTORY_ROOT/'verification').iterdir()})
+    for control in HISTORY_CONTROLS:
+        yield Control(*control, 'verification/history.rs', sources)
 
 # Vary the executable admission checks, leaving the policy and theorems intact.
 BOOTSTRAP_CONTROLS = [
@@ -604,8 +604,7 @@ RECORD_CONTROLS = [
     ('drop application after pinning', 'same_id(pin, j.native) && (!s.marker || !s.direct || s.applied == 1)', 'same_id(pin, j.native)'),
 ]
 
-def bootstrap_proof(run_proof, workers=1):
-    run_proof('resumable-bootstrap', BOOTSTRAP_ENTRY, minimum=23)
+def bootstrap_controls():
     controls = [('src/bootstrap_core.rs', 'bootstrap_core', 'decide', *c) for c in BOOTSTRAP_CONTROLS]
     controls.extend(('src/bootstrap_core.rs', 'bootstrap_core', 'check_record', *c) for c in RECORD_CONTROLS)
     # Exercise the crash invariant and ranking argument independently of
@@ -630,19 +629,7 @@ def bootstrap_proof(run_proof, workers=1):
          'mark an established database for creation', 'Step::Open | Step::Refuse => s,',
          'Step::Open | Step::Refuse => Disk { marker: true, ..s },'),
     ])
-    def check(control):
-        filename, module, function, name, before, after = control
-        with tempfile.TemporaryDirectory(prefix='mako-bootstrap-control-') as tmp:
-            dest = Path(tmp)
-            for source_file in BOOTSTRAP_FILES:
-                (dest/source_file).parent.mkdir(exist_ok=True)
-                shutil.copy2(BOOTSTRAP_ROOT/source_file, dest/source_file)
-            path = dest/filename
-            source = path.read_text()
-            if source.count(before) != 1:
-                raise SystemExit(f'{name}: mutation site changed')
-            path.write_text(source.replace(before, after))
-            run_proof('bootstrap '+name, 'verification/bootstrap.rs', cwd=dest, reject=True,
-                      module=module, function=function)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(check, controls))
+    sources = {p: BOOTSTRAP_ROOT/p for p in BOOTSTRAP_FILES}
+    for filename, module, function, name, before, after in controls:
+        yield Control('bootstrap '+name, filename, before, after, module, function,
+                      'verification/bootstrap.rs', sources)
