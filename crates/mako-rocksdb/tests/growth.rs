@@ -629,8 +629,11 @@ fn wait_for_automatic_cut(leader: &DB, others: &[&DB]) -> u64 {
     for db in std::iter::once(leader).chain(others.iter().copied()) {
         loop {
             let s = db.replica_status().unwrap();
-            assert!(s.healthy && s.checkpoint_error.is_none(), "{s:?}");
-            if s.checkpoint_index >= through && !s.checkpointing {
+            // A server whose entries were cut first installs an image. That is
+            // the only reason to be unhealthy here, and it has to end in time.
+            assert!(s.healthy || s.awaiting_snapshot, "{s:?}");
+            assert!(s.checkpoint_error.is_none(), "{s:?}");
+            if s.healthy && s.checkpoint_index >= through && !s.checkpointing {
                 assert_eq!(s.checkpoint_bytes, 1);
                 break;
             }

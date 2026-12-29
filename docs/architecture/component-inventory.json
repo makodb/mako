@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "eefb3ada3095667e33c9dd85bfab22c8169e98e0790764c3db9483c3aa3a173c",
+  "source_sha256": "8e5d03207d9f0069d572d33603d9f20d818a1125b2c6b0992a7e8969b1e3bee5",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -127,13 +127,13 @@
       "path": "crates/mako-rocksdb",
       "kind": "cargo",
       "source": 3360,
-      "tests": 10477,
+      "tests": 10480,
       "proofs": 0,
       "auxiliary": 29,
       "generated": 0,
       "files": 25,
-      "lines": 14275,
-      "nloc": 13866,
+      "lines": 14278,
+      "nloc": 13869,
       "pub_hits": 196,
       "out": [
         "mako-runtime",
@@ -5520,7 +5520,7 @@
     {"path": "crates/mako-rocksdb/tests/embedded_replication.rs", "component": "mako-rocksdb", "category": "tests", "lines": 724, "nloc": 713, "pub_hits": 0},
     {"path": "crates/mako-rocksdb/tests/group.rs", "component": "mako-rocksdb", "category": "tests", "lines": 974, "nloc": 937, "pub_hits": 0},
     {"path": "crates/mako-rocksdb/tests/growth/retained.rs", "component": "mako-rocksdb", "category": "tests", "lines": 327, "nloc": 314, "pub_hits": 0},
-    {"path": "crates/mako-rocksdb/tests/growth.rs", "component": "mako-rocksdb", "category": "tests", "lines": 1893, "nloc": 1835, "pub_hits": 0},
+    {"path": "crates/mako-rocksdb/tests/growth.rs", "component": "mako-rocksdb", "category": "tests", "lines": 1896, "nloc": 1838, "pub_hits": 0},
     {"path": "crates/mako-rocksdb/tests/journal/bootstrap.rs", "component": "mako-rocksdb", "category": "tests", "lines": 1711, "nloc": 1655, "pub_hits": 0},
     {"path": "crates/mako-rocksdb/tests/journal/history.rs", "component": "mako-rocksdb", "category": "tests", "lines": 326, "nloc": 309, "pub_hits": 0},
     {"path": "crates/mako-rocksdb/tests/journal/retained.rs", "component": "mako-rocksdb", "category": "tests", "lines": 288, "nloc": 278, "pub_hits": 0},
