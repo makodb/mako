@@ -71,6 +71,10 @@ impl RangeState {
         }
     }
 
+    pub(crate) fn idle(&self) -> bool {
+        self.reservations.load(Ordering::Acquire) == 0
+    }
+
     fn reserve_writer(&self) -> std::result::Result<(), AcquireError> {
         // One reservation per owning STO worker and at most one raw replay
         // under the apply gate. The checked OwnerId domain bounds this count
@@ -1012,6 +1016,13 @@ impl Prepared<'_> {
     }
 
     fn seal(&mut self, time: CommitTime, limit: usize) -> Result<()> {
+        // A retired deletion no longer supplies its own dependency. This
+        // check still runs under the original row locks before the first vote.
+        if self.db.distributed
+            && !crate::history::above_cutoff(self.db.history_cutoff(), time.timestamp())
+        {
+            return Err(Error::StaleCommitTime);
+        }
         let mut mutations = Vec::new();
         let mut failure = None;
         self.core
@@ -1024,6 +1035,10 @@ impl Prepared<'_> {
                     // generation and HLC were decoded from the very same row.
                     let locked = meta.held.load(Ordering::Acquire);
                     let current = meta.generation.load(Ordering::Acquire);
+                    if item.local.epoch != self.db.epoch.load(Ordering::Acquire) {
+                        failure = Some(Error::Conflict);
+                        return;
+                    }
                     if !crate::history_core::can_vote(
                         locked,
                         current,

@@ -26,6 +26,7 @@ pub fn engine(error: sto::Error) -> Error {
         sto::ErrorKind::Fatal => ErrorCode::Fatal,
         sto::ErrorKind::Corruption => ErrorCode::Corruption,
         sto::ErrorKind::Busy => ErrorCode::Busy,
+        sto::ErrorKind::SnapshotTooOld => ErrorCode::SnapshotTooOld,
     };
     Error::new(code, error.message)
 }
@@ -84,10 +85,11 @@ pub struct Store {
     pub(crate) raft: OnceLock<raft_host::Host>,
     #[cfg(feature = "logging")]
     pub(crate) local: OnceLock<Arc<crate::log::Log<crate::log::Mode>>>,
-    // Pause new coordinators during the first add. Participants already
-    // holding protection must still be able to finish their log operations.
+    // Pause new coordinators during a history advance or the first add.
+    // Protected participants must still be able to finish their log operations.
     #[cfg(feature = "logging")]
     pub(crate) coordinators: RwLock<()>,
+    pub(crate) history: Arc<crate::history::Registry>,
     pub database: sto::Database,
     pub owner: u32,
     pub migration: bool,
@@ -106,18 +108,6 @@ pub struct Store {
 }
 type Materializer = dyn Fn(TableKey) -> Result<Table> + Send + Sync;
 impl Store {
-    /// Capture a relaxed read boundary without retaining a migration pin.
-    pub fn read_snapshot(&self) -> Result<crate::wire::ReadSnapshot> {
-        let protection = self.protect()?;
-        let timestamp = sto_core::clock::distributed::global_distributed()
-            .reserve()
-            .map_err(|e| Error::new(ErrorCode::Capacity, e.to_string()))?;
-        Ok(crate::wire::ReadSnapshot {
-            timestamp,
-            routing_version: protection.routing_version(),
-        })
-    }
-
     #[cfg(feature = "masstree-engine")]
     pub fn new(owner: u32, migration: bool, log: Arc<dyn CommitLog>) -> Result<Arc<Self>> {
         Self::with_engine(
@@ -142,6 +132,7 @@ impl Store {
             #[cfg(feature = "logging")]
             coordinators: RwLock::new(()),
             database,
+            history: Arc::default(),
             owner,
             migration,
             membership: OnceLock::new(),

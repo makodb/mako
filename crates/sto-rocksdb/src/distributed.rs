@@ -49,6 +49,7 @@ pub struct Batch<'a> {
 enum Source {
     /// Only new positions emit rows. Earlier receipts are checked first.
     Log,
+    History(MakoTimestamp),
     /// Participant that already owns the certified STO locks.
     Reserved,
     /// Direct replay and initial page loads take their own reservations.
@@ -77,7 +78,7 @@ impl Row {
     }
 }
 
-fn decode_clock(value: Option<Vec<u8>>) -> Result<MakoTimestamp> {
+pub(crate) fn decode_clock(value: Option<Vec<u8>>) -> Result<MakoTimestamp> {
     value.map_or(Ok(MakoTimestamp::ZERO), |v| {
         MakoTimestamp::from_be_bytes(
             v.as_slice()
@@ -187,6 +188,38 @@ impl Database {
         decode_clock(self.rocks().get(CLOCK)?)
     }
 
+    /// Called with new admissions paused. A worker can retain its original
+    /// reservation past the durable Complete record until its exact install.
+    pub fn history_idle(&self) -> bool {
+        self.range.idle()
+    }
+
+    /// Apply a logged cutoff at one ordered position. The caller serializes
+    /// decision admission and pins in-flight writes until local completion.
+    pub fn apply_history(
+        &self,
+        prefix: &Prefix,
+        cutoff: MakoTimestamp,
+        metadata: &Metadata,
+    ) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        self.apply_external(Source::History(cutoff), Some(prefix), &[], metadata)
+    }
+
+    /// Rewrite even a cold family without holding the application gate over
+    /// the I/O. A concurrent checkpoint switch leaves this generation leased.
+    pub fn compact_history(&self) -> Result<()> {
+        self.ensure_distributed()?;
+        let rocks = self.rocks();
+        if !rocks.cutoff().is_zero() {
+            for family in rocks.native.row_families(crate::layout::META) {
+                rocks.native.compact_history(&family)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Called only by the owner of the certified locks for these exact rows.
     pub(crate) fn apply_reserved(&self, rows: &[Row]) -> Result<()> {
         let _gate = mutex(&self.apply_gate);
@@ -257,6 +290,7 @@ impl Database {
         // No batch was submitted on a direct replay conflict. A violation by
         // a positioned effect is a protocol failure and still fences.
         if result.is_err()
+            && !matches!(result, Err(Error::SnapshotTooOld { .. }))
             && (prefix.is_some()
                 || !matches!(
                     result,
@@ -284,7 +318,7 @@ impl Database {
             })
             .collect::<Vec<_>>();
         let result = self.apply_distributed_locked(&inputs, Source::Log);
-        if result.is_err() {
+        if result.is_err() && !matches!(result, Err(Error::SnapshotTooOld { .. })) {
             self.fence();
         }
         result
@@ -356,14 +390,28 @@ impl Database {
             }
             previous = Some(position);
         }
+        let cutoff = rocks.cutoff();
         if duplicate == Some(true) {
-            // The fingerprint binds the original command. Also reject a caller
-            // supplying a different row effect under that same receipt.
+            if let Source::History(next) = source {
+                if next > cutoff || (previous == Some(old) && next != cutoff) {
+                    return Err(Error::Corruption("conflicting repeated cutoff".into()));
+                }
+            }
+            // The runtime deduplicates authenticated commands using their
+            // receipts. A raw caller supplying separate effects must still
+            // prove them against the data. Check even a surviving anchor.
+            // Report retired evidence without fencing or writing any rows.
             for row in inputs.iter().flat_map(|input| input.rows) {
-                if !rocks.inspect(row.table, &row.key, row.commit_time.timestamp(), |v| {
-                    row.matches(v)
-                })? {
-                    return Err(Error::Corruption("conflicting repeated row effect".into()));
+                let requested = row.commit_time.timestamp();
+                let found = rocks.inspect(row.table, &row.key, requested.max(cutoff), |v| {
+                    (v.generation != 0 && v.time.timestamp() == requested).then(|| row.matches(v))
+                })?;
+                match found {
+                    Some(true) => {}
+                    None if requested <= cutoff && !cutoff.is_zero() => {
+                        return Err(Error::SnapshotTooOld { requested, cutoff });
+                    }
+                    _ => return Err(Error::Corruption("conflicting repeated row effect".into())),
                 }
             }
             return Ok(());
@@ -380,6 +428,27 @@ impl Database {
         let mut replay = None;
         let mut published = Vec::new();
         let mut clock = decode_clock(rocks.get(CLOCK)?)?;
+        let mut advance = None;
+        if let Source::History(next) = source {
+            if !crate::history::accept_cutoff(cutoff, next, None) {
+                return Err(Error::Corruption(
+                    "invalid or regressing history cutoff".into(),
+                ));
+            }
+            let position = previous.ok_or(Error::InvalidCommand("history without log position"))?;
+            let mut mark = next.to_be_bytes().to_vec();
+            mark.extend_from_slice(&position.index.to_be_bytes());
+            batch.push((crate::history::CUTOFF.to_vec(), Some(mark)));
+            if cutoff != next {
+                let epoch = self
+                    .epoch
+                    .load(Ordering::Acquire)
+                    .checked_add(1)
+                    .ok_or(Error::VersionExhausted)?;
+                advance = Some((next, epoch));
+                batch.push((CLOCK.to_vec(), Some(clock.max(next).to_be_bytes().to_vec())));
+            }
+        }
         let mut bytes = 0usize;
         for input in inputs {
             let mut seen = BTreeSet::new();
@@ -408,6 +477,18 @@ impl Database {
                     None => rocks.inspect(row.table, &row.key, MakoTimestamp::MAX, head)?,
                 };
                 let proposed = row.commit_time.timestamp();
+                if !cutoff.is_zero() && !crate::history::above_cutoff(cutoff, proposed) {
+                    if source == Source::Replay {
+                        let anchor = rocks.read(row.table, &row.key, cutoff)?;
+                        if anchor.generation != 0 && anchor.time.timestamp() == proposed {
+                            if row.matches(anchor.borrow()) {
+                                continue;
+                            }
+                            return Err(Error::Corruption("conflicting historical version".into()));
+                        }
+                    }
+                    return Err(Error::StaleCommitTime);
+                }
                 let mut historical_match = false;
                 if proposed < old_time.timestamp() {
                     // Only a previously installed exact version can be a
@@ -529,6 +610,17 @@ impl Database {
         #[cfg(feature = "test-hooks")]
         if fault == crate::ApplyFault::AfterBatch as u8 {
             return Err(Error::Storage("injected ambiguous external batch".into()));
+        }
+        if let Source::History(next) = source {
+            rocks.activate_history((next, previous.expect("validated history position").index))?;
+        }
+        if let Some((next, epoch)) = advance {
+            // Retiring a marker allows the next generation of a missing
+            // key to start at one. Pre-cut observations must not validate
+            // against a reincarnated row (the same rule as snapshot install).
+            self.epoch.store(epoch, Ordering::Release);
+            mutex(&self.metadata).clear();
+            sto_core::clock::distributed::global_distributed().observe(next);
         }
         let metadata = mutex(&self.metadata);
         for (key, generation) in published {

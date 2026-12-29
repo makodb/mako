@@ -40,6 +40,7 @@ fn configs(root: &std::path::Path) -> Vec<Config> {
                 initial_owner: 0,
             }],
             engine: EngineConfig::RocksDb {
+                history: Default::default(),
                 directory: root.join(format!("rows-{owner}")),
                 masstree: false,
             },
@@ -484,4 +485,115 @@ fn daemon_cli_replicated_follower_status_and_leader_failover() {
         Some(3),
         "health reports the unavailable configured endpoint"
     );
+}
+
+#[test]
+fn history_settings_from_config_and_live_admin_survive_restart() {
+    use mako_runtime::wire::{HistoryOptions, HistoryWindow};
+    let root = tempfile::tempdir().unwrap();
+    let mut cfg = configs(root.path()).remove(0);
+    cfg.nodes = 1;
+    cfg.peers.remove(&1);
+    cfg.migration = false;
+    let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
+        unreachable!()
+    };
+    *history = HistoryOptions {
+        window: Some(HistoryWindow::KeepAll),
+        max_snapshot_age_seconds: Some(7200),
+    };
+    let mut server = node_process::Process::start(cfg.clone());
+    let run = |address: &str, args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mako_admin"));
+        cmd.args(["--format", "json", "history"])
+            .args(args)
+            .args(["--address", address])
+            .output()
+            .unwrap()
+    };
+    let status = good(run(&server.address, &["status", "0"]));
+    assert_eq!(status["window"], "keep_all");
+    assert_eq!(status["held_by"], "keep_all");
+    assert_eq!(status["max_snapshot_age_seconds"], 7200);
+    assert_eq!(status["open_snapshots"], 0);
+    assert_eq!(status["cutoff"], "00000000000000000000000000000000");
+    let changed = good(run(
+        &server.address,
+        &[
+            "set",
+            "0",
+            "--window",
+            "0",
+            "--max-snapshot-age-seconds",
+            "3600",
+        ],
+    ));
+    assert_eq!(changed["window"], 0);
+    assert_eq!(changed["max_snapshot_age_seconds"], 3600);
+    for args in [
+        ["set", "0", "--max-snapshot-age-seconds", "0"],
+        ["set", "0", "--window", "bogus"],
+        ["set", "0", "--window", "18446744073709551615"],
+    ] {
+        assert!(!run(&server.address, &args).status.success());
+    }
+    server.stop();
+    cfg.persistence.as_mut().unwrap().create = false;
+    let mut restarted = node_process::Process::start(cfg);
+    let status = good(run(&restarted.address, &["status", "0"]));
+    assert_eq!(status["window"], 0);
+    assert_eq!(status["max_snapshot_age_seconds"], 3600);
+    assert_eq!(status["held_by"], "caught_up");
+    assert_eq!(
+        good(run(
+            &restarted.address,
+            &["set", "0", "--window", "keep_all"]
+        ))["held_by"],
+        "keep_all"
+    );
+    restarted.stop();
+}
+
+#[test]
+fn history_config_and_wire_distinguish_default_zero_and_keep_all() {
+    use mako_runtime::wire::{self, HistoryOptions, HistoryWindow};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("settings.yaml");
+    for (line, window) in [
+        ("", None),
+        ("  window: keep_all\n", Some(HistoryWindow::KeepAll)),
+        ("  window: 0\n", Some(HistoryWindow::Seconds(0))),
+        ("  window: 300\n", Some(HistoryWindow::Seconds(300))),
+    ] {
+        std::fs::write(
+            &path,
+            format!(
+            "kind: rocksdb\ndirectory: ./data\nhistory:\n{line}  max_snapshot_age_seconds: 14400\n"
+        ),
+        )
+        .unwrap();
+        let EngineConfig::RocksDb { history, .. } =
+            mako_runtime::configuration::read(&path).unwrap()
+        else {
+            panic!("expected rocksdb")
+        };
+        let expected = HistoryOptions {
+            window,
+            max_snapshot_age_seconds: Some(14400),
+        };
+        assert_eq!(history, expected);
+        assert_eq!(
+            wire::decode::<HistoryOptions>(&wire::encode(&history).unwrap()).unwrap(),
+            expected
+        );
+        assert_eq!(history.validate(true).is_err(), window.is_some());
+    }
+    for invalid in ["window: -1", "window: everything", "max_snapshot_age: 10"] {
+        std::fs::write(
+            &path,
+            format!("kind: rocksdb\ndirectory: ./data\nhistory:\n  {invalid}\n"),
+        )
+        .unwrap();
+        assert!(mako_runtime::configuration::read::<EngineConfig>(&path).is_err());
+    }
 }

@@ -169,13 +169,41 @@ fn foreign_journal_shorter_equal_longer_and_empty() {
     }
 }
 
+// A fork that compares positions must not pick up a timed history
+// command on just one of its branches. Persist this across every reopen.
+fn fork_seed(root: &Path, value: &[u8]) {
+    let db = DB::open_default(data(root)).unwrap();
+    db.set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+        .unwrap();
+    db.put(b"shared", value).unwrap();
+}
+
+#[test]
+fn divergent_snapshot_settings_at_equal_checkpoint_positions_do_not_match() {
+    let dir = Directory::new();
+    let a = dir.0.join("a");
+    let b = dir.0.join("b");
+    fork_seed(&a, b"identical");
+    copy(&a, &b);
+    let branch = |root: &Path, seconds| {
+        DB::open_default(data(root))
+            .unwrap()
+            .set_max_snapshot_age_seconds(seconds)
+            .unwrap();
+        checkpoint(root)
+    };
+    assert_eq!(branch(&a, 600), branch(&b, 7200));
+    replace(&a, &b);
+    check(&dir, &a, "history mismatch");
+}
+
 #[test]
 fn diverged_copies_match_ids_but_not_history() {
     let dir = Directory::new();
     for longer in [false, true] {
         let a = dir.0.join(format!("a{longer}"));
         let b = dir.0.join(format!("b{longer}"));
-        create(&a, Some(b"common"));
+        fork_seed(&a, b"common");
         copy(&a, &b);
         create(&a, Some(b"A"));
         create(&b, Some(b"B"));
@@ -429,6 +457,91 @@ fn overwrites_and_deletes_reopen_after_clean_and_sudden_stops() {
 
 #[cfg(feature = "native-fixtures")]
 #[test]
+fn keep_all_at_zero_is_bound_to_its_last_receipt_even_after_more_writes() {
+    const META: &str = "__mako_internal_v2";
+    let dir = Directory::new();
+    for trimmed in [false, true] {
+        let root = dir.0.join(format!("zero-{trimmed}"));
+        let path = data(&root);
+        let read = || {
+            let db = layout::reopen(&path, true);
+            let meta = db.cf_handle(META).unwrap();
+            let stamp = db.get_cf(meta, [0, 16]).unwrap().unwrap();
+            assert_eq!(stamp.len(), 24);
+            assert_eq!(&stamp[..16], &[0; 16]);
+            let index = u64::from_be_bytes(stamp[16..].try_into().unwrap());
+            assert_ne!(index, 0);
+            (index, db.get_cf(meta, [0, 10, 4]).unwrap().unwrap())
+        };
+        let edit = |record: Option<&[u8]>| {
+            let db = layout::reopen(&path, false);
+            let meta = db.cf_handle(META).unwrap();
+            match record {
+                None => db.delete_cf(meta, [0, 10, 4]).unwrap(),
+                Some(bytes) => db.put_cf(meta, [0, 10, 4], bytes).unwrap(),
+            }
+        };
+        DB::open_default(&path)
+            .unwrap()
+            .set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+            .unwrap();
+        let (first, older) = read();
+        {
+            let db = DB::open_default(&path).unwrap();
+            db.set_max_snapshot_age_seconds(7200).unwrap();
+            db.put(b"k", b"later").unwrap();
+        }
+        if trimmed {
+            checkpoint(&root);
+        }
+        let (second, current) = read();
+        assert!(first < second);
+        assert_ne!(older, current);
+        edit(None);
+        check(&dir, &root, "journal and storage history cutoffs disagree");
+        edit(Some(&older));
+        check(
+            &dir,
+            &root,
+            "history settings disagree with journal receipt",
+        );
+        edit(Some(&current));
+        let db = DB::open_default(&path).unwrap();
+        let status = db.history_status().unwrap();
+        assert_eq!(status.window, mako_rocksdb::HistoryWindow::KeepAll);
+        assert_eq!(status.max_snapshot_age_seconds, 7200);
+        assert_eq!(db.get(b"k").unwrap(), Some(b"later".to_vec()));
+    }
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
+fn history_cutoff_must_match_the_journal_before_writable_recovery() {
+    let dir = Directory::new();
+    let root = dir.0.join("db");
+    {
+        let db = DB::open_default(data(&root)).unwrap();
+        db.set_history_window(mako_rocksdb::HistoryWindow::Seconds(0))
+            .unwrap();
+        db.put(b"k", b"value").unwrap();
+        let start = std::time::Instant::now();
+        while db.history_status().unwrap().cutoff.is_zero() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    {
+        let db = layout::reopen(&data(&root), false);
+        let meta = db.cf_handle("__mako_internal_v2").unwrap();
+        assert!(db.get_cf(meta, [0, 16]).unwrap().is_some());
+        assert!(db.get_cf(meta, [0, 10, 4]).unwrap().is_some());
+        db.delete_cf(meta, [0, 10, 4]).unwrap();
+    }
+    check(&dir, &root, "journal and storage history cutoffs disagree");
+}
+
+#[cfg(feature = "native-fixtures")]
+#[test]
 fn missing_internal_family_is_permanent_damage_before_writable_recovery() {
     let dir = Directory::new();
     let root = dir.0.join("db");
@@ -528,7 +641,7 @@ fn offline_rebuild_rejects_a_fork_before_writing_source_or_destination() {
     let dir = Directory::new();
     let a = dir.0.join("a");
     let b = dir.0.join("b");
-    create(&a, Some(b"common"));
+    fork_seed(&a, b"common");
     copy(&a, &b);
     create(&a, Some(b"A"));
     create(&b, Some(b"B"));
@@ -569,7 +682,7 @@ fn trimmed_entry_checked_against_the_journal_checkpoint() {
     let dir = Directory::new();
     let a = dir.0.join("a");
     let b = dir.0.join("b");
-    create(&a, Some(b"first"));
+    fork_seed(&a, b"first");
     copy(&a, &b);
     create(&a, Some(b"A"));
     create(&b, Some(b"B"));
@@ -608,7 +721,7 @@ fn newer_checkpoint_must_cover_the_same_applied_history() {
     let dir = Directory::new();
     let a = dir.0.join("a");
     let b = dir.0.join("b");
-    create(&a, Some(b"common"));
+    fork_seed(&a, b"common");
     copy(&a, &b);
     create(&a, Some(b"A"));
     create(&b, Some(b"B"));
@@ -749,7 +862,10 @@ fn identical_raft_elections_cannot_mask_the_last_application_command() {
     let dir = Directory::new();
     let a = dir.0.join("a");
     let b = dir.0.join("b");
-    let options = single_voter();
+    // The two branches must have the same number of commands and end
+    // with the divergent puts, regardless of how long an election takes.
+    let mut options = single_voter();
+    options.set_history_window(mako_rocksdb::HistoryWindow::KeepAll);
     let start = |root: &Path| {
         let db = DB::open(&options, data(root)).unwrap();
         db.wait_ready(Duration::from_secs(30)).unwrap();
@@ -811,7 +927,8 @@ fn identical_raft_elections_cannot_mask_the_last_application_command() {
 fn an_uncommitted_raft_tail_cannot_cover_applied_data() {
     let dir = Directory::new();
     let root = dir.0.join("voter");
-    let options = single_voter();
+    let mut options = single_voter();
+    options.set_history_window(mako_rocksdb::HistoryWindow::KeepAll);
     let db = DB::open(&options, data(&root)).unwrap();
     db.wait_ready(Duration::from_secs(30)).unwrap();
     db.put(b"shared", b"committed").unwrap();
@@ -912,7 +1029,7 @@ fn pending_install_must_match_the_selected_journal_image() {
     let old = dir.0.join("old");
     let a = dir.0.join("a");
     let b = dir.0.join("b");
-    create(&old, Some(b"common"));
+    fork_seed(&old, b"common");
     let branch = |root: &Path, value: &[u8]| {
         copy(&old, root);
         create(root, Some(value));
@@ -1112,6 +1229,7 @@ fn membership_fork(grouped: bool) {
                 .map(|id| {
                     let mut config = cfg.clone();
                     config.engine = EngineConfig::RocksDb {
+                        history: Default::default(),
                         directory: root.join("databases").join(id.to_string()),
                         masstree: false,
                     };

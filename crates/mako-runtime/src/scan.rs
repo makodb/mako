@@ -243,6 +243,9 @@ pub fn produce(
     let mut bytes = vec![0; page.encoded_len()];
     let length = page.finish(&mut bytes).map_err(shard_error)?;
     bytes.truncate(length);
+    if let Some(timestamp) = at {
+        store.check_snapshot_time(timestamp)?;
+    }
     Ok(Value::Page {
         bytes,
         read_dependency: dependency,

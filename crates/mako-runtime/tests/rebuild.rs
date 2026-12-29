@@ -288,6 +288,7 @@ fn interrupted_group_checkpoint_reclamation() {
                 let mut config = config(root);
                 config.persistence.as_mut().unwrap().create = create;
                 config.engine = EngineConfig::RocksDb {
+                    history: Default::default(),
                     directory: root.join("databases").join(id.to_string()),
                     masstree: false,
                 };
@@ -732,4 +733,307 @@ fn fresh_journal_vote_requires_the_exact_locked_participant_rows() {
     assert_eq!(read(&log, b"k", 30), None);
     assert_eq!(read(&log, b"k", 31), Some(b"new".to_vec()));
     log.shutdown();
+}
+
+#[test]
+fn zero_window_replays_below_a_decided_unfinished_vote_and_keeps_its_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (token, txn) = {
+        let (log, store) = start(root, true, false);
+        append(&log, &store, b"k", Some(b"old"), 1, true);
+        let token = log.recovery_identity().unwrap();
+        let (txn, worker) = append(&log, &store, b"k", None, 5, false);
+        drop(worker);
+        log.shutdown();
+        (token, txn)
+    };
+    let mut cfg = config(root);
+    let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
+        unreachable!()
+    };
+    history.window = Some(wire::HistoryWindow::Seconds(0));
+    let expected = MakoTimestamp::new(4, u32::MAX, u32::MAX).unwrap();
+    let position = {
+        let node = mako_runtime::node::RunningNode::start(cfg.clone()).unwrap();
+        let log = &node.store.log;
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let status = log.history(None).unwrap();
+            assert_eq!(status.oldest_unfinished, Some(txn.commit_time.timestamp()));
+            assert!(status.cutoff < txn.commit_time.timestamp());
+            if status.cutoff == expected {
+                assert_eq!(status.held_by, wire::HistoryLimit::UnfinishedTransaction);
+                break;
+            }
+            assert!(Instant::now() < until, "{status:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            log.snapshot_get(1, b"k", expected).unwrap().as_deref(),
+            Some(&b"old"[..])
+        );
+        log.history(Some(wire::HistoryOptions {
+            window: Some(wire::HistoryWindow::KeepAll),
+            ..Default::default()
+        }))
+        .unwrap();
+        node.store
+            .database
+            .persistent()
+            .unwrap()
+            .position()
+            .unwrap()
+    };
+    // Start from the original pre-decision image. Only the log suffix knows
+    // the exact cutoff and settings. Replay cannot consult its own clock.
+    remove_data(root);
+    let p = log::rebuild(&cfg, &token, &root.join("data")).unwrap();
+    assert_eq!((p.index, p.term), (position.index, position.term));
+    let node = mako_runtime::node::RunningNode::start(cfg.clone()).unwrap();
+    let log = &node.store.log;
+    let status = log.history(None).unwrap();
+    assert_eq!(status.cutoff, expected);
+    assert_eq!(status.window, wire::HistoryWindow::KeepAll);
+    assert_eq!(status.oldest_unfinished, Some(txn.commit_time.timestamp()));
+    assert_eq!(
+        log.lookup(txn.id).unwrap().unwrap().decision,
+        Some(Outcome::Commit)
+    );
+    complete(log, &txn);
+    assert!(log.history(None).unwrap().oldest_unfinished.is_none());
+    assert_eq!(
+        log.snapshot_get(1, b"k", txn.commit_time.timestamp())
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        log.snapshot_get(1, b"k", expected).unwrap().as_deref(),
+        Some(&b"old"[..])
+    );
+    let old = MakoTimestamp::new(4, 0, 1).unwrap();
+    assert_eq!(
+        log.snapshot_get(1, b"k", old).unwrap_err().code,
+        wire::ErrorCode::SnapshotTooOld
+    );
+    log.checkpoint().unwrap();
+    drop(node);
+    let node = mako_runtime::node::RunningNode::start(cfg).unwrap();
+    assert_eq!(node.store.log.history(None).unwrap().cutoff, expected);
+    assert_eq!(
+        node.store
+            .log
+            .snapshot_get(1, b"k", expected)
+            .unwrap()
+            .as_deref(),
+        Some(&b"old"[..])
+    );
+}
+
+#[test]
+fn zero_window_waits_for_the_local_install_after_completion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    {
+        let (log, store) = start(root, true, false);
+        append(&log, &store, b"k", Some(b"old"), 1, true);
+        log.shutdown();
+    }
+    let mut cfg = config(root);
+    let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
+        unreachable!()
+    };
+    history.window = Some(wire::HistoryWindow::KeepAll);
+    let node = mako_runtime::node::RunningNode::start(cfg).unwrap();
+    let log = &node.store.log;
+    // Use a retained participant directly, without the coordinator's permit.
+    let (txn, mut worker) = append(log, &node.store, b"k", None, 5, false);
+    complete(log, &txn);
+    assert!(log.history(None).unwrap().oldest_unfinished.is_none());
+    log.history(Some(wire::HistoryOptions {
+        window: Some(wire::HistoryWindow::Seconds(0)),
+        ..Default::default()
+    }))
+    .unwrap();
+    let t = txn.commit_time.timestamp();
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = log.history(None).unwrap();
+        assert!(status.cutoff < t, "{status:?}");
+        if status.held_by == wire::HistoryLimit::ActiveTransaction {
+            break;
+        }
+        assert!(Instant::now() < until, "{status:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The status samples current reservations, so let a real collector tick
+    // race the still-retained worker as well.
+    std::thread::sleep(Duration::from_millis(1300));
+    let blocked = log.history(None).unwrap();
+    assert_eq!(blocked.held_by, wire::HistoryLimit::ActiveTransaction);
+    assert!(blocked.cutoff < t);
+    let mut participant = worker.resume_participant().unwrap();
+    participant.install(t).unwrap();
+    participant.finish(true).unwrap();
+    while log.history(None).unwrap().cutoff <= t {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        log.snapshot_get(1, b"k", t).unwrap_err().code,
+        wire::ErrorCode::SnapshotTooOld
+    );
+    // The authenticated retries still succeed even after the delete is gone.
+    let exact = |value| Record::Prepare {
+        transaction: txn.clone(),
+        rows: vec![Row {
+            table: 1,
+            key: b"k".to_vec(),
+            value,
+            commit_time: txn.commit_time,
+        }],
+        receipt: None,
+    };
+    let saved = log.lookup(txn.id).unwrap().unwrap();
+    assert_eq!(log.apply(&exact(None)).unwrap(), saved);
+    complete(log, &txn);
+    assert!(log.apply(&exact(Some(b"changed".to_vec()))).is_err());
+    assert_eq!(log.lookup(txn.id).unwrap().unwrap(), saved);
+}
+
+#[test]
+fn ordered_cutoff_waits_for_a_former_leaders_delayed_install() {
+    cutoff_during_local_install(false);
+}
+
+#[test]
+fn stranded_reservation_requires_replay_of_the_same_committed_cutoff() {
+    cutoff_during_local_install(true);
+}
+
+fn cutoff_during_local_install(stranded: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (log, store) = start(tmp.path(), true, true);
+    append(&log, &store, b"k", Some(b"old"), 1, true);
+    let (txn, mut worker) = append(&log, &store, b"k", None, 5, false);
+    complete(&log, &txn);
+    let time = txn.commit_time.timestamp();
+    assert!(log.history(None).unwrap().oldest_unfinished.is_none());
+
+    // Feed the state machine a committed order directly, as if chosen by
+    // a successor with no knowledge of this worker's original reservation.
+    let cutoff = MakoTimestamp::new(6, 0, 1).unwrap();
+    let record = wire::encode(&(cutoff, wire::HistoryOptions::default())).unwrap();
+    let command = [b"MAKO-HLC".as_slice(), record.as_slice()].concat();
+    let proposal = log
+        .host()
+        .unwrap()
+        .propose(log.status().unwrap().term, command)
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(10);
+    while !proposal.is_committed() {
+        assert!(Instant::now() < until, "{:?}", proposal.status());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        proposal.wait(Duration::from_millis(200)),
+        raft_host::ProposalStatus::Committed
+    );
+    assert!(log.history(None).unwrap().cutoff < time);
+    if stranded {
+        // This holder cannot be released by any earlier log entry. The
+        // host must stop before the cut and replay it during recovery.
+        let status = proposal.wait(Duration::from_secs(15));
+        assert!(
+            matches!(&status, raft_host::ProposalStatus::StorageFailed(why)
+                if why.contains("active row reservations")),
+            "{status:?}"
+        );
+        assert!(proposal.is_committed());
+        assert!(log.health().is_err());
+        let data = store.database.persistent().unwrap();
+        assert!(data.history_mark().0 < time);
+        assert_eq!(data.position().unwrap().index + 1, proposal.position.index);
+        assert_eq!(
+            data.snapshot_get(1, b"k", time).unwrap().commit_time,
+            txn.commit_time
+        );
+    } else {
+        log.publish(txn.id, &mut || {
+            let mut participant = worker.resume_participant().unwrap();
+            participant.install(time).unwrap();
+            participant.finish(true).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            proposal.wait(Duration::from_secs(10)),
+            raft_host::ProposalStatus::Applied
+        );
+        assert_eq!(log.history(None).unwrap().cutoff, cutoff);
+        assert_eq!(log.snapshot_get(1, b"k", cutoff).unwrap(), None);
+        assert_eq!(
+            log.snapshot_get(1, b"k", time).unwrap_err().code,
+            wire::ErrorCode::SnapshotTooOld
+        );
+    }
+    log.shutdown();
+    drop((worker, store, log));
+    let (log, _store) = start(tmp.path(), false, true);
+    let saved = log.lookup(txn.id).unwrap().unwrap();
+    assert_eq!(saved.decision, Some(Outcome::Commit));
+    assert_eq!(saved.participant.unwrap().outcome, Some(Outcome::Commit));
+    assert_eq!(log.history(None).unwrap().cutoff, cutoff);
+    assert_eq!(log.snapshot_get(1, b"k", cutoff).unwrap(), None);
+    assert_eq!(
+        log.snapshot_get(1, b"k", time).unwrap_err().code,
+        wire::ErrorCode::SnapshotTooOld
+    );
+    log.shutdown();
+}
+
+#[test]
+fn history_waits_for_an_idle_transaction_without_repeatedly_pausing_the_shard() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    {
+        let (log, store) = start(root, true, false);
+        append(&log, &store, b"k", Some(b"v"), 1, true);
+        log.shutdown();
+    }
+    let mut cfg = config(root);
+    let EngineConfig::RocksDb { history, .. } = &mut cfg.engine else {
+        unreachable!()
+    };
+    history.window = Some(wire::HistoryWindow::KeepAll);
+    let node = mako_runtime::node::RunningNode::start(cfg).unwrap();
+    let store = &node.store;
+    let held = store.protect().unwrap();
+    let before = store.epochs.enter().epoch();
+    store
+        .log
+        .history(Some(wire::HistoryOptions {
+            window: Some(wire::HistoryWindow::Seconds(0)),
+            ..Default::default()
+        }))
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while store.epochs.enter().epoch() == before {
+        assert!(Instant::now() < until, "collector did not try to drain");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Only the earlier admission blocks scheduling another drain. A second
+    // permit must still be obtainable while that transaction remains idle.
+    let next = store.protect().unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(store.epochs.enter().epoch(), before + 1);
+    let status = store.log.history(None).unwrap();
+    assert_eq!(status.cutoff, MakoTimestamp::ZERO);
+    assert_eq!(status.held_by, wire::HistoryLimit::ActiveTransaction);
+    drop(held);
+    drop(next);
+    while store.log.history(None).unwrap().cutoff.is_zero() {
+        assert!(Instant::now() < until, "collector did not resume");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

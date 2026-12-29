@@ -363,6 +363,7 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
         persistence: None,
         engine: if rocks {
             mako_runtime::node::EngineConfig::RocksDb {
+                history: Default::default(),
                 directory: root.path().join("data"),
                 masstree: false,
             }
@@ -521,6 +522,7 @@ fn local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft_engin
         replica_groups: BTreeMap::new(),
         engine: if rocks {
             mako_runtime::node::EngineConfig::RocksDb {
+                history: Default::default(),
                 directory: root.path().join("data"),
                 masstree: false,
             }

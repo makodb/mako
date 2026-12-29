@@ -35,6 +35,7 @@ fn configs(root: &std::path::Path) -> Vec<Config> {
                 initial_owner: 0,
             }],
             engine: EngineConfig::RocksDb {
+                history: Default::default(),
                 directory: root.join(format!("data-{owner}")),
                 masstree: false,
             },
@@ -726,6 +727,7 @@ fn newly_registered_replica_group_recovers_after_leader_loss() {
             config.listen = endpoints[i].clone();
             config.persistence = None;
             config.engine = EngineConfig::RocksDb {
+                history: Default::default(),
                 directory: root.path().join(format!("replica-{i}/rows")),
                 masstree: false,
             };
@@ -930,6 +932,7 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         let mut config = template.clone();
         config.listen = endpoints[i].clone();
         config.engine = EngineConfig::RocksDb {
+            history: Default::default(),
             directory: root.path().join(format!("replica-{i}/rows")),
             masstree: false,
         };
@@ -1174,6 +1177,7 @@ fn prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_remov
     let mut new_config = configs[0].clone();
     new_config.listen = replacement.clone();
     new_config.engine = EngineConfig::RocksDb {
+        history: Default::default(),
         directory: root.path().join("replacement-rows"),
         masstree: false,
     };

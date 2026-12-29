@@ -61,6 +61,22 @@ fn linked_replica_child() {
                     Err(e) => json!({"ok": false, "error": e.to_string()}),
                 }
             }
+            "history" => serde_json::to_value(db.history_status().unwrap()).unwrap(),
+            "window" => {
+                let window = serde_json::from_value(request["value"].clone()).unwrap();
+                json!({"ok": db.set_history_window(window).is_ok()})
+            }
+            "capture" => serde_json::to_value(db.snapshot().timestamp().unwrap()).unwrap(),
+            "at" => {
+                let at = serde_json::from_value(request["at"].clone()).unwrap();
+                match db
+                    .snapshot_at(at)
+                    .and_then(|snapshot| snapshot.get(b"left"))
+                {
+                    Ok(value) => json!({"value":value}),
+                    Err(e) => json!({"error":format!("{:?}", e.kind())}),
+                }
+            }
             "admission" => {
                 let term = db.check_authority(Duration::from_secs(2)).unwrap().term;
                 let view = |expected| {
@@ -243,8 +259,7 @@ fn member(app: &mut Application, action: &str, id: u16) {
     }
 }
 
-#[test]
-fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
+fn replica_addresses() -> (PathBuf, Vec<u16>) {
     let root: PathBuf = std::env::temp_dir().join(format!(
         "mako-embedded-{}-{}",
         std::process::id(),
@@ -264,7 +279,12 @@ fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
         .iter()
         .map(|s| s.local_addr().unwrap().port())
         .collect();
-    drop(sockets);
+    (root, ports)
+}
+
+#[test]
+fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
+    let (root, ports) = replica_addresses();
     let mut apps: Vec<Option<Application>> = vec![None, None, None, None];
     apps[0] = Some(Application::start(&root, 1, &ports));
     let initial = apps[0]
@@ -359,4 +379,215 @@ fn embedded_applications_survive_election_quorum_loss_and_membership_changes() {
     assert_eq!(read["right"], read["left"]);
     drop(apps);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Go through SRPC as well as the public in-process handle. A follower
+/// without a valid stream must still distinguish expiry from a redirect.
+fn expired_requests(
+    ports: &[u16],
+    leader: usize,
+    at: mako_rocksdb::MakoTimestamp,
+    cut: mako_rocksdb::MakoTimestamp,
+) {
+    use mako_runtime::{
+        rpc::Network,
+        wire::{self, Action, Message, Reply},
+    };
+    use mako_sharding::{
+        full_scan_core as scan,
+        types::{Grant, TxnId, NO_SNAPSHOT},
+    };
+    let network = Network::default();
+    let stream = wire::Stream { node: 0, worker: 3 };
+    let call = |idx: usize, msg| {
+        network
+            .call(&format!("127.0.0.1:{}", ports[2 * idx + 1]), msg, TIMEOUT)
+            .unwrap()
+    };
+    let Reply::OpenStream(Ok(incarnation)) =
+        call(leader, Message::OpenStream { stream, nonce: 717 })
+    else {
+        panic!("leader failed to open the participant stream");
+    };
+    let access = wire::Access {
+        table: wire::TableKey {
+            table: 1,
+            warehouse: 0,
+        },
+        route: None,
+    };
+    let get = |timestamp| Action::SnapshotGet {
+        access: access.clone(),
+        key: b"left".to_vec(),
+        timestamp,
+    };
+    let message = |attempt, sequence, action| {
+        Message::Participant(wire::Request {
+            stream,
+            identity: wire::Identity {
+                incarnation,
+                attempt,
+                sequence,
+                // Match the public facade's stream term (independent of Raft).
+                term: 0,
+            },
+            action,
+        })
+    };
+    for attempt in 1..=3 {
+        let action = if attempt == 1 {
+            get(at)
+        } else {
+            let page = scan::BoundRequest {
+                identity: scan::ScanIdentity {
+                    transaction: TxnId {
+                        client: incarnation,
+                        sequence: attempt,
+                    },
+                    grant: Grant {
+                        owner: 0,
+                        ownership_version: 0,
+                    },
+                    snapshot_version: NO_SNAPSHOT,
+                    table: 1,
+                    fixed_coordinate: false,
+                    coordinate: vec![],
+                },
+                bounds: scan::Request {
+                    lo: vec![],
+                    hi: None,
+                    cursor: None,
+                    reverse: attempt == 3,
+                },
+            };
+            let mut request = vec![0; 84];
+            let len = page.encode(&mut request).unwrap();
+            request.truncate(len);
+            Action::SnapshotScanPage {
+                access: access.clone(),
+                request,
+                timestamp: at,
+            }
+        };
+        let expired = message(attempt, 1, action);
+        for idx in 0..3 {
+            let response = call(idx, expired.clone());
+            let err = match response {
+                Reply::Error(e) if idx != leader => e,
+                Reply::Participant(r) if idx == leader => r.result.unwrap_err(),
+                other => panic!("unexpected history response {other:?}"),
+            };
+            assert_eq!(err.code, wire::ErrorCode::SnapshotTooOld, "{err:?}");
+        }
+    }
+    // The expired reads terminated their attempts without poisoning the lane.
+    let response = call(leader, message(4, 1, get(cut)));
+    assert!(
+        matches!(&response, Reply::Participant(r)
+        if matches!(&r.result, Ok(wire::Value::Point { value: Some(v), .. }) if v == b"new")),
+        "{response:?}"
+    );
+    assert!(matches!(call(leader, message(4, 2, Action::Abort)),
+        Reply::Participant(r) if r.result == Ok(wire::Value::Done)));
+}
+
+#[test]
+fn replicated_history_survives_election_and_restart() {
+    use mako_rocksdb::MakoTimestamp;
+
+    fn catch_up(apps: &mut [Option<Application>], after: MakoTimestamp) -> MakoTimestamp {
+        let end = Instant::now() + TIMEOUT;
+        loop {
+            let observed: Vec<_> = apps
+                .iter_mut()
+                .flatten()
+                .map(|app| {
+                    let status = app.request(json!({"command":"history"}));
+                    let cutoff: MakoTimestamp =
+                        serde_json::from_value(status["cutoff"].clone()).unwrap();
+                    (status["window"].clone(), cutoff)
+                })
+                .collect();
+            let latest = observed[0].1;
+            if latest > after
+                && observed
+                    .iter()
+                    .all(|(window, c)| *window == 0 && *c == latest)
+            {
+                return latest;
+            }
+            assert!(
+                Instant::now() < end,
+                "window and cutoff did not converge: {observed:?}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    let (root, ports) = replica_addresses();
+    let mut apps: Vec<_> = (1..=3)
+        .map(|id| Some(Application::start(&root, id, &ports)))
+        .collect();
+    let first = leader(&mut apps);
+    let other = apps[(first + 1) % 3].as_mut().unwrap();
+    assert_eq!(
+        other.request(json!({"command":"window","value":0}))["ok"],
+        false
+    );
+    let primary = apps[first].as_mut().unwrap();
+    assert_eq!(
+        primary.request(json!({"command":"window","value":"keep_all"}))["ok"],
+        true
+    );
+    assert_eq!(
+        primary.request(json!({"command":"write","value":"old"}))["ok"],
+        true
+    );
+    let at: MakoTimestamp =
+        serde_json::from_value(primary.request(json!({"command":"capture"}))).unwrap();
+    assert_eq!(
+        primary.request(json!({"command":"write","value":"new"}))["ok"],
+        true
+    );
+    assert_eq!(
+        primary.request(json!({"command":"at","at":at}))["value"],
+        json!(b"old".to_vec())
+    );
+    assert_eq!(
+        primary.request(json!({"command":"window","value":0}))["ok"],
+        true
+    );
+
+    let cut = catch_up(&mut apps, at);
+    expired_requests(&ports, first, at, cut);
+    for app in apps.iter_mut().flatten() {
+        assert_eq!(
+            app.request(json!({"command":"at","at":at}))["error"],
+            "SnapshotTooOld"
+        );
+    }
+    assert_eq!(
+        apps[first]
+            .as_mut()
+            .unwrap()
+            .request(json!({"command":"at","at":cut}))["value"],
+        json!(b"new".to_vec())
+    );
+    drop(apps[first].take());
+    let next = leader(&mut apps);
+    let primary = apps[next].as_mut().unwrap();
+    assert_eq!(
+        primary.request(json!({"command":"write","value":"after"}))["ok"],
+        true
+    );
+    let advanced = catch_up(&mut apps, cut);
+    apps[first] = Some(Application::start(&root, first + 1, &ports));
+    assert!(catch_up(&mut apps, cut) >= advanced);
+    let reopened = apps[first].as_mut().unwrap();
+    assert_eq!(
+        reopened.request(json!({"command":"at","at":cut}))["error"],
+        "SnapshotTooOld"
+    );
+    drop(apps);
+    std::fs::remove_dir_all(root).unwrap();
 }

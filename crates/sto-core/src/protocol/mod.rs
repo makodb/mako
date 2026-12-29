@@ -5,6 +5,7 @@ pub mod admission;
 pub mod commit;
 pub mod contracts;
 pub mod epoch;
+pub mod history;
 pub mod journal;
 pub mod participant;
 pub mod range_lock;

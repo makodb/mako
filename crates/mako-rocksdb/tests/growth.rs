@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "native/layout.rs"]
+mod layout;
+
 const WAIT: Duration = Duration::from_secs(45);
 
 struct Directory(PathBuf);
@@ -102,26 +105,61 @@ fn add(db: &DB, id: u16) -> ReplicaStatus {
 
 // Compare actual retained HLC rows and protocol results after loss of the
 // original server, including versions that no longer appear in normal reads.
-fn history(path: &Path) -> BTreeMap<Vec<u8>, Vec<u8>> {
-    let o = rocksdb::Options::default();
-    let families = rocksdb::DB::list_cf(&o, path).unwrap();
-    let db = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf_for_read_only(
-        &o, path, &families, false,
-    ).unwrap();
-    let meta = db.cf_handle(families.iter().find(|name| *name != "default").unwrap()).unwrap();
-    db.iterator_cf(meta, rocksdb::IteratorMode::Start)
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Evidence {
+    Version(Vec<u8>, [u8; 16]),
+    Transaction(Vec<u8>),
+}
+
+fn history(path: &Path) -> BTreeMap<Evidence, Vec<u8>> {
+    let db = layout::reopen(path, true);
+    let meta = db.cf_handle("__mako_internal_v2").unwrap();
+    let mut results: BTreeMap<_, _> = db
+        .iterator_cf(meta, rocksdb::IteratorMode::Start)
         .map(Result::unwrap)
-        .filter(|(k, _)| k.starts_with(&[0, 15]) || k.starts_with(&[0, 10, 2]))
-        .map(|(k, v)| (k.to_vec(), v.to_vec())).collect()
+        .filter(|(k, _)| k.starts_with(&[0, 10, 2]))
+        .map(|(k, v)| (Evidence::Transaction(k.to_vec()), v.to_vec()))
+        .collect();
+    let cutoff = db.get_cf(meta, [0, 16]).unwrap().map_or([0; 16], |mark| {
+        assert_eq!(mark.len(), 24);
+        assert_ne!(u64::from_be_bytes(mark[16..].try_into().unwrap()), 0);
+        mark[..16].try_into().unwrap()
+    });
+    let mut all = layout::latest();
+    all.set_iter_start_ts([0; 16]);
+    for entry in db.iterator_opt(rocksdb::IteratorMode::Start, all) {
+        // Timestamp-range iteration appends the timestamp and the native
+        // sequence/type trailer. Compare the original HLC and full row bytes.
+        let (internal, value) = entry.unwrap();
+        let n = internal.len().checked_sub(16 + 8).unwrap();
+        assert!(value.len() >= 29);
+        let time = <[u8; 16]>::try_from(&value[..16]).unwrap();
+        let suffix = &internal[n..n + 16];
+        assert!(suffix == time || (suffix == [0; 16] && time.as_slice() <= cutoff.as_slice()));
+        let key = Evidence::Version(internal[..n].to_vec(), time);
+        assert!(results.insert(key, value.to_vec()).is_none());
+    }
+    results
+}
+
+fn seed(path: &Path, rows: &[(&[u8], &[u8])]) {
+    let db = layout::create(path, &["default"]);
+    for (key, value) in rows {
+        layout::seed(&db, "default", key, value);
+    }
 }
 
 fn grow(adopt: bool) {
     let root = Directory::new();
     if adopt {
-        let db = rocksdb::DB::open_default(root.path(1)).unwrap();
-        db.put(b"preserved", b"before adoption").unwrap();
-        db.put(b"key", b"before adoption").unwrap();
-        db.put(b"deleted", b"before adoption").unwrap();
+        seed(
+            &root.path(1),
+            &[
+                (b"preserved", b"before adoption"),
+                (b"key", b"before adoption"),
+                (b"deleted", b"before adoption"),
+            ],
+        );
     }
     let (id, group) = {
         let db = DB::open_default(root.path(1)).unwrap();
@@ -130,6 +168,11 @@ fn grow(adopt: bool) {
         assert_eq!(status.replica_id, Some(1));
         let group = status.group_id.unwrap();
         assert_ne!(group, 0);
+        if !adopt {
+            // Removing an absent key is a no-op. Both cases must transfer
+            // a real tombstone and the older value that it hides.
+            db.put(b"deleted", b"present").unwrap();
+        }
         let tx = db.transaction();
         tx.put(b"key", b"retained").unwrap();
         tx.delete(b"deleted").unwrap();
@@ -139,8 +182,29 @@ fn grow(adopt: bool) {
         (id, group)
     };
     let before = history(&root.path(1));
-    assert!(before.keys().filter(|k| k.starts_with(&[0,15])).count() >= 2);
-    assert!(before.keys().filter(|k| k.starts_with(&[0,10,2])).count() >= 2);
+    assert!(
+        before
+            .keys()
+            .filter(|k| matches!(k, Evidence::Version(..)))
+            .count()
+            >= 2
+    );
+    assert!(
+        before
+            .keys()
+            .filter(|k| matches!(k, Evidence::Transaction(_)))
+            .count()
+            >= 2
+    );
+    assert!(before
+        .iter()
+        .any(|(k, v)| matches!(k, Evidence::Version(key, _) if key == b"deleted") && v[28] == 0));
+    for expected in [b"retained".as_slice(), b"newer"] {
+        assert!(before.iter().any(
+            |(k, v)| matches!(k, Evidence::Version(key, _) if key == b"key")
+                && &v[29..] == expected
+        ));
+    }
     let first = DB::open_default(root.path(1)).unwrap();
     let original = first.replica_status().unwrap();
     assert_eq!(original.group_id, Some(group));
@@ -195,6 +259,10 @@ fn grow(adopt: bool) {
         drop(guard);
         (second, third, writer.join().unwrap())
     });
+    assert_eq!(
+        first.history_status().unwrap().oldest_snapshot,
+        Some(view.timestamp().unwrap())
+    );
     assert_eq!(view.get(b"key").unwrap().unwrap(), b"newer");
     drop(view);
     drop(first);
@@ -296,8 +364,18 @@ fn wrong_group_and_nonempty_learner_cannot_acquire_the_log() {
     assert!(DB::open(&options, root.path(2)).is_err());
     assert!(!root.path(2).with_extension("mako").exists());
     assert_eq!(rocksdb::DB::open_default(root.path(2)).unwrap().get(b"foreign").unwrap().unwrap(), b"rows");
+    // Repeat with a valid timestamped seed, so refusal cannot be explained
+    // solely by the plain comparator above.
+    let seeded = root.0.join("nonempty-timestamped");
+    seed(&seeded, &[(b"foreign", b"rows")]);
+    assert!(DB::open(&options, &seeded).is_err());
+    assert!(!seeded.with_extension("mako").exists());
+    assert_eq!(
+        layout::get(&layout::reopen(&seeded, true), "default", b"foreign").unwrap(),
+        b"rows"
+    );
     let mut other = s.learner_options(2).unwrap();
-    other.group_id = if other.group_id == 1 {2} else {1};
+    other.group_id = if other.group_id == 1 { 2 } else { 1 };
     let mut wrong = Options::default();
     wrong.create_if_missing(true);
     wrong.set_replication(other).unwrap();
@@ -328,13 +406,34 @@ fn wrong_group_and_nonempty_learner_cannot_acquire_the_log() {
 fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
     let root = Directory::new();
     let path = root.path(1);
-    let id = {
+    let (id, expired, floor) = {
         let db = DB::open_default(&path).unwrap();
+        db.set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+            .unwrap();
+        db.put(b"key", b"old").unwrap();
+        db.put(b"removed", b"old").unwrap();
+        let expired = db.snapshot().timestamp().unwrap();
         let tx = db.transaction();
         tx.put(b"key", b"pre-trim").unwrap();
+        tx.delete(b"removed").unwrap();
         let id = tx.transaction_id().unwrap();
         tx.commit().unwrap();
-        id
+        db.set_history_window(mako_rocksdb::HistoryWindow::Seconds(0))
+            .unwrap();
+        let deadline = Instant::now() + WAIT;
+        while db.history_status().unwrap().cutoff <= expired {
+            assert!(Instant::now() < deadline, "history did not advance");
+            thread::sleep(Duration::from_millis(20));
+        }
+        db.set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+            .unwrap();
+        (id, expired, db.history_status().unwrap().cutoff)
+    };
+    let verify = |db: &DB| {
+        let status = db.history_status().unwrap();
+        assert_eq!(status.cutoff, floor);
+        assert_eq!(status.window, mako_rocksdb::HistoryWindow::KeepAll);
+        assert!(matches!(db.snapshot_at(expired), Err(e) if e.kind() == ErrorKind::SnapshotTooOld));
     };
     // Use the normal checkpoint API on the stopped singleton.
     let cut = {
@@ -350,15 +449,31 @@ fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
     assert!(cut > 0);
     let first = DB::open_default(&path).unwrap();
     assert_eq!(first.replica_status().unwrap().checkpoint_index, cut);
+    verify(&first);
+    assert_eq!(
+        first
+            .snapshot_at(floor)
+            .unwrap()
+            .get(b"key")
+            .unwrap()
+            .unwrap(),
+        b"pre-trim"
+    );
+    assert_eq!(
+        first.snapshot_at(floor).unwrap().get(b"removed").unwrap(),
+        None
+    );
     first.put(b"suffix", b"post-trim").unwrap();
     let s = add(&first, 2);
     assert!(s.membership_index > cut);
     assert_eq!(s.checkpoint_index, cut);
     let second = join(&s, &root.path(2), 2);
     caught_up(&first, &second, s.membership_index);
+    verify(&second);
     drop(second);
     let second = join(&s, &root.path(2), 2);
     caught_up(&first, &second, s.membership_index);
+    verify(&second);
     let removed = first.change_membership(s.term, s.membership_index, MembershipChange::Remove(2), WAIT).unwrap();
     assert_eq!(removed.voters, [1]);
     assert_eq!(removed.removed, [2]);
@@ -370,6 +485,7 @@ fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
     assert!(after.term > removed.term, "a real election is required after removal");
     assert_eq!(after.membership_index, removed.membership_index);
     assert_eq!(after.removed, [2]);
+    verify(&reopened);
     assert_eq!(reopened.get(b"key").unwrap().unwrap(), b"pre-trim");
     assert_eq!(reopened.get(b"suffix").unwrap().unwrap(), b"post-trim");
     assert_eq!(reopened.resolve(id).unwrap(), Outcome::Commit);
@@ -796,7 +912,7 @@ fn stops_across_direct_add_and_election_preserve_the_same_log() {
 fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
     for point in ["snapshot.receiving", "snapshot.partial", "snapshot.staged", "snapshot.authority", "snapshot.published"] {
         let root = Directory::new();
-        rocksdb::DB::open_default(root.path(1)).unwrap().put(b"original", point).unwrap();
+        seed(&root.path(1), &[(b"original", point.as_bytes())]);
         let first = DB::open_default(root.path(1)).unwrap();
         first.put(b"before", point).unwrap();
         let s = add(&first, 2);
@@ -810,11 +926,12 @@ fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
         caught_up(&first, &second, cut);
         assert_eq!(second.replica_status().unwrap().group_id, s.group_id);
         drop(second);
-        let o = rocksdb::Options::default();
-        let families = rocksdb::DB::list_cf(&o, root.path(2)).unwrap();
-        let rows = rocksdb::DB::open_cf_for_read_only(&o, root.path(2), families, false).unwrap();
+        let rows = layout::reopen(&root.path(2), true);
         for key in ["original", "before", "suffix"] {
-            assert_eq!(rows.get(key).unwrap().unwrap(), point.as_bytes());
+            assert_eq!(
+                layout::get(&rows, "default", key.as_bytes()).unwrap(),
+                point.as_bytes()
+            );
         }
     }
 }

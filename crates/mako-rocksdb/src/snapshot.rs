@@ -1,12 +1,24 @@
 //! RocksDB-shaped, read-only snapshots with a relaxed HLC boundary.
 use crate::*;
-use sto_core::clock::MakoTimestamp;
 use sto_core::protocol::wire::ReadSnapshot;
 
 #[derive(Clone, Debug)]
 pub(crate) struct SnapshotToken {
     pub database: Arc<()>,
-    pub boundary: Result<ReadSnapshot>,
+    lease: Result<backend::PinnedSnapshot>,
+}
+impl SnapshotToken {
+    fn capture(db: &DB, at: Option<MakoTimestamp>) -> Arc<Self> {
+        Arc::new(Self {
+            database: db.identity.clone(),
+            lease: db.backend.pin_snapshot(at),
+        })
+    }
+    pub(crate) fn check(&self) -> Result<ReadSnapshot> {
+        let lease = self.lease.as_ref().map_err(Clone::clone)?;
+        (lease.check)()?;
+        Ok(lease.boundary)
+    }
 }
 /// Newest available committed version at or below one HLC. This does not imply
 /// a closed timestamp: late commits can change a later read. Routing changes
@@ -21,17 +33,14 @@ impl<'a> SnapshotWithThreadMode<'a, DB> {
     pub fn new(db: &'a DB) -> Self {
         Self {
             db,
-            token: Arc::new(SnapshotToken {
-                database: db.identity.clone(),
-                boundary: db.backend.snapshot(),
-            }),
+            token: SnapshotToken::capture(db, None),
             marker: PhantomData,
         }
     }
     /// Mako extension. Readiness/clock errors are deferred by the infallible
     /// RocksDB-shaped constructor and are also returned by every read.
     pub fn timestamp(&self) -> Result<MakoTimestamp> {
-        self.token.boundary.clone().map(|b| b.timestamp)
+        self.token.check().map(|b| b.timestamp)
     }
     pub fn get<K: AsRef<[u8]>>(&self, key: K) -> Result<Option<Vec<u8>>> {
         self.get_opt(key, ReadOptions::default())
@@ -67,26 +76,41 @@ impl<'a> SnapshotWithThreadMode<'a, DB> {
         keys: I,
         options: ReadOptions,
     ) -> Vec<Result<Option<Vec<u8>>>> {
-        keys.into_iter()
-            .map(|key| self.get_opt(key, options.clone()))
-            .collect()
+        self.collect_snapshot(
+            keys.into_iter()
+                .map(|key| self.get_opt(key, options.clone())),
+        )
     }
     pub fn multi_get_cf<'b, K: AsRef<[u8]>, I: IntoIterator<Item = (&'b ColumnFamily, K)>>(
         &self,
         keys: I,
     ) -> Vec<Result<Option<Vec<u8>>>> {
-        keys.into_iter()
-            .map(|(cf, key)| self.get_cf(cf, key))
-            .collect()
+        self.multi_get_cf_opt(keys, ReadOptions::default())
     }
     pub fn multi_get_cf_opt<'b, K: AsRef<[u8]>, I: IntoIterator<Item = (&'b ColumnFamily, K)>>(
         &self,
         keys: I,
         options: ReadOptions,
     ) -> Vec<Result<Option<Vec<u8>>>> {
-        keys.into_iter()
-            .map(|(cf, key)| self.get_cf_opt(cf, key, options.clone()))
-            .collect()
+        self.collect_snapshot(
+            keys.into_iter()
+                .map(|(cf, key)| self.get_cf_opt(cf, key, options.clone())),
+        )
+    }
+
+    fn collect_snapshot<T>(&self, values: impl Iterator<Item = Result<T>>) -> Vec<Result<T>> {
+        let results: Vec<_> = values.collect();
+        // The lease covers the whole batch, including time spent obtaining
+        // keys from a lazy iterator. Do not mix expired and successful rows.
+        let expired = results
+            .iter()
+            .filter_map(|r| r.as_ref().err())
+            .find(|e| e.kind() == ErrorKind::SnapshotTooOld)
+            .cloned();
+        if let Some(error) = expired.or_else(|| self.token.check().err()) {
+            return results.into_iter().map(|_| Err(error.clone())).collect();
+        }
+        results
     }
     pub fn iterator(&self, mode: IteratorMode<'_>) -> DBIterator<'a> {
         self.iterator_opt(mode, ReadOptions::default())
@@ -127,6 +151,44 @@ impl<'a> SnapshotWithThreadMode<'a, DB> {
     }
 }
 impl DB {
+    /// Capture the newest committed versions at or below a caller-selected
+    /// HLC between the cutoff and the local HLC. The boundary has the same
+    /// relaxed semantics as snapshot().
+    pub fn snapshot_at(&self, at: MakoTimestamp) -> Result<Snapshot<'_>> {
+        let token = SnapshotToken::capture(self, Some(at));
+        token.check()?;
+        Ok(SnapshotWithThreadMode {
+            db: self,
+            token,
+            marker: PhantomData,
+        })
+    }
+
+    pub fn history_status(&self) -> Result<HistoryStatus> {
+        self.backend.history(None)
+    }
+
+    /// Change one or both settings through the leader's ordered log.
+    pub fn set_history(&self, change: HistoryOptions) -> Result<HistoryStatus> {
+        self.backend.history(Some(change))
+    }
+
+    pub fn set_history_window(&self, window: HistoryWindow) -> Result<()> {
+        self.set_history(HistoryOptions {
+            window: Some(window),
+            ..Default::default()
+        })
+        .map(drop)
+    }
+
+    pub fn set_max_snapshot_age_seconds(&self, seconds: u64) -> Result<()> {
+        self.set_history(HistoryOptions {
+            max_snapshot_age_seconds: Some(seconds),
+            ..Default::default()
+        })
+        .map(drop)
+    }
+
     pub fn snapshot(&self) -> Snapshot<'_> {
         Snapshot::new(self)
     }
@@ -140,7 +202,7 @@ impl DB {
                 "snapshot belongs to another database handle",
             ));
         }
-        let boundary = token.boundary.clone()?;
+        let boundary = token.check()?;
         let mut session = self.backend.begin()?;
         let result = self
             .check_admission(&*session)
@@ -149,6 +211,7 @@ impl DB {
         let cleanup = session.rollback();
         self.remember(&cleanup);
         cleanup?;
+        token.check()?;
         result
     }
     pub fn raw_iterator(&self) -> DBRawIterator<'_> {
@@ -184,12 +247,10 @@ pub struct DBRawIteratorWithThreadMode<'a, D = DB> {
 pub type DBRawIterator<'a> = DBRawIteratorWithThreadMode<'a, DB>;
 impl<'a> DBRawIteratorWithThreadMode<'a, DB> {
     fn new(db: &'a DB, cf: Option<&ColumnFamily>, options: ReadOptions) -> Self {
-        let token = options.snapshot.clone().unwrap_or_else(|| {
-            Arc::new(SnapshotToken {
-                database: db.identity.clone(),
-                boundary: db.backend.snapshot(),
-            })
-        });
+        let token = options
+            .snapshot
+            .clone()
+            .unwrap_or_else(|| SnapshotToken::capture(db, None));
         let table = db.table(cf);
         let error = table.as_ref().err().cloned().or_else(|| {
             if !Arc::ptr_eq(&token.database, &db.identity) {
@@ -197,7 +258,7 @@ impl<'a> DBRawIteratorWithThreadMode<'a, DB> {
                     "snapshot belongs to another database handle",
                 ))
             } else {
-                token.boundary.as_ref().err().cloned()
+                token.check().err()
             }
         });
         Self {
@@ -212,10 +273,12 @@ impl<'a> DBRawIteratorWithThreadMode<'a, DB> {
         }
     }
     pub fn valid(&self) -> bool {
-        self.error.is_none() && self.position.is_some()
+        self.position.is_some() && self.status().is_ok()
     }
     pub fn status(&self) -> Result<()> {
-        self.error.clone().map_or(Ok(()), Err)
+        self.error
+            .clone()
+            .map_or_else(|| self.token.check().map(drop), Err)
     }
     fn fetch(&mut self, bounds: Result<(Bound, Bound, bool)>) {
         self.position = None;
@@ -297,6 +360,7 @@ impl<'a> DBRawIteratorWithThreadMode<'a, DB> {
         self.fetch(prev);
     }
     pub fn item(&self) -> Option<(&[u8], &[u8])> {
+        self.status().ok()?;
         self.position
             .map(|i| (self.rows[i].0.as_ref(), self.rows[i].1.as_ref()))
     }

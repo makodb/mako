@@ -128,7 +128,7 @@ pub proof fn late_completion_can_change_a_historical_read() -> (out: (State, Sta
 }
 
 /// Per-key refinement. The adapter supplies the sealed observation under its
-/// write lock. One generation identifies one immutable head, even after delete.
+/// write lock. In each epoch one generation identifies one immutable head.
 /// An unresolved vote keeps the reservation across retry and recovery.
 pub type Txn = (u32, u32, u64, u64);
 pub struct Vote {
@@ -320,6 +320,131 @@ pub proof fn origin_orders_same_tick(p: u64, l: u32, a: u32, b: u32)
     ensures admissible(true, 7, 7, (p, l, a), (p, l, b)),
         !admissible(true, 7, 7, (p, l, b), (p, l, a)),
         !admissible(true, 7, 7, (p, l, a), (p, l, a)),
+{}
+
+
+/// The leader only needs the least registration and least unfinished vote.
+/// This lifts the concrete decision to every member of either set.
+pub proof fn protected_readers_and_votes(c: Hlc, pin: Option<Hlc>, vote: Option<Hlc>,
+    readers: Set<Hlc>, unfinished: Set<Hlc>)
+    requires safe_cut(c, pin, vote),
+        forall|t: Hlc| readers.contains(t) ==> pin is Some && le(pin->Some_0, t),
+        forall|t: Hlc| unfinished.contains(t) ==> vote is Some && le(vote->Some_0, t),
+    ensures
+        forall|t: Hlc| readers.contains(t) ==> le(c, t),
+        forall|t: Hlc| unfinished.contains(t) ==> !le(t, c),
+{
+    hlc_total_order();
+}
+
+/// One compaction keeps all newer versions and at most one live anchor.
+/// An absent anchor covers both an empty prefix and a retired tombstone.
+pub open spec fn compact(s: State, cut: Hlc, anchor: Option<Hlc>) -> State {
+    let versions = s.versions.filter_keys(|t: Hlc|
+        !le(t, cut) || (anchor == Some(t) && s.versions[t].value is Some));
+    State { versions, current: match s.current {
+        Some(t) => if versions.contains_key(t) { Some(t) } else { None },
+        None => None,
+    } }
+}
+
+/// For any permitted cut and arbitrary lookup boundary, the identical payload
+/// (including term) survives, or the selected delete becomes absence. In
+/// particular no version hidden by a retired delete may be exposed again.
+pub proof fn permitted_selection(s: State, cut: Hlc, anchor: Option<Hlc>, at: Hlc, seen: Option<Hlc>)
+    requires le(cut, at), selected(s, cut, anchor), selected(s, at, seen),
+    ensures
+        seen is None ==> selected(compact(s, cut, anchor), at, None),
+        seen is Some && (s.versions[seen->Some_0].value is Some || !le(seen->Some_0, cut)) ==>
+            selected(compact(s, cut, anchor), at, seen)
+            && compact(s, cut, anchor).versions[seen->Some_0] == s.versions[seen->Some_0],
+        seen is Some && s.versions[seen->Some_0].value is None && le(seen->Some_0, cut)
+            ==> selected(compact(s, cut, anchor), at, None),
+{
+    hlc_total_order();
+    let after = compact(s, cut, anchor);
+    if let Some(t) = seen {
+        if le(t, cut) {
+            assert forall|u: Hlc| #[trigger] s.versions.contains_key(u) && le(u, cut)
+                implies le(u, t) by { assert(le(u, at)); }
+            assert(selected(s, cut, Some(t)));
+            selection_unique(s, cut, anchor, Some(t));
+        }
+        if s.versions[t].value is None && le(t, cut) {
+            assert forall|u: Hlc| #[trigger] after.versions.contains_key(u)
+                implies !le(u, at) by {
+                assert(s.versions.contains_key(u));
+                if le(u, at) { assert(le(u, t)); }
+            }
+        } else {
+            assert(after.versions.contains_key(t));
+            assert forall|u: Hlc| #[trigger] after.versions.contains_key(u) && le(u, at)
+                implies le(u, t) by { assert(s.versions.contains_key(u)); }
+        }
+    } else {
+        assert forall|u: Hlc| #[trigger] after.versions.contains_key(u)
+            implies !le(u, at) by { assert(s.versions.contains_key(u)); }
+    }
+}
+
+/// A tombstone at or before the cut may erase the current head. This is
+/// also the only case where a nonempty map can become empty.
+pub proof fn compact_preserves_wf(s: State, cut: Hlc, anchor: Option<Hlc>)
+    requires wf(s), selected(s, cut, anchor),
+    ensures wf(compact(s, cut, anchor)),
+        compact(s, cut, anchor).current is Some ==> compact(s, cut, anchor).current == s.current,
+        compact(s, cut, anchor).current is None && s.current is Some ==>
+            le(s.current->Some_0, cut) && s.versions[s.current->Some_0].value is None,
+{
+    let next = compact(s, cut, anchor);
+    if let Some(t) = s.current {
+        if next.versions.contains_key(t) {
+            assert forall|u: Hlc| #[trigger] next.versions.contains_key(u)
+                implies le(u, t) by { assert(s.versions.contains_key(u)); }
+        } else {
+            assert(le(t, cut));
+            visible_current_is_latest(s, cut, t);
+            selection_unique(s, cut, anchor, Some(t));
+            assert forall|u: Hlc| !#[trigger] next.versions.contains_key(u)
+                by { if s.versions.contains_key(u) { assert(le(u, t)); hlc_total_order(); } }
+            assert(next.versions =~= Map::<Hlc, Payload>::empty());
+        }
+    } else {
+        assert(next.versions =~= Map::<Hlc, Payload>::empty());
+    }
+}
+
+pub open spec fn recovered_row(r: Row, cut: Hlc, anchor: Option<Hlc>) -> Row {
+    let state = compact(r.state, cut, anchor);
+    Row { state, generation: if state.current is None { 0 } else { r.generation }, ..r }
+}
+
+/// Recovery can reconstruct locks in a new epoch. A pending decision can
+/// still install after any allowed compaction. If it has already installed,
+/// its exact version is retained, including a delete and even behind a head.
+pub proof fn compact_protects_completion(r: Row, cut: Hlc, anchor: Option<Hlc>, v: Vote)
+    requires row_invariant(r), r.vote == Some(v), v.decided,
+        selected(r.state, cut, anchor), !le(v.time, cut),
+    ensures ({
+        let after = recovered_row(r, cut, anchor);
+        row_invariant(after) && exists|next: Row| #[trigger] step(after, Event::Apply, next)
+            && row_invariant(next) && next.state.current == Some(v.time)
+            && next.state.versions[v.time] == v.payload && next.generation == after.generation + 1
+    }),
+{
+    compact_preserves_wf(r.state, cut, anchor);
+    let state = compact(r.state, cut, anchor);
+    let after = recovered_row(r, cut, anchor);
+    if state.current is None { assert(le(head(state), cut)); hlc_total_order(); }
+    assert(row_invariant(after));
+    decided_can_always_install(after, v);
+
+}
+
+pub proof fn installed_vote_survives(s: State, cut: Hlc, anchor: Option<Hlc>, t: Hlc)
+    requires s.versions.contains_key(t), selected(s, cut, anchor), !le(t, cut),
+    ensures compact(s, cut, anchor).versions.contains_key(t),
+        compact(s, cut, anchor).versions[t] == s.versions[t],
 {}
 
 } // verus!

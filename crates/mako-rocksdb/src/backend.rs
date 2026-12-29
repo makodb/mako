@@ -3,7 +3,36 @@
 use crate::{Outcome, Result, TransactionId, WriteOptions};
 use sto_core::protocol::wire::{Bound, Row};
 
+/// A revocable read boundary. The final copy releases its registration.
+#[derive(Clone)]
+pub struct PinnedSnapshot {
+    pub boundary: sto_core::protocol::wire::ReadSnapshot,
+    pub check: std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>,
+}
+
+impl std::fmt::Debug for PinnedSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.boundary.fmt(f)
+    }
+}
+
 pub trait Backend: Send + Sync {
+    fn history(&self, _change: Option<crate::HistoryOptions>) -> Result<crate::HistoryStatus> {
+        Err(crate::Error::unsupported("history unavailable"))
+    }
+
+    fn pin_snapshot(&self, at: Option<crate::MakoTimestamp>) -> Result<PinnedSnapshot> {
+        if at.is_some() {
+            return Err(crate::Error::unsupported(
+                "caller-selected snapshot time unavailable",
+            ));
+        }
+        Ok(PinnedSnapshot {
+            boundary: self.snapshot()?,
+            check: std::sync::Arc::new(|| Ok(())),
+        })
+    }
+
     fn replica_status(&self) -> Result<crate::ReplicaStatus> {
         Err(crate::Error::unsupported("replica status unavailable"))
     }

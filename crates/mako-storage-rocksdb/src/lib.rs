@@ -34,6 +34,7 @@ pub(crate) fn error(e: sto::Error) -> api::Error {
             | sto::Error::UnknownTable(_) => api::ErrorKind::InvalidUse,
             sto::Error::Corruption(_) => api::ErrorKind::Corruption,
             sto::Error::Busy(_) => api::ErrorKind::Busy,
+            sto::Error::SnapshotTooOld { .. } => api::ErrorKind::SnapshotTooOld,
             _ => api::ErrorKind::Fatal,
         },
         message: e.to_string(),

@@ -84,6 +84,8 @@ pub enum EngineConfig {
         /// Keep the committed working image in Masstree and batch rows to RocksDB.
         #[serde(default)]
         masstree: bool,
+        #[serde(default)]
+        history: HistoryOptions,
     },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -187,7 +189,26 @@ impl Config {
     }
 
     pub fn schema(&self) -> Result<Arc<Schema>> {
-        if self.migration && self.manager.is_none() {return Err(Error::new(ErrorCode::Invalid,"migration requires a separate manager"));}
+        if let EngineConfig::RocksDb {
+            history, masstree, ..
+        } = &self.engine
+        {
+            history
+                .validate(self.nodes > 1 || self.migration)
+                .map_err(|e| Error::new(ErrorCode::Invalid, e))?;
+            if *history != HistoryOptions::default() && (*masstree || self.volatile) {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "history settings require a logged direct RocksDB engine",
+                ));
+            }
+        }
+        if self.migration && self.manager.is_none() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "migration requires a separate manager",
+            ));
+        }
         if let EngineConfig::RocksDb { directory, .. } = &self.engine {
             if directory.as_os_str().is_empty() {
                 return Err(Error::new(
@@ -430,6 +451,8 @@ impl From<&RunningNode> for Handle {
 }
 
 pub struct RunningNode {
+    #[cfg(feature = "logging")]
+    collector: Option<crate::log::history::Collector>,
     server: Option<RunningShard>,
     migration: Option<RunningMigration>,
     pub store: Arc<Store>,
@@ -569,6 +592,33 @@ impl RunningNode {
                 "this executable was built without native Raft support",
             ));
         }
+        #[cfg(feature = "logging")]
+        let history = match &config.engine {
+            EngineConfig::RocksDb {
+                masstree: false,
+                history,
+                ..
+            } => {
+                if matches!(placement, sto_rocksdb::Placement::Local)
+                    && matches!(journal, raft_host::JournalPlacement::Local)
+                {
+                    let scope = if config.nodes > 1 || config.migration {
+                        crate::history::Scope::Multiple
+                    } else {
+                        crate::history::Scope::Single
+                    };
+                    Some((scope, *history))
+                } else if *history != HistoryOptions::default() {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "history settings unavailable for simulated storage",
+                    ));
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
         #[cfg(feature = "logging")]
         let log_timeout = std::time::Duration::from_secs(10);
         #[cfg(feature = "logging")]
@@ -724,7 +774,10 @@ impl RunningNode {
             schema.install()?;
         }
         #[cfg(feature = "logging")]
-        if let Some(log) = durable {
+        if let Some(log) = &durable {
+            if let Some((scope, options)) = history {
+                store.history.configure(scope, options);
+            }
             let mode = config.log_mode()?;
             let sync_writes = match &mode {
                 crate::log::Mode::Local(c) => c.sync_writes,
@@ -773,7 +826,10 @@ impl RunningNode {
                     // On restart the durable directory owns both founder addresses.
                     config.listen = me.endpoint.clone();
                 }
-                store.local.set(log).map_err(|_| Error::new(ErrorCode::Invalid, "duplicate singleton control"))?;
+                store
+                    .local
+                    .set(log.clone())
+                    .map_err(|_| Error::new(ErrorCode::Invalid, "duplicate singleton control"))?;
             }
         }
         let network = Arc::new(Network::default());
@@ -796,6 +852,13 @@ impl RunningNode {
             .peers
             .insert(config.owner, server.address().to_owned());
         let mut node = Self {
+            #[cfg(feature = "logging")]
+            collector: match (&durable, history) {
+                (Some(log), Some((crate::history::Scope::Single, _))) => {
+                    Some(crate::log::history::Collector::start(&store, log)?)
+                }
+                _ => None,
+            },
             server: Some(server),
             migration: None,
             store,
@@ -824,6 +887,8 @@ impl RunningNode {
         self.store.health()
     }
     pub fn shutdown(&mut self) {
+        #[cfg(feature = "logging")]
+        self.collector.take();
         self.server.take();
         self.store.shutdown();
         self.migration.take();

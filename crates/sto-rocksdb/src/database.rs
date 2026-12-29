@@ -228,6 +228,7 @@ impl Database {
                 return Err(Error::Corruption("applied-prefix receipt mismatch".into()));
             }
         }
+        rocks.activate_history(rocks.history_mark())?;
         let data_generation = required_u64(rocks.get(GENERATION)?, "data generation")?;
         // Only a validated writer holding the controller lease can sweep a
         // previous process's discarded generation. Inspection is read-only.

@@ -1,3 +1,4 @@
+pub use super::history::{HistoryLimit, HistoryOptions, HistoryStatus, HistoryWindow};
 use bincode::Options;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,7 @@ pub enum ErrorCode {
     CommittedFailure,
     Fatal,
     Corruption,
+    SnapshotTooOld,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Error {
@@ -414,6 +416,10 @@ pub enum Message {
         cluster: String,
         payload: Vec<u8>,
     },
+    History {
+        owner: u32,
+        change: Option<HistoryOptions>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -437,6 +443,10 @@ pub enum Reply {
     Checkpoint {
         owner: u32,
         position: Result<(u64, u64)>,
+    },
+    History {
+        owner: u32,
+        status: Result<HistoryStatus>,
     },
 }
 

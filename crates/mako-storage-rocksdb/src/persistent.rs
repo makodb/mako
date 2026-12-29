@@ -16,6 +16,36 @@ impl api::PersistentApplication for Application {
     fn property_int_value(&self, name: &str) -> api::Result<Option<u64>> {
         self.0.property_int_value(name).map_err(error)
     }
+    fn history_mark(&self) -> api::HistoryMark {
+        self.0.history_mark()
+    }
+    fn history_idle(&self) -> bool {
+        self.0.history_idle()
+    }
+    fn history_clock(&self) -> api::Result<MakoTimestamp> {
+        self.0.distributed_clock().map_err(error)
+    }
+    fn apply_history(
+        &self,
+        p: api::LogPosition,
+        fingerprint: [u8; 32],
+        cutoff: MakoTimestamp,
+        metadata: &api::Metadata,
+    ) -> api::Result<()> {
+        self.0
+            .apply_history(
+                &sto::distributed::Prefix {
+                    position: position(p),
+                    fingerprint,
+                },
+                cutoff,
+                metadata,
+            )
+            .map_err(error)
+    }
+    fn flush_history(&self) -> api::Result<()> {
+        self.0.flush(false).map(drop).map_err(error)
+    }
     fn snapshot_get(
         &self,
         table: u16,
@@ -168,10 +198,10 @@ impl api::PersistentApplication for Application {
         path: &Path,
         p: api::LogPosition,
         identity: &[u8],
-    ) -> api::Result<(api::LogPosition, api::Metadata)> {
+    ) -> api::Result<(api::LogPosition, api::Metadata, api::HistoryMark)> {
         self.0
             .distributed_checkpoint_state(path, position(p), identity)
-            .map(|(p, m)| (external(p), m))
+            .map(|(p, m, mark)| (external(p), m, mark))
             .map_err(error)
     }
     fn publish_checkpoint(&self, path: &Path, p: api::LogPosition) -> api::Result<()> {

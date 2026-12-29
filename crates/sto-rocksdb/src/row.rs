@@ -14,6 +14,25 @@ pub(crate) struct Version<V> {
     pub value: Option<V>,
 }
 
+impl Version<Vec<u8>> {
+    pub fn borrow(&self) -> Version<&[u8]> {
+        Version {
+            time: self.time,
+            generation: self.generation,
+            value: self.value.as_deref(),
+        }
+    }
+}
+
+pub(crate) struct Collapsed;
+impl mako_rocksdb_store::versioned::CollapsedRow for Collapsed {
+    fn is_delete(bytes: &[u8]) -> bool {
+        bytes.len() == HEADER
+            && Version::decode(bytes, MakoTimestamp::MAX)
+                .is_ok_and(|v| v.value.is_none() && !v.time.is_zero())
+    }
+}
+
 pub(crate) struct Write<'a> {
     pub table: u64,
     pub key: &'a [u8],
@@ -70,11 +89,46 @@ impl<'a> Version<&'a [u8]> {
 
     #[inline]
     pub fn from_entry(bytes: &'a [u8], at: MakoTimestamp, suffix: &[u8]) -> Result<Self> {
+        Self::from_entry_at(bytes, at, suffix, MakoTimestamp::ZERO)
+    }
+
+    #[inline]
+    pub fn from_entry_at(
+        bytes: &'a [u8],
+        at: MakoTimestamp,
+        suffix: &[u8],
+        cut: MakoTimestamp,
+    ) -> Result<Self> {
         let version = Self::decode(bytes, at)?;
-        if suffix != &bytes[..16] {
+        if !crate::history_core::valid_suffix(
+            stamp(cut),
+            stamp(version.time.timestamp()),
+            suffix == &bytes[..16],
+            suffix == [0; 16],
+        ) {
             return Err(Error::Corruption("row timestamp mismatch".into()));
         }
         Ok(version)
+    }
+
+    /// Retire logically on application, so generation numbers on two replicas
+    /// are identical even if only one has rewritten the physical marker.
+    #[inline]
+    pub fn retired(&self, cut: MakoTimestamp) -> bool {
+        crate::history_core::retired_delete(
+            stamp(cut),
+            stamp(self.time.timestamp()),
+            self.value.is_none(),
+        )
+    }
+
+    #[inline]
+    pub fn visible(self, cut: MakoTimestamp) -> Self {
+        if self.retired(cut) {
+            Self::default()
+        } else {
+            self
+        }
     }
 
     pub fn owned(self) -> Version<Vec<u8>> {

@@ -41,6 +41,10 @@ use std::{
     marker::PhantomData,
     sync::{Arc, Mutex},
 };
+pub use sto_core::clock::MakoTimestamp;
+pub use sto_core::protocol::history::{
+    HistoryLimit, HistoryOptions, HistoryStatus, HistoryWindow, DEFAULT_MAX_SNAPSHOT_AGE_SECONDS,
+};
 pub use sto_core::protocol::journal::{Outcome, TransactionId};
 use sto_core::protocol::wire::{Bound, Row, MAX_KEY, MAX_VALUE};
 
@@ -398,7 +402,7 @@ impl OptimisticTransactionDB {
         options: ReadOptions,
     ) -> DBIterator<'_> {
         if let Some(token) = options.snapshot.clone() {
-            return DBIterator::new((|| {
+            let mut iter = DBIterator::new((|| {
                 let table = self.table(cf)?;
                 let (lower, upper, reverse) = bounds(mode, options)?;
                 let rows = self.snapshot_read(&token, |session| {
@@ -407,6 +411,8 @@ impl OptimisticTransactionDB {
                 check_iterator_rows(&rows)?;
                 Ok(rows)
             })());
+            iter.snapshot = Some(token);
+            return iter;
         }
         DBIterator::new(self.run(&WriteOptions::default(), |tx| tx.collect(cf, mode, options)))
     }
@@ -638,6 +644,7 @@ pub type KVBytes = (Box<[u8]>, Box<[u8]>);
 /// Eager, bounded iterator. Errors are yielded once; an error never appears as EOF.
 pub struct DBIterator<'a> {
     rows: std::vec::IntoIter<Result<KVBytes>>,
+    snapshot: Option<Arc<snapshot::SnapshotToken>>,
     marker: PhantomData<&'a ()>,
 }
 impl DBIterator<'_> {
@@ -651,6 +658,7 @@ impl DBIterator<'_> {
         };
         Self {
             rows: rows.into_iter(),
+            snapshot: None,
             marker: PhantomData,
         }
     }
@@ -658,9 +666,25 @@ impl DBIterator<'_> {
 impl Iterator for DBIterator<'_> {
     type Item = Result<KVBytes>;
     fn next(&mut self) -> Option<Self::Item> {
-        self.rows.next()
+        if let Some(token) = &self.snapshot {
+            if let Err(e) = token.check() {
+                self.rows = Vec::new().into_iter();
+                self.snapshot = None;
+                return Some(Err(e));
+            }
+        }
+        let item = self.rows.next();
+        if item.is_none() || matches!(item, Some(Err(_))) {
+            self.snapshot = None;
+        }
+        item
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.snapshot.is_some() {
+            // Expiry may replace the next row or arrive between the last
+            // row and the call that would otherwise observe EOF.
+            return (self.rows.len().min(1), self.rows.len().checked_add(1));
+        }
         self.rows.size_hint()
     }
 }

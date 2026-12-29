@@ -140,6 +140,14 @@ impl Evidence {
         Ok(self.rocks.get(IDENTITY)?)
     }
 
+    pub fn history_mark(&self) -> crate::history::Mark {
+        self.rocks.history_mark()
+    }
+
+    pub fn history_cutoff(&self) -> crate::MakoTimestamp {
+        self.rocks.cutoff()
+    }
+
     pub fn position(&self) -> Result<Position> {
         read_position(&self.rocks)
     }

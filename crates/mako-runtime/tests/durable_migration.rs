@@ -272,6 +272,7 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
                 volatile: false,
                 engine: if source_rocks || owner == 1 {
                     EngineConfig::RocksDb {
+                        history: Default::default(),
                         directory: root.path().join(format!("data-{i}")),
                         masstree: false,
                     }
@@ -495,6 +496,7 @@ fn local_configs(
                 destination_rocks
             } {
                 EngineConfig::RocksDb {
+                    history: Default::default(),
                     directory: root.join(format!("data-{owner}")),
                     masstree: false,
                 }

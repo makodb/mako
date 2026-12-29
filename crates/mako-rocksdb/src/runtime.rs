@@ -67,6 +67,7 @@ impl DB {
             engine: EngineConfig::RocksDb {
                 directory: path.to_path_buf(),
                 masstree: options.masstree,
+                history: options.history,
             },
             tables: Vec::new(),
             workers: options.max_transactions,
@@ -211,6 +212,7 @@ impl DB {
             engine: EngineConfig::RocksDb {
                 directory: path.to_path_buf(),
                 masstree: options.masstree,
+                history: options.history,
             },
             owner: 0,
             nodes: 1,
@@ -552,8 +554,20 @@ impl Backend for Native {
             .storage_property(name)
             .map_err(convert)
     }
-    fn snapshot(&self) -> Result<w::ReadSnapshot> {
-        self.0.node.store.read_snapshot().map_err(convert)
+    fn history(&self, change: Option<HistoryOptions>) -> Result<HistoryStatus> {
+        self.0.node.store.log.history(change).map_err(convert)
+    }
+    fn pin_snapshot(&self, at: Option<MakoTimestamp>) -> Result<backend::PinnedSnapshot> {
+        let store = &self.0.node.store;
+        let lease = match at {
+            Some(time) => store.read_snapshot_at(time),
+            None => store.read_snapshot(),
+        }
+        .map_err(convert)?;
+        Ok(backend::PinnedSnapshot {
+            boundary: *lease,
+            check: Arc::new(move || lease.check().map_err(convert)),
+        })
     }
 
     fn ready(&self) -> bool {
@@ -946,6 +960,7 @@ fn convert(error: w::Error) -> Error {
     let kind = match error.code {
         w::ErrorCode::Conflict | w::ErrorCode::Busy => ErrorKind::Busy,
         w::ErrorCode::RouteChanged => ErrorKind::TryAgain,
+        w::ErrorCode::SnapshotTooOld => ErrorKind::SnapshotTooOld,
         w::ErrorCode::Invalid | w::ErrorCode::Capacity => ErrorKind::InvalidArgument,
         w::ErrorCode::Unknown | w::ErrorCode::CommittedFailure => ErrorKind::UnknownCommit,
         w::ErrorCode::Corruption => return Error::new(ErrorKind::Corruption, error.message),

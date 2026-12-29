@@ -103,6 +103,20 @@ impl Head {
         if position != application.into() {
             return Err(corrupt("data and protocol applied positions disagree"));
         }
+        let history = data
+            .metadata(&[4])
+            .map_err(data_error)?
+            .map(|v| crate::history::Retained::decode(&v))
+            .transpose()
+            .map_err(corrupt)?;
+        if history.is_some() && position.index == 0 {
+            return Err(corrupt("history record without applied position"));
+        }
+        history
+            .unwrap_or_default()
+            .check(data.history_mark(), position.index, |index| {
+                receipt(data, index)
+            })?;
         Self::at(position, |index| receipt(data, index))
     }
 
@@ -168,12 +182,28 @@ pub(super) fn checkpoint(
     if data.identity().map_err(data_error)?.as_deref() != Some(identity) {
         return Err(corrupt("journal checkpoint schema identity mismatch"));
     }
+    let head = Head::read(&data)?;
     if let Some(selected) = selected {
+        let live = &selected.evidence;
+        if !crate::history::compatible(
+            live.position().map_err(data_error)?.index,
+            live.history_mark(),
+            position.index,
+            data.history_mark(),
+        ) || (live.history_mark() == data.history_mark()
+            && live.metadata(&[4]).map_err(data_error)?
+                != data.metadata(&[4]).map_err(data_error)?)
+        {
+            return Err(corrupt("journal history mismatch at checkpoint cutoff"));
+        }
         if let Some(staged) = selected.staged(position).map_err(data_error)? {
             if staged.identity().map_err(data_error)?.as_deref() != Some(identity)
                 || staged.initial_state_id().map_err(data_error)?
                     != data.initial_state_id().map_err(data_error)?
-                || Head::read(&staged)? != Head::read(&data)?
+                || Head::read(&staged)? != head
+                || staged.history_mark() != data.history_mark()
+                || staged.metadata(&[4]).map_err(data_error)?
+                    != data.metadata(&[4]).map_err(data_error)?
             {
                 return Err(corrupt("staged checkpoint history mismatch"));
             }
@@ -312,6 +342,7 @@ pub(super) fn bind(
     let journal = inspect_journal(mode, placement, seed, &id)?;
     let index = Index::from_metadata(application.metadata().map_err(engine)?, p, owner, sync)
         .map_err(corrupt)?;
+    index.check_history(application.history_mark())?;
     let lookup = |index_number| {
         index
             .fingerprints

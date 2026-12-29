@@ -139,7 +139,11 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
                 RocksBlobs::check_rows(&root.join(name), META, BlockLayout::Default)?;
             }
         } else if create && public.join("CURRENT").try_exists()? {
-            RocksBlobs::check_rows(&public, META, BlockLayout::Default)?;
+            check_seed_history(&RocksBlobs::inspect_rows(
+                &public,
+                META,
+                BlockLayout::Default,
+            )?)?;
         }
     }
     if create {
@@ -294,7 +298,7 @@ pub(crate) fn open(
         sync(&root)?;
         cut("moved");
     }
-    let native = Arc::new(RocksBlobs::open_rows(
+    let native = Arc::new(RocksBlobs::open_rows_with_filter::<crate::row::Collapsed>(
         &generation,
         META,
         durability(durable),
@@ -368,7 +372,22 @@ pub(crate) fn open(
         lock,
     })
 }
+// An unmanaged seed has no log or authenticated mark. Refuse a preexisting
+// native low before creating the controller, then recheck under the writer
+// lease before moving any files or recording ADOPTING.
+fn check_seed_history(native: &RocksBlobs) -> Result<()> {
+    for family in native.row_families(META) {
+        if native.history_low(&family)?.is_some() {
+            return Err(Error::InvalidCommand(
+                "cannot adopt a seed with an unowned history low",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_rows(native: &Arc<RocksBlobs>, tables: &[Table]) -> Result<()> {
+    check_seed_history(native)?;
     let snapshot = native.snapshot()?;
     for table in tables {
         crate::row::visit_seed(&snapshot, &table.name, |_, _| Ok(()))?;

@@ -412,17 +412,42 @@ fn scalar_timestamp_metadata_is_rejected_without_changing_user_rows() {
     }
 }
 
+fn inventory(path: &Path) -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> {
+    std::fs::read_dir(path)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (entry.file_name(), std::fs::read(entry.path()).unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn an_unmanaged_history_low_is_refused_without_moving_the_seed() {
+    for family in ["default", "orders"] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("seed");
+        let raw = native(&path, true);
+        raw.ensure_family("orders").unwrap();
+        seed(&raw, family, b"key", b"value");
+        raw.advance_history(family, MakoTimestamp::new(1, 0, 1).unwrap().to_be_bytes())
+            .unwrap();
+        drop(raw);
+        let before = inventory(&path);
+        let err = Database::open_distributed_with_tables(&path, 7, true, &schema())
+            .err()
+            .unwrap();
+        assert!(matches!(
+            err,
+            sto_rocksdb::Error::InvalidCommand("cannot adopt a seed with an unowned history low")
+        ));
+        assert_eq!(inventory(&path), before);
+        assert!(!sto_rocksdb::control_path(&path).exists());
+    }
+}
+
 #[test]
 fn bytewise_databases_are_refused_before_conversion() {
-    fn inventory(path: &Path) -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> {
-        std::fs::read_dir(path)
-            .unwrap()
-            .map(|entry| {
-                let entry = entry.unwrap();
-                (entry.file_name(), std::fs::read(entry.path()).unwrap())
-            })
-            .collect()
-    }
     for managed in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("old");

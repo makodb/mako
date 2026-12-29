@@ -106,6 +106,21 @@ impl ParticipantService {
                     let Some(store) = service.store.upgrade() else {
                         break;
                     };
+                    if let Some(Message::History { owner, change }) = &work.message {
+                        let status = if *owner == store.owner {
+                            store.log.history(*change)
+                        } else {
+                            Err(Error::new(
+                                ErrorCode::Invalid,
+                                "history request sent to another shard",
+                            ))
+                        };
+                        (work.respond)(Reply::History {
+                            owner: store.owner,
+                            status,
+                        });
+                        continue;
+                    }
                     let result = (|| {
                         store.health()?;
                         let status = store.log.replica_status(store.owner);
@@ -114,6 +129,17 @@ impl ParticipantService {
                         // This worker relies on the authoritative blocking
                         // health check above.
                         if !status.leader {
+                            // On the leader the participant lane must consume
+                            // the sequence even when the read has expired.
+                            if let Some(Message::Participant(Request {
+                                action:
+                                    Action::SnapshotGet { timestamp, .. }
+                                    | Action::SnapshotScanPage { timestamp, .. },
+                                ..
+                            })) = &work.message
+                            {
+                                store.check_snapshot_time(*timestamp)?;
+                            }
                             return Err(Error::new(
                                 ErrorCode::RouteChanged,
                                 "participant authority unavailable",
