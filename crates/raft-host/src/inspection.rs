@@ -2,6 +2,7 @@
 //! catalog and seed checks identical to normal host recovery while inspecting
 //! the committed prefix before opening either native database for writing.
 use crate::{
+    bootstrap_core::{self, Disk, Journal, Step},
     durable, membership_core::{self, Recovery}, snapshot, Config, HostError, JournalPlacement, StateMachine, LocalConfig, Membership, Position,
 };
 use raft_store::{
@@ -16,6 +17,7 @@ pub struct JournalBinding {
     storage: Binding,
     checked: Option<Verified>,
     allocated: Option<crate::NewGroup>,
+    pub(crate) step: Step,
 }
 
 impl JournalBinding {
@@ -24,6 +26,7 @@ impl JournalBinding {
             storage: Binding::fresh(database),
             checked: None,
             allocated: None,
+            step: Step::CreateJournal,
         }
     }
 
@@ -36,6 +39,11 @@ impl JournalBinding {
 
     pub fn database(&self) -> &[u8] {
         self.storage.database()
+    }
+
+    /// A checked lease is always reopened, never created (even at sequence 0).
+    pub fn creating(&self) -> bool {
+        self.step == Step::CreateJournal
     }
 
     pub(crate) fn split(
@@ -51,6 +59,8 @@ impl JournalBinding {
 pub struct JournalInspection {
     reader: Inspection,
     verified: Verified,
+    same_voters: bool,
+    step: Step,
 }
 
 pub(crate) struct Verified {
@@ -66,6 +76,16 @@ pub(crate) fn invalid(reason: impl ToString) -> io::Error {
 }
 
 impl JournalInspection {
+    /// Read-only check before reopening marked data without a selected
+    /// journal. Creation repeats it under the journal lease.
+    pub fn check_allocation(config: &Config, database: &[u8]) -> io::Result<()> {
+        durable::NewGroup::pending(config, Some(database), None).map(drop)
+    }
+
+    pub fn check_local_allocation(config: &LocalConfig, database: &[u8]) -> io::Result<()> {
+        Self::check_allocation(&config.as_raft(), database)
+    }
+
     pub fn local(
         config: &LocalConfig,
         placement: &JournalPlacement,
@@ -96,9 +116,74 @@ impl JournalInspection {
             ));
         }
         let verified = Verified::read(config, reader.state(), header.expect("resolved journal"))?;
+        if reader.sequence() == 0 {
+            durable::NewGroup::pending(config, Some(database), Some(&verified.header))?;
+        }
         verified.membership.check_open(config.node)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-        Ok(Self { reader, verified })
+        // Seed addresses can change while a founder is alone. The founding
+        // voter IDs and a joining server's role cannot change mid-creation.
+        let voters = &verified.header.bootstrap.voters;
+        let same_voters = voters.len() == config.peers.len()
+            && voters
+                .iter()
+                .all(|v| config.peers.iter().any(|p| p.id == v.id));
+        Ok(Self {
+            reader,
+            verified,
+            same_voters,
+            step: Step::Open,
+        })
+    }
+
+    /// Admit a paired application under both leases. Count the entire retained
+    /// range. Looking only at commit would allow an uncommitted suffix through.
+    pub fn plan_open(
+        &mut self,
+        marker: bool,
+        data: &[u8],
+        applied: u64,
+        direct: bool,
+    ) -> io::Result<()> {
+        let header = &self.verified.header;
+        if marker && (!self.same_voters || direct != header.direct_founder()) {
+            return Err(invalid(
+                "interrupted bootstrap has a different founding authority",
+            ));
+        }
+        let state = self.reader.state();
+        let first = state.entries.first();
+        let journal = Journal {
+            id: self.reader.database(),
+            sequence: self.reader.sequence(),
+            snapshot: state.snap_index != 0 || state.image.is_some(),
+            entries: state.entries.len(),
+            term: state.hard.term,
+            vote: state.hard.vote,
+            node: header.node,
+            commit: state.hard.commit,
+            first_term: first.map_or(0, |e| e.0),
+            first_noop: first.is_some_and(|e| e.1.as_slice() == [0]),
+        };
+        let step = bootstrap_core::decide(Disk {
+            marker,
+            data: Some(data),
+            applied,
+            direct,
+            journal: Some(journal),
+        });
+        match step {
+            Step::AppendFirst | Step::ApplyFirst | Step::Finish | Step::Open => {
+                self.step = step;
+                Ok(())
+            }
+            Step::Refuse if applied > state.hard.commit => {
+                Err(invalid("journal behind the applied data"))
+            }
+            _ => Err(invalid(
+                "journal does not match the database bootstrap state",
+            )),
+        }
     }
 
     pub fn initial_state(&self) -> [u8; 32] {
@@ -193,6 +278,7 @@ impl JournalInspection {
             storage: self.reader.into_binding(),
             checked: Some(self.verified),
             allocated: None,
+            step: self.step,
         }
     }
 }
@@ -301,8 +387,7 @@ impl Verified {
         if let Some(image) = &self.image {
             let expected = image.reference.position;
             if applied.index <= expected.index {
-                machine.validate_origin(&image.directory, expected, self.origin)
-                    .map_err(HostError::Corruption)?;
+                machine.recovery_origin(&image.directory, expected, self.origin)?;
                 machine.restore_checkpoint(&image.directory, expected)?;
                 applied = machine.recovery_position()?;
                 if applied != expected {

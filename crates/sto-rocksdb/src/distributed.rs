@@ -98,10 +98,20 @@ impl Database {
         })
     }
 
+    pub fn bootstrap_pending(&self) -> Result<bool> {
+        crate::directory::pending(&self.root)
+    }
+
     pub fn complete_bootstrap(&self) -> Result<()> {
-        if self.root.join("ADOPTING").exists() {
+        if self.bootstrap_pending()? {
+            if !self.sync_writes {
+                self.rocks().native.flush()?;
+            }
+            crate::directory::cut("before-remove");
             std::fs::remove_file(self.root.join("ADOPTING"))?;
+            crate::directory::cut("removed");
             std::fs::File::open(&self.root)?.sync_all()?;
+            crate::directory::cut("finished");
         }
         Ok(())
     }
@@ -119,18 +129,27 @@ impl Database {
         self.ensure_distributed()?;
         let rocks = self.rocks();
         match rocks.get(IDENTITY)? {
-            Some(old) if old != identity => Err(Error::Corruption(
-                "distributed schema identity mismatch".into(),
-            )),
-            Some(_) => Ok(()),
+            Some(old) if old != identity => {
+                return Err(Error::Corruption(
+                    "distributed schema identity mismatch".into(),
+                ))
+            }
+            Some(_) => {}
             None => {
                 rocks.write_batch(&[BlobOp::Put {
                     key: IDENTITY,
                     val: identity,
                 }])?;
-                Ok(())
+                crate::directory::cut("schema");
             }
         }
+        // Once the bound journal exists, its schema must already be
+        // durable, including on retry after a visible asynchronous write.
+        if !self.sync_writes && self.bootstrap_pending()? {
+            rocks.native.flush()?;
+        }
+        crate::directory::cut("schema-ready");
+        Ok(())
     }
     pub fn distributed_identity(&self) -> Result<Option<Vec<u8>>> {
         self.ensure_distributed()?;

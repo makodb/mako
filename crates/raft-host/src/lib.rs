@@ -2,6 +2,7 @@
 //! Explicit async mode is a weak persistence experiment, never a durable quorum.
 //! Admission is not commitment. Only `Applied` is a successful write; losing
 //! leadership after an append yields `Unknown`, never an invented abort.
+pub mod bootstrap_core;
 mod durable;
 mod inspection;
 mod local;
@@ -46,6 +47,11 @@ pub struct Position {
 /// between durable Raft authority and publication of the application generation.
 pub trait StateMachine: Send + Sync + 'static {
     fn applied_position(&self) -> Result<Position, String>;
+    /// Publish a newly bound application before a second entry, address change
+    /// or election can be saved. The journal lease is held throughout.
+    fn complete_bootstrap(&self) -> Result<(), HostError> {
+        Ok(())
+    }
     /// Last recovery check before this host can admit work. A composite
     /// machine can now rule out any member ahead of the committed prefix.
     fn verify_recovered(&self, _committed: Position) -> Result<(), String> {
@@ -62,6 +68,17 @@ pub trait StateMachine: Send + Sync + 'static {
     /// or damaged generation through the host's startup thread.
     fn recovery_position(&self) -> Result<Position, HostError> {
         self.applied_position().map_err(HostError::Storage)
+    }
+    /// Applications that reread a checkpoint during recovery can distinguish
+    /// a failed read from a successfully read but mismatched origin.
+    fn recovery_origin(
+        &self,
+        path: &Path,
+        at: Position,
+        origin: [u8; 32],
+    ) -> Result<(), HostError> {
+        self.validate_origin(path, at, origin)
+            .map_err(HostError::Corruption)
     }
     fn restore_checkpoint(&self, path: &Path, at: Position) -> Result<(), HostError> {
         self.validate_checkpoint(path, at)

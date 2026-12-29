@@ -9,7 +9,12 @@ use raft_store::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{io::Read, path::PathBuf, sync::Arc};
+use std::{
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Immutable creation authority. The local data/journal ID and sync policy
 /// share this write batch, but are private to each physical replica.
@@ -46,21 +51,54 @@ pub(crate) struct Opened {
 }
 
 impl Opened {
+    // Only live startup retires the private allocation. By now the journal
+    // rename and its parent directories are durable under the same lease.
+    pub fn start(
+        cfg: &Config,
+        placement: &crate::JournalPlacement,
+        binding: Option<crate::JournalBinding>,
+    ) -> io::Result<Self> {
+        let opened = Self::open(cfg, placement, binding)?;
+        if opened.log.journal.sequence == 0 && opened.checked.header.founder.is_some() {
+            let path = allocation_path(&cfg.directory.canonicalize()?)?;
+            if path.try_exists()? {
+                fs::remove_file(&path)?;
+                crate::runtime::crash_point(cfg, "bootstrap.allocation-removed");
+            }
+            sync_parent(&path)?;
+        }
+        Ok(opened)
+    }
+
     pub fn open(
         cfg: &Config,
         placement: &crate::JournalPlacement,
         binding: Option<crate::JournalBinding>,
     ) -> std::io::Result<Self> {
         let (binding, verified, mut allocated) = crate::JournalBinding::split(binding);
+        let database = binding.as_ref().filter(|_| verified.is_none()).map(|b| b.database().to_owned());
         let mut header = None;
+        let mut allocation_error = None;
         let log = RocksLog::open_bound(
             &cfg.directory, cfg.create, cfg.sync_writes, placement, binding, |saved| {
+                // This callback holds the journal lease. A shared catalog
+                // already recorded its allocation in GROUP.creating.
+                if saved.is_none() && allocated.is_none() {
+                    allocated = NewGroup::reserve(cfg, database.as_deref()).map_err(|error| {
+                        let why = error.to_string();
+                        allocation_error = Some(error);
+                        why
+                    })?;
+                }
                 let (id, bytes, resolved) = resolve(cfg, saved, allocated.take())?;
                 header = Some(resolved);
                 Ok((id, bytes))
             },
-        )?;
+        ).map_err(|error| allocation_error.unwrap_or(error))?;
         let header = header.expect("journal has resolved authority");
+        if log.journal.sequence == 0 && verified.is_none() {
+            NewGroup::pending(cfg, database.as_deref(), Some(&header))?;
+        }
         let checked = match verified {
             Some(checked) if checked.header == header => checked,
             Some(_) => return Err(crate::inspection::invalid("journal header changed during open")),
@@ -256,11 +294,104 @@ impl Disk {
         self.log.journal.flush()
     }
 }
+fn allocation_path(journal: &Path) -> io::Result<PathBuf> {
+    let name = journal.file_name().ok_or_else(|| crate::inspection::invalid("missing journal name"))?;
+    Ok(journal.with_file_name(format!(".{}.allocating", name.to_string_lossy())))
+}
+
+fn sync_parent(path: &Path) -> io::Result<()> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    fs::File::open(parent)?.sync_all()
+}
+
 /// A shared database catalog needs the group ID before it can compute its
 /// initial state. Allocate once and consume the allocation at journal creation.
-pub struct NewGroup(u64);
+pub struct NewGroup {
+    id: u64,
+    journal: Option<PathBuf>,
+}
 
 impl NewGroup {
+    fn record(
+        id: u64,
+        setting: &Founder,
+        cfg: &Config,
+        database: Option<&[u8]>,
+    ) -> io::Result<Vec<u8>> {
+        let mut bytes = id.to_be_bytes().to_vec();
+        bytes.extend(Sha256::digest(crate::wire::encode(&(
+            id, setting, cfg.node, cfg.initial_state, cfg.sync_writes, database,
+        )).map_err(crate::inspection::invalid)?));
+        Ok(bytes)
+    }
+
+    // Before rename the setting comes from the opener. Afterwards it must
+    // match the immutable header, including when reopened by actual group ID.
+    pub(crate) fn pending(
+        cfg: &Config,
+        database: Option<&[u8]>,
+        selected: Option<&Header>,
+    ) -> io::Result<Option<Self>> {
+        use crate::inspection::invalid;
+        let path = match selected {
+            Some(_) => allocation_path(&cfg.directory.canonicalize()?)?,
+            None => allocation_path(&cfg.directory)?,
+        };
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+            Ok(m) if !m.is_file() || m.len() != 40 => {
+                return Err(invalid("invalid pending founder allocation"));
+            }
+            Ok(_) => {}
+        }
+        let mut bytes = [0; 40];
+        fs::File::open(&path)?.read_exact(&mut bytes)?;
+        let id = u64::from_be_bytes(bytes[..8].try_into().unwrap());
+        let setting = match selected {
+            Some(header) if header.group == id => header.founder.clone(),
+            None if cfg.peers.len() == 1 && cfg.peers[0].id == cfg.node => Some(Founder::setting(cfg)),
+            _ => None,
+        }.ok_or_else(|| invalid("pending founder allocation has a different group or role"))?;
+        if id == 0 || Self::record(id, &setting, cfg, database)? != bytes {
+            return Err(invalid("pending founder allocation does not match this bootstrap"));
+        }
+        Ok(Some(Self { id, journal: Some(cfg.directory.clone()) }))
+    }
+
+    // The native stage is disposable up to the log rename. Keep the
+    // founder ID outside it, pinned to this bootstrap and data binding.
+    // The first published address pair is owned by the journal header.
+    fn reserve(cfg: &Config, database: Option<&[u8]>) -> io::Result<Option<Self>> {
+        let group = if let Some(saved) = Self::pending(cfg, database, None)? {
+            saved
+        } else {
+            let membership = Membership::bootstrap(cfg.peers.clone()).map_err(crate::inspection::invalid)?;
+            if !membership.original(cfg.node) {
+                return Ok(None);
+            }
+            let path = allocation_path(&cfg.directory)?;
+            let temp = path.with_extension("allocating.next");
+            if temp.try_exists()? {
+                fs::remove_file(&temp)?;
+            }
+            let group = Self::allocate()?;
+            let mut file = fs::File::create_new(&temp)?;
+            file.write_all(&Self::record(group.id, &Founder::setting(cfg), cfg, database)?)?;
+            file.sync_all()?;
+            crate::runtime::crash_point(cfg, "bootstrap.allocation-file");
+            fs::rename(&temp, &path)?;
+            crate::runtime::crash_point(cfg, "bootstrap.allocation-renamed");
+            group
+        };
+        // The log parent may itself have just been created.
+        for parent in std::path::absolute(&cfg.directory)?.ancestors().skip(1) {
+            fs::File::open(parent)?.sync_all()?;
+        }
+        crate::runtime::crash_point(cfg, "bootstrap.allocated");
+        Ok(Some(group))
+    }
+
     pub fn allocate() -> std::io::Result<Self> {
         let mut random = std::fs::File::open("/dev/urandom")?;
         loop {
@@ -268,13 +399,25 @@ impl NewGroup {
             random.read_exact(&mut bytes)?;
             let id = u64::from_be_bytes(bytes);
             if id != 0 {
-                return Ok(Self(id));
+                return Ok(Self { id, journal: None });
             }
         }
     }
 
     pub fn id(&self) -> u64 {
-        self.0
+        self.id
+    }
+
+    /// The shared catalog owner has verified the intent under the root
+    /// lease. Its allocation can only finish that same journal.
+    pub fn from_intent(root: &std::path::Path) -> std::io::Result<Self> {
+        let mut bytes = [0; 8];
+        std::fs::File::open(root.join("GROUP.creating"))?.read_exact(&mut bytes)?;
+        let id = u64::from_be_bytes(bytes);
+        if id == 0 {
+            return Err(crate::inspection::invalid("missing pending group ID"));
+        }
+        Ok(Self { id, journal: Some(root.join("log")) })
     }
 }
 
@@ -304,6 +447,9 @@ fn resolve(
                 Some(group) => group,
                 None => NewGroup::allocate().map_err(|e| e.to_string())?,
             };
+            if id.journal.as_ref().is_some_and(|path| *path != cfg.directory) {
+                return Err("pending group belongs to a different journal".into());
+            }
             (id.id(), Some(Founder::setting(cfg)))
         } else {
             if cfg.group == 0 || cfg.namespace.is_some() || allocated.is_some() {
@@ -341,6 +487,10 @@ fn resolve(
 }
 
 impl Header {
+    pub(crate) fn direct_founder(&self) -> bool {
+        self.founder.as_ref().is_some_and(|f| f.namespace.is_some())
+    }
+
     pub(crate) fn authority(&self) -> Result<(Identity, Vec<u8>), String> {
         let bytes = crate::wire::encode(self)?;
         let digest = Sha256::digest(&bytes);

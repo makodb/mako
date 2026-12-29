@@ -12,7 +12,7 @@ rocksdb-engine = ["dep:mako-runtime", "dep:mako-storage-api", "dep:serde_json", 
 masstree-engine = ["rocksdb-engine", "mako-runtime/masstree-engine"]
 s3-sim = ["rocksdb-engine", "mako-runtime/s3-sim"]
 # Upstream file-format fixtures belong only to concrete integration tests.
-native-fixtures = ["rocksdb-engine", "dep:rocksdb"]
+native-fixtures = ["rocksdb-engine", "dep:rocksdb", "mako-runtime/adoption-test-hooks"]
 
 [dependencies]
 sto-core = { path = "../sto-core", features = ["protocol"] }

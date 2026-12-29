@@ -29,6 +29,9 @@ use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 #[cfg(feature = "rocksdb-engine")]
 pub(crate) mod group;
 mod materialization;
+#[cfg(all(test, feature = "rocksdb-engine"))]
+#[path = "log_startup_tests.rs"]
+mod startup;
 #[path = "log_ownership.rs"]
 pub(crate) mod ownership;
 pub use materialization::Options as MaterializationOptions;
@@ -415,8 +418,12 @@ impl State {
             self.ensure(&gate)?;
             let Some(bytes) = bytes else {
                 let mut index = self.index.lock();
-                let fingerprint = index.ordered_fingerprint(p.into(), shared, entry)?;
-                let change = index.no_op(p.into(), fingerprint)?;
+                let fingerprint = index
+                    .ordered_fingerprint(p.into(), shared, entry)
+                    .map_err(ownership::corrupt)?;
+                let change = index
+                    .no_op(p.into(), fingerprint)
+                    .map_err(ownership::corrupt)?;
                 self.persist(&mut gate, index.position, &change)?;
                 index.publish(change);
                 return Ok(());
@@ -431,7 +438,9 @@ impl State {
             }
             if let Record::Prepare { rows, .. } = &command.record {
                 for row in rows {
-                    self.schema.key_for_log(row.table)?;
+                    self.schema
+                        .key_for_log(row.table)
+                        .map_err(ownership::corrupt)?;
                 }
             }
             let local = gate
@@ -444,13 +453,19 @@ impl State {
                 ));
             }
             let mut index = self.index.lock();
-            let change = index.journal(
-                p.into(),
-                index.ordered_fingerprint(p.into(), shared, entry)?,
-                self.owner,
-                self.durable_transactions,
-                &command.record,
-            )?;
+            // Client preflight is separate. A pure validation failure in a
+            // committed record cannot be fixed by retrying the disk read.
+            let change = index
+                .journal(
+                    p.into(),
+                    index
+                        .ordered_fingerprint(p.into(), shared, entry)
+                        .map_err(ownership::corrupt)?,
+                    self.owner,
+                    self.durable_transactions,
+                    &command.record,
+                )
+                .map_err(ownership::corrupt)?;
             self.persist(&mut gate, index.position, &change)?;
             if self.accelerated && !local && !change.rows.is_empty() {
                 self.replay.apply(change.rows.clone())?;
@@ -478,6 +493,15 @@ impl State {
     }
 }
 impl StateMachine for State {
+    fn complete_bootstrap(&self) -> std::result::Result<(), raft_host::HostError> {
+        // The accelerated application can still have its first receipt in RAM.
+        self.flush().map_err(ownership::application_error)?;
+        self.persistent
+            .complete_bootstrap()
+            .map_err(engine)
+            .map_err(ownership::application_error)
+    }
+
     fn applied_position(&self) -> std::result::Result<Position, String> {
         self.position().map_err(|error| error.to_string())
     }
@@ -498,8 +522,7 @@ impl StateMachine for State {
         path: &Path,
         p: Position,
     ) -> std::result::Result<(), raft_host::HostError> {
-        self.checkpoint_index(path, p)
-            .map_err(ownership::application_error)?;
+        // publish validates the staged index under the application gate.
         self.publish(path, p).map_err(ownership::application_error)
     }
     fn create_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
@@ -532,12 +555,37 @@ impl StateMachine for State {
             .map_err(|e| e.to_string())
     }
     fn validate_origin(
-        &self, path: &Path, p: Position, origin: [u8; 32],
+        &self,
+        path: &Path,
+        p: Position,
+        origin: [u8; 32],
     ) -> std::result::Result<(), String> {
-        let image = ownership::checkpoint(path, self.owner, self.durable_transactions, p, &self.identity, None)
-            .map_err(|e| e.to_string())?;
-        if image.initial_state_id().map_err(|e| e.to_string())? != origin {
-            return Err("application checkpoint baseline differs from Raft manifest".into());
+        self.recovery_origin(path, p, origin)
+            .map_err(|e| e.to_string())
+    }
+    fn recovery_origin(
+        &self,
+        path: &Path,
+        p: Position,
+        origin: [u8; 32],
+    ) -> std::result::Result<(), raft_host::HostError> {
+        let image = ownership::checkpoint(
+            path,
+            self.owner,
+            self.durable_transactions,
+            p,
+            &self.identity,
+            None,
+        )
+        .map_err(ownership::application_error)?;
+        let stored = image
+            .initial_state_id()
+            .map_err(ownership::data_error)
+            .map_err(ownership::application_error)?;
+        if stored != origin {
+            return Err(raft_host::HostError::Corruption(
+                "application checkpoint baseline differs from Raft manifest".into(),
+            ));
         }
         Ok(())
     }
@@ -613,6 +661,7 @@ impl Driver {
         Ok(match config {
             Mode::Raft(mut config) => {
                 config.initial_state = initial_state;
+                config.create = binding.creating();
                 let driver = if config.group == 0 && config.namespace.is_some() {
                     Driver::Local(raft_host::LocalHost::start_singleton(
                         config, machine, placement, Some(binding),
@@ -626,6 +675,7 @@ impl Driver {
             }
             Mode::Local(mut config) => {
                 config.initial_state = initial_state;
+                config.create = binding.creating();
                 (
                     Driver::Local(
                         raft_host::LocalHost::start_bound(
@@ -783,6 +833,9 @@ impl<C: Into<Mode>> Log<C> {
         backing: Option<Backing>,
         limits: MaterializationOptions,
     ) -> Result<()> {
+        // Serialize installation of the binding and the Store's Raft handle.
+        // A failed attempt must leave both slots available to the caller.
+        let _opening = self.admission.write();
         if self.binding.get().is_some() {
             return Err(storage("transaction log already started"));
         }
@@ -855,18 +908,14 @@ impl<C: Into<Mode>> Log<C> {
             &self.placement,
             binding,
         )?;
-        if let Some(host) = host.raft() {
-            store
-                .raft
-                .set(host.clone())
-                .map_err(|_| storage("Raft control already attached"))?;
-        }
+        // Keep the only driver handle local until every fallible startup
+        // check is done. On error its last drop joins the group thread and
+        // closes the journal, even when the caller retains the Store.
         let application = &state.persistent;
-        if let Err(error) = application.complete_bootstrap() {
-            host.shutdown();
-            return Err(engine(error));
-        }
-        let materialized = application.position().map_err(engine)?.index;
+        let position = application.position();
+        #[cfg(all(test, feature = "rocksdb-engine"))]
+        let position = startup::position(position);
+        let materialized = position.map_err(engine)?.index;
         let status = host.status();
         if sto_core::protocol::verified::recovery::materialized_replay(
             materialized,
@@ -883,6 +932,12 @@ impl<C: Into<Mode>> Log<C> {
         } else {
             None
         };
+        if let Some(host) = host.raft() {
+            store
+                .raft
+                .set(host.clone())
+                .map_err(|_| storage("Raft control already attached"))?;
+        }
         self.binding
             .set(Binding {
                 host,

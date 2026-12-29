@@ -306,6 +306,95 @@ fn cloud_apps(root: &Path) -> Vec<ApplicationOptions> {
 
 #[cfg(feature = "s3-sim")]
 #[test]
+fn interrupted_group_creation_resumes_tiered_log_or_refuses_dirty_writer() {
+    use std::os::unix::process::ExitStatusExt;
+    const CHILD: &str = "MAKO_GROUP_BOOTSTRAP_ROOT";
+    let open = |root: &Path, cloud: bool| {
+        let mut opts = options(root, true);
+        if cloud {
+            DatabaseGroup::open(opts, cloud_apps(root))
+        } else {
+            opts.journal = simulator(root);
+            DatabaseGroup::open(opts, catalog())
+        }
+    };
+    if let Some(path) = std::env::var_os(CHILD) {
+        open(
+            Path::new(&path),
+            std::env::var_os("MAKO_CLOUD_WRITER").is_some(),
+        )
+        .unwrap();
+        panic!("bootstrap cut missed");
+    }
+    for cloud in [false, true] {
+        let dir = Directory::new();
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "interrupted_group_creation_resumes_tiered_log_or_refuses_dirty_writer",
+                "--nocapture",
+            ])
+            .env(CHILD, &dir.0);
+        let stop = |child: &mut Command, point: &str| {
+            let result = child.env("MAKO_RAFT_CRASH", point).output().unwrap();
+            assert_eq!(
+                result.status.signal(),
+                Some(libc::SIGKILL),
+                "{point}: {result:?}"
+            );
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                stderr.contains(&format!("crash {}", point.split(':').next().unwrap())),
+                "{stderr}"
+            );
+        };
+        if cloud {
+            child.env("MAKO_CLOUD_WRITER", "1");
+        } else {
+            // Both the namespace binding and FORMAT use a synced rename.
+            // A stop anywhere here must leave the whole journal private.
+            for nth in 1..=2 {
+                for step in ["created", "written", "file", "renamed", "directory"] {
+                    stop(&mut child, &format!("bootstrap.placement-{step}:{nth}"));
+                    assert!(dir.0.join("GROUP.creating").is_file());
+                    assert!(!dir.0.join("log").exists());
+                }
+            }
+        }
+        stop(&mut child, "bootstrap.opened");
+        let intent = dir.0.join("GROUP.creating");
+        let before = fs::read(&intent).unwrap();
+        let journal = dir.0.join("log/base/IDENTITY");
+        let identity = fs::read(&journal).unwrap();
+        if cloud {
+            let error = open(&dir.0, true).err().unwrap();
+            assert!(
+                error.to_string().contains("cloud writer not clean"),
+                "{error}"
+            );
+            assert_eq!(fs::read(intent).unwrap(), before);
+            assert!(!dir.0.join("GROUP").exists());
+            for id in [22, 33] {
+                let path = control(&dir.0, id).join(generation(&dir.0, id));
+                assert!(path.with_extension("dirty").exists());
+            }
+        } else {
+            let group = open(&dir.0, false).unwrap();
+            assert!(!intent.exists() && dir.0.join("GROUP").exists());
+            write(&group.database(22).unwrap(), b"survived");
+            drop(group);
+            let mut opts = options(&dir.0, false);
+            opts.journal = simulator(&dir.0);
+            let group = DatabaseGroup::open(opts, catalog()).unwrap();
+            verify(&group.database(22).unwrap(), Some(b"survived"), b"survived");
+        }
+        assert_eq!(fs::read(journal).unwrap(), identity);
+    }
+}
+
+#[cfg(feature = "s3-sim")]
+#[test]
 fn application_placements_are_independent_of_each_other_and_the_journal() {
     let dir = Directory::new();
     let apps = cloud_apps(&dir.0);

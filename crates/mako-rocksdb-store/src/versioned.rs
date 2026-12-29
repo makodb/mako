@@ -4,6 +4,8 @@ use super::*;
 use std::cmp::Ordering;
 
 pub type Timestamp = [u8; 16];
+/// The creation intent and every generation must name this same row ordering.
+pub const COMPARATOR_NAME: &str = "mako.Hlc128BE.v1";
 const WIDTH: usize = size_of::<Timestamp>();
 
 fn parts(key: &[u8]) -> (&[u8], &[u8]) {
@@ -42,7 +44,7 @@ fn row_options(layout: BlockLayout) -> Result<Options, BlobError> {
     // histories reseek early instead of walking every old timestamp.
     rows.set_max_sequential_skip_in_iterations(4);
     rows.set_comparator_with_ts(
-        "mako.Hlc128BE.v1",
+        COMPARATOR_NAME,
         WIDTH,
         Box::new(compare),
         Box::new(<[u8]>::cmp),

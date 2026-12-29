@@ -249,6 +249,92 @@ Raft consensus, RocksDB atomicity and their recovery are component obligations.
 The upper tests supply journals that can acknowledge, refuse, persist before a
 lost reply, or crash and restore owned bytes. They do not simulate consensus.
 
+### Interrupted creation of a bound journal
+
+`raft-host/src/bootstrap_core.rs::decide` is the executable admission policy.
+The caller supplies evidence under the data and journal leases, after checking
+the format, schema, placement, origin and founding server. The caller also
+checks the applied term and fingerprints before handing those leases to writers.
+An absent selector means the generation is private. A selected generation must
+have its original data ID. Only explicit creation can start without a marker.
+
+| Durable observation | Next action |
+| --- | --- |
+| No selected data, journal or receipt | Start the marker or continue the marked import |
+| Marked data at zero, no journal | Create a private journal bound to the data ID |
+| Matching, pristine journal and marker | Append the founding no-op for a direct singleton, or finish the empty journal for a Raft voter or learner |
+| Matching direct journal with only the founding no-op and marker | Apply once if still at zero, then finish |
+| Both IDs match and the marker is gone | Use ordinary recovery, including the membership and history checks |
+| Foreign or missing authority, impossible position, or any other marked journal | Refuse before opening either existing store for writing |
+
+The pristine journal has zero sequence, term, commit and entries, no vote and
+no snapshot. The founding record is sequence one, term one, a vote for this
+server, commit one and exactly one term-one entry containing the single byte
+zero. Count the uncommitted suffix too. A direct singleton cannot reopen an
+unmarked pristine journal. A joining learner can finish creation at zero and
+still wait for its first snapshot.
+
+The storage adapters implement these publications in order.
+
+1. Make the controller reachable and lock it. Validate a stopped native source
+   before moving it. Write, sync and rename `ADOPTING.next` to `ADOPTING`, then
+   sync the controller. Move the source to `generation-0`, sync the new
+   parent and then the old parent, or create the generation and sync its parent.
+2. Keep the timestamped seed rows in place. Initialize the bytewise metadata
+   family, catalog, counts and baseline. Both the intent and the format record
+   include the row comparator name `mako.Hlc128BE.v1`. A single batch publishes
+   the data ID, format, position zero, generation and applicable profile.
+   A retry checks that batch before repeating any catalog work. A format
+   without its ID or an ID without its format is corruption.
+   Sync before selecting the generation
+   through `CURRENT.next`, its file sync, rename and directory sync. Publish
+   the relative public link and sync its parent. Bind the distributed schema.
+3. Under the journal lease, a sole founder without a shared catalog saves
+   its random group ID in `.log.allocating` by file sync, rename and parent
+   sync. It pins the startup setting, server, seed, durability and any data
+   binding. Initial quorums and learners use their assigned group ID.
+   Build `.log.creating` with images and a native base. Its first batch
+   includes the identical data ID, group ID, server, membership and empty
+   hard state. Flush, publish the format, sync the staged directory, rename
+   to `log` and sync the journal and its ancestors. A retry may replace the
+   private stage while retaining the allocation. Check any surviving
+   allocation against the selected header, unlink it and sync the parent
+   before proceeding. The unbound manager log follows the same ordering.
+4. A direct founder saves the vote, no-op and commit atomically before applying
+   its receipt. Flush buffered application effects before unlinking `ADOPTING`
+   and syncing the controller. Only after completion may a founder persist a
+   changed address, or a Raft driver begin ordinary operation.
+
+For a shared journal, first rename a synced `GROUP.next` to `GROUP.creating`
+and sync the root under the group lock. The intent pins the actual group ID,
+catalog, startup setting, voter IDs, server and placements. Each member
+follows the data steps. Check all member intents before opening a writer.
+The journal binds the ordered map of IDs. The lowest logical ID gets the
+control receipt. Replace the intent with a synced seal containing the
+journal's native identity digest and every data ID, then clear member markers
+one at a time. Rename the seal to `GROUP` and sync its parent. On retry a seal
+requires the pinned journal even if no member markers remain.
+
+A simulated data import chooses a private namespace and checks the copy on
+cold reopen before publishing `CURRENT`. A stop before selection can leave
+unreferenced objects. A retry uses a fresh namespace. After selection an
+unclean writer fence requires explicit recovery. A new tiered journal syncs
+and renames both `JOURNAL-S3` and `FORMAT` inside its private directory.
+
+The proof in `raft-host/verification/bootstrap_proofs.rs` allows every atomic
+publication to survive or be lost. Interrupted private work repeats the same
+observation. Saving a founder allocation and rebuilding a private stage
+both leave the policy's observation unchanged. The filesystem adapter
+checks the ID across these steps. The proof covers any finite sequence of stops and completion
+within six surviving publications, assuming successful I/O eventually resumes.
+Bootstrap leaves established stores and refused observations unchanged through
+any number of retries. Ordinary post-bootstrap writes are outside that claim.
+The adapters assume exclusive leases, a stopped importer source, stable IDs,
+atomic same-filesystem rename, truthful file and directory syncs, and ordered,
+atomic RocksDB recovery batches. The proof excludes torn native records,
+out-of-band changes, unavailable storage and permanent loss of progress.
+The age of a marker alone never authorizes replay of later entries.
+
 ## Message delivery
 
 Transport exchanges owned, bounded messages with configured peers. Delivery may
@@ -314,6 +400,7 @@ and 2PC proofs continue to cover protocol policy; the facade adds no new protoco
 | Serializability composition | Frozen reads/writes and row/predicate storage contract | Exhaustive small histories with independent serial-order oracle; focused native write-skew tests |
 | Prepared physical lifetime | Runtime `prepared.rs`, `receiver.rs`, owned native API | Native listener teardown, late message, migration pin, restart and saved-decision regressions |
 | Authoritative journal and replay | Runtime `log.rs`, `log/materialization.rs` | Separate RocksDB and Raft checks; native checkpoint, restart, prepared failover and receipt recovery |
+| Resumable creation | `raft-host/src/bootstrap_core.rs`, runtime `log_ownership.rs`, `node/group.rs`, MongoDB `storage/backend/raft.rs` | Verus restart induction, negative controls and real process stops in `mako-rocksdb/tests/journal/bootstrap.rs` |
 | Delivery and discovery | `remote.rs`, gateway SDK, runtime `rpc.rs` | Deterministic delivery faults and separate real SRPC/runtime tests |
 | Sharding/migration effects | Existing protocol actors, storage host and native migration adapter | Production Verus proofs, semantic controls, ordered byte/absence oracles and native migration tests |
 

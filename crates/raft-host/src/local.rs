@@ -104,29 +104,58 @@ impl LocalHost {
         placement: &crate::JournalPlacement,
         binding: Option<crate::JournalBinding>,
     ) -> Result<Self, HostError> {
+        use crate::bootstrap_core::Step;
         if cfg.group != 0 || cfg.namespace.is_none() || cfg.peers.len() != 1
             || cfg.peers[0].id != cfg.node
         {
             return Err(HostError::Unavailable("expected a single founding voter".into()));
         }
-        let mut opened = Opened::open(&cfg, placement, binding)?;
+        let step = binding.as_ref().map(|b| b.step);
+        let mut opened = Opened::start(&cfg, placement, binding)?;
         cfg.group = opened.checked.header.group;
         cfg.create = false;
         let node = cfg.node;
         opened.checked.membership.check_open(node).map_err(HostError::Unavailable)?;
-        if opened.log.journal.sequence == 0 && opened.checked.membership.original(node) {
+        // Unbound users (e.g. the manager) have no separate data authority.
+        // For a bound journal only the verified plan may append the first no-op.
+        if matches!(step, Some(Step::CreateJournal | Step::AppendFirst))
+            || step.is_none()
+                && opened.log.journal.sequence == 0
+                && opened.checked.membership.original(node)
+        {
             if machine.recovery_position()? != Position::default() {
                 return Err(HostError::Corruption("applied data exists without its command log".into()));
             }
             // A singleton has one vote and a quorum of one. Never reset this
             // vote to the no-vote sentinel on a subsequent direct write.
+            crate::runtime::crash_point(&cfg, "bootstrap.before-first");
             opened.log.journal.persist(Record {
                 hard: Some(Hard { term: 1, vote: node, commit: 1 }),
                 replace_from: Some(1),
                 entries: vec![(1, encode_command(None))],
                 ..Record::default()
             }).map_err(HostError::Storage)?;
+            crate::runtime::crash_point(&cfg, "bootstrap.first");
         }
+        let bootstrapped = if matches!(
+            step,
+            Some(Step::CreateJournal | Step::AppendFirst | Step::ApplyFirst | Step::Finish)
+        ) {
+            // Even a weak-durability database must never publish a receipt
+            // ahead of its founding vote. Repeat this barrier on resume.
+            if !cfg.sync_writes {
+                opened.log.journal.flush().map_err(HostError::Storage)?;
+                crate::runtime::crash_point(&cfg, "bootstrap.first-flushed");
+            }
+            let applied = opened
+                .checked
+                .replay(&opened.log.journal.state, &*machine)?;
+            crate::runtime::crash_point(&cfg, "bootstrap.applied");
+            machine.complete_bootstrap()?;
+            Some(applied)
+        } else {
+            None
+        };
         opened.readdress(&cfg)?;
         let membership = opened.checked.membership.clone();
         let state = &opened.log.journal.state;
@@ -135,7 +164,10 @@ impl LocalHost {
             HostError::Corruption("missing committed entry".into()))?;
         let raft = OnceLock::new();
         let (direct, status) = if policy::direct(p, node, membership.unshared(node), term) {
-            let applied = opened.checked.replay(state, &*machine)?;
+            let applied = match bootstrapped {
+                Some(applied) if applied.index == p.commit => applied,
+                _ => opened.checked.replay(state, &*machine)?,
+            };
             collect_artifacts(
                 &cfg.directory,
                 state.image.as_deref(),

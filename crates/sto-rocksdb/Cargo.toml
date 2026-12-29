@@ -8,7 +8,7 @@ publish = false
 [features]
 s3-sim = ["mako-rocksdb-store/s3-sim", "dep:tempfile"]
 default = []
-test-hooks = []
+test-hooks = ["mako-rocksdb-store/test-hooks"]
 
 [dependencies]
 sto-core = { path = "../sto-core", default-features = false, features = ["distributed"] }

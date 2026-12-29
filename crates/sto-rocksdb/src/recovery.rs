@@ -1,7 +1,7 @@
 //! Read-only recovery evidence under the same controller lease as the writer.
 //! The journal must be checked before a writable native open or link repair.
 //! The sole preflight creation allowed on reopen is a missing empty LOCK.
-pub use crate::directory::lock_controller;
+pub use crate::directory::{check_unpublished, lock_controller};
 use crate::{
     database::{entry_key, format_bytes, read_position, FORMAT},
     directory::{self, Directory, Placement},
@@ -185,6 +185,26 @@ pub struct Inspection {
 }
 
 impl Inspection {
+    pub fn bootstrap_pending(&self) -> Result<bool> {
+        directory::pending(&self.directory.root)
+    }
+
+    /// Validate the complete creation intent while all related stores are
+    /// still read-only. Tables are supplied in the same ID order as reopen.
+    pub fn check_bootstrap(&self, tables: Option<&[Table]>) -> Result<bool> {
+        if !self.bootstrap_pending()? {
+            return Ok(false);
+        }
+        directory::check_adoption(
+            &self.directory.root,
+            self.group,
+            self.sync,
+            self.native.is_none(),
+            tables,
+        )?;
+        Ok(true)
+    }
+
     pub fn open(path: &Path, group: u64, sync: bool, placement: &Placement) -> Result<Self> {
         Self::inspect(path, group, sync, placement, None)
     }
@@ -224,6 +244,12 @@ impl Inspection {
                     ));
                 }
                 let scope = base.child(&name).map_err(Error::Corruption)?;
+                if !fs::symlink_metadata(path.with_extension("lease"))
+                    .map_err(Error::required)?
+                    .is_file()
+                {
+                    return Err(Error::Corruption("invalid cloud generation lease".into()));
+                }
                 if path.with_extension("retired").try_exists()?
                     || fs::read_to_string(path.with_extension("location"))
                         .map_err(Error::required)?

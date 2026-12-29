@@ -1292,7 +1292,14 @@ fn stops_across_direct_add_and_election_preserve_the_same_log() {
 
 #[test]
 fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
-    for point in ["snapshot.receiving", "snapshot.partial", "snapshot.staged", "snapshot.authority", "snapshot.published"] {
+    for point in [
+        "bootstrap.empty",
+        "snapshot.receiving",
+        "snapshot.partial",
+        "snapshot.staged",
+        "snapshot.authority",
+        "snapshot.published",
+    ] {
         let root = Directory::new();
         seed(&root.path(1), &[(b"original", point.as_bytes())]);
         let first = DB::open_default(root.path(1)).unwrap();

@@ -1733,6 +1733,30 @@ fn a_lone_founder_moves_before_and_after_a_checkpoint_and_keeps_the_direct_write
 }
 
 #[test]
+fn missing_parent_during_log_creation_is_retryable_but_missing_format_is_damage() {
+    use raft_host::{HostError, LocalConfig, LocalHost};
+    let root = Directory::new();
+    let mut config = LocalConfig {
+        initial_state: [0; 32],
+        group: 71,
+        directory: root.0.join("log"),
+        create: true,
+        sync_writes: true,
+    };
+    let machine = Machine::open(root.0.join("rows"));
+    let lease = root.0.join(".log.lock");
+    std::os::unix::fs::symlink("unavailable/lock", &lease).unwrap();
+    let open = |config| LocalHost::start(config, machine.clone());
+    assert!(matches!(open(config.clone()), Err(HostError::Storage(_))));
+    assert!(!config.directory.exists());
+    fs::remove_file(lease).unwrap();
+    drop(open(config.clone()).unwrap());
+    config.create = false;
+    fs::remove_file(config.directory.join("FORMAT")).unwrap();
+    assert!(matches!(open(config), Err(HostError::Corruption(_))));
+}
+
+#[test]
 fn local_log_rejects_a_different_initial_application_state() {
     use raft_host::{LocalConfig, LocalHost};
     let root = Directory::new();

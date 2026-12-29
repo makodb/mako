@@ -8,7 +8,7 @@ use mako_sharding::{
     types::Status,
 };
 use parking_lot::Mutex;
-use raft_host::{Position, ProposalStatus, StateMachine};
+use raft_host::{HostError, OrderedEntry, Position, ProposalStatus, StateMachine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::Path, sync::Arc};
@@ -44,14 +44,14 @@ impl Machine {
         &self,
         path: &Path,
         position: Position,
-    ) -> std::result::Result<Image, String> {
-        let bytes = fs::read(path.join("manager.bin")).map_err(|e| e.to_string())?;
+    ) -> std::result::Result<Image, HostError> {
+        let bytes = fs::read(path.join("manager.bin"))?;
         if bytes.len() < 32 {
-            return Err("short manager checkpoint".into());
+            return Err(HostError::Corruption("short manager checkpoint".into()));
         }
         let (digest, body) = bytes.split_at(32);
         if Sha256::digest(body).as_slice() != digest {
-            return Err("manager checkpoint checksum".into());
+            return Err(HostError::Corruption("manager checkpoint checksum".into()));
         }
         // A checkpoint contains the accumulated catalog and receipt history;
         // its size is independent of the per-RPC/per-command size limit.
@@ -60,14 +60,36 @@ impl Machine {
             .with_limit(body.len() as u64)
             .reject_trailing_bytes()
             .deserialize(body)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| HostError::Corruption(e.to_string()))?;
         if image.identity != self.identity || image.position != position {
-            return Err("manager checkpoint identity/position mismatch".into());
+            return Err(HostError::Corruption(
+                "manager checkpoint identity/position mismatch".into(),
+            ));
         }
         Ok(image)
     }
 }
 impl StateMachine for Machine {
+    fn apply_ordered(
+        &self,
+        position: Position,
+        entry: OrderedEntry<'_>,
+    ) -> std::result::Result<(), HostError> {
+        // Decoding and applying metadata below is entirely in memory.
+        self.apply(position, entry.data())
+            .map_err(HostError::Corruption)
+    }
+
+    fn restore_checkpoint(
+        &self,
+        path: &Path,
+        position: Position,
+    ) -> std::result::Result<(), HostError> {
+        let image = self.checkpoint_image(path, position)?;
+        *self.state.lock() = image;
+        Ok(())
+    }
+
     fn applied_position(&self) -> std::result::Result<Position, String> {
         Ok(self.state.lock().position)
     }
@@ -140,15 +162,17 @@ impl StateMachine for Machine {
         path: &Path,
         position: Position,
     ) -> std::result::Result<(), String> {
-        self.checkpoint_image(path, position).map(|_| ())
+        self.checkpoint_image(path, position)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
     fn publish_checkpoint(
         &self,
         path: &Path,
         position: Position,
     ) -> std::result::Result<(), String> {
-        *self.state.lock() = self.checkpoint_image(path, position)?;
-        Ok(())
+        self.restore_checkpoint(path, position)
+            .map_err(|e| e.to_string())
     }
 }
 enum Host {
@@ -343,7 +367,13 @@ impl Log {
     }
 }
 fn host_error(e: raft_host::HostError) -> Error {
-    Error::new(ErrorCode::Transport, format!("manager log: {e}"))
+    let code = match e {
+        HostError::Corruption(_) => ErrorCode::Corruption,
+        HostError::Busy(_) => ErrorCode::Busy,
+        HostError::Storage(_) => ErrorCode::Fatal,
+        _ => ErrorCode::Transport,
+    };
+    Error::new(code, format!("manager log: {e}"))
 }
 struct Kv {
     log: Arc<Log>,
@@ -432,6 +462,68 @@ mod tests {
             replication: None,
         }
     }
+
+    #[test]
+    fn local_manager_resumes_its_own_founder_before_serving_metadata() {
+        use std::{os::unix::process::ExitStatusExt, process::Command};
+        const ROOT: &str = "MAKO_MANAGER_BOOTSTRAP_TEST";
+        let open = |root: &Path| {
+            let mut cfg = config(root);
+            cfg.create = !root.join("log").exists();
+            Log::start(&cfg).unwrap()
+        };
+        if let Some(path) = std::env::var_os(ROOT) {
+            let _log = open(Path::new(&path));
+            panic!("missed manager bootstrap stop");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let stop = |point| {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "manager::log::tests::local_manager_resumes_its_own_founder_before_serving_metadata", "--nocapture"])
+                .env(ROOT, root)
+                .env("RAFT_HOST_CRASH_POINT", point)
+                .output().unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.signal(), Some(libc::SIGABRT), "{stderr}");
+            assert!(stderr.contains(&format!("crash point {point}")), "{stderr}");
+        };
+        let allocation = root.join(".log.allocating");
+        stop("bootstrap.allocated");
+        let saved = fs::read(&allocation).unwrap();
+        let group = u64::from_be_bytes(saved[..8].try_into().unwrap());
+        assert_ne!(group, 0);
+        for point in [
+            "bootstrap.allocation-removed",
+            "bootstrap.before-first",
+            "bootstrap.first",
+        ] {
+            stop(point);
+            assert!(!allocation.exists());
+        }
+        for expected in [1, 2] {
+            let log = open(root);
+            let Host::Local(host) = &log.host else {
+                panic!("expected local manager")
+            };
+            let status = host.status();
+            assert_eq!((status.group, status.committed.index), (group, expected));
+            let mut metadata = log.metadata(1).unwrap();
+            if expected == 1 {
+                assert!(matches!(
+                    metadata.submit(vec![WriteOp {
+                        key: b"k".to_vec(),
+                        value: Some(b"v".to_vec()),
+                    }]),
+                    CommitResult::Committed
+                ));
+            } else {
+                assert!(matches!(metadata.read(b"k"), ReadResult::Found(v) if v == b"v"));
+            }
+            log.shutdown();
+        }
+    }
+
     #[test]
     fn manager_reports_the_journal_group_and_requires_an_id_for_a_quorum() {
         let root = tempfile::tempdir().unwrap();
@@ -598,8 +690,38 @@ mod tests {
             identity: b"foreign".to_vec(),
         };
         assert!(foreign.validate_checkpoint(&image, position).is_err());
+        let error = foreign.restore_checkpoint(&image, position).unwrap_err();
+        assert_eq!(host_error(error).code, ErrorCode::Corruption);
+        let file = image.join("manager.bin");
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[0] ^= 1;
+        fs::write(&file, bytes).unwrap();
+        assert!(matches!(log.machine.restore_checkpoint(&image, position),
+            Err(HostError::Corruption(reason)) if reason.contains("checksum")));
         fs::write(image.join("manager.bin"), b"damaged").unwrap();
         assert!(log.machine.validate_checkpoint(&image, position).is_err());
+        assert!(matches!(log.machine.restore_checkpoint(&image, position),
+            Err(HostError::Corruption(reason)) if reason.contains("short")));
+        fs::remove_file(&file).unwrap();
+        assert!(matches!(
+            log.machine.restore_checkpoint(&image, position),
+            Err(HostError::Corruption(_))
+        ));
+        fs::create_dir(&file).unwrap();
+        assert!(matches!(
+            log.machine.restore_checkpoint(&image, position),
+            Err(HostError::Storage(_))
+        ));
+        let next = Position {
+            index: position.index + 1,
+            ..position
+        };
+        assert!(matches!(
+            log.machine
+                .apply_ordered(next, OrderedEntry::local(Some(&[255]))),
+            Err(HostError::Corruption(_))
+        ));
+        assert_eq!(log.machine.applied_position().unwrap(), position);
         log.checkpoint().unwrap();
         drop(kv);
         log.shutdown();

@@ -1361,8 +1361,13 @@ No transactions run before publication. A process crash during the move,
 metadata scan or publication can resume with the same schema. Missing metadata
 on an established Mako database is corruption, never permission to adopt it again.
 Failed preflight leaves the original database retryable with corrected options.
-The runtime removes the bootstrap marker after establishing durable journal
-ownership. A later missing journal is an error.
+The creation marker and the database format both record the row comparator.
+After a stop, reopen with the same schema, durability and founding voters.
+A sole founder keeps its random group ID across retries. A shared database
+group records it in `GROUP.creating` before creating its members. Keep the
+whole directory together, including temporary creation records. Startup
+finishes the journal binding and clears the markers before an address
+change, an election or service. A later missing journal is an error.
 
 Checkpoint installation still replaces whole generations. The public native
 path is a relative symlink to the selected generation in a sibling control
@@ -1377,6 +1382,7 @@ filesystem, preserving its user records. For `DB::open_cf` at `/data/orders`:
   ADOPTING               retained until initial journal ownership is established
   generation-0/          native CURRENT, MANIFEST, SST and WAL files
   install-<index>-<term>/ installed native checkpoint, when needed
+  node/.log.allocating   founder ID while publishing the first journal
   node/log/              shared local or replicated journal
 ```
 

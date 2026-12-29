@@ -199,7 +199,15 @@ impl Store {
 
     pub(crate) fn open_group(path: &Path, config: raft_host::Config) -> Result<Arc<Self>> {
         let directory = path.join("member-local");
-        if !config.create
+        let documents = path.join("documents");
+        // The private store is initialized before the document marker. A
+        // repeat of that enrollment must also preserve the voter's local rows.
+        let resuming = !config.create
+            || sto_rocksdb::control_path(&documents)
+                .join("ADOPTING")
+                .try_exists()
+                .map_err(sto_rocksdb::Error::from)?;
+        if resuming
             && !directory
                 .join("CURRENT")
                 .try_exists()
@@ -211,7 +219,6 @@ impl Store {
                 "missing member-local/CURRENT, restore this voter's private store before reopening the group",
             ));
         }
-        let documents = path.join("documents");
         let inspected = backend::raft::inspect(&documents, &config)?;
         // Initialize this directory before starting Raft. A failed reopen
         // must not join the group with a silently empty local database.

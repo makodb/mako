@@ -40,12 +40,48 @@ fn sync(path: &Path) -> Result<()> {
     File::open(path)?.sync_all()?;
     Ok(())
 }
+fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = path.with_extension("next");
-    let mut file = File::create(&temporary)?;
+    if let Some(meta) = metadata(&temporary)? {
+        if !meta.is_file() {
+            return Err(Error::Corruption(
+                "foreign temporary publication file".into(),
+            ));
+        }
+        fs::remove_file(&temporary)?;
+    }
+    let mut file = File::create_new(&temporary)?;
+    let adopting = path.ends_with("ADOPTING");
+    cut(if adopting {
+        "marker-created"
+    } else {
+        "selector-created"
+    });
     file.write_all(bytes)?;
+    cut(if adopting {
+        "marker-written"
+    } else {
+        "selector-written"
+    });
     file.sync_all()?;
+    cut(if adopting {
+        "marker-file"
+    } else {
+        "selector-file"
+    });
     fs::rename(&temporary, path)?;
+    cut(if adopting {
+        "marker-renamed"
+    } else {
+        "selector-renamed"
+    });
     sync(path.parent().unwrap())
 }
 pub(crate) fn selector(root: &Path) -> Result<String> {
@@ -67,29 +103,32 @@ fn publish_link(root: &Path, public: &Path, name: &str) -> Result<()> {
             .ok_or(Error::InvalidState("database root name"))?,
     )
     .join(name);
-    if fs::read_link(public).ok().as_ref() == Some(&target) {
-        return Ok(());
-    }
-    if public
-        .symlink_metadata()
-        .is_ok_and(|m| !m.file_type().is_symlink())
-    {
-        return Err(Error::Corruption(
-            "native database path replaced by a directory/file".into(),
-        ));
+    if let Some(meta) = metadata(public)? {
+        if !meta.is_symlink() {
+            return Err(Error::Corruption(
+                "native database path replaced by a directory/file".into(),
+            ));
+        }
+        if fs::read_link(public)? == target {
+            return Ok(());
+        }
     }
     let mut tmp = public.as_os_str().to_owned();
     tmp.push(".mako-next");
     let tmp = PathBuf::from(tmp);
-    if let Ok(m) = tmp.symlink_metadata() {
+    if let Some(m) = metadata(&tmp)? {
         if !m.file_type().is_symlink() {
             return Err(Error::Corruption("foreign publication path".into()));
         }
         fs::remove_file(&tmp)?;
     }
     std::os::unix::fs::symlink(target, &tmp)?;
+    cut("link-temp");
     fs::rename(&tmp, public)?;
-    sync(public.parent().unwrap())
+    cut("link-renamed");
+    sync(public.parent().unwrap())?;
+    cut("link");
+    Ok(())
 }
 
 /// Transfer the very same lease from read-only inspection to the writer.
@@ -144,8 +183,10 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
     }
     if create {
         fs::create_dir_all(&root)?;
+        cut("controller-created");
     }
     let lock = lock_controller(&root)?;
+    cut("controller-locked");
     Ok(Directory {
         root,
         public,
@@ -154,51 +195,32 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
     })
 }
 
-pub(crate) fn open(
-    directory: Directory,
+pub(crate) fn pending(root: &Path) -> Result<bool> {
+    match metadata(&root.join("ADOPTING"))? {
+        Some(meta) if meta.is_file() => Ok(true),
+        Some(_) => Err(Error::Corruption("invalid adoption marker".into())),
+        None => Ok(false),
+    }
+}
+
+fn check_controller(entries: impl Iterator<Item = std::io::Result<fs::DirEntry>>) -> Result<()> {
+    for entry in entries {
+        let name = entry?.file_name();
+        if name != "LOCK" && name != "ADOPTING.next" {
+            return Err(Error::Corruption(
+                "unidentified database control directory".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn adoption_identity(
     group: u64,
     durable: bool,
     distributed: bool,
     tables: Option<&[Table]>,
-    block_layout: BlockLayout,
-    placement: &Placement,
-) -> Result<Opened> {
-    let Directory {
-        root,
-        public,
-        lock,
-        rebuild_id,
-    } = directory;
-    if root.join("CURRENT").try_exists()? {
-        let name = selector(&root)?;
-        let rocks = Arc::new(match placement {
-            Placement::Local if name.starts_with("s3-") => {
-                return Err(Error::InvalidState(
-                    "cloud generation requires its explicit placement",
-                ));
-            }
-            Placement::Local => {
-                Store::open_existing_strict(&root.join(&name), durability(durable), block_layout)?
-            }
-            #[cfg(feature = "s3-sim")]
-            Placement::Simulation(base) => {
-                Store::from_native(Arc::new(RocksBlobs::reopen_s3(&root, &name, base)?))?
-            }
-        });
-        publish_link(&root, &public, &name)?;
-        return Ok(Opened {
-            root,
-            public,
-            name,
-            rocks,
-            lock,
-        });
-    }
-    if !matches!(placement, Placement::Local) && public.symlink_metadata().is_ok() {
-        return Err(Error::InvalidState(
-            "cloud creation requires a fresh path or explicit rebuild",
-        ));
-    }
+) -> Result<Vec<u8>> {
     let mut identity = format_bytes(group, durable);
     identity.push(u8::from(distributed));
     if let Some(tables) = tables {
@@ -219,32 +241,168 @@ pub(crate) fn open(
             identity.extend_from_slice(table.name.as_bytes());
         }
     }
-    let pending = root.join("ADOPTING");
-    if !pending.exists()
-        && fs::read_dir(&root)?.any(|e| {
-            e.map_or(true, |e| {
-                e.file_name() != "LOCK" && e.file_name() != "ADOPTING.next"
-            })
-        })
-    {
-        return Err(Error::Corruption(
-            "unidentified database control directory".into(),
-        ));
-    }
-    if pending.exists() && fs::read(&pending)? != identity {
+    Ok(identity)
+}
+
+pub(crate) fn check_adoption(
+    root: &Path,
+    group: u64,
+    durable: bool,
+    distributed: bool,
+    tables: Option<&[Table]>,
+) -> Result<()> {
+    if fs::read(root.join("ADOPTING"))? != adoption_identity(group, durable, distributed, tables)? {
         return Err(Error::Corruption(
             "interrupted adoption identity mismatch".into(),
         ));
     }
+    Ok(())
+}
+
+// FORMAT, local ID, application profile and initial position are one batch.
+// Only the earlier catalog and seed-count writes can be repeated separately.
+// Do this before a writer can recover the WAL or publish the selector.
+fn check_private_generation(
+    generation: &Path,
+    group: u64,
+    durable: bool,
+    distributed: bool,
+    layout: BlockLayout,
+) -> Result<()> {
+    if !generation.join("CURRENT").try_exists()? {
+        return Ok(());
+    }
+    let native = RocksBlobs::inspect_rows(generation, META, layout)?;
+    if !native.has_family(META) {
+        return Ok(());
+    }
+    let db = Store::from_native(Arc::new(native))?;
+    let Some(format) = db.get(FORMAT)? else {
+        if db.get(crate::recovery::DATABASE_ID)?.is_some()
+            || db.get(APPLIED)?.is_some()
+            || db.get(GENERATION)?.is_some()
+            || db.get(crate::distributed::PROFILE)?.is_some()
+        {
+            return Err(Error::Corruption(
+                "incomplete database ID and format batch".into(),
+            ));
+        }
+        return Ok(());
+    };
+    crate::recovery::database_id(&db)?;
+    if format != format_bytes(group, durable)
+        || db.get(APPLIED)?.as_deref() != Some(&position_bytes(Default::default()))
+        || db.get(GENERATION)?.as_deref() != Some(&1u64.to_be_bytes())
+        || db.get(crate::distributed::PROFILE)?.as_deref()
+            != distributed.then_some(crate::distributed::PROFILE_VALUE)
+    {
+        return Err(Error::Corruption(
+            "invalid private generation format or position".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Preflight synchronous creation before opening a sibling store for writing.
+/// A shared runtime member supplies its distributed schema. A native document
+/// store has no such schema. The writer repeats both checks under its lease.
+pub fn check_unpublished(
+    path: &Path,
+    group: u64,
+    tables: Option<&[Table]>,
+    layout: BlockLayout,
+) -> Result<()> {
+    if !control_path(path).try_exists()? {
+        return Ok(());
+    }
+    let directory = lock(path, false)?;
+    let root = &directory.root;
+    if root.join("CURRENT").try_exists()? {
+        return Err(Error::InvalidState("database selected during preflight"));
+    }
+    if !pending(root)? {
+        return check_controller(fs::read_dir(root)?);
+    }
+    check_adoption(root, group, true, tables.is_some(), tables)?;
+    check_private_generation(
+        &root.join("generation-0"),
+        group,
+        true,
+        tables.is_some(),
+        layout,
+    )
+}
+
+pub(crate) fn open(
+    directory: Directory,
+    group: u64,
+    durable: bool,
+    distributed: bool,
+    tables: Option<&[Table]>,
+    block_layout: BlockLayout,
+    placement: &Placement,
+) -> Result<Opened> {
+    let Directory {
+        root,
+        public,
+        lock,
+        rebuild_id,
+    } = directory;
+    let resuming = pending(&root)?;
+    if resuming {
+        check_adoption(&root, group, durable, distributed, tables)?;
+    }
+    if root.join("CURRENT").try_exists()? {
+        // A prior stop can make a selector rename or marker removal visible
+        // before its fsync. Complete the barrier before any new journal writes.
+        sync(&root)?;
+        let name = selector(&root)?;
+        let rocks = Arc::new(match placement {
+            Placement::Local if name.starts_with("s3-") => {
+                return Err(Error::InvalidState(
+                    "cloud generation requires its explicit placement",
+                ));
+            }
+            Placement::Local => {
+                Store::open_existing_strict(&root.join(&name), durability(durable), block_layout)?
+            }
+            #[cfg(feature = "s3-sim")]
+            Placement::Simulation(base) => {
+                Store::from_native(Arc::new(RocksBlobs::reopen_s3(&root, &name, base)?))?
+            }
+        });
+        publish_link(&root, &public, &name)?;
+        if resuming {
+            // An earlier link rename can be visible before the parent sync.
+            sync(public.parent().unwrap())?;
+        }
+        return Ok(Opened {
+            root,
+            public,
+            name,
+            rocks,
+            lock,
+        });
+    }
+    let source = metadata(&public)?;
+    if !matches!(placement, Placement::Local) && source.is_some() {
+        return Err(Error::InvalidState(
+            "cloud creation requires a fresh path or explicit rebuild",
+        ));
+    }
+    let identity = adoption_identity(group, durable, distributed, tables)?;
+    let pending = root.join("ADOPTING");
+    if !resuming {
+        check_controller(fs::read_dir(&root)?)?;
+    }
     let name = "generation-0".to_owned();
     let generation = root.join(&name);
-    if !generation.exists() {
-        let existing = public.symlink_metadata().is_ok();
-        if existing {
-            if !public.is_dir() || public.symlink_metadata()?.file_type().is_symlink() {
+    if !generation.try_exists()? {
+        if let Some(meta) = &source {
+            if !meta.is_dir() {
                 return Err(Error::Corruption("invalid unmanaged database path".into()));
             }
-            if public.join("CURRENT").exists() {
+            if public.join("CURRENT").try_exists()? {
                 let families = RocksBlobs::list_families(&public)?;
                 if families.iter().any(|n| n == META) {
                     return Err(Error::Corruption(
@@ -273,7 +431,8 @@ pub(crate) fn open(
                     false,
                 )?);
                 validate_rows(&native, tables)?;
-            } else if fs::read_dir(&public)?.next().is_some() {
+                cut("validated");
+            } else if fs::read_dir(&public)?.next().transpose()?.is_some() {
                 return Err(Error::Corruption(
                     "unidentified nonempty database directory".into(),
                 ));
@@ -282,17 +441,43 @@ pub(crate) fn open(
         // Failed preflight must leave the source retryable with corrected
         // options. Persist the identity only once validation has succeeded,
         // before the first move or metadata change.
-        if !pending.exists() {
+        if !resuming {
+            // Make the controller reachable before moving an unmanaged source.
+            for ancestor in public.parent().unwrap().ancestors() {
+                sync(ancestor)?;
+                cut("controller-parent");
+            }
+            cut("controller");
             write(&pending, &identity)?;
+        } else {
+            sync(&root)?;
         }
-        if existing {
+        cut("marker");
+        if source.is_some() {
             fs::rename(&public, &generation)?;
-            sync(public.parent().unwrap())?;
+            cut("renamed-source");
         } else {
             fs::create_dir(&generation)?;
+            cut("generation");
         }
+        // Make the destination durable before syncing removal of the old name.
         sync(&root)?;
+        if source.is_some() {
+            cut("source-destination");
+            sync(public.parent().unwrap())?;
+            cut("source-parent");
+        }
         cut("moved");
+    } else {
+        if source.is_some() {
+            return Err(Error::Corruption(
+                "both source and private generation present during adoption".into(),
+            ));
+        }
+        // Finish either half of the cross-directory rename barrier on retry.
+        check_private_generation(&generation, group, durable, distributed, block_layout)?;
+        sync(&root)?;
+        sync(public.parent().unwrap())?;
     }
     let native = Arc::new(RocksBlobs::open_rows(
         &generation,
@@ -301,7 +486,9 @@ pub(crate) fn open(
         block_layout,
         true,
     )?);
+    cut("native");
     native.ensure_metadata(META, block_layout)?;
+    cut("family");
     let rocks = Arc::new(Store::from_native(native.clone())?);
     if rocks.get(FORMAT)?.is_none() {
         if let Some(tables) = tables {
@@ -339,12 +526,15 @@ pub(crate) fn open(
             });
         }
         rocks.write_batch(&ops)?;
+        cut("data-id");
         if !durable {
             // The ownership batch must outlive publication even when later
             // application commands use the weaker async durability profile.
             native.flush()?;
         }
         cut("ready");
+    } else if !durable {
+        native.flush()?;
     }
     #[cfg(feature = "s3-sim")]
     let (name, rocks) = match placement {
@@ -360,6 +550,7 @@ pub(crate) fn open(
     // A restart may finish that operation, but may never recreate a lost log
     // after complete_bootstrap removes this marker.
     sync(&root)?;
+    cut("data-published");
     Ok(Opened {
         root,
         public,
@@ -399,6 +590,7 @@ fn initialize_rows(rocks: &Store, tables: &[Table]) -> Result<()> {
                 val: &id.to_be_bytes(),
             },
         ])?;
+        cut("catalog");
         let snapshot = rocks.native.snapshot()?;
         let mut count = 0u64;
         crate::row::visit_seed(&snapshot, &table.name, |key, value| {
@@ -419,24 +611,22 @@ fn initialize_rows(rocks: &Store, tables: &[Table]) -> Result<()> {
             val: &count.to_be_bytes(),
         }])?;
         cut("metadata");
+        cut("count");
     }
     if nonempty {
         rocks.write_batch(&[BlobOp::Put {
             key: crate::distributed::BASELINE,
             val: &hash.finalize(),
         }])?;
+        cut("origin");
     }
     Ok(())
 }
 
-fn cut(point: &str) {
-    #[cfg(feature = "test-hooks")]
-    if std::env::var("STO_ROCKS_ADOPTION_CRASH").ok().as_deref() == Some(point) {
-        std::process::exit(86);
-    }
-    #[cfg(not(feature = "test-hooks"))]
-    let _ = point;
-}
+#[cfg(feature = "test-hooks")]
+pub(crate) use mako_rocksdb_store::adoption_crash_point as cut;
+#[cfg(not(feature = "test-hooks"))]
+pub(crate) fn cut(_: &str) {}
 
 #[cfg(feature = "s3-sim")]
 pub(crate) fn import_cloud(
@@ -511,7 +701,7 @@ impl DirtyGeneration {
     /// Import a checkpoint verified by offline group replay into a fresh
     /// namespace. A failed import leaves the selected writer fenced for retry.
     pub fn replace(self, image: &Path, expected: crate::Position) -> Result<()> {
-        if !image.join("STO-CHECKPOINT").is_file() {
+        if !metadata(&image.join("STO-CHECKPOINT"))?.is_some_and(|m| m.is_file()) {
             return Err(Error::InvalidState("expected an offline group checkpoint"));
         }
         publish_import(&self.public, image, expected, &self.base)
@@ -529,7 +719,9 @@ pub fn import_rebuilt_s3(
     let public = std::path::absolute(public)?;
     let root = control_path(&public);
     let name = selector(&root)?;
-    if root.join(&name) != image || name.starts_with("s3-") || !root.join("MAKO-REBUILT").is_file()
+    if root.join(&name) != image
+        || name.starts_with("s3-")
+        || !metadata(&root.join("MAKO-REBUILT"))?.is_some_and(|m| m.is_file())
     {
         return Err(Error::InvalidState("expected a verified local rebuild"));
     }
@@ -566,7 +758,6 @@ fn dirty_generation_requires_both_locks_and_matching_scope() {
     let path = root.join(&name);
     fs::create_dir(&root).unwrap();
     let controller = File::create_new(root.join("LOCK")).unwrap();
-    let lease = File::create_new(path.with_extension("lease")).unwrap();
     fs::write(root.join("CURRENT"), &name).unwrap();
     fs::write(
         path.with_extension("location"),
@@ -574,6 +765,17 @@ fn dirty_generation_requires_both_locks_and_matching_scope() {
     )
     .unwrap();
     let lock = || DirtyGeneration::lock(&public, &base);
+    assert!(matches!(lock(), Err(Error::Corruption(_))));
+    assert!(matches!(
+        crate::recovery::Inspection::open(&public, 0, true, &Placement::Simulation(base.clone())),
+        Err(Error::Corruption(_))
+    ));
+    assert!(RocksBlobs::reopen_s3(&root, &name, &base)
+        .err()
+        .unwrap()
+        .is_corruption());
+    assert!(!path.with_extension("dirty").exists());
+    let lease = File::create_new(path.with_extension("lease")).unwrap();
     assert!(lock().unwrap().is_none());
     File::create_new(path.with_extension("dirty")).unwrap();
     assert!(DirtyGeneration::lock(&public, &base.child("other").unwrap()).is_err());
@@ -586,4 +788,57 @@ fn dirty_generation_requires_both_locks_and_matching_scope() {
     lock().unwrap().unwrap();
     File::create_new(path.with_extension("retired")).unwrap();
     assert!(lock().is_err());
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn controller_iteration_reports_the_original_error() {
+        let entries = std::iter::once(Err(std::io::Error::other("controller read error")));
+        assert!(matches!(check_controller(entries),
+            Err(Error::Storage(message)) if message.contains("controller read error")));
+    }
+
+    #[test]
+    fn source_stat_failure_does_not_start_an_adoption() {
+        let dir = tempfile::tempdir().unwrap();
+        let public = dir.path().join("db");
+        fs::create_dir(&public).unwrap();
+        symlink("CURRENT", public.join("CURRENT")).unwrap();
+        let open = || {
+            Database::open_distributed_with_tables(
+                &public,
+                1,
+                true,
+                &[Table {
+                    id: 1,
+                    name: "default".into(),
+                }],
+            )
+        };
+        assert!(matches!(open(), Err(Error::Storage(_))));
+        assert!(!pending(&control_path(&public)).unwrap());
+        fs::remove_file(public.join("CURRENT")).unwrap();
+        open().unwrap();
+    }
+
+    #[test]
+    fn failed_marker_stat_cannot_publish_a_ready_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let public = dir.path().join("db");
+        let db = Database::open_distributed(&public, 1, true).unwrap();
+        let root = control_path(&public);
+        let moved = dir.path().join("saved");
+        fs::rename(&root, &moved).unwrap();
+        symlink(&root, &root).unwrap();
+        assert!(matches!(db.complete_bootstrap(), Err(Error::Storage(_))));
+        assert!(pending(&moved).unwrap());
+        fs::remove_file(&root).unwrap();
+        fs::rename(&moved, &root).unwrap();
+        db.complete_bootstrap().unwrap();
+        assert!(!pending(&root).unwrap());
+    }
 }

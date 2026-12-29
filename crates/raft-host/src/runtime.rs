@@ -209,8 +209,19 @@ pub(crate) fn start(
     placement: crate::JournalPlacement,
     binding: Option<crate::JournalBinding>,
 ) -> Result<Host, HostError> {
+    use crate::bootstrap_core::Step;
+    let publish = binding
+        .as_ref()
+        .is_some_and(|b| matches!(b.step, Step::CreateJournal | Step::Finish))
+        .then(|| machine.clone());
     launch(cfg, machine, false, move |cfg| {
-        let mut opened = Opened::open(cfg, &placement, binding)?;
+        let mut opened = Opened::start(cfg, &placement, binding)?;
+        // Voters and joining learners publish the bound, empty journal.
+        // An election, snapshot or address change belongs to normal service.
+        if let Some(machine) = publish {
+            crash_point(cfg, "bootstrap.empty");
+            machine.complete_bootstrap()?;
+        }
         opened.readdress(cfg)?;
         Ok(opened)
     })

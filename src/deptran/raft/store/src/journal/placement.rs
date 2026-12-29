@@ -37,21 +37,23 @@ impl JournalPlacement {
                 "journal table tiering requires synchronous WAL writes",
             ));
         }
-        if !path.try_exists()? {
-            if path.is_symlink() {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_symlink() && !path.try_exists()? => {
                 return Err(invalid("dangling journal link"));
             }
-            #[cfg(feature = "s3-sim")]
-            if matches!(self, Self::ReopenSimulation(_)) {
-                return Err(invalid("cannot create a journal during recovery"));
-            }
-            return if create {
-                Ok(())
-            } else {
-                Err(invalid("log missing; creation must be explicit"))
-            };
+            Ok(_) => return self.resolve(path).map(|_| ()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
-        self.resolve(path).map(|_| ())
+        #[cfg(feature = "s3-sim")]
+        if matches!(self, Self::ReopenSimulation(_)) {
+            return Err(invalid("cannot create a journal during recovery"));
+        }
+        if create {
+            Ok(())
+        } else {
+            Err(invalid("log missing; creation must be explicit"))
+        }
     }
 
     /// Local is also returned for an existing journal that has not yet
@@ -130,7 +132,9 @@ impl JournalPlacement {
             Self::Local => {
                 use io::Write;
                 let mut f = fs::File::create_new(path.join("FORMAT"))?;
+                crate::crash::crash_point("bootstrap.format-created");
                 f.write_all(FORMAT)?;
+                crate::crash::crash_point("bootstrap.format-written");
                 f.sync_all()
             }
             #[cfg(feature = "s3-sim")]
@@ -175,11 +179,18 @@ fn version_for(marker: &str) -> String {
 
 #[cfg(feature = "s3-sim")]
 fn publish_file(root: &Path, name: &str, value: &str) -> io::Result<()> {
+    use crate::crash::crash_point;
     use io::Write;
     let tmp = root.join(format!(".{name}.{:032x}", nonce()?));
     let mut file = fs::File::create_new(&tmp)?;
+    crash_point("bootstrap.placement-created");
     file.write_all(value.as_bytes())?;
+    crash_point("bootstrap.placement-written");
     file.sync_all()?;
+    crash_point("bootstrap.placement-file");
     fs::rename(tmp, root.join(name))?;
-    fs::File::open(root)?.sync_all()
+    crash_point("bootstrap.placement-renamed");
+    fs::File::open(root)?.sync_all()?;
+    crash_point("bootstrap.placement-directory");
+    Ok(())
 }

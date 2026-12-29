@@ -267,20 +267,20 @@ fn trimmed_membership_receipt_distinguishes_two_copies_of_a_voter() {
     verify(&[Some(Store::open_group(&a, cfg).unwrap())], 42);
 }
 
-#[test]
-fn foreign_journal_is_refused_before_touching_member_local_or_documents() {
-    use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf};
+use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt, path::PathBuf};
 
-    fn files(path: &Path, all: &mut BTreeMap<PathBuf, (u64, i64, i64)>) {
-        let m = fs::symlink_metadata(path).unwrap();
-        all.insert(path.into(), (m.ino(), m.ctime(), m.ctime_nsec()));
-        if m.is_dir() {
-            for entry in fs::read_dir(path).unwrap() {
-                files(&entry.unwrap().path(), all);
-            }
+fn files(path: &Path, all: &mut BTreeMap<PathBuf, (u64, i64, i64)>) {
+    let m = fs::symlink_metadata(path).unwrap();
+    all.insert(path.into(), (m.ino(), m.ctime(), m.ctime_nsec()));
+    if m.is_dir() {
+        for entry in fs::read_dir(path).unwrap() {
+            files(&entry.unwrap().path(), all);
         }
     }
+}
 
+#[test]
+fn foreign_journal_is_refused_before_touching_member_local_or_documents() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = configs(dir.path()).remove(0);
     cfg.peers.truncate(1);
@@ -293,7 +293,7 @@ fn foreign_journal_is_refused_before_touching_member_local_or_documents() {
         store.group().unwrap().checkpoint().unwrap();
     }
     cfg.create = false;
-    // Same Raft group, member, voter mapping, command and snapshot position.
+    // Same bootstrap label, member, voter mapping, command and snapshot position.
     // The document store in A must refuse B's independently created journal.
     let mut before = BTreeMap::new();
     files(dir.path(), &mut before);
@@ -321,4 +321,200 @@ fn foreign_journal_is_refused_before_touching_member_local_or_documents() {
     drop(lease);
     let reopened = Store::open_group(&a, cfg).unwrap();
     verify(&[Some(reopened)], 42);
+}
+
+#[test]
+fn durable_fragment_requires_its_own_contiguous_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = Command::create_table(47, BOOTSTRAP, "documents".repeat(16))
+        .unwrap()
+        .encode()
+        .unwrap();
+    let frames = sto_rocksdb::replication_frames(bytes, 96).unwrap();
+    assert!(frames.len() >= 3);
+    for (skip, reason) in [
+        (1, "missing replication prefix"),
+        (2, "discontinuous replication prefix"),
+    ] {
+        let db = sto_rocksdb::Database::open(dir.path().join(skip.to_string()), 47, true).unwrap();
+        let machine = Machine {
+            db,
+            generation: RwLock::new(()),
+            snapshots: Mutex::default(),
+        };
+        let apply = |index, n: usize| {
+            machine.apply_ordered(
+                Position { index, term: 1 },
+                OrderedEntry::local(Some(&frames[n])),
+            )
+        };
+        if skip == 2 {
+            apply(1, 0).unwrap();
+        }
+        let error = apply(skip, skip as usize).unwrap_err();
+        assert!(
+            matches!(error, HostError::Corruption(ref s) if s.contains(reason)),
+            "{error}"
+        );
+    }
+    assert!(matches!(
+        application_error(Error::Storage("read".into())),
+        HostError::Storage(_)
+    ));
+    assert!(matches!(
+        application_error(Error::AppliedGap {
+            expected: 1,
+            received: 2
+        }),
+        HostError::Corruption(_)
+    ));
+}
+
+#[test]
+fn interrupted_document_journal_resumes_before_table_bootstrap() {
+    use std::{fs, os::unix::process::ExitStatusExt, process::Command};
+    const ROOT: &str = "MAKO_DOCUMENT_BOOTSTRAP_ROOT";
+    const ADDRESS: &str = "MAKO_DOCUMENT_BOOTSTRAP_ADDRESS";
+    let config = |path: &Path, address: String, create| Config {
+        group: 47,
+        node: 1,
+        peers: vec![Peer {
+            id: 1,
+            address: address.clone(),
+            endpoint: String::new(),
+        }],
+        listen: address,
+        directory: path.join("raft"),
+        create,
+        ..Config::default()
+    };
+    if let Some(path) = std::env::var_os(ROOT) {
+        let path = Path::new(&path);
+        let cfg = config(
+            path,
+            std::env::var(ADDRESS).unwrap(),
+            !path.join("documents.mako").exists(),
+        );
+        let _store = Store::open_group(path, cfg).unwrap();
+        panic!("missed document bootstrap stop");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let address = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let marker = path.join("documents.mako/ADOPTING");
+    let check_marker = || {
+        // An unusable document intent must fail before opening member-local
+        // for writing, even before publishing the selector.
+        let saved = fs::read(&marker).unwrap();
+        let mut altered = saved.clone();
+        assert!(altered[16..].starts_with(b"mako.Hlc128BE.v1"));
+        altered[16] ^= 1;
+        fs::write(&marker, altered).unwrap();
+        let mut before = BTreeMap::new();
+        files(path, &mut before);
+        let error = Store::open_group(path, config(path, address.clone(), false))
+            .err()
+            .expect("wrong row layout");
+        assert_eq!(error.code, 301, "{error}");
+        assert!(error.to_string().contains("adoption identity"), "{error}");
+        let mut after = BTreeMap::new();
+        files(path, &mut after);
+        assert_eq!(before, after, "invalid document marker changed a database");
+        fs::write(&marker, &saved).unwrap();
+    };
+    let mut allocated = None;
+    for (key, point, signal) in [
+        ("MAKO_RAFT_CRASH", "bootstrap.header", 9),
+        ("RAFT_HOST_CRASH_POINT", "bootstrap.empty", 6),
+    ] {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "storage::backend::raft::tests::interrupted_document_journal_resumes_before_table_bootstrap", "--nocapture"])
+            .env(ROOT, path).env(ADDRESS, &address).env(key, point).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.signal(), Some(signal), "{stderr}");
+        assert!(stderr.contains(point), "{stderr}");
+        assert!(marker.is_file());
+        if point == "bootstrap.header" {
+            let reservation = fs::read(path.join(".raft.allocating")).unwrap();
+            let group = u64::from_be_bytes(reservation[..8].try_into().unwrap());
+            assert_ne!(group, 0);
+            assert_ne!(group, 47);
+            allocated = Some(group);
+            // Model a selector which survived before its link was published.
+            fs::remove_file(path.join("documents")).unwrap();
+            let selector = path.join("documents.mako/CURRENT");
+            let contents = fs::read(&selector).unwrap();
+            fs::remove_file(&selector).unwrap();
+            check_marker();
+            fs::write(selector, contents).unwrap();
+        }
+    }
+    let saved = fs::read(&marker).unwrap();
+    check_marker();
+    let cfg = config(path, address, false);
+    // The private store predates the document marker. Even an explicit
+    // repeat of enrollment must not fabricate this voter's missing rows.
+    let private = path.join("member-local");
+    let retained = path.join("retained");
+    fs::rename(&private, &retained).unwrap();
+    let controller = sto_rocksdb::control_path(&private);
+    let saved_controller = sto_rocksdb::control_path(&retained);
+    fs::rename(&controller, &saved_controller).unwrap();
+    for create in [true, false] {
+        let error = Store::open_group(
+            path,
+            Config {
+                create,
+                ..cfg.clone()
+            },
+        )
+        .err()
+        .expect("missing voter-private store");
+        assert_eq!(error.code, 2, "{error}");
+        assert!(!private.exists());
+        assert!(!controller.exists());
+        assert_eq!(fs::read(&marker).unwrap(), saved);
+    }
+    fs::rename(saved_controller, controller).unwrap();
+    fs::rename(retained, private).unwrap();
+    let db = Store::open_group(path, cfg.clone()).unwrap();
+    assert!(!marker.exists());
+    assert!(!path.join(".raft.allocating").exists());
+    assert_eq!(Some(db.group().unwrap().status().group), allocated);
+    insert(&db, 1).unwrap();
+    drop(db);
+    fs::write(&marker, saved).unwrap();
+    for create in [false, true] {
+        let error = Store::open_group(
+            path,
+            Config {
+                create,
+                ..cfg.clone()
+            },
+        )
+        .err()
+        .expect("marker with documents");
+        assert_eq!(error.code, 301);
+        assert!(error.to_string().contains("bootstrap state"), "{error}");
+    }
+    assert!(marker.exists());
+    fs::remove_file(marker).unwrap();
+    fs::rename(path.join("documents"), path.join("hidden")).unwrap();
+    let error = Store::open_group(path, cfg.clone())
+        .err()
+        .expect("missing document link");
+    assert!(
+        error
+            .to_string()
+            .contains("missing replica application database"),
+        "{error}"
+    );
+    fs::rename(path.join("hidden"), path.join("documents")).unwrap();
+    let restored = Store::open_group(path, cfg).unwrap();
+    assert_eq!(Some(restored.group().unwrap().status().group), allocated);
+    verify(&[Some(restored)], 1);
 }

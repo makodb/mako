@@ -11,6 +11,16 @@ fn invalid(reason: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason.into())
 }
 
+// The host treats NotFound while reading required journal files as damage.
+// A missing path during preparation of a private journal has no such meaning.
+fn creating(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::NotFound {
+        io::Error::other(format!("journal creation: {error}"))
+    } else {
+        error
+    }
+}
+
 pub const FORMAT: &[u8] = b"mako-rocks-log/1";
 pub const KEY_FORMAT: &[u8] = b"f";
 pub const KEY_AUTHORITY: &[u8] = b"a";
@@ -353,13 +363,15 @@ impl RocksLog {
         mut resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
     ) -> io::Result<Self> {
         use crate::base::Base;
+        use crate::crash::crash_point;
         use std::fs;
         let parent = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(std::path::Path::new("."));
         if create {
-            fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent).map_err(creating)?;
+            crash_point("bootstrap.parent");
         }
         let name = path
             .file_name()
@@ -375,35 +387,44 @@ impl RocksLog {
             if !create {
                 return Err(invalid("log missing; creation must be explicit"));
             }
-            let (identity, mut authority) = resolve(None).map_err(invalid)?;
+            crash_point("bootstrap.lock");
+            let (identity, mut authority) = resolve(None).map_err(io::Error::other)?;
             authority.extend_from_slice(policy);
             let side = parent.join(format!(".{name}.creating"));
             if side.try_exists()? {
-                fs::remove_dir_all(&side)?;
+                fs::remove_dir_all(&side).map_err(creating)?;
             }
-            fs::create_dir(&side)?;
-            fs::create_dir(side.join("images"))?;
-            let fresh = placement.fresh()?;
+            fs::create_dir(&side).map_err(creating)?;
+            crash_point("bootstrap.staging");
+            fs::create_dir(side.join("images")).map_err(creating)?;
+            crash_point("bootstrap.images");
+            let fresh = placement.fresh().map_err(creating)?;
             {
-                let base = crate::rocks::RocksBase::placed_journal(
-                    &side.join("base"),
-                    true,
-                    sync,
-                    &fresh,
-                )?;
+                let base =
+                    crate::rocks::RocksBase::placed_journal(&side.join("base"), true, sync, &fresh)
+                        .map_err(creating)?;
+                crash_point("bootstrap.base");
                 let mut journal = Journal::create_bound(
                     Box::new(base),
                     &identity,
                     &authority,
                     database.as_deref(),
-                )?;
+                )
+                .map_err(creating)?;
+                crash_point("bootstrap.header");
                 // Creation always persists the format/identity, including in
                 // explicitly weak async mode, before publishing the directory.
                 journal.flush().map_err(io::Error::other)?;
+                crash_point("bootstrap.flushed");
             }
-            fresh.publish(&side)?;
-            fs::File::open(&side).and_then(|f| f.sync_all())?;
-            fs::rename(&side, path)?;
+            fresh.publish(&side).map_err(creating)?;
+            crash_point("bootstrap.format");
+            fs::File::open(&side)
+                .and_then(|f| f.sync_all())
+                .map_err(creating)?;
+            crash_point("bootstrap.staged");
+            fs::rename(&side, path).map_err(creating)?;
+            crash_point("bootstrap.renamed");
         }
         // Complete interrupted publication on reopen. A FORMAT rename may
         // already be visible after a crash but still need its directory
@@ -415,6 +436,7 @@ impl RocksLog {
                 ancestor
             };
             fs::File::open(p).and_then(|f| f.sync_all())?;
+            crash_point("bootstrap.directory");
         }
         let mut open = |bound: &JournalPlacement, checked| -> io::Result<Journal> {
             let base =
@@ -440,6 +462,7 @@ impl RocksLog {
         };
         let bound = placement.resolve(path)?;
         let journal = open(&bound, checked)?;
+        crash_point("bootstrap.opened");
         #[cfg(feature = "s3-sim")]
         let journal = if matches!(bound, JournalPlacement::Local)
             && matches!(placement, JournalPlacement::Simulation(_))

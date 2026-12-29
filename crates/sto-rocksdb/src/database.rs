@@ -827,6 +827,9 @@ pub(crate) fn format_bytes(group: u64, sync_writes: bool) -> Vec<u8> {
         b"STORDBA3".to_vec()
     };
     put_u64(&mut bytes, group);
+    // The adoption intent, selected generation and immutable images must
+    // agree on the timestamped layout, even before any rows are present.
+    bytes.extend_from_slice(mako_rocksdb_store::versioned::COMPARATOR_NAME.as_bytes());
     bytes
 }
 

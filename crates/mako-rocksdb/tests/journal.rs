@@ -1031,9 +1031,21 @@ fn idle_member_at_zero_still_has_an_owner() {
 #[cfg(feature = "native-fixtures")]
 #[test]
 fn missing_identity_and_inconsistent_receipt_are_never_repaired_on_open() {
+    check_required_evidence(false);
+    check_required_evidence(true);
+}
+
+#[cfg(feature = "native-fixtures")]
+fn check_required_evidence(pending: bool) {
     let dir = Directory::new();
     let root = dir.0.join("source");
-    create(&root, Some(b"preserved"));
+    if pending {
+        // The applied founding no-op needs exactly the same authentication
+        // as a later entry, even while the creation marker still exists.
+        bootstrap::stop(&root, "before-remove");
+    } else {
+        create(&root, Some(b"preserved"));
+    }
     let no_log_id = dir.0.join("no-log-id");
     copy(&root, &no_log_id);
     {
@@ -1359,3 +1371,7 @@ fn membership_changes_are_receipted_before_and_after_trimming() {
 fn group_receipts_include_membership_before_and_after_trimming() {
     membership_fork(true);
 }
+
+#[cfg(feature = "native-fixtures")]
+#[path = "journal/bootstrap.rs"]
+mod bootstrap;

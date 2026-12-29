@@ -5,11 +5,47 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(feature = "test-hooks")]
+use crate::adoption_crash_point as cut;
+#[cfg(not(feature = "test-hooks"))]
+fn cut(_: &str) {}
+
 fn io(e: std::io::Error) -> BlobError {
     std::io::Error::new(e.kind(), format!("cloud generation: {e}")).into()
 }
+fn required(e: std::io::Error) -> BlobError {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        BlobError::corruption(format!("missing required cloud generation file: {e}"))
+    } else {
+        io(e)
+    }
+}
 fn sync(dir: &Path) -> Result<(), BlobError> {
     File::open(dir).and_then(|f| f.sync_all()).map_err(io)
+}
+
+fn mark_dirty(path: &Path) -> Result<(), BlobError> {
+    let file = File::create_new(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            BlobError::storage("cloud writer not clean, rebuild required".into())
+        } else {
+            io(e)
+        }
+    })?;
+    let parent = path.parent().unwrap();
+    cut("cloud-fence-created");
+    if let Err(e) = file.sync_all().map_err(io).and_then(|()| {
+        cut("cloud-fence-file");
+        sync(parent)
+    }) {
+        // We still hold the lease and have not opened a writer. Only undo
+        // our own, exclusively created fence. Keep any earlier fence intact.
+        if fs::remove_file(path).is_ok() {
+            let _ = sync(parent);
+        }
+        return Err(e);
+    }
+    Ok(())
 }
 
 pub(super) struct Lease {
@@ -31,30 +67,33 @@ impl Lease {
             .read(true)
             .create_new(fresh)
             .open(lease)
-            .map_err(io)?;
+            .map_err(|e| if fresh { io(e) } else { required(e) })?;
         file.try_lock().map_err(|e| io(e.into()))?;
         if path.with_extension("retired").try_exists().map_err(io)? {
             return Err(BlobError::corruption("cloud generation retired".into()));
         }
         if fresh {
+            cut("cloud-lease");
             let mut f = File::create_new(&location).map_err(io)?;
-            f.write_all(scope.identity().as_bytes())
-                .and_then(|()| f.sync_all())
-                .map_err(io)?;
-        } else if fs::read_to_string(&location).map_err(io)? != scope.identity()
-            || !fs::metadata(path.join("CURRENT")).map_err(io)?.is_file()
-            || !fs::metadata(path.join("IDENTITY")).map_err(io)?.is_file()
+            cut("cloud-location-created");
+            f.write_all(scope.identity().as_bytes()).map_err(io)?;
+            cut("cloud-location-written");
+            f.sync_all().map_err(io)?;
+            cut("cloud-location");
+        } else if fs::read_to_string(&location).map_err(required)? != scope.identity()
+            || !fs::metadata(path.join("CURRENT"))
+                .map_err(required)?
+                .is_file()
+            || !fs::metadata(path.join("IDENTITY"))
+                .map_err(required)?
+                .is_file()
         {
             return Err(BlobError::corruption(
                 "cloud location or generation identity mismatch".into(),
             ));
         }
-        File::create_new(&dirty)
-            .and_then(|f| f.sync_all())
-            .map_err(|e| {
-                BlobError::storage(format!("cloud writer not clean, rebuild required: {e}"))
-            })?;
-        sync(path.parent().unwrap())?;
+        mark_dirty(&dirty)?;
+        cut("cloud-dirty");
         Ok(Self {
             _lock: file,
             dirty,
@@ -62,12 +101,31 @@ impl Lease {
         })
     }
 }
+
+#[test]
+fn dirty_marker_creation_error_allows_retry_and_preserves_an_existing_fence() {
+    let parent = std::env::temp_dir().join(format!("mako-dirty-{}", std::process::id()));
+    let path = parent.join("generation.dirty");
+    let error = mark_dirty(&path).unwrap_err();
+    assert!(!error.is_corruption() && !error.0.contains("rebuild"));
+    fs::create_dir(&parent).unwrap();
+    mark_dirty(&path).unwrap();
+    fs::write(&path, b"previous writer").unwrap();
+    assert!(mark_dirty(&path)
+        .unwrap_err()
+        .0
+        .contains("rebuild required"));
+    assert_eq!(fs::read(&path).unwrap(), b"previous writer");
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(parent).unwrap();
+}
 impl Drop for Lease {
     fn drop(&mut self) {
         if !self.failed.load(Ordering::Acquire)
             && !std::thread::panicking()
             && fs::remove_file(&self.dirty).is_ok()
         {
+            cut("cloud-fence-removed");
             let _ = sync(self.dirty.parent().unwrap());
         }
     }
@@ -149,6 +207,7 @@ impl RocksBlobs {
             DB::open_cf_for_read_only(&strict(), source, &families, false).map_err(error)?;
         {
             let cloud = Self::open_cloud(root, &name, base, true)?;
+            cut("cloud-open");
             for family in &families {
                 cloud.ensure_family(family)?;
                 let source = local.cf_handle(family).unwrap();
@@ -168,9 +227,13 @@ impl RocksBlobs {
                     cloud.db.write_opt(batch, &cloud.write).map_err(error)?;
                 }
             }
+            cut("cloud-copy");
             cloud.flush()?;
+            cut("cloud-flush");
         }
+        cut("cloud-close");
         let cloud = Self::reopen_s3(root, &name, base)?;
+        cut("cloud-reopen");
         let mut found = cloud.families.lock().unwrap().clone();
         found.sort();
         let mut expected = families;
@@ -199,7 +262,9 @@ impl RocksBlobs {
             }
         }
         sync(&cloud.path)?;
+        cut("cloud-generation");
         sync(root)?;
+        cut("cloud-parent");
         Ok((name, cloud))
     }
 }

@@ -533,17 +533,45 @@ pub fn rebuild_simulated(
         let sto_rocksdb::Placement::Simulation(base) = placement else {
             return Ok(());
         };
-        sto_rocksdb::import_rebuilt_s3(
-            destination,
-            image,
-            sto_rocksdb::Position {
-                index: p.index,
-                term: p.term,
-            },
-            &base,
-        )
-        .map_err(|e| Error::new(ErrorCode::Fatal, e.to_string()))
+        import_rebuilt(destination, image, p, &base)
     })
+}
+
+#[cfg(feature = "s3-sim")]
+fn import_rebuilt(
+    destination: &std::path::Path,
+    image: &std::path::Path,
+    p: raft_host::Position,
+    base: &sto_rocksdb::Simulator,
+) -> Result<()> {
+    sto_rocksdb::import_rebuilt_s3(
+        destination,
+        image,
+        sto_rocksdb::Position {
+            index: p.index,
+            term: p.term,
+        },
+        base,
+    )
+    .map_err(crate::log::ownership::data_error)
+}
+
+#[cfg(all(test, feature = "s3-sim"))]
+#[test]
+fn import_distinguishes_damaged_selector_from_temporary_read_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let destination = tmp.path().join("rebuilt");
+    let root = sto_rocksdb::control_path(&destination);
+    let image = root.join("generation-0");
+    let scope = sto_rocksdb::Simulator::new(1, "test", "rebuild").unwrap();
+    let import = || import_rebuilt(&destination, &image, Default::default(), &scope);
+    std::fs::create_dir(&root).unwrap();
+    assert_eq!(import().unwrap_err().code, ErrorCode::Corruption);
+    std::fs::create_dir(root.join("CURRENT")).unwrap();
+    assert_eq!(import().unwrap_err().code, ErrorCode::Fatal);
+    std::fs::remove_dir(root.join("CURRENT")).unwrap();
+    std::fs::write(root.join("CURRENT"), "../foreign").unwrap();
+    assert_eq!(import().unwrap_err().code, ErrorCode::Corruption);
 }
 
 impl RunningNode {

@@ -109,8 +109,12 @@ impl DB {
         let managed = file_exists(&sidecar.join("CURRENT"))?;
         let exists = managed || file_exists(&path.join("CURRENT"))?;
         let pending = file_exists(&sidecar.join("ADOPTING"))?;
-        if !managed && (exists || pending) && options.replication.as_ref().is_some_and(|r|
-            !r.initial_voters.contains(&r.replica_id))
+        if !managed
+            && exists
+            && options
+                .replication
+                .as_ref()
+                .is_some_and(|r| !r.initial_voters.contains(&r.replica_id))
         {
             return Err(Error::invalid("new learner must start in an empty directory"));
         }
@@ -138,7 +142,7 @@ impl DB {
         if !exists
             && !pending
             && path.try_exists().map_err(io_error)?
-            && std::fs::read_dir(path).map_err(io_error)?.next().is_some()
+            && has_entry(std::fs::read_dir(path).map_err(io_error)?)?
         {
             return Err(Error::invalid(
                 "nonempty directory is not a Mako RocksDB database",
@@ -989,6 +993,12 @@ fn io_error(error: std::io::Error) -> Error {
     Error::new(ErrorKind::IOError, error.to_string())
 }
 
+fn has_entry(
+    mut entries: impl Iterator<Item = std::io::Result<std::fs::DirEntry>>,
+) -> Result<bool> {
+    Ok(entries.next().transpose().map_err(io_error)?.is_some())
+}
+
 fn file_exists(path: &Path) -> Result<bool> {
     match std::fs::metadata(path) {
         Ok(meta) => Ok(meta.is_file()),
@@ -1003,6 +1013,13 @@ static DROP_COMMIT_REPLY: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_directory_iteration_is_an_io_error() {
+        let entries = std::iter::once(Err(std::io::Error::other("directory read failed")));
+        let error = has_entry(entries).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::IOError);
+        assert!(error.to_string().contains("directory read failed"));
+    }
     #[test]
     fn storage_corruption_survives_the_runtime_boundary() {
         let error = storage::engine(mako_storage_api::Error {
