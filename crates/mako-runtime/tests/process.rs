@@ -408,10 +408,14 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
     client.put(target(0), b"deleted", b"temporary").unwrap();
     assert!(client.remove(target(0), b"deleted").unwrap());
     let network = Network::default();
-    let call = |address: &str, request: &GatewayRequest| match network
+    let call = |address: &str, token, request: &GatewayRequest| match network
         .call(
             address,
-            Message::Gateway(request.clone()),
+            Message::NumberedGateway {
+                request: request.clone(),
+                token,
+                acknowledged: 0,
+            },
             Duration::from_secs(10),
         )
         .unwrap()
@@ -430,11 +434,12 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
     .into_iter()
     .enumerate()
     {
+        let session = GatewayClient::connect(first.address.clone(), Duration::from_secs(10))
+            .unwrap()
+            .session_id()
+            .unwrap();
         let request = GatewayRequest {
-            client: GatewayClient::connect(first.address.clone(), Duration::from_secs(10))
-                .unwrap()
-                .session_id()
-                .unwrap(),
+            client: session.id,
             sequence: 1,
             session: 0,
             kind,
@@ -443,13 +448,13 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
             value: value.to_vec(),
             forwarded: false,
         };
-        let response = call(&first.address, &request);
+        let response = call(&first.address, session.token, &request);
         assert_eq!(response.outcome, core::COMMITTED);
         assert_eq!(response.op_result, index < 3);
         if kind == core::GET {
             assert_eq!(response.value, b"original");
         }
-        receipts.push((request, response));
+        receipts.push((session.token, request, response));
     }
     client
         .put(target(0), b"inserted", b"new generation")
@@ -466,16 +471,19 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
         Some(b"durable".as_slice())
     );
     assert_eq!(client.get(target(0), b"deleted").unwrap(), None);
-    for (request, expected) in &receipts {
-        assert_eq!(call(&recovered.address, request), *expected);
+    for (token, request, expected) in &receipts {
+        assert_eq!(call(&recovered.address, *token, request), *expected);
     }
     assert_eq!(
         client.get(target(0), b"inserted").unwrap().as_deref(),
         Some(b"new generation".as_slice())
     );
-    let mut changed = receipts[0].0.clone();
+    let (token, mut changed) = (receipts[0].0, receipts[0].1.clone());
     changed.value = b"changed request".to_vec();
-    assert_ne!(call(&recovered.address, &changed).outcome, core::COMMITTED);
+    assert_ne!(
+        call(&recovered.address, token, &changed).outcome,
+        core::COMMITTED
+    );
     client.put(target(0), b"a", b"after recovery").unwrap();
     assert_eq!(
         client.get(target(0), b"a").unwrap().as_deref(),
@@ -536,11 +544,12 @@ fn local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft_engin
         }),
     };
     let mut server = Process::start(config.clone());
+    let session = GatewayClient::connect(server.address.clone(), Duration::from_secs(5))
+        .unwrap()
+        .session_id()
+        .unwrap();
     let request = GatewayRequest {
-        client: GatewayClient::connect(server.address.clone(), Duration::from_secs(5))
-            .unwrap()
-            .session_id()
-            .unwrap(),
+        client: session.id,
         sequence: 1,
         session: 0,
         kind: core::INSERT,
@@ -553,7 +562,11 @@ fn local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft_engin
     let expected = match network
         .call(
             &server.address,
-            Message::Gateway(request.clone()),
+            Message::NumberedGateway {
+                request: request.clone(),
+                token: session.token,
+                acknowledged: 0,
+            },
             Duration::from_secs(5),
         )
         .unwrap()
@@ -584,7 +597,11 @@ fn local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft_engin
     match network
         .call(
             &recovered.address,
-            Message::Gateway(request),
+            Message::NumberedGateway {
+                request,
+                token: session.token,
+                acknowledged: 0,
+            },
             Duration::from_secs(5),
         )
         .unwrap()

@@ -475,7 +475,8 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     let mut opener =
         GatewayClient::connect(group.endpoints[0].clone(), Duration::from_secs(5)).unwrap();
     opener.set_replicas(0, group.clone()).unwrap();
-    let identity = resolve_gateway(|| opener.session_id());
+    let identity: sto_core::protocol::sessions::SessionKey =
+        resolve_gateway(|| opener.session_id());
     let mut grouped =
         GatewayClient::connect(group.endpoints[0].clone(), Duration::from_secs(5)).unwrap();
     grouped.set_replicas(0, group.clone()).unwrap();
@@ -637,7 +638,7 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
                 p.outcome == Some(sto_core::protocol::journal::Outcome::Commit)
                     && p.receipt
                         .as_ref()
-                        .is_some_and(|r| r.request.client == identity && r.request.sequence == 1)
+                        .is_some_and(|r| r.request.client == identity.id && r.request.sequence == 1)
             })
         })
         .unwrap();
@@ -739,24 +740,12 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
             .unwrap()
             .open(sto_core::protocol::sessions::Kind::Client)
             .unwrap();
-        let Reply::OpenStream(Ok(lease)) = network
-            .call(
-                endpoint,
-                Message::OpenStream {
-                    stream: Stream { node: 0, worker: 0 },
-                    nonce: session,
-                },
-                Duration::from_secs(5),
-            )
-            .unwrap()
-        else {
-            panic!("lease");
-        };
         let id = TransactionId {
             coordinator: 0,
             worker: 0,
-            incarnation: session,
+            incarnation: session.id,
             attempt: 1,
+            token: session.token,
         };
         let authority = replicas[first].as_ref().unwrap().store.log.admit().unwrap();
         let ticket = replicas[first]
@@ -773,6 +762,16 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
                 authority.authority().unwrap(),
             )
             .unwrap();
+        let Reply::OpenStream(Ok(lease)) = network
+            .call(
+                endpoint,
+                Message::OpenNumberedStream { id, run: 1 },
+                Duration::from_secs(5),
+            )
+            .unwrap()
+        else {
+            panic!("lease");
+        };
         let Reply::Participant(response) = network
             .call(
                 endpoint,

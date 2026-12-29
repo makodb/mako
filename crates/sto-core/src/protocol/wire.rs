@@ -123,7 +123,7 @@ pub struct GatewayReceipt {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct GatewaySession {
-    pub client: u64,
+    pub client: crate::protocol::sessions::SessionKey,
     pub group: u64,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -420,18 +420,25 @@ pub enum Message {
         cluster: String,
         payload: Vec<u8>,
     },
-    /// None allocates an ID. A saved (client, number) restores the group
+    /// None opens a session. A saved (session, number) restores the group
     /// required to retry this exact request, without allocating or sealing it.
-    OpenSession(Option<(u64, u64)>),
+    OpenSession(Option<(crate::protocol::sessions::SessionKey, u64)>),
     SessionLimits(Option<crate::protocol::sessions::Limits>),
     /// Delivery state is separate from the request saved for exact replay.
-    /// A bare Gateway request never acknowledges a prior number.
+    /// A bare Gateway request cannot name a session, as it has no token.
     NumberedGateway {
         request: GatewayRequest,
+        token: crate::protocol::sessions::Token,
         acknowledged: u64,
     },
     /// A numbered coordinator may issue attempts out of order on a lane.
-    OpenNumberedStream(crate::protocol::journal::TransactionId),
+    /// Repeating the claim of the same run returns the same lease.
+    OpenNumberedStream {
+        id: crate::protocol::journal::TransactionId,
+        run: u64,
+    },
+    /// The client is done and needs none of its saved results.
+    CloseSession(crate::protocol::sessions::SessionKey),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -459,6 +466,7 @@ pub enum Reply {
     /// None means the shard still uses the multi-owner gateway protocol.
     Session(Result<Option<GatewaySession>>),
     SessionLimits(Result<crate::protocol::sessions::Limits>),
+    SessionClosed(Result<()>),
 }
 
 fn codec() -> impl Options {

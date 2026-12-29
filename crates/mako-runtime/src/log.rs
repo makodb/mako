@@ -393,7 +393,7 @@ impl State {
         if index.sessions.managed(request.client) {
             index
                 .sessions
-                .check_request(request.client, request.sequence)?;
+                .check_receipt(request.client, request.sequence)?;
         }
         match index.receipts.get(&(request.client, request.sequence)) {
             Some(receipt) if &receipt.request == request => Ok(Some(receipt.response.clone())),
@@ -477,8 +477,7 @@ impl State {
                 self.replay.apply(change.rows.clone())?;
             }
             index.publish(change);
-            if let Operation::Session(sessions::Command::Expire { session, .. }) = command.operation
-            {
+            if let Some(session) = command.operation.ends_session() {
                 self.running
                     .as_ref()
                     .expect("session journal")
@@ -1067,6 +1066,46 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
         ))
     }
     fn admit(&self) -> Result<Box<dyn CommitPermit>> {
+        let (binding, term) = self.authority()?;
+        let mut gate = binding.state.gate.lock();
+        binding.leads(&gate, term)?;
+        gate.active = gate
+            .active
+            .checked_add(1)
+            .ok_or_else(|| storage("replica admission count exhausted"))?;
+        Ok(Box::new(Permit {
+            state: binding.state.clone(),
+            host: binding.host.clone(),
+            term,
+        }))
+    }
+    fn append(&self, _bytes: &[u8], _commit_time: CommitTime) -> Result<()> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "transaction logs require Prepare/Complete records",
+        ))
+    }
+}
+
+impl Binding {
+    fn leads(&self, gate: &Gate, term: u64) -> Result<()> {
+        self.state.ensure(gate)?;
+        let now = self.host.status();
+        if !now.is_leader || now.term != term || now.failure.is_some() {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "transaction log authority changed",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl<C: Into<Mode>> Log<C> {
+    /// The current term, after a read barrier in it. This is enough for work
+    /// that leaves everything to its proposal under the same term. Work which
+    /// also holds locks or rows in memory needs the permit of `admit`.
+    fn authority(&self) -> Result<(&Binding, u64)> {
         let binding = self
             .binding
             .get()
@@ -1080,34 +1119,10 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             .host
             .read_barrier(status.term, self.timeout)
             .map_err(|error| Error::new(ErrorCode::RouteChanged, error.to_string()))?;
-        let mut gate = binding.state.gate.lock();
-        binding.state.ensure(&gate)?;
-        let now = binding.host.status();
-        if !now.is_leader || now.term != status.term || now.failure.is_some() {
-            return Err(Error::new(
-                ErrorCode::RouteChanged,
-                "transaction log authority changed",
-            ));
-        }
-        gate.active = gate
-            .active
-            .checked_add(1)
-            .ok_or_else(|| storage("replica admission count exhausted"))?;
-        Ok(Box::new(Permit {
-            state: binding.state.clone(),
-            host: binding.host.clone(),
-            term: status.term,
-        }))
+        binding.leads(&binding.state.gate.lock(), status.term)?;
+        Ok((binding, status.term))
     }
-    fn append(&self, _bytes: &[u8], _commit_time: CommitTime) -> Result<()> {
-        Err(Error::new(
-            ErrorCode::Invalid,
-            "transaction logs require Prepare/Complete records",
-        ))
-    }
-}
 
-impl<C: Into<Mode>> Log<C> {
     fn apply_record(&self, record: &Record, expected: Option<u64>) -> Result<Entry> {
         let permit = <Self as CommitLog>::admit(self)?;
         let authority = permit.authority().expect("persistent log permit");
@@ -1127,10 +1142,11 @@ impl<C: Into<Mode>> Log<C> {
         };
         {
             let index = binding.state.index.lock();
-            index
-                .sessions
-                .record(&index.transactions, record, stamp, index.position.index)?;
-            let prior = index.transactions.get(&record.transaction().id);
+            let change =
+                index
+                    .sessions
+                    .record(&index.transactions, record, stamp, index.position.index)?;
+            let prior = change.prior(&index.transactions, record.transaction().id);
             journal::preflight(binding.state.owner, self.durable(), prior, record)?;
         }
         if let Record::Prepare { rows, .. } = record {
@@ -1164,10 +1180,7 @@ impl<C: Into<Mode>> Log<C> {
         operation: Operation,
         stamp: Stamp,
     ) -> Result<u64> {
-        let expiry = match &operation {
-            Operation::Session(sessions::Command::Expire { session, .. }) => Some(*session),
-            _ => None,
-        };
+        let expiry = operation.ends_session();
         let rejected = || {
             if let (Some(id), Some(running)) = (expiry, &binding.state.running) {
                 running.end_expiry(id, authority);

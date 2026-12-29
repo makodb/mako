@@ -131,7 +131,9 @@ impl Index {
                 Err(e) if session::lost_race(&e) => return Ok(change),
                 Err(e) => return Err(e),
             };
-        let prior = self.transactions.get(&record.transaction().id);
+        let prior = change
+            .session
+            .prior(&self.transactions, record.transaction().id);
         let next = match journal::transition(owner, durable, prior, record) {
             Ok(next) => next,
             // A losing compare-and-set is still an applied log record. Its
@@ -179,10 +181,7 @@ impl Index {
             return;
         }
         self.clock_floor = change.clock_floor;
-        self.publish_session(
-            change.session,
-            change.entry.as_ref().map(|entry| entry.transaction.id),
-        );
+        self.publish_session(change.session, change.entry.as_ref());
         if let Some(entry) = change.entry {
             sto_core::clock::distributed::global_distributed()
                 .observe(entry.transaction.commit_time.timestamp());
@@ -384,8 +383,8 @@ impl Index {
                     }
                 }
                 Some(5) => {
-                    let reply: GatewayReceipt = crate::wire::decode(&value)?;
-                    let id = (reply.request.client, reply.request.sequence);
+                    let id: (u64, u64) = crate::wire::decode(&key[1..])?;
+                    let reply = crate::wire::decode(&value)?;
                     if key != metadata_key(5, &id)?
                         || result.sessions.replies.insert(id, reply).is_some()
                     {

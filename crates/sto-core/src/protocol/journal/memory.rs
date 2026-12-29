@@ -1,6 +1,6 @@
 //! Same decisions and lock ordering for the explicitly volatile test log.
 use super::*;
-use sessions::{now_ms, Command, Kind, Limits, Reservation, Running};
+use sessions::{now_ms, Command, Kind, Limits, Reservation, Running, SessionKey, Token};
 
 impl Volatile {
     pub(super) fn next(&self) -> Result<u64> {
@@ -13,12 +13,12 @@ impl Volatile {
         &mut self,
         position: u64,
         change: sessions::Change,
-        id: Option<TransactionId>,
+        entry: Option<&Entry>,
     ) {
         for removed in &change.remove {
             self.entries.remove(removed);
         }
-        self.sessions.publish(change, id);
+        self.sessions.publish(change, entry);
         self.position = position;
     }
 
@@ -31,18 +31,24 @@ impl Volatile {
         Ok(position)
     }
 
-    pub(super) fn expire(&mut self, running: &Running, id: u64, time: u64) -> Result<bool> {
+    /// Without a time, the client itself ends the session.
+    pub(super) fn expire(&mut self, running: &Running, id: u64, time: Option<u64>) -> Result<bool> {
+        let now = time.map_or_else(now_ms, Ok)?;
         if !running.begin_expiry(&self.sessions, &self.entries, id, time, 0) {
             return Ok(false);
         }
-        let revision = self.sessions.live[&id].revision;
-        let result = self.command(
-            Command::Expire {
+        let live = &self.sessions.live[&id];
+        let op = match time {
+            Some(_) => Command::Expire {
                 session: id,
-                revision,
+                revision: live.revision,
             },
-            sessions::Stamp::at(time),
-        );
+            None => Command::Close(SessionKey {
+                id,
+                token: live.token,
+            }),
+        };
+        let result = self.command(op, sessions::Stamp::at(now));
         running.end_expiry(id, 0);
         result.map(|_| !self.sessions.live.contains_key(&id))
     }
@@ -54,7 +60,8 @@ impl Sessions for MemoryLog {
             .running
             .as_ref()
             .ok_or_else(|| invalid("multi-owner log"))?;
-        running.check_packet(&self.state.lock().sessions, id, body)
+        let state = self.state.lock();
+        running.check_packet(&state.sessions, &state.entries, id, body)
     }
     fn limits(&self) -> Result<Limits> {
         Ok(self.state.lock().sessions.header.limits)
@@ -65,29 +72,68 @@ impl Sessions for MemoryLog {
             .command(Command::Configure(limits), sessions::Stamp::at(now_ms()?))?;
         Ok(())
     }
-    fn open(&self, kind: Kind) -> Result<u64> {
+    fn open(&self, kind: Kind) -> Result<SessionKey> {
         self.expire_idle()?;
-        sessions::issued_id(
-            self.state
-                .lock()
-                .command(Command::Open(kind), sessions::Stamp::at(now_ms()?))?,
-        )
+        let token = sessions::new_token()?;
+        let stamp = sessions::Stamp::at(now_ms()?);
+        let position = self
+            .state
+            .lock()
+            .command(Command::Open { kind, token }, stamp)?;
+        Ok(SessionKey {
+            id: sessions::issued_id(position)?,
+            token,
+        })
     }
-    fn gateway_group(&self, session: u64, number: u64) -> Result<u64> {
-        self.expire_idle()?;
-        let state = self.state.lock();
-        state
-            .sessions
-            .gateway_group(&state.entries, session, number)
+    fn close(&self, session: SessionKey) -> Result<()> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let mut state = self.state.lock();
+        state.sessions.check_request(session, u64::MAX)?;
+        if state.expire(running, session.id, None)? {
+            Ok(())
+        } else {
+            Err(sessions::busy())
+        }
     }
-    fn touch(&self, session: u64, number: u64) -> Result<()> {
+    fn never_began(&self, id: TransactionId, seal: bool) -> Result<bool> {
         let running = self
             .running
             .as_ref()
             .ok_or_else(|| invalid("multi-owner log"))?;
         let mut state = self.state.lock();
         let time = now_ms()?;
-        state.expire(running, session, time)?;
+        state.expire(running, id.incarnation, Some(time))?;
+        state.sessions.check_lookup(id)?;
+        if seal && !state.sessions.sealed(id.incarnation, id.attempt) {
+            if running.is_running(id.incarnation, id.attempt) {
+                return Err(sessions::busy());
+            }
+            let op = Command::Seal {
+                session: id.session(),
+                number: id.attempt,
+            };
+            state.command(op, sessions::Stamp::at(time))?;
+        }
+        Ok(state.sessions.sealed(id.incarnation, id.attempt))
+    }
+    fn gateway_group(&self, session: SessionKey, number: u64) -> Result<u64> {
+        self.expire_idle()?;
+        let state = self.state.lock();
+        state
+            .sessions
+            .gateway_group(&state.entries, session, number)
+    }
+    fn touch(&self, session: SessionKey, number: u64) -> Result<()> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let mut state = self.state.lock();
+        let time = now_ms()?;
+        state.expire(running, session.id, Some(time))?;
         let op = Command::Touch { session, number };
         let stamp = running.command_stamp(&op, time);
         state.command(op, stamp)?;
@@ -99,15 +145,24 @@ impl Sessions for MemoryLog {
             .as_ref()
             .ok_or_else(|| invalid("multi-owner log"))?;
         let mut state = self.state.lock();
-        state.expire(running, id.incarnation, now_ms()?)?;
+        if id.attempt != 1 {
+            state.expire(running, id.incarnation, Some(now_ms()?))?;
+        }
         running.reserve(&state.sessions, &state.entries, id, ack, kind, term)
     }
-    fn respond(&self, receipt: GatewayReceipt, previous_group: u64, group: u64) -> Result<()> {
+    fn respond(
+        &self,
+        token: Token,
+        receipt: GatewayReceipt,
+        previous_group: u64,
+        group: u64,
+    ) -> Result<()> {
         let running = self
             .running
             .as_ref()
             .ok_or_else(|| invalid("multi-owner log"))?;
         let op = Command::Respond {
+            token,
             receipt: Box::new(receipt),
             previous_group,
             group,
@@ -129,7 +184,7 @@ impl Sessions for MemoryLog {
             if count == limit {
                 break;
             }
-            count += usize::from(state.expire(running, id, time)?);
+            count += usize::from(state.expire(running, id, Some(time))?);
         }
         Ok(count)
     }

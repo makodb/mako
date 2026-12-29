@@ -10,7 +10,7 @@ impl State {
         worker: &mut sto::Worker,
         lane: u32,
         request: GatewayRequest,
-        acknowledged: u64,
+        delivery: (sessions::Token, u64),
     ) -> Result<GatewayResponse> {
         // A retry reaching another worker waits for the first execution,
         // then reads its authoritative result. Never cache a reply here.
@@ -24,7 +24,7 @@ impl State {
         let join = self.joins.lock().entry(key).or_default().clone();
         let result = {
             let _turn = join.lock();
-            self.run_numbered(sessions, worker, lane, request, acknowledged)
+            self.run_numbered(sessions, worker, lane, request, delivery)
         };
         let mut joins = self.joins.lock();
         drop(join);
@@ -40,35 +40,57 @@ impl State {
         worker: &mut sto::Worker,
         lane: u32,
         request: GatewayRequest,
-        acknowledged: u64,
+        (token, acknowledged): (sessions::Token, u64),
     ) -> Result<GatewayResponse> {
         let id = TransactionId {
             coordinator: self.store.owner,
             worker: 0x8000_0000 + lane,
             incarnation: request.client,
             attempt: request.sequence,
+            token,
         };
         let service =
             crate::receiver::ParticipantService::for_store(&self.store, self.network.clone())?;
         service.recover()?;
         let permit = self.store.log.admit()?;
+        // Only here may a request learn that its session expired: nothing of
+        // it has run in this call, so a client may move a new one elsewhere.
         let ticket = sessions.reserve(
             id,
             acknowledged,
             sessions::Kind::Gateway,
             permit.authority().unwrap_or(0),
         )?;
+        self.run_reserved(sessions, worker, lane, request, &*permit, &ticket)
+            .map_err(|error| match error.code {
+                ErrorCode::SessionExpired => Error::new(ErrorCode::Unknown, error.message),
+                _ => error,
+            })
+    }
+
+    fn run_reserved(
+        &self,
+        sessions: &dyn sessions::Sessions,
+        worker: &mut sto::Worker,
+        lane: u32,
+        request: GatewayRequest,
+        permit: &dyn sto_core::protocol::contracts::CommitPermit,
+        ticket: &sessions::Reservation,
+    ) -> Result<GatewayResponse> {
+        let id = ticket.id;
         if let Some(reply) = &ticket.reply {
             return Ok(if reply.matches(&request) {
-                sessions.touch(id.incarnation, id.attempt)?;
+                sessions.touch(id.session(), id.attempt)?;
                 reply.response.clone()
             } else {
                 response(&request, rejected())
             });
         }
         if let Some(saved) = ticket.saved {
-            sessions.touch(saved.incarnation, saved.attempt)?;
-            return self.replay(saved, &request);
+            sessions.touch(id.session(), id.attempt)?;
+            if let Some(reply) = self.finish_run(saved, &request)? {
+                return Ok(response(&request, reply));
+            }
         }
         let intent = crate::gateway_client::intent(&request)?;
         let group = (ticket.live.group != 0).then_some(ticket.live.group);
@@ -83,7 +105,7 @@ impl State {
                 if !valid {
                     rejected()
                 } else {
-                    let reply = match self.local(worker, lane, &request, true) {
+                    let reply = match self.local(worker, lane, &request, Some(id.token)) {
                         Ok(reply) => reply,
                         Err(error)
                             if matches!(
@@ -103,11 +125,8 @@ impl State {
                     ) {
                         return Ok(response(&request, reply));
                     }
-                    // A registered abort has its own saved terminal result.
-                    // Pre-registration failures use the control reply below.
-                    if self.store.journal.lookup(id)?.is_some() {
-                        return self.replay(id, &request);
-                    }
+                    // This is the final answer. It takes the place of the last
+                    // aborted run, if that one was registered at all.
                     reply
                 }
             }
@@ -115,6 +134,7 @@ impl State {
         let result = response(&request, reply);
         permit.check()?;
         sessions.respond(
+            id.token,
             GatewayReceipt {
                 request,
                 response: result.clone(),
@@ -125,37 +145,52 @@ impl State {
         Ok(result)
     }
 
-    fn replay(&self, id: TransactionId, request: &GatewayRequest) -> Result<GatewayResponse> {
-        let saved =
-            self.store.journal.lookup(id)?.ok_or_else(|| {
-                Error::new(ErrorCode::Unknown, "gateway registration unavailable")
-            })?;
-        if saved
-            .participant
-            .as_ref()
+    /// What an earlier run of this request left. None means that it aborted,
+    /// or never registered, and holds nothing any more.
+    pub(super) fn finish_run(
+        &self,
+        id: TransactionId,
+        request: &GatewayRequest,
+    ) -> Result<Option<core::Reply>> {
+        let saved = match self.store.journal.lookup(id) {
+            // This run ended before its Begin. The number still shows the
+            // aborted run of another lane, which was dealt with before.
+            Err(error) if error.code == ErrorCode::Conflict => return Ok(None),
+            saved => saved?,
+        };
+        let Some(saved) = saved else {
+            return Ok(None);
+        };
+        let participant = saved.participant.as_ref();
+        if participant
             .and_then(|p| p.receipt.as_ref())
             .is_some_and(|receipt| !receipt.matches(request))
         {
-            return Ok(response(request, rejected()));
+            return Ok(Some(rejected()));
         }
-        let outcome = match saved.participant.as_ref().and_then(|p| p.outcome) {
-            Some(outcome) => outcome,
-            None => crate::client::resolve_transaction(
+        let outcome = match participant.and_then(|p| p.outcome) {
+            Some(Outcome::Commit) => Outcome::Commit,
+            // Also for a saved Abort: its lane may have missed the reply, and
+            // the next run takes away the record it would wait for.
+            _ => crate::client::resolve_transaction(
                 self.network.clone(),
                 self.store.clone(),
                 id,
                 Duration::from_secs(5),
             )?,
         };
-        match outcome {
-            Outcome::Commit => self
-                .store
-                .gateway_receipt(request)?
-                .ok_or_else(|| Error::new(ErrorCode::Unknown, "missing gateway receipt")),
-            Outcome::Abort => Ok(response(
-                request,
-                terminal(4, core::ABORTED, false, Vec::new()),
-            )),
+        if outcome == Outcome::Abort {
+            return Ok(None);
         }
+        let saved = self
+            .store
+            .gateway_receipt(request)?
+            .ok_or_else(|| Error::new(ErrorCode::Unknown, "missing gateway receipt"))?;
+        Ok(Some(terminal(
+            saved.status,
+            saved.outcome,
+            saved.op_result,
+            saved.value,
+        )))
     }
 }

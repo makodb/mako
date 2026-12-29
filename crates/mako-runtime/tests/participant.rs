@@ -86,6 +86,7 @@ impl Peer {
             worker: 0,
             incarnation: 42,
             attempt,
+            token: [0; 2],
         };
         match self.network.call(
             &self.endpoint,
@@ -118,6 +119,7 @@ impl Peer {
                 worker: 0,
                 incarnation: 42,
                 attempt,
+                token: [0; 2],
             },
             commit_time: CommitTime::new(timestamp, DistributedTerm::new(0).unwrap()),
             durable,

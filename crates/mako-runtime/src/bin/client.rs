@@ -49,7 +49,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     while let Some(argument) = args.next() {
         if argument == "--help" || argument == "-h" {
             println!("Usage: mako_client --address HOST:PORT [--timeout SECONDS] [--owner N --group N --replica HOST:PORT ...]\nRead one JSON request per stdin line; write one JSON result per line. Keys and values are byte arrays.\nOperations: get, put, insert, remove; supply table by name and warehouse when applicable.\nExample: {{\"op\":\"put\",\"table\":\"records\",\"warehouse\":1,\"key\":[107],\"value\":[118]}}\nSession begin/commit/rollback group auto-commit operations; rollback does not undo earlier writes.\nAn error stops the client without issuing later requests.");
-            println!("Use session_limits to read live limits. Include a limits object with idle_ms, window and max_sessions to set all three.");
+            println!("Use session_limits to read live limits. Include a limits object with idle_ms, window, max_sessions and result_bytes to set all four.");
             return Ok(());
         }
         let value = args
@@ -110,6 +110,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    // Every result was printed. If this fails, the session expires later.
+    let _ = client.close();
     Ok(())
 }
 fn execute(

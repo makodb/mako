@@ -1,7 +1,15 @@
 use super::*;
 use crate::wire::ErrorCode;
 use std::collections::BTreeMap;
-use sto_core::protocol::sessions::{issued_id, Command, Kind, Limits, Live, Stamp};
+use sto_core::protocol::sessions::{issued_id, Command, Kind, Limits, Live, SessionKey, Stamp, Token};
+
+const TOKEN: Token = [7, 9];
+fn open_session(kind: Kind) -> Command {
+    Command::Open { kind, token: TOKEN }
+}
+fn key(id: u64) -> SessionKey {
+    SessionKey { id, token: TOKEN }
+}
 
 #[derive(Default)]
 struct Image {
@@ -69,6 +77,7 @@ fn numbered(session: u64, n: u64) -> Transaction {
     let mut tx = transaction();
     tx.id.incarnation = session;
     tx.id.attempt = n;
+    tx.id.token = TOKEN;
     tx.commit_time = commit(100 + n);
     tx
 }
@@ -76,10 +85,14 @@ fn numbered(session: u64, n: u64) -> Transaction {
 #[test]
 fn a_logged_query_refreshes_idle_time_without_sealing_a_missing_number() {
     let mut image = Image::default();
-    image.control(Command::Open(Kind::Client), 1);
+    image.control(open_session(Kind::Client), 1);
     let session = issued_id(1).unwrap();
     let idle = Limits::default().idle_ms;
-    image.control(Command::Touch { session, number: 1 }, idle);
+    let touch = Command::Touch {
+        session: key(session),
+        number: 1,
+    };
+    image.control(touch, idle);
     image.reopen();
     image.control(
         Command::Expire {
@@ -136,7 +149,7 @@ fn multi_owner_journals_keep_the_full_legacy_incarnation_space() {
 #[test]
 fn four_thousand_overwrites_keep_one_result_and_one_live_session() {
     let mut image = Image::default();
-    image.control(Command::Open(Kind::Client), 1);
+    image.control(open_session(Kind::Client), 1);
     let session = issued_id(1).unwrap();
     let mut size = None;
     for n in 1..=4096 {
@@ -184,7 +197,7 @@ fn four_thousand_overwrites_keep_one_result_and_one_live_session() {
 #[test]
 fn replay_stutters_on_stale_expiry_or_late_commands_across_a_cut() {
     let mut image = Image::default();
-    image.control(Command::Open(Kind::Client), 10);
+    image.control(open_session(Kind::Client), 10);
     let session = issued_id(1).unwrap();
     let tx = numbered(session, 2);
     let records = commit_records(&tx, row(1, b"k", Some(b"v"), tx.commit_time));
@@ -334,7 +347,7 @@ fn gateway_receipt_result_and_session_move_atomically_across_each_batch_fault() 
                     p,
                     &source,
                     step,
-                    &Command::Open(Kind::Gateway),
+                    &open_session(Kind::Gateway),
                     Stamp::at(step),
                 ),
                 10 => index.session_command(

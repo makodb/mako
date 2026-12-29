@@ -20,6 +20,7 @@ fn prepare() -> Record {
                 worker: 0,
                 incarnation: 1,
                 attempt: 1,
+                token: [0; 2],
             },
             commit_time: CommitTime::new(
                 MakoTimestamp::new(10, 0, 1).unwrap(),

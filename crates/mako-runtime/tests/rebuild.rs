@@ -20,6 +20,7 @@ use sto_core::{
         MakoTimestamp,
     },
     protocol::journal::{Journal, Member, Outcome, Record, Transaction, TransactionId, VERSION},
+    protocol::sessions::SessionKey,
 };
 
 fn config(root: &Path) -> Config {
@@ -95,13 +96,13 @@ fn start(root: &Path, create: bool, raft: bool) -> (Arc<Log<Mode>>, Arc<Store>) 
     (log, store)
 }
 fn prepare(log: &Log<Mode>, key: &[u8], value: Option<&[u8]>, id: u64) -> Transaction {
-    prepare_number(log, key, value, 23, id)
+    prepare_number(log, key, value, SessionKey::from(23), id)
 }
 fn prepare_number(
     log: &Log<Mode>,
     key: &[u8],
     value: Option<&[u8]>,
-    incarnation: u64,
+    session: SessionKey,
     id: u64,
 ) -> Transaction {
     let transaction = Transaction {
@@ -109,8 +110,9 @@ fn prepare_number(
         id: TransactionId {
             coordinator: 0,
             worker: 1,
-            incarnation,
+            incarnation: session.id,
             attempt: id,
+            token: session.token,
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(id, 0, 1).unwrap(),
@@ -370,7 +372,8 @@ fn rebuild_from_a_prepared_checkpoint_restores_sessions_and_retired_numbers() {
     );
     assert_eq!(
         log.lookup(TransactionId {
-            incarnation: expired,
+            incarnation: expired.id,
+            token: expired.token,
             ..first.id
         })
         .unwrap_err()
@@ -378,7 +381,7 @@ fn rebuild_from_a_prepared_checkpoint_restores_sessions_and_retired_numbers() {
         wire::ErrorCode::SessionExpired
     );
     complete(&log, &second);
-    assert!(log.sessions().unwrap().open(Kind::Client).unwrap() > id);
+    assert!(log.sessions().unwrap().open(Kind::Client).unwrap().id > id.id);
     log.shutdown();
 }
 

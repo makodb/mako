@@ -499,6 +499,16 @@ fn leader(groups: &[Option<DatabaseGroup>], after: u64) -> (usize, u64) {
     }
 }
 
+/// Lose a handle as in a failing application. A clean drop would close its
+/// session, and with it the results which the next leader has to know.
+fn crash_handle<T>(handle: T) {
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _handle = handle;
+        panic!("simulated application failure");
+    }));
+    assert!(failed.is_err());
+}
+
 #[test]
 fn replica_installs_every_database_and_keeps_its_own_journal_on_failover() {
     let dir = Directory::new();
@@ -570,7 +580,7 @@ fn replica_installs_every_database_and_keeps_its_own_journal_on_failover() {
     for (before, after) in old.iter().zip(generations()) {
         assert_ne!(before, &after, "missing snapshot installation");
     }
-    drop(groups[first].take());
+    crash_handle(groups[first].take());
     let (second, _) = leader(&groups, term);
     let group = groups[second].as_ref().unwrap();
     let a = group.database(11).unwrap();

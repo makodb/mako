@@ -229,6 +229,7 @@ impl Worker {
                 worker: u32::MAX,
                 incarnation: self.incarnation,
                 attempt: self.attempt,
+                token: [0; 2],
             },
             &*permit,
         )

@@ -22,7 +22,7 @@ enum WorkKind {
     Participant(Request),
     Transaction(TransactionRequest),
     Open(u64),
-    OpenNumbered(sto_core::protocol::journal::TransactionId),
+    OpenNumbered(sto_core::protocol::journal::TransactionId, u64),
     Restore(Entry),
 }
 struct Work {
@@ -141,8 +141,8 @@ impl ParticipantService {
                                 .log
                                 .sessions()
                                 .map(|sessions| match resume {
-                                    Some((client, n)) => sessions
-                                        .gateway_group(client, n)
+                                    Some((client, number)) => sessions
+                                        .gateway_group(client, number)
                                         .map(|group| GatewaySession { client, group }),
                                     None => sessions
                                         .open(Kind::Gateway)
@@ -150,6 +150,16 @@ impl ParticipantService {
                                 })
                                 .transpose();
                             (work.respond)(Reply::Session(opened));
+                        }
+                        Message::CloseSession(session) => {
+                            let closed = match store.log.sessions() {
+                                Some(sessions) => sessions.close(session),
+                                None => Err(Error::new(
+                                    ErrorCode::Invalid,
+                                    "sessions require one database",
+                                )),
+                            };
+                            (work.respond)(Reply::SessionClosed(closed));
                         }
                         Message::SessionLimits(limits) => {
                             let result = store
@@ -200,7 +210,7 @@ impl ParticipantService {
                                 respond: work.respond,
                             },
                         ),
-                        Message::OpenNumberedStream(id)
+                        Message::OpenNumberedStream { id, run }
                             if store.log.sessions().is_some()
                                 && sto_core::protocol::sessions::numbered(id.incarnation) =>
                         {
@@ -210,10 +220,20 @@ impl ParticipantService {
                                     worker: id.worker,
                                 },
                                 Work {
-                                    request: WorkKind::OpenNumbered(id),
+                                    request: WorkKind::OpenNumbered(id, run),
                                     respond: work.respond,
                                 },
                             )
+                        }
+                        // This claim has no room for the session's token.
+                        Message::OpenStream { nonce, .. }
+                            if store.log.sessions().is_some()
+                                && sto_core::protocol::sessions::numbered(nonce) =>
+                        {
+                            (work.respond)(Reply::Error(Error::new(
+                                ErrorCode::SessionExpired,
+                                "session token missing",
+                            )))
                         }
                         Message::OpenStream { stream, nonce } => service.enqueue(
                             stream,
@@ -574,11 +594,12 @@ fn lane_loop(
         match receive.recv_timeout(Duration::from_millis(100)) {
             Ok(work) => {
                 let packet = match &work.request {
-                    WorkKind::Participant(r) => {
-                        lane.claimed_id(r).map(|id| (id, r.action != Action::Abort))
-                    }
+                    // Releasing an unprepared body is always safe. Its number
+                    // can be closed already, and must not keep the lane.
+                    WorkKind::Participant(r) if r.action == Action::Abort => None,
+                    WorkKind::Participant(r) => lane.claimed_id(r).map(|id| (id, true)),
                     WorkKind::Transaction(r) => Some((r.id, false)),
-                    WorkKind::OpenNumbered(id) => Some((*id, true)),
+                    WorkKind::OpenNumbered(id, _) => Some((*id, true)),
                     WorkKind::Open(_) | WorkKind::Restore(_) => None,
                 };
                 if let Some((id, body)) =
@@ -601,8 +622,8 @@ fn lane_loop(
                     WorkKind::Open(nonce) => {
                         Reply::OpenStream(fresh_lease().and_then(|lease| lane.claim(nonce, lease)))
                     }
-                    WorkKind::OpenNumbered(id) => Reply::OpenStream(
-                        fresh_lease().and_then(|lease| lane.claim_attempt(id, lease)),
+                    WorkKind::OpenNumbered(id, run) => Reply::OpenStream(
+                        fresh_lease().and_then(|lease| lane.claim_attempt(id, run, lease)),
                     ),
                     WorkKind::Restore(entry) => {
                         let result = lane.engine_mut().restore(entry);
@@ -769,7 +790,7 @@ impl RunningShard {
                         let stream = match &message {
                             Message::Participant(request) => Some(request.stream),
                             Message::OpenStream { stream, .. } => Some(*stream),
-                            Message::OpenNumberedStream(id) => Some(Stream {
+                            Message::OpenNumberedStream { id, .. } => Some(Stream {
                                 node: id.coordinator,
                                 worker: id.worker,
                             }),

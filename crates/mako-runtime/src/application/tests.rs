@@ -170,6 +170,7 @@ pub(crate) fn transaction() -> Transaction {
             worker: 0,
             incarnation: 19,
             attempt: 1,
+            token: [0; 2],
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(40, 0, 1).unwrap(),

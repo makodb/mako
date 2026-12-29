@@ -1058,9 +1058,10 @@ listener teardown cannot discard Preparing or Prepared work.
 the client's last registered attempt, reads or establishes the authoritative
 decision, and retries completion without running the transaction body again.
 The client can resume after every participant acknowledges the outcome or
-the database confirms session expiry. A missing registration above the
-acknowledged prefix or an unavailable authority remains Unknown. A delayed
-registration can still arrive.
+the database confirms session expiry. If a numbered transaction never reached
+the log, resolving it closes the number there and returns Abort. A start which
+arrives later is refused. An unavailable authority remains Unknown, and so
+does a missing registration of a transaction without a number.
 
 ### Numbered transactions
 
@@ -1072,12 +1073,26 @@ results and unused numbers. The database deletes those results and their
 gateway receipts in the same operation. A retry above the prefix returns the
 saved result or joins the original request. The sequential gateway SDK sends
 the preceding sequence as its prefix. Pipelined clients send their own prefix
-in `Message::NumberedGateway`. A bare `Message::Gateway` acknowledges nothing.
-To resume a gateway request, save
+in `Message::NumberedGateway`. A session is named by its ID and a random
+128-bit token from the open reply. Requests with another token, or a bare
+`Message::Gateway` with a session ID, get `SessionExpired`.
+To resume a gateway request, save the key from
 `GatewayClient::session_id()` and its sequence and use `with_identity` with
 that exact request. On reconnect the SDK makes one RPC to recover the original
 group token. It can then retry even a closing request whose reply was lost.
 Gateway `begin` and `commit` still group operations that commit individually.
+
+The gateway server repeats an operation which conflicts, up to 16 times, under
+the same number. Only its final answer is saved.
+
+A session ends after `idle_ms` without a transaction. Asking for a result
+does not extend it. The next new transaction opens another session by
+itself. Only the retry or `resolve` of an earlier transaction reports
+`SessionExpired`. Dropping the last `DB` handle closes its session, except
+during a panic, and so does `mako_client` at the end of its input. Call
+`GatewayClient::close` or `Client::close` in other programs. Closing is
+refused while a transaction has no known result. Dropping a `GatewayClient`
+only disconnects, so that its key can still be resumed.
 
 Use `DB::session_limits` and `DB::set_session_limits`, the corresponding
 gateway methods, or these JSON lines in `mako_client` to read and change the
@@ -1085,11 +1100,14 @@ limits while the database runs.
 
 ```json
 {"op":"session_limits"}
-{"op":"session_limits","limits":{"idle_ms":1800000,"window":128,"max_sessions":4096}}
+{"op":"session_limits","limits":{"idle_ms":1800000,"window":128,"max_sessions":4096,"result_bytes":1048576}}
 ```
 
-These are the defaults. All three values must be positive. The window can
+These are the defaults. All four values must be positive. The window can
 reach 65,536. At 128, a stalled number 1 permits numbers 2 through 128.
+`result_bytes` limits the saved results of one session. Beyond it, only
+retries and requests which acknowledge enough results are admitted. One
+result, and those of requests already running, can exceed the limit.
 `SessionBusy` means the session or database cannot admit more work yet.
 Lowering a limit preserves admitted work. Idle expiry frees sessions with
 no running transaction or outstanding decision or completion. The leader
@@ -1660,8 +1678,9 @@ unavailable authority. An UnknownCommit error carries `transaction_id()` when an
 attempt exists. Save that identity and call `db.resolve(id)` against its
 coordinator. Resolution completes the recorded Commit or Abort at every
 participant and never reruns application code. It also works after reopening
-the coordinator with the same durable data while the result is retained. An
-unseen number stays unknown. A lost commit reply holds its stream until
+the coordinator with the same durable data while the result is retained. If the
+transaction never reached the log, resolution makes that final and returns
+Abort. A number which this handle has not used yet stays unknown. A lost commit reply holds its stream until
 resolution or confirmed retirement. `OldNumber` means the session acknowledged
 the number. `SessionExpired` means the database retired the session. Neither
 error tells you whether the transaction committed. Never repeat the body on

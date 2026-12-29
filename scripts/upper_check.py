@@ -241,7 +241,7 @@ def main():
         proof('production-sharding','src/cluster/lib.rs',minimum=1654)
         proof('storage-host-core',host.ENTRY,minimum=40)
         # Includes journal policy and its arbitrary finite-history theorems.
-        proof('distributed-sto-decisions',core.ENTRY,minimum=150)
+        proof('distributed-sto-decisions',core.ENTRY,minimum=155)
         proof('historical-scalar-coordinator',core.LEGACY_ENTRY,minimum=10)
         proof('raft-log-retention',core.RETENTION_ENTRY,minimum=1)
         proof('historical-version-policy',core.HISTORY_ENTRY,minimum=12)

@@ -41,7 +41,7 @@ impl Index {
     pub(super) fn publish_session(
         &mut self,
         delta: sessions::Change,
-        registration: Option<TransactionId>,
+        registration: Option<&Entry>,
     ) {
         for id in &delta.remove {
             self.transactions.remove(id);
@@ -84,14 +84,16 @@ impl Change {
                 None => delete(key),
             });
             for tx in &self.session.remove {
-                metadata.push(delete(metadata_key(2, tx)?));
+                // The next run of a gateway request can have the same key.
+                if self.entry.as_ref().map(|entry| entry.transaction.id) != Some(*tx) {
+                    metadata.push(delete(metadata_key(2, tx)?));
+                }
                 if self.session.remove_receipts {
                     metadata.push(delete(metadata_key(3, &(tx.incarnation, tx.attempt))?));
                 }
             }
-            if let Some(reply) = &self.session.reply {
-                let key = (reply.request.client, reply.request.sequence);
-                metadata.push((metadata_key(5, &key)?, crate::wire::encode(reply)?));
+            if let Some((key, reply)) = &self.session.reply {
+                metadata.push((metadata_key(5, key)?, crate::wire::encode(reply)?));
             }
             for key in &self.session.remove_replies {
                 metadata.push(delete(metadata_key(5, key)?));

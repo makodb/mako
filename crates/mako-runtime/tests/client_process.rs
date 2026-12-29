@@ -357,7 +357,7 @@ fn native_gateway_cli_roundtrips_binary_values_and_session_contract() {
         serde_json::json!({"op":"remove","table":"records","warehouse":1,"key":[0,255]}),
         serde_json::json!({"op":"begin"}),
         serde_json::json!({"op":"session_limits"}),
-        serde_json::json!({"op":"session_limits","limits":{"idle_ms":60000,"window":1,"max_sessions":20}}),
+        serde_json::json!({"op":"session_limits","limits":{"idle_ms":60000,"window":1,"max_sessions":20,"result_bytes":65536}}),
         serde_json::json!({"op":"put","table":"records","warehouse":1,"key":[0,255],"value":[255,0]}),
         serde_json::json!({"op":"rollback"}),
         serde_json::json!({"op":"session_limits"}),
@@ -395,13 +395,47 @@ fn native_gateway_cli_roundtrips_binary_values_and_session_contract() {
             serde_json::json!({"removed":true}),
             serde_json::json!({"removed":false}),
             serde_json::json!({"ok":true}),
-            serde_json::json!({"limits":{"idle_ms":1800000,"window":128,"max_sessions":4096}}),
-            serde_json::json!({"limits":{"idle_ms":60000,"window":1,"max_sessions":20}}),
+            serde_json::json!({"limits":{"idle_ms":1800000,"window":128,"max_sessions":4096,"result_bytes":1048576}}),
+            serde_json::json!({"limits":{"idle_ms":60000,"window":1,"max_sessions":20,"result_bytes":65536}}),
             serde_json::json!({"ok":true}),
             serde_json::json!({"ok":true}),
-            serde_json::json!({"limits":{"idle_ms":60000,"window":1,"max_sessions":20}}),
+            serde_json::json!({"limits":{"idle_ms":60000,"window":1,"max_sessions":20,"result_bytes":65536}}),
             serde_json::json!({"value":[255,0]})
         ]
     );
+    server.stop();
+}
+
+#[test]
+fn the_cli_closes_its_session_at_the_end_of_its_input() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut server = Server::start(
+        directory.path(),
+        config(0, BTreeMap::from([(0, "127.0.0.1:0".into())])),
+    );
+    // With one place for all clients, each needs the place of the one before.
+    for run in 0..3u8 {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_mako_client"))
+            .args(["--address", &server.shard])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        for request in [
+            serde_json::json!({"op":"session_limits","limits":{"idle_ms":1800000,"window":128,"max_sessions":1,"result_bytes":1048576}}),
+            serde_json::json!({"op":"put","table":"records","warehouse":1,"key":[1],"value":[run]}),
+        ] {
+            writeln!(input, "{request}").unwrap();
+        }
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "client {run}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
     server.stop();
 }

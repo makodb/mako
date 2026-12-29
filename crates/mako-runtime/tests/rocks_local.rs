@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::distributed::DistributedTerm;
 use sto_core::clock::MakoTimestamp;
+#[path = "support/session_recovery.rs"]
+mod session_recovery;
 #[path = "support/local_sessions.rs"]
 mod sessions;
 fn target() -> Target {
@@ -26,8 +28,15 @@ fn target() -> Target {
         },
     }
 }
-fn start(root: &Path, create: bool) -> (Arc<LocalLog>, Arc<Store>) {
-    let schema = Schema::new(
+fn attach(store: &Arc<Store>, create: bool) -> Arc<Schema> {
+    let mut w = store.database.worker().unwrap();
+    let table = store.open(&mut w, target().access.table, 1).unwrap();
+    if create {
+        let mut tx = w.begin().unwrap();
+        tx.put(&table.tree, b"bootstrap", b"seed").unwrap();
+        tx.commit().unwrap();
+    }
+    Schema::new(
         vec![TableSpec {
             id: 1,
             name: "rows".into(),
@@ -38,7 +47,18 @@ fn start(root: &Path, create: bool) -> (Arc<LocalLog>, Arc<Store>) {
         1,
         0,
     )
-    .unwrap();
+    .unwrap()
+}
+fn local_config(root: &Path, create: bool) -> raft_host::LocalConfig {
+    raft_host::LocalConfig {
+        initial_state: [0; 32],
+        group: 77,
+        directory: root.join("log"),
+        create,
+        sync_writes: true,
+    }
+}
+fn start(root: &Path, create: bool) -> (Arc<LocalLog>, Arc<Store>) {
     let log = LocalLog::new(Duration::from_secs(5)).unwrap();
     let store = Store::with_engine(
         0,
@@ -47,23 +67,9 @@ fn start(root: &Path, create: bool) -> (Arc<LocalLog>, Arc<Store>) {
         mako_storage_rocksdb::database(root.join("data"), 0, true).unwrap(),
     )
     .unwrap();
-    {
-        let mut w = store.database.worker().unwrap();
-        let table = store.open(&mut w, target().access.table, 1).unwrap();
-        if create {
-            let mut tx = w.begin().unwrap();
-            tx.put(&table.tree, b"bootstrap", b"seed").unwrap();
-            tx.commit().unwrap();
-        }
-    }
+    let schema = attach(&store, create);
     log.start_engine(
-        raft_host::LocalConfig {
-            initial_state: [0; 32],
-            group: 77,
-            directory: root.join("log"),
-            create,
-            sync_writes: true,
-        },
+        local_config(root, create),
         &store,
         schema,
         b"checkpoint fixture".to_vec(),
@@ -162,6 +168,7 @@ fn replica_status_reports_recorded_faults_but_not_a_busy_log_gate() {
         worker: 0,
         incarnation: 1,
         attempt: 1,
+        token: [0; 2],
     };
     assert!(store.log.replica_status(0).healthy);
     // Publication runs its effect under the gate that log application, flushes
@@ -206,6 +213,7 @@ fn persistent_log_rejects_a_proposal_from_another_admission_term() {
             worker: 0,
             incarnation: 99,
             attempt: 1,
+            token: [0; 2],
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(2, 0, 1).unwrap(),
@@ -262,6 +270,7 @@ fn restart_recovers_hlc_floor_from_a_transaction_without_user_rows() {
             worker: 0,
             incarnation: 99,
             attempt: 1,
+            token: [0; 2],
         },
         commit_time: CommitTime::new(floor, DistributedTerm::new(123).unwrap()),
         durable: true,

@@ -17,6 +17,9 @@ pub struct Remotes {
     replicas: BTreeMap<u32, ReplicaSet>,
     stream: Stream,
     identity: Identity,
+    token: crate::protocol::sessions::Token,
+    /// Distinguishes the runs of one numbered transaction at its participants.
+    run: u64,
     peers: BTreeMap<u32, Peer>,
     targets: BTreeMap<(u32, u16, Vec<u8>), Access>,
     log: Arc<dyn CommitLog>,
@@ -29,6 +32,7 @@ impl Remotes {
             worker: self.stream.worker,
             incarnation: self.identity.incarnation,
             attempt: self.identity.attempt,
+            token: self.token,
         }
     }
     pub fn owners(&self) -> Vec<u32> {
@@ -101,7 +105,10 @@ impl Remotes {
             let claim = if self.log.sessions().is_some()
                 && crate::protocol::sessions::numbered(self.identity.incarnation)
             {
-                Message::OpenNumberedStream(self.transaction_id())
+                Message::OpenNumberedStream {
+                    id: self.transaction_id(),
+                    run: self.run,
+                }
             } else {
                 Message::OpenStream {
                     stream: self.stream,
@@ -177,6 +184,12 @@ impl Remotes {
         failure.map_or(Ok(()), Err)
     }
 }
+/// The lanes of a numbered transaction live in its coordinator's process, so
+/// distinct values within one process are enough.
+fn next_run() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 impl Remotes {
     pub fn new(
         network: Arc<dyn Transport>,
@@ -193,12 +206,19 @@ impl Remotes {
             replicas,
             stream,
             identity,
+            token: Default::default(),
+            run: next_run(),
             log,
             timeout,
             peers: BTreeMap::new(),
             targets: BTreeMap::new(),
             cleanup_failure: None,
         }
+    }
+    /// Name the database session of a numbered transaction.
+    pub fn with_token(mut self, token: crate::protocol::sessions::Token) -> Self {
+        self.token = token;
+        self
     }
     pub fn identity(&self) -> Identity {
         self.identity

@@ -43,11 +43,12 @@ qualification of OCC histories, migration, membership and the other extensions.
 
 For a database with one owner and no migration, `verified::sessions` extends
 that journal policy through result removal. It projects an arbitrary session
-and number onto a sequence of journal steps, gateway replies, acknowledgements
-and expirations. Once sealed, the number stays sealed and can never publish
-again. A recorded result survives until the prefix covers it or the session
-expires. The proof also covers a terminal gateway reply with no storage
-transaction. The adapters supply the correspondence between map entries,
+and number onto a sequence of journal steps, gateway runs and replies, seals,
+acknowledgements, closes and expirations. Once sealed, the number stays sealed
+and can never publish again. A final result survives until the prefix covers it
+or the session ends. Only a completed Abort of a gateway run is not final. The
+proof also covers a terminal gateway reply with no storage transaction. That a
+token is random and unique is an assumption. The adapters supply the correspondence between map entries,
 the worker's active reservation, the logged clock sample and that projection.
 The client must acknowledge only results it knows and numbers it will never
 send. The database independently refuses to cross unfinished work.
@@ -193,28 +194,51 @@ supplies no durable evidence that every other participant finished. These
 journals retain terminal records for recovery and late lookups.
 
 A single-owner journal issues session IDs in host log order. Each database
-persists the highest ID it has issued, including after its last session expires.
-Group members use the common host position for ID allocation and their own
-application position for session revisions. The coordinator stores the session
-ID in `TransactionId.incarnation` and the number in `attempt`. An attempt
-claims a worker lease with that same pair. A different number must acquire a
-fresh lease after cleanup, so even if numbers arrive out of order the packets
-within a lease are still monotone. Changing workers cannot create another copy of a
-number. The numbered gateway sends a prefix alongside the immutable request.
-The sequential SDK sends the preceding sequence. Pipelined requests can use
-smaller prefixes. A bare gateway request acknowledges nothing. On reconnect
-the SDK reads the saved grouping token for that request. An already
-closed group can still replay its closing reply until it is acknowledged.
-The embedded allocator tracks completed holes across workers and piggybacks
-its contiguous prefix on registration. A delayed smaller prefix has no effect.
-Only the API receiving a terminal reply may close a delivery gap. While a
-prefix is in flight no earlier number it covers can acquire a new reservation.
+persists the highest ID it has issued, including after its last session
+expires. Group members use the common host position for ID allocation and their
+own application position for session revisions. A position can be issued twice
+if the log tail is lost, as without synchronous writes or persistence. The
+opening leader therefore adds a random 128-bit token, which the Open record
+saves with the session. The coordinator stores the session ID in
+`TransactionId.incarnation`, the token in `token` and the number in `attempt`.
+Every request, packet and lookup that names the session must carry the token. A
+wrong or missing one gets SessionExpired before it can reach a result. An
+attempt claims a worker lease with that ID and a run counter. A different
+number must acquire a fresh lease after cleanup, so even if numbers arrive out
+of order the packets within a lease are still monotone. Changing workers cannot
+create another copy of a number. The numbered gateway sends a prefix alongside
+the immutable request. The sequential SDK sends the preceding sequence.
+Pipelined requests can use smaller prefixes. A bare gateway request has no
+token and cannot use a session. On reconnect the SDK reads the saved grouping
+token for that request. An already closed group can still replay its closing
+reply until it is acknowledged. The embedded allocator tracks completed holes
+across workers and piggybacks its contiguous prefix on registration. A delayed
+smaller prefix has no effect. Only the API receiving a terminal reply may close
+a delivery gap. While a prefix is in flight no earlier number it covers can
+acquire a new reservation.
 
 The leader excludes running reservations before proposing idle expiry.
 Application checks the logged time, saved session revision, current timeout
-and absence of unfinished records. A retry or explicit resolution can refresh
-activity through a logged Touch, including for an unseen number. The database
-still answers Unknown for a missing registration above the prefix. No replay
+and absence of unfinished records. A gateway retry refreshes activity through a
+logged Touch. A lookup or resolution does not. A resolution which finds no
+registration for an issued number proposes a Seal. The log order decides
+between it and a delayed Begin. The winning Seal occupies the number like a
+control reply, so the result is a final Abort and the prefix can pass it. A
+leader refuses to seal a number whose body it is still running. A number that
+was never issued stays Unknown. Close removes a session like expiry, but at
+the request of the client, and both refuse a running or unresolved transaction.
+An Abort saved after its caller gave up can lack its Complete. The leader
+writes it when it finds the session idle.
+
+The gateway may run a request again under its number, but only over a completed
+Abort of the same session. The new Begin replaces that registration. A Commit,
+a control reply or a seal closes the number. The reservation held by the
+dispatcher covers all runs. The final answer of a request which never committed
+is saved as a control reply, in place of its last aborted run. Each run claims
+a fresh lease, so late packets of an earlier one are refused.
+
+`result_bytes` bounds the encoded results per session. The leader compares it
+when it reserves a new number. It is not checked during replay. No replay
 step reads the local clock. The batch that changes the prefix or expires the
 session also removes the corresponding transaction and gateway receipt keys.
 Replies without a storage registration occupy separate keys in the same window.

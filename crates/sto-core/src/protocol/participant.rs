@@ -22,20 +22,15 @@ impl<E: ParticipantEngine> Lane<E> {
     pub fn claim_attempt(
         &mut self,
         id: crate::protocol::journal::TransactionId,
+        run: u64,
         lease: u64,
     ) -> Result<u64> {
-        self.session
-            .claim_attempt(id.incarnation, id.attempt, lease)
+        self.session.claim_attempt(run, Some(id), lease)
     }
-    /// Execution packets carry the receiver's lease. Recover the original
-    /// coordinator incarnation only for packets on the bound lease.
+    /// Execution packets carry the receiver's lease. Recover the numbered
+    /// transaction only for packets on the bound lease.
     pub fn claimed_id(&self, request: &Request) -> Option<crate::protocol::journal::TransactionId> {
-        Some(crate::protocol::journal::TransactionId {
-            coordinator: request.stream.node,
-            worker: request.stream.worker,
-            incarnation: self.session.nonce(request.identity.incarnation)?,
-            attempt: request.identity.attempt,
-        })
+        self.session.claimed(request.identity.incarnation)
     }
     pub fn phase(&self) -> Phase {
         self.session.phase()

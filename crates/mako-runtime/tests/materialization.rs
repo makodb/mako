@@ -156,6 +156,7 @@ fn prepared() -> Transaction {
             worker: 9,
             incarnation: 321,
             attempt: 1,
+            token: [0; 2],
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(2, 0, 1).unwrap(),

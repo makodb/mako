@@ -31,7 +31,8 @@ pub struct Config {
     pub workers: usize,
 }
 enum Work {
-    Operation(GatewayRequest, Option<u64>, Respond),
+    /// A numbered request adds its session token and acknowledged prefix.
+    Operation(GatewayRequest, Option<(sessions::Token, u64)>, Respond),
     Route(RouteRequest, Respond),
 }
 type InFlight = BTreeMap<(u64, u64), Arc<Mutex<()>>>;
@@ -53,8 +54,9 @@ impl Sender {
             Message::Gateway(request) => Work::Operation(request, None, respond),
             Message::NumberedGateway {
                 request,
+                token,
                 acknowledged,
-            } => Work::Operation(request, Some(acknowledged), respond),
+            } => Work::Operation(request, Some((token, acknowledged)), respond),
             Message::Route(request) => Work::Route(request, respond),
             _ => {
                 respond(Reply::Error(Error::new(
@@ -144,7 +146,7 @@ impl RunningGateway {
                                 Work::Route(request, respond) => {
                                     respond(Reply::Route(state.route(request)))
                                 }
-                                Work::Operation(request, acknowledged, respond) => {
+                                Work::Operation(request, numbered, respond) => {
                                     let lane = index as u32;
                                     let reply = match state.store.log.sessions() {
                                         Some(log) if !request.forwarded => state
@@ -153,10 +155,10 @@ impl RunningGateway {
                                                 &mut worker,
                                                 lane,
                                                 request,
-                                                acknowledged.unwrap_or(0),
+                                                numbered.unwrap_or_default(),
                                             )
                                             .map_or_else(Reply::Error, Reply::Gateway),
-                                        _ if acknowledged.is_some() => Reply::Error(Error::new(
+                                        _ if numbered.is_some() => Reply::Error(Error::new(
                                             ErrorCode::Invalid,
                                             "numbered gateway requires one local owner",
                                         )),
@@ -318,7 +320,7 @@ impl State {
                 {
                     self.forward(&request)
                 } else {
-                    self.local(worker, lane, &request, false)
+                    self.local(worker, lane, &request, None)
                         .unwrap_or_else(|error| failed(error, false))
                 };
                 self.admission
@@ -394,7 +396,7 @@ impl State {
         worker: &mut sto::Worker,
         lane: u32,
         request: &GatewayRequest,
-        numbered: bool,
+        numbered: Option<sessions::Token>,
     ) -> Result<core::Reply> {
         let Some(target) = &request.target else {
             return Ok(rejected());
@@ -412,16 +414,24 @@ impl State {
             self.store.term.load(Ordering::Acquire),
             Duration::from_secs(5),
         )?;
-        if numbered {
-            client.gateway_number(request);
+        if let Some(token) = numbered {
+            client.gateway_number(request, token);
         } else {
             client.multi_owner();
         }
         for (&owner, replicas) in &self.replicas {
             client.set_replicas(owner, replicas.clone())?;
         }
-        for _ in 0..16 {
-            if !numbered {
+        for run in 0..16 {
+            if numbered.is_some() {
+                // A run replaces the aborted one before it, which first has to
+                // release its own lane.
+                if run > 0 {
+                    if let Some(reply) = self.finish_run(client.last_attempt_id(), request)? {
+                        return Ok(reply);
+                    }
+                }
+            } else {
                 if let Some(reply) = self.store.gateway_receipt(request)? {
                     return Ok(terminal(
                         reply.status,
@@ -501,8 +511,10 @@ impl State {
                 {
                     return Err(error)
                 }
-                Err(error) if numbered && client.is_fenced() => return Ok(failed(error, true)),
-                Err(error) if !numbered && error.code == ErrorCode::Conflict => continue,
+                Err(error) if numbered.is_some() && client.is_fenced() => {
+                    return Ok(failed(error, true))
+                }
+                Err(error) if error.code == ErrorCode::Conflict => continue,
                 Err(error) => return Err(error),
             }
         }

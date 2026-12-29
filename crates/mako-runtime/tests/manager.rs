@@ -1228,6 +1228,7 @@ fn prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_remov
         worker: 0,
         incarnation: 42,
         attempt: 1,
+        token: [0; 2],
     };
     let stage = send(Message::Participant(Request {
         stream: Stream { node: 0, worker: 0 },

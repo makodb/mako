@@ -5,17 +5,18 @@ use mako_runtime::{
 use sto_core::protocol::{
     contracts::CommitLog,
     journal::{self, Journal, Member, Outcome, Record, Transaction, TransactionId},
-    sessions::{Kind as SessionKind, Limits},
+    sessions::{Kind as SessionKind, Limits, SessionKey},
 };
 
-fn descriptor(session: u64, n: u64) -> Transaction {
+pub(super) fn descriptor(session: SessionKey, n: u64) -> Transaction {
     Transaction {
         version: journal::VERSION,
         id: TransactionId {
             coordinator: 0,
             worker: 0,
-            incarnation: session,
+            incarnation: session.id,
             attempt: n,
+            token: session.token,
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(10_000 + n, 0, 1).unwrap(),
@@ -30,7 +31,7 @@ fn descriptor(session: u64, n: u64) -> Transaction {
     }
 }
 
-fn metadata(store: &Store, kind: u8) -> usize {
+pub(super) fn metadata(store: &Store, kind: u8) -> usize {
     store
         .database
         .persistent()
@@ -61,7 +62,8 @@ fn open_registration_prepare_decision_ack_and_expiry_survive_each_restart() {
     stop(log, store);
     let (log, store) = start(root.path(), false);
     let session = log.sessions().unwrap().open(SessionKind::Client).unwrap();
-    assert!(session > lost);
+    assert!(session.id > lost.id);
+    assert_ne!(session.token, lost.token);
     assert_eq!(
         log.sessions()
             .unwrap()
@@ -185,11 +187,18 @@ fn open_registration_prepare_decision_ack_and_expiry_survive_each_restart() {
         );
     }
     log.sessions().unwrap().configure(limits).unwrap();
-    assert!(log.sessions().unwrap().open(SessionKind::Client).unwrap() > session);
+    assert!(
+        log.sessions()
+            .unwrap()
+            .open(SessionKind::Client)
+            .unwrap()
+            .id
+            > session.id
+    );
     stop(log, store);
 }
 
-fn gateway(store: &Arc<Store>) -> RunningShard {
+pub(super) fn gateway(store: &Arc<Store>) -> RunningShard {
     RunningShard::start_with_gateway(
         store.clone(),
         Arc::new(Network::default()),
@@ -218,7 +227,7 @@ fn gateway(store: &Arc<Store>) -> RunningShard {
     .unwrap()
 }
 
-fn resume(server: &RunningShard, id: u64, n: u64) -> GatewayClient {
+pub(super) fn resume(server: &RunningShard, id: SessionKey, n: u64) -> GatewayClient {
     GatewayClient::with_identity(
         Arc::new(Network::default()),
         server.address().to_owned(),
@@ -263,7 +272,7 @@ fn gateway_retains_out_of_order_results_until_the_client_reports_delivery() {
     let server = gateway(&store);
     let session = log.sessions().unwrap().open(SessionKind::Gateway).unwrap();
     let request = |n: u64, kind| GatewayRequest {
-        client: session,
+        client: session.id,
         sequence: n,
         session: 0,
         kind,
@@ -277,7 +286,18 @@ fn gateway_retains_out_of_order_results_until_the_client_reports_delivery() {
             .call(address, message, Duration::from_secs(5))
             .unwrap()
     };
-    let first = |n| Message::Gateway(request(n, core::INSERT));
+    let numbered = |n, kind, acknowledged| Message::NumberedGateway {
+        request: request(n, kind),
+        token: session.token,
+        acknowledged,
+    };
+    // The first request, or its delayed copy, acknowledges nothing.
+    let first = |n| numbered(n, core::INSERT, 0);
+    // The ID alone does not reach the session.
+    assert!(
+        matches!(call(server.address(), Message::Gateway(request(1, core::INSERT))),
+        Reply::Error(e) if e.code == ErrorCode::SessionExpired)
+    );
     for n in [2, 1] {
         let reply = call(server.address(), first(n));
         assert!(
@@ -288,10 +308,6 @@ fn gateway_retains_out_of_order_results_until_the_client_reports_delivery() {
     }
     assert_eq!(metadata(&store, 2), 2);
     assert_eq!(metadata(&store, 3), 2);
-    let numbered = |n, kind, acknowledged| Message::NumberedGateway {
-        request: request(n, kind),
-        acknowledged,
-    };
     // Both closing requests are rejected because there is no group. Each
     // rejection occupies its own number, alongside the storage results.
     for n in [4, 3] {
@@ -375,8 +391,9 @@ fn concurrent_gateway_group_changes_preserve_each_unacknowledged_reply() {
     let address = server.address();
     let invoke = |sequence, kind, group| {
         let op = Message::NumberedGateway {
+            token: session.token,
             request: GatewayRequest {
-                client: session,
+                client: session.id,
                 sequence,
                 session: group,
                 kind,
@@ -590,6 +607,33 @@ fn delayed_execution_and_completion_packets_cannot_bypass_retirement_on_a_bound_
     let sessions = log.sessions().unwrap();
     let sid = sessions.open(SessionKind::Client).unwrap();
     let original = descriptor(sid, 1);
+    let server = gateway(&store);
+    let transport = Network::default();
+    let send = |message| {
+        transport
+            .call(server.address(), message, Duration::from_secs(5))
+            .unwrap()
+    };
+    // Bind the lane as the first run does, while its body is admitted.
+    let claim = Message::OpenNumberedStream {
+        id: original.id,
+        run: 1,
+    };
+    let lease = {
+        let permit = log.admit().unwrap();
+        let _pin = sessions
+            .reserve(
+                original.id,
+                0,
+                SessionKind::Client,
+                permit.authority().unwrap(),
+            )
+            .unwrap();
+        match send(claim.clone()) {
+            Reply::OpenStream(Ok(lease)) => lease,
+            reply => panic!("missing stream lease: {reply:?}"),
+        }
+    };
     let finish = |tx: &Transaction| {
         log.apply(&Record::Begin(tx.clone())).unwrap();
         log.apply(&Record::Prepare {
@@ -610,17 +654,7 @@ fn delayed_execution_and_completion_packets_cannot_bypass_retirement_on_a_bound_
         .unwrap();
     };
     finish(&original);
-    let server = gateway(&store);
-    let transport = Network::default();
-    let send = |message| {
-        transport
-            .call(server.address(), message, Duration::from_secs(5))
-            .unwrap()
-    };
     let stream = Stream { node: 0, worker: 0 };
-    let Reply::OpenStream(Ok(lease)) = send(Message::OpenStream { stream, nonce: sid }) else {
-        panic!("missing stream lease");
-    };
     let delayed = Message::Participant(Request {
         stream,
         identity: Identity {
@@ -647,6 +681,13 @@ fn delayed_execution_and_completion_packets_cannot_bypass_retirement_on_a_bound_
         };
         assert_eq!(error.code, expected);
     };
+    // A claim without room for the token cannot name a session at all.
+    let bare = Message::OpenStream {
+        stream,
+        nonce: sid.id,
+    };
+    rejected(bare.clone(), ErrorCode::SessionExpired);
+    rejected(claim.clone(), ErrorCode::SessionBusy);
     rejected(delayed.clone(), ErrorCode::SessionBusy);
     let next = descriptor(sid, 2);
     let permit = log.admit().unwrap();
@@ -655,6 +696,7 @@ fn delayed_execution_and_completion_packets_cannot_bypass_retirement_on_a_bound_
         .unwrap();
     finish(&next);
     drop((ticket, permit));
+    rejected(claim.clone(), ErrorCode::OldNumber);
     rejected(delayed.clone(), ErrorCode::OldNumber);
     rejected(complete.clone(), ErrorCode::OldNumber);
     sessions
@@ -665,6 +707,8 @@ fn delayed_execution_and_completion_packets_cannot_bypass_retirement_on_a_bound_
         .unwrap();
     std::thread::sleep(Duration::from_millis(5));
     sessions.expire_idle().unwrap();
+    rejected(bare, ErrorCode::SessionExpired);
+    rejected(claim, ErrorCode::SessionExpired);
     rejected(delayed, ErrorCode::SessionExpired);
     rejected(complete, ErrorCode::SessionExpired);
     assert!(log.entries().unwrap().is_empty());
@@ -695,7 +739,7 @@ fn racing_open_replies_are_unique_and_expired_ids_cannot_be_reissued() {
         let mut ids = std::collections::BTreeSet::new();
         for job in jobs {
             match job.join().unwrap() {
-                Ok(id) => assert!(ids.insert(id), "Open returned another client's ID"),
+                Ok(session) => assert!(ids.insert(session), "Open returned another client's ID"),
                 Err(error) => assert_eq!(error.code, ErrorCode::SessionBusy),
             }
         }
@@ -718,7 +762,7 @@ fn racing_open_replies_are_unique_and_expired_ids_cannot_be_reissued() {
 
     let (log, store) = start(root.path(), false);
     let new = log.sessions().unwrap().open(SessionKind::Client).unwrap();
-    assert!(new > *ids.last().unwrap());
+    assert!(new.id > ids.last().unwrap().id);
     for id in ids {
         assert_eq!(
             log.lookup(descriptor(id, 1).id).unwrap_err().code,

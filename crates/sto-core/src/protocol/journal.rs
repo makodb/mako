@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const MAX_VOLATILE_PREPARE_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -22,6 +22,16 @@ pub struct TransactionId {
     pub worker: u32,
     pub incarnation: u64,
     pub attempt: u64,
+    /// Zero unless the incarnation is a database session.
+    pub token: sessions::Token,
+}
+impl TransactionId {
+    pub fn session(&self) -> sessions::SessionKey {
+        sessions::SessionKey {
+            id: self.incarnation,
+            token: self.token,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -509,9 +519,13 @@ impl Journal for MemoryLog {
         } else {
             None
         };
-        let next = transition(self.owner, false, state.entries.get(&id), record)?;
+        let prior = match &staged {
+            Some((_, delta)) => delta.prior(&state.entries, id),
+            None => state.entries.get(&id),
+        };
+        let next = transition(self.owner, false, prior, record)?;
         if let Some((position, delta)) = staged {
-            state.publish(position, delta, Some(id));
+            state.publish(position, delta, Some(&next.entry));
         }
         state.entries.insert(id, next.entry.clone());
         Ok(next.entry)
@@ -519,7 +533,7 @@ impl Journal for MemoryLog {
     fn lookup(&self, id: TransactionId) -> Result<Option<Entry>> {
         let mut state = self.state.lock();
         if let Some(running) = &self.running {
-            state.expire(running, id.incarnation, sessions::now_ms()?)?;
+            state.expire(running, id.incarnation, Some(sessions::now_ms()?))?;
             state.sessions.check_lookup(id)?;
         }
         Ok(state.entries.get(&id).cloned())

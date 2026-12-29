@@ -3,12 +3,13 @@
 use super::*;
 use parking_lot::Mutex;
 use std::{collections::BTreeSet, sync::Weak};
-use sto_core::protocol::sessions::{Kind, Reservation, Sessions};
+use sto_core::protocol::sessions::{self, Kind, Reservation, SessionKey, Sessions, Token};
 
 #[derive(Default)]
 struct Numbers {
     store: Weak<Store>,
-    id: u64,
+    /// Zero until the first transaction.
+    session: SessionKey,
     last: u64,
     ack: u64,
     delivered: BTreeSet<u64>,
@@ -24,16 +25,50 @@ impl ClientSession {
     /// successor, and saved attempts always keep their original identities.
     pub fn expired(&self, id: journal::TransactionId) {
         let mut state = self.0.lock();
-        if state.id == id.incarnation {
+        if state.session == id.session() {
             *state = Numbers::default();
         }
+    }
+
+    /// False for a number of the current session which no transaction took
+    /// yet. An ID from an earlier session can only come from a transaction.
+    pub fn issued(&self, id: journal::TransactionId) -> bool {
+        let state = self.0.lock();
+        state.session != id.session() || id.attempt <= state.last
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.0.lock().session.id != 0
+    }
+
+    /// Give up the session and its saved results, so that its place is free at
+    /// once. Refused while a transaction runs or its result is not known here:
+    /// the results then stay until the session expires.
+    pub fn close(&self) -> Result<()> {
+        let mut state = self.0.lock();
+        if state.session.id == 0 {
+            return Ok(());
+        }
+        if state.ack != state.last {
+            return Err(sessions::busy());
+        }
+        if let Some(store) = state.store.upgrade() {
+            if let Some(sessions) = store.log.sessions() {
+                match sessions.close(state.session) {
+                    Err(e) if e.code != ErrorCode::SessionExpired => return Err(e),
+                    _ => (),
+                }
+            }
+        }
+        *state = Numbers::default();
+        Ok(())
     }
 
     /// Only the receiver of a terminal reply is entitled to seal the number.
     /// Lost replies remain holes, including when higher numbers finish first.
     pub fn acknowledge(&self, id: journal::TransactionId) {
         let mut state = self.0.lock();
-        if state.id != id.incarnation || id.attempt > state.last || id.attempt <= state.ack {
+        if state.session != id.session() || id.attempt > state.last || id.attempt <= state.ack {
             return;
         }
         state.delivered.insert(id.attempt);
@@ -52,42 +87,49 @@ impl ClientSession {
         term: u64,
         stream: Stream,
     ) -> Result<(journal::TransactionId, Reservation)> {
+        // A new transaction has not started, so an expired session is no
+        // reason to fail it. Only its successor has to be opened. More than one
+        // turn needs an idle limit about as short as a log write.
+        const OPENS: usize = 4;
         let mut state = self.0.lock();
-        if state.id == 0 {
-            state.id = sessions.open(Kind::Client)?;
-            state.store = Arc::downgrade(store);
-        } else if !Weak::ptr_eq(&state.store, &Arc::downgrade(store)) {
-            return Err(Error::new(
-                ErrorCode::Invalid,
-                "session is bound to another database",
-            ));
-        }
-        let id = journal::TransactionId {
-            coordinator: stream.node,
-            worker: stream.worker,
-            incarnation: state.id,
-            attempt: state
-                .last
-                .checked_add(1)
-                .ok_or_else(|| Error::new(ErrorCode::Capacity, "transaction number exhausted"))?,
-        };
-        let pin = sessions
-            .reserve(id, state.ack, Kind::Client, term)
-            .inspect_err(|e| {
-                if e.code == ErrorCode::SessionExpired {
-                    // Return the error to this caller. A subsequent fresh request
-                    // can connect again, and resolution still uses the original ID.
+        for _ in 0..OPENS {
+            if state.session.id == 0 {
+                state.session = sessions.open(Kind::Client)?;
+                state.store = Arc::downgrade(store);
+            } else if !Weak::ptr_eq(&state.store, &Arc::downgrade(store)) {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "session is bound to another database",
+                ));
+            }
+            let id = journal::TransactionId {
+                coordinator: stream.node,
+                worker: stream.worker,
+                incarnation: state.session.id,
+                attempt: state.last.checked_add(1).ok_or_else(|| {
+                    Error::new(ErrorCode::Capacity, "transaction number exhausted")
+                })?,
+                token: state.session.token,
+            };
+            let pin = match sessions.reserve(id, state.ack, Kind::Client, term) {
+                Err(e) if e.code == ErrorCode::SessionExpired => {
+                    // Saved attempts keep their original identities, and only
+                    // asking about one of those reports the expiry.
                     *state = Numbers::default();
+                    continue;
                 }
-            })?;
-        if pin.saved.is_some() {
-            return Err(Error::new(
-                ErrorCode::Unknown,
-                "transaction already registered",
-            ));
+                pin => pin?,
+            };
+            if pin.saved.is_some() {
+                return Err(Error::new(
+                    ErrorCode::Unknown,
+                    "transaction already registered",
+                ));
+            }
+            state.last = id.attempt;
+            return Ok((id, pin));
         }
-        state.last = id.attempt;
-        Ok((id, pin))
+        Err(sessions::busy())
     }
 }
 
@@ -105,6 +147,7 @@ pub(super) struct Ticket {
     handoff: bool,
 }
 impl Ticket {
+    /// `known` once nothing of this number can still reach the log.
     pub(super) fn finish(self, known: bool, started: bool) {
         drop(self.pin);
         if known && (!self.handoff || !started) {
@@ -127,9 +170,19 @@ impl Client {
         self
     }
 
-    pub(crate) fn gateway_number(&mut self, request: &GatewayRequest) {
+    /// Close this client's session after its last transaction. Other clients
+    /// may share it; see `ClientSession::close` for when this is refused.
+    pub fn close(&mut self) -> Result<()> {
+        match &self.allocation {
+            Allocation::Local(session) | Allocation::Handoff(session) => session.close(),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn gateway_number(&mut self, request: &GatewayRequest, token: Token) {
         self.incarnation = request.client;
         self.attempt = request.sequence;
+        self.token = token;
         self.allocation = Allocation::Gateway;
     }
 
@@ -153,6 +206,7 @@ impl Client {
                 session.take(log, store, protection.authority().unwrap_or(0), self.stream)?;
             self.incarnation = id.incarnation;
             self.attempt = id.attempt;
+            self.token = id.token;
             return Ok(Some(Ticket {
                 pin,
                 id,

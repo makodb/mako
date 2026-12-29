@@ -1,5 +1,6 @@
 use super::*;
 use mako_rocksdb::SessionLimits;
+use mako_runtime::wire::{ErrorCode, Message, Reply};
 
 #[test]
 fn concurrent_numbers_share_a_prefix_across_lanes_and_close_unused_gaps() {
@@ -13,7 +14,8 @@ fn concurrent_numbers_share_a_prefix_across_lanes_and_close_unused_gaps() {
         SessionLimits {
             idle_ms: 1_800_000,
             window: 128,
-            max_sessions: 4096
+            max_sessions: 4096,
+            result_bytes: 1_048_576,
         }
     );
     limits.window = 3;
@@ -73,7 +75,11 @@ fn concurrent_numbers_share_a_prefix_across_lanes_and_close_unused_gaps() {
     opts.create_if_missing(false);
     let db = DB::open(&opts, &root.0).unwrap();
     assert_eq!(db.session_limits().unwrap(), limits);
-    assert_eq!(db.resolve(ids[0]).unwrap_err().kind(), ErrorKind::OldNumber);
+    // The last handle had an answer for each number, so it closed the session.
+    assert_eq!(
+        db.resolve(ids[0]).unwrap_err().kind(),
+        ErrorKind::SessionExpired
+    );
     assert_eq!(
         db.get(b"next").unwrap().as_deref(),
         Some(b"winner".as_slice())
@@ -106,8 +112,23 @@ fn an_unseen_number_is_unknown_and_its_first_request_can_still_commit() {
 #[test]
 fn busy_expired_and_old_do_not_turn_into_aborts_or_reserve_another_lane() {
     let root = Directory::new();
-    let mut opts = options(false);
-    let db = DB::open(&opts, &root.0).unwrap();
+    let peers = BTreeMap::from([(0, addresses(1).remove(0))]);
+    let mut cfg = config(&root.0, 0, &peers, false, false);
+    let db = open_config(cfg.clone());
+    // Another client of this database, which connects over the network.
+    let open_other = || {
+        let reply = Network::default()
+            .call(
+                &peers[&0],
+                Message::OpenSession(None),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let Reply::Session(opened) = reply else {
+            panic!("unexpected reply {reply:?}")
+        };
+        opened.map(|session| session.unwrap().client)
+    };
     let mut limits = SessionLimits {
         max_sessions: 1,
         ..SessionLimits::default()
@@ -125,14 +146,17 @@ fn busy_expired_and_old_do_not_turn_into_aborts_or_reserve_another_lane() {
     db.set_session_limits(limits).unwrap();
     tx.commit().unwrap();
     assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+    assert_eq!(open_other().unwrap_err().code, ErrorCode::SessionBusy);
     drop(db);
-    opts.create_if_missing(false);
-    let db = DB::open(&opts, &root.0).unwrap();
+    cfg.persistence.as_mut().unwrap().create = false;
+    let db = open_config(cfg);
+    // A clean shutdown frees the place for the next client.
+    open_other().unwrap();
     assert_eq!(
         db.put(b"second", b"no").unwrap_err().kind(),
         ErrorKind::SessionBusy
     );
-    assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+    assert!(db.pending_transactions().is_empty());
     limits.idle_ms = 100;
     db.set_session_limits(limits).unwrap();
     std::thread::sleep(Duration::from_millis(200));
@@ -149,4 +173,52 @@ fn busy_expired_and_old_do_not_turn_into_aborts_or_reserve_another_lane() {
         db.get(b"second").unwrap().as_deref(),
         Some(b"yes".as_slice())
     );
+}
+
+#[test]
+fn new_work_after_a_pause_uses_a_new_session() {
+    let root = Directory::new();
+    let db = DB::open(&options(false), &root.0).unwrap();
+    let tx = db.transaction();
+    tx.put(b"before", b"pause").unwrap();
+    let old = tx.transaction_id().unwrap();
+    tx.commit().unwrap();
+    db.set_session_limits(SessionLimits {
+        idle_ms: 200,
+        ..SessionLimits::default()
+    })
+    .unwrap();
+    for round in 0..3u8 {
+        std::thread::sleep(Duration::from_millis(400));
+        if round % 2 == 0 {
+            assert_eq!(
+                db.get(b"before").unwrap().as_deref(),
+                Some(b"pause".as_slice())
+            );
+        }
+        db.put(b"after", [round]).unwrap();
+        assert_eq!(db.get(b"after").unwrap(), Some(vec![round]));
+        assert_eq!(
+            db.resolve(old).unwrap_err().kind(),
+            ErrorKind::SessionExpired
+        );
+    }
+    assert!(db.pending_transactions().is_empty());
+}
+
+#[test]
+fn an_abandoned_number_resolves_to_an_abort() {
+    let root = Directory::new();
+    let db = DB::open(&options(false), &root.0).unwrap();
+    let tx = db.transaction();
+    tx.put(b"never", b"committed").unwrap();
+    let id = tx.transaction_id().unwrap();
+    // Its body can still commit, so there is no answer yet.
+    assert!(db.resolve(id).is_err());
+    tx.rollback().unwrap();
+    drop(tx);
+    assert_eq!(db.resolve(id).unwrap(), Outcome::Abort);
+    db.put(b"next", b"value").unwrap();
+    assert_eq!(db.resolve(id).unwrap_err().kind(), ErrorKind::OldNumber);
+    assert_eq!(db.get(b"never").unwrap(), None);
 }

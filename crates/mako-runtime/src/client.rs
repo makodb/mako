@@ -24,6 +24,7 @@ pub struct Client {
     stream: Stream,
     incarnation: u64,
     attempt: u64,
+    token: sto_core::protocol::sessions::Token,
     term: u32,
     timeout: Duration,
     fenced: bool,
@@ -55,6 +56,7 @@ impl Client {
             stream,
             incarnation,
             attempt: 0,
+            token: Default::default(),
             term,
             timeout,
             fenced: false,
@@ -68,6 +70,7 @@ impl Client {
             worker: self.stream.worker,
             incarnation: self.incarnation,
             attempt: self.attempt,
+            token: self.token,
         }
     }
     pub fn is_fenced(&self) -> bool {
@@ -80,23 +83,19 @@ impl Client {
         self.replicas.insert(owner, replicas);
         Ok(())
     }
-    /// Resolve the saved attempt without executing its body again. A missing
-    /// registration remains Unknown. An available authority can choose Abort
-    /// only while Pending; a saved Commit is completed at every participant.
+    /// Resolve the saved attempt without executing its body again. An available
+    /// authority can choose Abort only while Pending; a saved Commit is
+    /// completed at every participant. The number of a session which never
+    /// reached the log becomes an Abort. Without a session it remains Unknown.
     pub fn resolve(&mut self, store: Arc<Store>, id: journal::TransactionId) -> Result<Outcome> {
-        if id.coordinator != store.owner
-            || id.coordinator != self.stream.node
-            || id.worker != self.stream.worker
-            || id.incarnation != self.incarnation
-            || id.attempt != self.attempt
-        {
+        if id.coordinator != store.owner || id != self.last_attempt_id() {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "transaction does not identify this client's last attempt",
             ));
         }
-        let outcome = resolve_transaction(self.network.clone(), store, id, self.timeout)
-            .inspect_err(|e| {
+        let outcome =
+            resolve_issued(self.network.clone(), store, id, self.timeout).inspect_err(|e| {
                 if e.code == ErrorCode::SessionExpired {
                     if let session::Allocation::Local(session) = &self.allocation {
                         session.expired(id);
@@ -164,7 +163,8 @@ impl Client {
             },
             store.log.clone(),
             self.timeout,
-        );
+        )
+        .with_token(self.token);
         if let Err(error) = remotes.call(store.owner, Action::Begin) {
             if remotes.abort().is_err() {
                 self.fenced = true;
@@ -220,6 +220,28 @@ pub fn resolve_transaction(
     id: journal::TransactionId,
     timeout: Duration,
 ) -> Result<Outcome> {
+    resolve(network, store, id, timeout, false)
+}
+
+/// Like `resolve_transaction`, for a caller which knows that a transaction took
+/// this number and that its body has ended. A numbered transaction without a
+/// registration is then closed through the log, so the answer is always final.
+pub fn resolve_issued(
+    network: Arc<Network>,
+    store: Arc<Store>,
+    id: journal::TransactionId,
+    timeout: Duration,
+) -> Result<Outcome> {
+    resolve(network, store, id, timeout, true)
+}
+
+fn resolve(
+    network: Arc<Network>,
+    store: Arc<Store>,
+    id: journal::TransactionId,
+    timeout: Duration,
+    issued: bool,
+) -> Result<Outcome> {
     use sto_core::protocol::contracts::Transport;
     if id.coordinator != store.owner || timeout.is_zero() {
         return Err(Error::new(
@@ -229,14 +251,25 @@ pub fn resolve_transaction(
     }
     let service = crate::receiver::ParticipantService::for_store(&store, network.clone())?;
     service.recover()?;
-    if sto_core::protocol::sessions::numbered(id.incarnation) {
-        if let Some(sessions) = store.log.sessions() {
-            sessions.touch(id.incarnation, id.attempt)?;
+    let sessions = store
+        .log
+        .sessions()
+        .filter(|_| sto_core::protocol::sessions::numbered(id.incarnation));
+    let mut registration = None;
+    if let Some(sessions) = sessions {
+        if sessions.never_began(id, false)? {
+            return Ok(Outcome::Abort);
+        }
+        registration = store.journal.lookup(id)?;
+        if registration.is_none() && issued && sessions.never_began(id, true)? {
+            return Ok(Outcome::Abort);
         }
     }
-    let transaction = store
-        .journal
-        .lookup(id)?
+    // Without the seal, a delayed Begin has won the race.
+    if registration.is_none() {
+        registration = store.journal.lookup(id)?;
+    }
+    let transaction = registration
         .ok_or_else(|| Error::new(ErrorCode::Unknown, "transaction registration unavailable"))?
         .transaction;
     let outcome = crate::prepared::local_decision(&store, &transaction, true)?
@@ -682,6 +715,9 @@ impl Transaction<'_, '_> {
             return Err(error);
         }
         self.finished = true;
+        // Until there is a definite answer below, and after a panic, only the
+        // log knows how this attempt ends.
+        *self.client_fenced = true;
         let owners = self.remotes.owners();
         let mut effects = NativeEffects {
             remotes: &mut self.remotes,
@@ -721,9 +757,8 @@ impl Transaction<'_, '_> {
             )),
             Err(error) => Err(error),
         };
-        if matches!(&result, Err(error) if !matches!(error.code, ErrorCode::Conflict | ErrorCode::RouteChanged | ErrorCode::Busy | ErrorCode::Capacity | ErrorCode::Invalid))
-        {
-            *self.client_fenced = true;
+        *self.client_fenced = matches!(&result, Err(error) if !matches!(error.code, ErrorCode::Conflict | ErrorCode::RouteChanged | ErrorCode::Busy | ErrorCode::Capacity | ErrorCode::Invalid));
+        if *self.client_fenced {
             self.retain_snapshot = !effects.registered;
         }
         result
@@ -750,7 +785,8 @@ impl Drop for Transaction<'_, '_> {
     fn drop(&mut self) {
         let _ = self.abort_inner();
         if let Some(ticket) = self.ticket.take() {
-            ticket.finish(!*self.client_fenced && !std::thread::panicking(), true);
+            // A confirmed cleanup is final even if the body panicked.
+            ticket.finish(!*self.client_fenced, true);
         }
         if self.retain_snapshot {
             if let Some(protection) = self.protection.take() {

@@ -1,9 +1,9 @@
 //! Database-issued transaction identities. The replicated book has no clock
 //! or transport dependency. Its changes are staged before atomic publication.
 use crate::protocol::{
-    journal::{Entry, Record, TransactionId},
+    journal::{Entry, Outcome, Record, TransactionId},
     verified::sessions::{self as policy, Admission},
-    wire::{Error, ErrorCode, GatewayReceipt, Result},
+    wire::{encoded_size, Error, ErrorCode, GatewayReceipt, Result},
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -34,12 +34,47 @@ pub fn issued_id(position: u64) -> Result<u64> {
     Ok(TAG | position)
 }
 
+/// Random and saved with the session. Two JSON-safe halves, zero if absent.
+pub type Token = [u64; 2];
+
+/// The full name of a session. An ID is a log position, so a lost log tail or
+/// a node without persistence can issue it again. The token never repeats.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct SessionKey {
+    pub id: u64,
+    pub token: Token,
+}
+/// A legacy gateway identity has no token.
+impl From<u64> for SessionKey {
+    fn from(id: u64) -> Self {
+        Self {
+            id,
+            token: Token::default(),
+        }
+    }
+}
+
+pub fn new_token() -> Result<Token> {
+    use std::io::Read;
+    let mut bytes = [0; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|e| Error::new(ErrorCode::Fatal, format!("session token entropy: {e}")))?;
+    let (low, high) = bytes.split_at(8);
+    let word = |half: &[u8]| u64::from_ne_bytes(half.try_into().expect("half a token"));
+    // Zero means no token.
+    Ok([word(low).max(1), word(high)])
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
     pub idle_ms: u64,
     pub window: u32,
     pub max_sessions: u32,
+    /// Saved results of one session. A new number is refused from here on.
+    /// Transactions which already run may still add their results.
+    pub result_bytes: u64,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -47,6 +82,7 @@ impl Default for Limits {
             idle_ms: 30 * 60 * 1000,
             window: 128,
             max_sessions: 4096,
+            result_bytes: 1024 * 1024,
         }
     }
 }
@@ -58,6 +94,7 @@ impl Limits {
         if self.idle_ms == 0
             || !(1..=Self::MAX_WINDOW).contains(&self.window)
             || self.max_sessions == 0
+            || self.result_bytes == 0
         {
             return Err(Error::new(ErrorCode::Invalid, "invalid session limits"));
         }
@@ -80,31 +117,48 @@ pub struct Header {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Live {
     pub kind: Kind,
+    pub token: Token,
     pub ack: u64,
     pub last_ms: u64,
     pub revision: u64,
     /// Gateway BEGIN/END group operations. Storage commands commit separately.
     pub group: u64,
+    /// Encoded size of the saved results. Derived from them on load.
+    #[serde(skip)]
+    pub stored: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Command {
-    Open(Kind),
+    /// The leader draws the token. Replicas save what the log says.
+    Open {
+        kind: Kind,
+        token: Token,
+    },
     Configure(Limits),
     Expire {
         session: u64,
         revision: u64,
     },
     Respond {
+        token: Token,
         receipt: Box<GatewayReceipt>,
         previous_group: u64,
         group: u64,
     },
-    /// A separately requested resolution or replay is also client activity.
+    /// Replaying a saved gateway reply is client activity.
     Touch {
-        session: u64,
+        session: SessionKey,
         number: u64,
     },
+    /// Close a number which never began. A registration ahead of this command
+    /// in the log wins, and a Begin behind it is refused. Not an activity.
+    Seal {
+        session: SessionKey,
+        number: u64,
+    },
+    /// The client gives up its session and every saved result in it.
+    Close(SessionKey),
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -131,11 +185,14 @@ pub struct Book {
     multi_owner: bool,
     pub header: Header,
     pub live: BTreeMap<u64, Live>,
-    /// Terminal responses without a storage registration, keyed by number.
+    /// Final answers without a storage registration, keyed by number. None is
+    /// the seal of a transaction that never began.
     /// A separate key avoids rewriting a whole window on every request.
-    pub replies: BTreeMap<(u64, u64), GatewayReceipt>,
+    pub replies: BTreeMap<(u64, u64), Option<GatewayReceipt>>,
     /// Derived on load. Physical lanes are not independent number spaces.
     numbers: BTreeMap<(u64, u64), TransactionId>,
+    /// Derived on load. The parts of `Live::stored`.
+    sizes: BTreeMap<(u64, u64), u64>,
 }
 
 #[derive(Default)]
@@ -144,10 +201,34 @@ pub struct Change {
     pub update: Option<(u64, Option<Live>)>,
     pub remove: Vec<TransactionId>,
     pub remove_receipts: bool,
-    pub reply: Option<GatewayReceipt>,
+    pub reply: Option<((u64, u64), Option<GatewayReceipt>)>,
     pub remove_replies: Vec<(u64, u64)>,
+    /// This Begin replaces an aborted gateway run instead of repeating it.
+    pub rerun: bool,
 }
 type Entries = BTreeMap<TransactionId, Entry>;
+impl Change {
+    /// The state this record continues from.
+    pub fn prior<'a>(&self, entries: &'a Entries, id: TransactionId) -> Option<&'a Entry> {
+        entries.get(&id).filter(|_| !self.rerun)
+    }
+}
+
+/// Only a finished transaction holds a result. The bytes of a running one are
+/// limited per transaction, and its rows go when it finishes.
+fn result_size(entry: &Entry) -> Option<u64> {
+    let participant = entry.participant.as_ref()?;
+    let outcome = participant.outcome?;
+    let mut size = encoded_size(entry).unwrap_or(0);
+    // A committed receipt has its own saved copy as the reply cache.
+    if outcome == Outcome::Commit {
+        size += participant.receipt.as_ref().map_or(0, reply_size);
+    }
+    Some(size as u64)
+}
+fn reply_size(reply: &GatewayReceipt) -> usize {
+    encoded_size(reply).unwrap_or(0)
+}
 
 fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::Invalid, message)
@@ -160,7 +241,7 @@ pub fn busy() -> Error {
 }
 fn refuse(a: Admission) -> Result<()> {
     match a {
-        Admission::Unissued => Err(invalid("unissued session or zero number")),
+        Admission::Unissued => Err(invalid("not a session ID or zero number")),
         Admission::Expired => Err(Error::new(ErrorCode::SessionExpired, "session expired")),
         Admission::Old => Err(Error::new(
             ErrorCode::OldNumber,
@@ -202,10 +283,17 @@ impl Book {
         self.through(session, through)
             .any(|id| !policy::terminal(entries[&id].policy_state()))
     }
-    fn active(&self, session: u64, n: u64) -> Result<&Live> {
-        let live = self.live.get(&session);
+    /// An ID above the high mark was issued before the log lost its tail.
+    /// It is expired, like one whose position another session now has.
+    fn active(&self, session: SessionKey, n: u64) -> Result<&Live> {
+        self.current(session.id, n, |live| {
+            policy::same_token(live.token, session.token)
+        })
+    }
+    fn current(&self, session: u64, n: u64, named: impl Fn(&Live) -> bool) -> Result<&Live> {
+        let live = self.live.get(&session).filter(|live| named(live));
         refuse(policy::admit(
-            numbered(session) && session <= self.header.high,
+            numbered(session),
             live.is_some(),
             live.map_or(0, |s| s.ack),
             n,
@@ -216,11 +304,36 @@ impl Book {
     }
     /// Queries above the prefix may refer to a delayed first message. A
     /// missing registration is unknown even outside today's admission window.
-    pub fn check_request(&self, session: u64, n: u64) -> Result<()> {
+    pub fn check_request(&self, session: SessionKey, n: u64) -> Result<()> {
         self.active(session, n).map(|_| ())
     }
-    pub fn gateway_group(&self, entries: &Entries, session: u64, n: u64) -> Result<u64> {
+    /// The receipt cache is keyed by the bare ID, below a checked request.
+    pub fn check_receipt(&self, session: u64, n: u64) -> Result<()> {
+        self.current(session, n, |_| true).map(|_| ())
+    }
+    /// True once the log says that this number never began.
+    pub fn sealed(&self, session: u64, n: u64) -> bool {
+        self.replies.get(&(session, n)) == Some(&None)
+    }
+    /// A finished gateway run which aborted. Its number is still open.
+    fn abandoned(&self, entries: &Entries, session: u64, n: u64) -> Option<TransactionId> {
+        let gateway = self.live.get(&session)?.kind == Kind::Gateway;
+        self.registered(session, n)
+            .filter(|id| policy::rerun(gateway, entries[id].policy_state()))
+    }
+    /// The saved registrations a finished session would still wait for.
+    pub fn unresolved<'a>(
+        &'a self,
+        entries: &'a Entries,
+        session: u64,
+    ) -> impl Iterator<Item = &'a Entry> + 'a {
+        self.through(session, u64::MAX)
+            .map(|id| &entries[&id])
+            .filter(|entry| !policy::terminal(entry.policy_state()))
+    }
+    pub fn gateway_group(&self, entries: &Entries, session: SessionKey, n: u64) -> Result<u64> {
         let live = self.active(session, n)?;
+        let session = session.id;
         if live.kind != Kind::Gateway {
             return Err(invalid("wrong session kind"));
         }
@@ -229,6 +342,7 @@ impl Book {
         Ok(self
             .replies
             .get(&(session, n))
+            .and_then(Option::as_ref)
             .or_else(|| {
                 let id = self.registered(session, n)?;
                 entries[&id].participant.as_ref()?.receipt.as_ref()
@@ -237,7 +351,7 @@ impl Book {
     }
     pub fn check_lookup(&self, id: TransactionId) -> Result<()> {
         if self.managed(id.incarnation) {
-            self.active(id.incarnation, id.attempt)?;
+            self.active(id.session(), id.attempt)?;
             if self.number(id).is_some_and(|known| known != id) {
                 return Err(Error::new(
                     ErrorCode::Conflict,
@@ -250,12 +364,13 @@ impl Book {
     fn acknowledge(
         &self,
         entries: &Entries,
-        session: u64,
+        session: SessionKey,
         n: u64,
         sent: u64,
         admitted_window: u32,
     ) -> Result<(Live, Admission)> {
         let mut live = self.active(session, n)?.clone();
+        let session = session.id;
         if sent >= n {
             return Err(invalid("acknowledgement includes the current request"));
         }
@@ -290,9 +405,19 @@ impl Book {
             update: Some((session, live)),
             remove,
             remove_receipts: self.live[&session].kind == Kind::Gateway,
-            reply: None,
             remove_replies,
+            ..Change::default()
         }
+    }
+    /// What the results use once a new acknowledgement has removed some.
+    fn stored_after(&self, session: u64, ack: u64) -> u64 {
+        let live = &self.live[&session];
+        let freed: u64 = self
+            .sizes
+            .range((session, 0)..=(session, ack))
+            .map(|(_, size)| size)
+            .sum();
+        live.stored - freed
     }
 
     pub fn record(
@@ -319,10 +444,17 @@ impl Book {
         if tx.members.len() != 1 || tx.member(id.coordinator).is_none() {
             return Err(invalid("numbered transactions require one owner"));
         }
-        self.check_lookup(id)?;
+        // A new descriptor under the number of an aborted gateway run starts
+        // the next run. Repeating the old Begin still finds its own result.
+        let abandoned = self
+            .abandoned(entries, id.incarnation, id.attempt)
+            .filter(|old| matches!(record, Record::Begin(_)) && entries[old].transaction != *tx);
+        if abandoned.is_none() {
+            self.check_lookup(id)?;
+        }
         let (mut live, admission) = self.acknowledge(
             entries,
-            id.incarnation,
+            id.session(),
             id.attempt,
             stamp.acknowledged,
             stamp.admitted_window,
@@ -351,14 +483,20 @@ impl Book {
         }
         live.last_ms = live.last_ms.max(stamp.now_ms);
         live.revision = revision;
-        Ok(self.update(entries, id.incarnation, Some(live)))
+        let mut change = self.update(entries, id.incarnation, Some(live));
+        change.rerun = abandoned.is_some();
+        change.remove.extend(abandoned);
+        Ok(change)
     }
 
     pub fn due(&self, entries: &Entries, session: u64, now_ms: u64, running: bool) -> bool {
+        self.idle(session, now_ms, running) && !self.unfinished(entries, session, u64::MAX)
+    }
+    /// Idle for long enough, though possibly held by an unresolved number.
+    pub fn idle(&self, session: u64, now_ms: u64, running: bool) -> bool {
         self.live.get(&session).is_some_and(|saved| {
             let idle = self.header.limits.idle_ms;
             policy::expire(now_ms, saved.last_ms, idle, true, running, false)
-                && !self.unfinished(entries, session, u64::MAX)
         })
     }
 
@@ -377,7 +515,7 @@ impl Book {
         let now_ms = stamp.now_ms;
         let mut change = self.unchanged();
         match command {
-            Command::Open(kind) => {
+            Command::Open { kind, token } => {
                 let id = issued_id(host_index)?;
                 if !policy::allocate(
                     self.header.high,
@@ -392,10 +530,12 @@ impl Book {
                     id,
                     Some(Live {
                         kind: *kind,
+                        token: *token,
                         ack: 0,
                         last_ms: now_ms,
                         revision,
                         group: 0,
+                        stored: 0,
                     }),
                 ));
             }
@@ -420,7 +560,38 @@ impl Book {
                 };
                 live.last_ms = live.last_ms.max(now_ms);
                 live.revision = revision;
-                return Ok(self.update(entries, *session, Some(live)));
+                return Ok(self.update(entries, session.id, Some(live)));
+            }
+            Command::Seal { session, number } => {
+                let key = (session.id, *number);
+                let live = self.active(*session, *number)?.clone();
+                if live.kind != Kind::Client {
+                    return Err(Error::new(
+                        ErrorCode::Conflict,
+                        "a gateway request is closed by its own reply",
+                    ));
+                }
+                // The caller took this number earlier, whatever today's window.
+                let choice = policy::admit(
+                    true,
+                    true,
+                    live.ack,
+                    *number,
+                    Limits::MAX_WINDOW,
+                    self.numbers.contains_key(&key) || self.replies.contains_key(&key),
+                );
+                refuse(choice)?;
+                if policy::allow_reply(choice, false, self.replies.contains_key(&key)) {
+                    change = self.update(entries, session.id, Some(live));
+                    change.reply = Some((key, None));
+                }
+            }
+            Command::Close(session) => {
+                self.active(*session, u64::MAX)?;
+                if !policy::close(false, self.unfinished(entries, session.id, u64::MAX)) {
+                    return Err(busy());
+                }
+                return Ok(self.update(entries, session.id, None));
             }
             Command::Expire { session, revision } => {
                 if let Some(saved) = self.live.get(session) {
@@ -437,6 +608,7 @@ impl Book {
                 }
             }
             Command::Respond {
+                token,
                 receipt,
                 previous_group,
                 group,
@@ -444,17 +616,21 @@ impl Book {
                 let request = &receipt.request;
                 let n = request.sequence;
                 let session = request.client;
-                let (mut live, admission) = self.acknowledge(
-                    entries,
-                    session,
-                    n,
-                    stamp.acknowledged,
-                    stamp.admitted_window,
-                )?;
-                if self.replies.get(&(session, n)) == Some(receipt) {
+                let named = SessionKey {
+                    id: session,
+                    token: *token,
+                };
+                let (mut live, admission) =
+                    self.acknowledge(entries, named, n, stamp.acknowledged, stamp.admitted_window)?;
+                let saved = self.replies.get(&(session, n));
+                if saved.and_then(Option::as_ref) == Some(receipt) {
                     return Ok(self.update(entries, session, Some(live)));
                 }
-                if live.kind != Kind::Gateway || admission != Admission::Start {
+                // The last of several aborted runs makes room for the answer.
+                let abandoned = self.abandoned(entries, session, n);
+                if live.kind != Kind::Gateway
+                    || !policy::allow_reply(admission, abandoned.is_some(), saved.is_some())
+                {
                     return Err(Error::new(
                         ErrorCode::Conflict,
                         "gateway request already registered",
@@ -472,25 +648,17 @@ impl Book {
                 live.revision = revision;
                 live.validate_reply(session, n, receipt)?;
                 let mut delta = self.update(entries, session, Some(live));
-                delta.reply = Some((**receipt).clone());
+                delta.remove.extend(abandoned);
+                delta.reply = Some(((session, n), Some((**receipt).clone())));
                 return Ok(delta);
             }
         }
         Ok(change)
     }
 
-    pub fn publish(&mut self, change: Change, registration: Option<TransactionId>) {
+    /// `registration` is the changed entry of a transaction record.
+    pub fn publish(&mut self, change: Change, registration: Option<&Entry>) {
         self.header = change.header;
-        for key in change.remove_replies {
-            self.replies.remove(&key);
-        }
-        if let Some(reply) = change.reply {
-            self.replies
-                .insert((reply.request.client, reply.request.sequence), reply);
-        }
-        for id in change.remove {
-            self.numbers.remove(&(id.incarnation, id.attempt));
-        }
         if let Some((id, live)) = change.update {
             if let Some(live) = live {
                 self.live.insert(id, live);
@@ -498,8 +666,35 @@ impl Book {
                 self.live.remove(&id);
             }
         }
-        if let Some(id) = registration.filter(|id| self.managed(id.incarnation)) {
-            self.numbers.insert((id.incarnation, id.attempt), id);
+        for key in change.remove_replies {
+            self.replies.remove(&key);
+            self.store(key, None);
+        }
+        for id in change.remove {
+            let key = (id.incarnation, id.attempt);
+            self.numbers.remove(&key);
+            self.store(key, None);
+        }
+        if let Some((key, reply)) = change.reply {
+            self.store(key, Some(reply.as_ref().map_or(0, reply_size) as u64));
+            self.replies.insert(key, reply);
+        }
+        if let Some(entry) = registration {
+            let id = entry.transaction.id;
+            if self.managed(id.incarnation) {
+                let key = (id.incarnation, id.attempt);
+                self.numbers.insert(key, id);
+                self.store(key, result_size(entry));
+            }
+        }
+    }
+    fn store(&mut self, key: (u64, u64), size: Option<u64>) {
+        let old = match size {
+            Some(size) => self.sizes.insert(key, size),
+            None => self.sizes.remove(&key),
+        };
+        if let Some(live) = self.live.get_mut(&key.0) {
+            live.stored = live.stored - old.unwrap_or(0) + size.unwrap_or(0);
         }
     }
 
@@ -507,6 +702,7 @@ impl Book {
     /// applies to future work only. Expired or acknowledged results are invalid.
     pub fn restore(&mut self, entries: &Entries, revision: u64) -> Result<()> {
         self.numbers.clear();
+        self.sizes.clear();
         if self.multi_owner {
             if self.header != Header::default() || !self.live.is_empty() || !self.replies.is_empty()
             {
@@ -524,13 +720,20 @@ impl Book {
                 || live.revision == 0
                 || live.revision > revision
                 || live.last_ms == 0
+                || !policy::same_token(live.token, live.token)
                 || live.kind == Kind::Client && live.group != 0
             {
                 return Err(invalid("invalid saved session identity or revision"));
             }
         }
         for (&(id, n), reply) in &self.replies {
-            self.active(id, n)?.validate_reply(id, n, reply)?;
+            let live = self.current(id, n, |_| true)?;
+            match reply {
+                Some(reply) => live.validate_reply(id, n, reply)?,
+                None if live.kind == Kind::Client
+                    && n - live.ack <= u64::from(Limits::MAX_WINDOW) => {}
+                None => return Err(invalid("invalid saved seal")),
+            }
         }
         for (id, entry) in entries {
             let receipt = entry.participant.as_ref().and_then(|p| p.receipt.as_ref());
@@ -540,7 +743,7 @@ impl Book {
                 }
                 continue;
             }
-            let live = self.active(id.incarnation, id.attempt)?;
+            let live = self.active(id.session(), id.attempt)?;
             if entry.transaction.members.len() != 1
                 || !entry.begun
                 || id.attempt - live.ack > u64::from(Limits::MAX_WINDOW)
@@ -560,6 +763,17 @@ impl Book {
             {
                 return Err(invalid("invalid numbered transaction"));
             }
+        }
+        let replies = self
+            .replies
+            .iter()
+            .map(|(key, reply)| (*key, Some(reply.as_ref().map_or(0, reply_size) as u64)));
+        let results = self
+            .numbers
+            .iter()
+            .map(|(key, id)| (*key, result_size(&entries[id])));
+        for (key, size) in replies.chain(results).collect::<Vec<_>>() {
+            self.store(key, size);
         }
         Ok(())
     }
@@ -611,7 +825,7 @@ impl Leases {
 }
 pub struct Reservation {
     running: Running,
-    id: TransactionId,
+    pub id: TransactionId,
     pub live: Live,
     pub reply: Option<GatewayReceipt>,
     pub saved: Option<TransactionId>,
@@ -627,16 +841,33 @@ impl Drop for Reservation {
 }
 
 impl Running {
-    pub fn check_packet(&self, book: &Book, id: TransactionId, body: bool) -> Result<()> {
-        book.check_lookup(id)?;
-        if body && book.managed(id.incarnation) {
+    pub fn check_packet(
+        &self,
+        book: &Book,
+        entries: &Entries,
+        id: TransactionId,
+        body: bool,
+    ) -> Result<()> {
+        let held = {
             let leases = self.0.lock();
-            let held = leases
-                .active
-                .get(&(id.incarnation, id.attempt))
-                .is_some_and(|(owner, ..)| *owner == id);
+            let active = leases.active.get(&(id.incarnation, id.attempt));
+            active.is_some_and(|(owner, ..)| *owner == id)
+        };
+        // Another run of a gateway request may use another lane. The aborted
+        // run no longer owns the number.
+        let abandoned = (body || held)
+            && book
+                .abandoned(entries, id.incarnation, id.attempt)
+                .is_some();
+        if abandoned {
+            book.check_request(id.session(), id.attempt)?;
+        } else {
+            book.check_lookup(id)?;
+        }
+        if body && book.managed(id.incarnation) {
             let control = book.replies.contains_key(&(id.incarnation, id.attempt));
-            if !policy::execute_body(held, book.number(id).is_some(), control) {
+            let registered = !abandoned && book.number(id).is_some();
+            if !policy::execute_body(held, registered, control) {
                 return Err(busy());
             }
         }
@@ -655,9 +886,16 @@ impl Running {
         term: u64,
     ) -> Result<Reservation> {
         let mut leases = self.0.lock();
-        let (live, _) = book.acknowledge(entries, id.incarnation, id.attempt, ack, 0)?;
+        let (live, admission) = book.acknowledge(entries, id.session(), id.attempt, ack, 0)?;
         if live.kind != kind {
             return Err(invalid("wrong session kind"));
+        }
+        if !policy::within_budget(
+            book.stored_after(id.incarnation, live.ack),
+            book.header.limits.result_bytes,
+            admission == Admission::Retry,
+        ) {
+            return Err(busy());
         }
         let key = (id.incarnation, id.attempt);
         if !leases.observe_term(term)
@@ -679,7 +917,7 @@ impl Running {
             running: self.clone(),
             id,
             live,
-            reply: book.replies.get(&key).cloned(),
+            reply: book.replies.get(&key).cloned().flatten(),
             saved,
         })
     }
@@ -691,7 +929,7 @@ impl Running {
     pub fn command_stamp(&self, command: &Command, now_ms: u64) -> Stamp {
         let key = match command {
             Command::Respond { receipt, .. } => (receipt.request.client, receipt.request.sequence),
-            Command::Touch { session, number } => (*session, *number),
+            Command::Touch { session, number } => (session.id, *number),
             _ => return Stamp::at(now_ms),
         };
         self.number_stamp(key, None, now_ms)
@@ -711,12 +949,17 @@ impl Running {
             _ => Stamp::at(now_ms),
         }
     }
+    pub fn is_running(&self, session: u64, number: u64) -> bool {
+        self.0.lock().active.contains_key(&(session, number))
+    }
+    /// Reserve the end of a session against new bodies. No time means that
+    /// the client asked for it.
     pub fn begin_expiry(
         &self,
         book: &Book,
         entries: &Entries,
         session: u64,
-        time: u64,
+        time: Option<u64>,
         term: u64,
     ) -> bool {
         let mut leases = self.0.lock();
@@ -725,10 +968,11 @@ impl Running {
             .range((session, 0)..=(session, u64::MAX))
             .next()
             .is_some();
-        if !leases.observe_term(term)
-            || leases.expiring.get(&session) == Some(&term)
-            || !book.due(entries, session, time, running)
-        {
+        let ready = match time {
+            Some(time) => book.due(entries, session, time, running),
+            None => policy::close(running, book.unfinished(entries, session, u64::MAX)),
+        };
+        if !leases.observe_term(term) || leases.expiring.get(&session) == Some(&term) || !ready {
             return false;
         }
         leases.expiring.insert(session, term);
@@ -747,12 +991,26 @@ pub trait Sessions: Send + Sync {
     fn check_packet(&self, id: TransactionId, body: bool) -> Result<()>;
     fn limits(&self) -> Result<Limits>;
     fn configure(&self, limits: Limits) -> Result<()>;
-    fn open(&self, kind: Kind) -> Result<u64>;
-    fn gateway_group(&self, session: u64, number: u64) -> Result<u64>;
-    fn touch(&self, session: u64, number: u64) -> Result<()>;
+    fn open(&self, kind: Kind) -> Result<SessionKey>;
+    /// Drop a session with all its results. Busy while a transaction in it
+    /// runs or has no final decision.
+    fn close(&self, session: SessionKey) -> Result<()>;
+    fn gateway_group(&self, session: SessionKey, number: u64) -> Result<u64>;
+    fn touch(&self, session: SessionKey, number: u64) -> Result<()>;
+    /// Whether the log says that this number never began, which is a final
+    /// Abort. With `seal`, the caller knows that the number was issued and its
+    /// body has ended: decide it now unless it is registered. Asking does not
+    /// count as activity, and an idle session expires here too.
+    fn never_began(&self, id: TransactionId, seal: bool) -> Result<bool>;
     /// The caller holds the normal transaction admission permit for `term`.
     fn reserve(&self, id: TransactionId, ack: u64, kind: Kind, term: u64) -> Result<Reservation>;
-    fn respond(&self, receipt: GatewayReceipt, previous_group: u64, group: u64) -> Result<()>;
+    fn respond(
+        &self,
+        token: Token,
+        receipt: GatewayReceipt,
+        previous_group: u64,
+        group: u64,
+    ) -> Result<()>;
     fn expire_up_to(&self, limit: usize) -> Result<usize>;
     fn expire_idle(&self) -> Result<usize> {
         self.expire_up_to(usize::MAX)

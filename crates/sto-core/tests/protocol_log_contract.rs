@@ -45,6 +45,10 @@ fn volatile_sessions_accept_reordered_numbers_but_never_skip_a_running_or_prepar
             max_sessions: 0,
             ..Limits::default()
         },
+        Limits {
+            result_bytes: 0,
+            ..Limits::default()
+        },
     ] {
         assert_eq!(
             sessions.configure(bad).unwrap_err().code,
@@ -64,8 +68,9 @@ fn volatile_sessions_accept_reordered_numbers_but_never_skip_a_running_or_prepar
         id: TransactionId {
             coordinator: 0,
             worker: n as u32,
-            incarnation: id,
+            incarnation: id.id,
             attempt: n,
+            token: id.token,
         },
         commit_time: CommitTime::new(
             MakoTimestamp::new(n, 0, 1).unwrap(),
@@ -163,4 +168,116 @@ fn volatile_sessions_accept_reordered_numbers_but_never_skip_a_running_or_prepar
     drop(sixth);
     assert_eq!(log.lookup(tx(5).id).unwrap_err().code, ErrorCode::OldNumber);
     assert_eq!(log.entries().unwrap().len(), 2);
+}
+
+#[test]
+fn volatile_sessions_are_told_apart_closed_and_bounded_in_bytes() {
+    use sto_core::protocol::{
+        journal::{Journal, TransactionId},
+        sessions::{Kind, Limits, SessionKey},
+        wire::{ErrorCode, GatewayReceipt, GatewayRequest, GatewayResponse},
+    };
+    let id = |session: SessionKey, attempt| TransactionId {
+        coordinator: 0,
+        worker: 0,
+        incarnation: session.id,
+        attempt,
+        token: session.token,
+    };
+    // Nothing remains of the first process, so the second one repeats its IDs.
+    let old = MemoryLog::for_database(0, true)
+        .sessions()
+        .unwrap()
+        .open(Kind::Gateway)
+        .unwrap();
+    let log = MemoryLog::for_database(0, true);
+    let sessions = log.sessions().unwrap();
+    let new = sessions.open(Kind::Gateway).unwrap();
+    assert_eq!(old.id, new.id);
+    assert_ne!(old.token, new.token);
+    for foreign in [old, SessionKey::from(new.id)] {
+        let errors = [
+            sessions
+                .reserve(id(foreign, 1), 0, Kind::Gateway, 0)
+                .err()
+                .unwrap(),
+            sessions.never_began(id(foreign, 1), true).unwrap_err(),
+            sessions.touch(foreign, 1).unwrap_err(),
+            sessions.gateway_group(foreign, 1).unwrap_err(),
+            sessions.close(foreign).unwrap_err(),
+            sessions.check_packet(id(foreign, 1), true).unwrap_err(),
+            log.lookup(id(foreign, 1)).unwrap_err(),
+        ];
+        for error in errors {
+            assert_eq!(error.code, ErrorCode::SessionExpired, "{error}");
+        }
+    }
+
+    sessions
+        .configure(Limits {
+            result_bytes: 1000,
+            ..Limits::default()
+        })
+        .unwrap();
+    let answer = |sequence| {
+        let pin = sessions
+            .reserve(id(new, sequence), 0, Kind::Gateway, 0)
+            .unwrap();
+        let receipt = GatewayReceipt {
+            request: GatewayRequest {
+                client: new.id,
+                sequence,
+                session: 0,
+                kind: 4,
+                target: None,
+                key: Vec::new(),
+                value: vec![0; 600],
+                forwarded: false,
+            },
+            response: GatewayResponse {
+                client: new.id,
+                sequence,
+                snapshot_version: 0,
+                status: 4,
+                outcome: 3,
+                op_result: false,
+                value: Vec::new(),
+            },
+        };
+        sessions.respond(new.token, receipt, 0, 0).unwrap();
+        drop(pin);
+    };
+    answer(1);
+    answer(2);
+    let full = |ack| sessions.reserve(id(new, 3), ack, Kind::Gateway, 0);
+    assert_eq!(full(0).err().unwrap().code, ErrorCode::SessionBusy);
+    // A retry finds its answer, and an acknowledgement makes room.
+    let retry = sessions.reserve(id(new, 2), 0, Kind::Gateway, 0).unwrap();
+    assert!(retry.reply.is_some());
+    drop(retry);
+    let running = full(1).unwrap();
+    assert_eq!(
+        sessions.close(new).unwrap_err().code,
+        ErrorCode::SessionBusy
+    );
+    drop(running);
+    sessions.close(new).unwrap();
+    assert_eq!(
+        sessions.close(new).unwrap_err().code,
+        ErrorCode::SessionExpired
+    );
+    let last = sessions.open(Kind::Client).unwrap();
+    assert!(last.id > new.id);
+    // This number ran but never registered. Once sealed it cannot start.
+    let start = || sessions.reserve(id(last, 1), 0, Kind::Client, 0);
+    let running = start().unwrap();
+    assert_eq!(
+        sessions.never_began(id(last, 1), true).unwrap_err().code,
+        ErrorCode::SessionBusy
+    );
+    drop(running);
+    assert!(!sessions.never_began(id(last, 1), false).unwrap());
+    assert!(sessions.never_began(id(last, 1), true).unwrap());
+    assert!(sessions.never_began(id(last, 1), false).unwrap());
+    assert!(sessions.check_packet(id(last, 1), true).is_err());
 }

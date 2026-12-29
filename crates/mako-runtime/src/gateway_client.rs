@@ -1,6 +1,6 @@
 //! Native connection convenience for the backend-independent gateway client.
 use crate::{rpc::Network, wire::*};
-pub use sto_core::protocol::sessions::Limits as SessionLimits;
+pub use sto_core::protocol::sessions::{Limits as SessionLimits, SessionKey};
 #[cfg(feature = "runtime-storage")]
 pub(crate) use crate::gateway_protocol::intent;
 #[cfg(test)]
@@ -20,7 +20,7 @@ impl GatewayClient {
     pub fn with_identity(
         network: Arc<Network>,
         endpoint: String,
-        client: u64,
+        client: impl Into<SessionKey>,
         first: u64,
         timeout: Duration,
     ) -> Result<Self> {

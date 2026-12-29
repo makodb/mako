@@ -216,6 +216,7 @@ impl Network {
                 Message::Gateway(_)
                     | Message::NumberedGateway { .. }
                     | Message::OpenSession(_)
+                    | Message::CloseSession(_)
                     | Message::SessionLimits(Some(_))
             )
             || matches!(&message, Message::Transaction(r) if !matches!(r.action, TransactionAction::Lock))
@@ -442,6 +443,7 @@ mod tests {
                 worker: 0,
                 incarnation: 7,
                 attempt: 1,
+                token: [0; 2],
             },
             commit_time: CommitTime::new(
                 MakoTimestamp::new(10, 0, 1).unwrap(),

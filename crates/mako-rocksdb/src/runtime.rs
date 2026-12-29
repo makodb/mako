@@ -324,6 +324,21 @@ struct Shared {
     recovered_term: Mutex<Option<u64>>,
     replica_peers: Vec<ReplicaPeer>,
 }
+/// The last handle is gone. Give up its session, unless a transaction in it
+/// still has no known result: that one must stay available to `resolve`.
+/// A panic is no clean shutdown, so its results stay until they expire.
+impl Drop for Shared {
+    fn drop(&mut self) {
+        // Without a quorum the session expires instead of delaying shutdown.
+        const AUTHORITY: Duration = Duration::from_secs(1);
+        if !thread::panicking()
+            && self.session.is_open()
+            && self.node.check_authority(AUTHORITY).is_ok()
+        {
+            let _ = self.session.close();
+        }
+    }
+}
 impl Shared {
     fn reserve_recovered_streams(&self) -> Result<()> {
         let status = self.node.store.log.replica_status(self.config.owner);
@@ -635,12 +650,9 @@ impl Backend for Native {
             // its expiry response through the normal lane release below.
             let saved_here = matches!(self.0.lanes.lock().expect("coordinator lanes")[id.worker as usize],
                 Lane::Pending(saved) if saved == id);
-            if !saved_here && store.journal.lookup(id).map_err(unresolved)?.is_none() {
-                return Err(Error::new(
-                    ErrorKind::UnknownCommit,
-                    "transaction registration unavailable in this database",
-                )
-                .with_transaction(id));
+            if !saved_here {
+                // The token belongs to one session of one database.
+                store.journal.lookup(id).map_err(unresolved)?;
             }
         }
         let previously_pending = {
@@ -658,9 +670,15 @@ impl Backend for Native {
             lanes[id.worker as usize] = Lane::Resolving;
             pending
         };
-        let result =
-            client::resolve_transaction(self.0.node.network.clone(), store.clone(), id, TIMEOUT)
-                .map_err(unresolved);
+        // A number that this handle has not used yet can still start. For any
+        // other one the answer is final, even if it never reached the log.
+        let network = self.0.node.network.clone();
+        let result = if self.0.session.issued(id) {
+            client::resolve_issued(network, store.clone(), id, TIMEOUT)
+        } else {
+            client::resolve_transaction(network, store.clone(), id, TIMEOUT)
+        }
+        .map_err(unresolved);
         // Asking about an unseen number is not evidence that this lane
         // has sent a commit. A real lost reply still fences its own lane.
         let pending = matches!(&result, Err(e) if e.kind() == ErrorKind::UnknownCommit)

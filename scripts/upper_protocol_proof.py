@@ -49,7 +49,7 @@ ADAPTERS = {
         'sessions::claim_attempt(', 'sessions::on_lease(',
         'self.last.as_ref() == Some(request) && self.response.is_some()'],
     'crates/sto-core/src/protocol/remote.rs': [
-        'Message::OpenNumberedStream(self.transaction_id())', 'Message::OpenStream {'],
+        'Message::OpenNumberedStream {', 'Message::OpenStream {'],
     'crates/sto-core/src/protocol/participant.rs': ['crate::protocol::verified::admission::release_protection(', 'self.engine.execute(', 'self.engine.retain_uncertain()'],
     'crates/sto-core/src/protocol/journal.rs': [
         'state.sessions.record(', 'state.sessions.check_lookup(',
@@ -61,7 +61,9 @@ ADAPTERS = {
     'crates/sto-core/src/protocol/sessions.rs': [
         'policy::allocate(', 'policy::admit(', 'policy::advance(', 'policy::allow_record(',
         'policy::terminal(', 'policy::expire(', 'policy::discard(', 'policy::discard_reply(',
-        'policy::execute_body(', 'policy::compatible(', 'self.replies.remove('],
+        'policy::execute_body(', 'policy::compatible(', 'self.replies.remove(',
+        'policy::same_token(live.token, session.token)', 'policy::within_budget(', 'policy::rerun(',
+        'policy::allow_reply(', 'policy::close('],
     'crates/sto-core/src/protocol/journal/memory.rs': [
         'self.sessions.command(', 'self.sessions.publish(', 'running.reserve('],
     'crates/mako-runtime/src/application/session.rs': [
@@ -69,9 +71,10 @@ ADAPTERS = {
         'self.receipts.remove(', 'delete(metadata_key(2,', 'delete(metadata_key(3,',
         'delete(metadata_key(5,'],
     'crates/mako-runtime/src/client/session.rs': [
-        'sessions.open(Kind::Client)', 'sessions.reserve(', 'state.delivered.remove('],
+        'sessions.open(Kind::Client)', 'sessions.reserve(', 'state.delivered.remove(',
+        'sessions.close(state.session)'],
     'crates/mako-runtime/src/gateway/numbered.rs': [
-        'sessions.reserve(', 'self.replay(', 'core::Gateway::numbered(', 'sessions.respond('],
+        'sessions.reserve(', 'self.finish_run(', 'core::Gateway::numbered(', 'sessions.respond('],
     'crates/mako-runtime/src/gateway_protocol.rs': [
         'Message::NumberedGateway {', 'acknowledged: prepared.sequence - 1,'],
     'crates/mako-runtime/src/log_session.rs': [
@@ -319,6 +322,30 @@ CONTROLS = [
      '!control && (matches!(choice, Admission::Retry)', '(matches!(choice, Admission::Retry)', 'sessions', 'allow_record'),
     ('session publishes on a duplicate Begin', 'sessions.rs',
      '=> j::emits(prior(s), c),', '=> j::emits(prior(s), c) || c == j::Command::Begin,', 'sessions', 'retention_step'),
+    ('session accepts another client with the same ID', 'sessions.rs',
+     'saved[0] == sent[0] && saved[1] == sent[1] && !(sent[0] == 0 && sent[1] == 0)\n', 'saved[0] == sent[0] && !(sent[0] == 0 && sent[1] == 0)\n', 'sessions', 'same_token'),
+    ('session accepts a request without a token', 'sessions.rs',
+     'saved[0] == sent[0] && saved[1] == sent[1] && !(sent[0] == 0 && sent[1] == 0)\n', 'saved[0] == sent[0] && saved[1] == sent[1]\n', 'sessions', 'same_token'),
+    ('session byte limit refuses a retry', 'sessions.rs',
+     '    retained || stored < limit\n', '    stored < limit\n', 'sessions', 'within_budget'),
+    ('session byte limit is ignored', 'sessions.rs',
+     '    retained || stored < limit\n', '    true\n', 'sessions', 'within_budget'),
+    ('session runs a committed gateway request again', 'sessions.rs',
+     'gateway && terminal(s) && matches!(s.decision, Decision::Abort)', 'gateway && terminal(s)', 'sessions', 'rerun'),
+    ('session runs a request again before its abort completed', 'sessions.rs',
+     'gateway && terminal(s) && matches!(s.decision, Decision::Abort)', 'gateway && matches!(s.decision, Decision::Abort)', 'sessions', 'rerun'),
+    ('session runs an aborted embedded transaction again', 'sessions.rs',
+     'gateway && terminal(s) && matches!(s.decision, Decision::Abort)', 'terminal(s) && matches!(s.decision, Decision::Abort)', 'sessions', 'rerun'),
+    ('session reruns an unfinished or committed number', 'sessions.rs',
+     's.saved is Some && abandoned(s.gateway, prior(s))\n            && t == Slot { saved: Some(j::next(vacant()', 's.saved is Some\n            && t == Slot { saved: Some(j::next(vacant()', 'sessions', 'retention_step'),
+    ('session overwrites a final answer', 'sessions.rs',
+     '!control && (abandoned || matches!(choice, Admission::Start))', 'abandoned || matches!(choice, Admission::Start)', 'sessions', 'allow_reply'),
+    ('session replaces a registered transaction with a reply', 'sessions.rs',
+     '!control && (abandoned || matches!(choice, Admission::Start))', '!control && (abandoned || matches!(choice, Admission::Start | Admission::Retry))', 'sessions', 'allow_reply'),
+    ('session closes over an undecided transaction', 'sessions.rs',
+     '    !(running || unresolved)\n', '    !running\n', 'sessions', 'close'),
+    ('session closes under a running transaction', 'sessions.rs',
+     '    !(running || unresolved)\n', '    !unresolved\n', 'sessions', 'close'),
     ('session enables a write after removal', 'sessions.rs',
      'writable(choice, command == j::Command::Begin, s.control)',
      '(writable(choice, command == j::Command::Begin, s.control) || !s.live)', 'sessions', 'retention_step'),

@@ -391,7 +391,12 @@ pub fn serve(host: &Handle, config: &Config, listen: &str, stop: Arc<AtomicBool>
                     };
                     let _ = ready.send(());
                     drop(ready);
-                    connections(listener, &mut worker, stop)
+                    let served = connections(listener, &mut worker, stop);
+                    if served.is_ok() {
+                        // The session would otherwise stay until it expires.
+                        let _ = worker.client.close();
+                    }
+                    served
                 }))
                 .unwrap_or_else(|_| Err(Error::new(ErrorCode::Fatal, "Redis worker panicked")));
                 if work.is_err() {

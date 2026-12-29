@@ -246,6 +246,7 @@ impl Kv {
                                         worker: u32::MAX - 1 - u32::from(coordinator),
                                         incarnation,
                                         attempt,
+                                        token: [0; 2],
                                     },
                                     &*permit,
                                 )
