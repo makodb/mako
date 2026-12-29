@@ -1080,14 +1080,14 @@ a hidden memory fallback.
 | Implementation | Use | Storage |
 | --- | --- | --- |
 | `MemoryLog` | Isolated tests and explicit volatile native test fixtures | Memory only, with no restart guarantee |
-| `LocalLog` | Production without Raft | Local RocksDB log |
-| `ReplicatedLog` | Production with Raft | Raft-ordered RocksDB log |
+| `LocalLog` | A founding voter | Direct append to the common RocksDB journal |
+| `ReplicatedLog` | Configured replicas | The same journal ordered by Raft |
 
 `MemoryLog` lives in `sto_core::protocol::journal` and has no native backend dependencies.
-Native test configuration must opt into it with `volatile: true`. `LocalLog`
-and `ReplicatedLog` live in `mako_runtime::log`; they are typed specializations
-of one implementation, accepting only their respective local or Raft config.
-Both submit the same application command bytes and call the same state machine.
+Native test configuration must opt into it with `volatile: true`. The two typed
+logs in `mako_runtime::log` share the same implementation. A running node owns a
+single `Log<Mode>` so it can switch ordering drivers without replacing the state
+machine, application handles or journal.
 The upper protocol uses their backend-independent `Journal` contract.
 
 Each participating shard chooses one journal policy:
@@ -1105,17 +1105,20 @@ Both production modes use `<log-root>/log/base` for the ordered RocksDB log.
 The configured `engine.directory` holds the common applied RocksDB state.
 The `kind: masstree` compatibility spelling derives `<log-root>/data`. The log stores index/term/payload
 entries, hard state, committed prefix, durable sequence, snapshot boundary and
-exact authority metadata in one versioned format. Raft additionally uses the
-vote and election-term fields. RocksDB WAL is enabled; synchronous atomic
-batches supply the default durability barrier. The production Raft host no longer
-uses a separate segmented WAL.
+exact authority metadata in one versioned format. The creation batch binds the
+group ID, local server ID, original voters, initial row identity and routing
+namespace to the private journal and data identity, durability policy and initial
+hard state. RocksDB WAL is enabled. Synchronous atomic batches supply the
+default durability barrier.
 
 The common keys are `f` (format version), `a` (exact authority and sync policy),
 `i` (store identity), `h` (term, vote and committed index), `c` (durable transition
 sequence), `s` (snapshot boundary/reference), and `e` followed by a big-endian
-index (entry). Entry values contain a little-endian term and a tagged payload:
-`0` is a no-op; `1` precedes application command bytes. Local mode uses term 1
-and no vote. The shared store validates transitions before persisting them.
+index (entry). Entry values contain a little-endian term and a tagged payload.
+Tag `0` means no-op, `1` precedes application bytes and `2` precedes the
+membership. The founding voter starts with a self vote and a committed term-1
+no-op. Both drivers recover the same terms, receipts, checkpoint and membership
+history.
 
 A local append atomically saves its command and advances the committed prefix,
 then calls the application state machine. Raft saves entries and advances that
@@ -1124,9 +1127,10 @@ committed commands above the application's saved position. Failure after a saved
 command fences the driver until recovery, preserving an uncertain or committed
 outcome. Append alone cannot make an uncommitted Raft suffix visible.
 
-Sharing bytes does not make local and replicated authority interchangeable.
-Reopen checks the exact mode, group/membership and sync policy. Changing a
-configuration cannot turn an old Raft suffix into local committed data.
+The direct path requires the original sole voter, its own vote, a fully
+committed log and a committed entry from the current term. Membership history
+makes the switch to Raft permanent, even after removing the last learner.
+Changing configuration cannot turn a Raft suffix into committed data.
 
 The journal records `Begin`, `Prepare`, `Decide` and `Complete`. A prepare stores
 the full descriptor, final row intents and any gateway receipt. Completion
@@ -1766,7 +1770,8 @@ and joins a separate manager automatically and preserves endpoints for restart.
 
 For a replicated manager, run three manager processes with distinct local
 `directory` and client `listen` addresses. Each configuration adds
-`replication: {group, id, listen, peers: [{id, address}, ...]}`. Here `listen`
+`replication: {group, id, listen, peers: [{id, address}, ...]}`. Managers do not
+use the transaction `endpoint` that data shards list for each peer. Here `listen`
 and peer addresses are Raft endpoints. Cluster name and manifest must match
 across replicas; clients list all manager service endpoints. Manager replication
 is independent of data-shard replication.
@@ -1875,7 +1880,10 @@ and the existing manager connection. The host discovers schema and peers before
 opening files. Wait for storage readiness, then send a new request with
 `"action": {"Activate": 1}` and the current version. Activation probes the
 recovered host and fails if it is unavailable or not ready. For a replicated
-shard, `Add.replicas` is `{"group": 701, "endpoints": ["host1:7101", "host2:7101", "host3:7101"]}`.
+shard, `Add.replicas` is
+`{"group": 8236140975632508417, "endpoints": ["host1:7101", "host2:7101", "host3:7101"]}`.
+Generate a random group ID for each shard and use the same one in the settings
+of its servers. `mako_admin shard add` generates one if you give replicas alone.
 Start its already configured Raft group through `DB::open_config` or `mako_node`;
 activation finds its current leader. This does not change an existing Raft
 configuration.
@@ -2001,9 +2009,14 @@ Configuration changes use that replicated log. Snapshots and offline engine
 conversion retain membership at their exact committed cut. Restart uses durable
 membership even when the seed file names only removed voters. A later learner
 can join after every original voter has left, through either replay or snapshots.
-For native RocksDB adoption, all replicas must share the original seed identity;
-copy the original seed user database to a joining replica before opening it.
-Groups originally created empty can join with empty directories.
+A new learner always starts with empty directories, including in a group that
+adopted native RocksDB rows. Its first snapshot carries the original rows and
+their identity. A learner with rows of its own is refused.
+
+Every entry in `replication.peers` needs `id`, `address` for Raft and `endpoint`
+for transactions. All three are saved at creation. A managed shard refuses to be
+created without the registered endpoints, because no later learner could then be
+promoted.
 
 These commands target data-shard groups. Manager replication has its own group
 and service endpoint configuration. The manager does not provision machines or
@@ -2266,7 +2279,7 @@ budget to return after Ctrl-C; interrupting a client does not cancel server work
 | `table list` / `table show NAME_OR_ID` | Inspect catalog entries |
 | `route list [--table NAME_OR_ID]` / `route get TABLE KEY_HEX` | Inspect governed ranges or resolve one binary routing coordinate |
 | `shard list` / `shard show ID` | Inspect durable membership and lifecycle state |
-| `shard add ID ADDRESS [--group GROUP --replica ADDRESS…]` | Reserve a new shard identity and endpoints; the shard process is launched separately |
+| `shard add ID ADDRESS [--group GROUP] [--replica ADDRESS…]` | Reserve a new shard identity and endpoints; the shard process is launched separately. With replicas and no `--group`, the reply holds a new random group ID for the settings of its servers |
 | `shard activate ID` / `shard drain ID` / `shard remove ID` | Request lifecycle transitions under the existing manager rules |
 | `replica list OWNER` | Inspect a data shard's authoritative Raft membership and configuration index |
 | `replica add-learner OWNER ID RAFT_ADDRESS DATA_ADDRESS` | Reserve and add a learner; launch its process with the matching identity/configuration |
@@ -2554,16 +2567,120 @@ error.
 
 An application can link `mako-rocksdb` on every replica and keep ordinary local
 `DB` calls. Each process owns its own data directory and runs its Raft and
-transaction listeners. `Options::set_replication` enables this mode on the normal
-`DB::open` and `DB::open_cf` paths. Omitting it retains the local durable log.
-There is no database client connection or child-process launcher.
+transaction listeners once replicated. A new `DB::open_default` starts as server
+1 in a group of one. It generates a nonzero random group ID at creation and
+keeps it on disk. Reads and writes can continue through the same handle when
+growing the group.
+
+### Add a server to a running database
+
+Obtain the leader's current term and membership index, then supply both
+addresses for a new, permanent server number. Use the committed result to
+configure the new server. This example uses loopback on one machine.
+
+```rust,ignore
+use mako_rocksdb::{DB, MembershipChange, Options, ReplicaPeer};
+use std::time::Duration;
+
+let db = DB::open_default("/srv/orders-1")?;
+let wait = Duration::from_secs(30);
+let status = db.check_authority(wait)?;
+let added = db.change_membership(
+    status.term, status.membership_index,
+    MembershipChange::AddPeer(ReplicaPeer {
+        id: 2,
+        raft_address: "127.0.0.1:9202".into(),
+        transaction_address: "127.0.0.1:9302".into(),
+    }),
+    wait,
+)?;
+let mut options = Options::default();
+options.create_if_missing(true);
+options.set_replication(added.learner_options(2)?)?;
+let second = DB::open(&options, "/srv/orders-2")?;
+```
+
+Start the learner on an empty directory. A snapshot supplies all column
+families, the original row identity, retained versions, transaction results and
+committed membership. This also works when the founder adopted existing RocksDB
+rows. A learner rejects ordinary log traffic until it installs that image. The
+leader takes a covering checkpoint if its current one predates the add, even
+when the entire log is still present.
+
+Once the learner has caught up, use a fresh term and membership index to
+submit `MembershipChange::Promote(2)`. Repeat the add and promotion for server
+3. Both voters are required for progress between the two promotions. A group
+of three can lose one voter. Keep the founder directory and reopen it with the
+same options. Its committed membership determines which quorum it needs.
+
+**Does the first add need a restart?** No, if the founder was opened with
+addresses that the new server can reach. `DB::open_default` listens on loopback,
+so growing such a database onto another machine takes one reopen first. Open the
+same directory with `Options::set_replication`, server 1 as the only initial
+voter and its real pair of addresses, then add the learner. The group ID, history
+and transaction results stay the same.
+
+Existing handles, column families and snapshots stay valid during the first add.
+Transactions that are already open keep running and must finish within the
+caller's timeout. New transactions wait until the change is done. None is
+aborted. Waiting transactions count toward `Options::set_max_transactions`, 4 by
+default, and one more than that gets `Busy` as usual. If an open transaction
+outlasts the timeout, the change returns `Busy` and the database stays a group
+of one. `check_authority` reports `Busy` during the change. So finish long
+transactions first, or choose a short timeout.
+
+The first add pauses new coordinator admissions while existing transactions
+finish. It binds the founder's Raft listener, persists the membership entry
+under its single vote, restores the same journal in Raft and confirms the next
+term's no-op. The pause includes the drain, local replay and durable writes.
+The learner transfer and promotion happen afterward. A bind failure leaves the
+direct writer available. If interrupted, the atomic add is either absent or
+committed. On the committed side a restart replays missing application work
+and resumes Raft. Inspect membership after an uncertain result.
+
+### Change the addresses of a server
+
+A server that is alone can move. Reopen it through `Options::set_replication`
+with its own server ID and a new pair of addresses. This works for a database
+that has never grown and for the last server of a group that shrank to one
+voter without learners. The new pair is saved in the log before the server
+listens on it. A crash leaves either the old pair or the new one, and later
+opens keep the saved pair even when they name no addresses.
+
+In a larger group the other members hold the address, so an open with a
+different one is refused. Add a replacement server under a new server ID and
+with the new addresses, wait until it has caught up, promote it, then remove the
+old one.
+
+A removed server cannot open its old directory again. The error says so. To
+bring that machine back, add it as a new server with a new ID and an empty
+directory.
+
+A `DatabaseGroup` cannot grow or change its members through its database
+handles. It keeps the voters it was created with. Create it with all its servers
+if it needs more than one. A single server can still change its addresses.
+
+### Configure addresses at creation
+
+The default listener is loopback. For separate machines give the founder a
+reachable pair of private addresses through `Options::set_replication` with
+`initial_voters: vec![1]` and its own `ReplicaPeer`. A sole voter ignores the
+input `group_id` and generates its own. Obtain that ID for joining servers from
+`replica_status()`. The founder binds its Raft port on the first add.
+
+A quorum that is set up in one step shares an assigned group ID and the same
+bootstrap voters. The ID must be random and nonzero, so that servers of two
+different groups can never accept each other's traffic. Generate it once for the
+group, for example with `od -An -N8 -tu8 /dev/urandom`, and give the same value
+to every server. The following example opens server 1 of that group.
 
 ```rust,ignore
 use mako_rocksdb::{Options, ReplicaPeer, ReplicationOptions, DB};
+let group_id = std::env::var("ORDERS_GROUP_ID")?.trim().parse()?;
 let mut options = Options::default();
 options.create_if_missing(true);
 options.set_replication(ReplicationOptions {
-    group_id: 42,
+    group_id,
     replica_id: 1,
     initial_voters: vec![1, 2, 3],
     peers: (1..=3).map(|id| ReplicaPeer {
@@ -2575,17 +2692,18 @@ options.set_replication(ReplicationOptions {
 let db = DB::open(&options, "/srv/orders")?;
 ```
 
-The group and replica IDs persist with the database. `initial_voters` describes
-bootstrap, not current membership. Keep it unchanged after membership changes.
-All replicas need the same peer directory, including planned learners; only
-`replica_id` and local paths differ. The directory uses fixed IP addresses and
-ports. Deploy directory additions to every replica before adding a learner.
-Keep both listeners on a trusted private network.
+Keep the original bootstrap options for restart. A committed add distributes
+both addresses to the group. New transactions consult the current directory.
+Saved transaction descriptors retain the addresses they originally recorded.
+Each group may allocate up to 256 server IDs over its lifetime, including
+removed members. Keep both listeners on a trusted private network.
 
 Opening a follower returns before election. `replica_status()` reports health,
-leader, term, committed/applied positions and membership. Its `serving` bit is an
-observation, not a lease. `watch_replica()` offers bounded caller-driven polling;
-intermediate observations may coalesce. `check_authority(timeout)` requires a
+leader, term, committed and applied positions, checkpoint and membership.
+Inspect `awaiting_snapshot`, `stalled` and `peer_errors` to diagnose missing
+progress. The `serving` bit describes an observation. `watch_replica()` offers
+bounded caller-driven polling and may coalesce intermediate observations.
+`check_authority(timeout)` requires a
 fresh quorum and applied read barrier. Transaction admission and commit retain
 term fences even after that check returns.
 
@@ -2602,14 +2720,12 @@ catch-up checks. Removed IDs cannot be reused. A timeout can mean an uncertain
 outcome: inspect committed membership before retrying. Manager-owned shards
 continue using manager membership intents and cannot bypass them through this API.
 
-New empty groups may bootstrap directly. Existing native RocksDB images must
-have identical original rows on every replica. Existing **local Mako journals
-cannot be relabeled as Raft journals**. Stop writes, fence the source, recover it,
-and export its committed user rows into fresh timestamped seed directories. Keep
-the source and its journal for investigation. Start a new group from those
-identical seeds and switch traffic only after recovery and quorum checks pass.
-A seed tool must support the timestamped row format. Resolve transaction IDs
-from the old local database before switching to the new log history.
+Use identical original data on all initial voters of a provisioned quorum.
+Such original data must already use the timestamped row format.
+The usual way to grow an adopted database is to start with one voter and add
+empty learners. The existing journal and transaction IDs stay valid. Older
+journal formats are refused. The `growth` integration test exercises live
+growth, founder loss, recovery and interruption of the first snapshot.
 
 The `embedded_replication` integration test launches separately linked application
 processes. It covers opening without quorum, acknowledged transactions across

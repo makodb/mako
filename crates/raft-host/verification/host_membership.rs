@@ -172,4 +172,156 @@ pub proof fn removal_and_restart_preserve_durable_authority(s:LState,c:LConstant
         stopped(s).has_voted == s.has_voted, stopped(s).config == s.config,
         RawActionProducesT(Set::empty(),c.my_id,s,stopped(s),c,Seq::empty(),None,None),
 {}
+
+/// The driver is volatile. Only log, committed configuration, term, and
+/// vote cross its boundary. A learner add is a NoChange entry in the Raft
+/// projection even when it also publishes the founder's socket addresses.
+pub open spec fn single_commit(s:LState, value:int) -> LState {
+    LState { commit_index:s.log.len() as int + 1, ..proposed(s,LConfChange::NoChange,value) }
+}
+pub proof fn direct_batch_is_append_and_self_commit(s:LState, c:LConstants, value:int)
+    requires s.role is Leader, s.log.len() == s.commit_index,
+        s.config == set![c.my_id], s.outgoing == Set::<int>::empty(),
+    ensures
+        LClientRequest(s,proposed(s,LConfChange::NoChange,value),c,value,Seq::empty()),
+        LAdvanceCommitIndex(proposed(s,LConfChange::NoChange,value),
+            single_commit(s,value),c,s.commit_index+1,Seq::empty()),
+        RawActionProducesT(Set::empty(),c.my_id,s,proposed(s,LConfChange::NoChange,value),
+            c,Seq::empty(),None,None),
+        RawActionProducesT(Set::empty(),c.my_id,proposed(s,LConfChange::NoChange,value),
+            single_commit(s,value),c,Seq::empty(),None,None),
+        single_commit(s,value).log.take(s.commit_index) == s.log,
+{
+    let append = proposed(s,LConfChange::NoChange,value);
+    let q = replicator_set(append,c,s.commit_index+1);
+    assert(s.config.len() == 1);
+    assert(q.intersect(s.config) =~= s.config);
+    assert(commit_quorum_ok(append,c,s.commit_index+1));
+    assert(append.log[s.commit_index].term == s.current_term);
+    assert(LClientRequest(s,append,c,value,Seq::empty()));
+    assert(LAdvanceCommitIndex(append,single_commit(s,value),c,s.commit_index+1,Seq::empty()));
+    assert(single_commit(s,value).log.take(s.commit_index) =~= s.log);
+}
+
+/// Both results of a stop across the atomic add are legal recoveries. The
+/// new authority cannot satisfy the founding guard even with one voter.
+pub proof fn handoff_recovery(s:LState, c:LConstants, p:policy::Prefix, q:policy::Prefix,
+    me:u16, learner:u16, value:int, persisted:bool)
+    requires policy::direct_authority(p,me,true,p.term), policy::committed_add(p,q),
+        c.my_id == me as int, learner != me,
+        s.config == set![c.my_id], s.outgoing == Set::<int>::empty(), s.role is Leader,
+        s.current_term == p.term, s.has_voted, s.voted_for == p.vote,
+        s.log.len() == p.last, s.commit_index == p.commit,
+    ensures
+        ({
+            let after = if persisted {single_commit(s,value)} else {s};
+            let saved = if persisted {q} else {p};
+            let index = if persisted {q.commit} else {0u64};
+            let original = policy::founding(index,1,true,if persisted {1usize} else {0usize},0);
+            &&& stopped(after).current_term == saved.term
+            &&& stopped(after).has_voted && stopped(after).voted_for == saved.vote
+            &&& stopped(after).commit_index == saved.commit
+            &&& stopped(after).log.len() == saved.last
+            &&& stopped(after).log.take(s.commit_index) == s.log
+            &&& stopped(after).config == s.config
+            &&& !stopped(after).config.contains(learner as int)
+            &&& (policy::direct_authority(saved,me,original,p.term) <==> !persisted)
+            &&& LStepAside(after,stopped(after),c,Seq::empty())
+        }),
+{
+    direct_batch_is_append_and_self_commit(s,c,value);
+    assert(s.log.take(s.commit_index) =~= s.log);
+    removal_and_restart_preserve_durable_authority(if persisted {single_commit(s,value)} else {s},c);
+}
+
+pub open spec fn campaign(s:LState,c:LConstants) -> LState {
+    LState { current_term:s.current_term+1, role:LServerRole::Candidate, has_voted:true,
+        voted_for:c.my_id, votes_granted:set![c.my_id], pending_reads:Seq::empty(),
+        served_ctxs:Set::empty(), ..s }
+}
+pub open spec fn elected(s:LState,c:LConstants) -> LState {
+    LState {role:LServerRole::Leader,match_index:Map::empty(),next_index:Map::empty(),
+        ..campaign(s,c)}
+}
+pub proof fn sole_voter_campaign_preserves_handoff(s:LState,c:LConstants,noop:int)
+    requires s.role is Follower, s.config == set![c.my_id], s.outgoing == Set::<int>::empty(),
+        s.commit_index == s.log.len(),
+    ensures
+        exists|sent:Seq<LRaftMessage>| LTimeout(s,campaign(s,c),c,sent),
+        LBecomeLeader(campaign(s,c),elected(s,c),c,Seq::empty()),
+        ({
+            let next = single_commit(elected(s,c),noop);
+            &&& next.current_term == s.current_term+1 && next.has_voted && next.voted_for == c.my_id
+            &&& next.commit_index == s.commit_index+1
+            &&& next.log.take(s.commit_index) == s.log
+            &&& next.log[s.commit_index].term == next.current_term
+            &&& stopped(next).commit_index == next.commit_index
+            &&& stopped(next).voted_for == next.voted_for && stopped(next).has_voted
+        }),
+{
+    let sent = seq![LRaftMessage::RequestVote {term:s.current_term+1,candidate:c.my_id,
+        last_log_index:s.log.len() as int,
+        last_log_term:if s.log.len() == 0 {0int} else {s.log[s.log.len()-1].term}}];
+    assert(LTimeout(s,campaign(s,c),c,sent));
+    assert(s.config.len() == 1);
+    assert(campaign(s,c).votes_granted.intersect(s.config) =~= s.config);
+    assert(election_quorum_ok(campaign(s,c)));
+    assert(LBecomeLeader(campaign(s,c),elected(s,c),c,Seq::empty()));
+    direct_batch_is_append_and_self_commit(elected(s,c),c,noop);
+    removal_and_restart_preserve_durable_authority(single_commit(elected(s,c),noop),c);
+}
+
+/// A complete, addressed snapshot is the only transition out of the empty
+/// follower state. The retained configuration is projected from the exact
+/// prefix carried by the authenticated image.
+pub open spec fn installed_prefix(s:LState,c:LConstants,prefix:Seq<LLogEntry>) -> LState {
+    LState { log:prefix,commit_index:prefix.len() as int,
+        config:prefix_config(c,prefix).0,outgoing:prefix_config(c,prefix).1,
+        conf_index:last_conf_index(prefix), ..s }
+}
+pub proof fn empty_learner_install_refines(s:LState,c:LConstants,prefix:Seq<LLogEntry>,
+    a:policy::ImageAuthority, sender:int)
+    requires policy::authorized(a), prefix.len() == a.cut, s.log.len() == 0,
+        s.commit_index == 0, s.role is Follower,
+        a.sender_voter == prefix_config(c,prefix).0.contains(sender),
+        a.addressed_learner ==> !prefix_config(c,prefix).0.contains(c.my_id),
+    ensures
+        ({
+            let next = installed_prefix(s,c,prefix);
+            &&& a.group == a.offered_group && a.same_origin && 0 < a.offered_membership <= a.cut
+            &&& next.log == prefix && next.commit_index == a.cut
+            &&& next.current_term == s.current_term && next.voted_for == s.voted_for
+            &&& next.has_voted == s.has_voted
+            &&& next.config.contains(sender) && !next.config.contains(c.my_id)
+            &&& LInstallSnapshot(s,next,c,s.current_term,a.cut as int,prefix[a.cut-1].term,prefix,
+                seq![LRaftMessage::AppendResponse {term:s.current_term, success:true,
+                    match_index:a.cut as int, follower:c.my_id, read_ctx:0int}])
+        }),
+{
+    let next = installed_prefix(s,c,prefix);
+    assert(install_reply_match(next,a.cut as int,a.cut as int));
+}
+
+/// A stop before selecting the image leaves the empty nonvoter. A stop
+/// after selection may require publication of an adopted baseline. Neither
+/// case can authorize ordinary traffic against the old empty data.
+pub proof fn learner_recovery_cuts(selected:bool,published:bool,zero_origin:bool,
+    committed:u64,applied:u64,eligible:bool,matches:bool)
+    requires published ==> selected, selected == (committed > 0),
+        !published ==> applied == 0, applied <= committed,
+    ensures
+        ({
+            let r = policy::recovery(true,selected,!published || zero_origin,
+                committed == 0,published || zero_origin);
+            &&& policy::replayable(r,applied,committed)
+            &&& (r == policy::Recovery::AwaitImage <==> !selected)
+            &&& (r == policy::Recovery::PublishImage <==> selected && !published && !zero_origin)
+            &&& (!selected ==> !policy::accepts(eligible,true,false,matches))
+            &&& (selected && published ==> r == policy::Recovery::Established)
+            &&& (!matches ==> !policy::accepts(eligible,false,false,matches))
+            &&& policy::recovery(true,false,false,true,matches) == policy::Recovery::Refuse
+            &&& policy::recovery(true,false,true,false,matches) == policy::Recovery::Refuse
+            &&& !policy::replayable(policy::Recovery::PublishImage,1,committed)
+        }),
+{}
 }

@@ -82,6 +82,12 @@ pub struct Table {
 pub struct Store {
     #[cfg(feature = "logging")]
     pub(crate) raft: OnceLock<raft_host::Host>,
+    #[cfg(feature = "logging")]
+    pub(crate) local: OnceLock<Arc<crate::log::Log<crate::log::Mode>>>,
+    // Pause new coordinators during the first add. Participants already
+    // holding protection must still be able to finish their log operations.
+    #[cfg(feature = "logging")]
+    pub(crate) coordinators: RwLock<()>,
     pub database: sto::Database,
     pub owner: u32,
     pub migration: bool,
@@ -131,6 +137,10 @@ impl Store {
         Ok(Arc::new(Self {
             #[cfg(feature = "logging")]
             raft: OnceLock::new(),
+            #[cfg(feature = "logging")]
+            local: OnceLock::new(),
+            #[cfg(feature = "logging")]
+            coordinators: RwLock::new(()),
             database,
             owner,
             migration,
@@ -217,6 +227,8 @@ impl Store {
         self.protect_inner(false, false)
     }
     pub(crate) fn protect_coordinator(&self) -> Result<Protection> {
+        #[cfg(feature = "logging")]
+        let _enter = self.coordinators.read();
         self.protect_inner(false, true)
     }
     // Recovered intents have already passed routing admission. They may only

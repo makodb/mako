@@ -182,12 +182,14 @@ impl Log {
                         group: replica.group,
                         initial_state,
                         node: replica.id,
+                        endpoint: config.listen.clone(),
                         peers: replica
                             .peers
                             .iter()
                             .map(|p| raft_host::Peer {
                                 id: p.id,
                                 address: p.address.clone(),
+                                endpoint: p.endpoint.clone(),
                             })
                             .collect(),
                         listen: replica.listen.clone(),

@@ -281,11 +281,13 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
                 replication: Some(ReplicaConfig {
                     group: 900 + u64::from(owner),
                     id: (i % 3 + 1) as u16,
+                    address: None,
                     listen: raft_endpoints[i].clone(),
                     peers: (i / 3 * 3..i / 3 * 3 + 3)
                         .map(|j| ReplicaPeer {
                             id: (j % 3 + 1) as u16,
                             address: raft_endpoints[j].clone(),
+                            endpoint: endpoints[j].clone(),
                         })
                         .collect(),
                     directory: root.path().join(format!("node-{i}")),

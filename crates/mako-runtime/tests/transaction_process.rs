@@ -196,6 +196,7 @@ fn replicated_shards_run_transaction_example() {
             config.replication = Some(ReplicaConfig {
                 group: owner as u64 + 900,
                 id: replica as u16 + 1,
+                address: None,
                 listen: addresses[index + 6].clone(),
                 directory: directory.path().join(format!("data-{index}")),
                 create: true,
@@ -204,6 +205,7 @@ fn replicated_shards_run_transaction_example() {
                     .map(|id| ReplicaPeer {
                         id: id as u16 + 1,
                         address: addresses[owner * 3 + id + 6].clone(),
+                        endpoint: addresses[owner * 3 + id].clone(),
                     })
                     .collect(),
             });

@@ -70,7 +70,7 @@ fn all_three_backends_obey_the_same_transaction_log_contract() {
                 group: 17,
                 node: 1,
                 listen: address.clone(),
-                peers: vec![raft_host::Peer { id: 1, address }],
+                peers: vec![raft_host::Peer { id: 1, address, endpoint: String::new() }],
                 directory: root.path().join("replicated/log"),
                 create: true,
                 election_timeout: Duration::from_millis(300),

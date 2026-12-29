@@ -70,26 +70,43 @@ pub trait StateMachine: Send + Sync + 'static {
     }
     fn create_checkpoint(&self, destination: &Path, position: Position) -> Result<(), String>;
     fn validate_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;
+    /// Compare the baseline in an application image with its authenticated
+    /// Raft manifest. Hosts without pre-log application data have no extra ID.
+    fn validate_origin(&self, _directory: &Path, _position: Position, _origin: [u8; 32]) -> Result<(), String> {
+        Ok(())
+    }
     fn publish_checkpoint(&self, directory: &Path, position: Position) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Peer {
     pub id: u16,
+    /// Raft traffic. Both addresses are unpublished on a direct singleton.
     pub address: String,
+    /// Transaction listener. Empty for hosts without a transaction service.
+    #[serde(default)]
+    pub endpoint: String,
 }
 
 #[derive(Clone, Debug)]
 pub struct Config {
+    /// Provisioned group ID, or zero to allocate one for a new singleton.
     pub group: u64,
-    /// Immutable identity of pre-log application data. Every member must be
-    /// seeded with the same initial state before starting the group.
+    /// Local routing namespace, independent of the random group identity.
+    pub namespace: Option<u64>,
+    /// Expected transaction listener of a joining node.
+    pub endpoint: String,
+    /// Identity of pre-log application data. A blank learner obtains this
+    /// only through the first committed snapshot installation.
     pub initial_state: [u8; 32],
     pub node: u16,
     /// Initial voters and seed addresses. Exclude this node to start a joining
     /// nonvoter. After bootstrap, durable membership overrides these seeds.
     pub peers: Vec<Peer>,
     pub listen: String,
+    /// Raft address that other members use for this server, when `peers` does
+    /// not list it. Empty keeps the saved address. The listener may differ.
+    pub address: String,
     pub directory: PathBuf,
     /// Explicit bootstrap only; a missing store is otherwise refused.
     pub create: bool,
@@ -109,10 +126,13 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             group: 0,
+            namespace: None,
+            endpoint: String::new(),
             initial_state: [0; 32],
             node: 0,
             peers: Vec::new(),
             listen: "127.0.0.1:0".into(),
+            address: String::new(),
             directory: PathBuf::new(),
             create: false,
             sync_writes: true,
@@ -128,8 +148,26 @@ impl Default for Config {
     }
 }
 
+impl Config {
+    /// The addresses that this open gives to the server itself, if any.
+    pub(crate) fn advertised(&self) -> Option<Peer> {
+        self.peers.iter().find(|p| p.id == self.node).cloned()
+            .or_else(|| Some(Peer {
+                id: self.node, address: self.address.clone(), endpoint: self.endpoint.clone(),
+            }))
+            .filter(|p| !p.address.is_empty())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Status {
+    pub group: u64,
+    pub node: u16,
+    /// Recoverable local stall, independent of a fatal storage failure.
+    pub stalled: Option<String>,
+    /// A new non-voter cannot accept appends until its first snapshot.
+    pub awaiting_snapshot: bool,
+    pub peer_errors: std::collections::BTreeMap<u16, String>,
     pub membership: Membership,
     pub term: u64,
     pub leader: Option<u16>,
@@ -188,6 +226,7 @@ impl From<std::io::Error> for HostError {
                 Self::Corruption(error.to_string())
             }
             std::io::ErrorKind::WouldBlock => Self::Busy(error.to_string()),
+            std::io::ErrorKind::InvalidInput => Self::Unavailable(error.to_string()),
             _ => Self::Storage(error.to_string()),
         }
     }

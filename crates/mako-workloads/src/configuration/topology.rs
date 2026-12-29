@@ -264,6 +264,8 @@ pub struct Options {
     /// Optional owner qualifier; unqualified site files select the sole local
     /// shard. Replication mode-only fragments may be shared by all local shards.
     pub raft_files: Vec<(Option<u32>, PathBuf)>,
+    /// One random number for the whole cluster. Shard N uses this plus N.
+    pub raft_group: Option<u64>,
     pub data_root: Option<PathBuf>,
     pub create: bool,
     pub migration: bool,
@@ -381,6 +383,9 @@ pub fn convert(
                 current.push(ReplicaPeer {
                     id: index as u16 + 1,
                     address,
+                    endpoint: topology.shards[*owner as usize].get(index)
+                        .ok_or_else(|| invalid("missing transaction endpoint for Raft voter"))?
+                        .address.clone(),
                 });
             }
             if membership.as_ref().is_some_and(|first| first != &roles) {
@@ -415,6 +420,11 @@ pub fn convert(
         .enumerate()
         .map(|(owner, sites)| (owner as u32, sites[0].address.clone()))
         .collect();
+    let group = |owner: u32| {
+        options.raft_group.filter(|id| *id != 0).and_then(|id| id.checked_add(owner.into())).ok_or_else(|| {
+            invalid("Raft requires --raft-group ID, one random nonzero number given to every process of the cluster")
+        })
+    };
     let replica_count = raft.values().next().map(Vec::len);
     if raft
         .values()
@@ -435,7 +445,7 @@ pub fn convert(
             groups.insert(
                 owner as u32,
                 ReplicaSet {
-                    group: owner as u64 + 1,
+                    group: group(owner as u32)?,
                     endpoints: sites[..count]
                         .iter()
                         .map(|site| site.address.clone())
@@ -458,8 +468,9 @@ pub fn convert(
         });
         let replication = if let Some(peers) = raft.remove(&owner) {
             Some(ReplicaConfig {
-                group: u64::from(owner) + 1,
+                group: group(owner)?,
                 id: selected as u16 + 1,
+                address: None,
                 listen: peers[selected].address.clone(),
                 peers,
                 directory: directory

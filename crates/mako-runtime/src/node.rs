@@ -24,6 +24,9 @@ pub fn native_data_control_path(path: &std::path::Path) -> PathBuf {
 pub struct ReplicaPeer {
     pub id: u16,
     pub address: String,
+    /// Transaction service address for this voter.
+    #[serde(default)]
+    pub endpoint: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +34,10 @@ pub struct ReplicaConfig {
     pub group: u64,
     pub id: u16,
     pub listen: String,
+    /// Raft address that other members use for a server that joined later and
+    /// so is not in `peers`. Without it the saved address stays in force.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     pub peers: Vec<ReplicaPeer>,
     pub directory: PathBuf,
     #[serde(default)]
@@ -143,7 +150,7 @@ impl Config {
         Ok(tables)
     }
     #[cfg(feature = "logging")]
-    fn log_mode(&self) -> Result<crate::log::Mode> {
+    pub(crate) fn log_mode(&self) -> Result<crate::log::Mode> {
         match (&self.persistence, &self.replication) {
             (Some(c), None) => Ok(crate::log::Mode::Local(raft_host::LocalConfig {
                 initial_state: [0; 32],
@@ -154,14 +161,20 @@ impl Config {
             })),
             (None, Some(c)) => Ok(crate::log::Mode::Raft(raft_host::Config {
                 group: c.group,
+                // A founding voter allocates its group ID. A reopen checks its
+                // shard number, whether or not addresses are configured yet.
+                namespace: (c.group == 0).then_some(u64::from(self.owner)),
                 node: c.id,
                 listen: c.listen.clone(),
+                address: c.address.clone().unwrap_or_default(),
+                endpoint: self.listen.clone(),
                 peers: c
                     .peers
                     .iter()
                     .map(|peer| raft_host::Peer {
                         id: peer.id,
                         address: peer.address.clone(),
+                        endpoint: peer.endpoint.clone(),
                     })
                     .collect(),
                 directory: c.directory.join("log"),
@@ -321,11 +334,14 @@ impl Handle {
     /// Local Raft observation for embedded applications; never a quorum lease.
     pub fn raft_status(&self) -> Option<raft_host::Status> {
         self.store.raft.get().map(raft_host::Host::status)
+            .or_else(|| self.store.local.get()?.status().ok())
     }
     pub fn check_authority(&self, timeout: std::time::Duration) -> Result<u64> {
         if timeout.is_zero() {
             return Err(Error::new(ErrorCode::Invalid, "zero authority timeout"));
         }
+        let _guard = self.store.coordinators.try_read()
+            .ok_or_else(|| Error::new(ErrorCode::Busy, "Raft handoff in progress"))?;
         self.store.health()?;
         let observed = self.store.log.replica_status(self.store.owner);
         if !observed.leader {
@@ -361,14 +377,9 @@ impl Handle {
             ));
         }
         self.store.health()?;
-        let host = self
-            .store
-            .raft
-            .get()
-            .ok_or_else(|| Error::new(ErrorCode::Invalid, "Raft is not configured"))?;
         let change = match change {
-            crate::replication::ReplicaChange::AddLearner { id, raft, .. } => {
-                raft_host::MembershipChange::AddLearner(raft_host::Peer { id, address: raft })
+            crate::replication::ReplicaChange::AddLearner { id, raft, endpoint } => {
+                raft_host::MembershipChange::AddLearner(raft_host::Peer { id, address: raft, endpoint })
             }
             crate::replication::ReplicaChange::Promote(id) => {
                 raft_host::MembershipChange::Promote(id)
@@ -376,6 +387,14 @@ impl Handle {
             crate::replication::ReplicaChange::Remove(id) => {
                 raft_host::MembershipChange::Remove(id)
             }
+        };
+        let Some(host) = self.store.raft.get() else {
+            if let (Some(log), raft_host::MembershipChange::AddLearner(learner)) =
+                (self.store.local.get(), change)
+            {
+                return log.add_first_learner(&self.store, term, index, learner, timeout);
+            }
+            return Err(Error::new(ErrorCode::Invalid, "add a first learner before changing Raft membership"));
         };
         let proposal = host
             .change_membership_at(term, index, change)
@@ -553,22 +572,12 @@ impl RunningNode {
         #[cfg(feature = "logging")]
         let log_timeout = std::time::Duration::from_secs(10);
         #[cfg(feature = "logging")]
-        let local_log = config
-            .persistence
-            .as_ref()
-            .map(|_| crate::log::LocalLog::with_placement(log_timeout, &journal))
-            .transpose()?;
-        #[cfg(feature = "logging")]
-        let replicated_log = config
-            .replication
-            .as_ref()
-            .map(|_| crate::log::ReplicatedLog::with_placement(log_timeout, &journal))
+        let durable = (config.persistence.is_some() || config.replication.is_some())
+            .then(|| crate::log::Log::<crate::log::Mode>::with_placement(log_timeout, &journal))
             .transpose()?;
         let log: Arc<dyn CommitLog> = {
             #[cfg(feature = "logging")]
-            if let Some(log) = &local_log {
-                log.clone()
-            } else if let Some(log) = &replicated_log {
+            if let Some(log) = &durable {
                 log.clone()
             } else {
                 Arc::new(MemoryLog::new(config.owner))
@@ -715,7 +724,7 @@ impl RunningNode {
             schema.install()?;
         }
         #[cfg(feature = "logging")]
-        if local_log.is_some() || replicated_log.is_some() {
+        if let Some(log) = durable {
             let mode = config.log_mode()?;
             let sync_writes = match &mode {
                 crate::log::Mode::Local(c) => c.sync_writes,
@@ -752,29 +761,19 @@ impl RunningNode {
                 application: backing,
                 checked: open.journal.map(raft_host::JournalInspection::into_binding),
             });
-            match mode {
-                crate::log::Mode::Local(settings) => local_log
-                    .as_ref()
-                    .expect("local log configured")
-                    .start_backing(
-                        settings,
-                        &store,
-                        schema.clone(),
-                        identity,
-                        backing,
-                        Default::default(),
-                    )?,
-                crate::log::Mode::Raft(settings) => replicated_log
-                    .as_ref()
-                    .expect("Raft log configured")
-                    .start_backing(
-                        settings,
-                        &store,
-                        schema.clone(),
-                        identity,
-                        backing,
-                        Default::default(),
-                    )?,
+            let founder = matches!(&mode, crate::log::Mode::Local(_))
+                || matches!(&mode, crate::log::Mode::Raft(c) if c.namespace.is_some());
+            log.start_backing(mode, &store, schema.clone(), identity, backing, Default::default())?;
+            if founder {
+                let status = log.status()?;
+                let me = status.membership.voters.iter().chain(&status.membership.learners)
+                    .find(|p| p.id == status.node)
+                    .ok_or_else(|| Error::new(ErrorCode::Invalid, "replica no longer a member"))?;
+                if !me.endpoint.is_empty() {
+                    // On restart the durable directory owns both founder addresses.
+                    config.listen = me.endpoint.clone();
+                }
+                store.local.set(log).map_err(|_| Error::new(ErrorCode::Invalid, "duplicate singleton control"))?;
             }
         }
         let network = Arc::new(Network::default());

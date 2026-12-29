@@ -340,6 +340,7 @@ fn a_busy_discovery_health_snapshot_does_not_refuse_an_authoritative_completion(
                 leader: true,
                 term: 0,
                 healthy: false,
+                stalled: None,
                 durable_receipts: false,
             }
         }

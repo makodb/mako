@@ -1,12 +1,108 @@
 use crate::{
+    membership_core as policy,
     wire::{Command, CommandCodec},
-    Config, Membership, Position,
+    Config, HostError, Membership, Position,
 };
 use raft_core::{CoreOutput, RaftCore};
 use raft_store::{
     journal::RocksLog, Codec, Hard, Identity, RealFs, Record, SavedState, SnapRef, StoreFs,
 };
-use std::{path::PathBuf, sync::Arc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{io::Read, path::PathBuf, sync::Arc};
+
+/// Immutable creation authority. The local data/journal ID and sync policy
+/// share this write batch, but are private to each physical replica.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Header {
+    format: String,
+    pub group: u64,
+    pub node: u16,
+    pub initial_state: [u8; 32],
+    pub bootstrap: Membership,
+    pub namespace: Option<u64>,
+}
+
+pub(crate) struct Opened {
+    pub log: RocksLog,
+    pub checked: crate::inspection::Verified,
+}
+
+impl Opened {
+    pub fn open(
+        cfg: &Config,
+        placement: &crate::JournalPlacement,
+        binding: Option<crate::JournalBinding>,
+    ) -> std::io::Result<Self> {
+        let (binding, verified) = crate::JournalBinding::split(binding);
+        let mut header = None;
+        let log = RocksLog::open_bound(
+            &cfg.directory, cfg.create, cfg.sync_writes, placement, binding, |saved| {
+                let (id, bytes, resolved) = authority(cfg, saved)?;
+                header = Some(resolved);
+                Ok((id, bytes))
+            },
+        )?;
+        let header = header.expect("journal has resolved authority");
+        let checked = match verified {
+            Some(checked) if checked.header == header => checked,
+            Some(_) => return Err(crate::inspection::invalid("journal header changed during open")),
+            None => crate::inspection::Verified::read(cfg, &log.journal.state, header)?,
+        };
+        Ok(Self { log, checked })
+    }
+
+    pub fn prefix(&self) -> policy::Prefix {
+        let state = &self.log.journal.state;
+        policy::Prefix {
+            term: state.hard.term, vote: state.hard.vote,
+            commit: state.hard.commit, last: state.last(),
+        }
+    }
+
+    /// Save the addresses given to this open before anything listens on them.
+    /// The record is a normal committed configuration, so a crash leaves
+    /// either the old pair or the new one, and a checkpoint retains it.
+    pub fn readdress(&mut self, cfg: &Config) -> Result<(), HostError> {
+        let membership = &self.checked.membership;
+        let saved = membership.peers().find(|p| p.id == cfg.node);
+        let (Some(mut owner), Some(saved)) = (cfg.advertised(), saved) else {
+            return Ok(());
+        };
+        if owner.endpoint.is_empty() {
+            owner.endpoint = saved.endpoint.clone();
+        }
+        if owner == *saved {
+            return Ok(());
+        }
+        let state = &self.log.journal.state;
+        let tail = (state.hard.commit - state.snap_index) as usize;
+        let pending = state.entries[tail..].iter().any(|(_, bytes)| bytes.first() == Some(&2));
+        let next = policy::readdress(
+            self.prefix(), cfg.node, membership.voters.len(), membership.is_voter(cfg.node),
+            membership.learners.len(), pending, raft_core::RAFT_INDEX_LIMIT - 2,
+        ).ok_or_else(|| HostError::Unavailable(format!(
+            "server {} is known to its group as {} and {}. A server can change its addresses only \
+            while it is alone. In a larger group add a replacement server, then remove this one",
+            saved.id, saved.address, saved.endpoint,
+        )))?;
+        let position = Position { index: next.commit, term: next.term };
+        let members = membership.readdress(position.index, owner).map_err(HostError::Unavailable)?;
+        membership.successor(&members, position).map_err(HostError::Corruption)?;
+        let mut bytes = Vec::new();
+        CommandCodec.encode(&Command::Membership(members.clone()), &mut bytes);
+        crate::runtime::crash_point(cfg, "readdress.before-save");
+        self.log.journal.persist(Record {
+            hard: Some(Hard { term: next.term, vote: next.vote, commit: next.commit }),
+            replace_from: Some(next.last),
+            entries: vec![(next.term, bytes)],
+            ..Record::default()
+        }).map_err(HostError::Storage)?;
+        crate::runtime::crash_point(cfg, "readdress.saved");
+        self.checked.membership = members;
+        Ok(())
+    }
+}
 
 pub(crate) struct Disk {
     pub bootstrap: Membership,
@@ -17,13 +113,16 @@ pub(crate) struct Disk {
     log: RocksLog,
 }
 impl Disk {
-    pub(crate) fn into_log(self) -> RocksLog {
-        self.log
+    pub(crate) fn replay(&self, checked: &crate::inspection::Verified, machine: &dyn crate::StateMachine)
+        -> Result<Position, crate::HostError>
+    {
+        checked.replay(&self.log.journal.state, machine)
     }
     #[cfg(test)]
     fn open(cfg: &Config) -> Result<Self, String> {
         Self::open_with_placement(cfg, &crate::JournalPlacement::Local)
     }
+    #[cfg(test)]
     pub fn open_with_placement(
         cfg: &Config,
         placement: &crate::JournalPlacement,
@@ -32,36 +131,24 @@ impl Disk {
             .map(|(disk, _)| disk)
             .map_err(|e| e.to_string())
     }
+    #[cfg(test)]
     pub(crate) fn open_bound(
         cfg: &Config,
         placement: &crate::JournalPlacement,
         binding: Option<crate::JournalBinding>,
     ) -> std::io::Result<(Self, crate::inspection::Verified)> {
-        let (binding, verified) = crate::JournalBinding::split(binding);
+        let opened = Opened::open(cfg, placement, binding)?;
+        Self::from_open(cfg, opened)
+    }
+
+    pub(crate) fn from_open(
+        cfg: &Config,
+        opened: Opened,
+    ) -> std::io::Result<(Self, crate::inspection::Verified)> {
+        let Opened { log, checked: verified } = opened;
         let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(cfg.sync_writes));
-        let mut bootstrap = Membership::default();
-        let log = RocksLog::open_bound(
-            &cfg.directory,
-            cfg.create,
-            cfg.sync_writes,
-            placement,
-            binding,
-            |saved| {
-                let (id, bytes, members) = authority(cfg, saved)?;
-                bootstrap = members;
-                Ok((id, bytes))
-            },
-        )?;
+        let bootstrap = verified.header.bootstrap.clone();
         let raw = &log.journal.state;
-        let verified = match verified {
-            Some(checked) => checked,
-            None => crate::inspection::Verified::read(
-                &cfg.directory,
-                cfg.group,
-                raw,
-                Some(bootstrap.clone()),
-            )?,
-        };
         let mut state = SavedState::new(u16::MAX);
         state.hard = raw.hard;
         state.snap_index = raw.snap_index;
@@ -142,73 +229,166 @@ impl Disk {
         )
         .map_err(|error| error.to_string())
     }
+    /// D7 supplies cumulative receipts for the retained log and its cut.
+    /// Existing individual command receipts cannot certify a whole prefix.
+    /// Until then both sides explicitly carry the absence of a witness.
+    pub fn cumulative_fingerprint(&self, _at: Position) -> Option<[u8; 32]> {
+        None
+    }
     pub fn checkpoint_base(&mut self) -> Result<(), String> {
         self.log.journal.flush()
     }
 }
+fn new_id() -> Result<u64, String> {
+    let mut bytes = [0; 8];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    let id = u64::from_be_bytes(bytes);
+    if id == 0 {
+        return Err("reserved Raft group ID, retry creation".into());
+    }
+    Ok(id)
+}
+
 pub(crate) fn authority(
     cfg: &Config,
     saved: Option<&[u8]>,
-) -> Result<(Identity, Vec<u8>, Membership), String> {
-    // Bootstrap and authority are in the same atomic RocksDB creation
-    // batch. Reopening ignores seeds, never identity or durability.
-    type Authority = (String, u64, u16, [u8; 32], Membership);
-    let bootstrap = if let Some(saved) = saved {
-        let (format, group, node, initial, members): Authority = crate::wire::decode(saved)?;
-        if format != "raft-host/3"
-            || group != cfg.group
-            || node != cfg.node
-            || initial != cfg.initial_state
-        {
-            return Err("Raft host identity mismatch".into());
-        }
-        members
+) -> Result<(Identity, Vec<u8>, Header), String> {
+    // This lane changes the required shape. The common format/version bump
+    // belongs to integration. There is deliberately no fallback decoder.
+    let header: Header = if let Some(saved) = saved {
+        crate::wire::decode(saved).map_err(|_| "unsupported journal header format")?
     } else {
-        Membership::bootstrap(cfg.peers.clone())?
+        let bootstrap = Membership::bootstrap(cfg.peers.clone())?;
+        let group = if cfg.group == 0 {
+            if cfg.namespace.is_none() || !bootstrap.original(cfg.node) {
+                return Err("only the founding server can allocate the group ID".into());
+            }
+            new_id()?
+        } else {
+            cfg.group
+        };
+        Header {
+            format: "raft-host/3".into(),
+            group,
+            node: cfg.node,
+            initial_state: cfg.initial_state,
+            bootstrap,
+            namespace: cfg.namespace,
+        }
     };
+    if header.format != "raft-host/3" || header.group == 0 || header.node != cfg.node
+        || (cfg.group != 0 && header.group != cfg.group)
+        || (cfg.group == 0 && (cfg.namespace.is_none() || cfg.namespace != header.namespace))
+        || (header.bootstrap.is_voter(cfg.node) && header.initial_state != cfg.initial_state)
+    {
+        return Err("Raft journal authority mismatch (group, server or initial state)".into());
+    }
+    let bootstrap = &header.bootstrap;
     bootstrap.validate()?;
-    if bootstrap.index != 0 || !bootstrap.learners.is_empty() || !bootstrap.removed.is_empty() {
+    if !bootstrap.is_voter(header.node) && header.initial_state != [0; 32] {
+        return Err("new learner must start empty".into());
+    }
+    if bootstrap.index != 0 || !bootstrap.learners.is_empty() || !bootstrap.removed.is_empty()
+        || header.namespace.is_some() && !bootstrap.original(cfg.node)
+    {
         return Err("invalid bootstrap membership".into());
     }
-    let mut original = cfg.clone();
-    original.peers = bootstrap.voters.clone();
+    let bytes = crate::wire::encode(&header)?;
+    let digest = Sha256::digest(&bytes);
     let identity = Identity {
-        site: cfg.node as u32,
-        partition: cfg.group as u32,
-        fingerprint: fingerprint(&original),
+        site: u32::from(cfg.node),
+        partition: header.group as u32,
+        fingerprint: u64::from_be_bytes(digest[..8].try_into().unwrap()),
         format: 0x524c_0001,
     };
-    let authority: Authority = (
-        "raft-host/3".into(),
-        cfg.group,
-        cfg.node,
-        cfg.initial_state,
-        bootstrap.clone(),
-    );
-    Ok((identity, crate::wire::encode(&authority)?, bootstrap))
-}
-
-fn fingerprint(cfg: &Config) -> u64 {
-    let mut h = 0xcbf29ce484222325u64;
-    for byte in cfg
-        .group
-        .to_le_bytes()
-        .into_iter()
-        .chain(cfg.peers.iter().flat_map(|p| p.id.to_le_bytes()))
-    {
-        h = (h ^ byte as u64).wrapping_mul(0x100000001b3);
-    }
-    if cfg.initial_state != [0; 32] {
-        for byte in cfg.initial_state {
-            h = (h ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-        }
-    }
-    h
+    Ok((identity, bytes, header))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_is_shared_by_both_drivers_and_rejects_old_authorities() {
+        let local = crate::LocalConfig {
+            directory: "unused".into(), group: 0, initial_state: [3; 32],
+            create: true, sync_writes: true,
+        }.as_raft();
+        let (_, bytes, header) = authority(&local, None).unwrap();
+        assert_ne!(header.group, 0);
+        assert!(header.bootstrap.original(1));
+        let mut explicit = local.clone();
+        explicit.group = header.group;
+        explicit.namespace = None;
+        let (_, reopened, same) = authority(&explicit, Some(&bytes)).unwrap();
+        assert_eq!((reopened, same), (bytes.clone(), header.clone()));
+        let old = crate::wire::encode(&("raft-host/3", header.group, 1u16, [3u8;32],
+            (0u64, vec![(1u16,"127.0.0.1:3131")], Vec::<(u16,String)>::new(), Vec::<u16>::new())))
+            .unwrap();
+        assert!(authority(&explicit, Some(&old)).is_err());
+        let old_local = b"local-log/1\ngroup=0\n";
+        assert!(authority(&local, Some(old_local)).is_err());
+        explicit.group = if header.group == 1 {2} else {1};
+        assert!(authority(&explicit, Some(&bytes)).is_err());
+    }
+
+    #[test]
+    fn a_new_address_commits_the_tail_unless_it_holds_a_membership_change() {
+        let root = std::env::temp_dir().join(format!(
+            "raft-host-readdress-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let peer = |id: u16, port: u16| crate::Peer {
+            id, address: format!("127.0.0.1:{port}"), endpoint: String::new(),
+        };
+        for membership_in_tail in [false, true] {
+            let mut cfg = Config {
+                group: 78, node: 1, peers: vec![peer(1, 11)], create: true,
+                directory: root.join(membership_in_tail.to_string()), ..Config::default()
+            };
+            let mut opened = Opened::open(&cfg, &crate::JournalPlacement::Local, None).unwrap();
+            let mut entries = vec![(3, vec![0]), (3, b"\x01written".to_vec())];
+            if membership_in_tail {
+                let next = opened.checked.membership
+                    .change(3, &crate::MembershipChange::AddLearner(peer(2, 12))).unwrap();
+                let mut bytes = Vec::new();
+                CommandCodec.encode(&Command::Membership(next), &mut bytes);
+                entries.push((3, bytes));
+            }
+            let last = entries.len() as u64;
+            opened.log.journal.persist(Record {
+                hard: Some(Hard { term: 4, vote: 2, commit: 1 }),
+                replace_from: Some(1), entries, ..Record::default()
+            }).unwrap();
+            drop(opened);
+            cfg.create = false;
+            cfg.peers = vec![peer(1, 13)];
+            let mut opened = Opened::open(&cfg, &crate::JournalPlacement::Local, None).unwrap();
+            let before = opened.log.journal.sequence;
+            let result = opened.readdress(&cfg);
+            if membership_in_tail {
+                assert!(matches!(&result, Err(HostError::Unavailable(e)) if e.contains("127.0.0.1:11")), "{result:?}");
+                assert_eq!(opened.log.journal.sequence, before);
+                assert_eq!(opened.checked.membership.voters, [peer(1, 11)]);
+                continue;
+            }
+            result.unwrap();
+            // The vote of term 4 belongs to another server and stays binding.
+            let hard = opened.log.journal.state.hard;
+            assert_eq!((hard.term, hard.vote, hard.commit, opened.log.journal.state.last()), (5, 1, last + 1, last + 1));
+            opened.readdress(&cfg).unwrap();
+            assert_eq!(opened.log.journal.sequence, before + 1);
+            drop(opened);
+            cfg.peers = vec![peer(9, 19)];
+            let opened = Opened::open(&cfg, &crate::JournalPlacement::Local, None).unwrap();
+            assert_eq!(opened.checked.membership.voters, [peer(1, 13)]);
+            assert_eq!(opened.checked.membership.index, last + 1);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn persistent_store_refuses_durability_mode_changes() {
@@ -228,6 +408,7 @@ mod tests {
                 peers: vec![crate::Peer {
                     id: 1,
                     address: "127.0.0.1:1".into(),
+                    endpoint: String::new(),
                 }],
                 directory: root.join(if sync_writes { "sync" } else { "async" }),
                 create: true,
@@ -247,6 +428,7 @@ mod tests {
             cfg.peers.push(crate::Peer {
                 id: 2,
                 address: "127.0.0.1:2".into(),
+                endpoint: String::new(),
             });
             assert_eq!(Disk::open(&cfg).unwrap().bootstrap.voters.len(), 1);
             cfg.initial_state = [7; 32];

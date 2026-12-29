@@ -20,6 +20,7 @@ pub enum ReplicaChange {
 pub struct Peer {
     pub id: u16,
     pub address: String,
+    pub endpoint: String,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Report {
@@ -32,11 +33,11 @@ pub struct Report {
 impl Report {
     pub fn contains_change(&self, change: &ReplicaChange) -> bool {
         match change {
-            ReplicaChange::AddLearner { id, raft, .. } => self
+            ReplicaChange::AddLearner { id, raft, endpoint } => self
                 .learners
                 .iter()
                 .chain(&self.voters)
-                .any(|p| p.id == *id && p.address == *raft),
+                .any(|p| p.id == *id && p.address == *raft && p.endpoint == *endpoint),
             ReplicaChange::Promote(id) => self.voters.iter().any(|p| p.id == *id),
             ReplicaChange::Remove(id) => self.removed.contains(id),
         }
@@ -45,15 +46,17 @@ impl Report {
         let invalid = || Error::new(ErrorCode::Invalid, "invalid replica transition");
         match change {
             ReplicaChange::AddLearner { id, raft, endpoint } => {
-                if self.voters.len() + self.learners.len() >= 1024
+                if self.voters.len() + self.learners.len() + self.removed.len() >= 256
                     || *id == u16::MAX
                     || self.removed.contains(id)
                     || self
                         .voters
                         .iter()
                         .chain(&self.learners)
-                        .any(|p| p.id == *id || p.address == *raft)
+                        .any(|p| p.id == *id || p.address == *raft || p.endpoint == *endpoint
+                            || p.address == *endpoint || p.endpoint == *raft)
                     || !crate::manager::registry::valid_endpoint(raft)
+                    || !crate::manager::registry::valid_endpoint(endpoint)
                     || raft == endpoint
                 {
                     return Err(invalid());
@@ -190,6 +193,7 @@ pub(crate) fn handle(
                     .map(|p| Peer {
                         id: p.id,
                         address: p.address,
+                        endpoint: p.endpoint,
                     })
                     .collect(),
                 learners: m
@@ -198,6 +202,7 @@ pub(crate) fn handle(
                     .map(|p| Peer {
                         id: p.id,
                         address: p.address,
+                        endpoint: p.endpoint,
                     })
                     .collect(),
                 removed: m.removed,
@@ -241,10 +246,11 @@ pub(crate) fn handle(
                 ));
             }
             let desired = match desired {
-                ReplicaChange::AddLearner { id, raft, .. } => {
+                ReplicaChange::AddLearner { id, raft, endpoint } => {
                     raft_host::MembershipChange::AddLearner(raft_host::Peer {
                         id: *id,
                         address: raft.clone(),
+                        endpoint: endpoint.clone(),
                     })
                 }
                 ReplicaChange::Promote(id) => raft_host::MembershipChange::Promote(*id),
@@ -272,26 +278,48 @@ pub(crate) fn handle(
     }
 }
 
+/// For an embedded group the committed membership is also the transaction
+/// directory. Control hosts have no transaction endpoints to advertise.
+#[cfg(feature = "logging")]
+pub(crate) fn local_replicas(store: &crate::storage::Store) -> Option<ReplicaSet> {
+    let status = store.raft.get().map(raft_host::Host::status)
+        .or_else(|| store.local.get()?.status().ok())?;
+    let endpoints: Vec<_> = status.membership.voters.into_iter()
+        .chain(status.membership.learners)
+        .map(|p| p.endpoint)
+        .collect();
+    if endpoints.is_empty() || endpoints.iter().any(String::is_empty) {
+        return None;
+    }
+    Some(ReplicaSet { group: status.group, endpoints })
+}
+
 /// Frozen transaction descriptors remain immutable. Recovery adds the current
-/// same-owner endpoints from the manager; shard/group identities never recycle.
+/// same-owner endpoints from the manager or committed embedded directory.
 pub(crate) fn recovery_endpoints(
     store: &crate::storage::Store,
     owner: u32,
     saved: &[String],
 ) -> Vec<String> {
     let mut endpoints = saved.to_vec();
-    if let Some(membership) = store.membership.get() {
-        let registry = membership.snapshot();
-        if let Some(shard) = registry.shards.get(&owner) {
-            for endpoint in shard
-                .replicas
-                .as_ref()
+    let live = if let Some(membership) = store.membership.get() {
+        membership.snapshot().shards.get(&owner).map(|shard| {
+            shard.replicas.as_ref()
                 .map_or_else(|| vec![shard.endpoint.clone()], |r| r.endpoints.clone())
-            {
-                if !endpoints.contains(&endpoint) {
-                    endpoints.push(endpoint);
-                }
-            }
+        })
+    } else {
+        #[cfg(feature = "logging")]
+        if owner == store.owner {
+            local_replicas(store).map(|r| r.endpoints)
+        } else {
+            None
+        }
+        #[cfg(not(feature = "logging"))]
+        None
+    };
+    for endpoint in live.into_iter().flatten() {
+        if !endpoints.contains(&endpoint) {
+            endpoints.push(endpoint);
         }
     }
     endpoints
@@ -316,6 +344,7 @@ mod tests {
                     voters: vec![Peer {
                         id: 2,
                         address: "raft-current".into(),
+                        endpoint: "current".into(),
                     }],
                     learners: vec![],
                     removed: vec![1],

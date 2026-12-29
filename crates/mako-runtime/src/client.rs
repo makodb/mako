@@ -138,6 +138,22 @@ impl Client {
         let replicas = registry
             .as_ref()
             .map_or_else(|| self.replicas.clone(), |r| r.replicas());
+        // Freeze the committed directory for this transaction. Later changes
+        // must not rewrite a saved participant descriptor during resolution.
+        #[cfg(feature = "logging")]
+        let replicas = if registry.is_none()
+            && (store.raft.get().is_some() || replicas.contains_key(&store.owner))
+        {
+            let mut replicas = replicas;
+            if let Some(live) = crate::replication::local_replicas(&store)
+                .filter(|r| r.endpoints.contains(&endpoint))
+            {
+                replicas.insert(store.owner, live);
+            }
+            replicas
+        } else {
+            replicas
+        };
         endpoints.insert(store.owner, endpoint);
         let mut remotes = Remotes::new(
             transport,

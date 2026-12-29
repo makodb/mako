@@ -184,9 +184,10 @@ pub enum Shard {
     Add {
         id: u32,
         address: String,
+        /// Raft group ID. Generated when replicas are given without it
         #[arg(long)]
         group: Option<u64>,
-        #[arg(long = "replica", requires = "group")]
+        #[arg(long = "replica")]
         replicas: Vec<String>,
         #[command(flatten)]
         mutation: Mutation,

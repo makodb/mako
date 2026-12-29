@@ -755,7 +755,29 @@ fn identical_raft_elections_cannot_mask_the_last_application_command() {
         db.wait_ready(Duration::from_secs(30)).unwrap();
         db
     };
-    start(&a).put(b"shared", b"common").unwrap();
+    {
+        let db = start(&a);
+        db.put(b"shared", b"common").unwrap();
+        // Start the election driver before forking. A founding voter now
+        // stays on the direct path until its first membership change.
+        let listen = || TcpListener::bind("127.0.0.1:0").unwrap();
+        let (raft, transaction) = (listen(), listen());
+        let learner = ReplicaPeer {
+            id: 2,
+            raft_address: raft.local_addr().unwrap().to_string(),
+            transaction_address: transaction.local_addr().unwrap().to_string(),
+        };
+        let s = db.replica_status().unwrap();
+        let timeout = Duration::from_secs(10);
+        let added = db.change_membership(
+            s.term, s.membership_index, mako_rocksdb::MembershipChange::AddPeer(learner), timeout,
+        ).unwrap();
+        let removed = db.change_membership(
+            added.term, added.membership_index, mako_rocksdb::MembershipChange::Remove(2), timeout,
+        ).unwrap();
+        assert_eq!(removed.voters, [1]);
+        assert_eq!(removed.removed, [2]);
+    }
     copy(&a, &b);
     start(&a).put(b"shared", b"A").unwrap();
     start(&b).put(b"shared", b"B").unwrap();
@@ -1028,13 +1050,16 @@ fn membership_fork(grouped: bool) {
     let open = |root: &Path, create, change: Option<(u16, bool)>| {
         let mut cfg = config(root);
         cfg.persistence = None;
+        cfg.listen = ports[1].clone();
         cfg.replication = Some(ReplicaConfig {
             group: 913,
             id: 1,
+            address: None,
             listen: ports[0].clone(),
             peers: vec![mako_runtime::node::ReplicaPeer {
                 id: 1,
                 address: ports[0].clone(),
+                endpoint: ports[1].clone(),
             }],
             directory: base(root),
             create,
@@ -1100,7 +1125,6 @@ fn membership_fork(grouped: bool) {
             let group = RunningGroup::start(members, StoragePlacement::Local)?;
             Ok(run(group.handle(9)?))
         } else {
-            cfg.listen = ports[1].clone();
             let node = RunningNode::start(cfg)?;
             Ok(run(Handle::from(&node)))
         }

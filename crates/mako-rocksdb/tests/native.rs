@@ -289,8 +289,9 @@ fn config(
         cfg.replication = Some(ReplicaConfig {
             group: 700 + owner as u64,
             id: 1,
+            address: None,
             listen: address.clone(),
-            peers: vec![ReplicaPeer { id: 1, address }],
+            peers: vec![ReplicaPeer { id: 1, address, endpoint: String::new() }],
             directory,
             create: true,
             sync_writes: true,
@@ -658,6 +659,7 @@ fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
         .map(|(i, a)| ReplicaPeer {
             id: i as u16 + 1,
             address: a.clone(),
+            endpoint: apps[i].clone(),
         })
         .collect();
     let mut replicas = Vec::new();
@@ -682,6 +684,7 @@ fn failover_value(adopt: bool, masstree: bool, value: Vec<u8>) {
         cfg.replication = Some(ReplicaConfig {
             group: 777,
             id: i as u16 + 1,
+            address: None,
             listen: rafts[i].clone(),
             peers: members.clone(),
             directory,

@@ -80,8 +80,9 @@ fn reopen_case(replicated: bool, migration: bool, toggle: bool) {
         config.replication = Some(mako_runtime::node::ReplicaConfig {
             group: 77,
             id: 7,
+            address: None,
             listen: address.clone(),
-            peers: vec![mako_runtime::node::ReplicaPeer { id: 7, address }],
+            peers: vec![mako_runtime::node::ReplicaPeer { id: 7, address, endpoint: String::new() }],
             directory: config.persistence.take().unwrap().directory,
             create: true,
             sync_writes: true,

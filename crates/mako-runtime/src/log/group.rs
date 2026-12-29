@@ -136,6 +136,12 @@ impl StateMachine for Machine {
     fn create_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         self.capture(path, p)
     }
+    fn validate_origin(&self, _: &Path, _: Position, origin: [u8; 32]) -> std::result::Result<(), String> {
+        if origin != self.catalog {
+            return Err("group checkpoint origin differs from the local catalog".into());
+        }
+        Ok(())
+    }
     fn validate_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         self.validate(path, p).map_err(|e| e.to_string())
     }
@@ -184,7 +190,16 @@ pub(crate) fn inspect(
         }
         applied.insert(id, ownership::Head::read(view)?.position);
     }
-    let log = ownership::inspect_journal(mode, placement, catalog, &binding(ids)?)?;
+    // The catalog is a schema commitment, not evidence of existing rows.
+    // An empty group learner can stop on either side of its first image.
+    let blank = ownership::joining(mode) && applied.values().all(|p| p.index == 0);
+    let seed = if blank { [0; 32] } else { catalog };
+    let log = ownership::inspect_journal(mode, placement, seed, &binding(ids)?)?;
+    if log.initial_state() != catalog
+        && !(blank && log.initial_state() == [0; 32] && log.committed_index() == 0)
+    {
+        return Err(corrupt("group journal catalog mismatch"));
+    }
     let mut local: BTreeMap<_, _> = ids.keys().map(|&id| (id, Position::default())).collect();
     let mut first = 1;
     if let Some((p, directory)) = log.checkpoint() {
@@ -274,20 +289,28 @@ pub(crate) fn start(
         .map(|(&id, app)| Ok((id, app.persistent.database_id().map_err(engine)?)))
         .collect::<Result<DatabaseIds>>()?;
     let expected = binding(&ids)?;
+    let seed = if checked.is_none() && ownership::joining(&config) {
+        [0; 32]
+    } else {
+        catalog
+    };
     let binding = match checked {
         None => JournalBinding::fresh(expected),
         Some(b) if b.database() == expected => b,
         Some(_) => return Err(corrupt("group journal database IDs changed during open")),
     };
     let machine = prepare(catalog, applications)?;
-    let (host, group) = Driver::start(config, catalog, machine.clone(), journal, binding)?;
+    let (host, group) = Driver::start(config, seed, machine.clone(), journal, binding)?;
     let result = applications.iter().try_for_each(|(&id, app)| {
-        if let Driver::Raft(raft) = &host {
+        if let Some(raft) = host.raft() {
             app.handle
                 .store
                 .raft
                 .set(raft.clone())
                 .map_err(|_| storage("Raft control already attached"))?;
+        } else {
+            app.handle.store.local.set(app.log.clone())
+                .map_err(|_| storage("singleton control already attached"))?;
         }
         let state = machine.states[&id].clone();
         state.persistent.complete_bootstrap().map_err(engine)?;

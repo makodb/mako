@@ -1,7 +1,8 @@
 # Live Raft membership
 
 `raft-host` supports learner addition, promotion and removal. The current Mako
-runtime exposes these operations through durable manager requests. The retired
+runtime exposes these operations through durable manager requests and the
+[unmanaged embedded API](../mako-book.md#embedded-application-replicas). The retired
 standalone RocksDB/Raft service and C++ shell remain deleted. See the
 [Mako book](../mako-book.md#live-replica-membership) for process configuration and
 administration, and the [integration plan](../plans/live-replica-membership.md).
@@ -33,9 +34,13 @@ learns the committed removal can leave that survivor waiting for the old quorum.
 
 ## Catch-up and persistence
 
-Start a new replica with a fresh permanent ID and directory. Supply the original
-bootstrap voter seeds, excluding the new ID. It cannot campaign before promotion.
-Learners receive entries and snapshots without contributing to quorum. Inbound
+Start a new replica with a fresh permanent ID and an empty directory. Supply
+the committed group ID and voter seeds, excluding the learner from the voters.
+Members learn both the Raft address and the transaction endpoint from the log.
+The lifetime limit counts 256 active and retired IDs together. The first full
+snapshot must name the recipient as a learner with the matching addresses and
+the sender as a voter. Only after publication can it accept the suffix. It
+cannot campaign before promotion. Inbound
 traffic carries the sender's committed configuration index. A replica may accept
 a leader/candidate from a newer configuration even when its bootstrap list never
 contained that ID. The header permits catch-up traffic; it never installs a
@@ -63,9 +68,11 @@ Peer wire versions are 5 for synchronous durability and 6 for asynchronous
 experiments. Authority is `raft-host/3`. Old Mako log formats, membership files and
 wire versions are not upgraded. The current development contract requires fresh
 compatible logs; ordinary native RocksDB user-file adoption remains supported.
-For a group adopted from preexisting user rows, joining replicas need the same
-original seed data so their initial-state identity matches. Empty-created groups
-can add empty replicas and catch up entirely through the log or snapshots.
+An empty learner learns the group's original row identity from the first
+authorized image, including when the founder adopted preexisting rows. The
+durable image reference precedes publication into the working store. A restart
+before the reference discards partial files. A restart afterward completes
+publication against the same local database identity before suffix replay.
 
 ## Verification scope
 
