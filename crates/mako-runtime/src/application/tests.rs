@@ -568,12 +568,19 @@ fn committed_rows_reopen_with_tombstones_and_checkpoint_generations() {
         &[row(1, b"a", None, commit(30))],
     )
     .unwrap();
-    db.apply(
-        position(4),
-        b"old source",
-        &[row(1, b"a", Some(b"stale"), commit(25))],
-    )
-    .unwrap();
+    let err = db
+        .apply(
+            position(4),
+            b"old source",
+            &[row(1, b"a", Some(b"stale"), commit(25))],
+        )
+        .unwrap_err();
+    assert_eq!(err.code, crate::wire::ErrorCode::Conflict);
+    assert_eq!(err.message, "StaleCommitTime");
+    drop(db);
+    let db = Fixture::open(directory.path(), 9, true, b"schema-a").unwrap();
+    assert_eq!(db.position().unwrap(), position(3));
+    db.advance(position(4)).unwrap();
     let expected = vec![row(1, b"a", None, commit(30)), initial[1].clone()];
     assert_eq!(all(&db), expected);
     let checkpoint = snapshots.path().join("snapshot");

@@ -129,6 +129,19 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
                 .ok_or(Error::InvalidState("database path needs a name"))?,
         );
     let root = control_path(&public);
+    // Refuse a bytewise database without even creating a controller or
+    // restoring its omitted LOCK. This is only a compatibility probe. A
+    // stopped copy is inspected again under the lease before recovery.
+    if !root.join("LOCK").try_exists()? {
+        if root.join("CURRENT").try_exists()? {
+            let name = selector(&root)?;
+            if !name.starts_with("s3-") {
+                RocksBlobs::check_rows(&root.join(name), META, BlockLayout::Default)?;
+            }
+        } else if create && public.join("CURRENT").try_exists()? {
+            RocksBlobs::check_rows(&public, META, BlockLayout::Default)?;
+        }
+    }
     if create {
         fs::create_dir_all(&root)?;
     }
@@ -252,9 +265,12 @@ pub(crate) fn open(
                 }
                 // Opening checks options and the native writer lease before
                 // moving files. Adoption requires the previous writer stopped.
-                let native = Arc::new(RocksBlobs::open_existing_strict(
+                let native = Arc::new(RocksBlobs::open_rows(
                     &public,
+                    META,
                     durability(durable),
+                    block_layout,
+                    false,
                 )?);
                 validate_rows(&native, tables)?;
             } else if fs::read_dir(&public)?.next().is_some() {
@@ -278,12 +294,14 @@ pub(crate) fn open(
         sync(&root)?;
         cut("moved");
     }
-    let native = Arc::new(RocksBlobs::open_strict_with_layout(
+    let native = Arc::new(RocksBlobs::open_rows(
         &generation,
+        META,
         durability(durable),
         block_layout,
+        true,
     )?);
-    native.ensure_family(META)?;
+    native.ensure_metadata(META, block_layout)?;
     let rocks = Arc::new(Store::from_native(native.clone())?);
     if rocks.get(FORMAT)?.is_none() {
         if let Some(tables) = tables {
@@ -353,23 +371,7 @@ pub(crate) fn open(
 fn validate_rows(native: &Arc<RocksBlobs>, tables: &[Table]) -> Result<()> {
     let snapshot = native.snapshot()?;
     for table in tables {
-        snapshot.scan_cf(
-            &table.name,
-            b"",
-            None,
-            false,
-            usize::MAX,
-            &mut |key, value| {
-                if key.len() > sto_core::limits::MAX_KEY
-                    || value.len() > sto_core::limits::MAX_VALUE
-                {
-                    return Err(mako_rocksdb_store::BlobError::corruption(
-                        "existing row exceeds Mako protocol limits".into(),
-                    ));
-                }
-                Ok(true)
-            },
-        )?;
+        crate::row::visit_seed(&snapshot, &table.name, |_, _| Ok(()))?;
     }
     Ok(())
 }
@@ -398,65 +400,25 @@ fn initialize_rows(rocks: &Store, tables: &[Table]) -> Result<()> {
             },
         ])?;
         let snapshot = rocks.native.snapshot()?;
-        let mut keys = Vec::new();
         let mut count = 0u64;
-        let flush = |keys: &mut Vec<Vec<u8>>| -> Result<(), mako_rocksdb_store::BlobError> {
-            let version = 1u64.to_be_bytes();
-            let time = sto_core::clock::distributed::CommitTime::ZERO.to_be_bytes();
-            let ops = keys
-                .iter()
-                .map(|key| {
-                    (
-                        crate::layout::META,
-                        BlobOp::Put {
-                            key,
-                            val: if key[1] == 6 { &version[..] } else { &time[..] },
-                        },
-                    )
-                })
-                .collect::<Vec<_>>();
-            rocks.native.write_families(&ops)?;
-            cut("metadata");
-            keys.clear();
+        crate::row::visit_seed(&snapshot, &table.name, |key, value| {
+            nonempty = true;
+            hash.update([1]);
+            hash.update((key.len() as u64).to_be_bytes());
+            hash.update(key);
+            hash.update((value.len() as u64).to_be_bytes());
+            hash.update(value);
+            count = count
+                .checked_add(1)
+                .ok_or_else(|| Error::Corruption("row count overflow".into()))?;
             Ok(())
-        };
-        snapshot.scan_cf(
-            &table.name,
-            b"",
-            None,
-            false,
-            usize::MAX,
-            &mut |key, value| {
-                if key.len() > sto_core::limits::MAX_KEY
-                    || value.len() > sto_core::limits::MAX_VALUE
-                {
-                    return Err(mako_rocksdb_store::BlobError::corruption(
-                        "existing row exceeds Mako protocol limits".into(),
-                    ));
-                }
-                nonempty = true;
-                hash.update([1]);
-                hash.update((key.len() as u64).to_be_bytes());
-                hash.update(key);
-                hash.update((value.len() as u64).to_be_bytes());
-                hash.update(value);
-                count = count.checked_add(1).ok_or_else(|| {
-                    mako_rocksdb_store::BlobError::corruption("row count overflow".into())
-                })?;
-                keys.push(version_key(id, key));
-                keys.push(crate::distributed::time_key(id, key));
-                if keys.len() >= 512 {
-                    flush(&mut keys)?;
-                }
-                Ok(true)
-            },
-        )?;
+        })?;
         hash.update([2]);
-        flush(&mut keys)?;
         rocks.write_batch(&[BlobOp::Put {
             key: &count_key(id),
             val: &count.to_be_bytes(),
         }])?;
+        cut("metadata");
     }
     if nonempty {
         rocks.write_batch(&[BlobOp::Put {

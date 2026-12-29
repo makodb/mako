@@ -7,10 +7,26 @@ use mako_runtime::{
     storage::{CommitLog, Store},
 };
 use std::time::{Duration, Instant};
+use sto_core::protocol::{journal::Transaction, redo::Row};
+
+/// An empty participant of the engine that owns the live rows.
+fn voter(store: &Store) -> impl FnMut(&Transaction) -> Vec<Row> {
+    let mut worker = store.database.worker().unwrap();
+    move |transaction| {
+        let mut participant = worker.begin_participant(0).unwrap();
+        participant.lock().unwrap();
+        participant.validate().unwrap();
+        let rows = participant
+            .prepared_rows_for(transaction.id, transaction.commit_time)
+            .unwrap();
+        participant.retain();
+        rows
+    }
+}
 
 #[test]
 fn all_three_backends_obey_the_same_transaction_log_contract() {
-    log_contract::check(&MemoryLog::new(0), false);
+    log_contract::check(&MemoryLog::new(0), false, &mut |_| Vec::new());
     let schema = Schema::new(
         vec![TableSpec {
             id: 1,
@@ -40,7 +56,7 @@ fn all_three_backends_obey_the_same_transaction_log_contract() {
             b"log-contract".to_vec(),
         )
         .unwrap();
-    log_contract::check(&*local, true);
+    log_contract::check(&*local, true, &mut voter(&local_store));
     local.shutdown();
 
     let replicated = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
@@ -70,6 +86,6 @@ fn all_three_backends_obey_the_same_transaction_log_contract() {
         assert!(Instant::now() < deadline, "Raft did not become ready");
         std::thread::sleep(Duration::from_millis(10));
     }
-    log_contract::check(&*replicated, true);
+    log_contract::check(&*replicated, true, &mut voter(&replicated_store));
     replicated.shutdown();
 }

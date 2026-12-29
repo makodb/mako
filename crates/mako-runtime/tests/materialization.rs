@@ -3,6 +3,7 @@ use mako_runtime::{
     client::Client,
     log::{Log, MaterializationOptions, Mode},
     migration::{Kind, Schema, TableSpec},
+    redo::Row,
     rpc::Network,
     storage::Store,
     wire::*,
@@ -19,6 +20,7 @@ use sto_core::clock::MakoTimestamp;
 use sto_core::protocol::journal::{
     Journal, Member, Outcome, Record, Transaction, TransactionId, VERSION,
 };
+const TABLES: [u64; 3] = [1, 2, 3];
 fn target() -> Target {
     Target {
         owner: 0,
@@ -46,14 +48,26 @@ fn start(
     raft: bool,
     limits: MaterializationOptions,
 ) -> (Arc<Log<Mode>>, Arc<Store>) {
+    start_with(root, create, masstree, raft, limits, |_| ())
+}
+fn start_with(
+    root: &Path,
+    create: bool,
+    masstree: bool,
+    raft: bool,
+    limits: MaterializationOptions,
+    preload: impl FnOnce(&Store),
+) -> (Arc<Log<Mode>>, Arc<Store>) {
     let schema = Schema::new(
-        vec![TableSpec {
-            id: 1,
-            name: "rows".into(),
-            kind: Kind::Governed,
-            warehouse: false,
-            initial_owner: 0,
-        }],
+        TABLES
+            .map(|id| TableSpec {
+                id,
+                name: format!("rows{id}"),
+                kind: Kind::Governed,
+                warehouse: false,
+                initial_owner: 0,
+            })
+            .into(),
         1,
         0,
     )
@@ -70,8 +84,15 @@ fn start(
     let store = Store::with_engine(0, false, log.clone(), database).unwrap();
     {
         let mut worker = store.database.worker().unwrap();
-        store.open(&mut worker, target().access.table, 1).unwrap();
+        for (id, log_id) in TABLES.into_iter().zip(1..) {
+            let table = TableKey {
+                table: id,
+                warehouse: 0,
+            };
+            store.open(&mut worker, table, log_id).unwrap();
+        }
     }
+    preload(&store);
     let config = if raft {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = socket.local_addr().unwrap().to_string();
@@ -149,16 +170,20 @@ fn deferred() -> MaterializationOptions {
     }
 }
 fn prepared() -> Transaction {
+    raw(2)
+}
+/// A transaction that uses the journal directly, at a time far below the clock.
+fn raw(time: u64) -> Transaction {
     Transaction {
         version: VERSION,
         id: TransactionId {
             coordinator: 0,
             worker: 9,
             incarnation: 321,
-            attempt: 1,
+            attempt: time,
         },
         commit_time: CommitTime::new(
-            MakoTimestamp::new(2, 0, 1).unwrap(),
+            MakoTimestamp::new(time, 0, 1).unwrap(),
             DistributedTerm::new(0).unwrap(),
         ),
         durable: true,
@@ -168,6 +193,95 @@ fn prepared() -> Transaction {
             endpoints: vec!["127.0.0.1:1".into()],
         }],
     }
+}
+type Writes<'a> = &'a [(u16, &'a [u8], Option<&'a [u8]>)];
+/// Lock and validate rows in the engine that owns them. A thread has one
+/// Masstree worker at a time, also for the client helpers above.
+fn lock<'a>(
+    store: &Store,
+    worker: &'a mut mako_storage_api::Worker,
+    writes: Writes<'_>,
+) -> mako_storage_api::Participant<'a> {
+    let tables = store.tables();
+    let mut participant = worker.begin_participant(0).unwrap();
+    for (id, key, value) in writes {
+        let (_, table) = tables.iter().find(|(_, t)| t.log_id == *id).unwrap();
+        let mutation = if value.is_some() {
+            mako_storage_api::Mutation::Put
+        } else {
+            mako_storage_api::Mutation::Remove
+        };
+        assert!(participant
+            .mutate(
+                &table.tree,
+                *id,
+                mutation,
+                key,
+                value.unwrap_or_default(),
+                false
+            )
+            .unwrap());
+    }
+    participant.lock().unwrap();
+    participant.validate().unwrap();
+    participant
+}
+fn vote(transaction: &Transaction, rows: Vec<Row>) -> Record {
+    Record::Prepare {
+        transaction: transaction.clone(),
+        rows,
+        receipt: None,
+    }
+}
+fn decide(transaction: &Transaction, outcome: Outcome) -> Record {
+    Record::Decide {
+        transaction: transaction.clone(),
+        outcome,
+    }
+}
+/// Save a Prepare from a live participant, which keeps its locks in `worker`.
+fn prepare(
+    log: &Arc<Log<Mode>>,
+    store: &Store,
+    worker: &mut mako_storage_api::Worker,
+    transaction: &Transaction,
+    writes: Writes<'_>,
+) -> Record {
+    let mut participant = lock(store, worker, writes);
+    log.apply(&Record::Begin(transaction.clone())).unwrap();
+    let rows = participant
+        .prepared_rows_for(transaction.id, transaction.commit_time)
+        .unwrap();
+    let record = vote(transaction, rows);
+    log.apply(&record).unwrap();
+    participant.retain();
+    record
+}
+/// Commit through the journal without a client.
+fn commit(
+    log: &Arc<Log<Mode>>,
+    store: &Store,
+    transaction: &Transaction,
+    writes: Writes<'_>,
+) -> Record {
+    let mut worker = store.database.worker().unwrap();
+    let record = prepare(log, store, &mut worker, transaction, writes);
+    log.apply(&decide(transaction, Outcome::Commit)).unwrap();
+    log.apply(&Record::Complete {
+        transaction: transaction.clone(),
+        outcome: Outcome::Commit,
+    })
+    .unwrap();
+    let mut participant = worker.resume_participant().unwrap();
+    participant
+        .install(transaction.commit_time.timestamp())
+        .unwrap();
+    participant.finish(true).unwrap();
+    record
+}
+fn stop(log: Arc<Log<Mode>>, store: Arc<Store>) {
+    store.shutdown();
+    log.shutdown();
 }
 #[test]
 fn materialization_crash_fixture() {
@@ -193,27 +307,15 @@ fn materialization_crash_fixture() {
                 .map(|_| ())
         })
         .unwrap();
-    let tx = prepared();
-    log.apply(&Record::Begin(tx.clone())).unwrap();
-    log.apply(&Record::Prepare {
-        transaction: tx,
-        rows: vec![mako_runtime::redo::Row {
-            table: 1,
-            key: b"prepared".to_vec(),
-            value: Some(b"invisible".to_vec()),
-            commit_time: CommitTime::new(
-                MakoTimestamp::new(2, 0, 1).unwrap(),
-                DistributedTerm::new(0).unwrap(),
-            ),
-        }],
-        receipt: None,
-    })
-    .unwrap();
-    log.apply(&Record::Decide {
-        transaction: prepared(),
-        outcome: Outcome::Commit,
-    })
-    .unwrap();
+    // A first vote needs the locked rows, also when Masstree owns them.
+    prepare(
+        &log,
+        &store,
+        &mut worker,
+        &prepared(),
+        &[(1, b"prepared", Some(b"invisible"))],
+    );
+    log.apply(&decide(&prepared(), Outcome::Commit)).unwrap();
     assert_eq!(log.materialized_position().unwrap(), cut);
     assert!(log.status().unwrap().applied.index > cut.index);
     // The parent kills this process after all persistence assertions passed.
@@ -549,4 +651,230 @@ fn bootstrap_rows_materialize_across_multiple_bounded_pages() {
     }
     store.shutdown();
     log.shutdown();
+}
+
+#[test]
+fn accelerated_first_vote_needs_live_locks_and_the_newest_time() {
+    for flushed in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (log, store) = start(root.path(), true, true, false, deferred());
+        commit(&log, &store, &raw(10), &[(1, b"k", Some(b"old"))]);
+        commit(&log, &store, &raw(30), &[(1, b"k", None)]);
+        if flushed {
+            log.flush().unwrap();
+        }
+        assert_eq!(
+            log.materialized_position().unwrap() == log.status().unwrap().applied,
+            flushed
+        );
+        let row = |tx: &Transaction, value: &[u8]| Row {
+            table: 1,
+            key: b"k".to_vec(),
+            value: Some(value.to_vec()),
+            commit_time: tx.commit_time,
+        };
+        let refuse = |tx: &Transaction, value: &[u8]| {
+            let before = log.status().unwrap().applied;
+            let error = log.apply(&vote(tx, vec![row(tx, value)])).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Conflict, "{error}");
+            assert_eq!(log.status().unwrap().applied, before);
+            assert!(log.lookup(tx.id).unwrap().unwrap().participant.is_none());
+        };
+
+        // Below the delete at 30, which RocksDB may not have yet.
+        let stale = raw(20);
+        log.apply(&Record::Begin(stale.clone())).unwrap();
+        refuse(&stale, b"new");
+        let mut worker = store.database.worker().unwrap();
+        let mut participant = lock(&store, &mut worker, &[(1, b"k", Some(b"new"))]);
+        assert_eq!(
+            participant
+                .prepared_rows_for(stale.id, stale.commit_time)
+                .unwrap_err()
+                .kind,
+            mako_storage_api::ErrorKind::InvalidUse
+        );
+        refuse(&stale, b"new");
+        drop(participant);
+        log.apply(&decide(&stale, Outcome::Abort)).unwrap();
+
+        // Only the locked rows of this very transaction can vote.
+        let next = raw(31);
+        log.apply(&Record::Begin(next.clone())).unwrap();
+        let mut participant = lock(&store, &mut worker, &[(1, b"k", Some(b"new"))]);
+        refuse(&next, b"new");
+        let rows = participant
+            .prepared_rows_for(next.id, next.commit_time)
+            .unwrap();
+        assert_eq!(rows, [row(&next, b"new")]);
+        refuse(&next, b"forged");
+        drop(participant);
+        refuse(&next, b"new");
+        log.apply(&decide(&next, Outcome::Abort)).unwrap();
+        drop(worker);
+        let last = raw(32);
+        let exact = commit(&log, &store, &last, &[(1, b"k", Some(b"new"))]);
+
+        // The saved receipt answers a retry when no lock is left.
+        let saved = log.lookup(last.id).unwrap().unwrap();
+        assert_eq!(log.apply(&exact).unwrap(), saved);
+        stop(log, store);
+        let (log, store) = start(root.path(), false, true, false, deferred());
+        assert_eq!(log.apply(&exact).unwrap(), saved);
+        assert_eq!(get(&store, b"k").as_deref(), Some(&b"new"[..]));
+        stop(log, store);
+    }
+}
+
+#[test]
+fn a_saved_unfinished_transaction_keeps_its_rows_after_restart() {
+    for (masstree, raft, outcome) in [
+        (false, false, Some(Outcome::Commit)),
+        (false, true, None),
+        (true, false, None),
+        (true, true, Some(Outcome::Commit)),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let (log, store) = start(root.path(), true, masstree, raft, deferred());
+        let (first, second) = (raw(10), raw(20));
+        let writes: Writes<'_> = &[(1, b"k", Some(b"first")), (2, b"k", Some(b"other"))];
+        let mut worker = store.database.worker().unwrap();
+        let exact = prepare(&log, &store, &mut worker, &first, writes);
+        drop(worker);
+        if let Some(outcome) = outcome {
+            log.apply(&decide(&first, outcome)).unwrap();
+        }
+        stop(log, store);
+
+        // Nothing has restored the saved locks, so the engine alone would let
+        // a second transaction vote at a newer time.
+        let (log, store) = start(root.path(), false, masstree, raft, deferred());
+        let mut worker = store.database.worker().unwrap();
+        log.apply(&Record::Begin(second.clone())).unwrap();
+        let writes: Writes<'_> = &[(1, b"free", Some(b"x")), (1, b"k", Some(b"second"))];
+        let mut participant = lock(&store, &mut worker, writes);
+        let rows = participant
+            .prepared_rows_for(second.id, second.commit_time)
+            .unwrap();
+        let before = log.status().unwrap().applied;
+        let error = log.apply(&vote(&second, rows)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Conflict, "{error}");
+        assert_eq!(log.status().unwrap().applied, before);
+        participant.finish(false).unwrap();
+        drop(worker);
+        log.apply(&decide(&second, Outcome::Abort)).unwrap();
+        // Retrying the saved vote is not a first vote. Other rows are free.
+        assert!(log.apply(&exact).unwrap().unresolved());
+        commit(&log, &store, &raw(21), &[(3, b"k", Some(b"free"))]);
+
+        // Recovery finishes the first transaction and then lets the row go.
+        let committed = outcome == Some(Outcome::Commit);
+        assert_eq!(
+            get(&store, b"k").as_deref(),
+            committed.then_some(&b"first"[..])
+        );
+        let saved = log.lookup(first.id).unwrap().unwrap();
+        assert!(!saved.unresolved());
+        assert_eq!(saved.decision, Some(outcome.unwrap_or(Outcome::Abort)));
+        commit(&log, &store, &raw(22), &[(1, b"k", Some(b"third"))]);
+        assert_eq!(get(&store, b"k").as_deref(), Some(&b"third"[..]));
+        stop(log, store);
+    }
+}
+
+#[test]
+fn either_engine_finishes_the_others_decided_rows() {
+    let writes: Writes<'_> = &[
+        (3, b"b", Some(b"1")),
+        (1, b"z", Some(b"2")),
+        (3, b"a", Some(b"3")),
+        (2, b"gone", None),
+        (1, b"a", Some(b"4")),
+    ];
+    let sorted: &[(u16, &[u8])] = &[(1, b"a"), (1, b"z"), (2, b"gone"), (3, b"a"), (3, b"b")];
+    let mut saved = Vec::new();
+    for masstree in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (log, store) = start(root.path(), true, masstree, false, deferred());
+        commit(&log, &store, &raw(5), &[(2, b"gone", Some(b"old"))]);
+        let transaction = raw(10);
+        let mut worker = store.database.worker().unwrap();
+        let record = prepare(&log, &store, &mut worker, &transaction, writes);
+        drop(worker);
+        log.apply(&decide(&transaction, Outcome::Commit)).unwrap();
+        let Record::Prepare { rows, .. } = &record else {
+            unreachable!();
+        };
+        let order: Vec<_> = rows.iter().map(|r| (r.table, r.key.as_slice())).collect();
+        assert_eq!(order, sorted);
+        saved.push(rows.clone());
+        stop(log, store);
+
+        let (log, store) = start(root.path(), false, !masstree, false, deferred());
+        assert_eq!(get(&store, b"a").as_deref(), Some(&b"4"[..]));
+        assert_eq!(get(&store, b"z").as_deref(), Some(&b"2"[..]));
+        assert!(!log.lookup(transaction.id).unwrap().unwrap().unresolved());
+        log.flush().unwrap();
+        for (table, key, value) in writes {
+            assert_eq!(
+                store
+                    .log
+                    .snapshot_get(*table, key, MakoTimestamp::new(11, 0, 1).unwrap())
+                    .unwrap()
+                    .as_deref(),
+                *value
+            );
+        }
+        stop(log, store);
+    }
+    // The same transaction has the same saved bytes and hash on both.
+    assert_eq!(saved[0], saved[1]);
+}
+
+#[test]
+fn a_preloaded_store_starts_its_log_without_removed_or_aborted_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let preload = |store: &Store| {
+        let mut worker = store.database.worker().unwrap();
+        let table = store.table(target().access.table).unwrap().tree;
+        let mut tx = worker.begin().unwrap();
+        for key in 0..300_u32 {
+            tx.put(&table, &key.to_be_bytes(), b"seed").unwrap();
+        }
+        tx.commit().unwrap();
+        // A whole page without a live row, and rows on both sides of it.
+        let mut tx = worker.begin().unwrap();
+        for key in 100..290_u32 {
+            assert!(tx.remove(&table, &key.to_be_bytes()).unwrap());
+        }
+        tx.commit().unwrap();
+        let mut tx = worker.begin().unwrap();
+        assert!(tx.insert(&table, b"aborted", b"never").unwrap());
+        tx.abort().unwrap();
+        // What the export will meet: absent rows without a time.
+        let page = worker.checkpoint_page(&table, None, 1000).unwrap();
+        let absent = |key: &[u8]| {
+            page.rows
+                .iter()
+                .any(|r| r.key == key && r.value.is_none() && r.commit_time.is_zero())
+        };
+        assert!(absent(&100_u32.to_be_bytes()) && absent(b"aborted"));
+    };
+    let (log, store) = start_with(root.path(), true, true, false, deferred(), preload);
+    let check = |store: &Arc<Store>| {
+        for (key, live) in [(99_u32, true), (100, false), (289, false), (290, true)] {
+            assert_eq!(get(store, &key.to_be_bytes()).is_some(), live, "{key}");
+        }
+        assert_eq!(get(store, b"aborted"), None);
+    };
+    check(&store);
+    put(&store, &100_u32.to_be_bytes(), b"again");
+    stop(log, store);
+    for masstree in [false, true] {
+        let (log, store) = start(root.path(), false, masstree, false, deferred());
+        assert!(get(&store, &100_u32.to_be_bytes()).is_some());
+        assert_eq!(get(&store, &101_u32.to_be_bytes()), None);
+        assert_eq!(get(&store, b"aborted"), None);
+        stop(log, store);
+    }
 }

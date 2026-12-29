@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, sync::Mutex};
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::distributed::DistributedTerm;
 use sto_core::clock::MakoTimestamp;
+use sto_core::protocol::redo;
 
 type Key = (u64, Vec<u8>);
 #[derive(Clone, Default)]
@@ -470,7 +471,8 @@ impl ParticipantBackend for Guard<'_> {
         {
             return Err(Error::invalid("invalid prepare"));
         }
-        a.writes
+        let mut rows = a
+            .writes
             .iter()
             .map(|((_, key), (table, value))| {
                 let r = RedoRow {
@@ -482,7 +484,9 @@ impl ParticipantBackend for Guard<'_> {
                 r.validate().map_err(|e| Error::invalid(e.to_string()))?;
                 Ok(r)
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        redo::sort(&mut rows);
+        Ok(rows)
     }
     fn install(&mut self, timestamp: MakoTimestamp) -> Result<()> {
         let a = self.attempt()?;

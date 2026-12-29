@@ -4,7 +4,7 @@
 //!
 //! Ordinary reads are OCC dependencies. Commit runs Mako's global prepare
 //! barrier and durable 2PC. Read-only snapshots select committed versions at a
-//! relaxed HLC boundary. Supported ordinary RocksDB directories can be adopted.
+//! relaxed HLC boundary. Unmanaged seeds must use Mako's timestamped row format.
 #![forbid(unsafe_code)]
 
 pub mod backend;

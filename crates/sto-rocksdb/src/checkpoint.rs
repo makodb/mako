@@ -163,9 +163,12 @@ impl Database {
     }
 
     fn inspect_source(&self, path: &Path, expected: Position) -> Result<RocksBlobs> {
-        let image = RocksBlobs::from_native(Arc::new(
-            mako_rocksdb_store::RocksBlobs::inspect_checkpoint(path)?,
-        ))?;
+        let image =
+            RocksBlobs::from_native(Arc::new(mako_rocksdb_store::RocksBlobs::inspect_rows(
+                path,
+                crate::layout::META,
+                self.block_layout,
+            )?))?;
         validate_contents(
             &image,
             self.group,

@@ -2,10 +2,12 @@
 //! existing affine ownership and locks; this adapter introduces no raw lifetimes.
 #![forbid(unsafe_code)]
 
+use api::votes::{Reservation, Votes};
 use mako_storage_api as api;
 use std::{any::Any, ops::Bound, sync::Arc};
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
+use sto_core::protocol::{journal::TransactionId, redo};
 use sto_masstree_api::native;
 
 pub fn error(e: native::Error) -> api::Error {
@@ -29,9 +31,10 @@ pub fn database() -> api::Result<api::Database> {
             ..native::DatabaseConfig::default()
         })
         .map_err(error)?,
+        Arc::default(),
     )))
 }
-struct Masstree(native::Database);
+struct Masstree(native::Database, Arc<Votes>);
 impl api::Backend for Masstree {
     fn kind(&self) -> api::EngineKind {
         api::EngineKind::Masstree
@@ -40,25 +43,54 @@ impl api::Backend for Masstree {
         &self.0
     }
     fn worker(&self) -> api::Result<Box<dyn api::WorkerBackend>> {
-        Ok(Box::new(Worker(self.0.worker().map_err(error)?)))
+        Ok(Box::new(Worker {
+            native: self.0.worker().map_err(error)?,
+            votes: self.1.clone(),
+            claim: Claim::default(),
+        }))
+    }
+    /// The live rows and their newest times are here, even while RocksDB
+    /// still waits for them. Only a participant that locked them can vote.
+    fn check_prepare(&self, id: TransactionId, rows: &[api::RedoRow]) -> api::Result<()> {
+        self.1.check(id, rows)
     }
 }
-struct Table(native::Table);
+/// The engine itself has no table IDs. Zero is a local table without one.
+struct Table {
+    native: native::Table,
+    id: u64,
+}
 impl api::TableBackend for Table {
     fn as_any(&self) -> &dyn Any {
-        &self.0
+        self
     }
     fn len(&self) -> u64 {
-        self.0.len()
+        self.native.len()
     }
 }
-fn native_table(table: &api::Table) -> api::Result<&native::Table> {
+fn table(table: &api::Table) -> api::Result<&Table> {
     table
         .as_any()
         .downcast_ref()
         .ok_or_else(|| api::Error::invalid("foreign engine table"))
 }
-struct Worker(native::Worker);
+fn native_table(t: &api::Table) -> api::Result<&native::Table> {
+    Ok(&table(t)?.native)
+}
+struct Worker {
+    // Dropped first. Its vote must not outlive the locks.
+    claim: Claim,
+    native: native::Worker,
+    votes: Arc<Votes>,
+}
+/// What the current participant can vote for. The worker keeps it while the
+/// participant is retained between calls.
+#[derive(Default)]
+struct Claim {
+    vote: Option<Reservation>,
+    /// Wrote a table that no journal ID names.
+    unnamed: bool,
+}
 impl api::WorkerBackend for Worker {
     fn checkpoint_page(
         &mut self,
@@ -67,7 +99,7 @@ impl api::WorkerBackend for Worker {
         limit: usize,
     ) -> api::Result<api::CheckpointPage> {
         let page = self
-            .0
+            .native
             .checkpoint_page(native_table(table)?, after, limit)
             .map_err(error)?;
         Ok(api::CheckpointPage {
@@ -83,28 +115,35 @@ impl api::WorkerBackend for Worker {
             end: page.end,
         })
     }
-    fn create_table(&mut self, _: api::TableConfig) -> api::Result<Arc<dyn api::TableBackend>> {
-        Ok(Arc::new(Table(
-            self.0
+    fn create_table(
+        &mut self,
+        config: api::TableConfig,
+    ) -> api::Result<Arc<dyn api::TableBackend>> {
+        Ok(Arc::new(Table {
+            native: self
+                .native
                 .create_table(native::TableConfig::default())
                 .map_err(error)?,
-        )))
+            id: config.id,
+        }))
     }
     fn begin(&mut self) -> api::Result<Box<dyn api::LocalTransaction + '_>> {
-        Ok(Box::new(Local(self.0.begin().map_err(error)?)))
+        Ok(Box::new(Local(self.native.begin().map_err(error)?)))
     }
     fn begin_participant(
         &mut self,
         term: u32,
     ) -> api::Result<Box<dyn api::ParticipantBackend + '_>> {
-        Ok(Box::new(Participant(
-            self.0.begin_participant(term).map_err(error)?,
-        )))
+        Ok(Box::new(Participant {
+            native: self.native.begin_participant(term).map_err(error)?,
+            certificate: Certificate::new(&self.votes, &mut self.claim),
+        }))
     }
     fn resume_participant(&mut self) -> api::Result<Box<dyn api::ParticipantBackend + '_>> {
-        Ok(Box::new(Participant(
-            self.0.resume_participant().map_err(error)?,
-        )))
+        Ok(Box::new(Participant {
+            native: self.native.resume_participant().map_err(error)?,
+            certificate: Certificate::new(&self.votes, &mut self.claim),
+        }))
     }
     fn replay(
         &mut self,
@@ -113,12 +152,13 @@ impl api::WorkerBackend for Worker {
         value: Option<&[u8]>,
         commit_time: CommitTime,
     ) -> api::Result<()> {
-        self.0
+        self.native
             .replay(native_table(table)?, key, value, commit_time)
             .map_err(error)
     }
     fn abort(&mut self) -> api::Result<()> {
-        self.0.abort().map_err(error)
+        self.claim = Claim::default();
+        self.native.abort().map_err(error)
     }
 }
 struct Local<'a>(native::Transaction<'a>);
@@ -154,10 +194,37 @@ impl api::LocalTransaction for Local<'_> {
         self.0.abort().map_err(error)
     }
 }
-struct Participant<'a>(native::Participant<'a>);
+/// The participant's access to its worker's claim. Leaving it without `retain`
+/// drops the vote, like the locks it stands for.
+struct Certificate<'a> {
+    votes: &'a Arc<Votes>,
+    claim: &'a mut Claim,
+    retained: bool,
+}
+impl<'a> Certificate<'a> {
+    fn new(votes: &'a Arc<Votes>, claim: &'a mut Claim) -> Self {
+        Self {
+            votes,
+            claim,
+            retained: false,
+        }
+    }
+}
+impl Drop for Certificate<'_> {
+    fn drop(&mut self) {
+        if !self.retained {
+            *self.claim = Claim::default();
+        }
+    }
+}
+struct Participant<'a> {
+    // Dropped in this order, so the vote ends before the locks.
+    certificate: Certificate<'a>,
+    native: native::Participant<'a>,
+}
 impl api::ParticipantBackend for Participant<'_> {
     fn get(&mut self, t: &api::Table, k: &[u8]) -> api::Result<api::VersionedValue> {
-        let v = self.0.get(native_table(t)?, k).map_err(error)?;
+        let v = self.native.get(native_table(t)?, k).map_err(error)?;
         Ok(api::VersionedValue {
             value: v.value,
             commit_time: v.commit_time,
@@ -177,9 +244,16 @@ impl api::ParticipantBackend for Participant<'_> {
             api::Mutation::Insert => native::Mutation::Insert,
             api::Mutation::Remove => native::Mutation::Remove,
         };
-        self.0
-            .mutate(native_table(t)?, id, m, k, v, lock)
-            .map_err(error)
+        let t = table(t)?;
+        if t.id != 0 && t.id != u64::from(id) {
+            return Err(api::Error::invalid("logical table ID mismatch"));
+        }
+        let changed = self
+            .native
+            .mutate(&t.native, id, m, k, v, lock)
+            .map_err(error)?;
+        self.certificate.claim.unnamed |= changed && t.id == 0;
+        Ok(changed)
     }
     fn scan(
         &mut self,
@@ -190,7 +264,7 @@ impl api::ParticipantBackend for Participant<'_> {
         limit: usize,
     ) -> api::Result<api::VersionedScan> {
         let scan = self
-            .0
+            .native
             .scan(native_table(t)?, lo, hi, rev, limit)
             .map_err(error)?;
         Ok(api::VersionedScan {
@@ -207,35 +281,68 @@ impl api::ParticipantBackend for Participant<'_> {
         })
     }
     fn lock(&mut self) -> api::Result<()> {
-        self.0.lock().map_err(error)
+        self.native.lock().map_err(error)
     }
     fn timestamp(&mut self) -> api::Result<MakoTimestamp> {
-        self.0.timestamp().map_err(error)
+        self.native.timestamp().map_err(error)
     }
     fn validate(&mut self) -> api::Result<()> {
-        self.0.validate().map_err(error)
+        self.native.validate().map_err(error)
     }
     fn prepared_rows(&mut self, commit_time: CommitTime) -> api::Result<Vec<api::RedoRow>> {
-        self.0
+        let mut rows = self
+            .native
             .prepared_rows(commit_time.timestamp())
-            .map_err(error)
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|row| api::RedoRow {
-                        table: row.table,
-                        key: row.key,
-                        value: row.value,
-                        commit_time: row.commit_time,
-                    })
-                    .collect()
+            .map_err(error)?
+            .into_iter()
+            .map(|row| api::RedoRow {
+                table: row.table,
+                key: row.key,
+                value: row.value,
+                commit_time: row.commit_time,
             })
+            .collect::<Vec<_>>();
+        // The engine lists tables in the order of their first use.
+        redo::sort(&mut rows);
+        Ok(rows)
+    }
+    fn prepared_rows_for(
+        &mut self,
+        id: TransactionId,
+        commit_time: CommitTime,
+    ) -> api::Result<Vec<api::RedoRow>> {
+        if let Some(vote) = &self.certificate.claim.vote {
+            if vote.id != id || vote.time != commit_time {
+                return Err(api::Error::invalid("changed participant identity or time"));
+            }
+            return Ok(vote.rows.to_vec());
+        }
+        // A persistent vote must name the very rows whose locks we hold.
+        if self.certificate.claim.unnamed {
+            return Err(api::Error::invalid(
+                "journal table differs from locked table",
+            ));
+        }
+        // The engine refuses a time at or below any version it observed. Its
+        // validated locks keep those versions the newest ones.
+        let rows = self.prepared_rows(commit_time)?;
+        let vote = self.certificate.votes.register(id, commit_time, rows)?;
+        let rows = vote.rows.to_vec();
+        self.certificate.claim.vote = Some(vote);
+        Ok(rows)
     }
 
     fn install(&mut self, timestamp: MakoTimestamp) -> api::Result<()> {
-        self.0.install(timestamp).map_err(error)
+        self.certificate.claim.vote = None;
+        self.native.install(timestamp).map_err(error)
     }
     fn finish(self: Box<Self>, committed: bool) -> api::Result<api::ParticipantReport> {
-        let r = self.0.finish(committed).map_err(error)?;
+        let Self {
+            certificate,
+            native,
+        } = *self;
+        drop(certificate);
+        let r = native.finish(committed).map_err(error)?;
         Ok(api::ParticipantReport {
             disposition: r.disposition,
             phase: r.phase,
@@ -244,8 +351,9 @@ impl api::ParticipantBackend for Participant<'_> {
             empty: r.empty,
         })
     }
-    fn retain(self: Box<Self>) {
-        self.0.retain()
+    fn retain(mut self: Box<Self>) {
+        self.certificate.retained = true;
+        self.native.retain()
     }
 }
 

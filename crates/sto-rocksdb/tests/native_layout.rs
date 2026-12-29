@@ -1,4 +1,4 @@
-use mako_rocksdb_store::{BlobOp, Durability, RocksBlobs};
+use mako_rocksdb_store::{versioned::Put, BlobOp, BlockLayout, Durability, RocksBlobs};
 use std::{path::Path, sync::Arc};
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::distributed::DistributedTerm;
@@ -19,33 +19,66 @@ fn schema() -> Vec<Table> {
         },
     ]
 }
-fn fixture(path: &Path) {
-    let db = RocksBlobs::open_strict(path, Durability::Sync).unwrap();
-    db.ensure_family("orders").unwrap();
-    db.write_families(&[
-        (
-            "default",
-            BlobOp::Put {
-                key: b"",
-                val: b"empty",
-            },
-        ),
-        (
-            "default",
-            BlobOp::Put {
-                key: b"\0\xff",
-                val: b"binary\0\xff",
-            },
-        ),
-        (
-            "orders",
-            BlobOp::Put {
-                key: b"\0\xff",
-                val: b"other",
-            },
-        ),
-    ])
+fn native(path: &Path, create: bool) -> RocksBlobs {
+    RocksBlobs::open_rows(
+        path,
+        METADATA_COLUMN_FAMILY,
+        Durability::Sync,
+        BlockLayout::Default,
+        create,
+    )
+    .unwrap()
+}
+
+// Build and inspect bytes independently of the production row codec.
+fn seed(db: &RocksBlobs, family: &str, key: &[u8], value: &[u8]) {
+    let mut bytes = vec![0; 20];
+    bytes.extend_from_slice(&1u64.to_be_bytes());
+    bytes.push(1);
+    bytes.extend_from_slice(value);
+    db.write_versioned(
+        &[Put {
+            family,
+            key,
+            timestamp: [0; 16],
+            value: &bytes,
+        }],
+        METADATA_COLUMN_FAMILY,
+        &[],
+    )
     .unwrap();
+}
+fn native_read(db: &RocksBlobs, family: &str, key: &[u8]) -> Option<Vec<u8>> {
+    db.read_at(family, key, [255; 16], |raw| {
+        let bytes = raw.unwrap();
+        assert!(bytes.len() >= 29);
+        assert_ne!(&bytes[20..28], &[0; 8]);
+        match bytes[28] {
+            1 => Some(bytes[29..].to_vec()),
+            0 if bytes.len() == 29 => None,
+            _ => panic!("invalid native value"),
+        }
+    })
+    .unwrap()
+}
+fn fixture(path: &Path) {
+    fixture_case(path, "original")
+}
+fn fixture_case(path: &Path, case: &str) {
+    let db = native(path, true);
+    db.ensure_family("orders").unwrap();
+    seed(
+        &db,
+        if case == "moved" { "orders" } else { "default" },
+        b"",
+        if case == "changed" {
+            b"changed"
+        } else {
+            b"empty"
+        },
+    );
+    seed(&db, "default", b"\0\xff", b"binary\0\xff");
+    seed(&db, "orders", b"\0\xff", b"other");
 }
 fn open(path: &Path) -> Arc<Database> {
     Database::open_distributed_with_tables(path, 7, true, &schema()).unwrap()
@@ -55,6 +88,67 @@ fn read(db: &Arc<Database>, table: u64, key: &[u8]) -> Option<Vec<u8>> {
     let mut tx = worker.begin().unwrap();
     tx.get(table, key).unwrap()
 }
+// Verify the physical inventory as well as the logical readback. Both
+// families started with generation-1 seed rows at timestamp zero.
+fn check_layout(raw: &Arc<RocksBlobs>) {
+    let snapshot = raw.snapshot().unwrap();
+    let time = MakoTimestamp::new(1, 0, 1).unwrap().to_be_bytes();
+    for (family, expected) in [
+        (
+            "default",
+            vec![
+                (b"".as_slice(), [0; 16], 1, 1),
+                (b"\0\xff".as_slice(), time, 2, 0),
+                (b"\0\xff", [0; 16], 1, 1),
+            ],
+        ),
+        (
+            "orders",
+            vec![
+                (b"\0\xff".as_slice(), time, 2, 1),
+                (b"\0\xff", [0; 16], 1, 1),
+            ],
+        ),
+    ] {
+        let mut seen = Vec::new();
+        snapshot
+            .scan_versions::<sto_rocksdb::Error>(family, b"", None, |key, value, suffix| {
+                assert_eq!(suffix, &value[..16]);
+                assert_eq!(&value[16..20], &[0; 4]);
+                let generation = u64::from_be_bytes(value[20..28].try_into().unwrap());
+                seen.push((
+                    key.to_vec(),
+                    <[u8; 16]>::try_from(suffix).unwrap(),
+                    generation,
+                    value[28],
+                ));
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(seen.len(), expected.len());
+        for ((key, ts, generation, tag), (k, t, g, v)) in seen.iter().zip(expected) {
+            assert_eq!((key.as_slice(), *ts, *generation, *tag), (k, t, g, v));
+        }
+    }
+    // No generation, commit time or history side entries in a distributed DB.
+    snapshot
+        .scan_cf(
+            METADATA_COLUMN_FAMILY,
+            b"",
+            None,
+            false,
+            usize::MAX,
+            &mut |key, _| {
+                assert!(
+                    !matches!(key, [0, 6 | 9 | 15, ..]),
+                    "legacy side key {key:?}"
+                );
+                Ok(true)
+            },
+        )
+        .unwrap();
+}
+
 #[test]
 fn native_families_round_trip_and_checkpoint_publication() {
     let root = tempfile::tempdir().unwrap();
@@ -106,11 +200,12 @@ fn native_families_round_trip_and_checkpoint_publication() {
     let checkpoint = root.path().join("checkpoint");
     db.create_checkpoint(&checkpoint, prefix.position).unwrap();
     drop(db);
-    let raw = RocksBlobs::open_existing_strict(&path, Durability::Sync).unwrap();
-    assert_eq!(raw.get_cf("default", b"").unwrap(), Some(b"empty".to_vec()));
-    assert_eq!(raw.get_cf("default", b"\0\xff").unwrap(), None);
+    let raw = Arc::new(native(&path, false));
+    check_layout(&raw);
+    assert_eq!(native_read(&raw, "default", b""), Some(b"empty".to_vec()));
+    assert_eq!(native_read(&raw, "default", b"\0\xff"), None);
     assert_eq!(
-        raw.get_cf("orders", b"\0\xff").unwrap(),
+        native_read(&raw, "orders", b"\0\xff"),
         Some(b"updated".to_vec())
     );
     assert!(raw.has_family(METADATA_COLUMN_FAMILY));
@@ -121,9 +216,10 @@ fn native_families_round_trip_and_checkpoint_publication() {
     db.publish_checkpoint(&checkpoint, prefix.position).unwrap();
     assert_eq!(db.initial_state_id().unwrap(), initial);
     drop(db);
-    let raw = RocksBlobs::open_existing_strict(&target, Durability::Sync).unwrap();
+    let raw = Arc::new(native(&target, false));
+    check_layout(&raw);
     assert_eq!(
-        raw.get_cf("orders", b"\0\xff").unwrap(),
+        native_read(&raw, "orders", b"\0\xff"),
         Some(b"updated".to_vec())
     );
     drop(raw);
@@ -171,25 +267,7 @@ fn initial_state_binds_family_placement_and_values_independent_of_schema_order()
     let mut identities = Vec::new();
     for case in ["original", "reordered", "moved", "changed"] {
         let path = root.path().join(case);
-        fixture(&path);
-        if case == "moved" || case == "changed" {
-            let raw = RocksBlobs::open_existing_strict(&path, Durability::Sync).unwrap();
-            raw.write_families(&[
-                ("default", BlobOp::Delete { key: b"" }),
-                (
-                    if case == "moved" { "orders" } else { "default" },
-                    BlobOp::Put {
-                        key: b"",
-                        val: if case == "moved" {
-                            b"empty"
-                        } else {
-                            b"changed"
-                        },
-                    },
-                ),
-            ])
-            .unwrap();
-        }
+        fixture_case(&path, case);
         let mut tables = schema();
         if case == "reordered" {
             tables.reverse();
@@ -214,33 +292,32 @@ fn unsupported_rows_reserved_families_and_wrong_schema_are_rejected() {
     ] {
         let path = root.path().join(case);
         fixture(&path);
-        let db = RocksBlobs::open_existing_strict(&path, Durability::Sync).unwrap();
+        let db = native(&path, false);
         if case == "reserved" {
-            db.ensure_family(METADATA_COLUMN_FAMILY).unwrap();
+            db.ensure_metadata(METADATA_COLUMN_FAMILY, BlockLayout::Default)
+                .unwrap();
         }
         if case.starts_with("large") {
-            db.write_families(&[(
+            seed(
+                &db,
                 "orders",
-                BlobOp::Put {
-                    key: &vec![
-                        b'k';
-                        if case == "large-key" {
-                            sto_core::limits::MAX_KEY + 1
-                        } else {
-                            1
-                        }
-                    ],
-                    val: &vec![
-                        b'v';
-                        if case == "large-value" {
-                            sto_core::limits::MAX_VALUE + 1
-                        } else {
-                            1
-                        }
-                    ],
-                },
-            )])
-            .unwrap();
+                &vec![
+                    b'k';
+                    if case == "large-key" {
+                        sto_core::limits::MAX_KEY + 1
+                    } else {
+                        1
+                    }
+                ],
+                &vec![
+                    b'v';
+                    if case == "large-value" {
+                        sto_core::limits::MAX_VALUE + 1
+                    } else {
+                        1
+                    }
+                ],
+            );
         }
         if case == "live-writer" {
             assert!(Database::open_distributed_with_tables(&path, 7, true, &schema()).is_err());
@@ -260,9 +337,9 @@ fn unsupported_rows_reserved_families_and_wrong_schema_are_rejected() {
             "{case}"
         );
         assert!(!path.symlink_metadata().unwrap().file_type().is_symlink());
-        let raw = RocksBlobs::open_existing_strict(&path, Durability::Sync).unwrap();
+        let raw = native(&path, false);
         assert_eq!(
-            raw.get_cf("orders", b"\0\xff").unwrap(),
+            native_read(&raw, "orders", b"\0\xff"),
             Some(b"other".to_vec())
         );
         drop(raw);
@@ -309,29 +386,21 @@ fn scalar_timestamp_metadata_is_rejected_without_changing_user_rows() {
         let path = root.path().join("old-native");
         let db = open(&path);
         drop(db);
-        let raw = RocksBlobs::open_existing_strict(&path, Durability::Sync).unwrap();
-        raw.write_families(&[
-            (
-                METADATA_COLUMN_FAMILY,
-                BlobOp::Put {
-                    key: &[0, 0],
-                    val: format,
-                },
-            ),
-            (
-                "default",
-                BlobOp::Put {
-                    key: b"raw-key",
-                    val: b"raw-value",
-                },
-            ),
-        ])
+        let raw = native(&path, false);
+        seed(&raw, "default", b"raw-key", b"raw-value");
+        raw.write_families(&[(
+            METADATA_COLUMN_FAMILY,
+            BlobOp::Put {
+                key: &[0, 0],
+                val: format,
+            },
+        )])
         .unwrap();
         drop(raw);
         assert!(Database::open_distributed_with_tables(&path, 7, true, &schema()).is_err());
-        let raw = RocksBlobs::open_existing_strict(&path, Durability::Sync).unwrap();
+        let raw = native(&path, false);
         assert_eq!(
-            raw.get_cf("default", b"raw-key").unwrap().as_deref(),
+            native_read(&raw, "default", b"raw-key").as_deref(),
             Some(b"raw-value".as_slice())
         );
         assert_eq!(
@@ -341,4 +410,170 @@ fn scalar_timestamp_metadata_is_rejected_without_changing_user_rows() {
             Some(format)
         );
     }
+}
+
+#[test]
+fn bytewise_databases_are_refused_before_conversion() {
+    fn inventory(path: &Path) -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> {
+        std::fs::read_dir(path)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), std::fs::read(entry.path()).unwrap())
+            })
+            .collect()
+    }
+    for managed in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("old");
+        let control = sto_rocksdb::control_path(&path);
+        let old_path = if managed {
+            std::fs::create_dir(&control).unwrap();
+            std::fs::write(control.join("CURRENT"), b"generation-0").unwrap();
+            control.join("generation-0")
+        } else {
+            path.clone()
+        };
+        let raw = RocksBlobs::open_strict(&old_path, Durability::Sync).unwrap();
+        raw.ensure_family("orders").unwrap();
+        if managed {
+            raw.ensure_family(METADATA_COLUMN_FAMILY).unwrap();
+        }
+        raw.write_families(&[(
+            "default",
+            BlobOp::Put {
+                key: b"raw",
+                val: b"unchanged",
+            },
+        )])
+        .unwrap();
+        drop(raw);
+        let before = inventory(&old_path);
+        let err = Database::open_distributed_with_tables(&path, 7, true, &schema())
+            .err()
+            .unwrap();
+        assert!(
+            err.to_string().contains("plain RocksDB is unsupported"),
+            "{err}"
+        );
+        assert_eq!(inventory(&old_path), before);
+        assert!(!control.join("ADOPTING").exists());
+        assert!(!control.join("LOCK").exists());
+        if managed {
+            assert_eq!(
+                std::fs::read(control.join("CURRENT")).unwrap(),
+                b"generation-0"
+            );
+            assert_eq!(std::fs::read_dir(&control).unwrap().count(), 2);
+            assert!(path.symlink_metadata().is_err());
+        } else {
+            assert!(!control.exists());
+        }
+    }
+}
+
+#[test]
+fn dynamic_timestamped_families_support_concurrent_readers_and_compaction() {
+    let root = tempfile::tempdir().unwrap();
+    let open = |create| {
+        Arc::new(
+            RocksBlobs::open_rows(
+                root.path(),
+                METADATA_COLUMN_FAMILY,
+                Durability::Wal,
+                BlockLayout::LargeValues,
+                create,
+            )
+            .unwrap(),
+        )
+    };
+    let db = open(true);
+    db.ensure_metadata(METADATA_COLUMN_FAMILY, BlockLayout::LargeValues)
+        .unwrap();
+    db.ensure_family("docs").unwrap();
+    let key = b"doc\0\xff";
+    let families = ["default", "docs"];
+    let put = |n: u8| {
+        let mut ts = [0; 16];
+        ts[15] = n;
+        let mut value = ts.to_vec();
+        value.extend_from_slice(&0u32.to_be_bytes());
+        value.extend_from_slice(&u64::from(n).to_be_bytes());
+        value.push(1);
+        value.resize(29 + 8192, n);
+        let puts = families.map(|family| Put {
+            family,
+            key,
+            timestamp: ts,
+            value: &value,
+        });
+        db.write_versioned(
+            &puts,
+            METADATA_COLUMN_FAMILY,
+            &[BlobOp::Put { key, val: &[n] }],
+        )
+        .unwrap();
+    };
+    put(1);
+    db.flush().unwrap();
+    let pin = db.snapshot().unwrap();
+    put(2);
+    db.flush().unwrap();
+    for family in families {
+        pin.read_at(family, key, [255; 16], |v| {
+            assert_eq!(&v.unwrap()[29..], &[1; 8192])
+        })
+        .unwrap();
+    }
+    assert_eq!(
+        pin.get_cf(METADATA_COLUMN_FAMILY, key).unwrap().unwrap(),
+        [1]
+    );
+    drop(pin);
+    drop(db);
+    let db = open(false);
+    std::thread::scope(|scope| {
+        let db = &db;
+        for family in families {
+            scope.spawn(move || {
+                let view = db.snapshot().unwrap();
+                for i in 0..64 {
+                    let n = 1 + i % 2;
+                    let mut ts = [0; 16];
+                    ts[15] = n;
+                    view.read_at(family, key, ts, |v| {
+                        assert_eq!(&v.unwrap()[29..], &[n; 8192])
+                    })
+                    .unwrap();
+                    let mut seen = 0;
+                    view.scan_at::<mako_rocksdb_store::BlobError>(
+                        family,
+                        (b"", Some(b"z")),
+                        n == 1,
+                        ts,
+                        |k, v, suffix| {
+                            assert_eq!(k, key);
+                            assert_eq!(&v[..16], ts);
+                            assert_eq!(&v[29..], &[n; 8192]);
+                            assert_eq!(suffix, ts);
+                            seen += 1;
+                            Ok(true)
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(seen, 1);
+                }
+            });
+        }
+        for family in families {
+            db.snapshot()
+                .unwrap()
+                .compact_range_cf(family, b"", b"z")
+                .unwrap();
+        }
+    });
+    assert_eq!(
+        db.get_cf(METADATA_COLUMN_FAMILY, key).unwrap().unwrap(),
+        [2]
+    );
 }

@@ -6,7 +6,7 @@ use crate::{
     database::{entry_key, format_bytes, read_position, FORMAT},
     directory::{self, Directory, Placement},
     distributed::{BASELINE, IDENTITY, METADATA, PROFILE, PROFILE_VALUE},
-    layout::Store,
+    layout::{Store, META},
     BlockLayout, Database, Error, Position, Result, Table,
 };
 use mako_rocksdb_store::{BlobOp, Blobs, RocksBlobs};
@@ -111,7 +111,7 @@ impl Evidence {
     ) -> Result<Self> {
         crate::checkpoint::validate_identity(path, group, expected, sync, distributed)?;
         let evidence = Self::read(
-            RocksBlobs::inspect_checkpoint(path)?,
+            RocksBlobs::inspect_rows(path, META, BlockLayout::Default)?,
             group,
             sync,
             distributed,
@@ -211,7 +211,7 @@ impl Inspection {
                 ));
             }
             Placement::Local => Evidence::read(
-                RocksBlobs::inspect_checkpoint(&path)?,
+                RocksBlobs::inspect_rows(&path, META, native.unwrap_or_default())?,
                 group,
                 sync,
                 native.is_none(),

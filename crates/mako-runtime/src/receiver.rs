@@ -5,7 +5,7 @@ use crate::{
     storage::Store,
     wire::*,
 };
-use sto_core::protocol::{contracts::Transport, journal::Entry, participant::Lane};
+use sto_core::protocol::{contracts::Transport, journal::TransactionId, participant::Lane};
 use parking_lot::Mutex;
 use std::{
     collections::BTreeMap,
@@ -22,7 +22,7 @@ enum WorkKind {
     Participant(Request),
     Transaction(TransactionRequest),
     Open(u64),
-    Restore(Entry),
+    Restore(TransactionId),
 }
 struct Work {
     request: WorkKind,
@@ -313,7 +313,7 @@ impl ParticipantService {
             let (send, receive) = mpsc::sync_channel(1);
             sender
                 .send(Work {
-                    request: WorkKind::Restore(entry.clone()),
+                    request: WorkKind::Restore(id),
                     respond: Box::new(move |reply| {
                         let _ = send.send(reply);
                     }),
@@ -514,12 +514,14 @@ fn lane_loop(
                     WorkKind::Open(nonce) => {
                         Reply::OpenStream(fresh_lease().and_then(|lease| lane.claim(nonce, lease)))
                     }
-                    WorkKind::Restore(entry) => {
-                        let result = lane.engine_mut().restore(entry);
-                        if result.is_ok() {
+                    WorkKind::Restore(id) => {
+                        let result = lane.engine_mut().restore(id);
+                        // A stream whose transaction already finished stays
+                        // open for its next one.
+                        if matches!(result, Ok(true)) {
                             lane.seal_external();
                         }
-                        Reply::OpenStream(result.map(|()| 0))
+                        Reply::OpenStream(result.map(|_| 0))
                     }
                 };
                 (work.respond)(reply);

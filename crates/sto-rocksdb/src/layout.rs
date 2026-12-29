@@ -1,6 +1,10 @@
-//! Private logical addresses for metadata and rows. Only raw user keys/values
-//! reach native user column families. The address prefix is never persisted
-//! there. Catalog, versions and protocol records live in META.
+//! Catalog and protocol records use the plain metadata family. Row writes and
+//! reads are typed so no caller can address a row as plain metadata.
+use crate::{
+    row::{Version, Write},
+    Error, MakoTimestamp,
+};
+use mako_rocksdb_store::versioned::Put;
 use mako_rocksdb_store::{
     BlobError, BlobOp, Blobs, BlockLayout, BoundedEntryVisitor, Durability, RocksBlobs,
 };
@@ -13,15 +17,11 @@ use std::{
 pub const META: &str = "__mako_internal_v2";
 pub(crate) struct Store {
     pub native: Arc<RocksBlobs>,
-    names: RwLock<BTreeMap<u64, String>>,
+    names: RwLock<Arc<BTreeMap<u64, String>>>,
 }
 pub(crate) struct Snapshot {
     native: mako_rocksdb_store::Snapshot,
-    names: BTreeMap<u64, String>,
-}
-fn row(key: &[u8]) -> Option<(u64, &[u8])> {
-    (key.first() == Some(&1) && key.len() >= 9)
-        .then(|| (u64::from_be_bytes(key[1..9].try_into().unwrap()), &key[9..]))
+    names: Arc<BTreeMap<u64, String>>,
 }
 fn family(names: &BTreeMap<u64, String>, id: u64) -> Result<&str, BlobError> {
     names
@@ -35,10 +35,12 @@ impl Store {
         durability: Durability,
         block_layout: BlockLayout,
     ) -> Result<Self, BlobError> {
-        Self::from_native(Arc::new(RocksBlobs::open_existing_strict_with_layout(
+        Self::from_native(Arc::new(RocksBlobs::open_rows(
             path,
+            META,
             durability,
             block_layout,
+            false,
         )?))
     }
 
@@ -72,13 +74,16 @@ impl Store {
         )?;
         Ok(Self {
             native,
-            names: RwLock::new(names),
+            names: RwLock::new(Arc::new(names)),
         })
     }
     pub fn snapshot(&self) -> Result<Snapshot, BlobError> {
+        // Capture the immutable catalog and the native sequence together.
+        // The writer publishes a new map only after the catalog batch commits.
+        let names = self.names.read().unwrap();
         Ok(Snapshot {
             native: self.native.snapshot()?,
-            names: self.names.read().unwrap().clone(),
+            names: Arc::clone(&names),
         })
     }
     pub fn has_snapshot_leases(&self) -> bool {
@@ -87,18 +92,37 @@ impl Store {
     pub fn checkpoint(&self, path: &Path) -> Result<(), BlobError> {
         self.native.checkpoint(path)
     }
-}
-impl Blobs for Store {
-    fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
-        if let Some((id, raw)) = row(key) {
-            self.native
-                .get_cf(family(&self.names.read().unwrap(), id)?, raw)
-        } else {
-            self.native.get_cf(META, key)
-        }
+
+    pub fn inspect<T>(
+        &self,
+        table: u64,
+        key: &[u8],
+        at: MakoTimestamp,
+        inspect: impl FnOnce(Version<&[u8]>) -> T,
+    ) -> crate::Result<T> {
+        let names = self.names.read().unwrap();
+        let name = names.get(&table).ok_or(Error::UnknownTable(table))?;
+        self.native.read_at(name, key, at.to_be_bytes(), |bytes| {
+            let row = bytes
+                .map(|b| Version::decode(b, at))
+                .transpose()?
+                .unwrap_or_default();
+            Ok(inspect(row))
+        })?
     }
-    fn write_batch(&self, ops: &[BlobOp<'_>]) -> Result<(), BlobError> {
-        let mut names = self.names.write().unwrap();
+
+    pub fn read(
+        &self,
+        table: u64,
+        key: &[u8],
+        at: MakoTimestamp,
+    ) -> crate::Result<Version<Vec<u8>>> {
+        self.inspect(table, key, at, |row| row.owned())
+    }
+
+    pub fn write_rows(&self, rows: &[Write<'_>], ops: &[BlobOp<'_>]) -> Result<(), BlobError> {
+        let mut published = self.names.write().unwrap();
+        let mut names = Arc::clone(&published);
         // Column-family creation is idempotent and precedes catalog publication.
         // A crash can leave an empty family; replay of the catalog command adopts
         // it. No row can be served before its catalog record commits.
@@ -123,31 +147,32 @@ impl Blobs for Store {
                         ));
                     }
                     self.native.ensure_family(name)?;
-                    names.insert(id, name.to_owned());
+                    Arc::make_mut(&mut names).insert(id, name.to_owned());
                 }
             }
         }
-        let native = ops
+        let puts = rows
             .iter()
-            .map(|op| {
-                let (key, value) = match op {
-                    BlobOp::Put { key, val } => (*key, Some(*val)),
-                    BlobOp::Delete { key } => (*key, None),
-                };
-                let (name, key) = match row(key) {
-                    Some((id, raw)) => (family(&names, id)?, raw),
-                    None => (META, key),
-                };
-                Ok((
-                    name,
-                    match value {
-                        Some(val) => BlobOp::Put { key, val },
-                        None => BlobOp::Delete { key },
-                    },
-                ))
+            .map(|row| {
+                Ok(Put {
+                    family: family(&names, row.table)?,
+                    key: row.key,
+                    timestamp: row.timestamp,
+                    value: &row.bytes,
+                })
             })
             .collect::<Result<Vec<_>, BlobError>>()?;
-        self.native.write_families(&native)
+        self.native.write_versioned(&puts, META, ops)?;
+        *published = names;
+        Ok(())
+    }
+}
+impl Blobs for Store {
+    fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
+        self.native.get_cf(META, key)
+    }
+    fn write_batch(&self, ops: &[BlobOp<'_>]) -> Result<(), BlobError> {
+        self.write_rows(&[], ops)
     }
     fn for_each_key(&self, f: &mut dyn FnMut(&[u8])) -> Result<(), BlobError> {
         self.for_each_entry_from(b"", usize::MAX, &mut |k, _| {
@@ -168,6 +193,12 @@ impl Blobs for Store {
     }
 }
 impl Snapshot {
+    pub fn name(&self, table: u64) -> crate::Result<&str> {
+        self.names
+            .get(&table)
+            .map(String::as_str)
+            .ok_or(Error::UnknownTable(table))
+    }
     pub fn native_family(
         &self,
         id: u64,
@@ -175,11 +206,43 @@ impl Snapshot {
         Ok((&self.native, family(&self.names, id)?))
     }
     pub fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, BlobError> {
-        match row(key) {
-            Some((id, raw)) => self.native.get_cf(family(&self.names, id)?, raw),
-            None => self.native.get_cf(META, key),
-        }
+        self.native.get_cf(META, key)
     }
+
+    pub fn read(
+        &self,
+        table: u64,
+        key: &[u8],
+        at: MakoTimestamp,
+    ) -> crate::Result<Version<Vec<u8>>> {
+        self.native
+            .read_at(self.name(table)?, key, at.to_be_bytes(), |bytes| {
+                let row = bytes
+                    .map(|b| Version::decode(b, at))
+                    .transpose()?
+                    .unwrap_or_default();
+                Ok(row.owned())
+            })?
+    }
+
+    pub fn visit(
+        &self,
+        table: u64,
+        start: &[u8],
+        end: Option<&[u8]>,
+        reverse: bool,
+        at: MakoTimestamp,
+        mut visitor: impl FnMut(&[u8], Version<&[u8]>) -> crate::Result<bool>,
+    ) -> crate::Result<()> {
+        self.native.scan_at::<Error>(
+            self.name(table)?,
+            (start, end),
+            reverse,
+            at.to_be_bytes(),
+            |key, bytes, suffix| visitor(key, Version::from_entry(bytes, at, suffix)?),
+        )
+    }
+
     pub fn scan(
         &self,
         start: &[u8],
@@ -188,26 +251,7 @@ impl Snapshot {
         limit: usize,
         visitor: &mut BoundedEntryVisitor<'_>,
     ) -> Result<(), BlobError> {
-        if let Some((id, raw)) = row(start) {
-            let stop = end
-                .and_then(row)
-                .and_then(|(end_id, key)| (id == end_id).then_some(key));
-            self.native.scan_cf(
-                family(&self.names, id)?,
-                raw,
-                stop,
-                reverse,
-                limit,
-                &mut |key, val| {
-                    let mut address = Vec::with_capacity(9 + key.len());
-                    address.extend_from_slice(&start[..9]);
-                    address.extend_from_slice(key);
-                    visitor(&address, val)
-                },
-            )
-        } else {
-            self.native
-                .scan_cf(META, start, end, reverse, limit, visitor)
-        }
+        self.native
+            .scan_cf(META, start, end, reverse, limit, visitor)
     }
 }

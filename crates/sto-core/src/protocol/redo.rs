@@ -14,23 +14,40 @@ pub struct Row {
 }
 impl Row {
     pub fn validate(&self) -> Result<()> {
-        if self.table == 0
-            || self.table >= 0x8000
-            || self.key.len() > MAX_KEY
-            || self
-                .value
-                .as_ref()
-                .is_some_and(|value| value.len() > MAX_VALUE)
-            || !self.commit_time.is_valid()
-        {
+        check_payload(self.table, &self.key, self.value.as_deref())?;
+        if !self.commit_time.is_valid() {
             return Err(invalid("invalid redo row"));
         }
         Ok(())
+    }
+    fn position(&self) -> (u16, &[u8]) {
+        (self.table, &self.key)
     }
     /// Same compare/apply rule used by STO's replay datatype.
     pub fn supersedes(&self, prior: CommitTime) -> bool {
         self.commit_time.timestamp() > prior.timestamp()
     }
+}
+/// Logical table and size limits of one row, with or without a journal record.
+pub fn check_payload(table: u16, key: &[u8], value: Option<&[u8]>) -> Result<()> {
+    if table == 0
+        || table >= 0x8000
+        || key.len() > MAX_KEY
+        || value.is_some_and(|value| value.len() > MAX_VALUE)
+    {
+        return Err(invalid("invalid redo row"));
+    }
+    Ok(())
+}
+/// The one row order of a vote: by table, then key. Engines collect writes in
+/// different orders. A saved Prepare must not depend on which engine made it,
+/// because another one may have to rebuild it after a restart or an election.
+pub fn sort(rows: &mut [Row]) {
+    rows.sort_unstable_by(|a, b| a.position().cmp(&b.position()));
+}
+/// Whether rows are in the order of `sort`, each at most once.
+pub fn is_sorted(rows: &[Row]) -> bool {
+    rows.is_sorted_by(|a, b| a.position() < b.position())
 }
 fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::Invalid, message)

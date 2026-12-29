@@ -845,8 +845,65 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
         });
         drop(servers[first].take());
         drop(replicas[first].take());
-        wait(|| leader(&replicas).is_some());
-        let next = leader(&replicas).unwrap();
+        // No request has restored the saved locks here yet. A caller that uses
+        // the journal directly gets the engine locks, but no vote.
+        let second_vote = |store: &Store| -> Result<()> {
+            let mut worker = store.database.worker().unwrap();
+            let table = store.table(target().access.table).unwrap();
+            let mut participant = worker.begin_participant(0).unwrap();
+            assert!(participant
+                .mutate(
+                    &table.tree,
+                    table.log_id,
+                    mako_storage_api::Mutation::Put,
+                    b"in-doubt",
+                    b"second",
+                    false,
+                )
+                .unwrap());
+            participant.lock().unwrap();
+            participant.validate().unwrap();
+            let mut second = transaction.clone();
+            // Another shard coordinates it, so this one needs no Begin.
+            second.id.coordinator = 1;
+            second.members.push(Member {
+                owner: 1,
+                lease: 1,
+                endpoints: vec!["127.0.0.1:1".to_owned()],
+            });
+            second.commit_time = CommitTime::new(
+                transaction
+                    .commit_time
+                    .timestamp()
+                    .checked_successor(1)
+                    .unwrap(),
+                DistributedTerm::new(0).unwrap(),
+            );
+            let rows = participant
+                .prepared_rows_for(second.id, second.commit_time)
+                .unwrap();
+            let result = store.journal.apply(&Record::Prepare {
+                transaction: second.clone(),
+                rows,
+                receipt: None,
+            });
+            participant.finish(false).unwrap();
+            assert!(store.journal.lookup(second.id)?.is_none());
+            assert!(store.journal.lookup(id)?.unwrap().unresolved());
+            result.map(drop)
+        };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let next = loop {
+            wait(|| leader(&replicas).is_some());
+            let next = leader(&replicas).unwrap();
+            let error = second_vote(&replicas[next].as_ref().unwrap().store).unwrap_err();
+            // A busy host can elect once more in between.
+            if error.code == ErrorCode::RouteChanged && Instant::now() < deadline {
+                continue;
+            }
+            assert_eq!(error.code, ErrorCode::Conflict, "{error}");
+            break next;
+        };
         let endpoint = servers[next].as_ref().unwrap().address();
         let outcome = saved.unwrap_or(Outcome::Abort);
         assert_eq!(

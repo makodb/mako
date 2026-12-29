@@ -17,6 +17,7 @@ pub use mako_rocksdb_cloud::Simulator;
 
 mod bytes;
 pub use bytes::{BlobError, BlobOp, Blobs, BoundedEntryVisitor, EntryVisitor};
+pub mod versioned;
 
 fn error(error: rocksdb::Error) -> BlobError {
     let message = format!("rocksdb: {error}");
@@ -127,6 +128,13 @@ impl RocksBlobs {
     /// pending WAL records. A normal native open can roll the manifest, write
     /// OPTIONS, rotate LOG or recover a WAL into an SST even without a put.
     pub fn inspect_checkpoint(path: &Path) -> Result<Self, BlobError> {
+        let options = strict();
+        let families = Self::inspection_families(&options, path)?;
+        let db = DB::open_cf_for_read_only(&options, path, &families, false).map_err(error)?;
+        Ok(Self::inspection(path, db, families))
+    }
+
+    fn inspection_families(options: &Options, path: &Path) -> Result<Vec<String>, BlobError> {
         // Some native open paths create their directory. Refuse an absent
         // selected generation before calling into the binding.
         match std::fs::metadata(path.join("CURRENT")) {
@@ -134,10 +142,7 @@ impl RocksBlobs {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => return Err(BlobError::corruption("missing native CURRENT".into())),
         }
-        let options = strict();
-        let families = DB::list_cf(&options, path).map_err(error)?;
-        let db = DB::open_cf_for_read_only(&options, path, &families, false).map_err(error)?;
-        Ok(Self::inspection(path, db, families))
+        DB::list_cf(options, path).map_err(error)
     }
 
     fn inspection(path: &Path, db: DB, families: Vec<String>) -> Self {
@@ -193,15 +198,11 @@ impl RocksBlobs {
         Self::open_with_recovery(path, durability, true, false, layout)
     }
 
-    fn open_with_recovery(
-        path: &Path,
+    fn open_options(
         durability: Durability,
         strict_wal: bool,
         create: bool,
-        layout: BlockLayout,
-    ) -> Result<Self, BlobError> {
-        let path = std::path::absolute(path)
-            .map_err(|error| BlobError::storage(format!("database absolute path: {error}")))?;
+    ) -> (Options, WriteOptions) {
         // Keep the existing buffer, cache and background-thread defaults.
         let mut options = strict();
         options.create_if_missing(create);
@@ -211,6 +212,19 @@ impl RocksBlobs {
         let mut write = WriteOptions::default();
         write.set_sync(durability == Durability::Sync);
         write.disable_wal(durability == Durability::None);
+        (options, write)
+    }
+
+    fn open_with_recovery(
+        path: &Path,
+        durability: Durability,
+        strict_wal: bool,
+        create: bool,
+        layout: BlockLayout,
+    ) -> Result<Self, BlobError> {
+        let path = std::path::absolute(path)
+            .map_err(|error| BlobError::storage(format!("database absolute path: {error}")))?;
+        let (options, write) = Self::open_options(durability, strict_wal, create);
         let families = if path.join("CURRENT").exists() {
             DB::list_cf(&options, &path).map_err(error)?
         } else {
@@ -349,9 +363,13 @@ impl RocksBlobs {
 
     /// Serialize creation with flush so every family belongs to this generation.
     pub fn ensure_family(&self, name: &str) -> Result<(), BlobError> {
+        self.ensure_family_with(name, &self.family_options)
+    }
+
+    fn ensure_family_with(&self, name: &str, options: &Options) -> Result<(), BlobError> {
         let mut families = self.families.lock().unwrap();
         if !self.has_family(name) {
-            let result = self.db.create_cf(name, &self.family_options);
+            let result = self.db.create_cf(name, options);
             #[cfg(feature = "s3-sim")]
             if result.is_err() {
                 if let Some(lease) = &self.cloud {
@@ -377,6 +395,19 @@ impl RocksBlobs {
                 BlobOp::Put { key, val } => batch.put_cf(&cf, key, val),
                 BlobOp::Delete { key } => batch.delete_cf(&cf, key),
             }
+        }
+        self.submit_batch(batch, ops.len())
+    }
+
+    /// The native batch drops an operation that its family refuses, such as a
+    /// timestamped row in a plain family, and the C API does not say so. Never
+    /// submit the rest of such a batch.
+    fn submit_batch(&self, batch: WriteBatch, operations: usize) -> Result<(), BlobError> {
+        if batch.len() != operations {
+            return Err(BlobError::storage(format!(
+                "native batch holds {} of {operations} operations",
+                batch.len()
+            )));
         }
         #[cfg(feature = "test-hooks")]
         self.observe_write_batch(WriteBatchHookPoint::BatchConstructed);
@@ -438,20 +469,7 @@ impl Blobs for RocksBlobs {
                 BlobOp::Delete { key } => batch.delete(key),
             }
         }
-        #[cfg(feature = "test-hooks")]
-        self.observe_write_batch(WriteBatchHookPoint::BatchConstructed);
-        #[cfg(feature = "test-hooks")]
-        self.observe_write_batch(WriteBatchHookPoint::BeforeWrite);
-        let result = self.db.write_opt(batch, &self.write);
-        #[cfg(feature = "s3-sim")]
-        if result.is_err() {
-            if let Some(lease) = &self.cloud {
-                lease.fence();
-            }
-        }
-        #[cfg(feature = "test-hooks")]
-        self.observe_write_batch(WriteBatchHookPoint::AfterWrite);
-        result.map_err(error)
+        self.submit_batch(batch, ops.len())
     }
 
     fn for_each_key(&self, f: &mut dyn FnMut(&[u8])) -> Result<(), BlobError> {
@@ -576,10 +594,32 @@ impl Snapshot {
         if limit == 0 || end.is_some_and(|end| end <= start) {
             return Ok(());
         }
+        self.scan_cf_opt(
+            family,
+            (start, end),
+            reverse,
+            limit,
+            |key, value, _| visitor(key, value),
+            ReadOptions::default(),
+        )
+    }
+
+    fn scan_cf_opt<E: From<BlobError>>(
+        &self,
+        family: &str,
+        (start, end): (&[u8], Option<&[u8]>),
+        reverse: bool,
+        limit: usize,
+        mut visitor: impl FnMut(
+            &[u8],
+            &[u8],
+            &rocksdb::DBRawIteratorWithThreadMode<'_, DB>,
+        ) -> Result<bool, E>,
+        mut options: ReadOptions,
+    ) -> Result<(), E> {
         let cf = self.lease.borrow_owner().family(family)?;
         // Bind the range before seeking. This lets RocksDB skip unrelated
         // blocks and makes reverse iteration start below the exclusive end.
-        let mut options = ReadOptions::default();
         options.set_iterate_lower_bound(start);
         if let Some(end) = end {
             options.set_iterate_upper_bound(end);
@@ -596,7 +636,7 @@ impl Snapshot {
         let mut visited = 0;
         while let Some((key, value)) = iterator.item() {
             visited += 1;
-            if !visitor(key, value)? || visited == limit {
+            if !visitor(key, value, &iterator)? || visited == limit {
                 break;
             }
             if reverse {
@@ -605,6 +645,7 @@ impl Snapshot {
                 iterator.next();
             }
         }
-        iterator.status().map_err(error)
+        iterator.status().map_err(error)?;
+        Ok(())
     }
 }

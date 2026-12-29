@@ -450,6 +450,12 @@ impl Group {
                         group: db.group(),
                         request: SEED,
                         body: CommandBody::Transaction {
+                            // First version of the seed key. A new primary retrying
+                            // the same request must propose byte-identical redo.
+                            commit_time: sto_rocksdb::CommitTime::new(
+                                sto_rocksdb::MakoTimestamp::new(0, 0, 1).unwrap(),
+                                Default::default(),
+                            ),
                             mutations: vec![Mutation {
                                 table: table.id,
                                 key: super::super::record_sequence::KEY.to_vec(),

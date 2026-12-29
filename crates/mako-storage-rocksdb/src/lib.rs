@@ -16,6 +16,7 @@ use std::{
 };
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
+use sto_core::protocol::journal::TransactionId;
 use sto_rocksdb as sto;
 mod lane;
 mod persistent;
@@ -24,7 +25,9 @@ use lane::{Envelope, Op, Response};
 pub(crate) fn error(e: sto::Error) -> api::Error {
     api::Error {
         kind: match e {
-            sto::Error::Conflict | sto::Error::AlreadyExists => api::ErrorKind::Conflict,
+            sto::Error::Conflict | sto::Error::AlreadyExists | sto::Error::StaleCommitTime => {
+                api::ErrorKind::Conflict
+            }
             sto::Error::TooLarge | sto::Error::VersionExhausted => api::ErrorKind::Capacity,
             sto::Error::InvalidCommand(_)
             | sto::Error::InvalidState(_)
@@ -45,6 +48,7 @@ fn unavailable() -> api::Error {
 struct Shared {
     db: Arc<sto::Database>,
     next_table: AtomicU64,
+    votes: Arc<api::votes::Votes>,
 }
 impl Shared {
     fn timestamp(&self, dependency: MakoTimestamp) -> api::Result<MakoTimestamp> {
@@ -113,6 +117,7 @@ pub fn wrap_database(db: Arc<sto::Database>) -> api::Result<api::Database> {
     Ok(api::Database::new(Rocks(Arc::new(Shared {
         db,
         next_table: AtomicU64::new(next_table),
+        votes: Arc::default(),
     }))))
 }
 /// Use the same inspected database as the accelerated engine's backing.
@@ -152,6 +157,9 @@ struct Rocks(Arc<Shared>);
 impl api::Backend for Rocks {
     fn persistent(&self) -> Option<Arc<dyn api::PersistentApplication>> {
         Some(Arc::new(persistent::Application(self.0.db.clone())))
+    }
+    fn check_prepare(&self, id: TransactionId, rows: &[api::RedoRow]) -> api::Result<()> {
+        self.0.votes.check(id, rows)
     }
     fn kind(&self) -> api::EngineKind {
         api::EngineKind::RocksDb
@@ -460,7 +468,17 @@ impl api::ParticipantBackend for Guard<'_> {
         Ok(())
     }
     fn prepared_rows(&mut self, commit_time: CommitTime) -> api::Result<Vec<api::RedoRow>> {
-        match self.worker.call(Op::Rows(commit_time))? {
+        match self.worker.call(Op::Rows(None, commit_time))? {
+            Response::Rows(v) => Ok(v),
+            _ => Err(unavailable()),
+        }
+    }
+    fn prepared_rows_for(
+        &mut self,
+        id: TransactionId,
+        commit_time: CommitTime,
+    ) -> api::Result<Vec<api::RedoRow>> {
+        match self.worker.call(Op::Rows(Some(id), commit_time))? {
             Response::Rows(v) => Ok(v),
             _ => Err(unavailable()),
         }
@@ -536,6 +554,93 @@ impl Guard<'_> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn journal_rows_cannot_relabel_a_locked_local_table() {
+        use super::{api, CommitTime, TransactionId};
+        let directory = tempfile::tempdir().unwrap();
+        let db = super::database(directory.path(), 1, false).unwrap();
+        let mut worker = db.worker().unwrap();
+        worker.create_table(api::TableConfig { id: 17 }).unwrap();
+        let table = worker.create_table(api::TableConfig::default()).unwrap();
+        let id = TransactionId {
+            coordinator: 1,
+            worker: 1,
+            incarnation: 1,
+            attempt: 1,
+        };
+        let mut p = worker.begin_participant(0).unwrap();
+        p.mutate(&table, 17, api::Mutation::Put, b"k", b"v", false)
+            .unwrap();
+        p.lock().unwrap();
+        let time = CommitTime::new(p.timestamp().unwrap(), Default::default());
+        p.validate().unwrap();
+        let local = p.prepared_rows(time).unwrap();
+        assert_eq!(local[0].table, 17);
+        assert_eq!(
+            p.prepared_rows_for(id, time).unwrap_err().kind,
+            api::ErrorKind::InvalidUse
+        );
+        assert_eq!(
+            db.check_prepare(id, &local).unwrap_err().kind,
+            api::ErrorKind::Conflict
+        );
+        p.finish(false).unwrap();
+    }
+
+    /// Neither path builds redo, which used to be the only check of the value
+    /// and table limits. The journal, a seed and Masstree refuse such rows.
+    #[test]
+    fn direct_commits_and_installs_keep_the_logical_row_limits() {
+        use super::{api, MakoTimestamp};
+        use sto_core::limits::{MAX_KEY, MAX_VALUE};
+        let directory = tempfile::tempdir().unwrap();
+        let db = super::database(directory.path(), 1, false).unwrap();
+        let mut worker = db.worker().unwrap();
+        let table = worker.create_table(api::TableConfig { id: 17 }).unwrap();
+        // The caller names the logical ID of a table that has none.
+        let unnamed = worker.create_table(api::TableConfig::default()).unwrap();
+        let commit = |worker: &mut api::Worker, key: &[u8], value: &[u8]| {
+            let mut tx = worker.begin().unwrap();
+            tx.put(&table, key, value).unwrap();
+            tx.commit().map_err(|e| e.kind)
+        };
+        let install = |worker: &mut api::Worker, table, id, key: &[u8], value: &[u8]| {
+            let mut p = worker.begin_participant(0).unwrap();
+            p.mutate(table, id, api::Mutation::Put, key, value, false)
+                .unwrap();
+            p.lock().unwrap();
+            let time: MakoTimestamp = p.timestamp().unwrap();
+            p.validate().unwrap();
+            let result = p.install(time).map_err(|e| e.kind);
+            p.finish(result.is_ok()).unwrap();
+            result
+        };
+        let refused = Err(api::ErrorKind::InvalidUse);
+        let large = vec![2; MAX_VALUE + 1];
+        assert_eq!(commit(&mut worker, b"large", &large), refused);
+        assert_eq!(install(&mut worker, &table, 17, b"large", &large), refused);
+        for id in [0, 0x8000] {
+            assert_eq!(install(&mut worker, &unnamed, id, b"k", b"v"), refused);
+        }
+        for (key, value) in [(b"commit", 3), (b"direct", 4)] {
+            let value = vec![value; MAX_VALUE];
+            if key == b"commit" {
+                commit(&mut worker, key, &value).unwrap();
+            } else {
+                install(&mut worker, &table, 17, key, &value).unwrap();
+            }
+        }
+        let mut tx = worker.begin().unwrap();
+        assert_eq!(tx.get(&table, b"large").unwrap(), None);
+        assert_eq!(tx.get(&unnamed, b"k").unwrap(), None);
+        assert_eq!(tx.get(&table, b"commit").unwrap(), Some(vec![3; MAX_VALUE]));
+        assert_eq!(tx.get(&table, b"direct").unwrap(), Some(vec![4; MAX_VALUE]));
+        // The engine already refuses a longer key when it is written.
+        let long = tx.put(&table, &vec![1; MAX_KEY + 1], b"v").unwrap_err();
+        assert_eq!(long.kind, api::ErrorKind::Capacity);
+        tx.abort().unwrap();
+    }
+
     #[test]
     fn shared_contract() {
         let directory = tempfile::tempdir().unwrap();

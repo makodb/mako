@@ -103,16 +103,8 @@ impl api::PersistentApplication for Application {
         })
     }
     fn bootstrap(&self, rows: &[api::RedoRow]) -> api::Result<()> {
-        if self.position()?.index != 0 {
-            return Err(api::Error::invalid("bootstrap after log application"));
-        }
-        self.ensure_tables(&rows.iter().map(|r| r.table).collect::<Vec<_>>())?;
         self.0
-            .apply_distributed(
-                None,
-                &rows.iter().map(native_row).collect::<Vec<_>>(),
-                &Vec::new(),
-            )
+            .bootstrap_distributed(&rows.iter().map(native_row).collect::<Vec<_>>())
             .map_err(error)
     }
     fn apply_batches(&self, batches: &[api::ApplicationBatch]) -> api::Result<()> {

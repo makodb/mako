@@ -122,6 +122,12 @@ impl Replay {
                                                 return Err(storage("bootstrap export key order"));
                                             }
                                             after = Some(row.key.clone());
+                                            // A row removed, or never inserted,
+                                            // before the log began. It has no
+                                            // time and means the same as no row.
+                                            if row.value.is_none() && row.commit_time.is_zero() {
+                                                continue;
+                                            }
                                             rows.push(redo::Row {
                                                 table: table.log_id,
                                                 key: row.key,
@@ -249,6 +255,8 @@ struct State {
     /// application sharing the same checkpoint and journal.
     faulted: Arc<AtomicBool>,
     persistent: Arc<dyn mako_storage_api::PersistentApplication>,
+    /// Owner of the live rows and their locks, volatile when accelerated.
+    engine: mako_storage_api::Database,
     index: Mutex<Index>,
     identity: Vec<u8>,
     accelerated: bool,
@@ -283,6 +291,7 @@ impl State {
             gate: Mutex::new(Gate::default()),
             faulted,
             persistent,
+            engine: store.database.clone(),
             replay,
             schema,
         });
@@ -1143,14 +1152,31 @@ impl<C: Into<Mode>> Log<C> {
             .binding
             .get()
             .ok_or_else(|| storage("transaction log not started"))?;
-        {
+        let first_vote = {
             let index = binding.state.index.lock();
             let prior = index.transactions.get(&record.transaction().id);
             journal::preflight(binding.state.owner, self.durable(), prior, record)?;
-        }
+            let first_vote = prior.is_none_or(|entry| entry.participant.is_none());
+            if let (Record::Prepare { rows, .. }, true) = (record, first_vote) {
+                // The permit's barrier applied every earlier vote. One of them
+                // may still wait for its locks after a restart or election.
+                index.check_unowned(rows)?;
+            }
+            first_vote
+        };
         if let Record::Prepare { rows, .. } = record {
             for row in rows {
                 binding.state.schema.key_for_log(row.table)?;
+            }
+            // Only the original voter has live locks, in either engine. Rows
+            // that RocksDB still waits for are only known there. A saved Prepare
+            // already matched its exact descriptor and payload in preflight.
+            if first_vote {
+                binding
+                    .state
+                    .engine
+                    .check_prepare(record.transaction().id, rows)
+                    .map_err(engine)?;
             }
         }
         let sequence = self

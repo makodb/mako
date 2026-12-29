@@ -469,6 +469,44 @@ fn duplicate_keys_apply_in_slice_order() {
 }
 
 #[test]
+fn a_native_batch_that_drops_a_row_is_refused_whole() {
+    use mako_rocksdb_store::versioned::Put;
+    let s = Scratch::new("dropped-row");
+    let layout = BlockLayout::default();
+    let db = RocksBlobs::open_rows(&s.0, "meta", Durability::Wal, layout, true).expect("open");
+    db.ensure_metadata("meta", layout).expect("metadata");
+    db.ensure_family("rows").expect("rows");
+    let timestamp = [7; 16];
+    let put = |family| Put {
+        family,
+        key: b"k",
+        timestamp,
+        value: b"v",
+    };
+    let saved = |db: &RocksBlobs| {
+        db.read_at("rows", b"k", timestamp, |value| value.map(Vec::from))
+            .expect("read")
+    };
+    let position = [BlobOp::Put {
+        key: b"position",
+        val: b"1",
+    }];
+    // The plain family has no timestamps, so RocksDB refuses the insert and
+    // leaves the rest of the batch intact.
+    for puts in [vec![put("meta")], vec![put("rows"), put("meta")]] {
+        for ops in [&position[..], &[]] {
+            let error = db.write_versioned(&puts, "meta", ops).unwrap_err();
+            assert!(error.to_string().contains("native batch holds"), "{error}");
+        }
+    }
+    assert_eq!(saved(&db), None);
+    assert_eq!(db.get_cf("meta", b"position").expect("read"), None);
+    db.write_versioned(&[put("rows")], "meta", &position)
+        .expect("complete batch");
+    assert_eq!(saved(&db).as_deref(), Some(&b"v"[..]));
+}
+
+#[test]
 fn empty_batches_are_a_no_op() {
     let s = Scratch::new("empty-batch");
     let db = open(&s);

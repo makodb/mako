@@ -1,8 +1,6 @@
 //! Physical range estimates retain the native generation used to locate a table.
 use crate::{
-    database::{table_key, version_key},
-    layout::{Snapshot, META},
-    Database, Error, Result, MAX_KEY_BYTES,
+    layout::Snapshot, row::Version, Database, Error, MakoTimestamp, Result, MAX_KEY_BYTES,
 };
 use std::sync::Arc;
 
@@ -38,41 +36,22 @@ impl Database {
     /// estimates, not MVCC values; flushes and compaction can change them.
     pub fn disk_usage(&self, table: u64) -> Result<DiskUsage> {
         let (snapshot, _, _) = self.snapshot()?;
-        if snapshot.get(&table_key(table))?.is_none() {
-            return Err(Error::UnknownTable(table));
-        }
+        snapshot.name(table)?;
         Ok(DiskUsage { snapshot, table })
     }
 }
 
 impl DiskUsage {
-    // Native row keys are unprefixed in the user family. Their STO versions
-    // are addressed separately in the shared metadata family.
-    fn visit_ranges(
-        &self,
-        start: &[u8],
-        end: &[u8],
-        mut visit: impl FnMut(&mako_rocksdb_store::Snapshot, &str, &[u8], &[u8]) -> Result<()>,
-    ) -> Result<()> {
+    fn check_range(start: &[u8], end: &[u8]) -> Result<()> {
         if start.len() > MAX_KEY_BYTES || end.len() > MAX_KEY_BYTES {
             return Err(Error::TooLarge);
-        }
-        if start < end {
-            let (native, name) = self.snapshot.native_family(self.table)?;
-            visit(native, name, start, end)?;
-            visit(
-                native,
-                META,
-                &version_key(self.table, start),
-                &version_key(self.table, end),
-            )?;
         }
         Ok(())
     }
 
-    /// Estimate obsolete SST bytes using the live key and value sizes in
-    /// both physical ranges. Compressed or unflushed values can make this
-    /// estimate conservative. A cancelled scan returns None.
+    /// Subtract every retained version (including deletions) from the SST
+    /// estimate. Compression and unflushed data can make this conservative.
+    /// A cancelled scan returns None.
     pub fn reclaimable(
         &self,
         start: &[u8],
@@ -81,60 +60,57 @@ impl DiskUsage {
     ) -> Result<Option<u64>> {
         let mut remaining = self.range(start, end)?;
         let mut interrupted = false;
-        self.visit_ranges(start, end, |native, family, start, end| {
-            if remaining == 0 || interrupted {
-                return Ok(());
-            }
-            native.scan_cf(
-                family,
-                start,
-                Some(end),
-                false,
-                usize::MAX,
-                &mut |key, value| {
-                    if !proceed() {
-                        interrupted = true;
-                        return Ok(false);
-                    }
-                    // A physical internal key includes the sequence and type.
-                    let occupied = key.len() as u64 + value.len() as u64 + 8;
-                    remaining = remaining.saturating_sub(occupied);
-                    Ok(remaining != 0)
-                },
-            )?;
-            Ok(())
-        })?;
+        if remaining != 0 {
+            let (native, family) = self.snapshot.native_family(self.table)?;
+            native.scan_versions::<Error>(family, start, Some(end), |key, value, suffix| {
+                if !proceed() {
+                    interrupted = true;
+                    return Ok(false);
+                }
+                Version::from_entry(value, MakoTimestamp::MAX, suffix)?;
+                // Physical key = raw key, HLC and sequence/type trailer.
+                let occupied = key.len() as u64 + suffix.len() as u64 + 8 + value.len() as u64;
+                remaining = remaining.saturating_sub(occupied);
+                Ok(remaining != 0)
+            })?;
+        }
         Ok((!interrupted).then_some(remaining))
     }
 
-    /// Request manual compaction of the table's data and STO versions.
-    /// This preserves logical keys, version records and the applied position.
+    /// Compact the raw row interval, preserving all retained versions.
     pub fn compact_range(&self, start: &[u8], end: &[u8]) -> Result<()> {
-        self.visit_ranges(start, end, |native, family, start, end| {
-            native.compact_range_cf(family, start, end)?;
-            Ok(())
-        })
+        Self::check_range(start, end)?;
+        if start < end {
+            let (native, name) = self.snapshot.native_family(self.table)?;
+            native.compact_range_cf(name, start, end)?;
+        }
+        Ok(())
     }
 
-    /// Include both stored values and their per-key STO version records.
+    /// All retained values, headers and timestamped keys share this range.
     /// Shared WAL, table metadata and unflushed memtables are not attributed.
     pub fn range(&self, start: &[u8], end: &[u8]) -> Result<u64> {
-        let mut bytes = 0u64;
-        self.visit_ranges(start, end, |native, family, start, end| {
-            bytes = bytes
-                .checked_add(native.approximate_disk_size_cf(family, start, end)?)
-                .ok_or(Error::TooLarge)?;
-            Ok(())
-        })?;
-        Ok(bytes)
+        Self::check_range(start, end)?;
+        if start >= end {
+            return Ok(0);
+        }
+        let (native, name) = self.snapshot.native_family(self.table)?;
+        Ok(native.approximate_disk_size_cf(name, start, end)?)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{database::data_key, Command, Position, RequestId};
-    use mako_rocksdb_store::{BlobOp, Blobs};
+    use crate::{Command, CommitTime, Position, RequestId};
+
+    fn version(value: &[u8], n: u64) -> Version<&[u8]> {
+        Version {
+            time: CommitTime::new(MakoTimestamp::new(n, 0, 1).unwrap(), Default::default()),
+            generation: n,
+            value: Some(value),
+        }
+    }
 
     #[test]
     fn compact_stale_ranges_preserves_data_versions_and_position() {
@@ -165,59 +141,51 @@ mod tests {
             rand ^= rand << 17;
             block.copy_from_slice(&rand.to_ne_bytes());
         }
-        for i in 0..512u16 {
-            let key = i.to_be_bytes();
-            rocks
-                .write_batch(&[
-                    BlobOp::Put {
-                        key: &data_key(table, &key),
-                        val: &data,
-                    },
-                    BlobOp::Put {
-                        key: &version_key(table, &key),
-                        val: &1u64.to_ne_bytes(),
-                    },
-                ])
-                .unwrap();
+        let mut occupied = 0;
+        for (n, value) in [(1, data.as_slice()), (2, b"current")] {
+            for i in 0..512u16 {
+                let key = i.to_be_bytes();
+                let row = version(value, n).encode(table, &key).unwrap();
+                occupied += (key.len() + 16 + 8 + row.bytes.len()) as u64;
+                rocks.write_rows(&[row], &[]).unwrap();
+            }
+            rocks.native.flush().unwrap();
         }
-        rocks.native.flush().unwrap();
-        for i in 0..512u16 {
-            let key = i.to_be_bytes();
-            rocks
-                .write_batch(&[
-                    BlobOp::Put {
-                        key: &data_key(table, &key),
-                        val: b"current",
-                    },
-                    BlobOp::Put {
-                        key: &version_key(table, &key),
-                        val: &2u64.to_ne_bytes(),
-                    },
-                ])
-                .unwrap();
-        }
-        rocks.native.flush().unwrap();
         let usage = database.disk_usage(table).unwrap();
         let start = b"";
         let end = b"\xff";
         let before = usage.range(start, end).unwrap();
         assert_eq!(usage.reclaimable(start, end, || false).unwrap(), None);
         let stale = usage.reclaimable(start, end, || true).unwrap().unwrap();
-        assert!(stale > 1_048_576 && stale <= before, "{stale}/{before}");
+        // The old layout replaced these bytes. All 1024 versions now remain
+        // readable, so their full sizes must be excluded from this estimate.
+        assert!(before > 4 * 1_048_576, "{before}");
+        assert_eq!(stale, before.saturating_sub(occupied));
         assert_eq!(usage.range(start, end).unwrap(), before);
         usage.compact_range(start, end).unwrap();
         let after = usage.range(start, end).unwrap();
-        assert!(after < before, "{before} -> {after}");
+        assert!(after > 4 * 1_048_576, "{before} -> {after}");
+        let mut retained = 0;
+        rocks
+            .native
+            .snapshot()
+            .unwrap()
+            .scan_versions::<Error>("data", start, Some(end), |_, _, _| {
+                retained += 1;
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(retained, 1024);
         for i in 0..512u16 {
-            let key = i.to_be_bytes();
-            assert_eq!(
-                rocks.get(&data_key(table, &key)).unwrap().unwrap(),
-                b"current"
-            );
-            assert_eq!(
-                rocks.get(&version_key(table, &key)).unwrap().unwrap(),
-                2u64.to_ne_bytes()
-            );
+            for (n, value) in [(1, data.as_slice()), (2, b"current")] {
+                let expected = version(value, n);
+                assert_eq!(
+                    rocks
+                        .read(table, &i.to_be_bytes(), expected.time.timestamp())
+                        .unwrap(),
+                    expected.owned()
+                );
+            }
         }
         assert_eq!(database.applied().unwrap(), position);
         assert!(matches!(
@@ -258,36 +226,17 @@ mod tests {
             Err(Error::TooLarge)
         ));
         let rocks = database.rocks();
-        // Write native test records directly to independently exercise both
-        // physical namespaces; the production path only reads these ranges.
         for table in &tables {
             for number in 0..200_u16 {
                 let key = number.to_be_bytes();
-                rocks
-                    .write_batch(&[
-                        BlobOp::Put {
-                            key: &data_key(*table, &key),
-                            val: &vec![7; 8192],
-                        },
-                        BlobOp::Put {
-                            key: &version_key(*table, &key),
-                            val: &number.to_be_bytes(),
-                        },
-                    ])
-                    .unwrap();
+                let row = version(&[7; 8192], 1).encode(*table, &key).unwrap();
+                rocks.write_rows(&[row], &[]).unwrap();
             }
         }
         assert_eq!(usage.range(b"", b"\xff").unwrap(), 0);
         rocks.native.flush().unwrap();
         let raw = rocks.native.snapshot().unwrap();
-        let expected = raw.approximate_disk_size_cf("first", b"", b"\xff").unwrap()
-            + raw
-                .approximate_disk_size_cf(
-                    META,
-                    &version_key(tables[0], b""),
-                    &version_key(tables[0], b"\xff"),
-                )
-                .unwrap();
+        let expected = raw.approximate_disk_size_cf("first", b"", b"\xff").unwrap();
         drop(raw);
         assert!(expected > 0);
         assert_eq!(usage.range(b"", b"\xff").unwrap(), expected);

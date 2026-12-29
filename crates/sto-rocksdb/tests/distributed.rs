@@ -35,6 +35,7 @@ fn external_batch_recovery_checkpoint_and_profile() {
         })
         .unwrap();
     prepared.certify().unwrap();
+    prepared.admit_distributed(commit(10)).unwrap();
     assert!(db.distributed_page(1, None, 8).unwrap().0.is_empty());
     db.apply_distributed(
         Some(&prefix),
@@ -267,4 +268,357 @@ fn commit(physical: u64) -> CommitTime {
         MakoTimestamp::new((1 << 48) + physical, 123, 29).unwrap(),
         DistributedTerm::new(12345).unwrap(),
     )
+}
+
+#[test]
+fn strict_vote_includes_deletion_and_origin_and_freezes_the_first_yes() {
+    use sto_rocksdb::Error;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_distributed(dir.path(), 7, false).unwrap();
+    db.distributed_table(1).unwrap();
+    let deleted = commit(10);
+    let at = |origin, term| {
+        CommitTime::new(
+            deleted.timestamp().with_origin(origin).unwrap(),
+            DistributedTerm::new(term).unwrap(),
+        )
+    };
+    db.apply_distributed(Some(&prefix(1)), &[row(None, deleted)], &vec![])
+        .unwrap();
+
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    assert_eq!(tx.get(1, b"k").unwrap(), None);
+    assert_eq!(tx.distributed_time(1, b"k").unwrap(), deleted);
+    tx.put(1, b"k", b"").unwrap();
+    let mut p = tx
+        .prepare(RequestId {
+            client: 7,
+            sequence: 1,
+        })
+        .unwrap();
+    let next = at(30, 1);
+    assert!(matches!(
+        p.admit_distributed(next),
+        Err(Error::InvalidState(_))
+    ));
+    p.certify().unwrap();
+    for stale in [commit(9), at(28, u32::MAX), deleted, at(29, u32::MAX)] {
+        assert!(matches!(
+            p.admit_distributed(stale),
+            Err(Error::StaleCommitTime)
+        ));
+        assert!(p.bytes().is_err());
+        assert_eq!(db.applied().unwrap(), prefix(1).position);
+        assert!(db.distributed_metadata().unwrap().is_empty());
+    }
+    assert!(!db.is_fenced());
+    p.admit_distributed(next).unwrap();
+    let redo = p.bytes().unwrap().to_owned();
+    p.admit_distributed(next).unwrap();
+    for changed in [at(30, 2), commit(11)] {
+        assert!(matches!(
+            p.admit_distributed(changed),
+            Err(Error::InvalidState(_))
+        ));
+        assert!(matches!(
+            p.install_distributed(changed),
+            Err(Error::InvalidState(_))
+        ));
+        assert_eq!(p.bytes().unwrap(), redo);
+    }
+    // Direct replay cannot write through a vote or advance protocol metadata.
+    let contender = row(Some(b"other"), commit(12));
+    assert!(matches!(
+        db.apply_distributed(None, &[contender], &vec![(vec![7], vec![8])]),
+        Err(Error::Conflict)
+    ));
+    assert!(db.distributed_metadata().unwrap().is_empty());
+    assert_eq!(db.count(1).unwrap(), 0);
+    assert!(!db.is_fenced());
+    // A durable completion publishes before the participant releases its locks.
+    let installed = row(Some(b""), next);
+    db.apply_distributed(Some(&prefix(2)), std::slice::from_ref(&installed), &vec![])
+        .unwrap();
+    p.install_distributed(next).unwrap();
+    drop(p);
+    assert_eq!(db.count(1).unwrap(), 1);
+    assert_eq!(
+        db.snapshot_get(1, b"k", deleted.timestamp()).unwrap(),
+        row(None, deleted)
+    );
+    assert_eq!(
+        db.snapshot_get(1, b"k", next.timestamp()).unwrap(),
+        installed
+    );
+    assert_eq!(db.distributed_clock().unwrap(), next.timestamp());
+}
+
+#[test]
+fn raw_replay_observes_a_held_predicate_even_on_an_absent_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_distributed(dir.path(), 7, false).unwrap();
+    db.distributed_table(1).unwrap();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    assert!(tx.scan(1, b"", None, 1).unwrap().is_empty());
+    let mut scan = tx
+        .prepare(RequestId {
+            client: 1,
+            sequence: 1,
+        })
+        .unwrap();
+    scan.certify().unwrap();
+    let rows = [row(Some(b"v"), commit(1))];
+    assert!(matches!(
+        db.apply_distributed(None, &rows, &vec![]),
+        Err(sto_rocksdb::Error::Conflict)
+    ));
+    scan.complete_read_only().unwrap();
+    drop(scan);
+    db.apply_distributed(None, &rows, &vec![]).unwrap();
+    assert_eq!(db.count(1).unwrap(), 1);
+}
+
+#[test]
+fn first_time_position_checks_each_preceding_effect_in_the_atomic_batch() {
+    use sto_rocksdb::{distributed::Batch, Error};
+    let low = row(Some(b"first"), commit(10));
+    let high = row(None, commit(30));
+    let wrong_term = row(
+        Some(b"first"),
+        CommitTime::new(commit(10).timestamp(), Default::default()),
+    );
+    for (bad, conflict) in [
+        (low.clone(), false),
+        (high.clone(), false),
+        (row(Some(b"late"), commit(20)), false),
+        (row(Some(b"changed"), commit(10)), true),
+        (row(Some(b""), commit(30)), true),
+        (wrong_term, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_distributed(dir.path(), 7, false).unwrap();
+        db.distributed_table(1).unwrap();
+        let entries = [prefix(1), prefix(2), prefix(3)];
+        let metadata = vec![(vec![9], vec![8])];
+        let rows = [&low, &high, &bad];
+        let commands = (0..3)
+            .map(|i| Batch {
+                prefix: &entries[i],
+                rows: std::slice::from_ref(rows[i]),
+                metadata: &metadata,
+            })
+            .collect::<Vec<_>>();
+        let err = db.apply_distributed_batch(&commands).unwrap_err();
+        if conflict {
+            assert!(matches!(err, Error::Corruption(_)), "{err:?}");
+        } else {
+            assert!(matches!(err, Error::StaleCommitTime), "{err:?}");
+        }
+        assert!(db.is_fenced());
+        drop(db);
+        let db = Database::open_distributed(dir.path(), 7, false).unwrap();
+        assert_eq!(db.applied().unwrap(), Position::default());
+        assert_eq!(db.count(1).unwrap(), 0);
+        assert!(db.distributed_metadata().unwrap().is_empty());
+        assert_eq!(db.distributed_clock().unwrap(), MakoTimestamp::ZERO);
+        assert_eq!(
+            db.snapshot_get(1, b"k", commit(10).timestamp())
+                .unwrap()
+                .commit_time,
+            CommitTime::ZERO
+        );
+        db.apply_distributed_batch(&commands[..2]).unwrap();
+        db.apply_distributed_batch(&commands[..2]).unwrap();
+        assert_eq!(
+            db.snapshot_get(1, b"k", commit(10).timestamp()).unwrap(),
+            low
+        );
+        assert_eq!(db.snapshot_get(1, b"k", MakoTimestamp::MAX).unwrap(), high);
+        assert_eq!(db.count(1).unwrap(), 0);
+        // A claimed duplicate with the right fingerprint and a changed effect fails.
+        assert!(matches!(
+            db.apply_distributed(Some(&entries[0]), &[row(None, commit(10))], &metadata),
+            Err(Error::Corruption(_))
+        ));
+    }
+}
+
+#[test]
+fn bootstrap_alone_accepts_zero_and_stops_at_the_first_log_position() {
+    use sto_rocksdb::Error;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_distributed(dir.path(), 7, false).unwrap();
+    let zero = row(Some(b"seed"), CommitTime::ZERO);
+    assert!(matches!(
+        db.apply_distributed(None, std::slice::from_ref(&zero), &vec![]),
+        Err(Error::InvalidCommand(_))
+    ));
+    let invalid = CommitTime::new(MakoTimestamp::ZERO, DistributedTerm::new(1).unwrap());
+    for bad in [row(None, CommitTime::ZERO), row(Some(b""), invalid)] {
+        assert!(matches!(
+            db.bootstrap_distributed(&[bad]),
+            Err(Error::InvalidCommand(_))
+        ));
+    }
+    assert!(!db.is_fenced());
+    let mut deleted = row(None, commit(1));
+    deleted.table = 2;
+    let seed = [zero.clone(), deleted.clone()];
+    db.bootstrap_distributed(&seed).unwrap();
+    db.bootstrap_distributed(&seed).unwrap();
+    assert_eq!(db.applied().unwrap(), Position::default());
+    assert_eq!(db.count(1).unwrap(), 1);
+    assert_eq!(db.count(2).unwrap(), 0);
+    assert_eq!(db.distributed_page(2, None, 1).unwrap().0, vec![deleted]);
+    db.apply_distributed(Some(&prefix(1)), &[row(None, commit(2))], &vec![])
+        .unwrap();
+    let mut extra = zero.clone();
+    extra.table = 3;
+    assert!(matches!(
+        db.bootstrap_distributed(&[extra]),
+        Err(Error::InvalidCommand(_))
+    ));
+    assert!(matches!(db.count(3), Err(Error::UnknownTable(3))));
+    assert_eq!(
+        db.snapshot_get(1, b"k", commit(1).timestamp()).unwrap(),
+        zero
+    );
+    assert_eq!(
+        db.snapshot_get(1, b"k", commit(2).timestamp()).unwrap(),
+        row(None, commit(2))
+    );
+    assert_eq!(db.count(1).unwrap(), 0);
+}
+
+#[test]
+fn direct_replay_between_observation_and_lock_invalidates_the_proposed_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_distributed(dir.path(), 7, false).unwrap();
+    db.distributed_table(1).unwrap();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    tx.put(1, b"k", b"proposal").unwrap();
+    let deletion = row(None, commit(12));
+    db.apply_distributed(None, std::slice::from_ref(&deletion), &vec![])
+        .unwrap();
+    let mut p = tx
+        .prepare(RequestId {
+            client: 1,
+            sequence: 1,
+        })
+        .unwrap();
+    assert!(matches!(p.certify(), Err(sto_rocksdb::Error::Conflict)));
+    assert!(matches!(
+        p.admit_distributed(commit(13)),
+        Err(sto_rocksdb::Error::InvalidState(_))
+    ));
+    assert!(p.bytes().is_err());
+    drop(p);
+    assert!(!db.is_fenced());
+    assert_eq!(
+        db.snapshot_get(1, b"k", MakoTimestamp::MAX).unwrap(),
+        deletion
+    );
+    assert_eq!(db.applied().unwrap(), Position::default());
+    assert_eq!(db.count(1).unwrap(), 0);
+}
+
+#[test]
+fn delayed_decided_owner_finishes_after_the_next_leaders_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_distributed(dir.path(), 7, false).unwrap();
+    db.distributed_table(1).unwrap();
+    let mut worker = db.attach_worker().unwrap();
+    let mut tx = worker.begin().unwrap();
+    tx.put(1, b"k", b"before").unwrap();
+    let mut p = tx
+        .prepare(RequestId {
+            client: 7,
+            sequence: 1,
+        })
+        .unwrap();
+    let first = row(Some(b"before"), commit(10));
+    p.certify().unwrap();
+    p.admit_distributed(first.commit_time).unwrap();
+    db.apply_distributed(Some(&prefix(1)), std::slice::from_ref(&first), &vec![])
+        .unwrap();
+
+    // The original vote was installed, but the worker has not been notified.
+    let mut next = prefix(2);
+    next.position.term += 1;
+    let deletion = row(None, commit(20));
+    db.apply_distributed(Some(&next), std::slice::from_ref(&deletion), &vec![])
+        .unwrap();
+    p.install_distributed(first.commit_time).unwrap();
+    drop(p);
+    assert_eq!(db.applied().unwrap(), next.position);
+    assert_eq!(db.count(1).unwrap(), 0);
+    assert_eq!(
+        db.distributed_clock().unwrap(),
+        deletion.commit_time.timestamp()
+    );
+    assert_eq!(
+        db.snapshot_get(1, b"k", commit(10).timestamp()).unwrap(),
+        first
+    );
+    assert_eq!(
+        db.snapshot_get(1, b"k", MakoTimestamp::MAX).unwrap(),
+        deletion
+    );
+
+    // The delayed notification must not roll back the observed generation.
+    let mut tx = worker.begin().unwrap();
+    tx.put(1, b"k", b"again").unwrap();
+    let mut p = tx
+        .prepare(RequestId {
+            client: 7,
+            sequence: 2,
+        })
+        .unwrap();
+    p.certify().unwrap();
+    assert!(matches!(
+        p.admit_distributed(deletion.commit_time),
+        Err(sto_rocksdb::Error::StaleCommitTime)
+    ));
+    p.admit_distributed(commit(21)).unwrap();
+    p.install_distributed(commit(21)).unwrap();
+    assert_eq!(db.count(1).unwrap(), 1);
+    assert_eq!(
+        db.snapshot_get(1, b"k", MakoTimestamp::MAX).unwrap(),
+        row(Some(b"again"), commit(21))
+    );
+}
+
+#[test]
+fn zero_time_bootstrap_rejects_different_bytes_without_publishing_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let seed = row(Some(b"first"), CommitTime::ZERO);
+    let db = Database::open_distributed(dir.path(), 7, true).unwrap();
+    db.bootstrap_distributed(std::slice::from_ref(&seed))
+        .unwrap();
+    drop(db);
+
+    let db = Database::open_distributed(dir.path(), 7, true).unwrap();
+    db.bootstrap_distributed(std::slice::from_ref(&seed))
+        .unwrap();
+    assert_eq!(db.count(1).unwrap(), 1);
+    let mut fresh = seed.clone();
+    fresh.key = b"earlier-in-page".to_vec();
+    let changed = row(Some(b"different"), CommitTime::ZERO);
+    assert!(matches!(
+        db.bootstrap_distributed(&[fresh, changed]),
+        Err(sto_rocksdb::Error::Corruption(message)) if message == "conflicting historical version"
+    ));
+    assert!(db.is_fenced());
+    drop(db);
+
+    let db = Database::open_distributed(dir.path(), 7, true).unwrap();
+    assert_eq!(db.applied().unwrap(), Position::default());
+    assert_eq!(db.count(1).unwrap(), 1);
+    assert_eq!(
+        db.distributed_page(1, None, 16).unwrap(),
+        (vec![seed], true)
+    );
 }

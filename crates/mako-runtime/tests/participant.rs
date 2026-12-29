@@ -7,8 +7,8 @@ use mako_runtime::{
 };
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc, Arc, Mutex,
     },
     time::Duration,
 };
@@ -232,8 +232,31 @@ struct FaultJournal {
     fail_completion: AtomicBool,
     panic_completion: bool,
     completions: AtomicUsize,
+    term: AtomicU64,
+    /// Holds a completion until the journal has listed the entries.
+    listing: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+    listed: Mutex<Option<mpsc::Sender<()>>>,
+}
+impl FaultJournal {
+    fn new(fail_completion: bool, panic_completion: bool) -> Self {
+        Self {
+            inner: MemoryLog::new(0),
+            fail_completion: AtomicBool::new(fail_completion),
+            panic_completion,
+            completions: AtomicUsize::new(0),
+            term: AtomicU64::new(0),
+            listing: Mutex::new(None),
+            listed: Mutex::new(None),
+        }
+    }
 }
 impl CommitLog for FaultJournal {
+    fn replica_status(&self, owner: u32) -> ReplicaStatus {
+        ReplicaStatus {
+            term: self.term.load(Ordering::Acquire),
+            ..self.inner.replica_status(owner)
+        }
+    }
     fn snapshot_get(
         &self,
         _: u16,
@@ -257,6 +280,10 @@ impl Journal for FaultJournal {
             if self.fail_completion.load(Ordering::Relaxed) {
                 return Err(Error::new(ErrorCode::Unknown, "completion reply lost"));
             }
+            if let Some((completing, listed)) = self.listing.lock().unwrap().take() {
+                completing.send(()).unwrap();
+                listed.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
         }
         self.inner.apply(record)
     }
@@ -264,17 +291,57 @@ impl Journal for FaultJournal {
         self.inner.lookup(id)
     }
     fn entries(&self) -> Result<Vec<Entry>> {
-        self.inner.entries()
+        let entries = self.inner.entries();
+        if let Some(listed) = self.listed.lock().unwrap().take() {
+            listed.send(()).unwrap();
+        }
+        entries
     }
 }
 #[test]
-fn prepared_work_survives_listener_teardown_and_recovers_saved_commit_without_abort() {
-    let log = Arc::new(FaultJournal {
-        inner: MemoryLog::new(0),
-        fail_completion: AtomicBool::new(true),
-        panic_completion: false,
-        completions: AtomicUsize::new(0),
+fn a_worker_may_finish_its_transaction_while_a_new_leader_recovers_it() {
+    let log = Arc::new(FaultJournal::new(false, false));
+    let store = Store::new(0, false, log.clone()).unwrap();
+    provision(&store);
+    let network = Arc::new(Network::default());
+    let server =
+        RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 1, 1, 8).unwrap();
+    let peer = Peer::new(network, server.address());
+    peer.ordinary(1, 1, write(b"first")).unwrap();
+    let transaction = peer.prepare(&store, 1);
+
+    let (completing, reached) = mpsc::channel();
+    let (listed, proceed) = mpsc::channel();
+    *log.listing.lock().unwrap() = Some((completing, proceed));
+    std::thread::scope(|scope| {
+        let decision = scope.spawn(|| peer.decide(&store, &transaction, Outcome::Commit));
+        reached.recv_timeout(Duration::from_secs(10)).unwrap();
+        // The worker is about to save its completion. The next request sees a
+        // new term, and the recovery pass lists the entry as unfinished.
+        assert!(log.lookup(transaction.id).unwrap().unwrap().unresolved());
+        *log.listed.lock().unwrap() = Some(listed);
+        log.term.store(1, Ordering::Release);
+        let next = peer.ordinary(2, 1, read()).unwrap();
+        assert!(matches!(next, Value::Point { value: Some(v), .. } if v == b"first"));
+        assert_eq!(
+            decision.join().unwrap().unwrap(),
+            TransactionValue::Completed(Outcome::Commit)
+        );
     });
+    assert!(log.listed.lock().unwrap().is_none(), "recovery did not run");
+    assert_eq!(log.completions.load(Ordering::Relaxed), 1);
+    // The shard is healthy and the stream continues.
+    peer.ordinary(2, 2, write(b"second")).unwrap();
+    let transaction = peer.prepare(&store, 2);
+    peer.decide(&store, &transaction, Outcome::Commit).unwrap();
+    assert!(
+        matches!(peer.ordinary(3, 1, read()).unwrap(), Value::Point { value: Some(v), .. } if v == b"second")
+    );
+    peer.ordinary(3, 2, Action::Abort).unwrap();
+}
+#[test]
+fn prepared_work_survives_listener_teardown_and_recovers_saved_commit_without_abort() {
+    let log = Arc::new(FaultJournal::new(true, false));
     let store = Store::new(0, false, log.clone()).unwrap();
     provision(&store);
     let network = Arc::new(Network::default());
@@ -516,12 +583,7 @@ fn durable_native_prepare_restores_commit_abort_and_absent_tombstone_after_resta
 #[test]
 fn client_resolves_a_saved_commit_without_repeating_body_or_leaking_migration_pin() {
     use mako_runtime::client::Client;
-    let log = Arc::new(FaultJournal {
-        inner: MemoryLog::new(0),
-        fail_completion: AtomicBool::new(true),
-        panic_completion: false,
-        completions: AtomicUsize::new(0),
-    });
+    let log = Arc::new(FaultJournal::new(true, false));
     let store = Store::new(0, false, log.clone()).unwrap();
     provision(&store);
     let mut worker = store.database.worker().unwrap();
@@ -564,12 +626,7 @@ fn client_resolves_a_saved_commit_without_repeating_body_or_leaking_migration_pi
 
 #[test]
 fn prepared_worker_panic_fences_admission_and_preserves_decision_and_migration_pin() {
-    let log = Arc::new(FaultJournal {
-        inner: MemoryLog::new(0),
-        fail_completion: AtomicBool::new(false),
-        panic_completion: true,
-        completions: AtomicUsize::new(0),
-    });
+    let log = Arc::new(FaultJournal::new(false, true));
     let store = Store::new(0, false, log.clone()).unwrap();
     provision(&store);
     let network = Arc::new(Network::default());
@@ -780,12 +837,7 @@ fn shard_removal_preserves_a_prepared_vote_and_completes_its_saved_commit() {
 
 #[test]
 fn historical_participant_rejects_writes_and_two_phase_prepare() {
-    let log = Arc::new(FaultJournal {
-        inner: MemoryLog::new(0),
-        fail_completion: AtomicBool::new(false),
-        panic_completion: false,
-        completions: AtomicUsize::new(0),
-    });
+    let log = Arc::new(FaultJournal::new(false, false));
     let store = Store::new(0, false, log.clone()).unwrap();
     provision(&store);
     let network = Arc::new(Network::default());

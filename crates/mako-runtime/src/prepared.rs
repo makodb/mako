@@ -13,7 +13,7 @@ use sto_core::clock::MakoTimestamp;
 use sto_core::protocol::verified::two_phase::{self as core, Phase};
 use sto_core::protocol::{
     contracts::ParticipantEngine,
-    journal::{Entry, Outcome, Record, Transaction, TransactionId},
+    journal::{Outcome, Record, Transaction, TransactionId},
     participant::Lane,
 };
 
@@ -172,7 +172,7 @@ impl NativeEngine {
             let result = (|| {
                 participant.validate().map_err(engine)?;
                 participant
-                    .prepared_rows(transaction.commit_time)
+                    .prepared_rows_for(transaction.id, transaction.commit_time)
                     .map_err(engine)
             })();
             // Retain even if append or validation later refuses. Only a saved
@@ -289,11 +289,21 @@ impl NativeEngine {
         self.last_progress = Instant::now();
         Ok(TransactionValue::Completed(outcome))
     }
-    pub(crate) fn restore(&mut self, entry: Entry) -> Result<()> {
-        if !entry.unresolved() {
-            return Ok(());
-        }
+    /// Hold a saved, unfinished transaction again. Returns false if there is
+    /// nothing to hold. The caller listed the unfinished entries before this
+    /// request reached the worker, which may have finished this one meanwhile.
+    /// Only this thread finishes its stream, so read the saved state again here.
+    pub(crate) fn restore(&mut self, id: TransactionId) -> Result<bool> {
         let store = self.store()?;
+        let entry = store.journal.lookup(id)?.ok_or_else(|| {
+            Error::new(
+                ErrorCode::Unknown,
+                "unfinished transaction left the journal",
+            )
+        })?;
+        if !entry.unresolved() {
+            return Ok(false);
+        }
         let transaction = entry.transaction;
         store
             .term
@@ -302,7 +312,7 @@ impl NativeEngine {
             if self.transaction.as_ref() == Some(&transaction) {
                 // Reacquire authority for a new term without dropping locks.
                 self.protection = Some(store.protect_recovered()?);
-                return Ok(());
+                return Ok(true);
             }
             self.abort_unprepared()?;
         }
@@ -367,7 +377,7 @@ impl NativeEngine {
             participant.lock().map_err(engine)?;
             participant.validate().map_err(engine)?;
             let restored = participant
-                .prepared_rows(transaction.commit_time)
+                .prepared_rows_for(transaction.id, transaction.commit_time)
                 .map_err(engine)?;
             if restored != rows {
                 return Err(Error::new(
@@ -390,7 +400,7 @@ impl NativeEngine {
         if let Err(error) = &result {
             store.fence(error.clone());
         }
-        result
+        result.map(|()| true)
     }
 }
 impl ParticipantEngine for NativeEngine {

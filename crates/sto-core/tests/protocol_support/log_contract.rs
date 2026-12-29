@@ -7,7 +7,9 @@ use sto_core::protocol::{
     wire::ErrorCode,
 };
 
-pub fn check(log: &dyn CommitLog, durable: bool) {
+/// `vote` supplies the rows of a participant that stays locked during the
+/// check. Persistent logs accept a first Prepare from such a participant only.
+pub fn check(log: &dyn CommitLog, durable: bool, vote: &mut dyn FnMut(&Transaction) -> Vec<Row>) {
     assert_eq!(log.durable(), durable);
     assert!(log.ready());
     assert!(log.entries().unwrap().is_empty());
@@ -34,7 +36,7 @@ pub fn check(log: &dyn CommitLog, durable: bool) {
     log.apply(&Record::Begin(transaction.clone())).unwrap();
     let prepare = Record::Prepare {
         transaction: transaction.clone(),
-        rows: vec![],
+        rows: vote(&transaction),
         receipt: None,
     };
     let prepared = log.apply(&prepare).unwrap();

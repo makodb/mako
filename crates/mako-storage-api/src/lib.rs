@@ -9,10 +9,12 @@
 
 use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::MakoTimestamp;
+use sto_core::protocol::journal::TransactionId;
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
 #[cfg(any(test, feature = "test-support"))]
 pub mod model;
+pub mod votes;
 
 use std::{
     any::Any,
@@ -121,6 +123,12 @@ pub trait Backend: Any + Send + Sync {
     fn worker(&self) -> Result<Box<dyn WorkerBackend>>;
     fn persistent(&self) -> Option<Arc<dyn PersistentApplication>> {
         None
+    }
+    /// Check a first-time Prepare against the live participant that holds its
+    /// row locks, before proposing it. Decided application and authenticated
+    /// retries bypass this. An engine without certificates cannot vote.
+    fn check_prepare(&self, _id: TransactionId, _rows: &[RedoRow]) -> Result<()> {
+        Err(Error::invalid("engine cannot vote in a persistent journal"))
     }
 }
 /// Common durable application image. It may back a direct transaction adapter
@@ -301,7 +309,17 @@ pub trait ParticipantBackend {
     fn lock(&mut self) -> Result<()>;
     fn timestamp(&mut self) -> Result<MakoTimestamp>;
     fn validate(&mut self) -> Result<()>;
+    /// The frozen writes in the order of `protocol::redo::sort`.
     fn prepared_rows(&mut self, commit_time: CommitTime) -> Result<Vec<RedoRow>>;
+    /// Engines that vote in a persistent journal bind these rows to its
+    /// transaction ID until the participant finishes. See `votes`.
+    fn prepared_rows_for(
+        &mut self,
+        _id: TransactionId,
+        commit_time: CommitTime,
+    ) -> Result<Vec<RedoRow>> {
+        self.prepared_rows(commit_time)
+    }
     fn install(&mut self, timestamp: MakoTimestamp) -> Result<()>;
     fn finish(self: Box<Self>, committed: bool) -> Result<ParticipantReport>;
     fn retain(self: Box<Self>);
@@ -321,6 +339,9 @@ impl Database {
     }
     pub fn persistent(&self) -> Option<Arc<dyn PersistentApplication>> {
         self.0.persistent()
+    }
+    pub fn check_prepare(&self, id: TransactionId, rows: &[RedoRow]) -> Result<()> {
+        self.0.check_prepare(id, rows)
     }
 
     pub fn worker(&self) -> Result<Worker> {

@@ -192,10 +192,23 @@ commit prefix atomically, while Raft controls that prefix through consensus.
 Both adapters use a common RocksDB data image. Direct application persists every
 committed effect immediately. Masstree keeps a full RAM image and batches the
 same committed effects into RocksDB. The log covers any materialization gap.
-Prepare remains private intent. A batch atomically writes rows, logical versions,
-tombstones, protocol metadata, receipts, replay identities and its final durable
-position. Logical transaction time is distinct from RocksDB STO's conflict
-generation. Physical installation never reruns validation after Commit.
+Prepare remains private intent. A participant in either engine holds its write
+locks, checks the versions it observed and requires a strictly later HLC for
+each key, including any deleted key. It binds the transaction ID and exact
+redo to those locks before returning a vote. The redo is in table and key order
+in both engines, so either can rebuild a vote that the other one saved. A new
+LocalLog or Raft Prepare proposal must match that live reservation. It must also
+avoid every row of a saved, unfinished transaction, because after a restart or
+election those locks may not be held again yet. A repeated Prepare must match
+the saved journal entry. Recovery rebuilds undecided reservations before
+admitting new work. A decided commit never seeks another vote.
+
+One native WriteBatch publishes timestamped rows, protocol metadata, receipts,
+replay identities and the final log position. A new effect must extend each
+key's head, including earlier writes in the same batch. An exact replay of a
+saved position does no work. A changed payload at an installed timestamp is
+corruption. A new, older effect in a decided prefix indicates a protocol
+failure and fences the store.
 
 Checkpoint creation flushes through the exact application cut before taking the
 native RocksDB snapshot. Saved Complete effects are included even if affine
@@ -441,10 +454,17 @@ A snapshot never votes Yes based on uncertified historical observations.
 `PersistentApplication::snapshot_get/snapshot_scan`. They must return the newest
 available committed version at or below the HLC, excluding private writes and
 uncompleted prepares. There is no closed timestamp, repeatability or atomic
-cross-shard visibility assumption. A late older completion may change a later
-read. LocalLog and ReplicatedLog flush committed materialization before reading
-RocksDB history. Current rows, historical versions, tombstones and the applied
-prefix share one atomic batch. Replaying a version must preserve its payload.
+cross-shard visibility assumption. A commit can still change a read at an
+earlier captured bound on a key whose head precedes that commit. LocalLog
+and ReplicatedLog flush committed materialization before reading RocksDB.
+
+A row has one version per raw key and HLC in its timestamped data family.
+The comparator sorts keys bytewise and times in descending unsigned tuple
+order (physical microseconds, logical counter, origin). Both the point read
+and iterator select the greatest visible HLC at or below the requested time.
+A tagged deletion participates in selection, count changes and OCC validation.
+Scans filter deletions after selection and before counting output rows. The
+predicate dependency still covers deleted keys and keys beyond the result limit.
 
 Historical reads keep normal per-operation admission/range protection. Because
 migration transfers latest rows, the runtime refuses handles after a routing
@@ -452,22 +472,22 @@ generation change. The API does not claim to transfer historical retention with
 a range. This version never prunes history; a future GC policy must account for
 snapshot options as well as handles and coordinate retention across shards.
 
-The facade tests use model history without native engines. Isolated RocksDB
-history tests check late commits, tombstones, replay and checkpoints. Native
-API/runtime tests check the adapters, both engine modes, remote/Raft reads,
-crash recovery and refusal to mix historical reads with writes. These are tests,
-not proofs of native storage or timestamp closure.
+The executable `history_core` policy covers HLC ordering, lock and generation
+checks, checked successor, first installation, exact replay and rejection.
+Its Verus refinement preserves immutable prior versions and the maximum,
+proves a decided reservation can always install, and proves selection and
+tombstone suppression under the ordered-iterator contract. The old
+10,30,20 example demonstrates what unrestricted insertion could change.
+Induction over the certified transitions excludes that new 20 on the same key
+after 30. Once a row's head reaches a query time, the proof also preserves
+the selection and payload at that time through subsequent certified writes.
+These results do not require globally increasing log timestamps.
 
-The RocksDB wrapper now calls executable `history_core` for full HLC ordering,
-equal-version payload compatibility and current-versus-history installation.
-Its separate Verus target proves immutable prior versions, current-row maximum,
-latest-at-bound selection under the ordered-iterator contract, tombstone
-suppression, duplicate replay and a concrete late-completion example that changes
-a later read at the same bound. The upper gate verifies these sources without
-building RocksDB. The history state is the image of committed journal effects;
-the journal proof excludes Prepare and Abort publication. Atomic row/history
-batches, codecs, byte-order preservation, ordered iteration and restoration
-remain the storage adapter contract.
+The upper gate verifies these sources independently of RocksDB. The journal
+proof excludes Prepare and Abort publication. Lock ownership, retention of
+the exact redo across recovery, atomic writes, the codec, comparator and
+iterator are adapter obligations. Isolated native tests cover binary bounds,
+retained snapshots, replay, same-time conflicts, checkpoints and failover.
 
 Canonical admission decisions reject changed routing generations, mixing
 historical access with writes, and historical participants entering locking or

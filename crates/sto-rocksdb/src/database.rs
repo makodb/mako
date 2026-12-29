@@ -6,6 +6,7 @@ use crate::{
     core, mutex, ApplyOutcome, Command, CommandBody, Error, Outcome, OutcomeKind, Position,
     RequestId, Result, Worker,
 };
+use crate::{distributed::CLOCK, history::stamp, history_core, row::Version, MakoTimestamp};
 use mako_rocksdb_store::{BlobOp, Blobs, BlockLayout, Durability};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -110,9 +111,8 @@ impl Database {
             crate::Placement::Local,
         )
     }
-    /// Open or adopt native families with stable application table identities.
-    /// Adoption scans existing rows and initializes metadata without changing
-    /// user keys/values. The prior RocksDB writer must be stopped.
+    /// Open managed data or adopt a stopped, timestamped generation-one seed
+    /// with stable table identities. Plain RocksDB directories are refused.
     pub fn open_distributed_with_tables(
         path: impl AsRef<Path>,
         group: u64,
@@ -348,10 +348,9 @@ impl Database {
         let Key::Row(table, bytes) = key else {
             return Err(Error::InvalidState("range key metadata"));
         };
-        let generation = optional_u64(
-            self.rocks().get(&version_key(*table, bytes))?,
-            "key generation",
-        )?;
+        let generation = self
+            .rocks()
+            .inspect(*table, bytes, MakoTimestamp::MAX, |v| v.generation)?;
         let lock_id = self
             .next_lock
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |id| id.checked_add(1))
@@ -640,6 +639,7 @@ impl Database {
             }
             command.map(|(command, _)| command)
         };
+        let mut writes = Vec::new();
         let mut duplicate = false;
         let mut published = Vec::<(Key, u64)>::new();
         let mut data_generation = None;
@@ -669,38 +669,43 @@ impl Database {
                         OutcomeKind::Table(id)
                     }
                     CommandBody::Transaction {
+                        commit_time,
                         mutations,
                         count_deltas,
                     } => {
                         for mutation in mutations {
-                            if rocks.get(&table_key(mutation.table))?.is_none() {
-                                return Err(Error::UnknownTable(mutation.table));
-                            }
-                            let old = optional_u64(
-                                rocks.get(&version_key(mutation.table, &mutation.key))?,
-                                "key generation",
+                            let (old, previous, present) = rocks.inspect(
+                                mutation.table,
+                                &mutation.key,
+                                MakoTimestamp::MAX,
+                                |row| (row.generation, row.time, row.value.is_some()),
                             )?;
-                            if old.checked_add(1) != Some(mutation.generation) {
+                            if history_core::next_generation(old) != Some(mutation.generation) {
                                 return Err(Error::Corruption(
                                     "decided key generation does not extend prefix".into(),
                                 ));
                             }
-                            if old == 0 && mutation.was_present {
-                                return Err(Error::Corruption(
-                                    "live row has no durable generation".into(),
-                                ));
-                            }
-                            let key = data_key(mutation.table, &mutation.key);
-                            if rocks.get(&key)?.is_some() != mutation.was_present {
+                            if present != mutation.was_present {
                                 return Err(Error::Corruption(
                                     "decided row presence disagrees with prefix".into(),
                                 ));
                             }
-                            batch.push((key, mutation.value.as_deref().map(Cow::Borrowed)));
-                            batch.push((
-                                version_key(mutation.table, &mutation.key),
-                                Some(mutation.generation.to_be_bytes().to_vec().into()),
-                            ));
+                            // Request and position duplicates returned above. This
+                            // invariant check only detects malformed decided redo.
+                            if history_core::at_or_before(
+                                stamp(commit_time.timestamp()),
+                                stamp(previous.timestamp()),
+                            ) {
+                                return Err(Error::StaleCommitTime);
+                            }
+                            writes.push(
+                                Version {
+                                    time: *commit_time,
+                                    generation: mutation.generation,
+                                    value: mutation.value.as_deref(),
+                                }
+                                .encode(mutation.table, &mutation.key)?,
+                            );
                             published.push((
                                 Key::Row(mutation.table, mutation.key.clone()),
                                 mutation.generation,
@@ -723,6 +728,8 @@ impl Database {
                             GENERATION.to_vec(),
                             Some(generation.to_be_bytes().to_vec().into()),
                         ));
+                        let floor = self.row_clock()?.max(commit_time.timestamp());
+                        batch.push((CLOCK.to_vec(), Some(floor.to_be_bytes().to_vec().into())));
                         data_generation = Some(generation);
                         OutcomeKind::Transaction
                     }
@@ -758,7 +765,7 @@ impl Database {
         if fault == ApplyFault::BeforeBatch as u8 {
             return Err(Error::Storage("injected before atomic batch".into()));
         }
-        rocks.write_batch(&ops)?;
+        rocks.write_rows(&writes, &ops)?;
         #[cfg(feature = "test-hooks")]
         if fault == ApplyFault::AfterBatch as u8 {
             return Err(Error::Storage("injected ambiguous atomic batch".into()));
@@ -778,18 +785,6 @@ impl Database {
             applied: position,
         })
     }
-}
-pub(crate) fn data_key(table: u64, key: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![1];
-    put_u64(&mut bytes, table);
-    bytes.extend_from_slice(key);
-    bytes
-}
-pub(crate) fn version_key(table: u64, key: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![0, 6];
-    put_u64(&mut bytes, table);
-    bytes.extend_from_slice(key);
-    bytes
 }
 pub(crate) fn table_key(table: u64) -> Vec<u8> {
     let mut bytes = vec![0, 3];
@@ -866,15 +861,6 @@ pub(crate) fn required_u64(bytes: Option<Vec<u8>>, what: &str) -> Result<u64> {
         &bytes.ok_or_else(|| Error::Corruption(format!("missing {what}")))?,
         what,
     )
-}
-pub(crate) fn optional_u64(bytes: Option<Vec<u8>>, what: &str) -> Result<u64> {
-    bytes.map_or(Ok(0), |bytes| {
-        let value = decode_u64(&bytes, what)?;
-        if value == 0 {
-            return Err(Error::Corruption(format!("zero persisted {what}")));
-        }
-        Ok(value)
-    })
 }
 fn encode_outcome(outcome: &Outcome, hash: [u8; 32]) -> Vec<u8> {
     let mut bytes = hash.to_vec();

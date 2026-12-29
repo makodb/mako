@@ -30,6 +30,7 @@ pub use database::{Database, Table};
 pub use disk_usage::{DiskUsage, FileSystemUsage};
 pub use mako_rocksdb_store::{BlockLayout, FileRetention};
 pub use replication::replication_frames;
+pub use sto_core::clock::{distributed::CommitTime, MakoTimestamp};
 pub use transaction::{Prepared, ReadSnapshot, Transaction, Worker};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -40,6 +41,8 @@ pub enum Error {
     Corruption(String),
     Core(String),
     Conflict,
+    /// A first-time write would go behind (or tie) the locked row head.
+    StaleCommitTime,
     Fenced,
     WrongGroup,
     UnknownTable(u64),
@@ -48,7 +51,10 @@ pub enum Error {
     VersionExhausted,
     InvalidCommand(&'static str),
     RequestReuse,
-    AppliedGap { expected: u64, received: u64 },
+    AppliedGap {
+        expected: u64,
+        received: u64,
+    },
     InvalidState(&'static str),
 }
 impl std::fmt::Display for Error {
@@ -96,3 +102,4 @@ pub(crate) fn mutex<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, 
 
 mod history;
 mod history_core;
+mod row;

@@ -4,17 +4,25 @@
 #![cfg(feature = "rocksdb-engine")]
 
 use mako_rocksdb::{
-    ApplicationOptions, DatabaseGroup, Error, ErrorKind, GroupOptions, Options, ReplicaPeer,
-    ReplicationOptions, DB,
+    ApplicationOptions, DatabaseGroup, Error, ErrorKind, GroupOptions, IteratorMode, Options,
+    ReplicaPeer, ReplicationOptions, DB,
 };
 use std::{
     collections::BTreeMap,
     fs,
     net::TcpListener,
-    os::unix::fs::{symlink, MetadataExt},
+    os::unix::{
+        fs::{symlink, MetadataExt},
+        process::ExitStatusExt,
+    },
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(feature = "native-fixtures")]
+#[allow(dead_code)]
+#[path = "native/layout.rs"]
+mod layout;
 
 struct Directory(PathBuf);
 
@@ -311,6 +319,114 @@ fn controller_busy_read_error_and_invalid_selector_are_distinct() {
     assert_eq!(db.get(b"shared").unwrap().unwrap(), b"saved");
 }
 
+const STOP_ROOT: &str = "MAKO_SUDDEN_STOP_ROOT";
+const STOP_ENGINE: &str = "MAKO_SUDDEN_STOP_MASSTREE";
+
+/// The acknowledged state after `round`. Every key gets several versions per
+/// round, and odd rounds leave a delete as the newest version.
+fn rows(round: u32) -> BTreeMap<Vec<u8>, Vec<u8>> {
+    let mut rows = BTreeMap::from([
+        (b"back".to_vec(), format!("back-{round}").into_bytes()),
+        (b"empty".to_vec(), Vec::new()),
+        (b"over".to_vec(), format!("second-{round}").into_bytes()),
+    ]);
+    if round.is_multiple_of(2) {
+        rows.insert(b"gone".to_vec(), format!("kept-{round}").into_bytes());
+    }
+    rows
+}
+
+fn open_engine(root: &Path, masstree: bool) -> DB {
+    let mut options = Options::default();
+    options.create_if_missing(true);
+    options.set_masstree(masstree);
+    let db = DB::open(&options, data(root)).unwrap();
+    db.wait_ready(Duration::from_secs(20)).unwrap();
+    db
+}
+
+/// Check the previous round first, so each open proves the last stop.
+fn next_round(db: &DB, round: u32) {
+    let read = |mode| {
+        db.iterator(mode)
+            .map(|row| row.map(|(k, v)| (k.to_vec(), v.to_vec())).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let expected = match round.checked_sub(1) {
+        Some(prior) => rows(prior),
+        None => BTreeMap::new(),
+    };
+    let mut forward = expected.clone().into_iter().collect::<Vec<_>>();
+    assert_eq!(read(IteratorMode::Start), forward, "round {round}");
+    forward.reverse();
+    assert_eq!(read(IteratorMode::End), forward, "round {round}");
+    for key in [b"back".as_slice(), b"empty", b"gone", b"over"] {
+        assert_eq!(db.get(key).unwrap().as_ref(), expected.get(key));
+    }
+    db.put(b"over", b"first").unwrap();
+    db.put(b"over", format!("second-{round}")).unwrap();
+    db.put(b"back", b"before").unwrap();
+    db.delete(b"back").unwrap();
+    db.put(b"back", format!("back-{round}")).unwrap();
+    db.put(b"empty", b"").unwrap();
+    db.put(b"gone", format!("kept-{round}")).unwrap();
+    if round % 2 == 1 {
+        db.delete(b"gone").unwrap();
+    }
+}
+
+/// Child of the next test. It dies without closing anything.
+#[test]
+fn sudden_stop_child() {
+    let Some(root) = std::env::var_os(STOP_ROOT).map(PathBuf::from) else {
+        return;
+    };
+    let round = std::env::var("MAKO_SUDDEN_STOP_ROUND")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let db = open_engine(&root, std::env::var_os(STOP_ENGINE).is_some());
+    next_round(&db, round);
+    // SAFETY: this process only signals itself.
+    unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };
+    unreachable!("survived SIGKILL");
+}
+
+#[test]
+fn overwrites_and_deletes_reopen_after_clean_and_sudden_stops() {
+    let engines: &[bool] = if cfg!(feature = "masstree-engine") {
+        &[false, true]
+    } else {
+        &[false]
+    };
+    for &masstree in engines {
+        let dir = Directory::new();
+        // Clean and sudden stops follow both an even and an odd round, and
+        // each kind also follows itself.
+        for (round, sudden) in [false, false, true, true, false, true, false]
+            .into_iter()
+            .enumerate()
+        {
+            let round = round as u32;
+            if !sudden {
+                next_round(&open_engine(&dir.0, masstree), round);
+                continue;
+            }
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args(["sudden_stop_child", "--exact", "--nocapture"])
+                .env(STOP_ROOT, &dir.0)
+                .env("MAKO_SUDDEN_STOP_ROUND", round.to_string());
+            if masstree {
+                child.env(STOP_ENGINE, "1");
+            }
+            let status = child.status().unwrap();
+            assert_eq!(status.signal(), Some(libc::SIGKILL), "round {round}");
+        }
+        next_round(&open_engine(&dir.0, masstree), 7);
+    }
+}
+
 #[cfg(feature = "native-fixtures")]
 #[test]
 fn missing_internal_family_is_permanent_damage_before_writable_recovery() {
@@ -318,15 +434,9 @@ fn missing_internal_family_is_permanent_damage_before_writable_recovery() {
     let root = dir.0.join("db");
     create(&root, Some(b"saved"));
     {
-        let opts = rocksdb::Options::default();
-        let families = rocksdb::DB::list_cf(&opts, data(&root)).unwrap();
+        let families = rocksdb::DB::list_cf(&Default::default(), data(&root)).unwrap();
         assert_eq!(families.len(), 2);
-        let mut db = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf(
-            &opts,
-            data(&root),
-            &families,
-        )
-        .unwrap();
+        let mut db = layout::reopen(&data(&root), false);
         db.drop_cf(families.iter().find(|n| *n != "default").unwrap())
             .unwrap();
     }
@@ -739,14 +849,8 @@ fn missing_identity_and_inconsistent_receipt_are_never_repaired_on_open() {
     let no_id = dir.0.join("no-id");
     copy(&root, &no_id);
     for path in [&no_id, &root] {
-        let opts = rocksdb::Options::default();
-        let families = rocksdb::DB::list_cf(&opts, data(path)).unwrap();
-        let db = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf(
-            &opts,
-            data(path),
-            &families,
-        )
-        .unwrap();
+        let families = rocksdb::DB::list_cf(&Default::default(), data(path)).unwrap();
+        let db = layout::reopen(&data(path), false);
         let name = families.iter().find(|n| *n != "default").unwrap();
         let meta = db.cf_handle(name).unwrap();
         if path == &no_id {

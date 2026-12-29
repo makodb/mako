@@ -4,7 +4,7 @@
 //! checkpoint actually restored, regardless of any previous process's progress.
 use crate::wire::{Error, ErrorCode, GatewayReceipt, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use sto_core::protocol::{
     journal::{self, Entry, Record, TransactionId},
     redo::Row,
@@ -42,6 +42,9 @@ pub(crate) struct Index {
     pub fingerprints: BTreeMap<u64, (u64, [u8; 32])>,
     pub transactions: BTreeMap<TransactionId, Entry>,
     pub receipts: BTreeMap<(u64, u64), GatewayReceipt>,
+    /// Rows of saved, unfinished transactions. Derived from `transactions`.
+    #[serde(skip)]
+    owned: HashMap<u16, HashMap<Vec<u8>, TransactionId>>,
 }
 fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::Fatal, message)
@@ -176,7 +179,22 @@ impl Index {
         if let Some(entry) = change.entry {
             sto_core::clock::distributed::global_distributed()
                 .observe(entry.transaction.commit_time.timestamp());
-            self.transactions.insert(entry.transaction.id, entry);
+            let id = entry.transaction.id;
+            let unfinished = entry.unresolved();
+            let prior = self.transactions.insert(id, entry);
+            let was_unfinished = prior.as_ref().is_some_and(Entry::unresolved);
+            if unfinished && !was_unfinished {
+                self.own(id);
+            } else if let (Some(prior), true) = (prior, was_unfinished && !unfinished) {
+                for row in prior.participant.into_iter().flat_map(|p| p.rows).flatten() {
+                    // Only its own claim. See `own`.
+                    if let Some(table) = self.owned.get_mut(&row.table) {
+                        if table.get(&row.key) == Some(&id) {
+                            table.remove(&row.key);
+                        }
+                    }
+                }
+            }
         }
         if let Some(receipt) = change.receipt {
             self.receipts
@@ -187,6 +205,29 @@ impl Index {
             (change.position.term, change.fingerprint),
         );
         self.position = change.position;
+    }
+    /// Applying never refuses a committed record, so the first claim stays.
+    fn own(&mut self, id: TransactionId) {
+        let saved = self.transactions[&id].participant.as_ref();
+        for row in saved.into_iter().flat_map(|p| p.rows.iter()).flatten() {
+            let table = self.owned.entry(row.table).or_default();
+            table.entry(row.key.clone()).or_insert(id);
+        }
+    }
+    /// A first vote may not pass a saved vote that is still unfinished. The
+    /// earlier one will install at its own, older time.
+    pub fn check_unowned(&self, rows: &[Row]) -> Result<()> {
+        let owned = |row: &Row| {
+            let table = self.owned.get(&row.table);
+            table.is_some_and(|table| table.contains_key(&row.key))
+        };
+        if rows.iter().any(owned) {
+            return Err(Error::new(
+                ErrorCode::Conflict,
+                "row belongs to a saved, unfinished transaction",
+            ));
+        }
+        Ok(())
     }
     pub fn validate(&self, owner: u32, durable: bool) -> Result<()> {
         if (self.position.index == 0) != (self.position.term == 0) {
@@ -355,6 +396,10 @@ impl Index {
             ));
         }
         result.validate(owner, durable)?;
+        let unfinished = result.transactions.iter().filter(|(_, e)| e.unresolved());
+        for id in unfinished.map(|(id, _)| *id).collect::<Vec<_>>() {
+            result.own(id);
+        }
         Ok(result)
     }
 }

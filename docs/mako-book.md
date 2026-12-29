@@ -327,29 +327,29 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 42 accounting units across 4,761 owned source files:
-**823,842 nonblank lines**
-and 892,536 physical lines including blanks. Excluded
+Counted 42 accounting units across 4,770 owned source files:
+**831,449 nonblank lines**
+and 900,505 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-mongodb` | 194,833 | 178,039 | 16,554 | 0 | 240 | 0 | 6 / 0 | 1,131 |
+| `mako-mongodb` | 195,087 | 178,162 | 16,685 | 0 | 240 | 0 | 6 / 0 | 1,131 |
 | `mako-mongodb-calendar` | 1,417 | 1,369 | 0 | 0 | 48 | 0 | 0 / 1 | 29 |
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 5,506 | 2,582 | 2,895 | 0 | 29 | 0 | 3 / 0 | 174 |
-| `mako-rocksdb-cloud` | 1,839 | 887 | 648 | 0 | 304 | 0 | 0 / 2 | 9 |
-| `mako-rocksdb-store` | 2,039 | 1,060 | 979 | 0 | 0 | 0 | 1 / 1 | 43 |
-| `mako-runtime` | 28,896 | 17,121 | 11,240 | 0 | 535 | 0 | 9 / 2 | 332 |
+| `mako-rocksdb` | 6,717 | 2,605 | 4,083 | 0 | 29 | 0 | 3 / 0 | 174 |
+| `mako-rocksdb-cloud` | 1,892 | 938 | 650 | 0 | 304 | 0 | 0 / 2 | 11 |
+| `mako-rocksdb-store` | 2,414 | 1,398 | 1,016 | 0 | 0 | 0 | 1 / 1 | 59 |
+| `mako-runtime` | 31,079 | 18,156 | 12,388 | 0 | 535 | 0 | 9 / 2 | 334 |
 | `mako-sharding` | 31,737 | 16,003 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,020 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
-| `mako-storage-api` | 1,421 | 411 | 1,010 | 0 | 0 | 0 | 1 / 5 | 51 |
-| `mako-storage-masstree` | 254 | 254 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 1,041 | 1,041 | 0 | 0 | 0 | 0 | 3 / 1 | 7 |
+| `mako-storage-api` | 1,513 | 493 | 1,020 | 0 | 0 | 0 | 1 / 5 | 57 |
+| `mako-storage-masstree` | 362 | 362 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
+| `mako-storage-rocksdb` | 1,195 | 1,195 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
 | `mako-workloads` | 4,247 | 2,924 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
@@ -360,23 +360,23 @@ and 892,536 physical lines including blanks. Excluded
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
 | `raft-core` | 16,902 | 10,004 | 1,110 | 5,788 | 0 | 0 | 0 / 2 | 496 |
-| `raft-host` | 7,585 | 5,487 | 1,848 | 250 | 0 | 0 | 3 / 2 | 84 |
+| `raft-host` | 8,053 | 5,955 | 1,848 | 250 | 0 | 0 | 3 / 2 | 103 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 5,113 | 3,699 | 1,414 | 0 | 0 | 0 | 1 / 1 | 189 |
-| `repository-tooling` | 22,109 | 0 | 1,617 | 0 | 20,492 | 0 | 0 / 0 | 0 |
+| `raft-store` | 5,438 | 4,024 | 1,414 | 0 | 0 | 0 | 1 / 1 | 202 |
+| `repository-tooling` | 22,214 | 0 | 1,617 | 0 | 20,597 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 37,075 | 22,812 | 12,174 | 1,184 | 905 | 0 | 0 / 9 | 794 |
+| `sto-core` | 37,523 | 22,977 | 12,347 | 1,294 | 905 | 0 | 0 / 9 | 802 |
 | `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 6,965 | 4,783 | 2,066 | 116 | 0 | 0 | 2 / 3 | 154 |
+| `sto-rocksdb` | 8,796 | 5,499 | 2,998 | 299 | 0 | 0 | 2 / 3 | 195 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **823,842** | **339,522** | **313,297** | **49,910** | **120,997** | **116** | | |
+| **Total** | **831,449** | **343,110** | **316,918** | **50,203** | **121,102** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -438,19 +438,19 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 16 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 2 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 4 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 18 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 5 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 19 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 3 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `WorkerBackend` | 7 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `LocalTransaction` | 7 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `ParticipantBackend` | 10 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `ParticipantBackend` | 11 |
 | [`crates/sto-core/src/object.rs`](../crates/sto-core/src/object.rs) | `TObject` | 12 |
 | [`crates/mako-rocksdb-store/src/bytes.rs`](../crates/mako-rocksdb-store/src/bytes.rs) | `Blobs` | 6 |
 | [`src/srpc/rpc/server.rs`](../src/srpc/rpc/server.rs) | `Service` | 2 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelConnectionBase` | 9 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelListenerBase` | 6 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelFactoryBase` | 3 |
-| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 6 |
+| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 9 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Source` | 1 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Store` | 4 |
 | [`src/cluster/transfer.rs`](../src/cluster/transfer.rs) | `RawStore` | 3 |
@@ -462,7 +462,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 
 | File | Nonblank lines |
 | --- | ---: |
-| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,735 |
+| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,737 |
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
 | [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,816 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
@@ -475,7 +475,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,211 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,217 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,930 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
@@ -1288,11 +1288,11 @@ assert_eq!(db.get(b"account:alice")?, Some(b"100".to_vec()));
 streams by default. `open_default` enables creation. `open_cf` accepts the full
 set of column-family names and includes `default` automatically. Reopening must
 supply the same family set; order does not matter. Names map to stable raw table
-IDs. `set_error_if_exists` and `create_if_missing` are enforced. These methods create the native layout described below and can adopt a stopped
-ordinary RocksDB database. Existing column-family names, keys and values retain
-their application encoding. Opening an existing database does not require
-`create_if_missing`; `open_cf` must name its complete user-family set. Old Mako
-prefixed-key directories are unsupported; there is no upgrade tool.
+IDs. `set_error_if_exists` and `create_if_missing` are enforced. These methods
+create the native layout described below and can adopt a stopped seed already
+encoded in that layout. Opening an existing database does not require
+`create_if_missing`. Supply the complete user-family set to `open_cf`.
+Plain RocksDB and earlier Mako layouts are unsupported.
 
 For distributed deployments, `DB::open_config(MakoConfig)` starts and owns one
 shard using the existing runtime configuration. Raw governed or static tables
@@ -1321,24 +1321,36 @@ that flag enabled or disabled.
 
 ### Native RocksDB directories and adoption
 
-Both direct RocksDB and optional Masstree persist user rows in native column
-families. Application keys have no Mako prefix or table ID; values have no Mako
-envelope. The `__mako_internal_v2` family holds the catalog, conflict generations,
-logical timestamps, deletion history, protocol records and applied-log position.
-One native `WriteBatch` atomically updates rows and metadata across families.
-Snapshots and checkpoints cover every family. Runtime features such as migration
-may also create internal table families; the public API exposes its configured
-application families. The row format is `STORDB03`, or `STORDBA3` for weak async
-component configurations. The distributed facade requires synchronous logging.
+Each data column family, including `default`, uses the `mako.Hlc128BE.v1`
+timestamp comparator. Pass the unprefixed user key and a separate 16-byte
+timestamp to RocksDB. Keys sort in byte order. For each key the newest HLC
+comes first. Each version has one entry. All integers use big-endian encoding.
 
-First opening a plain database validates its family set and visible rows. A
-second bounded scan initializes metadata and an initial-state digest. User
-records are not re-encoded. Startup takes time proportional to the data size;
-Masstree also loads the working image into memory. The previous writer must be
-stopped throughout adoption. An active native writer, incompatible comparator,
-reserved metadata family, malformed database, key above 1 MiB, or value
-above 16 MiB causes an explicit error. Custom merge operators,
-user-defined timestamp comparators and TTL semantics are unsupported.
+| Field | Encoding |
+| --- | --- |
+| RocksDB timestamp | Physical microseconds (8 bytes), logical counter (4), origin (4) |
+| Value bytes 0..16 | Original HLC, returned together with the payload by a point read |
+| Value bytes 16..20 | Independent 4-byte transaction term |
+| Value bytes 20..28 | Positive 8-byte conflict generation, incremented on every write |
+| Value byte 28 | 0 for a deletion, 1 for a live value |
+| Remaining bytes | User bytes for a live value, possibly empty. A deletion has no payload. |
+
+The HLC orders commits for one key. A different term cannot break a tie.
+The plain `__mako_internal_v2` family holds the catalog, counts, clock floor,
+protocol records and applied-log position. One native `WriteBatch` publishes
+rows and metadata across families. Snapshots and checkpoints cover every
+family. Runtime features such as migration can create internal table families.
+The public API exposes its configured application families.
+
+An unmanaged seed must have the expected family set and comparator, with one
+live generation-1 entry at zero HLC and term zero for each key. Write each
+seed key once. RocksDB can hide earlier writes to an identical key and
+timestamp. The previous writer must remain stopped throughout adoption.
+Mako checks each exposed version and initializes counts and an initial-state
+digest. Startup work is proportional to the seed size. Mako rejects an
+active writer, incompatible comparator, reserved metadata family, malformed
+row, key above 1 MiB or value above 16 MiB with an explicit error. There is
+no in-place conversion of plain RocksDB files.
 
 Adoption persists its identity before moving the directory or writing metadata.
 No transactions run before publication. A process crash during the move,
@@ -1371,15 +1383,14 @@ files until their snapshot leases end. In explicit node configurations,
 controls generations, and the configured persistence/replication directory
 continues to locate the journal.
 
-Use ordinary RocksDB readers on a stopped database or an exported checkpoint.
-Read-only openers can select the user families; read-write openers must include
-all families, including metadata. Once adopted, mutations must go through Mako.
-Copying only the public symlink is not a backup: retain the selected generation,
-control state and journal together. With Masstree, native readers see the
-materialized prefix. Runtime `flush()` or checkpointing drains the committed
-gap; recovery uses the journal after interrupted shutdown.
+Use the Mako API to read a database. An offline native reader needs the
+matching timestamp comparator, read timestamp and row decoder. Mutations must
+go through Mako. Keep the selected generation, control state and journal together
+when backing up. The public symlink alone is insufficient. With Masstree,
+native readers see the materialized prefix. Runtime `flush()` or checkpointing
+drains the committed gap. Recovery uses the journal after interrupted shutdown.
 
-For Raft bootstrap, seed every replica from the same stopped plain RocksDB image
+For Raft bootstrap, seed every replica from the same stopped timestamped image
 or a RocksDB checkpoint of that image before starting the group. A digest of initial table
 identities and contents binds peer messages and both local and replicated journal
 identities. Pairing a seed with another database's journal is rejected. Different
@@ -1527,13 +1538,11 @@ later read. Multi-gets and scans can therefore reflect publication at different
 moments, and no atomic cross-shard view or repeatable read is promised. Iterator
 rows are buffered once and remain unchanged while that iterator is traversed.
 
-Both engine modes persist full historical values in RocksDB's internal metadata
-family, atomically with current rows, tombstones and the applied log prefix.
-Raw user keys and values keep their native layout. Masstree snapshot reads flush
-pending committed materialization, then read this same RocksDB history. Durable
-history survives local/Raft recovery, checkpoints and engine switches. Adopted
-native rows become the initial version; adoption cannot reconstruct older
-RocksDB values that were already discarded.
+Historical reads use the same timestamped rows as current reads. A tombstone
+hides all previous values at or after its commit HLC until a later put.
+Masstree snapshot reads flush pending committed materialization, then read
+this same RocksDB history. History survives local/Raft recovery and checkpoints.
+An adopted seed supplies the initial version of each key.
 
 Snapshot handles do not reserve transaction lanes or migration pins between
 reads. Each read obtains normal authority/range protection and releases its
@@ -1562,9 +1571,9 @@ OCC+2PC and migration decisions under their contracts.
 ### Larger native values
 
 Both direct RocksDB and optional Masstree accept binary values up to 16 MiB.
-A value remains one ordinary RocksDB user row. Transport, log and checkpoint
-handling do not create chunk keys or encode a wrapper inside the user value.
-Opening an existing native RocksDB database applies the same value limit.
+Each version occupies one timestamped RocksDB entry, including its 29-byte
+row header. The user value limit excludes the header and also applies to
+timestamped seeds. Transport, log and checkpoint handling create no chunk keys.
 
 | Boundary | Limit |
 | --- | ---: |
@@ -1597,7 +1606,7 @@ the same encoded bytes and ordering/cursor contracts.
 
 The isolated `protocol_large_values` suite checks the 64 KiB boundary, 1 MiB and
 16 MiB values, an exactly full encoded prepare, one-byte overflow and preservation
-of the bincode layout. Native API cases separately cover ordinary RocksDB
+of the bincode layout. Native API cases separately cover timestamped seed
 adoption, both engines, near-32 MiB atomic writes, process-kill recovery, engine
 switching, three-replica leader loss and migration with forward/reverse scans.
 The maximum-value native fixtures include incompressible binary data. The usual
@@ -1739,7 +1748,7 @@ db.wait_ready(std::time::Duration::from_secs(30))?;
 db.put(b"key", b"value")?;
 ```
 
-`open_shard` adopts supported ordinary RocksDB files as well as creating a new
+`open_shard` adopts supported timestamped seeds as well as creating a new
 database. The manager supplies column families, topology and the common worker
 stream count. `Options::max_transactions` continues to configure standalone
 `open`/`open_cf`; managed shards use the manifest's worker count. The application
@@ -2133,9 +2142,9 @@ families for durable data, with optional Masstree materialization and the common
 local/Raft transaction journal. Unsupported existing Mako directories are
 rejected rather than converted or overwritten.
 
-This policy does not change adoption of supported ordinary RocksDB databases.
-It also does not require conversion to enable or disable Masstree: stop the
-node, change `engine.masstree`, and reopen the same current-format data and log.
+An unmanaged seed must already use the current timestamped layout. To enable
+or disable Masstree, stop the node, change `engine.masstree`, and reopen the
+same current-format data and log.
 Recovery and migration tests exercise that shared format. The
 [cleanup plan](plans/drop-old-mako-formats.md) records the retired code and checks.
 
@@ -2195,10 +2204,8 @@ ID of `u32::MAX` cannot mint an origin and fails explicitly.
 
 The all-zero HLC is reserved for adopted/bootstrap rows and absent dependencies.
 Live transactions require a nonzero origin. RPC envelope version 3, journal
-version 2, native row ABI 6 and RocksDB format `STORDB03` use the HLC metadata.
-Old Mako timestamp formats are rejected; no conversion reader is retained.
-Ordinary RocksDB user keys, values and column families remain unchanged and can
-still be adopted.
+version 2, native row ABI 6 and timestamped RocksDB entries use HLC metadata.
+Old Mako timestamp formats and ordinary bytewise RocksDB families are rejected.
 
 An HLC is an ordering boundary, not a closed timestamp. It does not prove that
 all earlier transactions have committed or become visible. The implemented
@@ -2598,12 +2605,11 @@ continue using manager membership intents and cannot bypass them through this AP
 New empty groups may bootstrap directly. Existing native RocksDB images must
 have identical original rows on every replica. Existing **local Mako journals
 cannot be relabeled as Raft journals**. Stop writes, fence the source, recover it,
-and export its committed user rows into fresh native RocksDB directories. Keep
+and export its committed user rows into fresh timestamped seed directories. Keep
 the source and its journal for investigation. Start a new group from those
 identical seeds and switch traffic only after recovery and quorum checks pass.
-Mako Cloud provides the offline `mako-storage-ops seed-replica` command for its
-single-column-family volumes. This is a cutover to a new log history; transaction
-IDs from the old local database must be resolved before cutover.
+A seed tool must support the timestamped row format. Resolve transaction IDs
+from the old local database before switching to the new log history.
 
 The `embedded_replication` integration test launches separately linked application
 processes. It covers opening without quorum, acknowledged transactions across

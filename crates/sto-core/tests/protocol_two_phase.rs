@@ -6,7 +6,7 @@ use sto_core::protocol::verified::two_phase::{self as core, Coordinator, Decisio
 use sto_core::protocol::{
     commit::{self, Effects},
     journal::{self, Entry, Member, Outcome, Record, Transaction, TransactionId},
-    redo::Row,
+    redo::{self, Row},
     wire::{self, Error, ErrorCode, Result},
 };
 
@@ -198,6 +198,45 @@ fn restored_abort_tombstone_rejects_late_prepare_and_commit() {
         )
         .is_err()
     );
+}
+
+/// Engines collect writes in different orders. One may have to rebuild a vote
+/// that the other saved, so only one order is ever saved and hashed.
+#[test]
+fn prepared_rows_are_saved_once_each_in_table_and_key_order() {
+    let at = |table: u16, key: &[u8]| Row {
+        table,
+        key: key.to_vec(),
+        ..row(1)
+    };
+    let vote = |rows: &[Row]| {
+        let record = Record::Prepare {
+            transaction: transaction(),
+            rows: rows.to_vec(),
+            receipt: None,
+        };
+        journal::transition(1, true, None, &record).map(|change| change.entry)
+    };
+    let sorted = [at(1, b"b"), at(1, b"b\0"), at(2, b""), at(2, b"a")];
+    let entry = vote(&sorted).unwrap();
+    entry.validate(1, true).unwrap();
+    let mut other = entry.clone();
+    let saved = other.participant.as_mut().unwrap().rows.as_mut().unwrap();
+    assert_eq!(*saved, sorted);
+    saved.swap(0, 1);
+    assert!(other.validate(1, true).is_err());
+    let mut rows = sorted.to_vec();
+    rows.reverse();
+    assert!(vote(&rows).is_err());
+    redo::sort(&mut rows);
+    assert_eq!(rows, sorted);
+    for (first, second) in [(0, 1), (1, 2), (2, 3)] {
+        let mut rows = sorted.to_vec();
+        rows.swap(first, second);
+        assert!(vote(&rows).is_err());
+        rows[first] = rows[second].clone();
+        assert!(vote(&rows).is_err());
+    }
 }
 
 #[test]

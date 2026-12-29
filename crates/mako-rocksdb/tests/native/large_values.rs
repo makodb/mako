@@ -20,9 +20,8 @@ fn adopted_values(masstree: bool) {
     native_fixture(&root.0);
     let maximum = binary_value(MAX_VALUE);
     {
-        let raw = rocksdb::DB::open_cf(&rocksdb::Options::default(), &root.0, ["default", "other"])
-            .unwrap();
-        raw.put(b"large", &maximum).unwrap();
+        let raw = layout::reopen(&root.0, false);
+        layout::seed(&raw, "default", b"large", &maximum);
     }
     {
         let db = open(&root.0, masstree);
@@ -74,14 +73,12 @@ fn adopted_values(masstree: bool) {
         assert_eq!(db.get(b"one").unwrap().unwrap(), maximum);
         assert_eq!(db.get(b"two").unwrap().unwrap(), vec![7; MAX_VALUE - 4096]);
     }
-    let raw = rocksdb::DB::open_cf(
-        &rocksdb::Options::default(),
-        &root.0,
-        rocksdb::DB::list_cf(&rocksdb::Options::default(), &root.0).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(raw.get(b"one").unwrap().unwrap(), maximum);
-    assert_eq!(raw.get(b"two").unwrap().unwrap(), vec![7; MAX_VALUE - 4096]);
+    let raw = layout::reopen(&root.0, false);
+    assert_eq!(layout::get(&raw, "default", b"one").unwrap(), maximum);
+    assert_eq!(
+        layout::get(&raw, "default", b"two").unwrap(),
+        vec![7; MAX_VALUE - 4096]
+    );
 }
 
 #[test]

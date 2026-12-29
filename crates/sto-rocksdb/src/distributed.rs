@@ -4,7 +4,10 @@
 //! Rows, tombstones, protocol metadata and the applied log prefix share one WAL
 //! batch. The caller owns decision authority; this module never revalidates it.
 use crate::database::*;
-use crate::transaction::Key;
+use crate::history::stamp;
+use crate::history_core::{self, Install};
+use crate::row::Version;
+use crate::transaction::{Key, ReplayGuard};
 use crate::{
     mutex, Database, Error, Position, Result, Table, MAX_COMMAND_BYTES, MAX_KEY_BYTES,
     MAX_OPERATIONS,
@@ -19,7 +22,7 @@ pub(crate) const PROFILE: &[u8] = &[0, 11];
 pub(crate) const PROFILE_VALUE: &[u8] = b"DISTRIBUTED-STO-02";
 pub(crate) const IDENTITY: &[u8] = &[0, 12];
 pub(crate) const BASELINE: &[u8] = &[0, 14];
-const CLOCK: &[u8] = &[0, 13];
+pub(crate) const CLOCK: &[u8] = &[0, 13];
 pub(crate) const METADATA: &[u8] = &[0, 10];
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Row {
@@ -42,28 +45,38 @@ pub struct Batch<'a> {
     pub rows: &'a [Row],
     pub metadata: &'a Metadata,
 }
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Source {
+    /// Only new positions emit rows. Earlier receipts are checked first.
+    Log,
+    /// Participant that already owns the certified STO locks.
+    Reserved,
+    /// Direct replay and initial page loads take their own reservations.
+    Replay,
+    Bootstrap,
+}
+
 struct Input<'a> {
     prefix: Option<&'a Prefix>,
     rows: &'a [Row],
     metadata: &'a Metadata,
 }
 
-pub(crate) fn time_key(table: u64, key: &[u8]) -> Vec<u8> {
-    let mut result = vec![0, 9];
-    result.extend_from_slice(&table.to_be_bytes());
-    result.extend_from_slice(key);
-    result
+impl Row {
+    fn version(&self, generation: u64) -> Version<&[u8]> {
+        Version {
+            time: self.commit_time,
+            generation,
+            value: self.value.as_deref(),
+        }
+    }
+    fn matches(&self, version: Version<&[u8]>) -> bool {
+        version.generation != 0
+            && version.time == self.commit_time
+            && version.value == self.value.as_deref()
+    }
 }
-pub(crate) fn decode_time(value: Option<Vec<u8>>) -> Result<CommitTime> {
-    value.map_or(Ok(CommitTime::ZERO), |v| {
-        CommitTime::from_be_bytes(
-            v.as_slice()
-                .try_into()
-                .map_err(|_| Error::Corruption("commit metadata length".into()))?,
-        )
-        .ok_or_else(|| Error::Corruption("invalid HLC commit metadata".into()))
-    })
-}
+
 fn decode_clock(value: Option<Vec<u8>>) -> Result<MakoTimestamp> {
     value.map_or(Ok(MakoTimestamp::ZERO), |v| {
         MakoTimestamp::from_be_bytes(
@@ -127,6 +140,9 @@ impl Database {
     pub fn distributed_table(&self, id: u64) -> Result<Table> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_distributed()?;
+        self.distributed_table_locked(id)
+    }
+    fn distributed_table_locked(&self, id: u64) -> Result<Table> {
         if id == 0 {
             return Err(Error::InvalidCommand("zero table ID"));
         }
@@ -165,9 +181,46 @@ impl Database {
 
     pub fn distributed_clock(&self) -> Result<MakoTimestamp> {
         self.ensure_distributed()?;
+        self.row_clock()
+    }
+    pub(crate) fn row_clock(&self) -> Result<MakoTimestamp> {
         decode_clock(self.rocks().get(CLOCK)?)
     }
-    /// `None` is reserved for bootstrap, logical import, and MemoryLog tests.
+
+    /// Called only by the owner of the certified locks for these exact rows.
+    pub(crate) fn apply_reserved(&self, rows: &[Row]) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        let result = self.apply_distributed_locked(
+            &[Input {
+                prefix: None,
+                rows,
+                metadata: &Vec::new(),
+            }],
+            Source::Reserved,
+        );
+        if result.is_err() {
+            self.fence();
+        }
+        result
+    }
+
+    /// Check the log position and create any missing seed tables under the
+    /// same gate as the page publication. Only a bootstrap page may supply
+    /// zero timestamps. Repeated pages may not replace a different seed.
+    pub fn bootstrap_distributed(&self, rows: &[Row]) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        if read_position(&self.rocks())?.index != 0 {
+            return Err(Error::InvalidCommand("bootstrap after log application"));
+        }
+        for id in rows.iter().map(|r| r.table).collect::<BTreeSet<_>>() {
+            self.distributed_table_locked(id)?;
+        }
+        self.apply_external(Source::Bootstrap, None, rows, &Vec::new())
+    }
+
+    /// `None` is reserved for direct replay.
     /// Production decisions include their authoritative log position and digest.
     /// On any ambiguous batch error the database fences until reopened.
     pub fn apply_distributed(
@@ -178,12 +231,43 @@ impl Database {
     ) -> Result<()> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_distributed()?;
-        let result = self.apply_distributed_locked(&[Input {
-            prefix,
-            rows,
-            metadata,
-        }]);
-        if result.is_err() {
+        let source = if prefix.is_some() {
+            Source::Log
+        } else {
+            Source::Replay
+        };
+        self.apply_external(source, prefix, rows, metadata)
+    }
+
+    fn apply_external(
+        &self,
+        source: Source,
+        prefix: Option<&Prefix>,
+        rows: &[Row],
+        metadata: &Metadata,
+    ) -> Result<()> {
+        let result = self.apply_distributed_locked(
+            &[Input {
+                prefix,
+                rows,
+                metadata,
+            }],
+            source,
+        );
+        // No batch was submitted on a direct replay conflict. A violation by
+        // a positioned effect is a protocol failure and still fences.
+        if result.is_err()
+            && (prefix.is_some()
+                || !matches!(
+                    result,
+                    Err(Error::Conflict
+                        | Error::StaleCommitTime
+                        | Error::InvalidCommand(_)
+                        | Error::UnknownTable(_)
+                        | Error::TooLarge
+                        | Error::VersionExhausted)
+                ))
+        {
             self.fence();
         }
         result
@@ -199,13 +283,13 @@ impl Database {
                 metadata: b.metadata,
             })
             .collect::<Vec<_>>();
-        let result = self.apply_distributed_locked(&inputs);
+        let result = self.apply_distributed_locked(&inputs, Source::Log);
         if result.is_err() {
             self.fence();
         }
         result
     }
-    fn apply_distributed_locked(&self, inputs: &[Input<'_>]) -> Result<()> {
+    fn apply_distributed_locked(&self, inputs: &[Input<'_>], source: Source) -> Result<()> {
         if inputs.is_empty() || inputs.len() > 4096 {
             return Err(Error::InvalidCommand(
                 "empty or oversized application batch",
@@ -273,6 +357,15 @@ impl Database {
             previous = Some(position);
         }
         if duplicate == Some(true) {
+            // The fingerprint binds the original command. Also reject a caller
+            // supplying a different row effect under that same receipt.
+            for row in inputs.iter().flat_map(|input| input.rows) {
+                if !rocks.inspect(row.table, &row.key, row.commit_time.timestamp(), |v| {
+                    row.matches(v)
+                })? {
+                    return Err(Error::Corruption("conflicting repeated row effect".into()));
+                }
+            }
             return Ok(());
         }
         if let Some(position) = previous {
@@ -280,16 +373,22 @@ impl Database {
         }
         // Rows may recur in successive commands. Validate against the preceding
         // command's result, not a stale read of the pre-batch database.
-        let mut shadow = BTreeMap::<(u64, Vec<u8>), (Option<Vec<u8>>, CommitTime, u64)>::new();
+        let mut shadow = BTreeMap::<(u64, &[u8]), (&Row, u64)>::new();
+        let mut earlier = BTreeMap::<(u64, &[u8], MakoTimestamp), &Row>::new();
+        let mut writes = Vec::with_capacity(total_rows);
         let mut counts = BTreeMap::new();
-        let mut history = BTreeMap::new();
+        let mut replay = None;
         let mut published = Vec::new();
         let mut clock = decode_clock(rocks.get(CLOCK)?)?;
         let mut bytes = 0usize;
         for input in inputs {
             let mut seen = BTreeSet::new();
             for row in input.rows {
-                if !row.commit_time.is_zero() && !row.commit_time.is_valid() {
+                if !row.commit_time.is_valid()
+                    && !(row.commit_time.is_zero()
+                        && source == Source::Bootstrap
+                        && row.value.is_some())
+                {
                     return Err(Error::InvalidCommand("invalid HLC commit metadata"));
                 }
                 bytes = bytes
@@ -301,52 +400,66 @@ impl Database {
                 if !seen.insert((row.table, &row.key)) {
                     return Err(Error::InvalidCommand("duplicate external row"));
                 }
-                if rocks.get(&table_key(row.table))?.is_none() {
-                    return Err(Error::UnknownTable(row.table));
-                }
-                let key = data_key(row.table, &row.key);
-                let identity = (row.table, row.key.clone());
-                let (old_value, old_time, old_version) = match shadow.get(&identity) {
-                    Some(prior) => prior.clone(),
-                    None => (
-                        rocks.get(&key)?,
-                        decode_time(rocks.get(&time_key(row.table, &row.key))?)?,
-                        optional_u64(
-                            rocks.get(&version_key(row.table, &row.key))?,
-                            "key generation",
-                        )?,
-                    ),
+                let identity = (row.table, row.key.as_slice());
+                let head =
+                    |v: Version<&[u8]>| (v.generation, v.time, v.value.is_some(), row.matches(v));
+                let (old_version, old_time, present, mut exact) = match shadow.get(&identity) {
+                    Some((prior, generation)) => head(prior.version(*generation)),
+                    None => rocks.inspect(row.table, &row.key, MakoTimestamp::MAX, head)?,
                 };
-                // Archive adopted rows before overwriting them, and retain late
-                // commits without replacing the current version.
-                if old_version != 0 {
-                    crate::history::stage(
-                        &rocks,
-                        &mut history,
-                        &Row {
-                            table: row.table,
-                            key: row.key.clone(),
-                            value: old_value.clone(),
-                            commit_time: old_time,
-                        },
-                    )?;
+                let proposed = row.commit_time.timestamp();
+                let mut historical_match = false;
+                if proposed < old_time.timestamp() {
+                    // Only a previously installed exact version can be a
+                    // successful replay behind the head. It must never be put
+                    // a second time, including within an unflushed batch.
+                    (historical_match, exact) = match earlier.get(&(row.table, &row.key, proposed))
+                    {
+                        Some(prior) => (true, *prior == row),
+                        None => rocks.inspect(row.table, &row.key, proposed, |v| {
+                            (
+                                v.generation != 0 && v.time.timestamp() == proposed,
+                                row.matches(v),
+                            )
+                        })?,
+                    };
                 }
-                crate::history::stage(&rocks, &mut history, row)?;
-                match crate::history_core::install(
-                    old_version != 0,
-                    crate::history::stamp(old_time.timestamp()),
-                    crate::history::stamp(row.commit_time.timestamp()),
-                    row.commit_time == old_time && row.value == old_value,
-                ) {
-                    crate::history_core::Install::Conflict => {
-                        return Err(Error::Corruption(
-                            "equal logical time with different payload".into(),
-                        ))
+                // The gate freezes this head. Exact historical repeats write
+                // nothing and need no reservation. For a first installation,
+                // retain the row and predicate locks across validation and I/O.
+                if matches!(source, Source::Replay | Source::Bootstrap)
+                    && (old_version == 0 || proposed > old_time.timestamp())
+                {
+                    if replay.is_none() {
+                        replay = Some(ReplayGuard::acquire(&self.range)?);
                     }
-                    crate::history_core::Install::HistoryOnly => continue,
-                    crate::history_core::Install::Current => {}
+                    let key = Key::Row(row.table, row.key.clone());
+                    if let Some(meta) = mutex(&self.metadata).get(&key).and_then(Weak::upgrade) {
+                        replay.as_mut().unwrap().lock(meta, old_version)?;
+                    }
                 }
-                let generation = old_version.checked_add(1).ok_or(Error::VersionExhausted)?;
+                match history_core::install(
+                    old_version != 0,
+                    stamp(old_time.timestamp()),
+                    stamp(proposed),
+                    historical_match,
+                    exact,
+                    source != Source::Log,
+                ) {
+                    Install::Conflict => {
+                        return Err(Error::Corruption("conflicting historical version".into()))
+                    }
+                    Install::Repeat => continue,
+                    Install::Stale => return Err(Error::StaleCommitTime),
+                    Install::Current => {}
+                }
+                if source == Source::Bootstrap && old_version != 0 {
+                    return Err(Error::Corruption(
+                        "bootstrap replaced an existing row".into(),
+                    ));
+                }
+                let generation =
+                    history_core::next_generation(old_version).ok_or(Error::VersionExhausted)?;
                 let count = match counts.entry(row.table) {
                     std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                     std::collections::btree_map::Entry::Vacant(e) => e.insert(required_u64(
@@ -355,20 +468,17 @@ impl Database {
                     )?),
                 };
                 *count = count
-                    .checked_add_signed(
-                        i64::from(row.value.is_some()) - i64::from(old_value.is_some()),
-                    )
+                    .checked_add_signed(i64::from(row.value.is_some()) - i64::from(present))
                     .ok_or_else(|| Error::Corruption("table count overflow".into()))?;
-                batch.push((key, row.value.clone()));
-                batch.push((
-                    time_key(row.table, &row.key),
-                    Some(row.commit_time.to_be_bytes().to_vec()),
-                ));
-                batch.push((
-                    version_key(row.table, &row.key),
-                    Some(generation.to_be_bytes().to_vec()),
-                ));
-                shadow.insert(identity, (row.value.clone(), row.commit_time, generation));
+                writes.push(row.version(generation).encode(row.table, &row.key)?);
+                if inputs.len() > 1 {
+                    if let Some((prior, _)) = shadow.insert(identity, (row, generation)) {
+                        earlier.insert(
+                            (prior.table, &prior.key, prior.commit_time.timestamp()),
+                            prior,
+                        );
+                    }
+                }
                 published.push((Key::Row(row.table, row.key.clone()), generation));
                 clock = clock.max(row.commit_time.timestamp());
             }
@@ -386,7 +496,9 @@ impl Database {
                 batch.push((physical, Some(value.clone())));
             }
         }
-        batch.extend(history.into_iter().map(|(key, value)| (key, Some(value))));
+        if batch.is_empty() && writes.is_empty() {
+            return Ok(());
+        }
         let data_generation = if published.is_empty() {
             None
         } else {
@@ -413,7 +525,7 @@ impl Database {
         if fault == crate::ApplyFault::BeforeBatch as u8 {
             return Err(Error::Storage("injected before external batch".into()));
         }
-        rocks.write_batch(&ops)?;
+        rocks.write_rows(&writes, &ops)?;
         #[cfg(feature = "test-hooks")]
         if fault == crate::ApplyFault::AfterBatch as u8 {
             return Err(Error::Storage("injected ambiguous external batch".into()));
@@ -442,57 +554,39 @@ impl Database {
         }
         let (snapshot, _, _) = self.snapshot()?;
         self.ensure_distributed()?;
-        if snapshot.get(&table_key(table))?.is_none() {
-            return Err(Error::UnknownTable(table));
-        }
-        let start = time_key(table, after.unwrap_or_default());
-        let end = if table == u64::MAX {
-            vec![0, 10]
-        } else {
-            time_key(table + 1, b"")
-        };
         let mut rows = Vec::new();
         let mut end_of_table = true;
-        let mut failure = None;
         let mut bytes = 0usize;
-        snapshot.scan(&start, Some(&end), false, usize::MAX, &mut |key, value| {
-            let key = &key[10..];
-            if after.is_some_and(|after| key <= after) {
-                return Ok(true);
-            }
-            if rows.len() == limit {
-                end_of_table = false;
-                return Ok(false);
-            }
-            let commit_time = match decode_time(Some(value.to_vec())) {
-                Ok(t) => t,
-                Err(e) => {
-                    failure = Some(e);
+        snapshot.visit(
+            table,
+            after.unwrap_or_default(),
+            None,
+            false,
+            MakoTimestamp::MAX,
+            |key, version| {
+                if after.is_some_and(|after| key <= after) {
+                    return Ok(true);
+                }
+                let size = key
+                    .len()
+                    .saturating_add(version.value.map_or(0, <[u8]>::len));
+                if rows.len() == limit
+                    || (!rows.is_empty()
+                        && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES)
+                {
+                    end_of_table = false;
                     return Ok(false);
                 }
-            };
-            let row = Row {
-                table,
-                key: key.to_vec(),
-                value: snapshot.get(&data_key(table, key))?,
-                commit_time,
-            };
-            let size = row
-                .key
-                .len()
-                .saturating_add(row.value.as_ref().map_or(0, Vec::len));
-            if !rows.is_empty() && bytes.saturating_add(size) > sto_core::limits::MAX_MESSAGE_BYTES
-            {
-                end_of_table = false;
-                return Ok(false);
-            }
-            bytes = bytes.saturating_add(size);
-            rows.push(row);
-            Ok(true)
-        })?;
-        if let Some(error) = failure {
-            return Err(error);
-        }
+                bytes = bytes.saturating_add(size);
+                rows.push(Row {
+                    table,
+                    key: key.to_vec(),
+                    value: version.value.map(Vec::from),
+                    commit_time: version.time,
+                });
+                Ok(true)
+            },
+        )?;
         Ok((rows, end_of_table))
     }
 }

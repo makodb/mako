@@ -10,7 +10,7 @@ use bincode::Options;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const VERSION: u32 = 2;
 pub const MAX_VOLATILE_PREPARE_BYTES: usize = 128 * 1024 * 1024;
@@ -237,6 +237,7 @@ impl Entry {
                 &self.transaction,
                 p.rows.as_deref().unwrap_or_default(),
                 p.receipt.as_ref(),
+                true,
             )?;
         }
         Ok(())
@@ -286,6 +287,7 @@ fn validate_payload(
     transaction: &Transaction,
     rows: &[Row],
     receipt: Option<&GatewayReceipt>,
+    saved: bool,
 ) -> Result<()> {
     if let Some(receipt) = receipt {
         receipt.validate()?;
@@ -302,14 +304,19 @@ fn validate_payload(
             ));
         }
     }
-    let mut keys = BTreeMap::new();
     for row in rows {
         row.validate()?;
-        if row.commit_time != transaction.commit_time
-            || keys.insert((row.table, &row.key), ()).is_some()
-        {
+        if row.commit_time != transaction.commit_time {
+            return Err(invalid("prepared rows have a different decision timestamp"));
+        }
+    }
+    // Rows are saved and hashed in one order, each once. A retry in another
+    // order is well formed. It conflicts with the saved vote like other rows.
+    if !super::redo::is_sorted(rows) {
+        let mut keys = BTreeSet::new();
+        if saved || !rows.iter().all(|row| keys.insert((row.table, &row.key))) {
             return Err(invalid(
-                "prepared rows have repeated keys or a different decision timestamp",
+                "prepared rows are repeated or not in table and key order",
             ));
         }
     }
@@ -354,7 +361,8 @@ fn checked_change(
     // Payload/schema validation stays at the adapter boundary. All temporal
     // transition policy below is the canonical executable Verus implementation.
     if let Record::Prepare { rows, receipt, .. } = record {
-        validate_payload(owner, transaction, rows, receipt.as_ref())?;
+        let first = prior.is_none_or(|entry| entry.participant.is_none());
+        validate_payload(owner, transaction, rows, receipt.as_ref(), first)?;
     }
     let command = match record {
         Record::Begin(_) => policy::Command::Begin,
