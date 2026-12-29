@@ -2,39 +2,79 @@
 //! catalog and seed checks identical to normal host recovery while inspecting
 //! the committed prefix before opening either native database for writing.
 use crate::{
-    bootstrap_core::{self, Disk, Journal, Step},
-    durable, membership_core::{self, Recovery}, snapshot, Config, HostError, JournalPlacement, StateMachine, LocalConfig, Membership, Position,
+    bootstrap_core::{Journal, Step},
+    durable,
+    membership_core::{self, Recovery},
+    snapshot, Bootstrap, Config, Founding, HostError, JournalPlacement, LocalConfig, Membership,
+    Position, StateMachine,
 };
 use raft_store::{
     journal::{Binding, Inspection},
     RealFs, SavedState,
 };
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 /// The validated checkpoint and committed membership never outlive or
 /// travel separately from the journal lease that authenticated them.
+///
+/// An ID alone cannot authorize a live writer.
+/// ```compile_fail
+/// let _ = raft_host::JournalBinding::fresh(vec![1; 32]);
+/// ```
 pub struct JournalBinding {
     storage: Binding,
     checked: Option<Verified>,
     allocated: Option<crate::NewGroup>,
     pub(crate) step: Step,
+    request: Founding,
+    root: PathBuf,
 }
 
 impl JournalBinding {
-    pub fn fresh(database: Vec<u8>) -> Self {
-        Self {
-            storage: Binding::fresh(database),
+    /// A live writer can create a journal only for selected, marked,
+    /// unapplied data with the same recorded settings.
+    pub fn plan_create(
+        bootstrap: &Bootstrap,
+        directory: &Path,
+        data: &[u8],
+        applied: u64,
+    ) -> io::Result<Self> {
+        bootstrap.require_new_journal(data, applied)?;
+        Ok(Self {
+            storage: Binding::fresh(data.to_vec()),
             checked: None,
-            allocated: None,
+            allocated: bootstrap.saved.allocation(directory),
             step: Step::CreateJournal,
-        }
+            request: bootstrap.request.clone(),
+            root: bootstrap.root.clone(),
+        })
     }
 
-    pub fn fresh_group(database: Vec<u8>, group: crate::NewGroup) -> Self {
-        Self {
-            allocated: Some(group),
-            ..Self::fresh(database)
+    pub(crate) fn check_start(
+        &self,
+        cfg: &Config,
+        placement: &JournalPlacement,
+        direct: bool,
+    ) -> io::Result<()> {
+        let target = Founding::new(
+            cfg,
+            placement,
+            &self.root,
+            self.request.application.clone(),
+            Some(self.request.group),
+        )?;
+        if self.request != target
+            || direct != self.request.direct()
+            || cfg.create != self.creating()
+        {
+            return Err(invalid(
+                "journal startup plan does not match host configuration",
+            ));
         }
+        Ok(())
     }
 
     pub fn database(&self) -> &[u8] {
@@ -56,11 +96,75 @@ impl JournalBinding {
     }
 }
 
+/// An inspection alone has no live-start authority.
+/// ```compile_fail
+/// fn skip(inspection: raft_host::JournalInspection) -> raft_host::JournalBinding {
+///     inspection.into_binding()
+/// }
+/// ```
+/// ```compile_fail
+/// fn ignore_error(inspection: raft_host::JournalInspection, bootstrap: &raft_host::Bootstrap)
+///     -> raft_host::JournalBinding {
+///     let _ = inspection.plan_open(bootstrap, &[1; 32], 42);
+///     inspection.into_binding()
+/// }
+/// ```
 pub struct JournalInspection {
     reader: Inspection,
     verified: Verified,
     same_voters: bool,
+    native: [u8; 32],
+    requested_create: bool,
+}
+
+/// Only a successful decision can produce this value. The live and offline
+/// consumers both take the same retained entries, checkpoint and lease.
+pub struct PlannedJournal {
+    inspection: JournalInspection,
     step: Step,
+    request: Founding,
+    root: PathBuf,
+}
+
+impl std::ops::Deref for PlannedJournal {
+    type Target = JournalInspection;
+    fn deref(&self) -> &Self::Target {
+        &self.inspection
+    }
+}
+
+impl PlannedJournal {
+    /// Reconstruct a stopped application's committed state for enrollment
+    /// without opening either existing store for writing. Only an ordinary
+    /// paired reopen with a covering checkpoint may take this path.
+    pub fn recover_private(&self, machine: &dyn StateMachine) -> Result<Position, HostError> {
+        if self.step != Step::Open
+            || self.checkpoint().is_none()
+            || machine.recovery_position()? != Position::default()
+        {
+            return Err(HostError::Corruption(
+                "enrollment requires a complete pair and an empty private application".into(),
+            ));
+        }
+        self.verified
+            .replay(self.reader.state(), &self.verified.history, machine)
+    }
+
+    pub fn into_inspection(self) -> JournalInspection {
+        self.inspection
+    }
+
+    pub fn into_binding(self) -> JournalBinding {
+        let (storage, verified) = self.inspection.into_parts();
+        JournalBinding {
+            storage,
+            checked: Some(verified),
+            allocated: None,
+            step: self.step,
+            request: self.request,
+            root: self.root,
+        }
+    }
 }
 
 pub(crate) struct Verified {
@@ -77,14 +181,31 @@ pub(crate) fn invalid(reason: impl ToString) -> io::Error {
 }
 
 impl JournalInspection {
-    /// Read-only check before reopening marked data without a selected
-    /// journal. Creation repeats it under the journal lease.
-    pub fn check_allocation(config: &Config, database: &[u8]) -> io::Result<()> {
-        durable::NewGroup::pending(config, Some(database), None).map(drop)
+    /// Reservation follows data selection. Before that point even a valid
+    /// reservation belongs to another creation. Never retire it here.
+    pub fn require_no_allocation(directory: &Path) -> io::Result<()> {
+        match std::fs::symlink_metadata(durable::allocation_path(directory)?) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+            Ok(_) => Err(invalid("pending founder allocation before data selection")),
+        }
     }
 
-    pub fn check_local_allocation(config: &LocalConfig, database: &[u8]) -> io::Result<()> {
-        Self::check_allocation(&config.as_raft(), database)
+    /// Read-only check before reopening marked data without a selected
+    /// journal. Creation repeats it under the journal lease.
+    pub fn check_allocation(config: &Config, bootstrap: &Bootstrap) -> io::Result<()> {
+        if durable::NewGroup::pending(config, Some(&bootstrap.database), None)?
+            .is_some_and(|allocation| allocation.id() != bootstrap.saved.group)
+        {
+            return Err(invalid(
+                "pending founder allocation differs from creation record",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn check_local_allocation(config: &LocalConfig, bootstrap: &Bootstrap) -> io::Result<()> {
+        Self::check_allocation(&config.as_raft(), bootstrap)
     }
 
     pub fn local(
@@ -116,38 +237,49 @@ impl JournalInspection {
                 "log already contains records; reopen without create",
             ));
         }
-        let verified = Verified::read(config, reader.state(), header.expect("resolved journal"))?;
+        let header = header.expect("resolved journal");
+        // Seed addresses can change while a founder is alone. The founding
+        // voter IDs and a joining server's role cannot change mid-creation.
+        let voters = &header.bootstrap.voters;
+        let same_voters = voters.len() == config.peers.len()
+            && voters.iter().all(|v| {
+                config
+                    .peers
+                    .iter()
+                    .any(|p| p == v || (voters.len() == 1 && v.id == config.node && p.id == v.id))
+            });
+        if reader.sequence() == 0 && !same_voters {
+            return Err(invalid("empty journal has a different founding authority"));
+        }
+        let verified = Verified::read(config, reader.state(), header)?;
         if reader.sequence() == 0 {
             durable::NewGroup::pending(config, Some(database), Some(&verified.header))?;
         }
         verified.membership.check_open(config.node)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-        // Seed addresses can change while a founder is alone. The founding
-        // voter IDs and a joining server's role cannot change mid-creation.
-        let voters = &verified.header.bootstrap.voters;
-        let same_voters = voters.len() == config.peers.len()
-            && voters
-                .iter()
-                .all(|v| config.peers.iter().any(|p| p.id == v.id));
         Ok(Self {
             reader,
             verified,
             same_voters,
-            step: Step::Open,
+            native: crate::journal_identity(&config.directory)?,
+            requested_create: config.create,
         })
     }
 
     /// Admit a paired application under both leases. Count the entire retained
     /// range. Looking only at commit would allow an uncommitted suffix through.
     pub fn plan_open(
-        &mut self,
-        marker: bool,
+        self,
+        bootstrap: &Bootstrap,
         data: &[u8],
         applied: u64,
-        direct: bool,
-    ) -> io::Result<()> {
+    ) -> io::Result<PlannedJournal> {
         let header = &self.verified.header;
-        if marker && (!self.same_voters || direct != header.direct_founder()) {
+        let marker = bootstrap.pending;
+        let direct = bootstrap.request.direct();
+        if ((marker || self.verified.membership.index == 0) && !self.same_voters)
+            || (marker && direct != header.direct_founder())
+        {
             return Err(invalid(
                 "interrupted bootstrap has a different founding authority",
             ));
@@ -155,6 +287,9 @@ impl JournalInspection {
         let state = self.reader.state();
         let first = state.entries.first();
         let journal = Journal {
+            group: header.group,
+            native: &self.native,
+            membership: self.verified.membership.index,
             id: self.reader.database(),
             sequence: self.reader.sequence(),
             snapshot: state.snap_index != 0 || state.image.is_some(),
@@ -166,21 +301,28 @@ impl JournalInspection {
             first_term: first.map_or(0, |e| e.0),
             first_noop: first.is_some_and(|e| e.1.as_slice() == [0]),
         };
-        let step = bootstrap_core::decide(Disk {
-            marker,
-            data: Some(data),
-            applied,
-            direct,
-            journal: Some(journal),
-        });
+        let step = bootstrap.decide(self.requested_create, Some(data), applied, Some(journal))?;
         match step {
             Step::AppendFirst | Step::ApplyFirst | Step::Finish | Step::Open => {
-                self.step = step;
-                Ok(())
+                Ok(PlannedJournal {
+                    inspection: self,
+                    step,
+                    request: bootstrap.request.clone(),
+                    root: bootstrap.root.clone(),
+                })
+            }
+            Step::Refuse if bootstrap.saved.group != header.group => {
+                Err(invalid("creation record and journal group ID mismatch"))
+            }
+            Step::Refuse if bootstrap.pin.is_some_and(|pin| pin != self.native) => {
+                Err(invalid("database journal identity mismatch"))
             }
             Step::Refuse if applied > state.hard.commit => {
                 Err(invalid("journal behind the applied data"))
             }
+            Step::Refuse if self.requested_create && !marker => Err(invalid(
+                "database and journal already exist; reopen without create",
+            )),
             _ => Err(invalid(
                 "journal does not match the database bootstrap state",
             )),
@@ -285,14 +427,8 @@ impl JournalInspection {
         Ok((Position { index, term }, entry))
     }
 
-    /// Transfer the validated retained range and its lease to host startup.
-    pub fn into_binding(self) -> JournalBinding {
-        JournalBinding {
-            storage: self.reader.into_binding(),
-            checked: Some(self.verified),
-            allocated: None,
-            step: self.step,
-        }
+    pub(crate) fn into_parts(self) -> (Binding, Verified) {
+        (self.reader.into_binding(), self.verified)
     }
 }
 

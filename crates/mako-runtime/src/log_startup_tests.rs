@@ -26,6 +26,15 @@ fn schema() -> Arc<Schema> {
 
 thread_local! {
     static FAIL_POSITION: Cell<bool> = const { Cell::new(false) };
+    static FAIL_TIMER: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+pub(super) fn timer_start(name: &str) -> Result<()> {
+    if FAIL_TIMER.get() == Some(name) {
+        FAIL_TIMER.take();
+        return Err(storage(format!("injected {name} startup failure")));
+    }
+    Ok(())
 }
 
 pub(super) fn position(actual: api::Result<api::LogPosition>) -> api::Result<api::LogPosition> {
@@ -46,8 +55,13 @@ fn pending_async_creation_resumes_with_create_disabled() {
     use std::{os::unix::process::ExitStatusExt, process::Command};
     const ROOT: &str = "MAKO_PENDING_ASYNC_TEST";
     let open = |root: &Path, create| {
+        let window = if std::env::var_os(ROOT).is_some() {
+            17
+        } else {
+            0
+        };
         RunningNode::start(serde_json::from_value(serde_json::json!({
-            "engine": {"kind":"rocksdb", "directory":root.join("data")},
+            "engine": {"kind":"rocksdb", "directory":root.join("data"), "history":{"window":window}},
             "persistence": {"directory":root, "create":create, "sync_writes":false},
             "owner":0, "nodes":1, "listen":"127.0.0.1:0",
             "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
@@ -104,8 +118,26 @@ fn pending_async_creation_resumes_with_create_disabled() {
         } else {
             assert_eq!(output.status.code(), Some(86), "{point}: {output:?}");
         }
+        if point == "bootstrap.first" {
+            // An alias of just the controller cannot relocate the journal
+            // independently of the stopped data it still points at.
+            let other = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(root.join("data.mako"), other.path().join("data.mako"))
+                .unwrap();
+            let before = (files(root), files(other.path()));
+            let error = open(other.path(), false)
+                .err()
+                .expect("controller alias started another journal");
+            assert_eq!(error.code, ErrorCode::Corruption, "{error}");
+            assert!(error.message.contains("journal"), "{error}");
+            assert_eq!(before, (files(root), files(other.path())));
+        }
     }
-    drop(open(root, false).unwrap());
+    let node = open(root, false).unwrap();
+    let status = node.store.log.history(None).unwrap();
+    assert_eq!(status.window, wire::HistoryWindow::Seconds(0));
+    assert!(status.cutoff.is_zero());
+    drop(node);
     assert!(!root.join("data.mako/ADOPTING").exists());
     std::fs::rename(root.join("log"), root.join("saved")).unwrap();
     assert_eq!(open(root, true).err().unwrap().code, ErrorCode::Corruption);
@@ -322,11 +354,16 @@ fn checkpoint_origin_read_error_after_inspection_is_retryable() {
     let id = state.persistent.database_id().unwrap();
     let placement = JournalPlacement::Local;
     let inspect = || {
-        let mut journal = JournalInspection::local(&cfg, &placement, &id).unwrap();
-        journal.plan_open(false, &id, cut.index, true).unwrap();
-        journal
+        let journal = JournalInspection::local(&cfg, &placement, &id).unwrap();
+        let record = sto_rocksdb::recovery::Creation::load(&dir.path().join("data.mako"))
+            .unwrap()
+            .unwrap();
+        let first = raft_host::Founding::decode(&record.settings).unwrap();
+        let bootstrap =
+            raft_host::Bootstrap::new(dir.path(), &first, &first, &id, false, record.journal);
+        journal.plan_open(&bootstrap, &id, cut.index).unwrap()
     };
-    let open = |journal: JournalInspection| {
+    let open = |journal: raft_host::PlannedJournal| {
         LocalHost::start_bound(
             cfg.clone(),
             state.clone(),
@@ -354,4 +391,936 @@ fn checkpoint_origin_read_error_after_inspection_is_retryable() {
     assert!(matches!(error, HostError::Corruption(_)), "{error:?}");
     fs::rename(&saved, &marker).unwrap();
     assert_eq!(open(inspect()).unwrap().status().applied, cut);
+}
+
+thread_local! {
+    static PAUSE_BEFORE_DRIVER: Cell<Option<(mpsc::SyncSender<()>, mpsc::Receiver<()>)>> =
+        const { Cell::new(None) };
+}
+
+pub(super) fn before_driver() {
+    if let Some((ready, resume)) = PAUSE_BEFORE_DRIVER.take() {
+        ready.send(()).unwrap();
+        resume.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+}
+
+#[test]
+fn cloned_database_can_start_only_one_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = mako_storage_rocksdb::database(dir.path().join("data"), 0, true).unwrap();
+    let start = |name| {
+        let log = LocalLog::new(Duration::from_secs(5)).unwrap();
+        let store = Store::with_engine(0, false, log.clone(), database.clone()).unwrap();
+        log.start_engine(
+            raft_host::LocalConfig {
+                group: 0,
+                initial_state: [0; 32],
+                directory: dir.path().join(name),
+                create: true,
+                sync_writes: true,
+            },
+            &store,
+            schema(),
+            b"rows".to_vec(),
+        )?;
+        Ok::<_, Error>((store, log))
+    };
+    thread::scope(|scope| {
+        let (ready, rx) = mpsc::sync_channel(1);
+        let (resume, wait) = mpsc::sync_channel(1);
+        let opener = scope.spawn(|| {
+            PAUSE_BEFORE_DRIVER.set(Some((ready, wait)));
+            start("a")
+        });
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let other = start("b");
+        resume.send(()).unwrap();
+        let (_store, log) = opener.join().unwrap().unwrap();
+        assert!(log.status().unwrap().is_leader);
+        let error = other.err().expect("second leader on the same database");
+        assert_eq!(error.code, ErrorCode::Busy, "{error}");
+        assert!(!dir.path().join("b").exists());
+        log.shutdown();
+    });
+}
+
+#[cfg(any(feature = "test-hooks", feature = "adoption-test-hooks"))]
+#[test]
+fn volatile_storage_and_async_logging_are_distinct_at_creation() {
+    use crate::node::{Config, RunningNode};
+    const ROOT: &str = "MAKO_VOLATILE_BOOTSTRAP_TEST";
+    let open = |root: &Path, volatile: bool| {
+        let mut cfg: Config = serde_json::from_value(serde_json::json!({
+            "engine":{"kind":"rocksdb","directory":root.join("data")},
+            "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+            "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
+            "volatile":volatile
+        }))
+        .unwrap();
+        if !volatile {
+            cfg.persistence = Some(crate::node::PersistenceConfig {
+                directory: root.to_owned(),
+                create: !root.join("log").exists(),
+                sync_writes: false,
+            });
+        }
+        RunningNode::start(cfg)
+    };
+    if let Some(root) = std::env::var_os(ROOT) {
+        open(
+            Path::new(&root),
+            std::env::var_os("MAKO_TEST_VOLATILE").is_some(),
+        )
+        .unwrap();
+        panic!("missed bootstrap cut");
+    }
+    for volatile in [true, false] {
+        for point in ["marker", "selector"] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            if volatile {
+                cmd.env("MAKO_TEST_VOLATILE", "yes");
+            }
+            let output = cmd
+                .args([
+                    "--exact",
+                    "log::startup::volatile_storage_and_async_logging_are_distinct_at_creation",
+                ])
+                .env(ROOT, root)
+                .env("STO_ROCKS_ADOPTION_CRASH", point)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(86), "{point}: {output:?}");
+            for _ in 0..2 {
+                let e = open(root, !volatile)
+                    .err()
+                    .expect("changed persistence mode");
+                assert_eq!(e.code, ErrorCode::Corruption, "{e}");
+                assert!(e.message.contains("mode"), "{e}");
+                drop(open(root, volatile).unwrap());
+            }
+        }
+    }
+}
+
+thread_local! {
+    static PAUSE_BEFORE_DATA_LOCK: Cell<Option<(mpsc::SyncSender<()>, mpsc::Receiver<()>)>> =
+        const { Cell::new(None) };
+}
+
+pub(super) fn before_data_lock() {
+    if let Some((ready, resume)) = PAUSE_BEFORE_DATA_LOCK.take() {
+        ready.send(()).unwrap();
+        resume.recv_timeout(Duration::from_secs(20)).unwrap();
+    }
+}
+
+type FileInventory = BTreeMap<std::path::PathBuf, (u64, i64, i64, Vec<u8>)>;
+fn files(root: &Path) -> FileInventory {
+    use std::{fs, os::unix::fs::MetadataExt};
+    let mut result = BTreeMap::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        let m = fs::symlink_metadata(&path).unwrap();
+        let bytes = if m.is_dir() {
+            result.extend(files(&path));
+            Vec::new()
+        } else if m.is_symlink() {
+            fs::read_link(&path)
+                .unwrap()
+                .as_os_str()
+                .as_encoded_bytes()
+                .to_vec()
+        } else {
+            fs::read(&path).unwrap()
+        };
+        result.insert(path, (m.ino(), m.ctime(), m.ctime_nsec(), bytes));
+    }
+    result
+}
+
+#[test]
+fn losing_creator_cannot_reopen_a_finished_but_empty_learner() {
+    use crate::node::{Config, RunningNode};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let local = learner(root);
+    let mut cfg: Config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":root.join("data")},
+        "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+        "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
+        "replication":{"directory":root,"create":true,"group":91,"id":2,
+            "listen":local.listen,"address":local.address,
+            "peers":[{"id":1,"address":local.peers[0].address}]}
+    }))
+    .unwrap();
+    let (ready, rx) = mpsc::sync_channel(1);
+    let (resume, wait) = mpsc::sync_channel(1);
+    let loser = cfg.clone();
+    let opener = thread::spawn(move || {
+        PAUSE_BEFORE_DATA_LOCK.set(Some((ready, wait)));
+        RunningNode::start(loser).err()
+    });
+    rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    drop(RunningNode::start(cfg.clone()).unwrap());
+    assert!(root.join("data.mako/CREATED").is_file());
+    let before = files(root);
+    resume.send(()).unwrap();
+    let error = opener
+        .join()
+        .unwrap()
+        .expect("the second creator opened the finished learner");
+    assert_eq!(error.code, ErrorCode::Corruption, "{error}");
+    assert_eq!(files(root), before);
+    cfg.replication.as_mut().unwrap().create = false;
+    drop(RunningNode::start(cfg).unwrap());
+}
+
+#[test]
+fn losing_creator_inspects_the_winners_generation_under_lock() {
+    use crate::{
+        gateway_client::GatewayClient,
+        node::{Config, RunningNode},
+        wire::RouteRequest,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut cfg: Config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":root.join("data")},
+        "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+        "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
+        "persistence":{"directory":root.join("a"),"create":true}
+    }))
+    .unwrap();
+    let mut loser = cfg.clone();
+    loser.warehouses_per_shard = 2;
+    loser.tables[0].warehouse = true;
+    loser.persistence.as_mut().unwrap().directory = root.join("b");
+    let (ready, rx) = mpsc::sync_channel(1);
+    let (resume, wait) = mpsc::sync_channel(1);
+    let opener = thread::spawn(move || {
+        PAUSE_BEFORE_DATA_LOCK.set(Some((ready, wait)));
+        RunningNode::start(loser).err().expect("second journal")
+    });
+    rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    let access = |node: &RunningNode, write| {
+        let mut client =
+            GatewayClient::connect(node.address().into(), Duration::from_secs(10)).unwrap();
+        let target = client
+            .resolve(RouteRequest {
+                table: Some(1),
+                name: None,
+                warehouse: 0,
+                key: b"key".to_vec(),
+            })
+            .unwrap();
+        if write {
+            client.put(target.clone(), b"key", b"winner").unwrap();
+        }
+        assert_eq!(client.get(target, b"key").unwrap().unwrap(), b"winner");
+        assert_eq!(
+            node.store
+                .database
+                .persistent()
+                .unwrap()
+                .table_ids()
+                .unwrap(),
+            [1]
+        );
+    };
+    {
+        let node = RunningNode::start(cfg.clone()).unwrap();
+        access(&node, true);
+    }
+    let before = files(root);
+    resume.send(()).unwrap();
+    let error = opener.join().unwrap();
+    assert_eq!(error.code, ErrorCode::Corruption, "{error}");
+    let after = files(root);
+    for path in before.keys().chain(after.keys()) {
+        assert!(
+            before.get(path) == after.get(path),
+            "lost race changed {}",
+            path.display()
+        );
+    }
+    cfg.persistence.as_mut().unwrap().create = false;
+    access(&RunningNode::start(cfg).unwrap(), false);
+}
+
+// Hold an upgraded Store in the actual replay worker while the opener fails
+// its second bind. Use per-opener hooks so unrelated tests cannot consume them.
+type ListenerHook = Box<dyn FnOnce(&Store)>;
+type ReplayPause = (
+    bool,
+    Arc<AtomicBool>,
+    mpsc::SyncSender<()>,
+    mpsc::Receiver<()>,
+);
+thread_local! {
+    static BEFORE_LISTENER: Cell<Option<ListenerHook>> = const { Cell::new(None) };
+    pub(super) static REPLAY_PAUSE: Cell<Option<ReplayPause>> = const { Cell::new(None) };
+}
+
+pub(crate) fn before_listener(store: &Store) {
+    if let Some(hook) = BEFORE_LISTENER.take() {
+        hook(store);
+    }
+}
+
+pub(super) fn with_store(pause: &mut Option<ReplayPause>, rows: bool) {
+    if pause
+        .as_ref()
+        .is_some_and(|p| p.0 == rows && p.1.load(Ordering::Acquire))
+    {
+        let (_, _, held, release) = pause.take().unwrap();
+        held.send(()).unwrap();
+        release.recv_timeout(Duration::from_secs(30)).unwrap();
+    }
+}
+
+fn fail_second_listener(accelerated: bool) {
+    use crate::{
+        application::tests::{commit_records, transaction},
+        node::{Config, RunningNode},
+    };
+    const WAIT: Duration = Duration::from_secs(20);
+    let dir = tempfile::tempdir().unwrap();
+    let raft = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = raft.local_addr().unwrap().to_string();
+    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = occupied.local_addr().unwrap().to_string();
+    let mut retry: Config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":dir.path().join("data"), "masstree":accelerated},
+        "owner":0, "nodes":1, "workers":1, "gateway_workers":1, "listen":endpoint,
+        "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
+        "replication":{"group":70, "id":1, "listen":address, "directory":dir.path(),
+          "peers":[{"id":1,"address":address,"endpoint":endpoint}], "create":true}
+    }))
+    .unwrap();
+    drop(raft);
+    let cfg = retry.clone();
+    let (held, upgraded) = mpsc::sync_channel(1);
+    let (release, resume) = mpsc::sync_channel(1);
+    let (binding, bind) = mpsc::sync_channel(1);
+    let (done, result) = mpsc::sync_channel(1);
+    let opener = thread::spawn(move || {
+        let armed = Arc::new(AtomicBool::new(false));
+        REPLAY_PAUSE.set(Some((accelerated, armed.clone(), held, resume)));
+        BEFORE_LISTENER.set(Some(Box::new(move |store| {
+            // Submit through Raft directly so apply sees the same command as
+            // a follower without a matching local transaction.
+            let host = store.raft.get().unwrap();
+            let until = Instant::now() + WAIT;
+            let term = loop {
+                let s = host.status();
+                assert!(s.failure.is_none() && Instant::now() < until, "{s:?}");
+                if s.is_leader && s.applied.term == s.term {
+                    break s.term;
+                }
+                thread::sleep(Duration::from_millis(5));
+            };
+            let tx = transaction();
+            let row = redo::Row {
+                table: 1,
+                key: b"held".to_vec(),
+                value: Some(b"saved".to_vec()),
+                commit_time: tx.commit_time,
+            };
+            armed.store(true, Ordering::Release);
+            let stop = if accelerated { 3 } else { 1 };
+            for (i, record) in commit_records(&tx, row).into_iter().enumerate() {
+                let command = JournalCommand {
+                    version: COMMAND_VERSION,
+                    incarnation: 1,
+                    sequence: i as u64 + 1,
+                    stamp: Stamp::at(i as u64 + 1),
+                    operation: Operation::Record(Box::new(record)),
+                };
+                let proposal = host.propose(term, wire::encode(&command).unwrap()).unwrap();
+                if i == stop {
+                    upgraded.recv_timeout(WAIT).expect("no work in replay");
+                    binding.send(()).unwrap();
+                    return;
+                }
+                assert_eq!(proposal.wait(WAIT), ProposalStatus::Applied);
+            }
+        })));
+        done.send(
+            RunningNode::start(cfg)
+                .err()
+                .expect("occupied transaction port"),
+        )
+        .unwrap();
+    });
+    bind.recv_timeout(WAIT + WAIT)
+        .expect("Raft did not reach replay");
+    let early = result.recv_timeout(Duration::from_secs(1));
+    assert!(
+        matches!(early, Err(mpsc::RecvTimeoutError::Timeout)),
+        "opener returned with live replay and store leases: {early:?}"
+    );
+    release.send(()).unwrap();
+    let error = result.recv_timeout(WAIT).expect("startup teardown hung");
+    assert_eq!(error.code, ErrorCode::Transport, "{error}");
+    opener.join().unwrap();
+    drop(occupied);
+    drop(TcpListener::bind(&address).unwrap());
+    retry.replication.as_mut().unwrap().create = false;
+    let node = RunningNode::start(retry).unwrap();
+    assert_eq!(node.address(), endpoint);
+    assert!(node.store.raft.get().unwrap().status().applied.index >= 3);
+}
+
+#[test]
+fn failed_listener_waits_for_replica_table_worker() {
+    fail_second_listener(false);
+}
+
+#[test]
+fn failed_listener_cannot_start_cleanup_before_serving() {
+    use crate::node::{Config, RunningNode};
+    use sto_core::clock::MakoTimestamp;
+    let dir = tempfile::tempdir().unwrap();
+    let config = |create, listen: &str, window: wire::HistoryWindow| -> Config {
+        serde_json::from_value(serde_json::json!({
+            "engine":{"kind":"rocksdb","directory":dir.path().join("data"),"history":{"window":window}},
+            "persistence":{"directory":dir.path(),"create":create,"sync_writes":true},
+            "owner":0,"nodes":1,"listen":listen,
+            "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
+        }))
+        .unwrap()
+    };
+    let (position, clock) = {
+        let node =
+            RunningNode::start(config(true, "127.0.0.1:0", wire::HistoryWindow::KeepAll)).unwrap();
+        let mut worker = node.store.database.worker().unwrap();
+        crate::client::Client::new(
+            node.network.clone(),
+            Default::default(),
+            wire::Stream { node: 0, worker: 1 },
+            0,
+            Duration::from_secs(5),
+        )
+        .unwrap()
+        .run(node.store.clone(), &mut worker, |tx| {
+            tx.mutate_routed(
+                &node.schema,
+                wire::TableKey {
+                    table: 1,
+                    warehouse: 0,
+                },
+                wire::Mutation::Put,
+                b"key",
+                b"value",
+            )
+        })
+        .unwrap();
+        let data = node.store.database.persistent().unwrap();
+        (data.position().unwrap(), data.history_clock().unwrap())
+    };
+    assert!(!clock.is_zero());
+    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = occupied.local_addr().unwrap().to_string();
+    let retry = config(false, &address, wire::HistoryWindow::Seconds(0));
+    BEFORE_LISTENER.set(Some(Box::new(move |store| {
+        let data = store.database.persistent().unwrap();
+        assert!(!data.bootstrap_pending().unwrap());
+        assert_eq!(
+            store.log.history(None).unwrap().window,
+            wire::HistoryWindow::Seconds(0)
+        );
+        // A real poll would propose a cutoff for the row waiting above.
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(data.history_mark(), (MakoTimestamp::ZERO, 0));
+        assert_eq!(data.position().unwrap(), position);
+    })));
+    FAIL_TIMER.set(Some("mako-expiry"));
+    let error = RunningNode::start(retry.clone())
+        .err()
+        .expect("occupied port");
+    assert_eq!(error.code, ErrorCode::Transport, "{error}");
+    assert_eq!(FAIL_TIMER.take(), Some("mako-expiry"));
+    assert!(BEFORE_LISTENER.take().is_none());
+    drop(occupied);
+
+    // The failed opener must release both leases and leave the row for
+    // the successful opener's first collector tick.
+    BEFORE_LISTENER.set(Some(Box::new(move |store| {
+        let data = store.database.persistent().unwrap();
+        assert_eq!(data.position().unwrap(), position);
+        assert_eq!(data.history_mark(), (MakoTimestamp::ZERO, 0));
+    })));
+    let node = RunningNode::start(retry).unwrap();
+    let data = node.store.database.persistent().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while data.history_mark().0 < clock {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(data.position().unwrap().index > position.index);
+}
+
+#[test]
+fn failed_timer_start_releases_the_listener_and_both_leases() {
+    use crate::node::{Config, RunningNode};
+
+    let dir = tempfile::tempdir().unwrap();
+    let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let config = |create| -> Config {
+        serde_json::from_value(serde_json::json!({
+            "engine":{"kind":"rocksdb","directory":dir.path().join("data")},
+            "persistence":{"directory":dir.path(),"create":create,"sync_writes":true},
+            "owner":0,"nodes":1,"listen":address.to_string(),
+            "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
+        })).unwrap()
+    };
+    // The second failure also has a live expiry worker to join.
+    for (create, name) in [(true, "mako-expiry"), (false, "mako-history")] {
+        FAIL_TIMER.set(Some(name));
+        let error = RunningNode::start(config(create)).err().expect("injected failure");
+        assert!(FAIL_TIMER.take().is_none());
+        assert_eq!(error.message, format!("injected {name} startup failure"));
+        drop(TcpListener::bind(address).unwrap());
+    }
+    let mut node = RunningNode::start(config(false)).unwrap();
+    let data = node.store.database.persistent().unwrap();
+    assert!(!data.bootstrap_pending().unwrap());
+    assert_eq!(data.position().unwrap().index, 1);
+    node.shutdown();
+    drop(TcpListener::bind(address).unwrap());
+}
+
+#[test]
+fn group_expiry_failure_leaves_a_complete_publication_and_releases_all_members() {
+    use crate::node::group::{Member, RunningGroup, StoragePlacement};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("group");
+    let start = |create: bool| {
+        let members = [11, 22].map(|id| Member {
+            id,
+            config: serde_json::from_value(serde_json::json!({
+                "engine":{"kind":"rocksdb","directory":root.join(format!("databases/{id}"))},
+                "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+                "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
+                "persistence":{"directory":root,"create":create}
+            }))
+            .unwrap(),
+            placement: StoragePlacement::Local,
+        });
+        RunningGroup::start(members.into(), StoragePlacement::Local)
+    };
+
+    FAIL_TIMER.set(Some("mako-expiry"));
+    let error = start(true).err().expect("injected group expiry failure");
+    assert_eq!(error.message, "injected mako-expiry startup failure");
+    assert!(FAIL_TIMER.take().is_none());
+    assert!(root.join("GROUP").is_file());
+    assert!(!root.join("GROUP.creating").exists());
+    for id in [11, 22] {
+        let member = root.join(format!("databases/{id}.mako"));
+        assert!(member.join("CREATED").is_file());
+        assert!(!member.join("ADOPTING").exists());
+    }
+    for _ in 0..2 {
+        let group = start(false).unwrap();
+        assert!(group.ready());
+        assert_eq!(group.checkpoint().unwrap(), (1, 1));
+    }
+}
+
+#[cfg(feature = "masstree-engine")]
+#[test]
+fn failed_listener_waits_for_masstree_replay() {
+    fail_second_listener(true);
+}
+
+fn learner(root: &Path) -> raft_host::Config {
+    let [local, voter] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let listen = local.local_addr().unwrap().to_string();
+    raft_host::Config {
+        group: 91,
+        node: 2,
+        listen: listen.clone(),
+        address: listen,
+        peers: vec![raft_host::Peer {
+            id: 1,
+            address: voter.local_addr().unwrap().to_string(),
+            endpoint: String::new(),
+        }],
+        directory: root.join("log"),
+        create: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn new_learner_checks_the_actual_rows_in_every_table() {
+    for (deleted, page) in [(true, false), (false, false), (false, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let db = mako_storage_rocksdb::database(root.join("data"), 0, true).unwrap();
+        let application = db.persistent().unwrap();
+        let log = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
+        let store = Store::with_engine(0, false, log.clone(), db).unwrap();
+        let schema = Schema::new(
+            [1, 2]
+                .map(|id| TableSpec {
+                    id,
+                    name: format!("rows{id}"),
+                    kind: Kind::Governed,
+                    warehouse: false,
+                    initial_owner: 0,
+                })
+                .into(),
+            1,
+            0,
+        )
+        .unwrap();
+        let time = crate::application::tests::transaction().commit_time;
+        {
+            let mut worker = store.database.worker().unwrap();
+            for table in [1, 2] {
+                store
+                    .open(
+                        &mut worker,
+                        wire::TableKey {
+                            table,
+                            warehouse: 0,
+                        },
+                        table as u16,
+                    )
+                    .unwrap();
+            }
+            let last = store
+                .table(wire::TableKey {
+                    table: 2,
+                    warehouse: 0,
+                })
+                .unwrap()
+                .tree;
+            if page {
+                application
+                    .bootstrap(&[redo::Row {
+                        table: 2,
+                        key: b"row".to_vec(),
+                        value: Some(b"seed".to_vec()),
+                        commit_time: time,
+                    }])
+                    .unwrap();
+            } else {
+                worker
+                    .replay(
+                        &last,
+                        b"row",
+                        (!deleted).then_some(b"seed".as_slice()),
+                        time,
+                    )
+                    .unwrap();
+            }
+            if deleted {
+                assert!(last.is_empty());
+            }
+        }
+        assert_eq!(application.initial_state_id().unwrap(), [0; 32]);
+        let before = application.page(2, None, 1).unwrap().rows;
+        assert_eq!(before.len(), 1);
+        let error = log
+            .start_engine(learner(root), &store, schema, b"rows".to_vec())
+            .expect_err("new learner accepted a position-zero row");
+        assert!(error.message.contains("empty"), "{error}");
+        assert!(!root.join("log").exists());
+        assert_eq!(application.page(2, None, 1).unwrap().rows, before);
+        assert!(application.bootstrap_pending().unwrap());
+    }
+}
+
+#[cfg(feature = "masstree-engine")]
+#[test]
+fn new_learner_cannot_import_a_nonempty_working_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let log = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
+    let store = Store::with_engine(
+        0,
+        false,
+        log.clone(),
+        mako_storage_masstree::database().unwrap(),
+    )
+    .unwrap();
+    let application = mako_storage_rocksdb::backing(root.join("data"), 0, true).unwrap();
+    {
+        let mut worker = store.database.worker().unwrap();
+        let table = store
+            .open(
+                &mut worker,
+                wire::TableKey {
+                    table: 1,
+                    warehouse: 0,
+                },
+                1,
+            )
+            .unwrap();
+        let mut tx = worker.begin().unwrap();
+        tx.put(&table.tree, b"row", b"value").unwrap();
+        tx.commit().unwrap();
+    }
+    let error = log
+        .start_materialized(
+            learner(root),
+            &store,
+            schema(),
+            b"rows".to_vec(),
+            application.clone(),
+            Default::default(),
+        )
+        .expect_err("learner imported a seed");
+    assert!(error.message.contains("empty"), "{error}");
+    assert!(!root.join("log").exists());
+    if application.table_ids().unwrap().contains(&1) {
+        assert!(application.page(1, None, 1).unwrap().rows.is_empty());
+    }
+}
+
+#[test]
+fn populated_volatile_store_stays_out_of_async_learner_bootstrap() {
+    use crate::node::{Config, RunningNode};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut cfg: Config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":root.join("data")},
+        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
+        "initial":[{"table":1,"key":[1],"value":[2]}],"volatile":true
+    }))
+    .unwrap();
+    drop(RunningNode::start(cfg.clone()).unwrap());
+    cfg.initial.clear();
+    let mut changed = cfg.clone();
+    changed.volatile = false;
+    let log = learner(root);
+    changed.replication = Some(crate::node::ReplicaConfig {
+        promotion: Default::default(),
+        group: log.group,
+        id: log.node,
+        listen: log.listen,
+        address: Some(log.address),
+        peers: vec![crate::node::ReplicaPeer {
+            id: 1,
+            address: log.peers[0].address.clone(),
+            endpoint: "127.0.0.1:1".into(),
+        }],
+        directory: root.to_owned(),
+        create: false,
+        sync_writes: false,
+    });
+    let error = RunningNode::start(changed)
+        .err()
+        .expect("learner accepted volatile rows");
+    assert!(error.message.contains("mode"), "{error}");
+    assert!(!root.join("log").exists());
+    let node = RunningNode::start(cfg).unwrap();
+    let db = node.store.database.persistent().unwrap();
+    assert_eq!(db.page(1, None, 1).unwrap().rows[0].value, Some(vec![2]));
+}
+
+#[test]
+fn plain_reopen_cannot_enroll_a_just_created_unbound_engine() {
+    for separate in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data");
+        let journal = dir.path().join("log");
+        let log = LocalLog::new(Duration::from_secs(5)).unwrap();
+        let engine = if separate {
+            dir.path().join("engine")
+        } else {
+            path.clone()
+        };
+        let store = Store::with_engine(
+            0,
+            false,
+            log.clone(),
+            mako_storage_rocksdb::database(engine, 0, true).unwrap(),
+        )
+        .unwrap();
+        let backing = separate.then(|| mako_storage_rocksdb::backing(&path, 0, true).unwrap());
+        let marker = sto_rocksdb::control_path(&path).join("ADOPTING");
+        let initial = std::fs::read(&marker).unwrap();
+        let start = |create| {
+            let config = raft_host::LocalConfig {
+                group: 77,
+                initial_state: [0; 32],
+                directory: journal.clone(),
+                create,
+                sync_writes: true,
+            };
+            match &backing {
+                Some(data) => log.start_materialized(
+                    config,
+                    &store,
+                    schema(),
+                    b"rows".to_vec(),
+                    data.clone(),
+                    Default::default(),
+                ),
+                None => log.start_engine(config, &store, schema(), b"rows".to_vec()),
+            }
+        };
+        let error = start(false).expect_err("unbound engine invented permission to create");
+        assert!(error.message.contains("explicit"), "{error}");
+        assert!(!journal.exists() && !dir.path().join(".log.lock").exists());
+        assert_eq!(std::fs::read(&marker).unwrap(), initial);
+        let allocation = dir.path().join(".log.allocating");
+        std::fs::write(&allocation, [42; 40]).unwrap();
+        let error = start(true).expect_err("foreign founder allocation");
+        assert_eq!(error.code, ErrorCode::Corruption, "{error}");
+        assert_eq!(std::fs::read(&marker).unwrap(), initial);
+        assert!(!journal.exists() && !dir.path().join(".log.lock").exists());
+        std::fs::remove_file(allocation).unwrap();
+        start(true).unwrap();
+        assert!(!marker.exists() && journal.join("base/CURRENT").is_file());
+        log.shutdown();
+    }
+}
+
+#[test]
+fn unknown_and_oversized_stored_table_ids_are_damage() {
+    let mut errors = Vec::new();
+    for extra in [2, 65536] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data");
+        let open = |create| {
+            crate::node::RunningNode::start(serde_json::from_value(serde_json::json!({
+            "engine": {"kind":"rocksdb", "directory":path},
+            "persistence": {"directory":dir.path(), "create":create, "sync_writes":true},
+            "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+            "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
+        })).unwrap())
+        };
+        drop(open(true).unwrap());
+        let db = sto_rocksdb::Database::open_distributed(&path, 0, true).unwrap();
+        db.distributed_table(extra).unwrap();
+        drop(db);
+        let error = open(false).err().expect("unexpected catalog admitted");
+        errors.push((extra, error.code, error.message));
+    }
+    assert!(
+        errors
+            .iter()
+            .all(|(id, code, message)| *code == ErrorCode::Corruption
+                && message.contains(&id.to_string())),
+        "{errors:?}"
+    );
+}
+
+#[cfg(any(feature = "test-hooks", feature = "adoption-test-hooks"))]
+#[test]
+fn losing_creator_cannot_claim_a_member_of_a_new_group() {
+    use crate::node::{
+        group::{Member, RunningGroup, StoragePlacement},
+        Config, RunningNode,
+    };
+    use std::{fs, process::Command};
+    const ROOT: &str = "MAKO_LATE_GROUP_INTENT";
+    let config = |root: &Path| -> Config {
+        serde_json::from_value(serde_json::json!({
+            "engine":{"kind":"rocksdb","directory":root.join("databases/11")},
+            "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+            "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
+            "persistence":{"directory":root,"create":true}
+        }))
+        .unwrap()
+    };
+    let start = |config| {
+        RunningGroup::start(
+            vec![Member {
+                id: 11,
+                config,
+                placement: StoragePlacement::Local,
+            }],
+            StoragePlacement::Local,
+        )
+    };
+    if let Some(path) = std::env::var_os(ROOT) {
+        start(config(Path::new(&path))).unwrap();
+        panic!("missed group intent rename");
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("group");
+    let mut single = config(&root);
+    let other = directory.path().join("single");
+    single.persistence.as_mut().unwrap().directory = other.clone();
+    let (ready, rx) = mpsc::sync_channel(1);
+    let (resume, wait) = mpsc::sync_channel(1);
+    let opener = thread::spawn(move || {
+        PAUSE_BEFORE_DATA_LOCK.set(Some((ready, wait)));
+        RunningNode::start(single).err()
+    });
+    rx.recv_timeout(Duration::from_secs(20)).unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "log::startup::losing_creator_cannot_claim_a_member_of_a_new_group",
+        ])
+        .env(ROOT, &root)
+        .env("STO_ROCKS_ADOPTION_CRASH", "intent-renamed")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(86), "{out:?}");
+    let before = fs::read(root.join("GROUP.creating")).unwrap();
+    resume.send(()).unwrap();
+    let error = opener.join().unwrap().expect("stole a reserved member");
+    assert_eq!(error.code, ErrorCode::Corruption, "{error}");
+    assert_eq!(fs::read(root.join("GROUP.creating")).unwrap(), before);
+    assert!(!other.exists() && !root.join("databases").exists());
+    let mut retry = config(&root);
+    retry.persistence.as_mut().unwrap().create = false;
+    let group = start(retry).unwrap();
+    assert!(group.ready());
+}
+
+#[test]
+fn opaque_engine_label_cannot_hide_changed_logical_table_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = |create, table_id| {
+        let log = LocalLog::new(Duration::from_secs(5)).unwrap();
+        let engine = mako_storage_rocksdb::database(dir.path().join("data"), 0, true).unwrap();
+        let store = Store::with_engine(0, false, log.clone(), engine).unwrap();
+        let mut specs = schema().table_specs();
+        specs[0].id = table_id;
+        let tables = Schema::new(specs, 1, 0).unwrap();
+        let mut loader = store.database.worker().unwrap();
+        store
+            .open(
+                &mut loader,
+                wire::TableKey {
+                    table: table_id,
+                    warehouse: 0,
+                },
+                1,
+            )
+            .unwrap();
+        drop(loader);
+        log.start_engine(
+            raft_host::LocalConfig {
+                group: 0,
+                initial_state: [0; 32],
+                directory: dir.path().join("log"),
+                create,
+                sync_writes: true,
+            },
+            &store,
+            tables,
+            b"same application".to_vec(),
+        )?;
+        log.shutdown();
+        Ok::<(), Error>(())
+    };
+    open(true, 1).unwrap();
+    let err = open(false, 2).expect_err("opaque label replaced logical schema");
+    assert_eq!(err.code, ErrorCode::Corruption);
+    assert!(err.message.contains("schema"), "{err}");
+    open(false, 1).unwrap();
 }

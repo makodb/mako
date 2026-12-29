@@ -16,7 +16,7 @@ use std::{
 };
 
 const MANIFEST: &str = "MAKO-GROUP-CHECKPOINT";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct Cut {
@@ -451,7 +451,7 @@ mod tests {
                 .gate
                 .lock()
                 .pending
-                .insert((1, sequence), body.clone());
+                .insert((1, sequence), (position(sequence).term, body.clone()));
             source
                 .apply(position(sequence), Some(&envelope(id, &body)))
                 .unwrap();
@@ -461,7 +461,7 @@ mod tests {
         let (target, _target_stores) = open(&root.path().join("target"));
         // A lost waiter on the old leader can also be overtaken by a
         // snapshot, with no per-command apply to release the Prepare.
-        let pending = wire::encode(&JournalCommand {
+        let pending = (position(3).term, wire::encode(&JournalCommand {
             version: COMMAND_VERSION,
             incarnation: 1,
             sequence: 3,
@@ -471,7 +471,7 @@ mod tests {
             },
             operation: Operation::Record(Box::new(prepare.clone())),
         })
-        .unwrap();
+        .unwrap());
         let state = &target.states[&7];
         {
             let mut gate = state.gate.lock();

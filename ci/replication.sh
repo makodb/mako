@@ -35,6 +35,18 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
 cmake --build "$build_dir" --parallel "$CARGO_BUILD_JOBS" \
     --target rust_runtime_tests rocks_runtime_audit 2>&1 | tee "$build_dir/runtime.log"
 
+# Exercise leader replacement and quorum loss with admission paused. Keep
+# test-only hooks out of the ordinary runtime build and dependency audit.
+python3 scripts/run_native_rust_tests.py --manifest "$root/crates/Cargo.toml" \
+    --package mako-runtime --features logging,rocksdb-engine,test-hooks --test rocks_replication \
+    --case contract::sessions::an_old_leader_can_apply_a_foreign_record_during_a_gateway_retry \
+    --case contract::sessions::an_old_leader_can_apply_a_foreign_record_during_orphan_completion \
+    --case contract::sessions::a_gateway_reservation_cannot_return_a_saved_group_reply_without_a_quorum \
+    --case contract::sessions::unknown_prepare_releases_its_bytes_only_after_durable_replacement \
+    --case contract::sessions::a_foreign_close_cannot_retire_a_participant_which_still_owns_rows \
+    --case contract::sessions::a_leader_which_is_replaced_during_session_work_stays_usable \
+    2>&1 | tee "$build_dir/session-hooks.log"
+
 # Small correctness workload for the leaf executable, outside performance CI.
 python3 examples/run_native.py tpcc --build "$build_dir" --engine rocksdb \
     --shards 2 --workers 2 --count 30 --seconds 30 2>&1 | tee "$build_dir/workload.log"

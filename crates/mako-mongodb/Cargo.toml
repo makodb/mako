@@ -10,6 +10,11 @@ description = "MongoDB 8.0 client protocol and document operations over Mako"
 [features]
 # Explicit opt-in for external test harnesses. Never selected by the server.
 test-memory = []
+adoption-test-hooks = ["sto-rocksdb/test-hooks"]
+
+[[test]]
+name = "raft_startup"
+required-features = ["adoption-test-hooks"]
 
 [[example]]
 name = "contract_memory"

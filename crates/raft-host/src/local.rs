@@ -25,7 +25,7 @@ pub struct LocalConfig {
     pub sync_writes: bool,
 }
 impl LocalConfig {
-    pub(crate) fn as_raft(&self) -> Config {
+    pub fn as_raft(&self) -> Config {
         Config {
             group: 0,
             namespace: Some(self.group),
@@ -66,7 +66,7 @@ impl Worker {
             if inner.status.read().log.due() {
                 let _ = notify.try_send(());
             }
-            Some(std::thread::Builder::new().name("mako-checkpoint".into()).spawn(move || {
+            Some(crate::runtime::spawn_worker("mako-checkpoint".into(), move || {
                 while rx.recv().is_ok() {
                     let mut delay = Duration::from_millis(250);
                     while !closed.load(Ordering::Acquire) && inner.raft.get().is_none() {
@@ -90,7 +90,7 @@ impl Worker {
                         break;
                     }
                 }
-            }).map_err(|e| HostError::Unavailable(e.to_string()))?)
+            }).map_err(|e| HostError::Storage(format!("spawn checkpoint worker: {e}")))?)
         };
         Ok(Arc::new(Self { notify, stop, thread: Mutex::new(handle) }))
     }
@@ -170,6 +170,9 @@ impl LocalHost {
         {
             return Err(HostError::Unavailable("expected a single founding voter".into()));
         }
+        if let Some(plan) = &binding {
+            plan.check_start(&cfg, placement, true)?;
+        }
         let step = binding.as_ref().map(|b| b.step);
         let mut opened = Opened::start(&cfg, placement, binding)?;
         cfg.group = opened.checked.header.group;
@@ -211,7 +214,7 @@ impl LocalHost {
                 .checked
                 .replay(&opened.log.journal.state, &opened.checked.history, &*machine)?;
             crate::runtime::crash_point(&cfg, "bootstrap.applied");
-            machine.complete_bootstrap()?;
+            machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?;
             Some(applied)
         } else {
             None

@@ -569,6 +569,23 @@ fn shard_endpoint(
         ),
     ))
 }
+fn data_endpoint(
+    client: &Client<'_>,
+    owner: u32,
+    address: &Option<String>,
+) -> Result<String, Failure> {
+    if let Some(address) = address {
+        profiles::endpoint(address)?;
+        return Ok(address.clone());
+    }
+    let registry = client.registry()?;
+    let shard = registry
+        .shards
+        .get(&owner)
+        .ok_or_else(|| rejected("unknown shard"))?;
+    Ok(shard_endpoint(client, shard)?.0)
+}
+
 fn health(client: &Client<'_>, shards: bool) -> Result<Value, Failure> {
     let mut data = status(client)?;
     let observations = data["endpoints"].as_array().expect("status array");
@@ -656,7 +673,7 @@ fn routes(client: &Client<'_>, table: Option<&str>, key: Option<&str>) -> Result
 pub fn local(cli: &Cli, command: &Command) -> Option<Result<Value, Failure>> {
     match command {
         Command::Cluster(Cluster::Capabilities) => Some(Ok(
-            json!({"version":env!("CARGO_PKG_VERSION"),"admin_schema_version":1,"features":["manager_status","manager_metrics","health","catalog","routing","shard_lifecycle","replica_membership","migration","durable_receipts","checkpoint","profiles","scripts","watch","completion"],"unsupported":["SQL","authentication/RBAC/TLS","online_server_config","portable_remote_backup_restore","forced_transaction_cancellation"],"row_api":"mako_client JSONL or mako-rocksdb Rust API","checkpoint":"local recovery compaction; not a portable backup"}),
+            json!({"version":env!("CARGO_PKG_VERSION"),"admin_schema_version":1,"features":["manager_status","manager_metrics","health","catalog","routing","shard_lifecycle","replica_membership","migration","durable_receipts","checkpoint","history","profiles","scripts","watch","completion"],"unsupported":["SQL","authentication/RBAC/TLS","online_server_config","portable_remote_backup_restore","forced_transaction_cancellation"],"row_api":"mako_client JSONL or mako-rocksdb Rust API","checkpoint":"local recovery compaction; not a portable backup"}),
         )),
         Command::Config(command) => Some(config(cli, command)),
         _ => None,
@@ -1001,21 +1018,60 @@ pub fn run(client: &Client<'_>, cli: &Cli, command: &Command) -> Result<Value, F
             client.call(manager::CHECKPOINT, vec![], true)?;
             Ok(json!({"kind":"manager","completed":true,"portable_backup":false}))
         }
-        Command::Checkpoint(Checkpoint::Shard { owner, address }) => {
-            let address = if let Some(address) = address {
-                profiles::endpoint(address)?;
-                address.clone()
-            } else {
-                let registry = client.registry()?;
-                shard_endpoint(
-                    client,
-                    registry
-                        .shards
-                        .get(owner)
-                        .ok_or_else(|| rejected("unknown shard"))?,
-                )?
-                .0
+        Command::History(history) => {
+            let (owner, address, change) = match history {
+                History::Status { owner, address } => (*owner, address, None),
+                History::Set {
+                    owner,
+                    address,
+                    window,
+                    max_snapshot_age_seconds,
+                } => {
+                    let options = wire::HistoryOptions {
+                        window: *window,
+                        max_snapshot_age_seconds: *max_snapshot_age_seconds,
+                    };
+                    if options == Default::default() {
+                        return Err(Failure::usage(
+                            "specify --window or --max-snapshot-age-seconds",
+                        ));
+                    }
+                    options.validate(false).map_err(Failure::usage)?;
+                    (*owner, address, Some(options))
+                }
             };
+            let address = data_endpoint(client, owner, address)?;
+            let reply = client
+                .direct(&address, Message::History { owner, change })
+                .map_err(|e| {
+                    if change.is_some() {
+                        Failure::unknown(e.message)
+                    } else {
+                        e
+                    }
+                })?;
+            match reply {
+                Reply::History {
+                    owner: actual,
+                    status,
+                } if actual == owner => {
+                    let status = status?;
+                    let mut data = value(status)?;
+                    data["cutoff"] = json!(as_hex(&status.cutoff.to_be_bytes()));
+                    data["oldest_snapshot"] =
+                        json!(status.oldest_snapshot.map(|t| as_hex(&t.to_be_bytes())));
+                    data["oldest_unfinished"] =
+                        json!(status.oldest_unfinished.map(|t| as_hex(&t.to_be_bytes())));
+                    data["owner"] = json!(owner);
+                    data["endpoint"] = json!(address);
+                    Ok(data)
+                }
+                Reply::Error(e) => Err(e.into()),
+                _ => Err(Failure::unknown("unexpected history reply")),
+            }
+        }
+        Command::Checkpoint(Checkpoint::Shard { owner, address }) => {
+            let address = data_endpoint(client, *owner, address)?;
             match client
                 .direct(&address, Message::Checkpoint { owner: *owner })
                 .map_err(|e| Failure::unknown(e.message))?

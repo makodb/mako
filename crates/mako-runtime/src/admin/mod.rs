@@ -8,7 +8,7 @@ mod profiles;
 mod shell;
 #[cfg(test)]
 mod tests;
-use args::{Checkpoint, Cli, Command, Format, Migration, Replica, Request, Shard};
+use args::{Checkpoint, Cli, Command, Format, History, Migration, Replica, Request, Shard};
 use clap::{CommandFactory, Parser};
 use serde_json::Value;
 use std::{
@@ -154,7 +154,15 @@ fn once(
         Command::Checkpoint(Checkpoint::Shard {
             address: Some(_),
             ..
-        })
+        }) | Command::History(
+            History::Set {
+                address: Some(_),
+                ..
+            } | History::Status {
+                address: Some(_),
+                ..
+            }
+        )
     ) && cli.cluster.is_none()
         && cli.context.is_none()
         && cli.endpoints.is_empty()

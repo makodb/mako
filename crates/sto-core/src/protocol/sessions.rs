@@ -182,7 +182,7 @@ impl Stamp {
     }
 }
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Book {
     // Derived from the database schema on open, never from a client ID.
     #[serde(skip)]

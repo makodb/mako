@@ -3,7 +3,7 @@
 use super::*;
 use crate::node::group::Publication;
 use ownership::{corrupt, data_error, journal_error};
-use raft_host::{HostError, JournalBinding};
+use raft_host::{Bootstrap, HostError, JournalBinding, PlannedJournal};
 use sto_rocksdb::recovery::Inspection;
 
 mod checkpoint;
@@ -48,7 +48,7 @@ struct Machine {
 }
 
 impl StateMachine for Machine {
-    fn complete_bootstrap(&self) -> std::result::Result<(), HostError> {
+    fn complete_bootstrap(&self, journal: [u8; 32]) -> std::result::Result<(), HostError> {
         let (mut publication, ids) = self
             .publication
             .lock()
@@ -60,12 +60,12 @@ impl StateMachine for Machine {
             state.flush().map_err(ownership::application_error)?;
         }
         publication
-            .seal(&ids)
+            .seal(&ids, journal)
             .map_err(ownership::application_error)?;
         for state in self.states.values() {
             state
                 .persistent
-                .complete_bootstrap()
+                .complete_bootstrap(journal)
                 .map_err(engine)
                 .map_err(ownership::application_error)?;
         }
@@ -212,18 +212,26 @@ pub(crate) struct Catalog {
     pub digest: [u8; 32],
 }
 
-fn binding(ids: &DatabaseIds) -> Result<Vec<u8>> {
+pub(crate) fn binding(ids: &DatabaseIds) -> Result<Vec<u8>> {
     wire::encode(&(TAG, ids))
+}
+
+pub(crate) fn initial_state(mode: &Mode, catalog: [u8; 32]) -> [u8; 32] {
+    if ownership::joining(mode) {
+        [0; 32]
+    } else {
+        catalog
+    }
 }
 
 /// Before a journal exists, every selected member must still be at zero
 /// and must belong to the catalog in the durable creation intent.
 pub(crate) fn check_unbound(
-    mode: &Mode,
+    bootstrap: &Bootstrap,
     data: &Inspection,
     catalog: [u8; 32],
     id: u64,
-    local: &[u8; 32],
+    ids: &DatabaseIds,
 ) -> Result<()> {
     let view = &data.evidence;
     let expected = wire::encode(&(TAG, catalog, id))?;
@@ -232,15 +240,17 @@ pub(crate) fn check_unbound(
         .map_err(data_error)?
         .is_some_and(|v| v != expected)
         || view.initial_state_id().map_err(data_error)? != [0; 32]
+        || view.has_rows().map_err(data_error)?
+        || view.pending_import().map_err(data_error)?.is_some()
     {
         return Err(corrupt(format!("database {id} group identity mismatch")));
     }
-    ownership::require_new_journal(
-        mode,
-        data.bootstrap_pending().map_err(data_error)?,
-        local,
-        ownership::Head::read(view)?.position.index,
-    )
+    if !data.bootstrap_pending().map_err(data_error)? {
+        return Err(corrupt("missing group member creation marker"));
+    }
+    bootstrap
+        .require_new_journal(&binding(ids)?, ownership::Head::read(view)?.position.index)
+        .map_err(journal_error)
 }
 
 pub(crate) fn inspect(
@@ -252,8 +262,8 @@ pub(crate) fn inspect(
     }: Catalog,
     ids: &DatabaseIds,
     data: &BTreeMap<u64, Inspection>,
-    pending: bool,
-) -> Result<JournalBinding> {
+    bootstrap: &Bootstrap,
+) -> Result<PlannedJournal> {
     let mut applied = BTreeMap::new();
     for (&id, db) in data {
         let view = &db.evidence;
@@ -267,7 +277,15 @@ pub(crate) fn inspect(
         {
             return Err(corrupt(format!("database {id} group identity mismatch")));
         }
-        applied.insert(id, ownership::Head::read(view)?.position);
+        let head = ownership::Head::read(view)?.position;
+        if view.pending_import().map_err(data_error)?.is_some()
+            || (head.index == 0 && view.has_rows().map_err(data_error)?)
+        {
+            return Err(corrupt(format!(
+                "database {id} has rows before its first log position"
+            )));
+        }
+        applied.insert(id, head);
     }
     // The catalog is a schema commitment, not evidence of existing rows.
     // An empty group learner can stop on either side of its first image.
@@ -276,7 +294,7 @@ pub(crate) fn inspect(
     // Only the lowest member records the initial no-op. Verify the exact
     // routed positions and receipts for every member below, even during resume.
     let position = applied.values().map(|p| p.index).max().unwrap_or(0);
-    let log = ownership::inspect_pair(mode, placement, seed, &binding(ids)?, pending, position)?;
+    let log = ownership::inspect_pair(mode, placement, seed, &binding(ids)?, bootstrap, position)?;
     if log.group() != group {
         return Err(corrupt("group ID differs from journal"));
     }
@@ -326,7 +344,7 @@ pub(crate) fn inspect(
             )));
         }
     }
-    Ok(log.into_binding())
+    Ok(log)
 }
 
 fn prepare(
@@ -337,7 +355,13 @@ fn prepare(
     let mut states = BTreeMap::new();
     let fault = Arc::new(AtomicBool::new(false));
     for (&id, app) in applications {
-        if app.persistent.initial_state_id().map_err(engine)? != [0; 32] {
+        if !app.persistent.durable() {
+            return Err(storage("database groups require synchronous storage"));
+        }
+        if app.persistent.initial_state_id().map_err(engine)? != [0; 32]
+            || (app.persistent.position().map_err(engine)?.index == 0
+                && app.persistent.has_rows().map_err(engine)?)
+        {
             return Err(storage("database groups cannot adopt preloaded data"));
         }
         let state = State::prepare(
@@ -346,7 +370,7 @@ fn prepare(
             wire::encode(&(TAG, catalog, id))?,
             app.persistent.clone(),
             MaterializationOptions::default(),
-            true,
+            false,
             fault.clone(),
         )?;
         states.insert(id, state);
@@ -368,8 +392,8 @@ pub(crate) fn start(
     journal: &JournalPlacement,
     catalog: [u8; 32],
     applications: &BTreeMap<u64, Application>,
-    checked: Option<JournalBinding>,
-    allocated: Option<raft_host::NewGroup>,
+    checked: Option<PlannedJournal>,
+    bootstrap: Bootstrap,
     publication: Option<Publication>,
 ) -> Result<()> {
     let ids = applications
@@ -377,8 +401,8 @@ pub(crate) fn start(
         .map(|(&id, app)| Ok((id, app.persistent.database_id().map_err(engine)?)))
         .collect::<Result<DatabaseIds>>()?;
     let expected = binding(&ids)?;
-    let seed = if checked.is_none() && ownership::joining(&config) {
-        [0; 32]
+    let seed = if checked.is_none() {
+        initial_state(&config, catalog)
     } else {
         catalog
     };
@@ -386,23 +410,25 @@ pub(crate) fn start(
         None => {
             for app in applications.values() {
                 let data = &app.persistent;
-                ownership::require_new_journal(
-                    &config,
-                    data.bootstrap_pending().map_err(engine)?,
-                    &expected,
-                    data.position().map_err(engine)?.index,
-                )?;
+                if !data.bootstrap_pending().map_err(engine)? {
+                    return Err(corrupt("missing group member creation marker"));
+                }
+                bootstrap
+                    .require_new_journal(&expected, data.position().map_err(engine)?.index)
+                    .map_err(journal_error)?;
             }
-            match allocated {
-                Some(group) => JournalBinding::fresh_group(expected, group),
-                None => JournalBinding::fresh(expected),
-            }
+            JournalBinding::plan_create(&bootstrap, ownership::settings(&config).0, &expected, 0)
+                .map_err(journal_error)?
         }
-        Some(b) if b.database() == expected => b,
-        Some(_) => return Err(corrupt("group journal database IDs changed during open")),
+        Some(checked) => {
+            let plan = checked.into_binding();
+            if plan.database() != expected {
+                return Err(corrupt("group journal database IDs changed during open"));
+            }
+            plan
+        }
     };
     let machine = prepare(catalog, applications, publication.map(|p| (p, ids)))?;
-    let expiry = session::Timer::start(applications.values().map(|app| &app.handle.store.log))?;
     let (host, group) = Driver::start(config, seed, machine.clone(), journal, binding)?;
     let result = applications.iter().try_for_each(|(&id, app)| {
         if let Some(raft) = host.raft() {
@@ -428,12 +454,24 @@ pub(crate) fn start(
                 group,
                 scope: Scope::Database(id),
                 flusher: Mutex::new(flusher),
-                expiry: Mutex::new(Some(expiry.clone())),
+                expiry: Mutex::new(None),
             })
             .map_err(|_| storage("database log already started"))
+    }).and_then(|()| {
+        // Driver::start seals every member and publishes GROUP before
+        // any expiry work can acquire a binding to the shared journal.
+        let timer = session::Timer::start(applications.values().map(|app| &app.handle.store.log))?;
+        for app in applications.values() {
+            let binding = app.log.binding.get().expect("all group members bound");
+            *binding.expiry.lock() = Some(timer.clone());
+        }
+        Ok(())
     });
     if result.is_err() {
         host.shutdown();
+        for app in applications.values() {
+            app.log.shutdown();
+        }
     }
     result
 }
@@ -449,6 +487,7 @@ pub(crate) fn rebuild_dirty(
     root: &Path,
     members: BTreeMap<u64, crate::node::group::Member>,
     ids: DatabaseIds,
+    bootstrap: &Bootstrap,
 ) -> Result<(u64, u64)> {
     use crate::node::{group::StoragePlacement, EngineConfig};
     use raft_host::offline;
@@ -480,13 +519,14 @@ pub(crate) fn rebuild_dirty(
         catalog,
         &ids,
         &clean,
-        false,
+        bootstrap,
     )?;
     let mode = match config {
         Mode::Local(c) => offline::Mode::Local(c),
         Mode::Raft(c) => offline::Mode::Replicated(c),
     };
-    let log = offline::Log::open_bound(mode, journal, Some(checked)).map_err(journal_error)?;
+    let log = offline::Log::open_bound(mode, journal, Some(checked.into_inspection()))
+        .map_err(journal_error)?;
 
     let stage = rebuild::Stage::new(root)?;
     let network = Arc::new(crate::rpc::Network::default());
@@ -495,6 +535,7 @@ pub(crate) fn rebuild_dirty(
         member.config.engine = EngineConfig::RocksDb {
             directory: stage.0.join(id.to_string()),
             masstree: false,
+            history: Default::default(),
         };
         member.placement = StoragePlacement::Local;
         let db = sto_rocksdb::Database::create_for_rebuild(
@@ -506,7 +547,7 @@ pub(crate) fn rebuild_dirty(
         .map_err(data_error)?;
         applications.insert(
             id,
-            member.open(network.clone(), &JournalPlacement::Local, Some(db))?,
+            member.open(network.clone(), &JournalPlacement::Local, db)?,
         );
     }
     let machine = prepare(catalog.digest, &applications, None)?;

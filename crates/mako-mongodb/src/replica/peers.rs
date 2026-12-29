@@ -1,10 +1,9 @@
 //! A development replica group has a fixed mapping from MongoDB member
 //! numbers to client and Mako Raft listeners. Raft traffic is loopback-only.
-use crate::storage::Store;
+use crate::storage::{backend::raft::Enrollment, Store};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -90,48 +89,41 @@ impl Peers {
         })
     }
 
-    fn identity(&self, path: &Path, name: &str) -> io::Result<u64> {
-        let manifest = path.join("MAKO_REPLICA");
+    fn identity(&self, path: &Path, name: &str) -> sto_rocksdb::Result<Enrollment> {
         let mut members = format!("mako-mongodb/1\n{name}\n");
         for (host, raft) in self.hosts.iter().zip(&self.endpoints) {
             members.push_str(&format!("{host}@{raft}\n"));
         }
         let identity = format!("{}\n{members}", self.local);
-        let number = match self.bootstrap {
-            Some(number) => {
-                fs::create_dir_all(path)?;
-                if fs::read_dir(path)?.next().transpose()?.is_some() {
-                    return Err(io::Error::other(
-                        "--makoRaftBootstrap requires an empty dbpath",
-                    ));
-                }
-                let mut file = fs::File::create_new(&manifest)?;
-                writeln!(file, "{number}\n{identity}")?;
-                file.sync_all()?;
-                fs::File::open(path)?.sync_all()?;
-                number
-            }
-            None => {
-                let saved = fs::read_to_string(manifest)?;
-                let (number, config) = saved
-                    .split_once('\n')
-                    .ok_or_else(|| io::Error::other("missing replica identity"))?;
-                if config != format!("{identity}\n") {
-                    return Err(io::Error::other(
-                        "replica set name, member or peer mapping changed",
-                    ));
-                }
-                number
-                    .parse()
-                    .ok()
-                    .filter(|v: &u64| *v != 0)
-                    .ok_or_else(|| io::Error::other("invalid persisted Raft group number"))?
-            }
-        };
-        // An inconsistent mapping cannot form a quorum, even if two sets use
-        // the same group number or a port was recycled.
-        let hash = Sha256::digest(format!("{number}\n{members}"));
-        Ok(u64::from_be_bytes(hash[..8].try_into().unwrap()))
+        Enrollment::open(path, self.bootstrap, |number| {
+            // An inconsistent mapping cannot form a quorum, even if two sets use
+            // the same group number or a port was recycled.
+            let hash = Sha256::digest(format!("{number}\n{members}"));
+            let group = u64::from_be_bytes(hash[..8].try_into().unwrap());
+            let config = raft_host::Config {
+                group,
+                node: self.local,
+                peers: self
+                    .endpoints
+                    .iter()
+                    .enumerate()
+                    .map(|(id, endpoint)| raft_host::Peer {
+                        id: id as u16,
+                        address: endpoint.clone(),
+                        endpoint: String::new(),
+                    })
+                    .collect(),
+                listen: self.endpoints[self.local as usize].clone(),
+                directory: path.join("raft"),
+                create: self.bootstrap.is_some(),
+                election_timeout: Duration::from_millis(1500),
+                heartbeat_interval: Duration::from_millis(50),
+                rpc_timeout: Duration::from_millis(600),
+                max_command_bytes: raft_host::MAX_COMMAND_BYTES,
+                ..raft_host::Config::default()
+            };
+            (config, identity.into_bytes())
+        })
     }
 
     pub(crate) fn open(
@@ -140,31 +132,9 @@ impl Peers {
         name: &str,
         promotion: raft_host::PromotionLimits,
     ) -> Result<Arc<Store>, Box<dyn std::error::Error>> {
-        let group = self.identity(path, name)?;
-        let config = raft_host::Config {
-            group,
-            promotion,
-            node: self.local,
-            peers: self
-                .endpoints
-                .iter()
-                .enumerate()
-                .map(|(id, endpoint)| raft_host::Peer {
-                    id: id as u16,
-                    address: endpoint.clone(),
-                    endpoint: String::new(),
-                })
-                .collect(),
-            listen: self.endpoints[self.local as usize].clone(),
-            directory: path.join("raft"),
-            create: self.bootstrap.is_some(),
-            election_timeout: Duration::from_millis(1500),
-            heartbeat_interval: Duration::from_millis(50),
-            rpc_timeout: Duration::from_millis(600),
-            max_command_bytes: raft_host::MAX_COMMAND_BYTES,
-            ..raft_host::Config::default()
-        };
-        Ok(Store::open_group(path, config)?)
+        let mut enrollment = self.identity(path, name)?;
+        enrollment.config.promotion = promotion;
+        Store::open_enrolled(enrollment).map_err(|e| io::Error::other(e.to_string()).into())
     }
 }
 
@@ -211,10 +181,18 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path();
         let peers = Peers::parse(members, a, Some(31)).unwrap();
-        let id = peers.identity(path, "rs").unwrap();
+        let first = peers.identity(path, "rs").unwrap();
+        let id = first.config.group;
+        // A live enrollment holds the exclusive lease. A stopped enrollment
+        // may repeat the same request only until it finishes.
+        assert!(peers.identity(path, "rs").is_err());
+        drop(first);
+        let resumed = peers.identity(path, "rs").unwrap();
+        assert_eq!(id, resumed.config.group);
+        resumed.finish().unwrap();
         assert!(peers.identity(path, "rs").is_err());
         let peers = Peers::parse(members, a, None).unwrap();
-        assert_eq!(id, peers.identity(path, "rs").unwrap());
+        assert_eq!(id, peers.identity(path, "rs").unwrap().config.group);
         assert!(peers.identity(path, "other").is_err());
         assert!(Peers::parse(members, b, None)
             .unwrap()
@@ -226,7 +204,9 @@ mod tests {
             Peers::parse(members, b, Some(31))
                 .unwrap()
                 .identity(other.path(), "rs")
-                .unwrap(),
+                .unwrap()
+                .config
+                .group,
             id
         );
         for invalid in [

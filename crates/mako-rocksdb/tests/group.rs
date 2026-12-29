@@ -502,17 +502,51 @@ fn interrupted_group_creation_resumes_tiered_log_or_refuses_dirty_writer() {
         let journal = dir.0.join("log/base/IDENTITY");
         let identity = fs::read(&journal).unwrap();
         if cloud {
-            let error = open(&dir.0, true).err().unwrap();
+            let old = [22, 33].map(|id| control(&dir.0, id).join(generation(&dir.0, id)));
+            for path in &old {
+                assert!(path.with_extension("dirty").exists());
+            }
+            assert!(open(&dir.0, false).is_err());
+            assert_eq!(fs::read(&intent).unwrap(), before);
+            assert!(!dir.0.join("GROUP").exists());
+            #[cfg(feature = "native-fixtures")]
+            {
+                child.env_remove("MAKO_RAFT_CRASH");
+                for point in ["sealed", "removed:2", "removed"] {
+                    let output = child
+                        .env("STO_ROCKS_ADOPTION_CRASH", point)
+                        .output()
+                        .unwrap();
+                    assert_eq!(output.status.code(), Some(86), "{point}: {output:?}");
+                    assert!(intent.is_file() && !dir.0.join("GROUP").exists());
+                    assert_eq!(fs::read(&journal).unwrap(), identity);
+                }
+                for id in [11, 22, 33] {
+                    assert!(control(&dir.0, id).join("CREATED").is_file());
+                }
+            }
+            let group = open(&dir.0, true).unwrap();
+            assert!(!intent.exists() && dir.0.join("GROUP").exists());
+            for (id, path) in [22, 33].into_iter().zip(old) {
+                assert_ne!(control(&dir.0, id).join(generation(&dir.0, id)), path);
+                assert!(path.with_extension("dirty").exists());
+            }
+            write(&group.database(22).unwrap(), b"resumed");
+            drop(group);
+            let reopen = || DatabaseGroup::open(options(&dir.0, false), cloud_apps(&dir.0));
+            let group = reopen().unwrap();
+            verify(&group.database(22).unwrap(), Some(b"resumed"), b"resumed");
+            drop(group);
+            let dirty = control(&dir.0, 33)
+                .join(generation(&dir.0, 33))
+                .with_extension("dirty");
+            fs::write(&dirty, b"unclean").unwrap();
+            let error = reopen().err().unwrap();
             assert!(
                 error.to_string().contains("cloud writer not clean"),
                 "{error}"
             );
-            assert_eq!(fs::read(intent).unwrap(), before);
-            assert!(!dir.0.join("GROUP").exists());
-            for id in [22, 33] {
-                let path = control(&dir.0, id).join(generation(&dir.0, id));
-                assert!(path.with_extension("dirty").exists());
-            }
+            assert_eq!(fs::read(dirty).unwrap(), b"unclean");
         } else {
             let group = open(&dir.0, false).unwrap();
             assert!(!intent.exists() && dir.0.join("GROUP").exists());
@@ -596,18 +630,27 @@ fn tiered_journal_repairs_dirty_members_before_the_first_checkpoint() {
     // The last member is dirty, so its ID must be checked independently
     // against GROUP before the repair can touch the journal or selectors.
     let manifest = dir.0.join("GROUP");
-    let mut marker = fs::read(&manifest).unwrap();
+    use sha2::{Digest, Sha256};
+    let marker = fs::read(&manifest).unwrap();
     let before = [11, 22, 33].map(|id| generation(&dir.0, id));
     let log = dir.0.join("log/base");
     let modified = fs::metadata(&log).unwrap().modified().unwrap();
-    *marker.last_mut().unwrap() ^= 1;
-    fs::write(&manifest, &marker).unwrap();
-    let error = DatabaseGroup::rebuild_dirty(node.clone(), apps.clone()).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Corruption, "{error}");
-    assert!(error.to_string().contains("journal database ID mismatch"));
-    assert_eq!([11, 22, 33].map(|id| generation(&dir.0, id)), before);
-    assert_eq!(fs::metadata(&log).unwrap().modified().unwrap(), modified);
-    *marker.last_mut().unwrap() ^= 1;
+    let reject = |bytes: &[u8], reason: &str| {
+        fs::write(&manifest, bytes).unwrap();
+        let error = DatabaseGroup::rebuild_dirty(node.clone(), apps.clone()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Corruption, "{error}");
+        assert!(error.to_string().contains(reason), "{error}");
+        assert_eq!([11, 22, 33].map(|id| generation(&dir.0, id)), before);
+        assert_eq!(fs::metadata(&log).unwrap().modified().unwrap(), modified);
+    };
+    let mut damaged = marker.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    reject(&damaged, "manifest checksum");
+    // IDs are the final field, followed by SHA-256 of the entire body.
+    let (body, sum) = damaged.split_last_chunk_mut::<32>().unwrap();
+    *body.last_mut().unwrap() ^= 1;
+    sum.copy_from_slice(&Sha256::digest(body));
+    reject(&damaged, "journal database ID mismatch");
     fs::write(manifest, marker).unwrap();
     let (index, _) = DatabaseGroup::rebuild_dirty(node.clone(), apps.clone()).unwrap();
     assert!(index > 0);

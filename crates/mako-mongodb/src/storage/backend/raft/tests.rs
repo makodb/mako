@@ -557,7 +557,7 @@ fn live_install_rejects_an_existing_copy_from_another_history() {
             root.join(name),
             47,
             true,
-            BlockLayout::LargeValues,
+            sto_rocksdb::BlockLayout::LargeValues,
         )
         .unwrap(),
         generation: RwLock::new(()),
@@ -597,4 +597,77 @@ fn live_install_rejects_an_existing_copy_from_another_history() {
     assert_eq!(receiver.applied_position().unwrap(), Position::default());
     receiver.restore_checkpoint(&a, at).unwrap();
     assert_eq!(receiver.db.entry_fingerprint(at.index).unwrap(), old);
+}
+
+#[test]
+fn committed_commands_inconsistent_with_the_prefix_are_damage() {
+    let dir = tempfile::tempdir().unwrap();
+    let create = |name: &str| Command::create_table(47, BOOTSTRAP, name.into()).unwrap();
+    let change = |table, request, generation| Command {
+        group: 47,
+        request,
+        body: CommandBody::Transaction {
+            commit_time: sto_rocksdb::CommitTime::new(
+                sto_rocksdb::MakoTimestamp::new(0, 0, 1).unwrap(),
+                Default::default(),
+            ),
+            mutations: vec![Mutation {
+                table,
+                key: vec![1],
+                value: Some(vec![1]),
+                generation,
+                was_present: generation > 1,
+            }],
+            count_deltas: if generation == 1 {
+                [(table, 1)].into()
+            } else {
+                Default::default()
+            },
+        },
+    };
+    let next = RequestId {
+        client: 1,
+        sequence: 3,
+    };
+    let mut errors = Vec::new();
+    for (reason, last) in [
+        ("RequestReuse", create("other")),
+        ("UnknownTable", change(42, next, 1)),
+        ("StaleCommitTime", change(1, next, 2)),
+    ] {
+        let db = sto_rocksdb::Database::open(dir.path().join(reason), 47, true).unwrap();
+        let machine = Machine {
+            db,
+            generation: RwLock::new(()),
+            snapshots: Mutex::default(),
+        };
+        let apply = |index, cmd: Command| {
+            let bytes = cmd.encode().unwrap();
+            assert_eq!(Command::decode(&bytes).unwrap(), cmd);
+            machine.apply_ordered(
+                Position { index, term: 1 },
+                OrderedEntry::local(Some(&bytes)),
+            )
+        };
+        apply(1, create(TABLE)).unwrap();
+        apply(2, change(1, SEED, 1)).unwrap();
+        let error = apply(3, last).unwrap_err();
+        assert!(machine.db.is_fenced());
+        let server = crate::error::Error::from(host_error(error));
+        errors.push((reason, server.code, server.to_string()));
+    }
+    assert!(
+        errors
+            .iter()
+            .all(|(reason, code, text)| *code == 301 && text.contains(reason)),
+        "{errors:?}"
+    );
+    assert!(matches!(
+        application_error(Error::Storage("read".into())),
+        HostError::Storage(_)
+    ));
+    assert!(matches!(
+        application_error(Error::Busy("occupied".into())),
+        HostError::Busy(_)
+    ));
 }

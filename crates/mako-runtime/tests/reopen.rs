@@ -44,6 +44,7 @@ fn reopen_case(replicated: bool, migration: bool, toggle: bool) {
     let mut config = Config {
         manager:None,
         engine: EngineConfig::RocksDb {
+            history: Default::default(),
             directory: source.join("data"),
             masstree: false,
         },

@@ -86,6 +86,8 @@ pub enum EngineConfig {
         /// Keep the committed working image in Masstree and batch rows to RocksDB.
         #[serde(default)]
         masstree: bool,
+        #[serde(default)]
+        history: HistoryOptions,
     },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -124,7 +126,7 @@ pub struct Config {
     pub replica_groups: BTreeMap<u32, ReplicaSet>,
 }
 impl Config {
-    #[cfg(feature = "logging")]
+    #[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
     pub(crate) fn storage_identity(&self) -> Result<Vec<u8>> {
         let mut specs = self.tables.clone();
         specs.sort_by_key(|spec| spec.id);
@@ -191,7 +193,26 @@ impl Config {
     }
 
     pub fn schema(&self) -> Result<Arc<Schema>> {
-        if self.migration && self.manager.is_none() {return Err(Error::new(ErrorCode::Invalid,"migration requires a separate manager"));}
+        if let EngineConfig::RocksDb {
+            history, masstree, ..
+        } = &self.engine
+        {
+            history
+                .validate(self.nodes > 1 || self.migration)
+                .map_err(|e| Error::new(ErrorCode::Invalid, e))?;
+            if *history != HistoryOptions::default() && (*masstree || self.volatile) {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "history settings require a logged direct RocksDB engine",
+                ));
+            }
+        }
+        if self.migration && self.manager.is_none() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "migration requires a separate manager",
+            ));
+        }
         if let EngineConfig::RocksDb { directory, .. } = &self.engine {
             if directory.as_os_str().is_empty() {
                 return Err(Error::new(
@@ -490,6 +511,8 @@ impl From<&RunningNode> for Handle {
 }
 
 pub struct RunningNode {
+    #[cfg(feature = "logging")]
+    collector: Option<crate::log::history::Collector>,
     server: Option<RunningShard>,
     migration: Option<RunningMigration>,
     pub store: Arc<Store>,
@@ -614,6 +637,101 @@ fn import_distinguishes_damaged_selector_from_temporary_read_failure() {
     assert_eq!(import().unwrap_err().code, ErrorCode::Corruption);
 }
 
+// The group owns its member names as soon as the parent intent is durable,
+// including the interval before the first member controller exists.
+#[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
+pub(crate) fn standalone_lease(
+    path: &std::path::Path,
+    create: bool,
+) -> Result<Option<std::fs::File>> {
+    use std::{fs, io::ErrorKind, path::Path};
+    let storage = |e: std::io::Error| Error::new(ErrorCode::Fatal, e.to_string());
+    let path = std::path::absolute(path).map_err(storage)?;
+    let Some(root) = path
+        .parent()
+        .filter(|p| p.ends_with("databases"))
+        .and_then(Path::parent)
+    else {
+        return Ok(None);
+    };
+    // A group takes the same lock exclusively before checking for an empty
+    // root. Keep it shared through acquisition of this member's controller.
+    // Once the controller exists an unrelated group cannot claim this root.
+    if create {
+        fs::create_dir_all(root).map_err(storage)?;
+    }
+    let lease = fs::File::open(root).map_err(storage)?;
+    lease.try_lock_shared().map_err(|e| {
+        let e = std::io::Error::from(e);
+        if e.kind() == ErrorKind::WouldBlock {
+            Error::new(ErrorCode::Busy, "database group directory is locked")
+        } else {
+            storage(e)
+        }
+    })?;
+    for name in ["GROUP.creating", "GROUP"] {
+        match fs::symlink_metadata(root.join(name)) {
+            Ok(_) => {
+                return Err(Error::new(
+                    ErrorCode::Corruption,
+                    "database belongs to a database group",
+                ))
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(storage(e)),
+        }
+    }
+    Ok(Some(lease))
+}
+
+#[cfg(feature = "rocksdb-engine")]
+fn volatile_database(
+    config: &Config,
+    path: &std::path::Path,
+    placement: sto_rocksdb::Placement,
+) -> Result<Arc<sto_rocksdb::Database>> {
+    use sto_rocksdb::recovery::{Creation, Directory, Inspection};
+    let convert = |e: sto_rocksdb::Error| {
+        let code = match e {
+            sto_rocksdb::Error::Corruption(_) => ErrorCode::Corruption,
+            sto_rocksdb::Error::Busy(_) => ErrorCode::Busy,
+            _ => ErrorCode::Fatal,
+        };
+        Error::new(code, e.to_string())
+    };
+    let _parent = standalone_lease(path, true)?;
+    let directory = Directory::acquire(path, true).map_err(convert)?;
+    let selected = directory.selected().map_err(convert)?;
+    let identity = encode(&(b"MAKO-VOLATILE", config.storage_identity()?))?;
+    let record = match directory.creation().map_err(convert)? {
+        Some(record) if record.settings == identity && record.journal.is_none() => record,
+        None if !selected => Creation::new(identity).map_err(convert)?,
+        _ => {
+            return Err(Error::new(
+                ErrorCode::Corruption,
+                "database creation mode or schema mismatch",
+            ))
+        }
+    };
+    let owner = config.owner.into();
+    let tables = config.native_tables()?;
+    if selected {
+        let reader =
+            Inspection::locked(directory, owner, false, &placement, None).map_err(convert)?;
+        if reader.evidence.database_id().map_err(convert)? != record.id {
+            return Err(Error::new(
+                ErrorCode::Corruption,
+                "volatile database ID mismatch",
+            ));
+        }
+        reader.reopen(Some(&tables)).map_err(convert)
+    } else {
+        directory
+            .create(record, owner, false, Some(&tables), placement)
+            .map_err(convert)
+    }
+}
+
 impl RunningNode {
     pub fn start(config: Config) -> Result<Self> {
         Self::start_inner(
@@ -658,6 +776,33 @@ impl RunningNode {
             ));
         }
         #[cfg(feature = "logging")]
+        let history = match &config.engine {
+            EngineConfig::RocksDb {
+                masstree: false,
+                history,
+                ..
+            } => {
+                if matches!(placement, sto_rocksdb::Placement::Local)
+                    && matches!(journal, raft_host::JournalPlacement::Local)
+                {
+                    let scope = if config.nodes > 1 || config.migration {
+                        crate::history::Scope::Multiple
+                    } else {
+                        crate::history::Scope::Single
+                    };
+                    Some((scope, *history))
+                } else if *history != HistoryOptions::default() {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "history settings unavailable for simulated storage",
+                    ));
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        #[cfg(feature = "logging")]
         let log_timeout = std::time::Duration::from_secs(10);
         #[cfg(feature = "logging")]
         let durable = (config.persistence.is_some() || config.replication.is_some())
@@ -682,13 +827,13 @@ impl RunningNode {
             }
         };
         #[cfg(feature = "logging")]
-        let (data_path, mut open) = if let Some(root) = config
+        let (mut native, checked) = if let Some(root) = config
             .persistence
             .as_ref()
             .map(|c| &c.directory)
             .or_else(|| config.replication.as_ref().map(|c| &c.directory))
         {
-            use crate::log::ownership::{corrupt, inspect, journal_error};
+            use crate::log::ownership::{corrupt, inspect, journal_error, Request};
             let data = match &config.engine {
                 EngineConfig::Masstree => root.join("data"),
                 EngineConfig::RocksDb { directory, .. } => directory.clone(),
@@ -708,17 +853,29 @@ impl RunningNode {
                     "unsupported RocksDB image; restore current-format data and log together",
                 ));
             }
+            let mut mode = config.log_mode()?;
+            let sync = match &mode {
+                crate::log::Mode::Local(c) => c.sync_writes,
+                crate::log::Mode::Raft(c) => c.sync_writes,
+            };
             let open = inspect(
-                &mut config.log_mode()?,
+                Request::Startup(&mut mode),
                 &journal,
                 &data,
                 &placement,
                 config.owner,
+                &schema,
                 &config.storage_identity()?,
             )?;
-            (Some(data), open)
+            let (db, binding) = open.database(
+                config.owner,
+                sync,
+                Some(&config.native_tables()?),
+                placement.clone(),
+            )?;
+            (Some(db), binding)
         } else {
-            (None, Default::default())
+            (None, None)
         };
         let database = match &config.engine {
             EngineConfig::Masstree | EngineConfig::RocksDb { masstree: true, .. } => {
@@ -737,31 +894,19 @@ impl RunningNode {
             EngineConfig::RocksDb { directory, .. } => {
                 #[cfg(feature = "rocksdb-engine")]
                 {
-                    let sync = config.persistence.as_ref().is_some_and(|p| p.sync_writes)
-                        || config.replication.as_ref().is_some_and(|p| p.sync_writes);
-                    let tables = config.native_tables()?;
                     #[cfg(feature = "logging")]
-                    let inspected = open
-                        .data
-                        .take()
-                        .map(|data| {
-                            data.reopen(Some(&tables))
-                                .map_err(crate::log::ownership::data_error)
-                        })
-                        .transpose()?;
+                    let inspected = native.take();
                     #[cfg(not(feature = "logging"))]
-                    let inspected: Option<Arc<sto_rocksdb::Database>> = None;
-                    match inspected {
-                        Some(db) => mako_storage_rocksdb::wrap_database(db),
-                        None => mako_storage_rocksdb::database_with_placement(
-                            directory,
-                            u64::from(config.owner),
-                            sync,
-                            &tables,
-                            placement.clone(),
-                        ),
+                    let inspected = None;
+                    let db = match inspected {
+                        Some(db) => db,
+                        None => volatile_database(&config, directory, placement)?,
+                    };
+                    if config.volatile {
+                        db.complete_bootstrap()
+                            .map_err(|e| Error::new(ErrorCode::Fatal, e.to_string()))?;
                     }
-                    .map_err(engine)?
+                    mako_storage_rocksdb::wrap_database(db).map_err(engine)?
                 }
                 #[cfg(not(feature = "rocksdb-engine"))]
                 {
@@ -817,28 +962,28 @@ impl RunningNode {
         if config.migration {
             schema.install()?;
         }
+        // Own shutdown before the first live driver can queue replay. On a
+        // later failure Drop joins it while this thread still owns the store.
+        let mut node = Self {
+            #[cfg(feature = "logging")]
+            collector: None,
+            server: None,
+            migration: None,
+            store,
+            schema,
+            network: Arc::new(Network::default()),
+        };
+        let store = &node.store;
+        let schema = &node.schema;
         #[cfg(feature = "logging")]
-        if let Some(log) = durable {
+        if let Some(log) = &durable {
             let mode = config.log_mode()?;
-            let sync_writes = match &mode {
-                crate::log::Mode::Local(c) => c.sync_writes,
-                crate::log::Mode::Raft(c) => c.sync_writes,
-            };
             let identity = config.storage_identity()?;
-            let backing = match (store.database.persistent(), open.data.take()) {
-                (Some(application), _) => application,
-                (None, Some(data)) => mako_storage_rocksdb::wrap_backing(
-                    data.reopen(Some(&config.native_tables()?))
-                        .map_err(crate::log::ownership::data_error)?,
-                ),
-                (None, None) => mako_storage_rocksdb::backing_with_placement(
-                    data_path.as_ref().expect("persistent data path"),
-                    u64::from(config.owner),
-                    sync_writes,
-                    &config.native_tables()?,
-                    placement,
-                )
-                .map_err(engine)?,
+            let backing = match store.database.persistent() {
+                Some(application) => application,
+                None => {
+                    mako_storage_rocksdb::wrap_backing(native.take().expect("inspected backing"))
+                }
             };
             if backing.initial_state_id().map_err(engine)? != [0;32]
                 && backing.position().map_err(engine)?.index == 0 {
@@ -853,11 +998,24 @@ impl RunningNode {
             }
             let backing = Some(crate::log::Backing {
                 application: backing,
-                checked: open.journal.map(raft_host::JournalInspection::into_binding),
+                checked,
+                expiry_start: crate::log::ExpiryStart::AfterListener,
             });
             let founder = matches!(&mode, crate::log::Mode::Local(_))
                 || matches!(&mode, crate::log::Mode::Raft(c) if c.namespace.is_some());
-            log.start_backing(mode, &store, schema.clone(), identity, backing, Default::default())?;
+            log.start_backing(
+                mode,
+                store,
+                schema.clone(),
+                identity,
+                backing,
+                Default::default(),
+            )?;
+            // These are local defaults for the finished database. Ordered
+            // settings restored by the log take precedence over them.
+            if let Some((scope, options)) = history {
+                store.history.configure(scope, options);
+            }
             if let Some(replica) = &config.replication {
                 let group = log.status()?.group;
                 if let Some(manager) = &config.manager {
@@ -878,12 +1036,24 @@ impl RunningNode {
                     // On restart the durable directory owns both founder addresses.
                     config.listen = me.endpoint.clone();
                 }
-                store.local.set(log).map_err(|_| Error::new(ErrorCode::Invalid, "duplicate singleton control"))?;
+                store
+                    .local
+                    .set(log.clone())
+                    .map_err(|_| Error::new(ErrorCode::Invalid, "duplicate singleton control"))?;
             }
         }
-        let network = Arc::new(Network::default());
-        if let Some(manager)=&config.manager {crate::membership::Membership::attach(&store,manager.clone(),config.workers,network.clone())?;}
-        let server = RunningShard::start_with_gateway(
+        let network = &node.network;
+        if let Some(manager) = &config.manager {
+            crate::membership::Membership::attach(
+                store,
+                manager.clone(),
+                config.workers,
+                network.clone(),
+            )?;
+        }
+        #[cfg(all(test, feature = "logging", feature = "rocksdb-engine"))]
+        crate::log::startup::before_listener(store);
+        node.server = Some(RunningShard::start_with_gateway(
             store.clone(),
             network.clone(),
             &config.listen,
@@ -896,17 +1066,8 @@ impl RunningNode {
                 replicas: config.replica_groups.clone(),
                 workers: config.gateway_workers as usize,
             },
-        )?;
-        config
-            .peers
-            .insert(config.owner, server.address().to_owned());
-        let mut node = Self {
-            server: Some(server),
-            migration: None,
-            store,
-            schema,
-            network,
-        };
+        )?);
+        config.peers.insert(config.owner, node.address().to_owned());
         if config.migration {
             node.migration = Some(RunningMigration::start_with_replicas(
                 node.store.clone(),
@@ -915,6 +1076,20 @@ impl RunningNode {
                 config.peers,
                 config.replica_groups,
                 config.manager.clone().ok_or_else(||Error::new(ErrorCode::Invalid,"migration requires a separate manager"))?,
+            )?);
+        }
+        // Creation, recovery and listener startup must all succeed before
+        // the first timer can propose expiry or a history change.
+        #[cfg(feature = "logging")]
+        if let Some(log) = &durable {
+            log.start_expiry(&node.store)?;
+        }
+        #[cfg(feature = "logging")]
+        if let (Some(log), Some((crate::history::Scope::Single, _))) = (&durable, history) {
+            node.collector = Some(crate::log::history::Collector::start(
+                &node.store,
+                log,
+                std::time::Duration::from_secs(3600),
             )?);
         }
         Ok(node)
@@ -929,6 +1104,8 @@ impl RunningNode {
         self.store.health()
     }
     pub fn shutdown(&mut self) {
+        #[cfg(feature = "logging")]
+        self.collector.take();
         self.server.take();
         self.store.shutdown();
         self.migration.take();
@@ -939,4 +1116,92 @@ impl Drop for RunningNode {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+#[cfg(all(test, feature = "logging", feature = "rocksdb-engine"))]
+#[test]
+fn cold_flush_requires_a_new_cutoff_and_idle_polls_do_not_grow_the_log() {
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir().unwrap();
+    let config: Config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":root.path().join("data"),"history":{"window":0}},
+        "persistence":{"directory":root.path(),"create":true,"sync_writes":true},
+        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+    }))
+    .unwrap();
+    let mut node = RunningNode::start(config).unwrap();
+    // Use the normal one-second polling loop. Compress only the hour.
+    node.collector.take();
+    let store = &node.store;
+    let log = store.local.get().unwrap();
+    let interval = Duration::from_secs(2);
+    node.collector = Some(crate::log::history::Collector::start(store, log, interval).unwrap());
+    let entries = || {
+        store
+            .log
+            .storage_property("rocksdb.num-entries-active-mem-table")
+            .unwrap()
+    };
+    let mut lane = store.database.worker().unwrap();
+    let mut client = crate::client::Client::new(
+        node.network.clone(),
+        Default::default(),
+        Stream { node: 0, worker: 1 },
+        0,
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let mut write = |value: &[u8]| {
+        client
+            .run(store.clone(), &mut lane, |tx| {
+                tx.mutate_routed(
+                    &node.schema,
+                    TableKey {
+                        table: 1,
+                        warehouse: 0,
+                    },
+                    Mutation::Put,
+                    b"k",
+                    value,
+                )
+            })
+            .unwrap();
+    };
+    let wait_for_flush = || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while entries() != Some(0) {
+            assert!(
+                Instant::now() < deadline,
+                "collector did not flush the idle table"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let window = |value| {
+        store
+            .log
+            .history(Some(HistoryOptions {
+                window: Some(value),
+                ..Default::default()
+            }))
+            .unwrap()
+    };
+
+    write(b"initial");
+    wait_for_flush();
+    let cut = log.history(None).unwrap().cutoff;
+    assert!(!cut.is_zero());
+    let tip = log.status().unwrap().applied;
+    std::thread::sleep(interval + Duration::from_millis(200));
+    assert_eq!(log.status().unwrap().applied, tip);
+    window(HistoryWindow::KeepAll);
+    write(b"next");
+    std::thread::sleep(interval + Duration::from_millis(200));
+    assert_eq!(log.history(None).unwrap().cutoff, cut);
+    assert_eq!(entries(), Some(1), "repeated flush at the same cutoff");
+
+    window(HistoryWindow::Seconds(0));
+    wait_for_flush();
+    assert!(log.history(None).unwrap().cutoff > cut);
 }

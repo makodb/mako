@@ -164,11 +164,11 @@ impl Fixture {
             .map_err(engine)
     }
     fn validate_checkpoint(&self, path: &Path, p: Position) -> Result<()> {
-        let (p, metadata) = self
+        let (p, metadata, mark) = self
             .application
             .checkpoint_metadata(path, external(p), &self.identity)
             .map_err(engine)?;
-        Index::from_metadata(metadata, p, 0, true, true).map(|_| ())
+        Index::from_metadata(metadata, p, 0, true, true)?.check_history(mark)
     }
     fn publish_checkpoint(&self, path: &Path, p: Position) -> Result<()> {
         self.validate_checkpoint(path, p)?;

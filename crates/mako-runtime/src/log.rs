@@ -31,10 +31,14 @@ mod session;
 
 #[cfg(feature = "rocksdb-engine")]
 pub(crate) mod group;
+#[path = "log_history.rs"]
+pub(crate) mod history;
 mod materialization;
+#[path = "log_seed.rs"]
+mod seed;
 #[cfg(all(test, feature = "rocksdb-engine"))]
 #[path = "log_startup_tests.rs"]
-mod startup;
+pub(crate) mod startup;
 #[path = "log_ownership.rs"]
 pub(crate) mod ownership;
 pub use materialization::Options as MaterializationOptions;
@@ -64,11 +68,22 @@ fn storage(error: impl std::fmt::Display) -> Error {
     Error::new(ErrorCode::Fatal, error.to_string())
 }
 
+fn stored_table_id(id: u64) -> Result<u16> {
+    u16::try_from(id).map_err(|_| ownership::corrupt(format!("invalid stored table ID {id}")))
+}
+
+fn stored_table(schema: &Schema, id: u16) -> Result<wire::TableKey> {
+    schema
+        .key_for_log(id)
+        .map_err(|_| ownership::corrupt(format!("stored table ID {id} is absent from the schema")))
+}
+
 enum ReplayWork {
     Tables(Vec<u16>, mpsc::SyncSender<Result<()>>),
     Apply(Vec<redo::Row>, mpsc::SyncSender<Result<()>>),
     Bootstrap(
         Arc<dyn mako_storage_api::PersistentApplication>,
+        bool,
         mpsc::SyncSender<Result<()>>,
     ),
 }
@@ -82,6 +97,8 @@ impl Replay {
         let database = store.database.clone();
         let (send, recv) = mpsc::sync_channel::<ReplayWork>(16);
         let (ready, started) = mpsc::sync_channel(1);
+        #[cfg(all(test, feature = "rocksdb-engine"))]
+        let mut pause = startup::REPLAY_PAUSE.take();
         let thread = std::thread::Builder::new()
             .name("mako-replay".into())
             .spawn(move || {
@@ -100,8 +117,10 @@ impl Replay {
                                 let store = weak
                                     .upgrade()
                                     .ok_or_else(|| storage("shard store stopped"))?;
+                                #[cfg(all(test, feature = "rocksdb-engine"))]
+                                startup::with_store(&mut pause, false);
                                 for id in ids {
-                                    store.open(&mut worker, schema.key_for_log(id)?, id)?;
+                                    store.open(&mut worker, stored_table(&schema, id)?, id)?;
                                 }
                                 Ok(())
                             })();
@@ -109,53 +128,13 @@ impl Replay {
                             continue;
                         }
                         ReplayWork::Apply(rows, reply) => (rows, reply),
-                        ReplayWork::Bootstrap(application, reply) => {
-                            let result = (|| {
-                                let store = weak
-                                    .upgrade()
-                                    .ok_or_else(|| storage("shard store stopped"))?;
-                                for (_, table) in store.tables() {
-                                    application.ensure_tables(&[table.log_id]).map_err(engine)?;
-                                    let mut after = None;
-                                    loop {
-                                        // The storage component also bounds
-                                        // page bytes when values are large.
-                                        let page = worker
-                                            .checkpoint_page(&table.tree, after.as_deref(), 128)
-                                            .map_err(engine)?;
-                                        if !page.end && page.rows.is_empty() {
-                                            return Err(storage(
-                                                "bootstrap export made no progress",
-                                            ));
-                                        }
-                                        let mut rows = Vec::new();
-                                        for row in page.rows {
-                                            if after.as_ref().is_some_and(|prior| prior >= &row.key)
-                                            {
-                                                return Err(storage("bootstrap export key order"));
-                                            }
-                                            after = Some(row.key.clone());
-                                            // A row removed, or never inserted,
-                                            // before the log began. It has no
-                                            // time and means the same as no row.
-                                            if row.value.is_none() && row.commit_time.is_zero() {
-                                                continue;
-                                            }
-                                            rows.push(redo::Row {
-                                                table: table.log_id,
-                                                key: row.key,
-                                                value: row.value,
-                                                commit_time: row.commit_time,
-                                            });
-                                        }
-                                        application.bootstrap(&rows).map_err(engine)?;
-                                        if page.end {
-                                            break;
-                                        }
-                                    }
-                                }
-                                Ok(())
-                            })();
+                        ReplayWork::Bootstrap(application, allow, reply) => {
+                            let result = weak
+                                .upgrade()
+                                .ok_or_else(|| storage("shard store stopped"))
+                                .and_then(|store| {
+                                    seed::export(&store, &mut worker, &*application, allow)
+                                });
                             let _ = reply.send(result);
                             continue;
                         }
@@ -164,8 +143,10 @@ impl Replay {
                         let store = weak
                             .upgrade()
                             .ok_or_else(|| storage("shard store stopped"))?;
+                        #[cfg(all(test, feature = "rocksdb-engine"))]
+                        startup::with_store(&mut pause, true);
                         for row in rows {
-                            let key = schema.key_for_log(row.table)?;
+                            let key = stored_table(&schema, row.table)?;
                             let table = store.open(&mut worker, key, row.table)?;
                             if row.commit_time.is_zero() {
                                 if let Some(value) = row.value {
@@ -176,7 +157,7 @@ impl Replay {
                                             .map_err(engine)?,
                                         Some(prior) if prior == value => {}
                                         Some(_) => {
-                                            return Err(storage(
+                                            return Err(ownership::corrupt(
                                                 "checkpoint bootstrap value changed",
                                             ))
                                         }
@@ -225,12 +206,13 @@ impl Replay {
     fn bootstrap(
         &self,
         application: Arc<dyn mako_storage_api::PersistentApplication>,
+        allow: bool,
     ) -> Result<()> {
         let (reply, receive) = mpsc::sync_channel(1);
         self.sender
             .as_ref()
             .expect("live replay")
-            .send(ReplayWork::Bootstrap(application, reply))
+            .send(ReplayWork::Bootstrap(application, allow, reply))
             .map_err(storage)?;
         receive.recv().map_err(storage)?
     }
@@ -255,15 +237,20 @@ impl Drop for Replay {
 #[derive(Default)]
 struct Gate {
     active: usize,
+    /// Historical attempts no longer participate in cleanup. They still
+    /// own a fixed term until rollback, so a voluntary handoff drains them.
+    handoff_readers: usize,
     /// Permanent once set. Assign only through `State::fail`.
     fault: Option<String>,
-    pending: BTreeMap<(u64, u64), Vec<u8>>,
+    pending: BTreeMap<(u64, u64), (u64, Vec<u8>)>,
     materialization: materialization::Pending,
+    history_pending: Option<u64>,
 }
 struct State {
     owner: u32,
     durable_transactions: bool,
     gate: Mutex<Gate>,
+    idle: parking_lot::Condvar,
     /// Nonblocking status for the entire host. A failed member fences every
     /// application sharing the same checkpoint and journal.
     faulted: Arc<AtomicBool>,
@@ -272,6 +259,7 @@ struct State {
     engine: mako_storage_api::Database,
     index: Mutex<Index>,
     running: Option<sessions::Running>,
+    history: Arc<crate::history::Registry>,
     identity: Vec<u8>,
     accelerated: bool,
     limits: MaterializationOptions,
@@ -287,23 +275,22 @@ impl State {
         identity: Vec<u8>,
         persistent: Arc<dyn mako_storage_api::PersistentApplication>,
         limits: MaterializationOptions,
-        sync_writes: bool,
+        allow_import: bool,
         faulted: Arc<AtomicBool>,
     ) -> Result<Arc<Self>> {
-        if persistent.durable() != sync_writes {
-            return Err(storage("data engine and log durability policies differ"));
-        }
         persistent.bind_identity(&identity).map_err(engine)?;
         let replay = Replay::start(store, schema.clone())?;
         let state = Arc::new(State {
             owner: store.owner,
-            durable_transactions: sync_writes,
+            durable_transactions: persistent.durable(),
             index: Mutex::new(Index::default()),
             running: (schema.nodes == 1 && !store.migration).then(sessions::Running::default),
+            history: store.history.clone(),
             identity,
             accelerated: store.database.persistent().is_none(),
             limits,
             gate: Mutex::new(Gate::default()),
+            idle: parking_lot::Condvar::new(),
             faulted,
             persistent,
             engine: store.database.clone(),
@@ -311,7 +298,14 @@ impl State {
             schema,
         });
         if state.accelerated && state.persistent.position().map_err(engine)?.index == 0 {
-            state.replay.bootstrap(state.persistent.clone())?;
+            state
+                .replay
+                .bootstrap(state.persistent.clone(), allow_import)?;
+        }
+        if state.persistent.pending_import().map_err(engine)?.is_some() {
+            return Err(ownership::corrupt(
+                "incomplete initial import needs its original source",
+            ));
         }
         state.load_persistent()?;
         Ok(state)
@@ -330,7 +324,7 @@ impl State {
             .table_ids()
             .map_err(engine)?
             .into_iter()
-            .map(|id| u16::try_from(id).map_err(storage))
+            .map(stored_table_id)
             .collect::<Result<Vec<_>>>()?;
         self.replay.tables(ids.clone())?;
         if self.accelerated {
@@ -341,12 +335,12 @@ impl State {
                         .page(table, after.as_deref(), 256)
                         .map_err(engine)?;
                     if !page.end && page.rows.is_empty() {
-                        return Err(storage("RocksDB recovery made no progress"));
+                        return Err(ownership::corrupt("RocksDB recovery made no progress"));
                     }
                     let mut rows = Vec::new();
                     for row in page.rows {
                         if after.as_ref().is_some_and(|prior| prior >= &row.key) {
-                            return Err(storage("RocksDB recovery key order"));
+                            return Err(ownership::corrupt("RocksDB recovery key order"));
                         }
                         after = Some(row.key.clone());
                         rows.push(redo::Row {
@@ -368,6 +362,8 @@ impl State {
         if let Some(floor) = index.clock_floor {
             sto_core::clock::distributed::global_distributed().observe(floor);
         }
+        index.check_history(application.history_evidence().map_err(engine)?)?;
+        self.history.restore(index.history.record)?;
         *self.index.lock() = index;
 
         Ok(())
@@ -376,7 +372,7 @@ impl State {
         Ok(self.index.lock().position.into())
     }
     fn checkpoint_index(&self, path: &Path, p: Position) -> Result<Index> {
-        let (position, metadata) = self
+        let (position, metadata, mark) = self
             .persistent
             .checkpoint_metadata(
                 path,
@@ -384,14 +380,41 @@ impl State {
                 &self.identity,
             )
             .map_err(engine)?;
-        Index::from_metadata(
+        let index = Index::from_metadata(
             metadata,
             position,
             self.owner,
             self.durable_transactions,
             self.running.is_some(),
         )
-        .map_err(ownership::corrupt)
+        .map_err(ownership::corrupt)?;
+        index.check_history(mark)?;
+        let live = self.index.lock();
+        let image = index;
+        if !crate::history::compatible(
+            live.position.index, live.history.mark(), image.position.index, mark.0,
+        ) || (mark.0 == live.history.mark() && image.history != live.history) {
+            return Err(ownership::corrupt(
+                "checkpoint regresses history cutoff or settings",
+            ));
+        }
+        if image.position == live.position {
+            // A sealed image can precede the collapse of the working copy.
+            // Both maps are dense and include the cumulative head. Compare
+            // the full overlap as well as all non-derived application state.
+            let first = image.base.max(live.base);
+            if !image.fingerprints.range(first..).eq(live.fingerprints.range(first..))
+                || image.transactions != live.transactions
+                || image.receipts != live.receipts
+                || image.sessions != live.sessions
+                || image.clock_floor != live.clock_floor
+            {
+                return Err(ownership::corrupt(
+                    "checkpoint differs from the applied prefix",
+                ));
+            }
+        }
+        Ok(image)
     }
     fn transaction(&self, id: TransactionId) -> Result<Option<Entry>> {
         let index = self.index.lock();
@@ -450,6 +473,12 @@ impl State {
                 index.publish(change);
                 return Ok(());
             };
+            if let Some(command) = bytes.strip_prefix(crate::history::Retained::TAG) {
+                if p != shared || entry.data() != Some(bytes) {
+                    return Err(ownership::corrupt("history command in a shared database log"));
+                }
+                return self.apply_history(&mut gate, p, shared, entry, command);
+            }
             let command: JournalCommand = wire::decode(bytes).map_err(ownership::corrupt)?;
             if command.version != COMMAND_VERSION
                 || command.incarnation == 0
@@ -461,7 +490,7 @@ impl State {
             let local = gate
                 .pending
                 .get(&(command.incarnation, command.sequence))
-                .is_some_and(|pending| pending == bytes);
+                .is_some_and(|(_, pending)| pending == bytes);
             let foreign = !local && gate.active != 0;
             let changed_leader = || {
                 storage("leadership changed with active prepared transactions; recovery required")
@@ -544,11 +573,14 @@ impl State {
     }
 }
 impl StateMachine for State {
-    fn complete_bootstrap(&self) -> std::result::Result<(), raft_host::HostError> {
+    fn complete_bootstrap(
+        &self,
+        journal: [u8; 32],
+    ) -> std::result::Result<(), raft_host::HostError> {
         // The accelerated application can still have its first receipt in RAM.
         self.flush().map_err(ownership::application_error)?;
         self.persistent
-            .complete_bootstrap()
+            .complete_bootstrap(journal)
             .map_err(engine)
             .map_err(ownership::application_error)
     }
@@ -573,8 +605,8 @@ impl StateMachine for State {
         path: &Path,
         p: Position,
     ) -> std::result::Result<(), raft_host::HostError> {
-        // publish validates the staged index under the application gate.
-        self.publish(path, p).map_err(ownership::application_error)
+        self.install_checkpoint(path, p, true)
+            .map_err(ownership::application_error)
     }
     fn create_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         let mut gate = self.gate.lock();
@@ -693,16 +725,32 @@ impl State {
     }
 
     fn publish(&self, path: &Path, p: Position) -> Result<()> {
+        self.install_checkpoint(path, p, false)
+    }
+
+    fn install_checkpoint(&self, path: &Path, p: Position, restoring: bool) -> Result<()> {
         let mut gate = self.gate.lock();
         let result = (|| {
             self.ensure(&gate)?;
+            let image = self.checkpoint_index(path, p)?;
+            // The first learner starts Raft on the live direct writer. At
+            // the exact tip restore keeps its generation and snapshot leases.
+            // Authenticate once under the gate, including the history receipt.
+            // Received images still go through normal publication.
+            if restoring && !self.accelerated && image.position == self.index.lock().position {
+                return Ok(());
+            }
+            // A new direct generation replaces the worker's row store even
+            // if only unrelated transactions advanced the prefix. A rising
+            // cutoff also implies a newer prefix (checked by checkpoint_index).
+            if !self.accelerated && image.position.index > self.position()?.index {
+                self.wait_for_install(&mut gate, true)?;
+            }
             if gate.active != 0 {
                 return Err(storage(
                     "snapshot publication with active transactions requires recovery",
                 ));
             }
-
-            self.checkpoint_index(path, p)?;
             self.persistent
                 .publish_checkpoint(path, crate::application::Position::from(p).into())
                 .map_err(engine)?;
@@ -712,6 +760,7 @@ impl State {
             // cover a timed-out Prepare without its apply callback. Any
             // remaining suffix must replay against the restored generation.
             gate.pending.clear();
+            gate.history_pending = None;
             Ok(())
         })();
         if let Err(error) = &result {
@@ -848,9 +897,15 @@ struct Binding {
     flusher: Mutex<Option<materialization::Flusher>>,
     expiry: Mutex<Option<Arc<session::Timer>>>,
 }
+pub(crate) enum ExpiryStart {
+    WithDriver,
+    AfterListener,
+}
+
 pub(crate) struct Backing {
     pub application: Arc<dyn mako_storage_api::PersistentApplication>,
     pub checked: Option<raft_host::JournalBinding>,
+    pub expiry_start: ExpiryStart,
 }
 
 struct TimedOutHandoff {
@@ -927,7 +982,7 @@ impl<C: Into<Mode>> Log<C> {
     #[cfg(feature = "test-hooks")]
     pub fn pending_bytes(&self) -> usize {
         let state = &self.binding.get().expect("started").state;
-        state.gate.lock().pending.values().map(Vec::len).sum()
+        state.gate.lock().pending.values().map(|(_, bytes)| bytes.len()).sum()
     }
     pub fn start_engine(
         &self,
@@ -958,6 +1013,7 @@ impl<C: Into<Mode>> Log<C> {
         let backing = Backing {
             application: backing,
             checked: None,
+            expiry_start: ExpiryStart::WithDriver,
         };
         self.start_backing(config, store, schema, identity, Some(backing), limits)
     }
@@ -985,10 +1041,12 @@ impl<C: Into<Mode>> Log<C> {
         let Backing {
             application: persistent,
             checked,
+            expiry_start,
         } = match backing.or_else(|| {
             store.database.persistent().map(|application| Backing {
                 application,
                 checked: None,
+                expiry_start: ExpiryStart::WithDriver,
             })
         }) {
             Some(backing) => backing,
@@ -999,34 +1057,46 @@ impl<C: Into<Mode>> Log<C> {
                 }
                 .with_extension("data");
                 let open = ownership::inspect(
-                    &mut config,
+                    ownership::Request::Startup(&mut config),
                     &self.placement,
                     &data,
                     &sto_rocksdb::Placement::Local,
                     store.owner,
+                    &schema,
                     &identity,
                 )?;
-                let application = match open.data {
-                    Some(inspected) => mako_storage_rocksdb::wrap_backing(
-                        inspected.reopen(None).map_err(ownership::data_error)?,
-                    ),
-                    None => mako_storage_rocksdb::backing(&data, store.owner.into(), sync_writes)
-                        .map_err(engine)?,
-                };
+                let (db, checked) = open.database(
+                    store.owner,
+                    sync_writes,
+                    None,
+                    sto_rocksdb::Placement::Local,
+                )?;
                 Backing {
-                    application,
-                    checked: open.journal.map(raft_host::JournalInspection::into_binding),
+                    application: mako_storage_rocksdb::wrap_backing(db),
+                    checked,
+                    expiry_start: ExpiryStart::WithDriver,
                 }
             }
         };
+        // Clones share the native LOCK and may use different Log instances.
+        // Hold a separate, nonblocking controller lease until the binding has
+        // been installed or all local startup state has been dropped.
+        let lease = std::fs::File::open(sto_rocksdb::control_path(persistent.data_path()))
+            .map_err(storage)?;
+        lease
+            .try_lock()
+            .map_err(|e| ownership::journal_error(e.into()))?;
+        if persistent.durable() != sync_writes {
+            return Err(storage("data engine and log durability policies differ"));
+        }
         let binding = ownership::bind(
             &mut config,
             &self.placement,
             checked,
             &*persistent,
-            store.owner,
+            store,
+            &schema,
             &identity,
-            schema.nodes == 1 && !store.migration,
         )?;
         let recovery = rebuild::Source::new(&config, store.owner);
         let state = State::prepare(
@@ -1035,10 +1105,15 @@ impl<C: Into<Mode>> Log<C> {
             identity,
             persistent,
             limits,
-            sync_writes,
+            binding.creating() && !ownership::joining(&config),
             Default::default(),
         )?;
+        if ownership::joining(&config) && state.persistent.position().map_err(engine)?.index == 0 {
+            ownership::require_empty(&*state.persistent)?;
+        }
         let initial_state = state.persistent.initial_state_id().map_err(engine)?;
+        #[cfg(all(test, feature = "rocksdb-engine"))]
+        startup::before_driver();
         let (host, group) = Driver::start(
             config,
             initial_state,
@@ -1070,10 +1145,10 @@ impl<C: Into<Mode>> Log<C> {
         } else {
             None
         };
-        let expiry = state
-            .running
-            .as_ref()
-            .map(|_| session::Timer::start([&store.log]))
+        // A bare engine has no listener phase. Keep this start fallible
+        // before attaching either of the caller's one-time handles.
+        let expiry = (matches!(expiry_start, ExpiryStart::WithDriver) && state.running.is_some())
+            .then(|| session::Timer::start([&store.log]))
             .transpose()?;
         if let Some(host) = host.raft() {
             store
@@ -1159,7 +1234,12 @@ impl<C: Into<Mode>> Log<C> {
             let _ = previous.task.join();
         }
         if let Some(binding) = self.binding.get() {
-            binding.expiry.lock().take();
+            let expiry = binding.expiry.lock().take();
+            if let Some(timer) = expiry {
+                // The first member to close also stops the shared timer.
+                // Keep the host available for any in-flight expiry proposal.
+                timer.stop();
+            }
             binding.host.shutdown();
             binding.flusher.lock().take();
             let _ = binding.state.flush();
@@ -1190,6 +1270,14 @@ impl<C: Into<Mode>> Log<C> {
     }
 }
 impl Log<Mode> {
+    pub(crate) fn start_expiry(&self, store: &Store) -> Result<()> {
+        let binding = self.binding.get().ok_or_else(|| storage("log not started"))?;
+        if binding.state.running.is_some() {
+            *binding.expiry.lock() = Some(session::Timer::start([&store.log])?);
+        }
+        Ok(())
+    }
+
     pub(crate) fn add_first_learner(
         self: &Arc<Self>,
         store: &Arc<Store>,
@@ -1306,7 +1394,11 @@ impl Log<Mode> {
                 .try_lock_until(deadline)
                 .ok_or_else(add_expired)?;
             binding.state.ensure(&gate)?;
-            if gate.active == 0 && gate.pending.is_empty() {
+            if gate.active == 0
+                && gate.handoff_readers == 0
+                && gate.pending.is_empty()
+                && gate.history_pending.is_none()
+            {
                 break exclusive;
             }
             drop(gate);
@@ -1332,9 +1424,18 @@ impl Log<Mode> {
                 raft_host::HostError::Unavailable(message) => Error::new(ErrorCode::Invalid, message),
                 e => ownership::host_error(e),
             })?;
-        store.raft.set(host.clone()).map_err(|_| storage("Raft control already attached"))?;
-        host.read_barrier(host.status().term, remaining()).map_err(|e|
-            Error::new(ErrorCode::Unknown, format!("learner committed, waiting for Raft authority: {e}")))?;
+        store
+            .raft
+            .set(host.clone())
+            .map_err(|_| storage("Raft control already attached"))?;
+        let joined = host.status().term;
+        host.read_barrier(joined, remaining()).map_err(|e| {
+            Error::new(
+                ErrorCode::Unknown,
+                format!("learner committed, waiting for Raft authority: {e}"),
+            )
+        })?;
+        binding.state.history.handoff(term, joined);
         Ok(())
     }
 }
@@ -1350,8 +1451,17 @@ struct Permit {
     state: Arc<State>,
     host: Driver,
     term: u64,
+    historical: bool,
 }
 impl CommitPermit for Permit {
+    fn historical(&mut self) {
+        if !self.historical {
+            let mut gate = self.state.gate.lock();
+            gate.handoff_readers += 1;
+            self.release_active(&mut gate);
+            self.historical = true;
+        }
+    }
     fn authority(&self) -> Option<u64> {
         Some(self.term)
     }
@@ -1369,13 +1479,32 @@ impl CommitPermit for Permit {
 }
 impl Drop for Permit {
     fn drop(&mut self) {
-        self.state.gate.lock().active -= 1;
+        let mut gate = self.state.gate.lock();
+        if self.historical {
+            gate.handoff_readers -= 1;
+        } else {
+            self.release_active(&mut gate);
+        }
+    }
+}
+impl Permit {
+    fn release_active(&self, gate: &mut Gate) {
+        gate.active -= 1;
+        if gate.active == 0 {
+            self.state.idle.notify_all();
+        }
     }
 }
 impl<C: Into<Mode>> CommitLog for Log<C> {
     fn sessions(&self) -> Option<&dyn Sessions> {
         self.binding.get()?.state.running.as_ref()?;
         Some(self)
+    }
+    fn history(&self, change: Option<wire::HistoryOptions>) -> Result<wire::HistoryStatus> {
+        if let Some(options) = change {
+            self.propose_history(self.history_barrier()?, Some(options))?;
+        }
+        self.history_status().map(|(status, _)| status)
     }
     fn storage_property(&self, name: &str) -> Result<Option<u64>> {
         self.health()?;
@@ -1523,6 +1652,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
         let (binding, term) = self.authority()?;
         let mut gate = binding.state.gate.lock();
         binding.leads(&gate, term)?;
+        history::check_pending(&mut gate, term)?;
         gate.active = gate
             .active
             .checked_add(1)
@@ -1531,6 +1661,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
             state: binding.state.clone(),
             host: binding.host.clone(),
             term,
+            historical: false,
         }))
     }
     fn append(&self, _bytes: &[u8], _commit_time: CommitTime) -> Result<()> {
@@ -1615,6 +1746,15 @@ impl<C: Into<Mode>> Log<C> {
                 // The permit's barrier applied every earlier vote. One of them
                 // may still wait for its locks after a restart or election.
                 index.check_unowned(rows)?;
+                if !sto_rocksdb::history::above_cutoff(
+                    index.history.record.cutoff,
+                    record.transaction().commit_time.timestamp(),
+                ) {
+                    return Err(Error::new(
+                        ErrorCode::Conflict,
+                        "first vote is at or below the history cutoff",
+                    ));
+                }
             }
             first_vote
         };
@@ -1700,7 +1840,7 @@ impl<C: Into<Mode>> Log<C> {
             let mut gate = binding.state.gate.lock();
             binding.state.ensure(&gate)?;
             gate.pending
-                .insert((self.incarnation, sequence), command.clone());
+                .insert((self.incarnation, sequence), (authority, command.clone()));
         }
         #[cfg(feature = "rocksdb-engine")]
         let command = match binding.scope {

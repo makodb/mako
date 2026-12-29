@@ -1,3 +1,4 @@
+pub use super::history::{HistoryLimit, HistoryOptions, HistoryStatus, HistoryWindow};
 use bincode::Options;
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,7 @@ pub enum ErrorCode {
     OldNumber,
     SessionExpired,
     SessionBusy,
+    SnapshotTooOld,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Error {
@@ -260,6 +262,9 @@ pub enum Action {
         request: Vec<u8>,
         timestamp: MakoTimestamp,
     },
+    /// Irreversibly restrict a new or already begun local participant to
+    /// historical reads and rollback, including before its first read.
+    SnapshotBegin,
 }
 /// A database-bound relaxed snapshot. Routing generation changes invalidate it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -441,6 +446,10 @@ pub enum Message {
     },
     /// The client is done and needs none of its saved results.
     CloseSession(crate::protocol::sessions::SessionKey),
+    History {
+        owner: u32,
+        change: Option<HistoryOptions>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -469,6 +478,10 @@ pub enum Reply {
     Session(Result<Option<GatewaySession>>),
     SessionLimits(Result<crate::protocol::sessions::Limits>),
     SessionClosed(Result<()>),
+    History {
+        owner: u32,
+        status: Result<HistoryStatus>,
+    },
 }
 
 fn codec() -> impl Options {

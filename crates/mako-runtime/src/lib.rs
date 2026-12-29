@@ -16,6 +16,8 @@ pub mod epoch;
 pub mod gateway;
 pub mod gateway_client;
 pub mod gateway_protocol;
+#[cfg(feature = "runtime-storage")]
+pub mod history;
 #[cfg(feature = "logging")]
 pub mod log;
 #[cfg(feature = "runtime-storage")]

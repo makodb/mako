@@ -3,17 +3,18 @@
 use super::*;
 use crate::log::{
     group::{self, Application},
-    ownership::{corrupt, data_error, journal_error, require_data_start},
+    ownership::{check_allocation, corrupt, data_error, founding, journal_error},
     Log, Mode,
 };
-use raft_host::{JournalPlacement, NewGroup};
+use raft_host::{Bootstrap, Founding, JournalPlacement};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::Write,
     path::Path,
     time::Duration,
 };
+use sto_rocksdb::recovery::{self, Creation, Directory, Inspection};
 pub use sto_rocksdb::Placement as StoragePlacement;
 #[cfg(feature = "s3-sim")]
 pub use sto_rocksdb::Simulator;
@@ -39,7 +40,11 @@ impl Member {
             EngineConfig::RocksDb {
                 directory,
                 masstree,
-            } => Ok((directory, *masstree)),
+                history,
+            } if *history == Default::default() => Ok((directory, *masstree)),
+            EngineConfig::RocksDb { .. } => {
+                Err(invalid("database group history settings unavailable"))
+            }
             _ => Err(invalid("database group requires RocksDB working images")),
         }
     }
@@ -48,12 +53,11 @@ impl Member {
         self,
         network: Arc<Network>,
         journal: &JournalPlacement,
-        mut inspected: Option<Arc<sto_rocksdb::Database>>,
+        inspected: Arc<sto_rocksdb::Database>,
     ) -> Result<Application> {
-        let (path, accelerated) = self.path()?;
+        let (_, accelerated) = self.path()?;
         let config = &self.config;
         let schema = config.schema()?;
-        let tables = config.native_tables()?;
         let database = if accelerated {
             #[cfg(feature = "masstree-engine")]
             {
@@ -61,17 +65,8 @@ impl Member {
             }
             #[cfg(not(feature = "masstree-engine"))]
             return Err(invalid("Masstree engine unavailable"));
-        } else if let Some(db) = inspected.take() {
-            mako_storage_rocksdb::wrap_database(db).map_err(engine)?
         } else {
-            mako_storage_rocksdb::database_with_placement(
-                path,
-                0,
-                true,
-                &tables,
-                self.placement.clone(),
-            )
-            .map_err(engine)?
+            mako_storage_rocksdb::wrap_database(inspected.clone()).map_err(engine)?
         };
         let log = Log::<Mode>::with_placement(Duration::from_secs(10), journal)?;
         let store = Store::with_engine(0, false, log.clone(), database)?;
@@ -88,18 +83,10 @@ impl Member {
                 store.open(&mut worker, key, schema.log_id(key)?)?;
             }
         }
-        let persistent = match (store.database.persistent(), inspected) {
-            (Some(application), _) => application,
-            (None, Some(db)) => mako_storage_rocksdb::wrap_backing(db),
-            (None, None) => mako_storage_rocksdb::backing_with_placement(
-                path,
-                0,
-                true,
-                &tables,
-                self.placement.clone(),
-            )
-            .map_err(engine)?,
-        };
+        let persistent = store
+            .database
+            .persistent()
+            .unwrap_or_else(|| mako_storage_rocksdb::wrap_backing(inspected));
         Ok(Application {
             log,
             handle: Handle {
@@ -117,19 +104,58 @@ struct Plan {
     mode: Mode,
     journal: JournalPlacement,
     catalog: group::Catalog,
-    allocated: Option<NewGroup>,
+    bootstrap: Bootstrap,
     members: BTreeMap<u64, Member>,
     lease: File,
-    marker: Marker,
+    manifest: Manifest,
 }
 
-// GROUP binds the shared catalog, local placements and native journal
-// identity. Pin one 32-byte database ID per sorted member as well, so even
-// an offline repair with only dirty generations has an independent witness.
-enum Marker {
-    Creating(Vec<u8>),
-    Sealed(group::DatabaseIds),
-    Existing(group::DatabaseIds),
+// From the first rename to the last, the group retains every local ID
+// and all founding settings. Only the journal pin is added at the seal.
+#[derive(Serialize, Deserialize)]
+struct Manifest {
+    first: Founding,
+    journal: Option<[u8; 32]>,
+    ids: group::DatabaseIds,
+}
+
+impl Manifest {
+    fn bytes(&self) -> Result<Vec<u8>> {
+        let mut bytes = self.first.group.to_be_bytes().to_vec();
+        bytes.extend(encode(self)?);
+        bytes.extend_from_slice(&Sha256::digest(&bytes));
+        Ok(bytes)
+    }
+
+    fn read(path: &Path) -> Result<Self> {
+        let bytes = fs::read(path).map_err(journal_error)?;
+        let (body, sum) = bytes
+            .split_last_chunk::<32>()
+            .filter(|(body, _)| body.len() > 8)
+            .ok_or_else(|| corrupt("invalid database group manifest length"))?;
+        if Sha256::digest(body).as_slice() != sum {
+            return Err(corrupt(
+                "invalid database group catalog or manifest checksum",
+            ));
+        }
+        let record: Self = decode(&body[8..]).map_err(corrupt)?;
+        if record.first.group == 0 || body[..8] != record.first.group.to_be_bytes() {
+            return Err(corrupt("invalid database group catalog ID"));
+        }
+        Ok(record)
+    }
+
+    fn member(&self, id: u64) -> Result<Creation> {
+        // Bind even an unselected member to its exact parent and slot.
+        let parent: [u8; 32] = Sha256::digest(encode(&(&self.first, &self.ids))?).into();
+        let settings = encode(&(b"MAKO-MEMBER-01", self.first.group, id, parent))?;
+        Ok(Creation {
+            id: self.ids[&id],
+            settings,
+            journal: self.journal,
+        }
+        .with_parent(PENDING))
+    }
 }
 
 const PENDING: &str = "GROUP.creating";
@@ -151,29 +177,42 @@ fn publication_len(path: &Path) -> Result<Option<u64>> {
     }
 }
 
+// ENOENT while creating a private file says nothing about a saved
+// manifest. Only a read of required published evidence can report its loss.
+fn preparation_error(error: std::io::Error) -> Error {
+    if error.kind() == std::io::ErrorKind::WouldBlock {
+        journal_error(error)
+    } else {
+        Error::new(
+            ErrorCode::Fatal,
+            format!("database group creation: {error}"),
+        )
+    }
+}
+
 // First publish the catalog and placements, then replace that intent with
 // the complete, pinned manifest before removing even one member's marker.
 // A partial temporary file never grants permission to resume.
 fn write_pending(root: &Path, bytes: &[u8], seal: bool) -> Result<()> {
     let temporary = root.join(TEMP);
     if publication_len(&temporary)?.is_some() {
-        fs::remove_file(&temporary).map_err(journal_error)?;
+        fs::remove_file(&temporary).map_err(preparation_error)?;
     }
-    let mut file = File::create_new(&temporary).map_err(journal_error)?;
+    let mut file = File::create_new(&temporary).map_err(preparation_error)?;
     cut(if seal {
         "seal-created"
     } else {
         "intent-created"
     });
-    file.write_all(bytes).map_err(journal_error)?;
+    file.write_all(bytes).map_err(preparation_error)?;
     cut(if seal {
         "seal-written"
     } else {
         "intent-written"
     });
-    file.sync_all().map_err(journal_error)?;
+    file.sync_all().map_err(preparation_error)?;
     cut(if seal { "seal-file" } else { "intent-file" });
-    fs::rename(temporary, root.join(PENDING)).map_err(journal_error)?;
+    fs::rename(temporary, root.join(PENDING)).map_err(preparation_error)?;
     cut(if seal {
         "seal-renamed"
     } else {
@@ -181,24 +220,26 @@ fn write_pending(root: &Path, bytes: &[u8], seal: bool) -> Result<()> {
     });
     File::open(root)
         .and_then(|f| f.sync_all())
-        .map_err(journal_error)?;
+        .map_err(preparation_error)?;
     cut(if seal { "sealed" } else { "intent" });
     Ok(())
 }
 
 pub(crate) struct Publication {
     root: PathBuf,
-    prefix: Option<Vec<u8>>,
+    record: Manifest,
 }
 
 impl Publication {
-    pub(crate) fn seal(&mut self, ids: &group::DatabaseIds) -> Result<()> {
-        if let Some(mut bytes) = self.prefix.take() {
-            bytes.extend_from_slice(&group::journal_identity(&self.root)?);
-            for id in ids.values() {
-                bytes.extend_from_slice(id);
-            }
-            write_pending(&self.root, &bytes, true)?;
+    pub(crate) fn seal(&mut self, ids: &group::DatabaseIds, journal: [u8; 32]) -> Result<()> {
+        if ids != &self.record.ids || self.record.journal.is_some_and(|id| id != journal) {
+            return Err(corrupt(
+                "group database IDs or journal identity changed during bootstrap",
+            ));
+        }
+        if self.record.journal.is_none() {
+            self.record.journal = Some(journal);
+            write_pending(&self.root, &self.record.bytes()?, true)?;
         }
         Ok(())
     }
@@ -220,12 +261,10 @@ impl Plan {
             .first()
             .ok_or_else(|| invalid("empty database group"))?
             .config;
-        let mode = first.log_mode()?;
-        let (root, create, group_id, node) = match (&first.persistence, &first.replication) {
-            (Some(c), None) if c.sync_writes => (c.directory.clone(), c.create, None, None),
-            (None, Some(c)) if c.sync_writes => {
-                (c.directory.clone(), c.create, Some(c.group), Some(c.id))
-            }
+        let mut mode = first.log_mode()?;
+        let (root, create) = match (&first.persistence, &first.replication) {
+            (Some(c), None) if c.sync_writes => (c.directory.clone(), c.create),
+            (None, Some(c)) if c.sync_writes => (c.directory.clone(), c.create),
             _ => return Err(invalid("database group requires one synchronous log")),
         };
         if offline && create {
@@ -278,10 +317,14 @@ impl Plan {
             sorted.insert(id, member);
         }
         if create {
-            fs::create_dir_all(&root).map_err(journal_error)?;
+            fs::create_dir_all(&root).map_err(preparation_error)?;
             cut("group-root");
         }
-        let lease = File::open(&root).map_err(journal_error)?;
+        let lease = File::open(&root).map_err(if create {
+            preparation_error
+        } else {
+            journal_error
+        })?;
         lease.try_lock().map_err(|e| journal_error(e.into()))?;
         cut("group-lease");
         let manifest = root.join("GROUP");
@@ -299,144 +342,104 @@ impl Plan {
         }
         let log = root.join("log");
         let has_log = log.try_exists().map_err(journal_error)?;
-        journal
-            .preflight(&log, pending || create, true)
-            .map_err(journal_error)?;
-        // Also finish an interrupted intent/manifest rename before proceeding.
-        lease.sync_all().map_err(journal_error)?;
-        // A founder must reuse the group in its durable intent even when
-        // no member database or journal has been published yet.
-        let founder = match &mode {
-            Mode::Local(_) => true,
-            Mode::Raft(c) => c.peers.len() == 1 && c.peers[0].id == c.node,
-        };
         let saved = intent_len.or(manifest_len);
         if !create && saved.is_none() {
             return Err(corrupt("missing database group manifest"));
         }
-        if saved.is_some_and(|len| len < 8) {
-            return Err(corrupt("invalid database group manifest length"));
-        }
-        let allocated = if founder && saved.is_none() {
-            Some(NewGroup::allocate().map_err(journal_error)?)
-        } else if founder && pending && !has_log {
-            Some(NewGroup::from_intent(&root).map_err(journal_error)?)
-        } else {
-            None
-        };
-        let path = if pending { &intent } else { &manifest };
-        let group = if let Some(allocation) = &allocated {
-            allocation.id()
-        } else if saved.is_some() {
-            let mut bytes = [0; 8];
-            File::open(path)
-                .and_then(|mut f| f.read_exact(&mut bytes))
-                .map_err(journal_error)?;
-            u64::from_be_bytes(bytes)
-        } else {
-            group_id.ok_or_else(|| invalid("missing assigned group ID"))?
-        };
-        if group == 0 {
-            return Err(corrupt("invalid database group ID"));
-        }
+        let previous = saved
+            .map(|_| Manifest::read(if pending { &intent } else { &manifest }))
+            .transpose()?;
+        let application = encode(&(b"MAKO-GROUP-01", &schemas, locations))?;
+        let first = founding(
+            &mode,
+            &journal,
+            &root,
+            &application,
+            previous.as_ref().map(|m| m.first.group),
+        )?;
+        let group = first.group;
         let catalog = group::Catalog {
             group,
             digest: Sha256::digest(encode(&(b"MAKO-GROUP-01", group, schemas))?).into(),
         };
-        let mut prefix = group.to_be_bytes().to_vec();
-        prefix.extend(encode(&(
-            b"MAKO-GROUP-01",
-            catalog.digest,
-            node,
-            locations,
-        ))?);
-        // Only the initial intent needs to pin the startup setting and voter
-        // IDs. Once sealed, the journal header owns that evidence. Addresses
-        // are deliberately absent so a restart can readdress after sealing.
-        let full = prefix.len() + 32 * (1 + sorted.len());
-        let marker = if saved.is_none() || (pending && saved == Some((prefix.len() + 32) as u64)) {
-            let mut voters = match &mode {
-                Mode::Local(_) => vec![1],
-                Mode::Raft(c) => c.peers.iter().map(|p| p.id).collect(),
-            };
-            voters.sort_unstable();
-            let mut marker = prefix.clone();
-            marker.extend(Sha256::digest(encode(&(group_id, voters))?));
-            if pending {
-                if fs::read(path).map_err(journal_error)? != marker {
+        let manifest = if let Some(record) = previous {
+            record.first.check(&first, pending).map_err(journal_error)?;
+            if record.ids.keys().ne(sorted.keys()) {
+                return Err(corrupt("database group catalog differs from member list"));
+            }
+            if let Some(pin) = record.journal {
+                if !has_log || pin != group::journal_identity(&root)? {
                     return Err(corrupt(
-                        "database group catalog, founder or placement mismatch",
+                        "missing or mismatched database group journal identity",
                     ));
                 }
-            } else {
-                for entry in fs::read_dir(&root).map_err(journal_error)? {
-                    if entry.map_err(journal_error)?.file_name() != TEMP {
-                        return Err(invalid(
-                            "bootstrap requires an empty database group directory",
-                        ));
-                    }
-                }
-                for ancestor in std::path::absolute(&root)
-                    .map_err(journal_error)?
-                    .ancestors()
-                    .skip(1)
-                {
-                    File::open(ancestor)
-                        .and_then(|f| f.sync_all())
-                        .map_err(journal_error)?;
-                    cut("group-parent");
-                }
-                cut("group-parents");
-                write_pending(&root, &marker, false)?;
+            } else if !pending {
+                return Err(corrupt("missing sealed database group journal identity"));
             }
-            Marker::Creating(prefix)
+            record
         } else {
-            if saved != Some(full as u64) {
-                return Err(corrupt("invalid database group manifest length"));
+            for entry in fs::read_dir(&root).map_err(preparation_error)? {
+                if entry.map_err(preparation_error)?.file_name() != TEMP {
+                    return Err(invalid(
+                        "bootstrap requires an empty database group directory",
+                    ));
+                }
             }
-            if !has_log {
-                return Err(corrupt("missing sealed database group journal"));
-            }
-            let bytes = fs::read(path).map_err(journal_error)?;
-            prefix.extend_from_slice(&group::journal_identity(&root)?);
-            if bytes.len() != full || !bytes.starts_with(&prefix) {
-                return Err(corrupt(
-                    "database group catalog, placement or journal identity mismatch",
-                ));
-            }
-            let ids = bytes[prefix.len()..]
-                .chunks_exact(32)
-                .map(|id| id.try_into().unwrap());
-            let ids = sorted.keys().copied().zip(ids).collect();
-            if pending {
-                Marker::Sealed(ids)
-            } else {
-                Marker::Existing(ids)
+            let ids = sorted
+                .keys()
+                .map(|&id| Ok((id, recovery::new_id().map_err(data_error)?)))
+                .collect::<Result<_>>()?;
+            Manifest {
+                first: first.clone(),
+                ids,
+                journal: None,
             }
         };
-        if matches!(marker, Marker::Creating(_)) && !has_log {
-            fs::create_dir_all(root.join("databases")).map_err(journal_error)?;
-            lease.sync_all().map_err(journal_error)?;
-            cut("databases");
-        } else {
-            for member in sorted.values() {
-                if !fs::metadata(native_data_control_path(member.path()?.0).join("CURRENT"))
-                    .map_err(journal_error)?
-                    .is_file()
-                {
-                    return Err(corrupt("missing database in group"));
-                }
+        let mut bootstrap = Bootstrap::new(
+            &root,
+            &manifest.first,
+            &first,
+            &group::binding(&manifest.ids)?,
+            pending,
+            manifest.journal,
+        );
+        journal
+            .preflight(&log, pending || create, true)
+            .map_err(journal_error)?;
+        // Also finish an interrupted intent/manifest rename before proceeding.
+        lease.sync_all().map_err(preparation_error)?;
+        if saved.is_none() {
+            bootstrap.plan_data(create).map_err(journal_error)?;
+            for ancestor in std::path::absolute(&root)
+                .map_err(preparation_error)?
+                .ancestors()
+                .skip(1)
+            {
+                File::open(ancestor)
+                    .and_then(|f| f.sync_all())
+                    .map_err(preparation_error)?;
+                cut("group-parent");
             }
+            cut("group-parents");
+            write_pending(&root, &manifest.bytes()?, false)?;
+            bootstrap.pending = true;
+        }
+        if !has_log {
+            let seed = group::initial_state(&mode, catalog.digest);
+            check_allocation(&mut mode, seed, &bootstrap)?;
+            fs::create_dir_all(root.join("databases")).map_err(preparation_error)?;
+            lease.sync_all().map_err(preparation_error)?;
+            cut("databases");
         }
         Ok(Self {
             root,
             mode,
             journal,
             catalog,
-            allocated,
+            bootstrap,
             members: sorted,
             lease,
-            marker,
+            manifest,
         })
     }
 }
@@ -445,16 +448,14 @@ impl RunningGroup {
     #[cfg(feature = "s3-sim")]
     pub fn rebuild_dirty(members: Vec<Member>, journal: StoragePlacement) -> Result<(u64, u64)> {
         let plan = Plan::acquire(members, journal, true)?;
-        let Marker::Existing(ids) = plan.marker else {
-            return Err(invalid("offline repair requires an existing group"));
-        };
         group::rebuild_dirty(
             plan.mode,
             &plan.journal,
             plan.catalog,
             &plan.root,
             plan.members,
-            ids,
+            plan.manifest.ids,
+            &plan.bootstrap,
         )
     }
 
@@ -464,90 +465,110 @@ impl RunningGroup {
             mut mode,
             journal,
             catalog,
-            allocated,
+            bootstrap,
             members: sorted,
             lease,
-            marker,
+            manifest,
         } = Plan::acquire(members, journal, false)?;
+        let pending = bootstrap.pending;
         let has_log = root.join("log").try_exists().map_err(journal_error)?;
-        if !has_log && !matches!(marker, Marker::Creating(_)) {
-            return Err(corrupt("missing database group journal"));
-        }
         let mut inspected = BTreeMap::new();
-        let mut observed = group::DatabaseIds::new();
+        let mut fresh = BTreeMap::new();
         for (&id, member) in &sorted {
             let path = member.path()?.0;
-            let control = native_data_control_path(path);
-            if !has_log
-                && !control
-                    .join("CURRENT")
-                    .try_exists()
-                    .map_err(journal_error)?
-            {
-                require_data_start(&mode, &control)?;
-                if path.try_exists().map_err(journal_error)? {
-                    return Err(corrupt("unexpected unmanaged database in group bootstrap"));
+            let tables = member.config.native_tables()?;
+            let directory = Directory::acquire(path, !has_log).map_err(data_error)?;
+            let selected = directory.selected().map_err(data_error)?;
+            let marked = directory.pending().map_err(data_error)?;
+            let expected = manifest.member(id)?;
+            match directory.creation().map_err(data_error)? {
+                None if !selected && !has_log => {}
+                Some(saved)
+                    if saved.id == expected.id
+                        && saved.settings == expected.settings
+                        && (saved.journal == manifest.journal
+                            || (marked && saved.journal.is_none())) => {}
+                _ => {
+                    return Err(corrupt(format!(
+                        "journal database ID mismatch or foreign parent group for member {id}"
+                    )))
                 }
-                sto_rocksdb::recovery::check_unpublished(
-                    path,
-                    0,
-                    Some(&member.config.native_tables()?),
-                    sto_rocksdb::BlockLayout::Default,
-                )
-                .map_err(data_error)?;
+            }
+            if !selected {
+                if has_log || path.try_exists().map_err(journal_error)? {
+                    return Err(corrupt("missing or unmanaged database in group bootstrap"));
+                }
+                bootstrap.plan_data(false).map_err(journal_error)?;
+                directory
+                    .check_unpublished(
+                        0,
+                        Some(&tables),
+                        sto_rocksdb::BlockLayout::Default,
+                        &member.placement,
+                    )
+                    .map_err(data_error)?;
+                fresh.insert(id, (directory, expected));
                 continue;
             }
-            let data = sto_rocksdb::recovery::Inspection::open(path, 0, true, &member.placement)
-                .map_err(data_error)?;
-            let pending = data
-                .check_bootstrap(Some(&member.config.native_tables()?))
-                .map_err(data_error)?;
-            if matches!(marker, Marker::Existing(_)) && pending
-                || matches!(marker, Marker::Creating(_)) && !pending
-            {
+            let data = if pending && !marked {
+                Inspection::finishing_member(
+                    directory,
+                    0,
+                    &member.placement,
+                    &expected,
+                    &root.join(PENDING),
+                    &manifest.bytes()?,
+                )
+            } else if pending {
+                Inspection::creating(directory, 0, true, &member.placement, expected.id)
+            } else {
+                Inspection::locked(directory, 0, true, &member.placement, None)
+            }
+            .map_err(data_error)?;
+            let marked = data.check_bootstrap(Some(&tables)).map_err(data_error)?;
+            if (!pending && marked) || (manifest.journal.is_none() && !marked) {
                 return Err(corrupt("database marker inconsistent with group bootstrap"));
             }
-            let local = data.evidence.database_id().map_err(data_error)?;
-            if !has_log {
-                group::check_unbound(&mode, &data, catalog.digest, id, &local)?;
+            if data.evidence.database_id().map_err(data_error)? != expected.id {
+                return Err(corrupt(format!(
+                    "journal database ID mismatch for member {id}"
+                )));
             }
-            observed.insert(id, local);
+            if !has_log {
+                group::check_unbound(&bootstrap, &data, catalog.digest, id, &manifest.ids)?;
+            }
             inspected.insert(id, data);
         }
-        let (ids, publication) = match marker {
-            Marker::Creating(prefix) => (
-                observed,
-                Some(Publication {
-                    root,
-                    prefix: Some(prefix),
-                }),
-            ),
-            Marker::Sealed(ids) => (ids, Some(Publication { root, prefix: None })),
-            Marker::Existing(ids) => (ids, None),
-        };
         let checked = if has_log {
             Some(group::inspect(
                 &mut mode,
                 &journal,
                 catalog,
-                &ids,
+                &manifest.ids,
                 &inspected,
-                publication.is_some(),
+                &bootstrap,
             )?)
         } else {
             None
         };
+        let publication = pending.then_some(Publication {
+            root,
+            record: manifest,
+        });
         let network = Arc::new(Network::default());
         let applications = sorted
             .into_iter()
             .map(|(id, member)| {
-                let native = inspected
-                    .remove(&id)
-                    .map(|data| {
-                        data.reopen(Some(&member.config.native_tables()?))
-                            .map_err(data_error)
-                    })
-                    .transpose()?;
+                let tables = member.config.native_tables()?;
+                let native = if let Some((directory, record)) = fresh.remove(&id) {
+                    directory.create(record, 0, true, Some(&tables), member.placement.clone())
+                } else {
+                    inspected
+                        .remove(&id)
+                        .expect("all members inspected")
+                        .reopen(Some(&tables))
+                }
+                .map_err(data_error)?;
                 let application = member.open(network.clone(), &journal, native)?;
                 cut("member");
                 Ok((id, application))
@@ -559,7 +580,7 @@ impl RunningGroup {
             catalog.digest,
             &applications,
             checked,
-            allocated,
+            bootstrap,
             publication,
         )?;
         Ok(Self {
@@ -611,4 +632,18 @@ impl Drop for RunningGroup {
             handle.store.log.shutdown();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn missing_private_group_path_is_storage_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("gone");
+    for seal in [false, true] {
+        let error = write_pending(&missing, b"catalog", seal).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Fatal, "{error}");
+    }
+    // The same errno on a required manifest is evidence of damage.
+    let error = Manifest::read(&missing.join("GROUP")).err().unwrap();
+    assert_eq!(error.code, ErrorCode::Corruption, "{error}");
 }

@@ -15,6 +15,8 @@ pub enum ErrorKind {
     OldNumber,
     SessionExpired,
     SessionBusy,
+    /// The read predates the retained history or exceeded its maximum lifetime.
+    SnapshotTooOld,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

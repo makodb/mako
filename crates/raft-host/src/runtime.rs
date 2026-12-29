@@ -238,6 +238,9 @@ pub(crate) fn start(
     binding: Option<crate::JournalBinding>,
 ) -> Result<Host, HostError> {
     use crate::bootstrap_core::Step;
+    if let Some(plan) = &binding {
+        plan.check_start(&cfg, &placement, false)?;
+    }
     let publish = binding
         .as_ref()
         .is_some_and(|b| matches!(b.step, Step::CreateJournal | Step::Finish))
@@ -248,7 +251,7 @@ pub(crate) fn start(
         // An election, snapshot or address change belongs to normal service.
         if let Some(machine) = publish {
             crash_point(cfg, "bootstrap.empty");
-            machine.complete_bootstrap()?;
+            machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?;
         }
         opened.readdress(cfg)?;
         Ok(opened)
@@ -270,6 +273,30 @@ pub(crate) fn handoff(
 ) -> Result<Host, HostError> {
     crash_point(&cfg, "handoff.before-bind");
     launch(cfg, machine, true, take)
+}
+
+pub(crate) fn spawn_worker(
+    name: String,
+    job: impl FnOnce() + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    let builder = std::thread::Builder::new().name(name);
+    #[cfg(test)]
+    if let Some((remaining, pause)) = FAIL_WORKER.take() {
+        if remaining == 0 {
+            return Err(std::io::Error::other("injected Raft worker spawn error"));
+        }
+        if remaining == 1 {
+            FAIL_WORKER.set(Some((0, None)));
+            return builder.spawn(move || {
+                job();
+                if let Some(pause) = pause {
+                    pause();
+                }
+            });
+        }
+        FAIL_WORKER.set(Some((remaining - 1, pause)));
+    }
+    builder.spawn(job)
 }
 
 fn launch(
@@ -314,9 +341,13 @@ fn launch(
     });
     let weak = Arc::downgrade(&shared);
     let (ready, started) = mpsc::sync_channel(1);
+    #[cfg(test)]
+    let failure = FAIL_WORKER.take();
     let handle = std::thread::Builder::new()
         .name(format!("raft-group-{}-{}", cfg.group, cfg.node))
         .spawn(move || {
+            #[cfg(test)]
+            FAIL_WORKER.set(failure);
             // During live expansion bind before making the add irrevocable.
             // A port of zero is replaced by the actual listener in that entry.
             let poll = srpc::reactor::PollThread::create();
@@ -365,9 +396,7 @@ fn launch(
             let completion = tx.clone();
             #[cfg(feature = "test-hooks")]
             let retirement_hook = machine.clone();
-            let cleanup = match std::thread::Builder::new()
-                .name(format!("raft-retire-{}", cfg.group))
-                .spawn(move || {
+            let cleanup = match spawn_worker(format!("raft-retire-{}", cfg.group), move || {
                     while let Ok((image, kind)) = retiring.recv() {
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             #[cfg(feature = "test-hooks")]
@@ -380,18 +409,33 @@ fn launch(
                 }) {
                 Ok(worker) => worker,
                 Err(e) => {
-                    let _ = ready.send(Err(HostError::Unavailable(e.to_string())));
+                    drop(server);
                     poll.shutdown();
+                    let _ = ready.send(Err(HostError::Storage(format!(
+                        "spawn Raft retirement worker: {e}"
+                    ))));
                     return;
                 }
             };
             let (application, app_rx) = mpsc::channel();
             let app_tx = tx.clone();
             let app_cfg = cfg.clone();
-            let app_thread = std::thread::Builder::new()
-                .name(format!("raft-apply-{}", cfg.group))
-                .spawn(move || application_loop(app_cfg, machine, app_rx, app_tx))
-                .expect("spawn Raft application thread");
+            let app_thread = match spawn_worker(format!("raft-apply-{}", cfg.group), move || {
+                application_loop(app_cfg, machine, app_rx, app_tx)
+            }) {
+                Ok(thread) => thread,
+                Err(e) => {
+                    drop(rx);
+                    drop(server);
+                    drop(retire);
+                    let _ = cleanup.join();
+                    poll.shutdown();
+                    let _ = ready.send(Err(HostError::Storage(format!(
+                        "spawn Raft application worker: {e}"
+                    ))));
+                    return;
+                }
+            };
             let applied_bytes = disk
                 .state
                 .entries
@@ -456,7 +500,35 @@ fn launch(
                 election_random: std::collections::hash_map::RandomState::new(),
                 election_draw: 0,
             };
-            group.refresh_transports();
+            let shutdown = |mut group: Group, rx: mpsc::Receiver<Message>| {
+                // Drop receiver before joining senders: a completion must never block
+                // shutdown behind an abandoned full group queue.
+                drop(rx);
+                group.peers.clear();
+                group.snapshot_peers.clear();
+                drop(group.application);
+                drop(server);
+                for thread in group.peer_threads {
+                    let _ = thread.join();
+                }
+                let _ = app_thread.join();
+                // Keep the journal lease until no worker can remove an image.
+                for image in group.retired_images {
+                    if image.exclusively_retained() {
+                        let _ = group.retire.send((image, Retirement::Superseded));
+                    }
+                }
+                drop(group.retire);
+                let _ = cleanup.join();
+                poll.shutdown();
+            };
+            if let Err(e) = group.refresh_transports() {
+                shutdown(group, rx);
+                let _ = ready.send(Err(HostError::Storage(format!(
+                    "spawn Raft peer transport: {e}"
+                ))));
+                return;
+            }
             group.reset_timer();
             if switching {
                 // The old hard state and receipt were restored verbatim. A
@@ -530,26 +602,7 @@ fn launch(
             }
             group.publish_status();
             group.resolve_reads();
-            // Drop receiver before joining senders: a completion must never block
-            // shutdown behind an abandoned full group queue.
-            drop(rx);
-            group.peers.clear();
-            group.snapshot_peers.clear();
-            drop(group.application);
-            drop(server);
-            for thread in group.peer_threads {
-                let _ = thread.join();
-            }
-            let _ = app_thread.join();
-            // Keep the journal lease until no worker can remove an image.
-            for image in group.retired_images {
-                if image.exclusively_retained() {
-                    let _ = group.retire.send((image, Retirement::Superseded));
-                }
-            }
-            drop(group.retire);
-            let _ = cleanup.join();
-            poll.shutdown();
+            shutdown(group, rx);
         })
         .map_err(|e| HostError::Unavailable(e.to_string()))?;
     *shared.thread.lock() = Some(handle);
@@ -2764,6 +2817,13 @@ impl Group {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+pub(crate) type SpawnTest = (usize, Option<Box<dyn FnOnce() + Send>>);
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FAIL_WORKER: std::cell::Cell<Option<SpawnTest>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]

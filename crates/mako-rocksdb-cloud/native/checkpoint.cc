@@ -147,8 +147,8 @@ Status Capture(DB* db, const fs::path& dest) {
 }
 
 Status Validate(DB* source, rocksdb::SequenceNumber expected,
-                const std::string& dest) {
-  // No cloud handles, callbacks, caches or Env from the source. An OK from
+                const std::string& dest, const std::string& metadata) {
+  // No cloud handles, caches or Env from the source. An OK from
   // RocksDB's own Checkpoint is insufficient for remapped cloud files.
   rocksdb::DBOptions options;
   options.create_if_missing = false;
@@ -169,8 +169,14 @@ Status Validate(DB* source, rocksdb::SequenceNumber expected,
     return Status::Corruption("checkpoint column families differ from source");
   }
   std::vector<rocksdb::ColumnFamilyDescriptor> families;
-  for (const auto& name : names)
-    families.emplace_back(name, rocksdb::ColumnFamilyOptions{});
+  for (const auto& name : names) {
+    rocksdb::ColumnFamilyOptions family;
+    // The default family and every user family share the row comparator.
+    // Borrow it for the lifetime of this check. Metadata remains bytewise.
+    if (!metadata.empty() && name != metadata)
+      family.comparator = source->DefaultColumnFamily()->GetComparator();
+    families.emplace_back(name, family);
+  }
   std::unique_ptr<DB> copy;
   std::vector<rocksdb::ColumnFamilyHandle*> handles;
   s = DB::OpenForReadOnly(options, dest, families, &handles, &copy);
@@ -193,7 +199,8 @@ Status Validate(DB* source, rocksdb::SequenceNumber expected,
 
 }  // namespace
 
-Status PortableCheckpoint(DB* db, const std::string& dest) {
+Status PortableCheckpoint(DB* db, const std::string& dest,
+                          const std::string& metadata) {
   const fs::path target(dest);
   if (!db || dest.find('\0') != std::string::npos ||
       target.filename().empty() || target.filename() == "." ||
@@ -212,7 +219,7 @@ Status PortableCheckpoint(DB* db, const std::string& dest) {
   DeletionPin pin{db};
   const auto expected = db->GetLatestSequenceNumber();
   s = Capture(db, stage.directory);
-  if (s.ok()) s = Validate(db, expected, tmp);
+  if (s.ok()) s = Validate(db, expected, tmp, metadata);
   s.UpdateIfOk(pin.Release());
   if (!s.ok()) return s;
   if (renameat2(AT_FDCWD, tmp.c_str(), AT_FDCWD, dest.c_str(),

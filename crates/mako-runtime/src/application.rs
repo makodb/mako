@@ -2,20 +2,22 @@
 //! This index stores protocol records and replay identities, never a live user
 //! row map. Its position is volatile; after process loss it starts at the last
 //! checkpoint actually restored, regardless of any previous process's progress.
+use crate::history::SavedHistory;
 use crate::wire::{Error, ErrorCode, GatewayReceipt, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use sto_core::clock::MakoTimestamp;
 use sto_core::protocol::{
     journal::{self, Entry, Record, TransactionId},
     redo::Row,
     sessions,
 };
-use sto_core::clock::MakoTimestamp;
 mod session;
 
 // Identify the journal representation even on a cut with only Begin records
 // or no-ops. Keep this local to persistent application metadata, independent
 // of the RPC and command encodings and the native database format number.
+pub(crate) const HISTORY_KEY: u8 = 7;
 const JOURNAL_LAYOUT: [u8; 4] = *b"TXNS";
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -48,6 +50,11 @@ pub(crate) struct Index {
     pub fingerprints: BTreeMap<u64, (u64, [u8; 32])>,
     pub transactions: BTreeMap<TransactionId, Entry>,
     pub receipts: BTreeMap<(u64, u64), GatewayReceipt>,
+    pub history: SavedHistory,
+    /// This secondary index includes empty prepares and votes whose decision
+    /// is already durable but whose participant has not yet completed.
+    #[serde(skip)]
+    unfinished: std::collections::BTreeSet<(MakoTimestamp, TransactionId)>,
     /// Rows of saved, unfinished transactions. Derived from `transactions`.
     #[serde(skip)]
     owned: HashMap<u16, HashMap<Vec<u8>, TransactionId>>,
@@ -65,6 +72,7 @@ pub(crate) struct Change {
     receipt: Option<GatewayReceipt>,
     session: sessions::Change,
     clock_floor: Option<MakoTimestamp>,
+    pub history: Option<SavedHistory>,
     duplicate: bool,
 }
 impl Change {
@@ -93,7 +101,11 @@ impl Index {
         shared: raft_host::Position,
         entry: raft_host::OrderedEntry<'_>,
     ) -> Result<[u8; 32]> {
-        let previous = if local.index > 1 {
+        Ok(entry.fingerprint(shared, self.predecessor(local)?))
+    }
+
+    pub(super) fn predecessor(&self, local: Position) -> Result<[u8; 32]> {
+        if local.index > 1 {
             let predecessor = local.index - 1;
             let prior = if self.position.index == predecessor {
                 self.fingerprints.last_key_value()
@@ -102,13 +114,11 @@ impl Index {
             } else {
                 self.fingerprints.get(&predecessor)
             };
-            prior
-                .ok_or_else(|| invalid("missing preceding application receipt"))?
-                .1
+            prior.map(|receipt| receipt.1)
+                .ok_or_else(|| invalid("missing preceding application receipt"))
         } else {
-            [0; 32]
-        };
-        Ok(entry.fingerprint(shared, previous))
+            Ok([0; 32])
+        }
     }
 
     fn next(&self, position: Position, fingerprint: [u8; 32]) -> Result<Change> {
@@ -133,6 +143,7 @@ impl Index {
             receipt: None,
             session: self.sessions.unchanged(),
             clock_floor: self.clock_floor,
+            history: None,
             duplicate,
         })
     }
@@ -177,6 +188,15 @@ impl Index {
             }
             Err(error) => return Err(error),
         };
+        if next.entry.unresolved()
+            && !prior.is_some_and(Entry::unresolved)
+            && !sto_rocksdb::history::above_cutoff(
+                self.history.record.cutoff,
+                next.entry.transaction.commit_time.timestamp(),
+            )
+        {
+            return Err(invalid("journal introduced a vote below the history floor"));
+        }
         if let Some(participant) = &next.entry.participant {
             if participant.outcome == Some(journal::Outcome::Commit) {
                 if let Some(receipt) = &participant.receipt {
@@ -212,6 +232,9 @@ impl Index {
         }
         self.clock_floor = change.clock_floor;
         self.publish_session(change.session, change.entry.as_ref());
+        if let Some(history) = change.history {
+            self.history = history;
+        }
         if let Some(entry) = change.entry {
             sto_core::clock::distributed::global_distributed()
                 .observe(entry.transaction.commit_time.timestamp());
@@ -222,6 +245,8 @@ impl Index {
             if unfinished && !was_unfinished {
                 self.own(id);
             } else if let (Some(prior), true) = (prior, was_unfinished && !unfinished) {
+                self.unfinished
+                    .remove(&(prior.transaction.commit_time.timestamp(), id));
                 for row in prior.participant.into_iter().flat_map(|p| p.rows).flatten() {
                     // Only its own claim. See `own`.
                     if let Some(table) = self.owned.get_mut(&row.table) {
@@ -244,11 +269,27 @@ impl Index {
     }
     /// Applying never refuses a committed record, so the first claim stays.
     fn own(&mut self, id: TransactionId) {
+        self.unfinished.insert((
+            self.transactions[&id].transaction.commit_time.timestamp(),
+            id,
+        ));
         let saved = self.transactions[&id].participant.as_ref();
         for row in saved.into_iter().flat_map(|p| p.rows.iter()).flatten() {
             let table = self.owned.entry(row.table).or_default();
             table.entry(row.key.clone()).or_insert(id);
         }
+    }
+    pub fn check_history(&self, mark: mako_storage_api::HistoryEvidence) -> Result<()> {
+        self.history.check(mark, self.position.into(), self.base, |index| {
+            self.fingerprints
+                .get(&index)
+                .copied()
+                .ok_or_else(|| Error::new(ErrorCode::Corruption, "missing history receipt"))
+        })
+    }
+
+    pub fn oldest_unfinished(&self) -> Option<MakoTimestamp> {
+        self.unfinished.first().map(|(time, _)| *time)
     }
     /// A first vote may not pass a saved vote that is still unfinished. The
     /// earlier one will install at its own, older time.
@@ -364,6 +405,9 @@ impl Change {
                 crate::wire::encode(&(self.position.term, self.fingerprint))?,
             ),
         ];
+        if let Some(history) = self.history {
+            metadata.push((vec![HISTORY_KEY], crate::wire::encode(&history)?));
+        }
         if let Some(entry) = &self.entry {
             metadata.push((
                 metadata_key(2, &entry.transaction.id)?,
@@ -482,6 +526,9 @@ impl Index {
                         return Err(invalid("invalid persistent gateway reply key"));
                     }
                 }
+                Some(&HISTORY_KEY) if key.len() == 1 && result.history == SavedHistory::default() => {
+                    result.history = SavedHistory::decode(&value)?;
+                }
                 _ => return Err(invalid("unknown protocol metadata key")),
             }
         }
@@ -497,6 +544,13 @@ impl Index {
         let unfinished = result.transactions.iter().filter(|(_, e)| e.unresolved());
         for id in unfinished.map(|(id, _)| *id).collect::<Vec<_>>() {
             result.own(id);
+        }
+        if !sto_rocksdb::history::accept_cutoff(
+            MakoTimestamp::ZERO,
+            result.history.record.cutoff,
+            result.oldest_unfinished(),
+        ) {
+            return Err(invalid("history cutoff passes an unfinished vote"));
         }
         Ok(result)
     }

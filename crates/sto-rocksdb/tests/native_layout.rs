@@ -412,17 +412,42 @@ fn scalar_timestamp_metadata_is_rejected_without_changing_user_rows() {
     }
 }
 
+fn inventory(path: &Path) -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> {
+    std::fs::read_dir(path)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (entry.file_name(), std::fs::read(entry.path()).unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn an_unmanaged_history_low_is_refused_without_moving_the_seed() {
+    for family in ["default", "orders"] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("seed");
+        let raw = native(&path, true);
+        raw.ensure_family("orders").unwrap();
+        seed(&raw, family, b"key", b"value");
+        raw.advance_history(family, MakoTimestamp::new(1, 0, 1).unwrap().to_be_bytes())
+            .unwrap();
+        drop(raw);
+        let before = inventory(&path);
+        let err = Database::open_distributed_with_tables(&path, 7, true, &schema())
+            .err()
+            .unwrap();
+        assert!(matches!(
+            err,
+            sto_rocksdb::Error::InvalidCommand("cannot adopt a seed with an unowned history low")
+        ));
+        assert_eq!(inventory(&path), before);
+        assert!(!sto_rocksdb::control_path(&path).exists());
+    }
+}
+
 #[test]
 fn bytewise_databases_are_refused_before_conversion() {
-    fn inventory(path: &Path) -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> {
-        std::fs::read_dir(path)
-            .unwrap()
-            .map(|entry| {
-                let entry = entry.unwrap();
-                (entry.file_name(), std::fs::read(entry.path()).unwrap())
-            })
-            .collect()
-    }
     for managed in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("old");
@@ -576,4 +601,69 @@ fn dynamic_timestamped_families_support_concurrent_readers_and_compaction() {
         db.get_cf(METADATA_COLUMN_FAMILY, key).unwrap().unwrap(),
         [2]
     );
+}
+
+#[test]
+fn prior_format_at_position_zero_is_refused_before_writable_recovery() {
+    for sync in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("db");
+        let db = Database::open_distributed_with_tables(&path, 7, sync, &schema()).unwrap();
+        assert_eq!(db.applied().unwrap(), Position::default());
+        drop(db);
+        for comparator in [false, true] {
+            let raw = native(&path, false);
+            let mut format = if sync { b"STORDB03" } else { b"STORDBA3" }.to_vec();
+            format.extend_from_slice(&7u64.to_be_bytes());
+            if comparator {
+                format.extend_from_slice(b"mako.Hlc128BE.v1");
+            }
+            raw.write_families(&[(
+                METADATA_COLUMN_FAMILY,
+                BlobOp::Put {
+                    key: &[0, 0],
+                    val: &format,
+                },
+            )])
+            .unwrap();
+            drop(raw);
+            let before = inventory(&path);
+            let error = Database::open_distributed_with_tables(&path, 7, sync, &schema())
+                .err()
+                .expect("retired format accepted");
+            assert!(error.to_string().contains("format"), "{error}");
+            assert_eq!(inventory(&path), before);
+        }
+    }
+}
+
+#[test]
+fn current_checkpoint_marker_cannot_hide_a_retired_idle_generation() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(&root.path().join("db"));
+    let path = root.path().join("checkpoint");
+    let image = db.checkpoint(&path).unwrap();
+    assert_eq!(image.position, Position::default());
+    let raw = native(&path, false);
+    let mut bytes = raw
+        .get_cf(METADATA_COLUMN_FAMILY, &[0, 0])
+        .unwrap()
+        .unwrap();
+    assert_eq!(&bytes[..8], b"STORDB04");
+    bytes[..8].copy_from_slice(b"STORDB03");
+    raw.write_families(&[(
+        METADATA_COLUMN_FAMILY,
+        BlobOp::Put {
+            key: &[0, 0],
+            val: &bytes,
+        },
+    )])
+    .unwrap();
+    drop(raw);
+    let before = inventory(&path);
+    let error = sto_rocksdb::recovery::Evidence::checkpoint(&path, 7, true, image.position, true)
+        .err()
+        .expect("retired idle image accepted");
+    assert!(error.to_string().contains("format"), "{error}");
+    assert_eq!(inventory(&path), before);
 }

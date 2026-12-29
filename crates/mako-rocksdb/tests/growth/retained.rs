@@ -1,0 +1,327 @@
+//! One log from first publication through two admissions, loss of the
+//! founder, replacement by snapshot and a complete stop of all three voters.
+use super::*;
+use mako_rocksdb::{HistoryOptions, HistoryWindow, MakoTimestamp};
+use mako_runtime::{
+    gateway_client::{GatewayClient, SessionKey},
+    rpc::Network,
+    wire::ErrorCode,
+};
+use std::{process::Command, sync::Arc};
+
+#[test]
+fn stop_first_publication() {
+    let Some(path) = std::env::var_os("M5_FIRST_PATH") else {
+        return;
+    };
+    let address = std::env::var("M5_FIRST_ADDRESS").unwrap();
+    let _founder = open_session_founder(Path::new(&path), &address, true);
+    panic!("missed the journal pin");
+}
+
+fn first(root: &Directory, resume: bool) -> (DB, String) {
+    let address = peer(1).transaction_address;
+    let ctl = root.0.join("db-1.mako");
+    let pinned = if resume {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "retained::stop_first_publication", "--nocapture"])
+            .env("M5_FIRST_PATH", root.path(1))
+            .env("M5_FIRST_ADDRESS", &address)
+            .env("STO_ROCKS_ADOPTION_CRASH", "journal-pinned")
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(86), "{child:?}");
+        assert!(!ctl.join("CREATED").exists());
+        let raw = layout::reopen(&root.path(1), true);
+        let meta = raw.cf_handle("__mako_internal_v2").unwrap();
+        for key in [&[0, 16][..], &[0, 17], &[0, b'F'], &[0, 10, 7]] {
+            assert_eq!(raw.get_cf(meta, key).unwrap(), None);
+        }
+        assert!(!raw
+            .iterator_cf(meta, rocksdb::IteratorMode::Start)
+            .any(|kv| { matches!(&kv.unwrap().0[..], [0, 10, 4 | 5, ..]) }));
+        Some(fs::read(ctl.join("ADOPTING")).unwrap())
+    } else {
+        None
+    };
+    let db = open_session_founder(&root.path(1), &address, !resume);
+    assert!(!ctl.join("ADOPTING").exists());
+    let created = fs::read(ctl.join("CREATED")).unwrap();
+    if let Some(record) = pinned {
+        assert_eq!(record, created);
+    }
+    let status = db.replica_status().unwrap();
+    assert_eq!((status.applied_index, status.committed_index), (1, 1));
+    assert_eq!(status.checkpoint_index, 0);
+    (db, address)
+}
+
+fn cleaned(db: &DB, older: MakoTimestamp) -> MakoTimestamp {
+    let until = Instant::now() + WAIT;
+    loop {
+        let status = db.history_status().unwrap();
+        assert_eq!(status.window, HistoryWindow::Seconds(0));
+        if status.cutoff > older {
+            assert_eq!(
+                db.snapshot_at(older).err().unwrap().kind(),
+                ErrorKind::SnapshotTooOld
+            );
+            return status.cutoff;
+        }
+        assert!(Instant::now() < until, "cleanup stalled: {status:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn retry(db: &DB, (key, number): (SessionKey, u64)) {
+    let status = db.check_authority(WAIT).unwrap();
+    let endpoint = &status
+        .peers
+        .iter()
+        .find(|p| Some(p.id) == status.replica_id)
+        .unwrap()
+        .transaction_address;
+    let resume = |n| {
+        GatewayClient::with_identity(Arc::new(Network::default()), endpoint.clone(), key, n, WAIT)
+            .unwrap()
+    };
+    assert_eq!(
+        resume(number - 1).session_id().unwrap_err().code,
+        ErrorCode::OldNumber
+    );
+    let mut saved = resume(number);
+    // A fresh insert would be false. Re-execution must not undo the overwrite.
+    assert!(saved
+        .insert(gateway_target(), b"once", b"original")
+        .unwrap());
+    assert_eq!(saved.request_id().unwrap(), (key, number + 1));
+    assert_eq!(db.get(b"once").unwrap().unwrap(), b"replacement");
+}
+
+// Independent comparison using upstream RocksDB. The physical compaction
+// schedule can differ even though every readable version is identical.
+fn retained(
+    path: &Path,
+    through: u64,
+    cutoff: MakoTimestamp,
+) -> (History, BTreeMap<Vec<u8>, Vec<u8>>) {
+    let mut copy = history(path);
+    let mut anchors = BTreeMap::new();
+    for (family, key, time) in copy.rows.keys() {
+        if time <= &cutoff.to_be_bytes() {
+            anchors.insert((family.clone(), key.clone()), *time);
+        }
+    }
+    copy.rows.retain(|(family, key, time), bytes| {
+        time > &cutoff.to_be_bytes()
+            || (anchors.get(&(family.clone(), key.clone())) == Some(time) && bytes[28] == 1)
+    });
+    let db = layout::reopen(path, true);
+    let meta = db.cf_handle("__mako_internal_v2").unwrap();
+    let records: BTreeMap<_, _> = db
+        .iterator_cf(meta, rocksdb::IteratorMode::Start)
+        .map(Result::unwrap)
+        .filter(|(k, _)| matches!(&k[..], [0, 1 | 8 | 10 | 13 | 14 | 16 | 17 | b'F', ..]))
+        .map(|(k, v)| (k.to_vec(), v.to_vec()))
+        .collect();
+    let get = |key: &[u8]| &records[key];
+    assert_eq!(get(&[0, b'F']), &through.to_be_bytes());
+    assert_eq!(get(&[0, 10, 6]), get(&[0, b'F']));
+    let mark = get(&[0, 16]);
+    assert_eq!(mark[..16], cutoff.to_be_bytes());
+    let setting = u64::from_be_bytes(mark[16..].try_into().unwrap());
+    assert!(setting > 1 && setting < through);
+    assert_eq!(get(&[0, 17]).len(), 40);
+    assert!(!get(&[0, 10, 7]).is_empty());
+    for prefix in [&[0, 8][..], &[0, 10, 1]] {
+        let keys = records
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(keys, [[prefix, &through.to_be_bytes()].concat()]);
+    }
+    let head = get(&[&[0, 8][..], &through.to_be_bytes()].concat());
+    let (term, digest): (u64, [u8; 32]) =
+        mako_runtime::wire::decode(get(&[&[0, 10, 1][..], &through.to_be_bytes()].concat()))
+            .unwrap();
+    assert_eq!(head[..8], term.to_be_bytes());
+    assert_eq!(head[8..], digest);
+    assert!(records.keys().any(|key| key.starts_with(&[0, 10, 4])));
+    assert!(records.keys().any(|key| key.starts_with(&[0, 10, 3])));
+    assert!(!copy.outcomes.is_empty());
+    (copy, records)
+}
+
+fn exercise(resume: bool) {
+    let root = Directory::new();
+    let (first, address) = first(&root, resume);
+    let group = first.replica_status().unwrap().group_id;
+    first.set_checkpoint_bytes(1).unwrap();
+    first
+        .set_history(HistoryOptions {
+            window: Some(HistoryWindow::Seconds(0)),
+            max_snapshot_age_seconds: Some(7200),
+        })
+        .unwrap();
+
+    let mut client = GatewayClient::connect(address, WAIT).unwrap();
+    client.put(gateway_target(), b"obsolete", b"old").unwrap();
+    let saved = client.request_id().unwrap();
+    assert_eq!(saved.1, 2);
+    assert!(client
+        .insert(gateway_target(), b"once", b"original")
+        .unwrap());
+    drop(client);
+    let pin = first.snapshot();
+    let time = pin.timestamp().unwrap();
+    let tx = first.transaction();
+    tx.put(b"once", b"replacement").unwrap();
+    tx.delete(b"obsolete").unwrap();
+    let id = tx.transaction_id().unwrap();
+    tx.commit().unwrap();
+    let original_cut = wait_for_automatic_cut(&first, &[]);
+    let two = add(&first, 2);
+    assert!(two.membership_index > original_cut);
+    assert_eq!(first.history_status().unwrap().oldest_snapshot, Some(time));
+    assert_eq!(pin.get(b"once").unwrap().unwrap(), b"original");
+    assert_eq!(pin.get(b"obsolete").unwrap().unwrap(), b"old");
+    assert!(first.history_status().unwrap().cutoff <= time);
+
+    // Give the learner authority for its image but stop before publication.
+    // With no live follower read, the next cutoff can now pass the pin.
+    stop(&root, &two, "snapshot.authority", true);
+    drop(pin);
+    let after = cleaned(&first, time);
+    let second = join(&two, &root.path(2), 2);
+    caught_up(&first, &second, two.membership_index);
+    assert_eq!(promote(&first, 2).voters, [1, 2]);
+    let three = add(&first, 3);
+    let third = join(&three, &root.path(3), 3);
+    caught_up(&first, &third, three.membership_index);
+    drop(third);
+    // A stopped learner cannot serve the old row or vote. Writes and
+    // cleanup on the two current voters continue while it is away.
+    let another = first.snapshot().timestamp().unwrap();
+    let mut extra = GatewayClient::connect(
+        three
+            .peers
+            .iter()
+            .find(|p| p.id == 1)
+            .unwrap()
+            .transaction_address
+            .clone(),
+        WAIT,
+    )
+    .unwrap();
+    extra
+        .put(gateway_target(), b"gap", b"after learner stop")
+        .unwrap();
+    drop(extra);
+    assert!(cleaned(&first, another) > after);
+    let third = join(&three, &root.path(3), 3);
+    caught_up(&first, &third, three.membership_index);
+    assert_eq!(promote(&first, 3).voters, [1, 2, 3]);
+    let cut = wait_for_automatic_cut(&first, &[&second, &third]);
+    assert!(cut > three.membership_index);
+    crash_handle(first);
+
+    let next = survivor(&second, &third);
+    assert_eq!(next.resolve(id).unwrap(), Outcome::Commit);
+    retry(next, saved);
+    assert_eq!(next.get(b"obsolete").unwrap(), None);
+    assert_eq!(next.get(b"gap").unwrap().unwrap(), b"after learner stop");
+    next.put(b"post-election", b"cleaned").unwrap();
+    let start = next.snapshot().timestamp().unwrap();
+    cleaned(next, start);
+    let changed = next
+        .set_history(HistoryOptions {
+            window: Some(HistoryWindow::KeepAll),
+            max_snapshot_age_seconds: Some(3600),
+        })
+        .unwrap();
+    // Put several entries between the last setting and a new sealed prefix.
+    next.put(b"post-election", b"kept").unwrap();
+    let through = wait_for_automatic_cut(next, &[&second, &third]);
+    assert!(through > cut);
+    crash_handle((second, third));
+
+    // No voters have remained up. The old leader is behind the new cut.
+    let voters = [
+        DB::open_default(root.path(1)).unwrap(),
+        join(&two, &root.path(2), 2),
+        join(&three, &root.path(3), 3),
+    ];
+    let until = Instant::now() + WAIT;
+    let leader = loop {
+        if let Some(db) = voters
+            .iter()
+            .find(|db| db.ready() && db.check_authority(Duration::from_millis(500)).is_ok())
+        {
+            break db;
+        }
+        assert!(Instant::now() < until, "no leader after restart");
+        thread::sleep(Duration::from_millis(20));
+    };
+    retry(leader, saved);
+    assert_eq!(leader.resolve(id).unwrap(), Outcome::Commit);
+    assert_eq!(leader.get(b"post-election").unwrap().unwrap(), b"kept");
+    let applied = leader.history_status().unwrap();
+    assert_eq!(applied.cutoff, changed.cutoff);
+    assert_eq!(applied.window, HistoryWindow::KeepAll);
+    assert_eq!(applied.max_snapshot_age_seconds, 3600);
+    assert_eq!(
+        leader.snapshot_at(time).err().unwrap().kind(),
+        ErrorKind::SnapshotTooOld
+    );
+    assert_eq!(
+        leader
+            .snapshot_at(applied.cutoff)
+            .unwrap()
+            .get(b"post-election")
+            .unwrap()
+            .unwrap(),
+        b"cleaned"
+    );
+    let head = wait_for_automatic_cut(leader, &voters.iter().collect::<Vec<_>>());
+    assert!(head > through);
+    for voter in &voters {
+        let status = voter.replica_status().unwrap();
+        assert_eq!(status.group_id, group);
+        assert_eq!(status.voters, [1, 2, 3]);
+        assert_eq!(status.applied_index, head);
+        assert_eq!(status.committed_index, head);
+        assert_eq!(status.checkpoint_index, head);
+    }
+    crash_handle(voters);
+
+    let (expected, records) = retained(&root.path(1), head, applied.cutoff);
+    assert_eq!(
+        expected
+            .rows
+            .keys()
+            .filter(|(_, k, _)| k == b"post-election")
+            .count(),
+        2
+    );
+    assert!(!expected.rows.keys().any(|(_, k, _)| k == b"obsolete"));
+    let mut ids = std::collections::BTreeSet::from([expected.database]);
+    for server in [2, 3] {
+        let (copy, other) = retained(&root.path(server), head, applied.cutoff);
+        assert!(ids.insert(copy.database));
+        assert_eq!(copy.origin, expected.origin);
+        assert_eq!(copy.rows, expected.rows);
+        assert_eq!(copy.outcomes, expected.outcomes);
+        assert_eq!(other, records);
+    }
+}
+
+#[test]
+fn numbered_retries_survive_cleanup_truncation_and_restart() {
+    exercise(false);
+}
+
+#[test]
+fn resumed_founder_preserves_numbered_retries_through_cleanup_and_restart() {
+    exercise(true);
+}

@@ -141,6 +141,9 @@ pub enum Command {
     Request(Request),
     #[command(subcommand)]
     Checkpoint(Checkpoint),
+    /// Inspect or change retained row history on a data shard
+    #[command(subcommand)]
+    History(History),
     #[command(subcommand)]
     Config(Config),
     /// Generate shell completion scripts
@@ -296,6 +299,25 @@ pub enum Request {
     },
 }
 #[derive(Clone, Debug, Subcommand)]
+pub enum History {
+    /// Inspect the applied cutoff, oldest open snapshot and current limiter
+    Status {
+        owner: u32,
+        #[arg(long)]
+        address: Option<String>,
+    },
+    /// Send changes to the leader. Window accepts seconds or keep_all.
+    Set {
+        owner: u32,
+        #[arg(long)]
+        address: Option<String>,
+        #[arg(long)]
+        window: Option<crate::wire::HistoryWindow>,
+        #[arg(long)]
+        max_snapshot_age_seconds: Option<u64>,
+    },
+}
+#[derive(Clone, Debug, Subcommand)]
 pub enum Checkpoint {
     /// Checkpoint the manager's metadata log; this is not a portable backup
     Manager,
@@ -337,6 +359,7 @@ impl Command {
             Self::Status
                 | Self::Metrics
                 | Self::Health { .. }
+                | Self::History(History::Status { .. })
                 | Self::Check
                 | Self::Diagnostics
                 | Self::Cluster(_)
@@ -364,6 +387,7 @@ impl Command {
             Self::Migration(_) => "migration",
             Self::Request(_) => "request",
             Self::Checkpoint(_) => "checkpoint",
+            Self::History(_) => "history",
             Self::Config(_) => "config",
             Self::Completion { .. } => "completion",
             Self::Shell => "shell",

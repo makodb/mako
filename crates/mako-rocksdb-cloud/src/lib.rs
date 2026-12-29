@@ -38,6 +38,7 @@ unsafe extern "C" {
     fn mako_s3_checkpoint(
         db: *mut rocksdb_t,
         dest: *const c_char,
+        metadata: *const c_char,
         error: *mut c_char,
         size: usize,
     ) -> c_int;
@@ -203,11 +204,24 @@ impl Simulator {
 
     /// Use a private directory for the downloaded manifests, never the
     /// writer's directory. No epoch may be rolled by an inspecting reader.
-    pub fn inspect(&self, path: &Path, mut options: Options) -> io::Result<(DB, Vec<String>)> {
+    pub fn inspect(&self, path: &Path, options: Options) -> io::Result<(DB, Vec<String>)> {
+        self.inspect_with_options(path, options, |_| Options::default())
+    }
+
+    /// Use exactly the application's comparators, including on the default
+    /// family. A different comparator cannot inspect the same SSTs.
+    pub fn inspect_with_options(
+        &self,
+        path: &Path,
+        mut options: Options,
+        family: impl Fn(&str) -> Options,
+    ) -> io::Result<(DB, Vec<String>)> {
         self.configure(&cpath(path)?, &mut options, false, false, true)?;
         options.set_atomic_flush(true);
         let names = DB::list_cf(&options, path).map_err(native)?;
-        let db = DB::open_cf_for_read_only(&options, path, &names, false).map_err(native)?;
+        let descriptors = names.iter().map(|name| (name, family(name)));
+        let db = DB::open_cf_with_opts_for_read_only(&options, path, descriptors, false)
+            .map_err(native)?;
         Ok((db, names))
     }
 
@@ -220,8 +234,18 @@ impl Simulator {
     pub fn open_with_families(
         &self,
         path: &Path,
+        options: Options,
+        fresh: bool,
+    ) -> io::Result<(DB, Vec<String>)> {
+        self.open_with_options(path, options, fresh, |_| Options::default())
+    }
+
+    pub fn open_with_options(
+        &self,
+        path: &Path,
         mut options: Options,
         fresh: bool,
+        family: impl Fn(&str) -> Options,
     ) -> io::Result<(DB, Vec<String>)> {
         let dir = cpath(path)?;
         if fresh && path.try_exists()? {
@@ -246,7 +270,8 @@ impl Simulator {
                 "missing default family",
             ));
         }
-        let db = DB::open_cf(&options, path, &names).map_err(native)?;
+        let descriptors = names.iter().map(|name| (name, family(name)));
+        let db = DB::open_cf_with_opts(&options, path, descriptors).map_err(native)?;
         if fresh {
             // SAFETY: these are borrows. No callback stores these handles.
             checked(|err, n| unsafe { mako_s3_publish(db.as_raw_ptr(), dir.as_ptr(), err, n) })?;
@@ -257,9 +282,19 @@ impl Simulator {
 
 /// The application owns its consistency barrier. The DB borrow covers the copy.
 pub fn checkpoint(db: &DB, path: &Path) -> io::Result<()> {
+    checkpoint_rows(db, path, "")
+}
+
+/// Mako row families share the default family's comparator. Only the
+/// designated metadata family uses RocksDB's bytewise ordering.
+pub fn checkpoint_rows(db: &DB, path: &Path, metadata: &str) -> io::Result<()> {
     let dest = cpath(path)?;
+    let metadata = CString::new(metadata)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid metadata name"))?;
     // SAFETY: the native call borrows the DB and destination until it returns.
-    checked(|err, n| unsafe { mako_s3_checkpoint(db.as_raw_ptr(), dest.as_ptr(), err, n) })
+    checked(|err, n| unsafe {
+        mako_s3_checkpoint(db.as_raw_ptr(), dest.as_ptr(), metadata.as_ptr(), err, n)
+    })
 }
 
 impl std::str::FromStr for Simulator {

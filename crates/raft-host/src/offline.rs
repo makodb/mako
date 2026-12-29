@@ -45,18 +45,21 @@ impl Log {
     pub fn open_with_placement(mode: Mode, placement: &JournalPlacement) -> Result<Self, String> {
         Self::open_bound(mode, placement, None).map_err(|e| e.to_string())
     }
-    /// Keep an inspected journal locked across offline enrollment or rebuild.
+    /// Only offline recovery may consume raw evidence without a live plan.
     pub fn open_bound(
         mode: Mode,
         placement: &JournalPlacement,
-        binding: Option<crate::JournalBinding>,
+        inspection: Option<crate::JournalInspection>,
     ) -> std::io::Result<Self> {
-        // Recovery must never opt an existing local source into a new tier.
-        // RocksLog checks this policy under its own directory lock.
         let mut config = mode.config();
         config.create = false;
-        let Opened { log: disk, checked } = Opened::open(&config, &placement.existing_only(), binding)?;
-        Ok(Self { mode, disk, checked })
+        let Opened { log: disk, checked } =
+            Opened::offline(&config, &placement.existing_only(), inspection)?;
+        Ok(Self {
+            mode,
+            disk,
+            checked,
+        })
     }
     pub fn committed(&self) -> Position {
         let index = self.disk.journal.state.hard.commit;
@@ -65,6 +68,24 @@ impl Log {
             term: term(&self.disk.journal.state, index).expect("validated journal commit"),
         }
     }
+    /// Offline rebuilds need no network configuration. Restore the original
+    /// voters and startup setting from the authenticated, locked journal.
+    pub fn founding(
+        &self,
+        placement: &JournalPlacement,
+        root: &Path,
+        application: Vec<u8>,
+    ) -> std::io::Result<crate::Founding> {
+        let header = &self.checked.header;
+        crate::Founding::new(
+            &header.original_config(self.mode.config()),
+            placement,
+            root,
+            application,
+            Some(header.group),
+        )
+    }
+
     /// The published snapshot boundary while this handle holds the journal
     /// lock. Callers that lost their initial state must require a real image
     /// here before constructing an empty application for `recover`.
@@ -208,6 +229,252 @@ pub(crate) mod tests {
         }
     }
     #[test]
+    fn startup_joins_workers_after_a_later_spawn_fails() {
+        use crate::{runtime::FAIL_WORKER, Host, Peer};
+        use std::{
+            net::TcpListener,
+            sync::{mpsc, Arc},
+            thread,
+            time::Duration,
+        };
+        const WAIT: Duration = Duration::from_secs(20);
+        // Retirement, application, ordinary peer and snapshot peer workers.
+        for started in [3, 2, 1, 0] {
+            let root =
+                std::env::temp_dir().join(format!("raft-spawn-{}-{started}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            let [port, standby] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+            let listen = port.local_addr().unwrap().to_string();
+            let mut cfg = Config {
+                node: 1,
+                group: 88,
+                listen: listen.clone(),
+                directory: root.join("log"),
+                create: true,
+                peers: vec![
+                    Peer {
+                        id: 1,
+                        address: listen.clone(),
+                        endpoint: String::new(),
+                    },
+                    Peer {
+                        id: 2,
+                        address: standby.local_addr().unwrap().to_string(),
+                        endpoint: String::new(),
+                    },
+                ],
+                ..Default::default()
+            };
+            drop(port);
+            let (held, exiting) = mpsc::sync_channel(1);
+            let (resume, release) = mpsc::sync_channel(1);
+            let (done, result) = mpsc::sync_channel(1);
+            let first = cfg.clone();
+            let opener = thread::spawn(move || {
+                FAIL_WORKER.set(Some((
+                    started,
+                    Some(Box::new(move || {
+                        held.send(()).unwrap();
+                        release.recv_timeout(WAIT).unwrap();
+                    })),
+                )));
+                done.send(
+                    Host::start(first, Arc::new(Machine::default()))
+                        .err()
+                        .expect("spawn error"),
+                )
+                .unwrap();
+            });
+            if started != 0 {
+                exiting.recv_timeout(WAIT).unwrap();
+                let early = result.recv_timeout(Duration::from_millis(500));
+                resume.send(()).unwrap();
+                assert!(
+                    matches!(early, Err(mpsc::RecvTimeoutError::Timeout)),
+                    "worker detached after startup error: {early:?}"
+                );
+            }
+            let error = result.recv_timeout(WAIT).unwrap();
+            assert!(
+                matches!(error, HostError::Storage(ref e) if e.contains("injected Raft worker")),
+                "{error}"
+            );
+            opener.join().unwrap();
+            drop(TcpListener::bind(&listen).unwrap());
+            cfg.create = false;
+            let host = Host::start(cfg, Arc::new(Machine::default())).unwrap();
+            host.shutdown();
+            drop(host);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn direct_checkpoint_spawn_failure_releases_the_journal() {
+        use crate::{runtime::FAIL_WORKER, LocalHost};
+        use std::sync::Arc;
+        let root = std::env::temp_dir().join(format!("local-spawn-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let mut config = LocalConfig {
+            group: 81,
+            directory: root.join("journal"),
+            create: true,
+            initial_state: [0; 32],
+            sync_writes: true,
+        };
+        FAIL_WORKER.set(Some((0, None)));
+        let error = LocalHost::start(config.clone(), Arc::new(Machine::default()))
+            .err()
+            .expect("spawn error");
+        assert!(matches!(error, HostError::Storage(ref e) if e.contains("injected Raft worker")), "{error}");
+        config.create = false;
+        let host = LocalHost::start(config, Arc::new(Machine::default())).unwrap();
+        assert_eq!(host.status().applied.index, 1);
+        host.shutdown();
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn unbound_live_start(direct: bool) {
+        use crate::{Host, JournalBinding, JournalInspection, LocalHost};
+        use std::sync::Arc;
+        let root = std::env::temp_dir().join(format!("raft-bound-{direct}-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let mut local = LocalConfig {
+            group: 81,
+            directory: root.join("journal"),
+            create: true,
+            initial_state: [0; 32],
+            sync_writes: true,
+        };
+        let mut config = local.as_raft();
+        if !direct {
+            let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            config.listen = socket.local_addr().unwrap().to_string();
+            config.peers[0].address = config.listen.clone();
+            config.namespace = None;
+            config.group = 81;
+        }
+        let placement = JournalPlacement::Local;
+        let id = [7; 32];
+        // Publish the bound authority and stop before ordering even a no-op.
+        let first = crate::Founding::new(&config, &placement, &root, vec![1], None).unwrap();
+        let record = crate::Bootstrap::new(&root, &first, &first, &id, true, None);
+        let plan = JournalBinding::plan_create(&record, &config.directory, &id, 0).unwrap();
+        drop(Opened::start(&config, &placement, Some(plan)).unwrap());
+        local.create = false;
+        config.create = false;
+        let files = || {
+            fs::read_dir(local.directory.join("base"))
+                .unwrap()
+                .map(|f| {
+                    let f = f.unwrap();
+                    (f.file_name(), f.metadata().unwrap().modified().unwrap())
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let before = files();
+        let other = Arc::new(Machine::default());
+        let result = if direct {
+            LocalHost::start(local.clone(), other.clone()).map(drop)
+        } else {
+            Host::start(config.clone(), other.clone()).map(|h| h.shutdown())
+        };
+        let after = files();
+        let journal = JournalInspection::replicated(&config, &placement, &id).unwrap();
+        let committed = journal.committed_index();
+        drop(journal);
+        // Offline inspection of the same journal is still allowed.
+        let log = Log::open(Mode::Replicated(config)).unwrap();
+        assert_eq!(log.committed().index, committed);
+        drop(log);
+        fs::remove_dir_all(root).unwrap();
+        assert!(
+            matches!(result, Err(HostError::Corruption(ref reason)) if reason.contains("bound")),
+            "{result:?}"
+        );
+        assert_eq!(before, after, "opened a native writer before refusing");
+        assert_eq!(committed, 0);
+        assert_eq!(other.applied_position().unwrap(), Position::default());
+    }
+
+    #[test]
+    fn unbound_live_host_cannot_start_a_bound_journal() {
+        unbound_live_start(true);
+    }
+
+    #[test]
+    fn unbound_replica_cannot_start_a_bound_journal() {
+        unbound_live_start(false);
+    }
+
+    #[test]
+    fn live_plan_is_bound_to_the_complete_record_and_target_driver() {
+        use crate::{Bootstrap, Founding, Host, JournalBinding, JournalInspection, LocalHost};
+        use std::sync::Arc;
+        let root = std::env::temp_dir().join(format!("raft-plan-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let mut cfg = LocalConfig {
+            group: 12,
+            directory: root.join("log"),
+            create: true,
+            initial_state: [0; 32],
+            sync_writes: true,
+        };
+        let placement = JournalPlacement::Local;
+        let first =
+            Founding::new(&cfg.as_raft(), &placement, &root, b"rows".to_vec(), None).unwrap();
+        let id = [3; 32];
+        let record = Bootstrap::new(&root, &first, &first, &id, true, None);
+        let plan = || JournalBinding::plan_create(&record, &cfg.directory, &id, 0).unwrap();
+        assert!(JournalBinding::plan_create(&record, &cfg.directory, &[9; 32], 0).is_err());
+        assert!(JournalBinding::plan_create(&record, &cfg.directory, &id, 1).is_err());
+        let other = LocalConfig {
+            directory: root.join("other"),
+            ..cfg.clone()
+        };
+        assert!(LocalHost::start_bound(
+            other,
+            Arc::new(Machine::default()),
+            &placement,
+            Some(plan())
+        )
+        .is_err());
+        assert!(Host::start_bound(
+            cfg.as_raft(),
+            Arc::new(Machine::default()),
+            &placement,
+            Some(plan())
+        )
+        .is_err());
+        assert!(!root.join("other").exists() && !cfg.directory.exists());
+        let host = LocalHost::start_bound(
+            cfg.clone(),
+            Arc::new(Machine::default()),
+            &placement,
+            Some(plan()),
+        )
+        .unwrap();
+        drop(host);
+        cfg.create = false;
+        let inspect = || JournalInspection::local(&cfg, &placement, &id).unwrap();
+        let mut wrong = first.clone();
+        wrong.application = b"changed".to_vec();
+        let pin = crate::journal_identity(&cfg.directory).unwrap();
+        for bad in [
+            Bootstrap::new(&root, &first, &wrong, &id, true, None),
+            Bootstrap::new(&root, &first, &first, &id, false, None),
+            Bootstrap::new(&root, &first, &first, &id, false, Some([5; 32])),
+        ] {
+            assert!(inspect().plan_open(&bad, &id, 1).is_err());
+        }
+        let done = Bootstrap::new(&root, &first, &first, &id, false, Some(pin));
+        assert!(inspect().plan_open(&done, &id, 2).is_err());
+        assert!(inspect().plan_open(&done, &id, 1).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn local_and_offline_startup_reuse_the_checked_image_and_retained_entries() {
         use crate::{JournalBinding, JournalInspection, LocalHost};
         use std::sync::Arc;
@@ -223,11 +490,13 @@ pub(crate) mod tests {
         };
         let placement = JournalPlacement::Local;
         let id = [6; 32];
+        let first = crate::Founding::new(&cfg.as_raft(), &placement, &root, vec![1], None).unwrap();
+        let pending = crate::Bootstrap::new(&root, &first, &first, &id, true, None);
         let writer = LocalHost::start_bound(
             cfg.clone(),
             Arc::new(Machine::default()),
             &placement,
-            Some(JournalBinding::fresh(id.to_vec())),
+            Some(JournalBinding::plan_create(&pending, &cfg.directory, &id, 0).unwrap()),
         )
         .unwrap();
         writer.propose(1, b"prefix".to_vec()).unwrap();
@@ -240,11 +509,14 @@ pub(crate) mod tests {
         let inspected = JournalInspection::local(&cfg, &placement, &id).unwrap();
         assert_eq!(snapshot::VALIDATIONS.get(), 1);
         let machine = Arc::new(Machine::default());
+        let pin = crate::journal_identity(&cfg.directory).unwrap();
+        let record = crate::Bootstrap::new(&root, &first, &first, &id, false, Some(pin));
+        let plan = inspected.plan_open(&record, &id, 0).unwrap();
         let live = LocalHost::start_bound(
             cfg.clone(),
             machine.clone(),
             &placement,
-            Some(inspected.into_binding()),
+            Some(plan.into_binding()),
         )
         .unwrap();
         assert_eq!(live.status().applied, tail);
@@ -257,8 +529,7 @@ pub(crate) mod tests {
         assert_eq!(snapshot::VALIDATIONS.get(), 1);
         let (_, entry) = inspected.command(tail.index).unwrap();
         let retained = entry.data().unwrap().as_ptr();
-        let log =
-            Log::open_bound(Mode::Local(cfg), &placement, Some(inspected.into_binding())).unwrap();
+        let log = Log::open_bound(Mode::Local(cfg), &placement, Some(inspected)).unwrap();
         assert_eq!(log.disk.journal.state.entries[0].1[1..].as_ptr(), retained);
         assert_eq!(log.verify_checkpoint().unwrap(), cut);
         let restored = Machine::default();

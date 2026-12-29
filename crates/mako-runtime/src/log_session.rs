@@ -18,12 +18,14 @@ impl Operation {
 /// database close even if no transaction has been run since its last open.
 pub(super) struct Timer {
     stop: mpsc::Sender<()>,
-    thread: Option<JoinHandle<()>>,
+    thread: Mutex<Option<JoinHandle<()>>>,
 }
 impl Timer {
     pub(super) fn start<'a>(
         logs: impl IntoIterator<Item = &'a Arc<dyn CommitLog>>,
     ) -> Result<Arc<Self>> {
+        #[cfg(all(test, feature = "rocksdb-engine"))]
+        startup::timer_start("mako-expiry")?;
         let logs: Vec<_> = logs.into_iter().map(Arc::downgrade).collect();
         let (stop, receive) = mpsc::channel();
         let thread = std::thread::Builder::new()
@@ -40,6 +42,9 @@ impl Timer {
                 ) {
                     delay = interval;
                     for log in logs.iter().filter_map(|weak| weak.upgrade()) {
+                        if receive.try_recv().is_ok() {
+                            return;
+                        }
                         if let Some(sessions) = log.sessions() {
                             // Expiry is opportunistic. Loss of authority or a
                             // quorum will be rechecked before the next attempt.
@@ -53,18 +58,23 @@ impl Timer {
             .map_err(storage)?;
         Ok(Arc::new(Self {
             stop,
-            thread: Some(thread),
+            thread: Mutex::new(Some(thread)),
         }))
     }
-}
-impl Drop for Timer {
-    fn drop(&mut self) {
+
+    pub(super) fn stop(&self) {
         let _ = self.stop.send(());
-        if let Some(thread) = self.thread.take() {
+        if let Some(thread) = self.thread.lock().take() {
             if thread.thread().id() != std::thread::current().id() {
                 let _ = thread.join();
             }
         }
+    }
+}
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

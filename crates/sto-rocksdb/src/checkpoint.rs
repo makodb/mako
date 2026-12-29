@@ -29,6 +29,97 @@ pub(crate) fn needs_install(current: Position, expected: Position) -> Result<boo
     Ok(current.index < expected.index)
 }
 
+/// Compare the state visible at a single applied position. Replicas can
+/// have different local IDs, materialization batch sizes, physical histories
+/// and receipt bases (a crash between sealing and folding the live prefix).
+/// Capture under the writer gate and scan the pinned sequences outside it.
+struct Contents {
+    snapshot: mako_rocksdb_store::Snapshot,
+    families: Vec<String>,
+    cutoff: crate::MakoTimestamp,
+    base: u64,
+}
+
+impl Contents {
+    fn capture(store: &RocksBlobs) -> Result<Self> {
+        let distributed = store.get(crate::distributed::PROFILE)?.is_some();
+        let base = crate::recovery::receipt_base(store, read_position(store)?, distributed)?;
+        let mut families = store.native.row_families(crate::layout::META);
+        families.sort();
+        Ok(Self {
+            snapshot: store.native.snapshot()?,
+            families,
+            cutoff: store.cutoff(),
+            base,
+        })
+    }
+
+    fn digest(&self, first: u64) -> Result<[u8; 32]> {
+        use crate::recovery::{CONTINUATION, DATABASE_ID, PROTOCOL_BASE, RECEIPT_BASE};
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        let mut entry = |tag: u8, key: &[u8], value: &[u8]| {
+            hash.update([tag]);
+            for bytes in [key, value] {
+                hash.update((bytes.len() as u64).to_be_bytes());
+                hash.update(bytes);
+            }
+        };
+        self.snapshot.scan_cf(
+            crate::layout::META, b"", None, false, usize::MAX, &mut |key, value| {
+                match key {
+                    DATABASE_ID | CONTINUATION | RECEIPT_BASE | PROTOCOL_BASE => (),
+                    // Even after every delete has collapsed, distinguish a
+                    // database with managed writes from a pristine seed.
+                    GENERATION => entry(0, key, &[u8::from(value != 1u64.to_be_bytes())]),
+                    [0, 8, i @ ..] | [0, 10, 1, i @ ..]
+                        if i.len() == 8 && i < first.to_be_bytes().as_slice() => (),
+                    _ => entry(0, key, value),
+                }
+                Ok(true)
+            },
+        )?;
+        for family in &self.families {
+            entry(1, family.as_bytes(), &[]);
+            let mut covered: Option<Vec<u8>> = None;
+            self.snapshot.scan_versions::<Error>(family, b"", None, |key, bytes, suffix| {
+                if covered.as_deref() == Some(key) {
+                    return Ok(true);
+                }
+                let version = crate::row::Version::from_entry_at(
+                    bytes, crate::MakoTimestamp::MAX, suffix, self.cutoff,
+                )?;
+                // Decreasing timestamps. Keep the one live anchor, ignoring
+                // obsolete versions and a logically retired delete. Its
+                // original commit time is in the value even for a zero suffix.
+                if version.time.timestamp() <= self.cutoff {
+                    covered = Some(key.to_vec());
+                }
+                if !version.retired(self.cutoff) {
+                    entry(2, key, bytes);
+                }
+                Ok(true)
+            })?;
+        }
+        Ok(hash.finalize().into())
+    }
+
+    fn verify(&self, image: &RocksBlobs) -> Result<()> {
+        let other = Self::capture(image)?;
+        let first = self.base.max(other.base);
+        if self.digest(first)? != other.digest(first)? {
+            return Err(Error::Corruption(
+                "journal history mismatch in equal-position checkpoint contents".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn verify_same_contents(left: &RocksBlobs, right: &RocksBlobs) -> Result<()> {
+    Contents::capture(left)?.verify(right)
+}
+
 // The controller lease and apply gate serialize reclamation. CURRENT cannot
 // name this directory, even if deletion stops after the very first unlink.
 const DISCARD: &str = ".mako-reclaim";
@@ -97,7 +188,8 @@ impl Database {
         )?;
         let image = self.inspect_source(path, position)?;
         if self.distributed
-            && (image.get(crate::distributed::IDENTITY)?
+            && (crate::history::evidence(&image)? != crate::history::evidence(live)?
+                || image.get(crate::distributed::IDENTITY)?
                 != live.get(crate::distributed::IDENTITY)?
                 || crate::distributed::read_metadata(&image)?
                     != crate::distributed::read_metadata(live)?)
@@ -112,6 +204,7 @@ impl Database {
     pub fn checkpoint(&self, destination: &Path) -> Result<Checkpoint> {
         self.ensure_serving()?;
         let _gate = mutex(&self.apply_gate);
+        self.ensure_import_complete()?;
         let rocks = self.rocks();
         let position = read_position(&rocks)?;
         rocks.checkpoint(destination)?;
@@ -142,6 +235,7 @@ impl Database {
     pub fn freeze_checkpoint(&self, destination: &Path, expected: Position) -> Result<()> {
         self.ensure_serving()?;
         let _gate = mutex(&self.apply_gate);
+        self.ensure_import_complete()?;
         let rocks = self.rocks();
         if read_position(&rocks)? != expected {
             return Err(Error::InvalidState("checkpoint position changed"));
@@ -194,15 +288,26 @@ impl Database {
     /// Always validate the source. Only a receiver behind the cut needs a
     /// private generation for publication.
     pub fn validate_checkpoint(&self, source: &Path, expected: Position) -> Result<()> {
-        if !needs_install(self.applied()?, expected)? {
-            validate_identity(source, self.group, expected, self.sync_writes, self.distributed)?;
-            return self.inspect_source(source, expected).map(drop);
+        if needs_install(self.applied()?, expected)? {
+            let _gate = mutex(&self.apply_gate);
+            if self.stage_if_needed_locked(source, expected)?.is_some() {
+                return Ok(());
+            }
         }
-        let _gate = mutex(&self.apply_gate);
-        if self.stage_if_needed_locked(source, expected)?.is_none() {
-            self.inspect_source(source, expected)?;
-        }
-        Ok(())
+        validate_identity(source, self.group, expected, self.sync_writes, self.distributed)?;
+        let image = self.inspect_source(source, expected)?;
+        self.compare_current(&image, expected)
+    }
+
+    fn compare_current(&self, image: &RocksBlobs, expected: Position) -> Result<()> {
+        let live = {
+            let _gate = mutex(&self.apply_gate);
+            if self.applied()? != expected {
+                return Ok(());
+            }
+            Contents::capture(&self.rocks())?
+        };
+        live.verify(image)
     }
 
     fn inspect_source(&self, path: &Path, expected: Position) -> Result<RocksBlobs> {
@@ -223,6 +328,7 @@ impl Database {
     }
 
     fn stage_if_needed_locked(&self, source: &Path, expected: Position) -> Result<Option<String>> {
+        self.ensure_import_complete()?;
         validate_identity(
             source,
             self.group,
@@ -258,8 +364,12 @@ impl Database {
             {
                 return Err(Error::Corruption("staged checkpoint history mismatch".into()));
             }
+            verify_same_contents(&staged, &offered)?;
             return Ok(Some(name));
         }
+        // Verify the offered native format before making any change at
+        // the receiver, even if the outer checkpoint marker is current.
+        self.inspect_source(source, expected)?;
         let temporary = self
             .root
             .join(format!("staging-{}-{}", expected.index, expected.term));
@@ -288,7 +398,7 @@ impl Database {
         source: &Path,
         expected: Position,
         identity: &[u8],
-    ) -> Result<(Position, crate::distributed::Metadata)> {
+    ) -> Result<(Position, crate::distributed::Metadata, crate::history::Evidence)> {
         self.ensure_distributed()?;
         let rocks = if !needs_install(self.applied()?, expected)? {
             validate_identity(source, self.group, expected, self.sync_writes, self.distributed)?;
@@ -305,9 +415,11 @@ impl Database {
                 "checkpoint distributed schema mismatch".into(),
             ));
         }
+        self.compare_current(&rocks, expected)?;
         Ok((
             read_position(&rocks)?,
             crate::distributed::read_metadata(&rocks)?,
+            crate::history::evidence(&rocks)?,
         ))
     }
     /// Called after Raft snapshot authority is recorded. Only sync mode promises
@@ -316,6 +428,10 @@ impl Database {
         let _gate = mutex(&self.apply_gate);
         let result = (|| {
             let Some(name) = self.stage_if_needed_locked(source, expected)? else {
+                if self.applied()? == expected {
+                    let offered = self.inspect_source(source, expected)?;
+                    verify_same_contents(&self.rocks(), &offered)?;
+                }
                 return Ok(());
             };
             let (name, rocks) = match &self.placement {
@@ -335,6 +451,12 @@ impl Database {
             if read_position(&rocks)? != expected {
                 return Err(Error::Corruption("staged position changed".into()));
             }
+            if rocks.cutoff() < self.history_cutoff() {
+                return Err(Error::Corruption(
+                    "checkpoint regresses history cutoff".into(),
+                ));
+            }
+            rocks.activate_history(rocks.history_mark())?;
             self.retain_database_id(&rocks)?;
             let generation = required_u64(rocks.get(GENERATION)?, "checkpoint generation")?;
             let epoch = self
@@ -422,9 +544,9 @@ fn owned_generation(name: &str) -> bool {
 }
 fn identity(group: u64, position: Position, sync_writes: bool, distributed: bool) -> Vec<u8> {
     let mut bytes = if sync_writes {
-        b"STO-CHECKPOINT-01".to_vec()
+        b"STO-CHECKPOINT-02".to_vec()
     } else {
-        b"STO-CHECKPOINT-A1".to_vec()
+        b"STO-CHECKPOINT-A2".to_vec()
     };
     if distributed {
         bytes.extend_from_slice(b"DISTRIBUTED-01");
@@ -484,7 +606,7 @@ fn validate_native(
     let rocks = open_image(path, sync_writes, crate::BlockLayout::Default)?;
     validate_contents(&rocks, group, position, sync_writes, distributed)
 }
-fn validate_contents(
+pub(crate) fn validate_contents(
     rocks: &RocksBlobs,
     group: u64,
     position: Position,
@@ -498,11 +620,16 @@ fn validate_contents(
         || read_position(rocks)? != position
     {
         return Err(Error::Corruption(
-            "native checkpoint identity mismatch".into(),
+            "native checkpoint identity mismatch (format, profile or position)".into(),
         ));
     }
     required_u64(rocks.get(GENERATION)?, "checkpoint generation")?;
     crate::recovery::database_id(rocks)?;
+    if distributed && crate::distributed::read_import(rocks)?.is_some() {
+        return Err(Error::Corruption(
+            "checkpoint contains an incomplete initial import".into(),
+        ));
+    }
     Ok(())
 }
 fn copy_tree(source: &Path, target: &Path) -> Result<()> {

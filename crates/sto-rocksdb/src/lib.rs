@@ -45,6 +45,10 @@ pub enum Error {
     Conflict,
     /// A first-time write would go behind (or tie) the locked row head.
     StaleCommitTime,
+    SnapshotTooOld {
+        requested: MakoTimestamp,
+        cutoff: MakoTimestamp,
+    },
     Fenced,
     WrongGroup,
     UnknownTable(u64),
@@ -102,6 +106,6 @@ pub(crate) fn mutex<T>(lock: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, 
     lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-mod history;
+pub mod history;
 mod history_core;
 mod row;

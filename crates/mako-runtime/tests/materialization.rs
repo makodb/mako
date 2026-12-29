@@ -41,6 +41,24 @@ fn wait(mut ready: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+// Creation, crash recovery and both engine profiles describe the same tables,
+// even where the first process has opened only the first table so far.
+fn fixture_schema() -> Arc<Schema> {
+    Schema::new(
+        TABLES
+            .map(|id| TableSpec {
+                id,
+                name: format!("rows{id}"),
+                kind: Kind::Governed,
+                warehouse: false,
+                initial_owner: 0,
+            })
+            .into(),
+        1,
+        0,
+    )
+    .unwrap()
+}
 fn start(
     root: &Path,
     create: bool,
@@ -58,20 +76,28 @@ fn start_with(
     limits: MaterializationOptions,
     preload: impl FnOnce(&Store),
 ) -> (Arc<Log<Mode>>, Arc<Store>) {
-    let schema = Schema::new(
-        TABLES
-            .map(|id| TableSpec {
-                id,
-                name: format!("rows{id}"),
-                kind: Kind::Governed,
-                warehouse: false,
-                initial_owner: 0,
-            })
-            .into(),
-        1,
-        0,
+    try_start(
+        root,
+        root.join("log"),
+        create,
+        masstree,
+        raft,
+        limits,
+        preload,
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn try_start(
+    root: &Path,
+    directory: std::path::PathBuf,
+    create: bool,
+    masstree: bool,
+    raft: bool,
+    limits: MaterializationOptions,
+    preload: impl FnOnce(&Store),
+) -> Result<(Arc<Log<Mode>>, Arc<Store>)> {
+    let schema = fixture_schema();
     let log = Log::new(Duration::from_secs(5)).unwrap();
     let database = if masstree {
         mako_storage_masstree::database().unwrap()
@@ -102,7 +128,7 @@ fn start_with(
             node: 7,
             listen: address.clone(),
             peers: vec![raft_host::Peer { id: 7, address, endpoint: String::new() }],
-            directory: root.join("log"),
+            directory,
             create,
             sync_writes: true,
             ..Default::default()
@@ -111,7 +137,7 @@ fn start_with(
         Mode::Local(raft_host::LocalConfig {
             initial_state: [0; 32],
             group: 77,
-            directory: root.join("log"),
+            directory,
             create,
             sync_writes: true,
         })
@@ -123,10 +149,9 @@ fn start_with(
         b"shared image".to_vec(),
         backing,
         limits,
-    )
-    .unwrap();
+    )?;
     wait(|| log.status().unwrap().is_leader);
-    (log, store)
+    Ok((log, store))
 }
 fn client() -> Client {
     Client::new(
@@ -498,18 +523,7 @@ fn failed_materialization(fault: sto_rocksdb::ApplyFault) {
         mako_storage_masstree::database().unwrap(),
     )
     .unwrap();
-    let schema = Schema::new(
-        vec![TableSpec {
-            id: 1,
-            name: "rows".into(),
-            kind: Kind::Governed,
-            warehouse: false,
-            initial_owner: 0,
-        }],
-        1,
-        0,
-    )
-    .unwrap();
+    let schema = fixture_schema();
     {
         let mut worker = store.database.worker().unwrap();
         store.open(&mut worker, target().access.table, 1).unwrap();
@@ -594,18 +608,7 @@ fn bootstrap_rows_materialize_across_multiple_bounded_pages() {
         mako_storage_masstree::database().unwrap(),
     )
     .unwrap();
-    let schema = Schema::new(
-        vec![TableSpec {
-            id: 1,
-            name: "rows".into(),
-            kind: Kind::Governed,
-            warehouse: false,
-            initial_owner: 0,
-        }],
-        1,
-        0,
-    )
-    .unwrap();
+    let schema = fixture_schema();
     let key = |n: u32| {
         // This fixture starts in Masstree, whose keys remain capped at 1 KiB
         // even though the common wire contract permits larger RocksDB keys.
@@ -878,4 +881,138 @@ fn a_preloaded_store_starts_its_log_without_removed_or_aborted_rows() {
         assert_eq!(get(&store, b"aborted"), None);
         stop(log, store);
     }
+}
+
+#[test]
+fn interrupted_founder_cannot_fork_the_log_before_a_deferred_write() {
+    use std::{os::unix::process::ExitStatusExt, process::Command};
+    const ROOT: &str = "MAKO_DEFERRED_FOUNDER_TEST";
+    if let Some(path) = std::env::var_os(ROOT) {
+        let root = Path::new(&path);
+        let (log, store) = start(root, !root.join("log").exists(), true, false, deferred());
+        put(&store, b"key", b"acknowledged");
+        assert_eq!(log.materialized_position().unwrap().index, 1);
+        assert!(log.status().unwrap().committed.index > 1);
+        eprintln!("deferred write acknowledged");
+        std::process::abort();
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let crash = |first| {
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "interrupted_founder_cannot_fork_the_log_before_a_deferred_write",
+                "--nocapture",
+            ])
+            .env(ROOT, root);
+        if first {
+            child.env("RAFT_HOST_CRASH_POINT", "bootstrap.first");
+        }
+        let output = child.output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.signal(), Some(libc::SIGABRT), "{stderr}");
+        let message = if first {
+            "crash point bootstrap.first"
+        } else {
+            "deferred write acknowledged"
+        };
+        assert!(stderr.contains(message), "{stderr}");
+    };
+    for first in [true, false] {
+        crash(first);
+        let other = root.join("b");
+        let error = try_start(root, other.clone(), false, true, false, deferred(), |_| ())
+            .err()
+            .expect("changed journal location");
+        assert_eq!(error.code, ErrorCode::Corruption, "{error}");
+        assert!(error.message.contains("journal"), "{error}");
+        assert!(!other.exists());
+    }
+    let (log, store) = start(root, false, true, false, deferred());
+    assert_eq!(get(&store, b"key"), Some(b"acknowledged".to_vec()));
+    stop(log, store);
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn incomplete_initial_export_requires_the_matching_full_source() {
+    const ROOT: &str = "MAKO_STOP_SEED_EXPORT";
+    let preload = |store: &Store, end: u32| {
+        let mut worker = store.database.worker().unwrap();
+        let table = store.table(target().access.table).unwrap().tree;
+        for n in 0..end {
+            worker
+                .replay(&table, &n.to_be_bytes(), Some(b"seed"), raw(5).commit_time)
+                .unwrap();
+        }
+    };
+    if let Some(root) = std::env::var_os(ROOT) {
+        start_with(Path::new(&root), true, true, false, deferred(), |s| {
+            preload(s, 300)
+        });
+        panic!("missed seed export crash");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "incomplete_initial_export_requires_the_matching_full_source",
+        ])
+        .env(ROOT, root)
+        .env("STO_ROCKS_ADOPTION_CRASH", "seed-page")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(86), "{output:?}");
+    let count = || {
+        let data = mako_storage_rocksdb::backing(root.join("data"), 0, true).unwrap();
+        let rows = data.page(1, None, 512).unwrap().rows.len();
+        assert_eq!(data.pending_import().unwrap().is_some(), rows != 300);
+        assert_eq!(data.bootstrap_pending().unwrap(), rows != 300);
+        assert_eq!(data.history_mark(), (MakoTimestamp::ZERO, 0));
+        rows
+    };
+    assert_eq!(count(), 128);
+    for (masstree, end) in [(false, 0), (true, 0), (true, 128), (true, 290)] {
+        let error = try_start(
+            root,
+            root.join("log"),
+            false,
+            masstree,
+            false,
+            deferred(),
+            |s| {
+                if end != 0 {
+                    preload(s, end)
+                }
+            },
+        )
+        .err()
+        .expect("incomplete import published");
+        assert!(
+            error.message.contains("import"),
+            "{masstree}/{end}: {error}"
+        );
+        assert!(!root.join("log").exists());
+        assert_eq!(count(), 128);
+    }
+    let (log, store) = start_with(root, false, true, false, deferred(), |s| preload(s, 300));
+    assert_eq!(get(&store, &299_u32.to_be_bytes()), Some(b"seed".to_vec()));
+    stop(log, store);
+    assert_eq!(count(), 300);
+    let (log, store) = start(root, false, false, false, deferred());
+    assert_eq!(get(&store, &299_u32.to_be_bytes()), Some(b"seed".to_vec()));
+    assert_ne!(
+        store
+            .database
+            .persistent()
+            .unwrap()
+            .initial_state_id()
+            .unwrap(),
+        [0; 32]
+    );
+    stop(log, store);
 }

@@ -3,19 +3,20 @@
 use super::{Database, Rocks, TABLE};
 use crate::storage::history::{History, Replicated};
 use raft_host::{
-    bootstrap_core::{decide, Disk, Step},
-    AdmissionError, Config, Host, HostError, JournalBinding, JournalInspection, JournalPlacement,
-    OrderedEntry, Position, ProposalStatus, StateMachine, Status,
+    AdmissionError, Bootstrap, Config, Host, HostError, JournalBinding, JournalInspection,
+    JournalPlacement, OrderedEntry, Position, ProposalStatus, StateMachine, Status,
 };
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
-use sto_rocksdb::recovery::{Evidence, Inspection};
-use sto_rocksdb::{
-    BlockLayout, Command, CommandBody, Error, Mutation, Prepared, RequestId, Result,
-};
+use sto_rocksdb::recovery::Evidence;
+
+mod enrollment;
+use enrollment::Native;
+pub(crate) use enrollment::{standalone, Enrollment};
+use sto_rocksdb::{Command, CommandBody, Error, Mutation, Prepared, RequestId, Result};
 
 const BOOTSTRAP: RequestId = RequestId {
     client: 1,
@@ -59,8 +60,10 @@ fn storage_position(p: Position) -> sto_rocksdb::Position {
 }
 
 impl StateMachine for Machine {
-    fn complete_bootstrap(&self) -> Result<(), HostError> {
-        self.db.complete_bootstrap().map_err(application_error)
+    fn complete_bootstrap(&self, journal: [u8; 32]) -> Result<(), HostError> {
+        self.db
+            .finish_creation(Some(journal))
+            .map_err(application_error)
     }
 
     fn applied_position(&self) -> Result<Position, String> {
@@ -95,7 +98,7 @@ impl StateMachine for Machine {
                 entry.data(),
                 entry.fingerprint(p, previous),
             )
-            .map_err(application_error)?;
+            .map_err(replay_error)?;
         // Partial frames and Raft no-ops have no application snapshot.
         if outcome.outcome.is_some() && !outcome.duplicate {
             self.capture(false);
@@ -194,6 +197,19 @@ pub(crate) struct Group {
     max_entry: usize,
 }
 
+// At this boundary the request and its position are already committed.
+// A command that cannot extend its own prefix cannot be retried by a client.
+fn replay_error(error: Error) -> HostError {
+    match error {
+        Error::RequestReuse
+        | Error::UnknownTable(_)
+        | Error::StaleCommitTime
+        | Error::TooLarge
+        | Error::VersionExhausted => HostError::Corruption(error.to_string()),
+        other => application_error(other),
+    }
+}
+
 fn application_error(error: Error) -> HostError {
     match error {
         Error::Corruption(reason) => HostError::Corruption(reason),
@@ -217,97 +233,53 @@ fn host_error(error: HostError) -> Error {
     }
 }
 
-// This replica uses the full driver. Only a marked, unapplied document
-// store can bind a new empty journal before the first election.
-fn fresh_binding(id: [u8; 32], marker: bool, applied: u64) -> Result<JournalBinding> {
-    if decide(Disk {
-        marker,
-        data: Some(&id),
-        journal: None,
-        applied,
-        direct: false,
-    }) != Step::CreateJournal
-    {
-        return Err(Error::Corruption(
-            "missing replica journal authority".into(),
-        ));
-    }
-    Ok(JournalBinding::fresh(id.to_vec()))
+// Both branches retain the document lease while the private store opens.
+// The second branch also retains the checked journal when one exists.
+pub(in crate::storage) enum Documents {
+    Fresh(Native, Box<Bootstrap>),
+    Selected(Native, Box<JournalBinding>),
 }
 
-/// Take both leases before the separate member-local store opens for writing.
-pub(in crate::storage) fn inspect(
-    path: &Path,
-    config: &Config,
-) -> Result<Option<(Inspection, JournalBinding)>> {
-    if !config.sync_writes {
-        return Err(Error::InvalidState(
-            "replication requires durable Raft writes",
-        ));
-    }
+fn inspect(native: Native, config: &Config, bootstrap: Bootstrap) -> Result<Documents> {
     let placement = JournalPlacement::Local;
-    let control = sto_rocksdb::control_path(path);
-    let marker = control.join("ADOPTING").try_exists()?;
     let has_log = config.directory.try_exists()?;
-    placement
-        .preflight(&config.directory, config.create || marker, true)
-        .map_err(journal_error)?;
-    if config.create && !marker && (has_log || control.try_exists()?) {
-        return Err(Error::Corruption(
-            "replica bootstrap requires a fresh data and journal pair".into(),
-        ));
+    if !has_log {
+        JournalInspection::check_allocation(config, &bootstrap).map_err(journal_error)?;
     }
-    // A stopped enrollment can still be publishing its convenience link.
-    // Preserve normal MongoDB admission for an established replica.
-    if !config.create && !marker && !path.join("CURRENT").try_exists()? {
-        return Err(Error::InvalidState("missing replica application database"));
-    }
-    if !control.join("CURRENT").try_exists()? {
+    let Native::Selected(data, record) = &native else {
         if has_log {
             return Err(Error::Corruption(
                 "missing replica application database".into(),
             ));
         }
-        sto_rocksdb::recovery::check_unpublished(
-            path,
-            config.group,
-            None,
-            BlockLayout::LargeValues,
-        )?;
-        return match decide(Disk {
-            marker,
-            data: None,
-            applied: 0,
-            journal: None,
-            direct: false,
-        }) {
-            Step::Create if config.create => Ok(None),
-            Step::ResumeData => Ok(None),
-            _ => Err(Error::Corruption(
-                "missing replica application database".into(),
-            )),
-        };
-    }
-    let data = Inspection::native(path, config.group, BlockLayout::LargeValues)?;
-    let marker = data.check_bootstrap(None)?;
-    let id = data.evidence.database_id()?;
+        placement
+            .preflight(&config.directory, true, true)
+            .map_err(journal_error)?;
+        bootstrap.plan_data(false).map_err(journal_error)?;
+        return Ok(Documents::Fresh(native, Box::new(bootstrap)));
+    };
+    let marker = bootstrap.pending;
+    placement
+        .preflight(&config.directory, marker, true)
+        .map_err(journal_error)?;
+    let id = record.id;
     let p = data.evidence.position()?;
     if (p.index == 0) != (p.term == 0) {
         return Err(Error::Corruption("invalid applied journal term".into()));
     }
     if !has_log {
-        JournalInspection::check_allocation(config, &id).map_err(journal_error)?;
-        return Ok(Some((data, fresh_binding(id, marker, p.index)?)));
+        if record.journal.is_some() {
+            return Err(Error::Corruption("missing pinned replica journal".into()));
+        }
+        let binding = JournalBinding::plan_create(&bootstrap, &config.directory, &id, p.index)
+            .map_err(journal_error)?;
+        return Ok(Documents::Selected(native, Box::new(binding)));
     }
     // A visible journal is always inspected as existing, even if the caller
     // repeated the enrollment request. The policy below diagnoses extra records.
     let mut reopen = config.clone();
     reopen.create = false;
-    let mut journal =
-        JournalInspection::replicated(&reopen, &placement, &id).map_err(journal_error)?;
-    journal
-        .plan_open(marker, &id, p.index, false)
-        .map_err(journal_error)?;
+    let journal = JournalInspection::replicated(&reopen, &placement, &id).map_err(journal_error)?;
     journal.verify_applied(
         Position {
             index: p.index,
@@ -317,12 +289,16 @@ pub(in crate::storage) fn inspect(
         |cut, path| {
             let position = storage_position(cut);
             let image = Evidence::checkpoint(path, config.group, true, position, false)?;
+            if p == position {
+                data.evidence.verify_same_contents(&image)?;
+            }
             if let Some(staged) = data.staged(position)? {
                 if staged.fingerprint(cut.index)? != image.fingerprint(cut.index)? {
                     return Err(Error::Corruption(
                         "staged checkpoint history mismatch".into(),
                     ));
                 }
+                staged.verify_same_contents(&image)?;
             }
             let earlier = if p.index != 0 && p.index < cut.index {
                 let old = data.evidence.fingerprint(p.index)?;
@@ -350,7 +326,10 @@ pub(in crate::storage) fn inspect(
         },
         journal_error,
     )?;
-    Ok(Some((data, journal.into_binding())))
+    let plan = journal
+        .plan_open(&bootstrap, &id, p.index)
+        .map_err(journal_error)?;
+    Ok(Documents::Selected(native, Box::new(plan.into_binding())))
 }
 
 impl Database {
@@ -377,26 +356,27 @@ impl Database {
     }
 
     pub(in crate::storage) fn replicated(
-        path: &Path,
         mut config: Config,
-        inspected: Option<(Inspection, JournalBinding)>,
+        inspected: Documents,
     ) -> Result<(Self, u64)> {
         let (db, binding) = match inspected {
-            Some((data, binding)) => (data.reopen(None)?, binding),
-            None => {
-                let db = sto_rocksdb::Database::open_with_layout(
-                    path,
-                    config.group,
-                    true,
-                    BlockLayout::LargeValues,
-                )?;
-                let binding = fresh_binding(
-                    db.database_id()?,
-                    db.bootstrap_pending()?,
+            Documents::Fresh(native, bootstrap) => {
+                let db = native.open(config.group)?;
+                if !db.bootstrap_pending()? {
+                    return Err(Error::Corruption(
+                        "missing replica journal authority".into(),
+                    ));
+                }
+                let binding = JournalBinding::plan_create(
+                    &bootstrap,
+                    &config.directory,
+                    &db.database_id()?,
                     db.applied()?.index,
-                )?;
+                )
+                .map_err(journal_error)?;
                 (db, binding)
             }
+            Documents::Selected(native, binding) => (native.open(config.group)?, *binding),
         };
         config.create = binding.creating();
         let max_entry = config.max_command_bytes;

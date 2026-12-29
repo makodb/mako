@@ -11,6 +11,8 @@ use std::{
     path::PathBuf,
 };
 
+const RECOVERY_VERSION: u32 = 2;
+
 /// Save this descriptor outside the working directory and the journal being
 /// recovered. It is scoped to one local journal or one specific Raft replica.
 /// A digest of the original data cannot substitute for an actual checkpoint.
@@ -60,7 +62,7 @@ impl Source {
         index: &Index,
     ) -> Result<RecoveryIdentity> {
         Ok(RecoveryIdentity {
-            version: 1,
+            version: RECOVERY_VERSION,
             owner: self.owner,
             group,
             replica: self.replica,
@@ -78,13 +80,7 @@ impl Source {
 }
 
 pub(super) fn journal_identity(directory: &Path) -> Result<[u8; 32]> {
-    // The log's RocksDB is a distinct database from the application.
-    // Its native IDENTITY survives compaction and journal prefix trimming.
-    let id = fs::read(directory.join("base/IDENTITY")).map_err(ownership::journal_error)?;
-    if id.is_empty() || id.len() > 128 {
-        return Err(ownership::corrupt("invalid native journal identity"));
-    }
-    Ok(Sha256::digest(id).into())
+    raft_host::journal_identity(directory).map_err(ownership::journal_error)
 }
 
 pub(super) fn prefix(index: &Index, floor: Position) -> Result<[u8; 32]> {
@@ -187,13 +183,13 @@ fn mode(config: &Config, seed: [u8; 32]) -> Result<Mode> {
 fn open_log(
     mode: Mode,
     placement: &JournalPlacement,
-    binding: raft_host::JournalBinding,
+    inspection: raft_host::JournalInspection,
 ) -> Result<offline::Log> {
     let mode = match mode {
         Mode::Local(c) => offline::Mode::Local(c),
         Mode::Raft(c) => offline::Mode::Replicated(c),
     };
-    let log = offline::Log::open_bound(mode, placement, Some(binding))
+    let log = offline::Log::open_bound(mode, placement, Some(inspection))
         .map_err(ownership::journal_error)?;
     if log.checkpoint_position().is_none_or(|p| p.index == 0) {
         return Err(storage("rebuild requires a published covering checkpoint"));
@@ -245,20 +241,17 @@ pub fn recovery_identity_with_placements(
     {
         return Err(storage("enrollment requires the original working database"));
     }
+    let data_path = data.clone();
     let open = ownership::inspect(
-        &mut mode,
+        ownership::Request::Enrollment(&mut mode),
         &journal_placement.existing_only(),
         &data,
         &placement,
         config.owner,
+        &schema,
         &identity,
     )?;
-    let journal = open
-        .journal
-        .ok_or_else(|| storage("missing journal binding"))?;
-    let data = open
-        .data
-        .ok_or_else(|| storage("missing enrollment data"))?;
+    let (data, journal) = open.existing()?;
     let p = data.evidence.position().map_err(ownership::data_error)?;
     if p.index != journal.committed_index() {
         return Err(storage("enrollment requires fully applied committed state"));
@@ -277,6 +270,7 @@ pub fn recovery_identity_with_placements(
         schema.nodes == 1 && !config.migration,
     )
     .map_err(ownership::corrupt)?;
+    index.check_history(data.evidence.history_evidence().map_err(ownership::data_error)?)?;
     let token = source.capture(
         journal.group(),
         &identity,
@@ -288,6 +282,27 @@ pub fn recovery_identity_with_placements(
         &index,
     )?;
     verify_source(&journal, &token, &identity)?;
+    // A matching cumulative head proves the order of commands. It cannot
+    // prove that the working store installed every effect of the suffix.
+    // Reconstruct under both read-only leases, outside the source tree.
+    {
+        let stage = Stage::new(&std::env::temp_dir())?;
+        let path = stage.0.join("verify");
+        let first = sto_rocksdb::recovery::Creation::load(&sto_rocksdb::control_path(&data_path))
+            .map_err(ownership::data_error)?
+            .ok_or_else(|| ownership::corrupt("missing enrollment creation record"))?;
+        let verified = restore(
+            &path, &first.settings, &token, config, schema, token.prefix,
+            |state| journal.recover_private(state),
+        )?;
+        if verified != floor {
+            return Err(ownership::corrupt("reconstructed enrollment position differs"));
+        }
+        let copy = sto_rocksdb::recovery::Inspection::open(
+            &path, config.owner.into(), true, &sto_rocksdb::Placement::Local,
+        ).map_err(ownership::data_error)?;
+        data.evidence.verify_same_contents(&copy.evidence).map_err(ownership::data_error)?;
+    }
     let db = data
         .reopen(Some(&config.native_tables()?))
         .map_err(ownership::data_error)?;
@@ -299,7 +314,7 @@ pub fn recovery_identity_with_placements(
     {
         return Err(ownership::corrupt("enrollment schema mismatch"));
     }
-    let mut log = open_log(mode, journal_placement, journal.into_binding())?;
+    let mut log = open_log(mode, journal_placement, journal.into_inspection())?;
     let committed = log.committed();
     let applied = db.applied().map_err(ownership::data_error)?;
     if (applied.index, applied.term) != (committed.index, committed.term) {
@@ -314,24 +329,27 @@ pub fn recovery_identity_with_placements(
             "journal identity changed during enrollment",
         ));
     }
-    let stage = Stage::new(root.parent().ok_or_else(|| storage("invalid log path"))?)?;
-    restore(&stage.0.join("verify"), &log, &token, config, schema)?;
     log.enroll(token.descriptor()?).map_err(ownership::host_error)?;
     Ok(token)
 }
 
 fn restore(
     data: &Path,
-    log: &offline::Log,
+    founding: &[u8],
     token: &RecoveryIdentity,
     config: &Config,
     schema: Arc<Schema>,
-) -> Result<()> {
+    expected_digest: [u8; 32],
+    replay: impl FnOnce(&dyn StateMachine) -> std::result::Result<Position, raft_host::HostError>,
+) -> Result<Position> {
     // A private, never-started driver satisfies Store's trait contract. Only
     // the locked offline log below may feed commands to this state machine.
     let native =
         sto_rocksdb::Database::create_for_rebuild(data, config.owner.into(), None, token.database)
             .map_err(ownership::data_error)?;
+    native
+        .bind_creation(founding)
+        .map_err(ownership::data_error)?;
     let db = mako_storage_rocksdb::wrap_database(native).map_err(engine)?;
     let persistent = db.persistent().ok_or_else(|| storage("missing database"))?;
     let store = Store::with_engine(
@@ -346,23 +364,26 @@ fn restore(
         config.storage_identity()?,
         persistent,
         Default::default(),
-        true,
+        false,
         Default::default(),
     )?;
     cut("staging");
-    let committed = log.recover(&*state).map_err(ownership::host_error)?;
+    let committed = replay(&*state).map_err(ownership::host_error)?;
     state.flush()?;
     let durable = state.persistent.position().map_err(engine)?;
     if state.position()? != committed
         || (durable.index, durable.term) != (committed.index, committed.term)
         || state.persistent.initial_state_id().map_err(engine)? != token.seed
-        || prefix(&state.index.lock(), committed)? != log.committed_digest().map_err(ownership::host_error)?
+        || prefix(&state.index.lock(), committed)? != expected_digest
     {
         return Err(ownership::corrupt(
             "recovered state differs from trusted history",
         ));
     }
-    state.persistent.complete_bootstrap().map_err(engine)?;
+    state
+        .persistent
+        .complete_bootstrap(token.journal)
+        .map_err(engine)?;
     let state_is_single = state.running.is_some();
     cut("replay");
     // A successful replay in the process that built the image does not prove
@@ -400,12 +421,13 @@ fn restore(
         state_is_single,
     )
     .map_err(ownership::corrupt)?;
-    if prefix(&index, committed)? != log.committed_digest().map_err(ownership::host_error)? {
+    index.check_history(check.history_evidence().map_err(ownership::data_error)?)?;
+    if prefix(&index, committed)? != expected_digest {
         return Err(ownership::corrupt(
             "reopened database differs from trusted history",
         ));
     }
-    Ok(())
+    Ok(committed)
 }
 
 pub(super) struct Stage(pub(super) PathBuf);
@@ -525,7 +547,7 @@ pub fn rebuild_with_journal(
     let schema = config.schema()?;
     let mut mode = mode(config, token.seed)?;
     let source = Source::new(&mode, config.owner);
-    if token.version != 1
+    if token.version != RECOVERY_VERSION
         || token.owner != config.owner
         || token.replica != source.replica
         || token.schema != <[u8; 32]>::from(Sha256::digest(config.storage_identity()?))
@@ -540,7 +562,7 @@ pub fn rebuild_with_journal(
         &token.database,
     )?;
     verify_source(&journal, token, &config.storage_identity()?)?;
-    let log = open_log(mode, journal_placement, journal.into_binding())?;
+    let log = open_log(mode, journal_placement, journal)?;
     let committed = log.committed();
     if source.history()? != token.journal || committed.index < token.floor.index {
         return Err(ownership::corrupt(
@@ -583,7 +605,19 @@ pub fn rebuild_with_journal(
         let stage = Stage::new(parent)?;
         let data = stage.0.join(name);
         let staged = sto_rocksdb::control_path(&data);
-        restore(&data, &log, token, config, schema)?;
+        let first = log.founding(
+            journal_placement,
+            parent,
+            ownership::single_settings(config.owner, &schema, &config.storage_identity()?)?,
+        ).map_err(ownership::journal_error)?;
+        let verified = restore(
+            &data, &first.encode().map_err(ownership::journal_error)?, token, config, schema,
+            log.committed_digest().map_err(ownership::host_error)?,
+            |state| log.recover(state),
+        )?;
+        if verified != committed {
+            return Err(ownership::corrupt("restored position differs from journal commit"));
+        }
         let lock = lock(&staged)?;
         let seal = sealed_generation(&staged)?;
         let marker = wire::encode(&(token, committed, &seal))?;

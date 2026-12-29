@@ -21,6 +21,7 @@ use sto_core::clock::MakoTimestamp;
 pub(crate) const PROFILE: &[u8] = &[0, 11];
 pub(crate) const PROFILE_VALUE: &[u8] = b"DISTRIBUTED-STO-02";
 pub(crate) const IDENTITY: &[u8] = &[0, 12];
+pub(crate) const IMPORTING: &[u8] = &[0, 15];
 pub(crate) const BASELINE: &[u8] = &[0, 14];
 pub(crate) const CLOCK: &[u8] = &[0, 13];
 pub(crate) const METADATA: &[u8] = &[0, 10];
@@ -50,6 +51,7 @@ pub struct Batch<'a> {
 enum Source {
     /// Only new positions emit rows. Earlier receipts are checked first.
     Log,
+    History(MakoTimestamp),
     /// Participant that already owns the certified STO locks.
     Reserved,
     /// Direct replay and initial page loads take their own reservations.
@@ -78,7 +80,7 @@ impl Row {
     }
 }
 
-fn decode_clock(value: Option<Vec<u8>>) -> Result<MakoTimestamp> {
+pub(crate) fn decode_clock(value: Option<Vec<u8>>) -> Result<MakoTimestamp> {
     value.map_or(Ok(MakoTimestamp::ZERO), |v| {
         MakoTimestamp::from_be_bytes(
             v.as_slice()
@@ -87,6 +89,16 @@ fn decode_clock(value: Option<Vec<u8>>) -> Result<MakoTimestamp> {
         )
         .ok_or_else(|| Error::Corruption("invalid HLC floor".into()))
     })
+}
+
+/// The data generation starts at one and advances atomically with row
+/// writes. It survives compaction of the last delete. Also scan every
+/// physical family for seeds which predate the first managed write.
+pub(crate) fn has_rows(rocks: &crate::layout::Store) -> Result<bool> {
+    Ok(
+        required_u64(rocks.get(GENERATION)?, "data generation")? != 1
+            || rocks.native.has_rows(crate::layout::META)?,
+    )
 }
 
 impl Database {
@@ -99,22 +111,102 @@ impl Database {
         })
     }
 
+    pub fn has_rows(&self) -> Result<bool> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_serving()?;
+        has_rows(&self.rocks())
+    }
+
+    pub fn pending_import(&self) -> Result<Option<[u8; 32]>> {
+        self.ensure_distributed()?;
+        read_import(&self.rocks())
+    }
+
+    /// Check under the apply gate before sealing, changing history, or
+    /// publishing a checkpoint in either direction.
+    pub(crate) fn ensure_import_complete(&self) -> Result<()> {
+        if self.distributed && self.pending_import()?.is_some() {
+            return Err(Error::InvalidState("incomplete initial import"));
+        }
+        Ok(())
+    }
+
+    /// A page is never evidence of a complete import. Only the matching
+    /// digest of the entire original source permits finishing the export.
+    pub fn begin_import(&self, digest: [u8; 32]) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        let rocks = self.rocks();
+        if digest == [0; 32]
+            || !self.bootstrap_pending()?
+            || read_position(&rocks)?.index != 0
+            || rocks.get(BASELINE)?.is_some()
+        {
+            return Err(Error::InvalidState(
+                "cannot import into an established store",
+            ));
+        }
+        if let Some(pending) = read_import(&rocks)? {
+            return if pending == digest {
+                Ok(())
+            } else {
+                Err(Error::Corruption(
+                    "incomplete import has a different source".into(),
+                ))
+            };
+        }
+        if has_rows(&rocks)? {
+            return Err(Error::InvalidState("initial import needs an empty backing"));
+        }
+        rocks.write_batch(&[BlobOp::Put {
+            key: IMPORTING,
+            val: &digest,
+        }])?;
+        if !self.sync_writes {
+            rocks.native.flush()?;
+        }
+        crate::directory::cut("seed-intent");
+        Ok(())
+    }
+
+    pub fn finish_import(&self, digest: [u8; 32]) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        let rocks = self.rocks();
+        if digest == [0; 32]
+            || !self.bootstrap_pending()?
+            || read_position(&rocks)?.index != 0
+            || read_import(&rocks)? != Some(digest)
+        {
+            return Err(Error::Corruption(
+                "incomplete or mismatched initial import".into(),
+            ));
+        }
+        // The source must not be needed again after this publication, even
+        // if application commands will later use asynchronous durability.
+        if !self.sync_writes {
+            rocks.native.flush()?;
+        }
+        rocks.write_batch(&[
+            BlobOp::Put {
+                key: BASELINE,
+                val: &digest,
+            },
+            BlobOp::Delete { key: IMPORTING },
+        ])?;
+        if !self.sync_writes {
+            rocks.native.flush()?;
+        }
+        crate::directory::cut("seed-finished");
+        Ok(())
+    }
+
     pub fn bootstrap_pending(&self) -> Result<bool> {
         crate::directory::pending(&self.root)
     }
 
     pub fn complete_bootstrap(&self) -> Result<()> {
-        if self.bootstrap_pending()? {
-            if !self.sync_writes {
-                self.rocks().native.flush()?;
-            }
-            crate::directory::cut("before-remove");
-            std::fs::remove_file(self.root.join("ADOPTING"))?;
-            crate::directory::cut("removed");
-            std::fs::File::open(&self.root)?.sync_all()?;
-            crate::directory::cut("finished");
-        }
-        Ok(())
+        self.finish_creation(None)
     }
     pub(crate) fn ensure_distributed(&self) -> Result<()> {
         self.ensure_serving()?;
@@ -207,6 +299,76 @@ impl Database {
         decode_clock(self.rocks().get(CLOCK)?)
     }
 
+    /// Called with new admissions paused. A worker can retain its original
+    /// reservation past the durable Complete record until its exact install.
+    pub fn history_idle(&self) -> bool {
+        self.range.idle()
+    }
+
+    /// Apply a logged cutoff at one ordered position. The caller serializes
+    /// decision admission and pins in-flight writes until local completion.
+    pub fn apply_history(
+        &self,
+        prefix: &Prefix,
+        cutoff: MakoTimestamp,
+        metadata: &Metadata,
+    ) -> Result<()> {
+        self.record_history(prefix, cutoff, metadata)?;
+        // Standalone storage callers have no runtime collector.
+        self.rocks()
+            .refresh_history()
+            .inspect_err(|_| self.fence())?;
+        Ok(())
+    }
+
+    /// Publish the durable mark and invalidate stale observations in the
+    /// ordered path. The runtime collector installs native lows separately.
+    pub fn record_history(
+        &self,
+        prefix: &Prefix,
+        cutoff: MakoTimestamp,
+        metadata: &Metadata,
+    ) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        // A settings-only entry also consumes the first log position.
+        // Leave it available until the whole source has been verified.
+        self.ensure_import_complete()?;
+        self.apply_external(Source::History(cutoff), Some(prefix), &[], metadata)
+    }
+
+    /// One MANIFEST sync per family can take much longer than the ordered
+    /// batch. Lease this generation and allow foreground apply to continue.
+    pub fn refresh_history(&self) -> Result<()> {
+        self.ensure_distributed()?;
+        self.rocks()
+            .refresh_changed()
+            .inspect_err(|_| self.fence())?;
+        Ok(())
+    }
+
+    /// A background flush needs only a lease on the current generation.
+    /// It makes no claim about a backup boundary or concurrent writes.
+    pub fn flush_history(&self) -> Result<()> {
+        self.ensure_distributed()?;
+        self.rocks().native.flush_history(crate::layout::META)?;
+        Ok(())
+    }
+
+    /// Rewrite even a cold family without holding the application gate over
+    /// the I/O. A concurrent checkpoint switch leaves this generation leased.
+    pub fn compact_history(&self) -> Result<()> {
+        self.ensure_distributed()?;
+        let rocks = self.rocks();
+        if !rocks.cutoff().is_zero() {
+            rocks.refresh_history().inspect_err(|_| self.fence())?;
+            for family in rocks.native.row_families(crate::layout::META) {
+                rocks.native.compact_history(&family)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Called only by the owner of the certified locks for these exact rows.
     pub(crate) fn apply_reserved(&self, rows: &[Row]) -> Result<()> {
         let _gate = mutex(&self.apply_gate);
@@ -231,8 +393,14 @@ impl Database {
     pub fn bootstrap_distributed(&self, rows: &[Row]) -> Result<()> {
         let _gate = mutex(&self.apply_gate);
         self.ensure_distributed()?;
-        if read_position(&self.rocks())?.index != 0 {
-            return Err(Error::InvalidCommand("bootstrap after log application"));
+        let rocks = self.rocks();
+        if !self.bootstrap_pending()?
+            || read_position(&rocks)?.index != 0
+            || rocks.get(BASELINE)?.is_some()
+        {
+            return Err(Error::InvalidCommand(
+                "bootstrap requires a pending creation before log application or import completion",
+            ));
         }
         for id in rows.iter().map(|r| r.table).collect::<BTreeSet<_>>() {
             self.distributed_table_locked(id)?;
@@ -277,6 +445,7 @@ impl Database {
         // No batch was submitted on a direct replay conflict. A violation by
         // a positioned effect is a protocol failure and still fences.
         if result.is_err()
+            && !matches!(result, Err(Error::SnapshotTooOld { .. }))
             && (prefix.is_some()
                 || !matches!(
                     result,
@@ -304,7 +473,7 @@ impl Database {
             })
             .collect::<Vec<_>>();
         let result = self.apply_distributed_locked(&inputs, Source::Log);
-        if result.is_err() {
+        if result.is_err() && !matches!(result, Err(Error::SnapshotTooOld { .. })) {
             self.fence();
         }
         result
@@ -376,14 +545,28 @@ impl Database {
             }
             previous = Some(position);
         }
+        let cutoff = rocks.cutoff();
         if duplicate == Some(true) {
-            // The fingerprint binds the original command. Also reject a caller
-            // supplying a different row effect under that same receipt.
+            if let Source::History(next) = source {
+                if next > cutoff || (previous == Some(old) && next != cutoff) {
+                    return Err(Error::Corruption("conflicting repeated cutoff".into()));
+                }
+            }
+            // The runtime deduplicates authenticated commands using their
+            // receipts. A raw caller supplying separate effects must still
+            // prove them against the data. Check even a surviving anchor.
+            // Report retired evidence without fencing or writing any rows.
             for row in inputs.iter().flat_map(|input| input.rows) {
-                if !rocks.inspect(row.table, &row.key, row.commit_time.timestamp(), |v| {
-                    row.matches(v)
-                })? {
-                    return Err(Error::Corruption("conflicting repeated row effect".into()));
+                let requested = row.commit_time.timestamp();
+                let found = rocks.inspect(row.table, &row.key, requested.max(cutoff), |v| {
+                    (v.generation != 0 && v.time.timestamp() == requested).then(|| row.matches(v))
+                })?;
+                match found {
+                    Some(true) => {}
+                    None if requested <= cutoff && !cutoff.is_zero() => {
+                        return Err(Error::SnapshotTooOld { requested, cutoff });
+                    }
+                    _ => return Err(Error::Corruption("conflicting repeated row effect".into())),
                 }
             }
             return Ok(());
@@ -403,6 +586,30 @@ impl Database {
         let mut replay = None;
         let mut published = Vec::new();
         let mut clock = decode_clock(rocks.get(CLOCK)?)?;
+        let mut advance = None;
+        if let Source::History(next) = source {
+            if !crate::history::accept_cutoff(cutoff, next, None) {
+                return Err(Error::Corruption(
+                    "invalid or regressing history cutoff".into(),
+                ));
+            }
+            let position = previous.ok_or(Error::InvalidCommand("history without log position"))?;
+            let mut mark = next.to_be_bytes().to_vec();
+            mark.extend_from_slice(&position.index.to_be_bytes());
+            batch.push((crate::history::CUTOFF.to_vec(), Some(mark)));
+            let mut receipt = position.term.to_be_bytes().to_vec();
+            receipt.extend_from_slice(&inputs[0].prefix.expect("history position").fingerprint);
+            batch.push((crate::history::CUTOFF_RECEIPT.to_vec(), Some(receipt)));
+            if cutoff != next {
+                let epoch = self
+                    .epoch
+                    .load(Ordering::Acquire)
+                    .checked_add(1)
+                    .ok_or(Error::VersionExhausted)?;
+                advance = Some((next, epoch));
+                batch.push((CLOCK.to_vec(), Some(clock.max(next).to_be_bytes().to_vec())));
+            }
+        }
         let mut bytes = 0usize;
         for input in inputs {
             let mut seen = BTreeSet::new();
@@ -431,6 +638,18 @@ impl Database {
                     None => rocks.inspect(row.table, &row.key, MakoTimestamp::MAX, head)?,
                 };
                 let proposed = row.commit_time.timestamp();
+                if !cutoff.is_zero() && !crate::history::above_cutoff(cutoff, proposed) {
+                    if source == Source::Replay {
+                        let anchor = rocks.read(row.table, &row.key, cutoff)?;
+                        if anchor.generation != 0 && anchor.time.timestamp() == proposed {
+                            if row.matches(anchor.borrow()) {
+                                continue;
+                            }
+                            return Err(Error::Corruption("conflicting historical version".into()));
+                        }
+                    }
+                    return Err(Error::StaleCommitTime);
+                }
                 let mut historical_match = false;
                 if proposed < old_time.timestamp() {
                     // Only a previously installed exact version can be a
@@ -528,6 +747,11 @@ impl Database {
         if batch.is_empty() && writes.is_empty() {
             return Ok(());
         }
+        // A low-level bootstrap page without a declared source must also
+        // fail closed on restart. Zero cannot be a completed seed digest.
+        if source == Source::Bootstrap && rocks.get(IMPORTING)?.is_none() {
+            batch.push((IMPORTING.to_vec(), Some(vec![0; 32])));
+        }
         let data_generation = if published.is_empty() {
             None
         } else {
@@ -558,6 +782,17 @@ impl Database {
         #[cfg(feature = "test-hooks")]
         if fault == crate::ApplyFault::AfterBatch as u8 {
             return Err(Error::Storage("injected ambiguous external batch".into()));
+        }
+        if let Source::History(next) = source {
+            rocks.publish_history((next, previous.expect("validated history position").index))?;
+        }
+        if let Some((next, epoch)) = advance {
+            // Retiring a marker allows the next generation of a missing
+            // key to start at one. Pre-cut observations must not validate
+            // against a reincarnated row (the same rule as snapshot install).
+            self.epoch.store(epoch, Ordering::Release);
+            mutex(&self.metadata).clear();
+            sto_core::clock::distributed::global_distributed().observe(next);
         }
         let metadata = mutex(&self.metadata);
         for (key, generation) in published {
@@ -618,6 +853,17 @@ impl Database {
         )?;
         Ok((rows, end_of_table))
     }
+}
+
+pub(crate) fn read_import(rocks: &crate::layout::Store) -> Result<Option<[u8; 32]>> {
+    rocks
+        .get(IMPORTING)?
+        .map(|bytes| {
+            bytes
+                .try_into()
+                .map_err(|_| Error::Corruption("invalid initial import digest".into()))
+        })
+        .transpose()
 }
 
 pub(crate) fn read_metadata(rocks: &crate::layout::Store) -> Result<Metadata> {

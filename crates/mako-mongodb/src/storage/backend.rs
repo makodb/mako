@@ -96,7 +96,11 @@ impl Database {
     pub(super) fn open(path: impl AsRef<Path>) -> Result<(Self, u64)> {
         let database =
             sto_rocksdb::Database::open_with_layout(path, 1, true, BlockLayout::LargeValues)?;
-        if database.lookup_table(TABLE)?.is_none() {
+        Self::local(database, true)
+    }
+
+    fn local(database: Arc<sto_rocksdb::Database>, initialize: bool) -> Result<(Self, u64)> {
+        if initialize && database.lookup_table(TABLE)?.is_none() {
             let index = next_index(&database)?;
             let command = Command::create_table(1, request(index), TABLE.to_owned())?.encode()?;
             database.apply(Position { index, term: 1 }, &command)?;

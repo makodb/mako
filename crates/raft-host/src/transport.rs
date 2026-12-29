@@ -179,16 +179,15 @@ pub(crate) fn peer_thread(
     poll: Arc<PollThread>,
     isolation: crate::Isolation,
     membership_index: u64,
-) -> (mpsc::SyncSender<Job>, std::thread::JoinHandle<()>) {
+) -> std::io::Result<(mpsc::SyncSender<Job>, std::thread::JoinHandle<()>)> {
     #[cfg(feature = "test-hooks")]
     let isolation = crate::Isolation {
         peer: peer.id,
         ..isolation
     };
     let (jobs, incoming) = mpsc::sync_channel::<Job>(8);
-    let thread = std::thread::Builder::new()
-        .name(format!("raft-{}-to-{}", config.group, peer.id))
-        .spawn(move || {
+    let thread =
+        crate::runtime::spawn_worker(format!("raft-{}-to-{}", config.group, peer.id), move || {
             let client = Client::create(poll);
             let address = match CString::new(peer.address.as_str()) {
                 Ok(a) => a,
@@ -275,9 +274,8 @@ pub(crate) fn peer_thread(
                 }
             }
             client.close();
-        })
-        .expect("spawn Raft peer transport");
-    (jobs, thread)
+        })?;
+    Ok((jobs, thread))
 }
 fn call(
     client: &Arc<Client>,

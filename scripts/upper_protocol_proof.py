@@ -5,10 +5,9 @@ The native adapters remain trusted. This checks their entry points, not their
 semantics. See docs/developer/upper-layer-contracts.md for that boundary.
 """
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import ast
 import re
-import shutil
 import tempfile
 import tomllib
 import shard_host_core_proof as host
@@ -43,9 +42,11 @@ ADAPTERS = {
     'crates/mako-runtime/src/migration_storage.rs': ['crate::migration_ranges::scan(', 'crate::migration_ranges::point(', 'commit::coordinate(&mut effects)', '.prepared_rows_for(transaction.id, transaction.commit_time)'],
     'src/cluster/runtime.rs': ['self.host.acquire_range(plan)', 'self.host.reset_ranges()', 'guard.drained()', 'guard.finish()'],
     'crates/mako-rocksdb/src/lib.rs': ['self.db.check_admission(session)?', 'self.db.check_admission(&**session).err()', 'check(session.authority())'],
-    'crates/mako-rocksdb/src/snapshot.rs': ['self.check_admission(&*session)', 'session.rollback()'],
+    'crates/mako-rocksdb/src/snapshot.rs': ['self.check_admission(&*session)', 'session.rollback()',
+        'self.backend.begin_snapshot(lease)?', 'session.bind_snapshot(lease)'],
     'crates/mako-rocksdb/src/runtime.rs': ['tx.authority()', 'authority: Option<u64>', 'client.begin(', 'tx.get_routed(', 'tx.mutate_routed(', 'tx.scan_routed(', 'tx.commit()', 'client::resolve_transaction(',
-        'file_exists(&sidecar.join("ADOPTING"))?', '!managed || pending'],
+        'file_exists(&sidecar.join("ADOPTING"))?', '!managed || pending',
+        'let index = self.0.start_lane()?', 'client.begin_snapshot('],
     'crates/sto-masstree-api/src/native.rs': [
         'self.worker.phase(ParticipantPhase::Collecting)',
         'p.lock_writes()', 'p.validate()', 'p.install(time)',
@@ -102,43 +103,96 @@ ADAPTERS = {
         'Kind::Gateway => Some(self.authority()?.1)', 'binding.leads(&binding.state.gate.lock(), term)?',
         'running.reserve(', 'running.begin_expiry(', 'running.command_stamp(', 'self.propose(', 'sessions::issued_id(',
         'running.retain_participant(', 'pin.pending_prefix(&index.sessions)?',
-        'pin.pending_prefix(&binding.state.index.lock().sessions)?'],
+        'pin.pending_prefix(&binding.state.index.lock().sessions)?',
+        'receive.try_recv().is_ok()', 'sessions.expire_up_to(BATCH)', 'thread.join()'],
     'crates/sto-core/src/protocol/epoch.rs': ['Epochs::new(1)', 'state.enter()', '.cut()', '.drained(cut)', 'state.release(self.epoch)'],
     'crates/sto-core/src/protocol/range_lock.rs': ['policy::ordinary_access(', 'policy::current(', 'policy::enter_io(', 'policy::exit_io(', 'policy::finishable(', 'policy::reset('],
     'crates/mako-runtime/src/receiver.rs': ['Lane::new(', 'prepared::transaction(&mut lane, request)', 'entry.unresolved()', 'lane.engine_mut().restore(id)', 'lane.claimed_id(', 'sessions.check_packet(', 'lane.claim_attempt('],
-    'crates/mako-runtime/src/prepared.rs': ['impl ParticipantEngine for NativeEngine', 'admission::historical_prepare(', 'admission::historical_operation(', 'core::begin_prepare(', 'core::prepared(', 'core::finish(', 'store.journal.lookup(id)?', 'Record::Prepare', 'Record::Complete', '.prepared_rows_for(transaction.id, transaction.commit_time)',
+    'crates/mako-runtime/src/prepared.rs': ['impl ParticipantEngine for NativeEngine', 'admission::historical_prepare(', 'admission::historical_operation(', 'Action::SnapshotBegin', 'core::begin_prepare(', 'core::prepared(', 'core::finish(', 'store.journal.lookup(id)?', 'Record::Prepare', 'Record::Complete', '.prepared_rows_for(transaction.id, transaction.commit_time)',
         'sessions.retain_participant(id)?', 'self.pin_participant(&store, id)?', 'self.participant_pin.take()'],
     'crates/mako-storage-masstree/src/lib.rs': ['impl api::ParticipantBackend for Participant', 'self.native.validate()', 'redo::sort(&mut rows)', 'self.certificate.claim.unnamed', '.votes.register(id, commit_time, rows)', 'self.certificate.claim.vote = None', 'self.native.install(', 'self.1.check(id, rows)'],
     'crates/sto-core/src/protocol/commit.rs': ['driver::coordinate(&mut adapter, count)', 'impl<E: Effects> driver::Effects for Adapter', 'self.effects.lock(', 'self.effects.register()', 'self.effects.prepare(', 'self.effects.decide(', 'self.effects.complete(', 'self.effects.abort_unprepared('],
     'crates/mako-runtime/src/rpc.rs': ['impl sto_core::protocol::contracts::Transport for Network'],
-    'crates/mako-runtime/src/client.rs': ['remote::Remotes', 'admission::historical_attempt(', 'admission::historical_route(', 'impl Effects for NativeEffects', 'commit::coordinate(&mut effects)', 'TransactionAction::Lock', 'TransactionAction::Prepare', 'Record::Begin', 'Record::Decide'],
+    'crates/mako-runtime/src/client.rs': ['remote::Remotes', 'admission::historical_attempt(', 'admission::historical_route(', 'snapshot.belongs_to(&self.store)', 'self.check_read_snapshot()?', 'self.fence_after_failure(false)', 'self.fence_after_failure(registered)', 'let registered = effects.registered', 'self.retain_snapshot = !registered && (self.wrote || !self.store.local_history())', 'impl Effects for NativeEffects', 'commit::coordinate(&mut effects)', 'TransactionAction::Lock', 'TransactionAction::Prepare', 'Record::Begin', 'Record::Decide'],
     'crates/mako-runtime/src/gateway.rs': ['client.run(', 'transaction.gateway_receipt('],
     'crates/mako-runtime/src/log.rs': ['impl<C: Into<Mode>> Journal for Log<C>', 'Mode::Local', 'Mode::Raft', 'journal::preflight(', 'index.check_unowned(rows)?', '.check_prepare(record.transaction().id, rows)', 'index.journal(', 'binding.host.propose(', 'ProposalStatus::Applied', 'journal::acknowledge(', 'recovery::materialized_replay(', 'recovery::materialized_checkpoint(', 'self.flush_locked(',
         'ownership::bind(', 'config.create = binding.creating()', 'self.flush().map_err(ownership::application_error)?',
-        'self.persistent.complete_bootstrap()', 'fn recovery_origin(', 'self.checkpoint_index(path, p)?',
+        'self.persistent.complete_bootstrap(journal)', 'fn recovery_origin(', 'self.checkpoint_index(path, p)?',
         'index.sessions.check_receipt(session, request)?', 'let (binding, term) = self.authority()?; let answer = binding.state.gateway_receipt(session, request)?; binding.leads(&binding.state.gate.lock(), term)?',
-        'raft_host::retention::collapse(', 'index.fingerprints.split_off(&p.index)'],
+        'raft_host::retention::collapse(', 'index.fingerprints.split_off(&p.index)',
+        'sto_rocksdb::history::above_cutoff(', 'self.apply_history(', '!self.accelerated && image.position.index > self.position()?.index', 'self.wait_for_install(&mut gate, true)?', 'gate.handoff_readers == 0',
+        'gate.history_pending.is_none()', 'binding.state.history.handoff(term, joined)',
+        'image.history != live.history', 'index.check_history(mark)?',
+        'image.sessions != live.sessions', 'image.clock_floor != live.clock_floor',
+        'image.transactions != live.transactions', 'image.receipts != live.receipts',
+        'image.fingerprints.range(first..).eq(live.fingerprints.range(first..))',
+        'p != shared || entry.data() != Some(bytes)', 'history::check_pending(&mut gate, term)?',
+        'matches!(expiry_start, ExpiryStart::WithDriver) && state.running.is_some()'],
+    'crates/mako-runtime/src/history.rs': ['sto_rocksdb::history::choose_cutoff(', 'book.expire()', 'book.pins.insert(',
+        'native != Some(expected)', 'fingerprint(self.position, self.previous)',
+        'index >= base && receipt(index)? != expected', 'receipt(index - 1)?.1 != self.previous'],
+    'crates/mako-runtime/src/log_history.rs': ['sto_rocksdb::history::accept_cutoff(', 'index.oldest_unfinished()', 'state.history.advance(', 'binding.host.propose(', 'self.persistent.apply_history(',
+        'previous: index.predecessor(p.into())?', 'digest: change.fingerprint()', 'data.refresh_history()', 'data.flush_history()', 'self.wait_for_install(gate, false)?'],
+    'crates/mako-runtime/src/log_rebuild.rs': ['index.check_history(check.history_evidence()',
+        'journal.enrolled(token.descriptor()?)', 'journal.prefix(token.floor)',
+        'prefix(&index, committed)? != expected_digest', 'if verified != committed'],
     'crates/mako-runtime/src/log_ownership.rs': ['JournalInspection::check_allocation(', 'JournalInspection::check_local_allocation(',
-        'decide(Disk {', 'journal.plan_open(', 'require_new_journal(', 'head.verify(', 'journal.verify_applied('],
-    'crates/mako-runtime/src/node.rs': ['let open = inspect(', 'config.storage_identity()?', 'log.start_backing('],
-    'crates/mako-mongodb/src/storage.rs': ['sto_rocksdb::control_path(&documents)', 'backend::raft::inspect(&documents, &config)?', 'Database::replicated(&documents, config, inspected)?'],
-    'crates/mako-mongodb/src/storage/backend/raft.rs': ['sto_rocksdb::recovery::check_unpublished(', 'data.check_bootstrap(None)?', 'JournalInspection::check_allocation(config, &id)',
-        'decide(Disk {', 'journal.plan_open(', 'journal.verify_applied(', 'self.db.complete_bootstrap()', 'config.create = binding.creating()'],
-    'crates/mako-runtime/src/log/group.rs': ['ownership::inspect_pair(', 'if log.group() != group', 'JournalBinding::fresh_group(', 'ownership::require_new_journal(', 'state.flush()', 'publication.seal(&ids)', 'state.persistent.complete_bootstrap()', 'publication.finish()'],
+        'crate::node::standalone_lease(path, may_create)?', 'Directory::acquire(path, may_create)',
+        'let root = data_parent(path)?', 'controller = controller.canonicalize().map_err(storage)?',
+        'JournalInspection::require_no_allocation(root).map_err(journal_error)?',
+        'check_allocation(mode, application.initial_state_id().map_err(engine)?, &bootstrap, )?; if unbound { application.bind_creation(',
+        'schema.table_specs()', 'single_settings(owner, schema, identity)?', 'saved.check(&request, pending)', 'bootstrap.plan_data(create)',
+        'inspect_journal(mode, placement, seed, database)?.plan_open(bootstrap, database, applied)',
+        'bootstrap.require_new_journal(&id, head.position.index)', 'JournalBinding::plan_create(&bootstrap, root, &id, p.index)',
+        'application.bind_creation(&record.settings)', 'view.has_rows()', 'application.has_rows()', 'head.verify(', 'journal.verify_applied(',
+        'journal.command(index)', 'self.history.digest == journal.prefix(at)',
+        'live.verify_same_contents(&data)', 'staged.verify_same_contents(&data)'],
+    'crates/mako-runtime/src/log_seed.rs': ['application.pending_import()', 'application.begin_import(source)',
+        'application.bootstrap(rows)', 'copied != Some(source) || saved != Some(source)', 'application.finish_import(source)'],
+    'crates/mako-runtime/src/node.rs': ['lease.try_lock_shared()', 'let open = inspect(', 'config.storage_identity()?', 'log.start_backing(',
+        'expiry_start: crate::log::ExpiryStart::AfterListener', 'store.history.configure(scope, options)', 'node.collector = Some(crate::log::history::Collector::start(',
+        'self.collector.take()'],
+    'crates/mako-mongodb/src/storage.rs': ['enrollment.inspect()?', 'private.private()?', 'Database::replicated(enrollment.config.clone(), inspected)?', 'enrollment.finish()?'],
+    'crates/mako-mongodb/src/storage/backend/raft/enrollment.rs': ['sto_rocksdb::control_path(&documents)',
+        'JournalInspection::require_no_allocation(&self.config.directory)',
+        'first.check(&request, true)', 'Sha256::digest(body).as_slice() != sum', '.plan_data(bootstrap.is_some())',
+        'fs::rename(next, pending)?', 'Directory::acquire(path, create)?', 'record.settings == expected.settings',
+        'directory.check_unpublished(group, None, layout, &Placement::Local)?', 'data.check_bootstrap(None)?',
+        'super::inspect(data, &self.config, bootstrap)?', 'db.finish_creation(None)?', 'fs::rename(self.root.join(CREATING), self.root.join(COMPLETE))?'],
+    'crates/mako-mongodb/src/storage/backend/raft.rs': ['JournalInspection::check_allocation(config, &bootstrap)',
+        '.map_err(replay_error)?', 'bootstrap.plan_data(false)', 'JournalBinding::plan_create(&bootstrap, &config.directory, &id, p.index)',
+        'journal.plan_open(&bootstrap, &id, p.index)', 'journal.verify_applied(', 'self.db.finish_creation(Some(journal))', 'config.create = binding.creating()'],
+    'crates/mako-runtime/src/log/group.rs': ['ownership::inspect_pair(', 'if log.group() != group',
+        'JournalBinding::plan_create(&bootstrap, ownership::settings(&config).0, &expected, 0)',
+        'bootstrap.require_new_journal(&binding(ids)?, ownership::Head::read(view)?.position.index)', 'view.has_rows()',
+        'state.flush()', 'publication.seal(&ids, journal)', 'state.persistent.complete_bootstrap(journal)', 'publication.finish()',
+        'if result.is_err() { host.shutdown()', 'app.log.shutdown()'],
     'crates/mako-runtime/src/log/group/checkpoint.rs': ['let cut = self.inspect(path, p, &cursor)?', 'state.publish(&image(path, member.id), member.position)?'],
-    'crates/mako-runtime/src/node/group.rs': ['sto_rocksdb::recovery::check_unpublished(', 'NewGroup::allocate()', 'NewGroup::from_intent(&root)', 'Sha256::digest(encode(&(group_id, voters))?)', '.check_bootstrap(Some(&member.config.native_tables()?))',
-        'write_pending(&root, &marker, false)', 'group::journal_identity(', 'group::check_unbound(', 'group::inspect(', 'fs::rename(self.root.join(PENDING), self.root.join("GROUP"))'],
+    'crates/mako-runtime/src/node/group.rs': ['Directory::acquire(path, !has_log)', 'directory.check_unpublished(',
+        '.with_parent(PENDING)', 'Inspection::finishing_member(', 'Inspection::creating(',
+        'recovery::new_id()', 'record.first.check(&first, pending)', 'Sha256::digest(encode(&(&self.first, &self.ids))?)',
+        'Sha256::digest(body).as_slice() != sum', 'bootstrap.plan_data(create)', 'data.check_bootstrap(Some(&tables))',
+        'write_pending(&root, &manifest.bytes()?, false)', 'write_pending(&self.root, &self.record.bytes()?, true)',
+        'group::journal_identity(', 'group::check_unbound(',
+        'check_allocation(&mut mode, seed, &bootstrap)?; fs::create_dir_all(root.join("databases"))',
+        'group::inspect(', 'fs::rename(self.root.join(PENDING), self.root.join("GROUP"))'],
     'crates/mako-storage-api/src/lib.rs': ['fn bootstrap_pending(&self) -> Result<bool>', 'fn complete_bootstrap('],
-    'crates/mako-storage-rocksdb/src/persistent.rs': ['.bootstrap_distributed(', '.apply_distributed_batch(', 'fn complete_bootstrap(', 'fn bootstrap_pending('],
+    'crates/mako-storage-rocksdb/src/persistent.rs': ['.bootstrap_distributed(', '.apply_distributed_batch(', 'fn complete_bootstrap(', 'fn bootstrap_pending(',
+        '.record_history(', 'self.0.refresh_history()', 'self.0.flush_history()'],
     'crates/mako-rocksdb-store/src/lib.rs': ['write.set_sync(durability == Durability::Sync)', 'write.disable_wal(durability == Durability::None)', 'path.join("CURRENT").try_exists()?', 'options.set_wait(true)'],
-    'crates/mako-rocksdb-store/src/cloud.rs': ['Lease::acquire(', 'mark_dirty(&dirty)?', 'cloud.flush()?', 'Self::reopen_s3(root, &name, base)?', 'sync(&cloud.path)?', 'sync(root)?'],
+    'crates/mako-rocksdb-store/src/cloud.rs': ['Lease::acquire(', 'mark_dirty(&dirty)?', 'cloud.flush()?', 'Self::reopen_s3(root, &name, base, metadata)?', 'compare_families(families, found)?', 'rows.next().transpose()?.is_some()', 'sync(&cloud.path)?', 'sync(root)?'],
     'crates/sto-rocksdb/src/recovery.rs': ['directory::check_adoption(',
-        'fn bootstrap_pending(', 'fn database_id(', 'directory::pending(', 'fn new_id('],
+        'crate::distributed::has_rows(&self.rocks)', 'crate::checkpoint::validate_contents(',
+        'if !directory.pending()? || directory.creation()?', 'directory.creation()?.as_ref() != Some(expected)',
+        'expected.has_parent(name)', 'fs::read(&path).map_err(Error::required)? != contents', 'self.check_bootstrap(tables)?',
+        'fn bootstrap_pending(', 'fn database_id(', 'directory::pending(', 'fn new_id(', 'self.directory.recover_cloud(&self.evidence.rocks.native, base)?'],
     'src/deptran/raft/store/src/journal/inspection.rs': ['lock(&path, false)?', 'if database.is_some() && path.try_exists()?', 'base.get(crate::base::KEY_SNAP)?', 'Recovered::read(&base, &id)?'],
-    'src/deptran/raft/store/src/journal.rs': ['Journal::create_bound(', 'journal.flush()', 'fs::rename(&side, path)', 'if create && journal.sequence != 0',
+    'src/deptran/raft/store/src/journal.rs': ['Journal::create_bound(', 'journal.flush()', 'staging::claim(parent, &name, database.as_deref())', 'staging::pin_base(&side)', 'staging::publish(&side, path)', 'if base.get(KEY_DATABASE)?.is_some()', 'if create && journal.sequence != 0',
         'None => vec![0]', 'base::load_checked(base, identity, u16::MAX)?', 'if !base.scan(b"")?.is_empty()',
         'Op::Put(KEY_DATABASE.to_vec(), database.to_vec())', 'base::ops_for(&initial, 0, &mut 0, &mut ops)', 'base.persist(&ops)?',
         'validate_record(&self.state, &record)?', 'self.base.persist(&ops)'],
+    'src/deptran/raft/store/src/journal/staging.rs': ['fs::read(&owner)? != id', 'pin(&item.path().join("IDENTITY"))? != Some(id)',
+        'if !discard_private(&side, id)?', 'File::create_new(side.join(OWNER))?', 'fs::remove_file(side.join(OWNER))?', 'fs::rename(side, path)'],
     'src/deptran/raft/store/src/base.rs': ['Op::Put(KEY_HARD.to_vec(), v)', 'Op::Put(entry_key(from + k as u64), v)',
         'Op::Put(KEY_C.to_vec(), seq.to_le_bytes().to_vec())', 'base.scan(b"e")?', 'if index != expect'],
     'src/deptran/raft/store/src/rocks.rs': ['wopts.disable_wal(sync_writes && !journal)', 'wopts.set_sync(sync_writes && journal)',
@@ -146,42 +200,78 @@ ADAPTERS = {
         'fn checkpoint_barrier(', 'self.db.flush_wal(true)'],
     'src/deptran/raft/store/src/journal/placement.rs': ['fn publish(', 'f.write_all(FORMAT)?', 'publish_file(path, BINDING, &marker)?', 'file.sync_all()?', 'fs::rename(tmp, root.join(name))?'],
     'crates/raft-host/src/lib.rs': ['fn complete_bootstrap(', 'fn recovery_origin('],
+    'crates/raft-host/src/creation.rs': ['Membership::bootstrap(cfg.peers.clone())', 'NewGroup::allocate()?.id()',
+        'journal_path(&cfg.directory, root)?', 'relative(&path, &root)', 'relative(&target, &resolved_directory(&root)?)',
+        'NewGroup::recorded(self.group, directory)', 'crate::wire::encode(&(self.setting, self.namespace, &self.placement))',
+        'crate::wire::encode(&(&self.voters, &self.local))', 'settings: saved.view(&self.saved)', 'request: requested.view(&self.request)',
+        'crate::wire::encode(&(self.sync, &self.path, &self.application))', 'self.saved.settings()?',
+        'saved.check_format()?', 'self.check_format()?', 'self.format != crate::durable::AUTHORITY_FORMAT',
+        'self.request.settings()?', 'bootstrap_core::decide(Disk {', 'id: &self.database', 'pin: self.pin.as_ref().map(|p| p.as_slice())',
+        'self.decide(create, None, 0, None)?', 'self.decide(false, Some(data), applied, None)? == Step::CreateJournal'],
     'crates/raft-host/src/inspection.rs': ['durable::NewGroup::pending(config, Some(database), Some(&verified.header))?',
-        'bootstrap_core::decide(Disk {', 'direct != header.direct_founder()', 'entries: state.entries.len()', 'e.1.as_slice() == [0]', 'if config.create && reader.sequence() != 0', 'machine.recovery_origin('],
-    'crates/raft-host/src/runtime.rs': ['Opened::start(cfg, &placement, binding)?',
-        'machine.complete_bootstrap()?', 'opened.readdress(cfg)?',
+        'self.step != Step::Open', 'machine.recovery_position()? != Position::default()',
+        'self.verified.replay(self.reader.state(), &self.verified.history, machine)',
+        'std::fs::symlink_metadata(durable::allocation_path(directory)?)',
+        'durable::NewGroup::pending(config, Some(&bootstrap.database), None)?', 'allocation.id() != bootstrap.saved.group',
+        'bootstrap.require_new_journal(data, applied)?', 'bootstrap.saved.allocation(directory)',
+        'requested_create: config.create', 'bootstrap.decide(self.requested_create, Some(data), applied, Some(journal))?',
+        'native: crate::journal_identity(&config.directory)?', 'membership: self.verified.membership.index',
+        'self.request != target || direct != self.request.direct() || cfg.create != self.creating()', 'direct != header.direct_founder()', 'entries: state.entries.len()', 'e.1.as_slice() == [0]', 'if config.create && reader.sequence() != 0', 'machine.recovery_origin('],
+    'crates/raft-host/src/runtime.rs': ['plan.check_start(&cfg, &placement, false)?', 'Opened::start(cfg, &placement, binding)?',
+        'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?', 'opened.readdress(cfg)?',
         'crate::retention::publish_cut(', 'crate::retention::may_trim(',
         'raft_core::retention::discarded(', 'crate::retention::covered_reply(',
-        'crate::retention::admit('],
+        'crate::retention::admit(', 'self.log_usage().due()', 'self.learner_checkpoint_floor()',
+        '!self.waiting_for_promotion(self.applied.index)'],
     'crates/mako-runtime/src/log/materialization.rs': ['recovery::materialization_batch(', 'application.apply_batches(', 'gate.materialization.clear()'],
     'crates/mako-runtime/src/application.rs': ['result.validate(owner, durable)?', 'entry.validate(owner, durable)?', 'journal::transition(', 'self.own(id)', 'result.own(id)', 'self.sessions.record(', 'result.sessions.restore(', 'self.session_metadata(', 'self.publish_session(', 'raft_host::retention::valid_span('],
-    'crates/sto-rocksdb/src/checkpoint.rs': ['rocks.checkpoint(', 'sync_tree(', 'crate::directory::publish(', 'file.sync_all()', 'fs::rename('],
-    'crates/sto-rocksdb/src/history.rs': ['snapshot.read(table, key, at)', 'snapshot.visit(table, start, end, reverse, at,', 'if let Some(value) = version.value'],
-    'crates/sto-rocksdb/src/row.rs': ['crate::history_core::at_or_before(', 'suffix != &bytes[..16]', '0 if payload.is_empty() => None', 'bytes.extend_from_slice(&self.generation.to_be_bytes())'],
-    'crates/sto-rocksdb/src/layout.rs': ['.read_at(', '.scan_at::<Error>(', 'Version::from_entry(bytes, at, suffix)', 'self.native.write_versioned(&puts, META, ops)'],
+    'crates/sto-rocksdb/src/checkpoint.rs': ['rocks.checkpoint(', 'sync_tree(', 'crate::directory::publish(', 'file.sync_all()', 'fs::rename(',
+        'self.ensure_import_complete()?', 'crate::distributed::read_import(rocks)?.is_some()',
+        'rocks.activate_history(rocks.history_mark())?', 'self.compare_current(&rocks, expected)?',
+        'verify_same_contents(&staged, &offered)?', 'self.snapshot.scan_versions::<Error>(',
+        'if !version.retired(self.cutoff)', 'self.digest(first)? != other.digest(first)?',
+        'rocks.get(FORMAT)?.as_deref() != Some(expected_format.as_slice())'],
+    'crates/sto-rocksdb/src/history.rs': ['snapshot.read(table, key, at)', 'snapshot.visit(table, start, end, reverse, at,', 'if let Some(value) = version.value',
+        'history_core::choose_cutoff(', 'history_core::accept_cutoff(', 'history_core::above_cutoff(', 'history_core::native_low(history_core::pack(stamp(cutoff)))', 'history_core::readable(', 'check_read(current, at)?'],
+    'crates/sto-rocksdb/src/row.rs': ['crate::history_core::at_or_before(', 'crate::history_core::valid_suffix(', 'suffix == &bytes[..16]', 'crate::history_core::retired_delete(', '0 if payload.is_empty() => None', 'bytes.extend_from_slice(&self.generation.to_be_bytes())'],
+    'crates/sto-rocksdb/src/layout.rs': ['.read_at(', '.scan_at::<Error>(', 'Version::from_entry_at(bytes, at, suffix, allowed)', 'self.decode_entry(bytes, at, suffix)?', 'if suffix == [0; 16] { self.published_cutoff() } else { self.cutoff }', 'self.anchor(table, key)', 'self.reconcile(cutoff, true)', 'self.native.sync_wal()?', 'self.native.advance_history(name, low)?', 'self.reconcile_family(family(&names, id)?, cutoff, true)?', 'self.native.write_versioned(&puts, META, ops)',
+        'history.1 != 0 && native.get_cf(META, crate::distributed::IMPORTING)?.is_some()'],
     'crates/mako-rocksdb-store/src/versioned.rs': ['rows.set_comparator_with_ts(', 'batch.put_cf_with_ts(', 'options.set_timestamp(time)', 'bt.cmp(at)',
         'options.set_wal_recovery_mode(DBRecoveryMode::TolerateCorruptedTailRecords)',
-        'layout, false, DBRecoveryMode::TolerateCorruptedTailRecords,', 'layout, create, DBRecoveryMode::AbsoluteConsistency,'],
-    'crates/sto-rocksdb/src/distributed.rs': ['history_core::install(', 'Install::Repeat => continue', 'Install::Stale => return Err(Error::StaleCommitTime)', 'shadow.insert(', 'history_core::next_generation(old_version)', 'rocks.write_rows(&writes, &ops)',
-        'std::fs::remove_file(self.root.join("ADOPTING"))?', 'std::fs::File::open(&self.root)?.sync_all()?',
-        'key.strip_prefix(&[0xff])', 'batch.push((physical, value))'],
+        'if inspected.path != path || !inspected.has_family(metadata)', 'if existing && inspect',
+        'layout, false, DBRecoveryMode::TolerateCorruptedTailRecords,', 'layout, create, DBRecoveryMode::AbsoluteConsistency,',
+        'key.ends_with(&[0; WIDTH]) && T::is_delete(value)', '.increase_full_history_ts_low(', 'options.set_iter_start_ts([0; WIDTH])'],
+    'crates/sto-rocksdb/src/distributed.rs': ['history_core::install(', 'batch.push((crate::history::CUTOFF_RECEIPT.to_vec(), Some(receipt)))', 'Install::Repeat => continue', 'Install::Stale => return Err(Error::StaleCommitTime)', 'shadow.insert(', 'history_core::next_generation(old_version)', 'rocks.write_rows(&writes, &ops)',
+        'key.strip_prefix(&[0xff])', 'batch.push((physical, value))',
+        'self.finish_creation(None)', 'rocks.native.has_rows(crate::layout::META)?', 'fn begin_import(', 'fn finish_import(',
+        'required_u64(rocks.get(GENERATION)?, "data generation")? != 1', 'has_rows(&self.rocks())',
+        'self.pending_import()?.is_some()', 'self.ensure_import_complete()?; self.apply_external(Source::History(',
+        'rocks.publish_history(', 'self.rocks().refresh_changed()', 'mark.extend_from_slice(&position.index.to_be_bytes())', 'crate::history::above_cutoff(cutoff, proposed)'],
+    'crates/sto-rocksdb/src/directory/creation.rs': ['Sha256::digest(body).as_slice() != sum', 'record.id != self.database_id()?',
+        'self.ensure_import_complete()?',
+        'record.journal.is_some() && record.journal != journal', 'write(&pending, &record.encode(layout))?',
+        'fs::rename(pending, self.root.join("CREATED"))?', 'super::sync(&self.root)?'],
     'crates/sto-rocksdb/src/database.rs': ['history_core::at_or_before(', 'history_core::next_generation(old)', 'rocks.write_rows(&writes, &ops)',
         'crate::directory::open(', 'if sync_writes { Durability::Sync } else { Durability::Wal }',
-        'bytes.extend_from_slice(mako_rocksdb_store::versioned::COMPARATOR_NAME.as_bytes())'],
-    'crates/sto-rocksdb/src/transaction.rs': ['retained.lock_writes()', 'self.core.certify()', 'self.seal(time, MAX_COMMAND_BYTES)', 'crate::history_core::can_vote(', 'meta.held.load(', 'item.local.time.timestamp()', 'self.vote = Some(time)', 'self.db.apply_reserved(&rows)'],
+        'bytes.extend_from_slice(mako_rocksdb_store::versioned::COMPARATOR_NAME.as_bytes())',
+        'rocks.activate_history(rocks.history_mark())?'],
+    'crates/sto-rocksdb/src/transaction.rs': ['retained.lock_writes()', 'self.core.certify()', 'self.seal(time, MAX_COMMAND_BYTES)', 'crate::history_core::can_vote(', 'meta.held.load(', 'item.local.time.timestamp()', 'self.vote = Some(time)', 'self.db.apply_reserved(&rows)',
+        'crate::history::above_cutoff('],
     'crates/mako-storage-rocksdb/src/lane.rs': ['self.bind(commit_time)?', 'prepared.admit_distributed(time)', 'id.is_some() && u64::from(table) != m.table', 'redo::sort(&mut logical)', 'shared.votes.register(id, commit_time, logical)', 'self.vote.take()', 'prepared.install_distributed(commit_time)'],
     'crates/mako-storage-api/src/votes.rs': ['.entry(id)', 'expected.as_deref() != Some(rows)', 'remove(&self.id)'],
     'crates/mako-storage-rocksdb/src/lib.rs': ['self.0.votes.check(id, rows)'],
-    'crates/sto-rocksdb/src/directory.rs': ['check_adoption(root, group, true, tables.is_some(), tables)?', 'check_private_generation(&root.join("generation-0"),', 'check_private_generation(&generation,', 'crate::recovery::database_id(&db)?', 'format != format_bytes(group, durable)', 'check_adoption(&root, group, durable, distributed, tables)?',
+    'crates/sto-rocksdb/src/directory.rs': ['check_adoption(root, group, true, tables.is_some(), tables, placement)?', 'check_private_generation(&root.join("generation-0"),', 'check_private_generation(&generation,', 'check_format_version(&format)?', 'crate::recovery::database_id(&db)?', 'format != format_bytes(group, durable)', 'adoption_identity(group, durable, distributed, tables, placement)?', 'Creation::check_layout(&root, &layout)?', 'File::open(path)?.sync_all()?',
         'if pending(root)? { Ok(RocksBlobs::inspect_rows(path, META, layout)?) } else { Ok(RocksBlobs::inspect_working_rows(path, META, layout)?) }',
-        'Placement::Local if resuming => { Store::open_existing_strict(', 'Placement::Local => Store::from_native(Arc::new(RocksBlobs::reopen_working_rows(',
+        'Placement::Local if resuming => { Store::open_existing_strict(', 'Placement::Local => Store::from_native(Arc::new(RocksBlobs::reopen_working_rows::<crate::row::Collapsed>(',
         'file.sync_all()', 'fs::rename(', 'publish_link(',
+        'logged || db.history_mark().1 != 0 || db.get(crate::distributed::IMPORTING)?.is_some()',
         'write(&pending, &identity)?', 'native.ensure_metadata(META, block_layout)?', 'key: crate::recovery::DATABASE_ID', 'write(&root.join("CURRENT"), name.as_bytes())?'],
-    'crates/raft-host/src/durable.rs': ['NewGroup::reserve(cfg, database.as_deref())', 'Self::pending(cfg, database, None)?', 'Self::allocate()?', 'fs::rename(&temp, &path)?', 'fs::remove_file(&path)?', 'sync_parent(&path)?',
-        'self.log.journal.persist(raw)?', 'Membership::bootstrap(cfg.peers.clone())?', 'NewGroup::allocate()', 'random.read_exact(&mut bytes)?', 'membership.readdress('],
-    'crates/raft-host/src/local.rs': ['Opened::start(&cfg, placement, binding)?',
-        'disk.journal.persist(', 'ProposalStatus::Applied', 'raft_core::retention::may_trim(',
-        'Some(Step::CreateJournal | Step::AppendFirst)', 'entries: vec![(1, encode_command(None))]', 'machine.complete_bootstrap()?', 'opened.readdress(&cfg)?',
+    'crates/raft-host/src/durable.rs': ['NewGroup::reserve(cfg, database.as_deref(), allocated.take())', 'Self::pending(cfg, database, None)?', 'Self::allocate()?', 'fs::rename(&temp, &path).map_err(allocation_io)?', 'fs::remove_file(&path)?', 'sync_parent(&path)?',
+        'if header.format != AUTHORITY_FORMAT', 'format: AUTHORITY_FORMAT.into()',
+        'self.log.journal.persist(raw)?', 'Membership::bootstrap(cfg.peers.clone())?', 'NewGroup::allocate()', 'random.read_exact(&mut bytes).map_err(allocation_io)?', 'membership.readdress('],
+    'crates/raft-host/src/local.rs': ['plan.check_start(&cfg, placement, true)?', 'Opened::start(&cfg, placement, binding)?',
+        'disk.journal.persist(', 'ProposalStatus::Applied', 'self.0.machine.apply_ordered(position, entry)', 'raft_core::retention::may_trim(',
+        'Some(Step::CreateJournal | Step::AppendFirst)', 'entries: vec![(1, encode_command(None))]', 'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?', 'opened.readdress(&cfg)?', 'opened.log.journal.flush()',
         'saved.ordered()', '.apply_ordered(position, entry)',
         'raft_core::retention::publish_cut(', '.checkpoint_barrier()'],
     'crates/raft-host/src/wire.rs': [
@@ -227,6 +317,34 @@ CHECKPOINT_STEPS = [
         'Event::CreateSnapshot {', '.into_created()',
         'self.application.send(Application::Compact(image.clone(), reply.clone()))',
         'self.retired_images.push(old); } self.applied_bytes')),
+    # Reconstruct the suffix and compare while both inputs are read-only.
+    ('crates/mako-runtime/src/log_rebuild.rs', (
+        'verify_source(&journal, &token, &identity)?', 'journal.recover_private(state)',
+        'data.evidence.verify_same_contents(&copy.evidence)', 'let db = data.reopen(',
+        'open_log(mode, journal_placement, journal.into_inspection())?',
+        'log.enroll(token.descriptor()?)')),
+    # A timer can propose new ordered entries. Complete creation and bind
+    # every member before it starts. Keep the driver live until it stops.
+    ('crates/raft-host/src/local.rs', (
+        'machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?',
+        'let worker = Worker::start(inner.clone())?')),
+    ('crates/mako-runtime/src/log/group.rs', (
+        'let (host, group) = Driver::start(config, seed, machine.clone(), journal, binding)?',
+        'app.log.binding.set(Binding {', 'let timer = session::Timer::start(',
+        '*binding.expiry.lock() = Some(timer.clone())')),
+    ('crates/mako-runtime/src/node.rs', (
+        'log.start_backing(', 'node.server = Some(RunningShard::start_with_gateway(',
+        'log.start_expiry(&node.store)?',
+        'node.collector = Some(crate::log::history::Collector::start(&node.store, log, std::time::Duration::from_secs(3600),')),
+    ('crates/mako-runtime/src/node.rs', (
+        'self.collector.take()', 'self.server.take()', 'self.store.shutdown()', 'self.store.log.shutdown()')),
+    ('crates/mako-runtime/src/log.rs', (
+        'let expiry = binding.expiry.lock().take()', 'timer.stop()', 'binding.host.shutdown()',
+        'binding.flusher.lock().take()')),
+    ('crates/raft-host/src/runtime.rs', (
+        'let shutdown = |mut group: Group, rx: mpsc::Receiver<Message>| {', 'drop(rx); group.peers.clear()',
+        'group.snapshot_peers.clear()', 'drop(group.application)', 'for thread in group.peer_threads',
+        'let _ = app_thread.join()', 'drop(group.retire)', 'let _ = cleanup.join(); poll.shutdown(); };')),
 ]
 for adapter, steps in CHECKPOINT_STEPS:
     ADAPTERS.setdefault(adapter, []).extend(steps)
@@ -297,7 +415,7 @@ def audit_configuration():
     if root.count('mod protocol') != 1 or parent.count('pub mod verified;') != 1:
         raise SystemExit('STO verified module mapping changed')
     # Module declarations cannot replace the canonical files via cfg/path/include.
-    expected = {'admission','commit','contracts','epoch','journal','participant','range_lock','redo','remote','sessions','wire','verified'}
+    expected = {'admission','commit','contracts','epoch','history','journal','participant','range_lock','redo','remote','sessions','wire','verified'}
     stripped = parent.replace('#![forbid(unsafe_code)]','')
     stripped = stripped.replace('#[allow(clippy::too_many_arguments)]\npub mod verified;', 'pub mod verified;')
     if set(re.findall(r'pub mod (\w+);',stripped)) != expected or re.sub(r'pub mod \w+;', '', stripped).strip():
@@ -594,31 +712,49 @@ CONTROLS = [
     ('2PC rejects every prepared transaction', 'two_phase.rs', 'if !self.refused && self.all_prepared() { Decision::Commit } else { Decision::Abort }', 'Decision::Abort', 'two_phase', 'Coordinator::proposed'),
 ]
 
-def controls(run_proof, workers=1):
-    def run_control(control):
-        name, filename, before, after, module, function = control
+@dataclass(frozen=True)
+class Control:
+    name: str
+    filename: str
+    before: str
+    after: str
+    module: str
+    function: str
+    entry: str
+    sources: dict[str, Path]
+
+    def check(self, proof):
+        # Every invocation still checks a single mutation in its original
+        # crate. Only the changed file is private. Never write through a link.
         with tempfile.TemporaryDirectory(prefix='mako-upper-control-') as tmp:
             dest = Path(tmp)
-            if filename == 'coordinator.rs':
-                (dest/'src').mkdir()
-                shutil.copy2(LEGACY/'legacy_coordinator.rs', dest/'src/coordinator.rs')
-                (dest/'src/mod.rs').write_text('pub mod coordinator;\n')
-            elif filename == 'retention.rs':
-                (dest/'src').mkdir()
-                shutil.copy2(RETENTION, dest/'src/retention.rs')
-                (dest/'src/mod.rs').write_text('pub mod retention;\n')
-            else:
-                shutil.copytree(CORE, dest/'src')
-            path = dest/'src'/filename
-            source = path.read_text()
-            if source.count(before) != 1:
-                raise SystemExit(f'{name}: mutation site changed')
-            path.write_text(source.replace(before,after))
-            run_proof(name, 'src/mod.rs', cwd=dest, reject=True, module=module, function=function)
-    # Each mutant has its own tree and verifier process. Await every submitted
-    # result; parallel execution changes scheduling, never the required coverage.
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(run_control, CONTROLS))
+            source = self.sources[self.filename].read_text()
+            if source.count(self.before) != 1:
+                raise RuntimeError(f'{self.name}: mutation site changed')
+            for filename, original in self.sources.items():
+                path = dest/filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if filename == self.filename:
+                    path.write_text(source.replace(self.before, self.after))
+                else:
+                    path.symlink_to(original)
+            if self.entry not in self.sources:
+                # Standalone legacy coordinator, retention and registry.
+                (dest/self.entry).write_text(f'pub mod {self.module};\n')
+            proof(self.name, self.entry, cwd=dest, reject=True,
+                  module=self.module, function=self.function)
+
+
+def controls():
+    verified = {'src/'+p.name: p for p in CORE.iterdir()}
+    for name, filename, before, after, module, function in CONTROLS:
+        if filename == 'coordinator.rs':
+            sources = {'src/coordinator.rs': LEGACY/'legacy_coordinator.rs'}
+        elif filename == 'retention.rs':
+            sources = {'src/retention.rs': RETENTION}
+        else:
+            sources = verified
+        yield Control(name, 'src/'+filename, before, after, module, function, 'src/mod.rs', sources)
 
 
 REGISTRY_CONTROLS = [
@@ -640,21 +776,76 @@ RANGE_BRIDGE_CONTROLS = [
      ('transaction_range_bridge', 'selected_hold_has_pin')),
 ]
 
-def registry_controls(run_proof):
-    path=ROOT/'src/cluster/registry.rs'
-    audit_file(path,path.read_text())
-    for name,before,after,function in REGISTRY_CONTROLS:
-        with tempfile.TemporaryDirectory(prefix='mako-registry-control-') as tmp:
-            dest=Path(tmp)
-            source=path.read_text()
-            if source.count(before)!=1: raise SystemExit(f'{name}: mutation site changed')
-            (dest/'registry.rs').write_text(source.replace(before,after))
-            (dest/'lib.rs').write_text('pub mod registry;\n')
-            run_proof(name,'lib.rs',cwd=dest,reject=True,module='registry',function=function)
+def registry_controls():
+    path = ROOT/'src/cluster/registry.rs'
+    audit_file(path, path.read_text())
+    for name, before, after, function in REGISTRY_CONTROLS:
+        yield Control(name, 'registry.rs', before, after, 'registry', function, 'lib.rs',
+                      {'registry.rs': path})
 
 # The upper gate verifies the production policy source without compiling or
 # linking RocksDB. Concrete iterator/codec obligations have component tests.
 HISTORY_CONTROLS = [
+    ('cut regresses after window growth', 'src/history_core.rs',
+     'if at_or_before(next, old) { old } else { next }', 'next',
+     'history_core', 'choose_cutoff'),
+    ('keep all forgets previous cutoff', 'src/history_core.rs',
+     'Some(t) => t, None => return old', 'Some(t) => t, None => return (0, 0, 0)',
+     'history_core', 'choose_cutoff'),
+    ('cut passes an open read', 'src/history_core.rs',
+     'if at_or_before(read, next) { next = read; }', 'if false { next = read; }',
+     'history_core', 'choose_cutoff'),
+    ('cut passes a saved unfinished vote', 'src/history_core.rs',
+     'next = before_vote(locked);', 'next = locked;',
+     'history_core', 'choose_cutoff'),
+    ('cut ignores a valid advance', 'src/history_core.rs',
+     'if at_or_before(next, old) { old } else { next }', 'old',
+     'history_core', 'choose_cutoff'),
+    ('strict predecessor skips one origin', 'src/history_core.rs',
+     '(t.0, t.1, t.2 - 1)', '(t.0, t.1, 1)',
+     'history_core', 'before_vote'),
+    ('replica permits regression', 'src/history_core.rs',
+     'at_or_before(old, next) && match vote', 'true && match vote',
+     'history_core', 'accept_cutoff'),
+    ('replica passes decided vote', 'src/history_core.rs',
+     'Some(t) => !at_or_before(t, next),', 'Some(t) => true,',
+     'history_core', 'accept_cutoff'),
+    ('read at cutoff expires', 'src/history_core.rs',
+     '{ at_or_before(cut, at) }', '{ !at_or_before(at, cut) }',
+     'history_core', 'readable'),
+    ('expired read succeeds', 'src/history_core.rs',
+     '{ at_or_before(cut, at) }', '{ true }',
+     'history_core', 'readable'),
+    ('vote at retired deletion', 'src/history_core.rs',
+     '    !at_or_before(proposed, cut)', '    at_or_before(cut, proposed)',
+     'history_core', 'above_cutoff'),
+    ('retire live anchor', 'src/history_core.rs',
+     '{ deleted && at_or_before(time, cut) }', '{ at_or_before(time, cut) }',
+     'history_core', 'retired_delete'),
+    ('retire future delete', 'src/history_core.rs',
+     '{ deleted && at_or_before(time, cut) }', '{ deleted }',
+     'history_core', 'retired_delete'),
+    ('accept zero suffix above cutoff', 'src/history_core.rs',
+     'same || (zero && at_or_before(time, cut))', 'same || zero',
+     'history_core', 'valid_suffix'),
+    ('native bound ignores origin', 'src/history_core.rs',
+     '4294967296u128 + (t.2 as u128)', '4294967296u128',
+     'history_core', 'pack'),
+    ('native low forgets equality', 'src/history_core.rs',
+     'Some(cut + 1)', 'Some(cut)',
+     'history_core', 'native_low'),
+    ('compaction drops live anchor', 'verification/history_proofs.rs',
+     '(anchor == Some(t) && s.versions[t].value is Some)', 'false',
+     'history_proofs', 'permitted_selection'),
+    ('compaction exposes predecessor of delete', 'verification/history_proofs.rs',
+     '(anchor == Some(t) && s.versions[t].value is Some)', '(le(t, cut) && s.versions[t].value is Some)',
+     'history_proofs', 'permitted_selection'),
+    ('compaction drops a newer delete', 'verification/history_proofs.rs',
+     '!le(t, cut) || (anchor', '(!le(t, cut) && s.versions[t].value is Some) || (anchor',
+     'history_proofs', 'installed_vote_survives'),
+    ('recovered vote loses lock generation', 'verification/history_proofs.rs',
+     'generation: if state.current is None { 0 } else { r.generation }', 'generation: 0',
+     'history_proofs', 'compact_protects_completion'),
     ('history accepts conflicting replay', 'src/history_core.rs',
      '{ !present || exact_payload }', '{ true }', 'history_core', 'compatible_version'),
     ('history replaces current with a late older version', 'src/history_core.rs',
@@ -720,23 +911,11 @@ HISTORY_CONTROLS = [
      '&& !r.vote->Some_0.decided', '&& true', 'history_proofs', 'reservation_survives_decision'),
 ]
 
-def history_controls(run_proof, workers=1):
-    def check(control):
-        name, filename, before, after, module, function = control
-        with tempfile.TemporaryDirectory(prefix='mako-history-control-') as tmp:
-            dest = Path(tmp)
-            (dest/'src').mkdir()
-            shutil.copy2(HISTORY_ROOT/'src/history_core.rs', dest/'src/history_core.rs')
-            shutil.copytree(HISTORY_ROOT/'verification', dest/'verification')
-            path = dest/filename
-            source = path.read_text()
-            if source.count(before) != 1:
-                raise SystemExit(f'{name}: mutation site changed')
-            path.write_text(source.replace(before,after))
-            run_proof(name, 'verification/history.rs', cwd=dest, reject=True,
-                      module=module, function=function)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(check, HISTORY_CONTROLS))
+def history_controls():
+    sources = {'src/history_core.rs': HISTORY_ROOT/'src/history_core.rs'}
+    sources.update({'verification/'+p.name: p for p in (HISTORY_ROOT/'verification').iterdir()})
+    for control in HISTORY_CONTROLS:
+        yield Control(*control, 'verification/history.rs', sources)
 
 # Vary the executable admission checks, leaving the policy and theorems intact.
 BOOTSTRAP_CONTROLS = [
@@ -756,33 +935,59 @@ BOOTSTRAP_CONTROLS = [
      'return Step::AppendFirst;'),
 ]
 
-def bootstrap_proof(run_proof, workers=1):
-    run_proof('resumable-bootstrap', BOOTSTRAP_ENTRY, minimum=14)
+RECORD_CONTROLS = [
+    ('create over a sealed learner', 'if !s.marker && s.create { return false; }', ''),
+    ('implicit new database', 'else if !s.create || s.marker || s.data.is_some()', 'else if s.marker || s.data.is_some()'),
+    ('empty record group', 's.request.group == 0 || s.request.node == u16::MAX', 's.request.node == u16::MAX'),
+    ('empty creation settings', ' || s.request.bytes.is_empty()', ''),
+    ('foreign recorded group', 'r.settings.group != s.request.group || ', ''),
+    ('foreign recorded node', ' || r.settings.node != s.request.node', ''),
+    ('missing initial roster', '|| s.request.initial.is_empty()', ''),
+    ('empty founding voters', '|| s.request.roster.is_empty()', ''),
+    ('ignore frozen voter mapping', 'if founding && !same_id(r.settings.roster, s.request.roster)', 'if false'),
+    ('change voters at completion rename', 'Some(j) => s.marker || j.membership == 0,', 'Some(j) => s.marker,'),
+    ('invent a membership entry', 'if j.membership > j.commit || (s.marker && j.membership != 0)', 'if s.marker && j.membership != 0'),
+    ('admit a committed configuration during creation', ' || (s.marker && j.membership != 0)', ''),
+    ('changed group label or placement', '!same_id(r.settings.initial, s.request.initial)', 'false'),
+    ('freeze original group setting and tier', 's.marker && !same_id(r.settings.initial, s.request.initial)', '!same_id(r.settings.initial, s.request.initial)'),
+    ('changed path, layout or parent', '!same_id(r.settings.bytes, s.request.bytes)', 'false'),
+    ('changed creation mode', '(s.marker && r.direct != s.direct)', 'false'),
+    ('substitute data after marking', 'if !same_id(data, r.id)', 'if false'),
+    ('wrong group in header', 'if j.group != s.request.group || j.node != s.request.node', 'if j.node != s.request.node'),
+    ('wrong server in header', ' || j.node != s.request.node || j.native.is_empty()', ' || j.native.is_empty()'),
+    ('missing journal identity', ' || j.native.is_empty()', ''),
+    ('accept a replacement journal with matching vote', 'same_id(pin, j.native) && ', ''),
+    ('create over a missing pinned journal', 'else { return s.pin.is_none(); };', 'else { return true; };'),
+    ('lose the seal on completion', '    } else {\n        s.marker\n    }', '    } else { true }'),
+    ('drop application after pinning', 'same_id(pin, j.native) && (!s.marker || !s.direct || s.applied == 1)', 'same_id(pin, j.native)'),
+]
+
+def bootstrap_controls():
     controls = [('src/bootstrap_core.rs', 'bootstrap_core', 'decide', *c) for c in BOOTSTRAP_CONTROLS]
+    controls.extend(('src/bootstrap_core.rs', 'bootstrap_core', 'check_record', *c) for c in RECORD_CONTROLS)
     # Exercise the crash invariant and ranking argument independently of
     # the executable decision's equivalence to its specification.
     controls.extend([
         ('verification/bootstrap_proofs.rs', 'bootstrap_proofs', 'progress',
-         'never remove the marker', 'Step::Finish => Disk { marker: false, ..s },', 'Step::Finish => s,'),
+         'never remove the marker', 'Step::Finish => Disk { marker: false, pin: Some(s.journal.unwrap().native), create: false, ..s },', 'Step::Finish => s,'),
+        ('verification/bootstrap_proofs.rs', 'bootstrap_proofs', 'progress',
+         'keep creation permission after sealing', 'pin: Some(s.journal.unwrap().native), create: false, ..s',
+         'pin: Some(s.journal.unwrap().native), ..s'),
+        ('verification/bootstrap_proofs.rs', 'bootstrap_proofs', 'progress',
+         'finish without pinning', 'marker: false, pin: Some(s.journal.unwrap().native)', 'marker: false, pin: None'),
+        ('verification/bootstrap_proofs.rs', 'bootstrap_proofs', 'safety',
+         'redraw a published database ID', 'data: Some(s.record.unwrap().id), ..s', 'data: Some(d.id), ..s'),
+        ('verification/bootstrap_proofs.rs', 'bootstrap_proofs', 'safety',
+         'redraw a published group ID', 'group: s.record.unwrap().settings.group, native:', 'group: d.group, native:'),
+        ('verification/bootstrap_proofs.rs', 'bootstrap_proofs', 'interrupted_finish',
+         'allow foreign identity at the intermediate cut', 'let pinned = Disk { pin: Some(s.journal.unwrap().native)', 'let pinned = Disk { pin: Some(d.native)'),
         ('verification/bootstrap_proofs.rs', 'bootstrap_proofs', 'safety',
          'discard the journal on apply', 'Disk { applied: 1, ..s }', 'Disk { applied: 1, journal: None, ..s }'),
         ('verification/bootstrap_proofs.rs', 'bootstrap_proofs', 'stable_admission',
          'mark an established database for creation', 'Step::Open | Step::Refuse => s,',
          'Step::Open | Step::Refuse => Disk { marker: true, ..s },'),
     ])
-    def check(control):
-        filename, module, function, name, before, after = control
-        with tempfile.TemporaryDirectory(prefix='mako-bootstrap-control-') as tmp:
-            dest = Path(tmp)
-            for source_file in BOOTSTRAP_FILES:
-                (dest/source_file).parent.mkdir(exist_ok=True)
-                shutil.copy2(BOOTSTRAP_ROOT/source_file, dest/source_file)
-            path = dest/filename
-            source = path.read_text()
-            if source.count(before) != 1:
-                raise SystemExit(f'{name}: mutation site changed')
-            path.write_text(source.replace(before, after))
-            run_proof('bootstrap '+name, 'verification/bootstrap.rs', cwd=dest, reject=True,
-                      module=module, function=function)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(check, controls))
+    sources = {p: BOOTSTRAP_ROOT/p for p in BOOTSTRAP_FILES}
+    for filename, module, function, name, before, after in controls:
+        yield Control('bootstrap '+name, filename, before, after, module, function,
+                      'verification/bootstrap.rs', sources)

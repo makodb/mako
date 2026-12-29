@@ -932,6 +932,7 @@ dependencies = [
  "mako-storage-api",
  "rocksdb",
  "serde_json",
+ "sha2",
  "sto-core",
 ]
 

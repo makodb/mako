@@ -3,6 +3,7 @@ use crate::{Error, Result};
 /// Supported opening options. Other RocksDB tuning methods are intentionally absent.
 #[derive(Clone, Debug)]
 pub struct Options {
+    pub(crate) history: crate::HistoryOptions,
     pub(crate) create: bool,
     pub(crate) error_if_exists: bool,
     pub(crate) masstree: bool,
@@ -15,6 +16,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            history: Default::default(),
             create: false,
             error_if_exists: false,
             masstree: false,
@@ -45,6 +47,14 @@ impl Options {
         replication.validate()?;
         self.replication = Some(replication);
         Ok(())
+    }
+    /// The default is 300 seconds. KeepAll is different from Seconds(0).
+    pub fn set_history_window(&mut self, window: crate::HistoryWindow) {
+        self.history.window = Some(window);
+    }
+    /// An open read expires this many seconds after capture (default 600).
+    pub fn set_max_snapshot_age_seconds(&mut self, seconds: u64) {
+        self.history.max_snapshot_age_seconds = Some(seconds);
     }
     pub fn create_if_missing(&mut self, value: bool) {
         self.create = value;

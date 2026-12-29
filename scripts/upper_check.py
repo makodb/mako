@@ -8,6 +8,7 @@ JSON report live under $BUILD_DIR/upper/runs. No result is reused across runs.
 from pathlib import Path
 import argparse
 import ast
+import ctypes
 import hashlib
 import json
 import os
@@ -15,12 +16,15 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
+import threading
 import time
 import zipfile
-import threading
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import nullcontext
+from dataclasses import dataclass
+from functools import partial
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get('BUILD_DIR', ROOT/'build_docker')).resolve()
@@ -93,6 +97,187 @@ def source_inputs():
         'tla/mako/scripts/verify_controls.py','ci/upper.sh'))
     return {str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}
 
+
+def kill_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def reap_group(process):
+    # The command itself has been joined. Wait only for children inherited
+    # from this group, including solvers that outlived a failed verifier.
+    try:
+        while True:
+            pid, _ = os.waitpid(-process.pid, os.WNOHANG)
+            if pid == 0:
+                kill_group(process)
+                os.waitpid(-process.pid, 0)
+    except ChildProcessError:
+        pass
+
+
+class Stages:
+    """One deadline and one set of owned process groups for the entire gate."""
+
+    def __init__(self, output, env, deadline, stages):
+        # Linux can reparent orphaned grandchildren to the gate. PID 1 in a
+        # build container need not reap them when a process group is killed.
+        PR_SET_CHILD_SUBREAPER = 36
+        if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0):
+            raise OSError(ctypes.get_errno(), 'cannot adopt upper gate descendants')
+        self.output = output
+        self.env = env
+        self.deadline = deadline
+        self.stages = stages
+        self.lock = threading.Lock()
+        self.active = set()
+        self.stopped = False
+        self.index = 0
+
+    def stop(self):
+        # Serialize cancellation with launch. A worker preparing a mutant
+        # must not start a new verifier after its peers have been stopped.
+        with self.lock:
+            self.stopped = True
+            for process in self.active:
+                if process.returncode is None:
+                    kill_group(process)
+
+    def start(self, name, command, cwd, stderr):
+        with self.lock:
+            begin = time.monotonic()
+            if self.stopped:
+                raise RuntimeError('upper cancelled')
+            if begin >= self.deadline:
+                raise TimeoutError(f'{name}: upper wall deadline exhausted')
+            log = self.output/(str(self.index)+'-'+re.sub('[^a-zA-Z0-9_-]+', '-', name)+'.log')
+            self.index += 1
+            print(f'upper: {name}', flush=True)
+            # A grandchild inheriting stdout must not prevent noticing an
+            # early exit of the command. Keep machine-readable stdout separate.
+            with log.open('w') as stream:
+                process = subprocess.Popen(command, cwd=cwd, env=self.env, text=True,
+                                           stdout=stream, stderr=stderr or subprocess.STDOUT,
+                                           start_new_session=True)
+            self.active.add(process)
+            return process, log, begin
+
+    def __call__(self, name, command, cwd=ROOT, expected=0, machine=False):
+        with tempfile.TemporaryFile(mode='w+') if machine else nullcontext() as stderr:
+            process, log, begin = self.start(name, command, cwd, stderr)
+            try:
+                process.wait(timeout=self.deadline-time.monotonic())
+            except BaseException as error:
+                kill_group(process)
+                process.wait()
+                if isinstance(error, subprocess.TimeoutExpired):
+                    raise TimeoutError(f'{name}: upper wall deadline exhausted; {log}') from error
+                raise
+            finally:
+                reap_group(process)
+                with self.lock:
+                    self.active.remove(process)
+                    stage = {'name': name, 'seconds': round(time.monotonic()-begin, 3),
+                             'exit': process.returncode, 'log': log.name}
+                    self.stages.append(stage)
+                stdout = log.read_text()
+                if machine:
+                    stderr.seek(0)
+                    with log.open('a') as stream:
+                        stream.write(stderr.read())
+        print(f"upper: {name}: {stage['seconds']}s", flush=True)
+        if expected is not None and process.returncode != expected:
+            raise RuntimeError(f'{name} failed; {log}\n{stdout[-5000:]}')
+        return subprocess.CompletedProcess(command, process.returncode, stdout)
+
+
+@dataclass(frozen=True)
+class Step:
+    name: str
+    check: Callable[[], None]
+    cpus: int = 1
+
+
+def schedule(steps, workers, stop):
+    """Start in priority order, check completions in any order, never queue a backlog."""
+    todo = iter(steps)
+    step = next(todo, None)
+    active = {}
+    free = workers
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        try:
+            while step or active:
+                while step:
+                    if not 1 <= step.cpus <= workers:
+                        raise ValueError(f'{step.name}: invalid CPU budget {step.cpus}')
+                    if step.cpus > free:
+                        break
+                    active[pool.submit(step.check)] = step
+                    free -= step.cpus
+                    step = next(todo, None)
+                done, _ = wait(active, return_when=FIRST_COMPLETED)
+                for future in done:
+                    finished = active.pop(future)
+                    free += finished.cpus
+                    try:
+                        future.result()
+                    except (Exception, SystemExit) as error:
+                        if str(error).startswith(finished.name):
+                            raise
+                        raise RuntimeError(f'{finished.name}: {error}') from error
+        except BaseException:
+            stop()
+            for future in active:
+                future.cancel()
+            raise
+
+
+def verification_steps(workers, host, core, proof, scenarios):
+    def positive(name, entry, minimum, threads=1):
+        return Step(name, partial(proof, name, entry, minimum=minimum, threads=threads), threads)
+
+    def negative(control):
+        return Step(control.name, partial(control.check, proof))
+
+    # Longest first. On eight CPUs sharding averages about five busy cores.
+    # Give it six Verus threads, leaving two CPUs for independent single-
+    # threaded checks. Its full reservation returns to the pool at completion.
+    threads = max(1, 3 * workers // 4)
+    yield positive('production-sharding', 'src/cluster/lib.rs', 1654, threads)
+
+    # Every control still needs a semantic rejection and every original
+    # still needs its full positive proof, in either completion order.
+    tree = ast.parse((ROOT/'tla/mako/scripts/verify_controls.py').read_text())
+    native = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == 'NATIVE_CONTROLS' for t in n.targets))
+    sources = {str(p.relative_to(ROOT)): p for p in (ROOT/'src/cluster').iterdir()}
+    for path in ('crates/shard-host-core/src', 'crates/sto-core/src/protocol/verified', 'tla/mako/src'):
+        sources[path] = ROOT/path
+    for name, filename, before, after, target in (native[0], native[8], *core.RANGE_BRIDGE_CONTROLS):
+        control = core.Control(name, filename, before, after, *target, 'src/cluster/lib.rs', sources)
+        yield negative(control)
+
+    yield positive('distributed-sto-decisions', core.ENTRY, 155)
+    yield Step('scenarios', scenarios)
+    yield positive('resumable-bootstrap', core.BOOTSTRAP_ENTRY, 23)
+    yield positive('storage-host-core', host.ENTRY, 40)
+    yield from map(negative, core.controls())
+    yield positive('historical-version-policy', core.HISTORY_ENTRY, 37)
+    yield positive('historical-scalar-coordinator', core.LEGACY_ENTRY, 10)
+    yield from map(negative, core.bootstrap_controls())
+    yield positive('raft-log-retention', core.RETENTION_ENTRY, 13)
+    yield from map(negative, core.history_controls())
+    sources = {str(p.relative_to(ROOT)): p for p in (host.CRATE/'src').iterdir()}
+    for i in (0, 3):
+        name, filename, before, after, target = host.CONTROLS[i]
+        control = core.Control(name, 'crates/shard-host-core/'+filename, before, after,
+                               *target, host.ENTRY, sources)
+        yield negative(control)
+    yield from map(negative, core.registry_controls())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bootstrap', action='store_true')
@@ -104,6 +289,11 @@ def main():
     if not (Path('/.dockerenv').exists() or Path('/run/.containerenv').exists()):
         raise SystemExit('Use ./docker_build.sh ci upper')
     os.chdir(ROOT)
+    # Let the same cancellation path clean up separate command sessions
+    # when CI terminates this process.
+    def terminate(signum, frame):
+        raise SystemExit(f'upper interrupted by {signal.Signals(signum).name}')
+    signal.signal(signal.SIGTERM, terminate)
     # All descendants share this CPU budget, including rustc/Z3. Respect a
     # smaller affinity mask imposed by the container or calling process.
     cpus = sorted(os.sched_getaffinity(0))[:args.cpus]
@@ -118,38 +308,9 @@ def main():
     print(f'upper: using {workers} logical CPUs; requested {args.cpus}', flush=True)
     env = {k:v for k,v in os.environ.items() if not k.startswith('MAKO_MTREE')}
     env.update(CC='/bin/false',CXX='/bin/false',CARGO_BUILD_JOBS=str(workers), CARGO_TARGET_DIR=str(BUILD/'upper/target'))
-    stage_lock = threading.Lock()
-    next_stage = 0
-
-    def run(name, command, cwd=ROOT, expected=0, machine=False):
-        nonlocal next_stage
-        with stage_lock:
-            stage_index = next_stage
-            next_stage += 1
-        begin=time.monotonic(); print(f'upper: {name}',flush=True)
-        remaining=budget-(begin-started)
-        if remaining<=0: raise TimeoutError('upper wall deadline exhausted')
-        process=subprocess.Popen(command,cwd=cwd,env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE if machine else subprocess.STDOUT,start_new_session=True)
-        try:
-            stdout,stderr=process.communicate(timeout=remaining)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid,signal.SIGKILL)
-            stdout,stderr=process.communicate()
-            (output/'timeout.log').write_text(stdout+(stderr or ''))
-            raise TimeoutError(f'{name}: upper wall deadline exhausted')
-        result=subprocess.CompletedProcess(command,process.returncode,stdout)
-        log=output/(str(stage_index)+'-'+re.sub('[^a-zA-Z0-9_-]+','-',name)+'.log')
-        log.write_text(result.stdout+(stderr or ''))
-        stage = {'name':name,'seconds':round(time.monotonic()-begin,3),'exit':result.returncode,'log':log.name}
-        with stage_lock:
-            report['stages'].append(stage)
-        print(f"upper: {name}: {stage['seconds']}s",flush=True)
-        if expected is not None and result.returncode!=expected:
-            raise RuntimeError(f'{name} failed; {log}\n{result.stdout[-5000:]}')
-        return result
-
     tools_dir=None
     try:
+        run = Stages(output, env, started + budget, report['stages'])
         report['revision']=run('revision',['git','rev-parse','HEAD']).stdout.strip()
         report['diff_sha256']=hashlib.sha256(run('working-diff',['git','diff','--ignore-submodules=all','HEAD']).stdout.encode()).hexdigest()
         # Include new source files, not just a clean-HEAD assertion.
@@ -202,6 +363,7 @@ def main():
         sto_selection = ['--manifest-path','crates/Cargo.toml','-p','sto-core','--features','protocol,clock-test-hooks,test-install-observer']
         manifests=[('distributed-sto',sto_selection),('workspace',['--manifest-path','crates/Cargo.toml',*PACKAGES]),
                    ('sharding',['--manifest-path','src/cluster/Cargo.toml','--no-default-features','--features','protocol'])]
+        suites = []
         for name,selection in manifests:
             tree=run(name+'-dependencies',['cargo','tree','--locked',*selection,'-e','normal,build,dev','--prefix','none','--format','{p} [{f}]'],machine=True)
             report[name+'_dependencies']=audit_tree(tree.stdout, journal=name in ('distributed-sto','workspace'))
@@ -219,62 +381,35 @@ def main():
                 if package=='mako-sharding' and item['features']!=['protocol']: raise RuntimeError('native sharding feature compiled')
                 if item['profile']['test'] and item.get('executable'): tests.append(item['executable'])
             if not tests: raise RuntimeError('no executable scenarios found')
-            if not args.bootstrap:
-                total=0
-                for binary in tests:
-                    result=run(name+'-'+Path(binary).name,[binary,'--test-threads=1'])
-                    summaries=re.findall(r'test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;',result.stdout)
-                    if not summaries or any(int(s[1]) or int(s[2]) for s in summaries): raise RuntimeError('tests skipped or failed')
-                    total+=sum(int(s[0]) for s in summaries)
-                if total<({'workspace':16,'sharding':26,'distributed-sto':176}[name]): raise RuntimeError('scenario coverage decreased')
-                report[name+'_tests']=total
+            suites.append((name, tests))
         host.check_pins()
         if args.bootstrap:
             report['warmed']=True
             return
 
-        def proof(name,entry,cwd=ROOT,reject=False,module=None,function=None,minimum=1):
-            command=[verifier,'--sysroot',sysroot,'--crate-type=lib','--edition=2021','--no-cheating','--num-threads',str(workers),'--triggers-mode','silent',entry]
-            if reject: command+=['--verify-only-module',module,'--verify-function',function]
-            result=run(name,command,cwd=cwd,expected=None)
-            validate_proof(result,reject,minimum)
-            print(SUMMARY.search(result.stdout)[0],flush=True)
-        proof('production-sharding','src/cluster/lib.rs',minimum=1654)
-        proof('storage-host-core',host.ENTRY,minimum=40)
-        # Includes journal policy and its arbitrary finite-history theorems.
-        proof('distributed-sto-decisions',core.ENTRY,minimum=155)
-        proof('historical-scalar-coordinator',core.LEGACY_ENTRY,minimum=10)
-        proof('raft-log-retention',core.RETENTION_ENTRY,minimum=13)
-        proof('historical-version-policy',core.HISTORY_ENTRY,minimum=23)
-        core.bootstrap_proof(proof, workers=min(4, workers))
-        core.history_controls(proof, workers=min(4, workers))
-        core.controls(proof, workers=min(4, workers))
-        core.registry_controls(proof)
-        # Reuse existing semantic mutants, with full positives already checked.
-        tree=ast.parse((ROOT/'tla/mako/scripts/verify_controls.py').read_text())
-        native=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='NATIVE_CONTROLS' for t in n.targets))
-        selected=([('sharding',native[i]) for i in (0,8)]
-                  + [('sharding', control) for control in core.RANGE_BRIDGE_CONTROLS]
-                  + [('host',host.CONTROLS[i]) for i in (0,3)])
-        def existing_control(control):
-            family,(name,filename,before,after,(module,function)) = control
-            with tempfile.TemporaryDirectory(prefix='upper-existing-control-') as tmp:
-                dest=Path(tmp)
-                if family=='sharding':
-                    for path in ('src/cluster','crates/shard-host-core/src','crates/sto-core/src/protocol/verified','tla/mako/src'):
-                        shutil.copytree(ROOT/path,dest/path)
-                    entry='src/cluster/lib.rs'; path=dest/filename
-                else:
-                    shutil.copytree(host.CRATE,dest/'crates/shard-host-core')
-                    entry=host.ENTRY; path=dest/'crates/shard-host-core'/filename
-                source=path.read_text()
-                if source.count(before)!=1: raise RuntimeError(f'{name}: mutation site changed')
-                path.write_text(source.replace(before,after))
-                proof(name,entry,cwd=dest,reject=True,module=module,function=function)
-        with ThreadPoolExecutor(max_workers=min(2,workers)) as pool:
-            list(pool.map(existing_control, selected))
-        if time.monotonic()-started>budget: raise TimeoutError('upper wall deadline exceeded')
+        def scenarios():
+            for name, tests in suites:
+                total=0
+                for binary in tests:
+                    result=run(name+'-'+Path(binary).name,[binary,'--test-threads=1'])
+                    summaries=re.findall(r'test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;',result.stdout)
+                    if not summaries or any(int(s[1]) or int(s[2]) for s in summaries): raise RuntimeError(f'{name}-{Path(binary).name}: tests skipped or failed')
+                    total+=sum(int(s[0]) for s in summaries)
+                if total<({'workspace':16,'sharding':26,'distributed-sto':176}[name]): raise RuntimeError(f'{name}: scenario coverage decreased')
+                report[name+'_tests']=total
+
+        def proof(name, entry, cwd=ROOT, reject=False, module=None, function=None, minimum=1, threads=1):
+            command = [verifier, '--sysroot', sysroot, '--crate-type=lib', '--edition=2021',
+                       '--no-cheating', '--num-threads', str(threads), '--triggers-mode', 'silent', entry]
+            if reject:
+                command += ['--verify-only-module', module, '--verify-function', function]
+            result = run(name, command, cwd=cwd, expected=None)
+            validate_proof(result, reject, minimum)
+            print(SUMMARY.search(result.stdout)[0], flush=True)
+
+        schedule(verification_steps(workers, host, core, proof, scenarios), workers, run.stop)
         if source_inputs()!=report['source_inputs']: raise RuntimeError('checked inputs changed during verification')
+        if time.monotonic()-started>budget: raise TimeoutError('upper wall deadline exceeded')
         report['passed']=True
     except BaseException as error:
         report['error']=str(error)

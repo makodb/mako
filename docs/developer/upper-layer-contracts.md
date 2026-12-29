@@ -340,8 +340,11 @@ lost reply, or crash and restore owned bytes. They do not simulate consensus.
 The caller supplies evidence under the data and journal leases, after checking
 the format, schema, placement, origin and founding server. The caller also
 checks the applied term and fingerprints before handing those leases to writers.
-An absent selector means the generation is private. A selected generation must
-have its original data ID. Only explicit creation can start without a marker.
+Only a successful plan provides a live journal binding. Offline inspection
+retains the checked entries and lease separately. An absent selector means
+the generation is private. A selected generation must have its original
+data ID. Only explicit creation can start without a marker. An unassigned
+marker from a lower-level engine open also needs explicit permission.
 
 | Durable observation | Next action |
 | --- | --- |
@@ -349,7 +352,7 @@ have its original data ID. Only explicit creation can start without a marker.
 | Marked data at zero, no journal | Create a private journal bound to the data ID |
 | Matching, pristine journal and marker | Append the founding no-op for a direct singleton, or finish the empty journal for a Raft voter or learner |
 | Matching direct journal with only the founding no-op and marker | Apply once if still at zero, then finish |
-| Both IDs match and the marker is gone | Use ordinary recovery, including the membership and history checks |
+| The creation record is sealed and the data ID, group, server, settings and native journal identity match | Use ordinary recovery, including the membership and history checks |
 | Foreign or missing authority, impossible position, or any other marked journal | Refuse before opening either existing store for writing |
 
 The pristine journal has zero sequence, term, commit and entries, no vote and
@@ -359,11 +362,22 @@ zero. Count the uncommitted suffix too. A direct singleton cannot reopen an
 unmarked pristine journal. A joining learner can finish creation at zero and
 still wait for its first snapshot.
 
+History defaults are independent of the creation record. A settings-only
+command at cutoff zero still occupies an ordered position. Neither that
+command nor a positive cutoff is a valid step in the founding journal.
+The direct RocksDB node applies local defaults after recovery and starts
+the collector after listener startup. Replayed settings take precedence.
+
 The storage adapters implement these publications in order.
 
-1. Make the controller reachable and lock it. Validate a stopped native source
-   before moving it. Write, sync and rename `ADOPTING.next` to `ADOPTING`, then
-   sync the controller. Move the source to `generation-0`, sync the new
+1. Lock the controller before deciding whether data exists. Validate a
+   stopped native source before moving it. Write, sync and rename
+   `ADOPTING.next` to `ADOPTING`, then sync the controller. This checksummed
+   record binds the data ID, group and server, journal location, first voters,
+   mode, logical and physical tables and working placement. Save the configured
+   journal path and its resolved parent. Locations within the backup root are
+   relative to it, so a stopped pair can still move together. Only the lone founding voter
+   can supply different addresses. Move the source to `generation-0`, sync the new
    parent and then the old parent, or create the generation and sync its parent.
 2. Keep the timestamped seed rows in place. Initialize the bytewise metadata
    family, catalog, counts and baseline. Both the intent and the format record
@@ -374,11 +388,21 @@ The storage adapters implement these publications in order.
    Sync before selecting the generation
    through `CURRENT.next`, its file sync, rename and directory sync. Publish
    the relative public link and sync its parent. Bind the distributed schema.
-3. Under the journal lease, a sole founder without a shared catalog saves
-   its random group ID in `.log.allocating` by file sync, rename and parent
-   sync. It pins the startup setting, server, seed, durability and any data
-   binding. Initial quorums and learners use their assigned group ID.
-   Build `.log.creating` with images and a native base. Its first batch
+   For a paged initial export, persist the complete source digest in
+   `IMPORTING` before copying. Verify the repeated scan and the saved rows
+   before atomically replacing it with `BASELINE`. Until then, refuse
+   history changes, sealing, checkpoint transfer and service. An unpublished
+   generation cannot contain a paged import or journal metadata. A learner
+   checks the data generation as well as physical families. Each batch that
+   changes rows advances the generation, which survives the removal of the
+   last tombstone. The physical check covers native seeds at generation one.
+3. Under the journal lease, a sole founder confirms the recorded random
+   group ID in `.log.allocating` by file sync, rename and parent sync.
+   This binds the startup setting, server, seed, durability and data ID.
+   Initial quorums and learners use their assigned group ID.
+   Claim `.log.creating` or a free numbered sibling exclusively. Check
+   ownership and the native base identity before discarding private files.
+   Remove those ownership files before publishing the journal. Its first batch
    includes the identical data ID, group ID, server, membership and empty
    hard state. Flush, publish the format, sync the staged directory, rename
    to `log` and sync the journal and its ancestors. A retry may replace the
@@ -386,32 +410,44 @@ The storage adapters implement these publications in order.
    allocation against the selected header, unlink it and sync the parent
    before proceeding. The unbound manager log follows the same ordering.
 4. A direct founder saves the vote, no-op and commit atomically before applying
-   its receipt. Flush buffered application effects before unlinking `ADOPTING`
-   and syncing the controller. Only after completion may a founder persist a
-   changed address, or a Raft driver begin ordinary operation.
+   its receipt. Flush buffered application effects and add the digest of
+   the journal's native `IDENTITY` to `ADOPTING`. Rename it to `CREATED` and
+   sync the controller. Only after completion may a founder persist a
+   changed address or a Raft driver begin ordinary operation. The initial
+   roster remains binding until Raft commits a membership change.
 
 For a shared journal, first rename a synced `GROUP.next` to `GROUP.creating`
 and sync the root under the group lock. The intent pins the actual group ID,
-catalog, startup setting, voter IDs, server and placements. Each member
-follows the data steps. Check all member intents before opening a writer.
+catalog, every local data ID, startup setting, voters, server and placements.
+Each member binds its role and a digest of its parent and the ordered member
+IDs before selecting data. Check all member intents before opening a writer.
 The journal binds the ordered map of IDs. The lowest logical ID gets the
 control receipt. Replace the intent with a synced seal containing the
 journal's native identity digest and every data ID, then clear member markers
 one at a time. Rename the seal to `GROUP` and sync its parent. On retry a seal
 requires the pinned journal even if no member markers remain.
 
-A simulated data import chooses a private namespace and checks the copy on
-cold reopen before publishing `CURRENT`. A stop before selection can leave
-unreferenced objects. A retry uses a fresh namespace. After selection an
-unclean writer fence requires explicit recovery. A new tiered journal syncs
+MongoDB publishes `MAKO_REPLICA.creating` with both store IDs and the ordered
+peer mapping before opening either native database. The private store must be
+present once the document store starts. After the document table and seed
+are ready, rename the enrollment to `MAKO_REPLICA` and sync its parent.
+
+A simulated data import chooses a private namespace and checks all versions
+on cold reopen before publishing `CURRENT`. A stop before selection can leave
+unreferenced objects. During creation a retry may inspect a fenced generation
+under its lease, using private metadata and WAL copies. Only after checking
+the application and journal may it publish a verified copy in a new namespace.
+The old fence stays in place. An unclean writer in a finished database still
+requires explicit recovery. A new tiered journal syncs
 and renames both `JOURNAL-S3` and `FORMAT` inside its private directory.
 
 The proof in `raft-host/verification/bootstrap_proofs.rs` allows every atomic
 publication to survive or be lost. Interrupted private work repeats the same
-observation. Saving a founder allocation and rebuilding a private stage
-both leave the policy's observation unchanged. The filesystem adapter
-checks the ID across these steps. The proof covers any finite sequence of stops and completion
-within six surviving publications, assuming successful I/O eventually resumes.
+observation. The first surviving intent fixes the data and group IDs.
+Saving the founder allocation and rebuilding the private stage preserve them.
+The proof covers any finite sequence of stops and completion within six
+successful steps, assuming I/O eventually resumes. A separate lemma covers
+the intermediate cut after pinning the journal and before retiring the marker.
 Bootstrap leaves established stores and refused observations unchanged through
 any number of retries. Ordinary post-bootstrap writes are outside that claim.
 The adapters assume exclusive leases, a stopped importer source, stable IDs,
@@ -633,11 +669,14 @@ obligations, rather than unconditional whole-process liveness claims.
 
 ## Read-only historical access
 
-`Backend::snapshot` captures an HLC and the routing generation without keeping a
-worker lane. `Session::set_read_snapshot` restricts a fresh attempt to historical
-reads and rollback. The facade refuses snapshot options inside read/write
-transactions. Runtime participants reject writes, locking and preparation once
-historical access starts, and reject historical access after writes or locking.
+`Backend::pin_snapshot` captures an HLC and the routing generation without
+keeping a worker lane. `Session::bind_snapshot` restricts a fresh attempt to
+historical reads and rollback. Native `Transaction::set_read_snapshot` retains
+the same registration as the handle and its `ReadOptions` copies. The runtime
+checks age and authority before and after a read and between scan pages.
+The facade refuses snapshot options inside read/write transactions. Runtime
+participants reject writes, locking and preparation once historical access
+starts, and reject historical access after writes or locking.
 A snapshot never votes Yes based on uncertified historical observations.
 
 `CommitLog::snapshot_get/snapshot_scan` delegate to
@@ -656,11 +695,32 @@ A tagged deletion participates in selection, count changes and OCC validation.
 Scans filter deletions after selection and before counting output rows. The
 predicate dependency still covers deleted keys and keys beyond the result limit.
 
-Historical reads keep normal per-operation admission/range protection. Because
-migration transfers latest rows, the runtime refuses handles after a routing
-generation change. The API does not claim to transfer historical retention with
-a range. This version never prunes history; a future GC policy must account for
-snapshot options as well as handles and coordinate retention across shards.
+On a single direct RocksDB database, including its replicas, the leader orders
+a nondecreasing cutoff through the log. `choose_cutoff` limits advances by
+the history window, the oldest live snapshot and the strict predecessor of
+the oldest unfinished vote. A historical attempt releases ordinary write
+admission once it can only read and roll back. Its lease protects the chosen
+HLC until release, expiry or loss of authority. A read below the applied
+cutoff or through an expired lease returns `SnapshotTooOld`. Discard the
+traversal if any page fails.
+
+The row store persists the cutoff with the log receipt and clock. The cutoff
+applies to reads and votes immediately. The background worker can install
+the native compaction thresholds later. Each threshold may lag the durable
+cutoff's successor, and cannot pass it. Open and checkpoint installation
+catch up any outstanding edits.
+
+Earlier versions are eligible for compaction. For each key the engine keeps
+every newer version and the newest version at or below the cutoff. If the
+latter is a delete, the marker and its predecessors may all disappear. New
+writes must exceed the database cutoff even when no row remains. See the
+[history window and snapshot age](../mako-book.md#retention-on-a-direct-rocksdb-database-and-its-replicas)
+for clock behavior and the timing of physical cleanup.
+
+Several shards and dynamic migration retain all history. These reads keep
+their per-operation admission and range protection. Migration transfers
+latest rows, so a routing generation change invalidates prior handles. The
+API does not claim to transfer historical retention with a range.
 
 The executable `history_core` policy covers HLC ordering, lock and generation
 checks, checked successor, first installation, exact replay and rejection.

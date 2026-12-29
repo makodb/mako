@@ -16,6 +16,42 @@ impl api::PersistentApplication for Application {
     fn property_int_value(&self, name: &str) -> api::Result<Option<u64>> {
         self.0.property_int_value(name).map_err(error)
     }
+    fn history_mark(&self) -> api::HistoryMark {
+        self.0.history_mark()
+    }
+    fn history_evidence(&self) -> api::Result<api::HistoryEvidence> {
+        self.0.history_evidence().map_err(error)
+    }
+    fn history_idle(&self) -> bool {
+        self.0.history_idle()
+    }
+    fn history_clock(&self) -> api::Result<MakoTimestamp> {
+        self.0.distributed_clock().map_err(error)
+    }
+    fn apply_history(
+        &self,
+        p: api::LogPosition,
+        fingerprint: [u8; 32],
+        cutoff: MakoTimestamp,
+        metadata: &api::Metadata,
+    ) -> api::Result<()> {
+        self.0
+            .record_history(
+                &sto::distributed::Prefix {
+                    position: position(p),
+                    fingerprint,
+                },
+                cutoff,
+                metadata,
+            )
+            .map_err(error)
+    }
+    fn refresh_history(&self) -> api::Result<()> {
+        self.0.refresh_history().map_err(error)
+    }
+    fn flush_history(&self) -> api::Result<()> {
+        self.0.flush_history().map_err(error)
+    }
     fn snapshot_get(
         &self,
         table: u16,
@@ -56,11 +92,17 @@ impl api::PersistentApplication for Application {
     fn initial_state_id(&self) -> api::Result<[u8; 32]> {
         self.0.initial_state_id().map_err(error)
     }
+    fn data_path(&self) -> &Path {
+        self.0.data_path()
+    }
+    fn bind_creation(&self, settings: &[u8]) -> api::Result<()> {
+        self.0.bind_creation(settings).map_err(error)
+    }
     fn bootstrap_pending(&self) -> api::Result<bool> {
         self.0.bootstrap_pending().map_err(error)
     }
-    fn complete_bootstrap(&self) -> api::Result<()> {
-        self.0.complete_bootstrap().map_err(error)
+    fn complete_bootstrap(&self, journal: [u8; 32]) -> api::Result<()> {
+        self.0.finish_creation(Some(journal)).map_err(error)
     }
     fn durable(&self) -> bool {
         self.0.distributed_durable()
@@ -104,6 +146,18 @@ impl api::PersistentApplication for Application {
                 .collect(),
             end,
         })
+    }
+    fn has_rows(&self) -> api::Result<bool> {
+        self.0.has_rows().map_err(error)
+    }
+    fn pending_import(&self) -> api::Result<Option<[u8; 32]>> {
+        self.0.pending_import().map_err(error)
+    }
+    fn begin_import(&self, digest: [u8; 32]) -> api::Result<()> {
+        self.0.begin_import(digest).map_err(error)
+    }
+    fn finish_import(&self, digest: [u8; 32]) -> api::Result<()> {
+        self.0.finish_import(digest).map_err(error)
     }
     fn bootstrap(&self, rows: &[api::RedoRow]) -> api::Result<()> {
         self.0
@@ -177,10 +231,10 @@ impl api::PersistentApplication for Application {
         path: &Path,
         p: api::LogPosition,
         identity: &[u8],
-    ) -> api::Result<(api::LogPosition, api::Metadata)> {
+    ) -> api::Result<(api::LogPosition, api::Metadata, api::HistoryEvidence)> {
         self.0
             .distributed_checkpoint_state(path, position(p), identity)
-            .map(|(p, m)| (external(p), m))
+            .map(|(p, m, mark)| (external(p), m, mark))
             .map_err(error)
     }
     fn publish_checkpoint(&self, path: &Path, p: api::LogPosition) -> api::Result<()> {

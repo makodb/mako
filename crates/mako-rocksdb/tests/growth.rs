@@ -17,10 +17,12 @@ use std::{
 };
 use sto_core::clock::distributed::CommitTime;
 
-const WAIT: Duration = Duration::from_secs(45);
-
 #[path = "native/layout.rs"]
 mod layout;
+#[path = "growth/retained.rs"]
+mod retained;
+
+const WAIT: Duration = Duration::from_secs(45);
 
 struct Directory(PathBuf);
 impl Directory {
@@ -127,11 +129,7 @@ fn survivor<'a>(second: &'a DB, third: &'a DB) -> &'a DB {
 }
 
 fn seed(path: &Path, rows: &[(&[u8], &[u8])]) {
-    let mut opts = rocksdb::Options::default();
-    opts.create_if_missing(true);
-    let raw = rocksdb::DBWithThreadMode::<rocksdb::SingleThreaded>::open_cf_with_opts(
-        &opts, path, [("default", layout::options())],
-    ).unwrap();
+    let raw = layout::create(path, &["default"]);
     for (key, value) in rows {
         layout::seed(&raw, "default", key, value);
     }
@@ -150,6 +148,12 @@ struct History {
 
 fn history(path: &Path) -> History {
     let db = layout::reopen(path, true);
+    let meta = db.cf_handle("__mako_internal_v2").unwrap();
+    let cutoff = db.get_cf(meta, [0, 16]).unwrap().map_or([0; 16], |mark| {
+        assert_eq!(mark.len(), 24);
+        assert_ne!(u64::from_be_bytes(mark[16..].try_into().unwrap()), 0);
+        mark[..16].try_into().unwrap()
+    });
     let mut rows = BTreeMap::new();
     for family in rocksdb::DB::list_cf(&rocksdb::Options::default(), path).unwrap() {
         if family == "__mako_internal_v2" {
@@ -158,20 +162,32 @@ fn history(path: &Path) -> History {
         let mut options = layout::latest();
         options.set_iter_start_ts([0; 16]);
         let cf = db.cf_handle(&family).unwrap();
+        let low = db.get_full_history_ts_low(cf).unwrap();
+        if !low.is_empty() {
+            let low = u128::from_be_bytes(low.as_slice().try_into().unwrap());
+            assert_ne!(cutoff, [0; 16]);
+            assert!(low <= u128::from_be_bytes(cutoff).checked_add(1).unwrap());
+        }
         for entry in db.iterator_cf_opt(cf, options, rocksdb::IteratorMode::Start) {
             let (internal, bytes) = entry.unwrap();
-            let (key, trailer) = internal.split_at(internal.len() - 24);
+            let (key, trailer) = internal.split_at(internal.len().checked_sub(24).unwrap());
+            assert!(bytes.len() >= 29);
             let time = CommitTime::from_be_bytes(bytes[..20].try_into().unwrap()).unwrap();
             assert!(time.is_zero() || time.is_valid());
             let stamp = time.timestamp().to_be_bytes();
-            assert_eq!(&trailer[..16], &stamp);
+            // Compaction can zero only a covered anchor's native suffix.
+            // Compare the full original commit time from the row header.
+            if trailer[..16] == [0; 16] && !time.is_zero() {
+                assert!(stamp <= cutoff && stamp.as_slice() < low.as_slice());
+            } else {
+                assert_eq!(&trailer[..16], &stamp);
+            }
             assert_ne!(&bytes[20..28], &[0; 8]);
             assert!(bytes[28] == 1 || (bytes[28] == 0 && bytes.len() == 29));
             let version = (family.clone(), key.to_vec(), stamp);
             assert!(rows.insert(version, bytes.to_vec()).is_none());
         }
     }
-    let meta = db.cf_handle("__mako_internal_v2").unwrap();
     let outcomes = db
         .iterator_cf(meta, rocksdb::IteratorMode::Start)
         .map(Result::unwrap)
@@ -234,7 +250,7 @@ fn grow(initial: InitialRows) {
     let multiple_families = matches!(initial, InitialRows::AdoptTwoFamilies);
     let root = Directory::new();
     if multiple_families {
-        let raw = layout::create(&root.path(1));
+        let raw = layout::create(&root.path(1), &["default", "other"]);
         for key in [b"preserved".as_slice(), b"key", b"deleted"] {
             layout::seed(&raw, "default", key, b"before adoption");
         }
@@ -306,6 +322,11 @@ fn grow(initial: InitialRows) {
         .rows
         .iter()
         .any(|((_, k, _), v)| k == b"deleted" && v[28] == 0));
+    for expected in [b"retained".as_slice(), b"newer"] {
+        assert!(before.rows.iter().any(|((cf, key, _), value)| {
+            cf == "default" && key == b"key" && &value[29..] == expected
+        }));
+    }
     assert!(before.outcomes.len() >= 2);
     assert_eq!(before.origin.as_ref().map(Vec::len), adopt.then_some(32));
     let first = open(1, None);
@@ -374,6 +395,10 @@ fn grow(initial: InitialRows) {
         drop(guard);
         (second, third, two, three, writer.join().unwrap())
     });
+    assert_eq!(
+        first.history_status().unwrap().oldest_snapshot,
+        Some(view.timestamp().unwrap())
+    );
     assert_eq!(view.get(b"key").unwrap().unwrap(), b"newer");
     drop(view);
     drop(first);
@@ -625,16 +650,20 @@ fn truncate_through_head(leader: &DB, others: &[&DB]) -> u64 {
 
 fn session_founder(root: &Directory) -> (DB, String) {
     let address = peer(1).transaction_address;
+    (open_session_founder(&root.path(1), &address, true), address)
+}
+
+fn open_session_founder(path: &Path, address: &str, create: bool) -> DB {
     let config = serde_json::from_value(serde_json::json!({
-        "engine":{"kind":"rocksdb","directory":root.path(1)},
-        "persistence":{"directory":root.0.join("db-1.mako/node"),"create":true},
+        "engine":{"kind":"rocksdb","directory":path},
+        "persistence":{"directory":path.with_extension("mako").join("node"),"create":create},
         "owner":0,"nodes":1,"listen":address,
         "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
     }))
     .unwrap();
     let first = DB::open_config(config).unwrap();
     first.wait_ready(WAIT).unwrap();
-    (first, address)
+    first
 }
 
 fn gateway_target() -> mako_runtime::wire::Target {
@@ -996,7 +1025,7 @@ fn wrong_group_and_nonempty_learner_cannot_acquire_the_log() {
         b"rows"
     );
     let mut other = s.learner_options(2).unwrap();
-    other.group_id = if other.group_id == 1 {2} else {1};
+    other.group_id = if other.group_id == 1 { 2 } else { 1 };
     let mut wrong = Options::default();
     wrong.create_if_missing(true);
     wrong.set_replication(other).unwrap();
@@ -1023,42 +1052,173 @@ fn wrong_group_and_nonempty_learner_cannot_acquire_the_log() {
     assert_eq!(fresh.replica_status().unwrap().group_id, s.group_id);
 }
 
+fn singleton_checkpoint(root: &Directory, path: &Path) -> u64 {
+    let config = serde_json::from_value(serde_json::json!({
+        "engine":{"kind":"rocksdb","directory":path},
+        "persistence":{"directory":root.0.join("db-1.mako/node")},
+        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
+    }))
+    .unwrap();
+    let node = mako_runtime::node::RunningNode::start(config).unwrap();
+    node.store.log.checkpoint().unwrap().0
+}
+
+#[test]
+fn first_learner_waits_for_a_historical_read_already_in_progress() {
+    use std::sync::{mpsc, Arc, Mutex};
+    let root = Directory::new();
+    let db = DB::open_default(root.path(1)).unwrap();
+    db.put(b"key", b"before").unwrap();
+    let before = db.replica_status().unwrap();
+    let (entered, ready) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let reader = db.with_transaction_admission(Arc::new(move |term| {
+        entered.send(term).unwrap();
+        wait.lock().unwrap().recv_timeout(WAIT).unwrap();
+        Ok(())
+    }));
+    let view = reader.snapshot();
+    let at = view.timestamp().unwrap();
+    db.put(b"key", b"after").unwrap();
+    thread::scope(|scope| {
+        let body = scope.spawn(|| view.get(b"key"));
+        // The worker has captured its immutable permit. Releasing cleanup
+        // admission must not allow the handoff to change that authority.
+        assert_eq!(ready.recv_timeout(WAIT).unwrap(), Some(before.term));
+        let change = db.change_membership(
+            before.term,
+            before.membership_index,
+            MembershipChange::AddPeer(peer(2)),
+            Duration::from_millis(250),
+        );
+        release.send(()).unwrap();
+        let result = body.join().unwrap();
+        assert_eq!(change.unwrap_err().kind(), ErrorKind::Busy);
+        assert_eq!(result.unwrap().unwrap(), b"before");
+    });
+    assert_eq!(
+        db.replica_status().unwrap().membership_index,
+        before.membership_index
+    );
+    add(&db, 2);
+    assert_eq!(view.timestamp().unwrap(), at);
+}
+
+#[test]
+fn first_learner_preserves_snapshots_at_exact_checkpoint_tip() {
+    use mako_rocksdb::{HistoryWindow, ReadOptions};
+    let root = Directory::new();
+    let path = root.path(1);
+    {
+        let db = DB::open_default(&path).unwrap();
+        db.set_history_window(HistoryWindow::KeepAll).unwrap();
+        db.put(b"key", b"before").unwrap();
+    }
+    let cut = singleton_checkpoint(&root, &path);
+    let db = DB::open_default(&path).unwrap();
+    let before = db.replica_status().unwrap();
+    assert_eq!(before.applied_index, cut);
+    assert_eq!(before.checkpoint_index, cut);
+    let view = db.snapshot();
+    let time = view.timestamp().unwrap();
+    let mut options = ReadOptions::default();
+    options.set_snapshot(&view);
+    assert_eq!(db.history_status().unwrap().oldest_snapshot, Some(time));
+    let added = add(&db, 2);
+    assert_eq!(added.membership_index, cut + 1);
+    assert_eq!(view.timestamp().unwrap(), time);
+    assert_eq!(db.history_status().unwrap().oldest_snapshot, Some(time));
+    drop(view);
+    db.put(b"key", b"after").unwrap();
+    assert_eq!(db.get_opt(b"key", &options).unwrap().unwrap(), b"before");
+    db.set_history_window(HistoryWindow::Seconds(0)).unwrap();
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let status = db.history_status().unwrap();
+        assert_eq!(status.oldest_snapshot, Some(time));
+        assert!(status.cutoff <= time);
+        if status.cutoff == time {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{status:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(db.get_opt(b"key", &options).unwrap().unwrap(), b"before");
+    drop(options);
+    while db.history_status().unwrap().cutoff <= time {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(db.get(b"key").unwrap().unwrap(), b"after");
+}
+
 #[test]
 fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
     let root = Directory::new();
     let path = root.path(1);
-    let id = {
+    let (id, expired, floor) = {
         let db = DB::open_default(&path).unwrap();
+        db.set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+            .unwrap();
+        db.put(b"key", b"old").unwrap();
+        db.put(b"removed", b"old").unwrap();
+        let expired = db.snapshot().timestamp().unwrap();
         let tx = db.transaction();
         tx.put(b"key", b"pre-trim").unwrap();
+        tx.delete(b"removed").unwrap();
         let id = tx.transaction_id().unwrap();
         tx.commit().unwrap();
+        db.set_history_window(mako_rocksdb::HistoryWindow::Seconds(0))
+            .unwrap();
+        let deadline = Instant::now() + WAIT;
+        while db.history_status().unwrap().cutoff <= expired {
+            assert!(Instant::now() < deadline, "history did not advance");
+            thread::sleep(Duration::from_millis(20));
+        }
+        db.set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
+            .unwrap();
+        let cutoff = db.history_status().unwrap().cutoff;
         crash_handle(db);
-        id
+        (id, expired, cutoff)
+    };
+    let verify = |db: &DB| {
+        let status = db.history_status().unwrap();
+        assert_eq!(status.cutoff, floor);
+        assert_eq!(status.window, mako_rocksdb::HistoryWindow::KeepAll);
+        assert!(matches!(db.snapshot_at(expired), Err(e) if e.kind() == ErrorKind::SnapshotTooOld));
     };
     // Use the normal checkpoint API on the stopped singleton.
-    let cut = {
-        let config = serde_json::from_value(serde_json::json!({
-            "engine":{"kind":"rocksdb","directory":path},
-            "persistence":{"directory":root.0.join("db-1.mako/node")},
-            "owner":0,"nodes":1,"listen":"127.0.0.1:0",
-            "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
-        })).unwrap();
-        let node = mako_runtime::node::RunningNode::start(config).unwrap();
-        node.store.log.checkpoint().unwrap().0
-    };
+    let cut = singleton_checkpoint(&root, &path);
     assert!(cut > 0);
     let first = DB::open_default(&path).unwrap();
     assert_eq!(first.replica_status().unwrap().checkpoint_index, cut);
+    verify(&first);
+    assert_eq!(
+        first
+            .snapshot_at(floor)
+            .unwrap()
+            .get(b"key")
+            .unwrap()
+            .unwrap(),
+        b"pre-trim"
+    );
+    assert_eq!(
+        first.snapshot_at(floor).unwrap().get(b"removed").unwrap(),
+        None
+    );
     first.put(b"suffix", b"post-trim").unwrap();
     let s = add(&first, 2);
     assert!(s.membership_index > cut);
     assert_eq!(s.checkpoint_index, cut);
     let second = join(&s, &root.path(2), 2);
     caught_up(&first, &second, s.membership_index);
+    verify(&second);
     drop(second);
     let second = join(&s, &root.path(2), 2);
     caught_up(&first, &second, s.membership_index);
+    verify(&second);
     let removed = first.change_membership(s.term, s.membership_index, MembershipChange::Remove(2), WAIT).unwrap();
     assert_eq!(removed.voters, [1]);
     assert_eq!(removed.removed, [2]);
@@ -1070,6 +1230,7 @@ fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
     assert!(after.term > removed.term, "a real election is required after removal");
     assert_eq!(after.membership_index, removed.membership_index);
     assert_eq!(after.removed, [2]);
+    verify(&reopened);
     assert_eq!(reopened.get(b"key").unwrap().unwrap(), b"pre-trim");
     assert_eq!(reopened.get(b"suffix").unwrap().unwrap(), b"post-trim");
     assert_eq!(reopened.resolve(id).unwrap(), Outcome::Commit);
@@ -1275,8 +1436,23 @@ fn a_server_that_is_alone_reopens_at_a_new_address_across_a_crash() {
             shrink_to(&root, id)
         };
         let group = old.group_id.unwrap();
-        // A joined server names the founder that it was started with.
-        let given = |me: &ReplicaPeer| if id == 1 { vec![me.clone()] } else { vec![peer(1), me.clone()] };
+        // Reserve all the new addresses together. Each retry must name the
+        // same founder and neither address can alias the old server's pair.
+        let sockets: Vec<_> = std::iter::repeat_with(|| TcpListener::bind("127.0.0.1:0").unwrap())
+            .filter(|socket| {
+                let address = socket.local_addr().unwrap().to_string();
+                address != old.peers[0].raft_address && address != old.peers[0].transaction_address
+            })
+            .take(6)
+            .collect();
+        let reserved = |id, i: usize| ReplicaPeer {
+            id,
+            raft_address: sockets[i].local_addr().unwrap().to_string(),
+            transaction_address: sockets[i + 1].local_addr().unwrap().to_string(),
+        };
+        let (founder, new, rejected) = (reserved(1, 0), reserved(id, 2), reserved(id, 4));
+        drop(sockets);
+        let given = |me: &ReplicaPeer| if id == 1 { vec![me.clone()] } else { vec![founder.clone(), me.clone()] };
         let saved = |me: &ReplicaPeer| {
             let db = if id == 1 {
                 DB::open_default(&path).unwrap()
@@ -1289,7 +1465,6 @@ fn a_server_that_is_alone_reopens_at_a_new_address_across_a_crash() {
             assert_eq!(db.get(b"key").unwrap().unwrap(), b"at the old address");
             s
         };
-        let new = peer(id);
         assert_ne!(old.peers[0], new);
         stop_opening(&root, &path, group, "readdress.before-save", Some((id, 1, &given(&new))));
         let before = saved(&old.peers[0]);
@@ -1315,7 +1490,7 @@ fn a_server_that_is_alone_reopens_at_a_new_address_across_a_crash() {
         caught_up(&db, &third, grown.membership_index);
         drop((db, third));
         // Another member holds the address now, so it can no longer change.
-        let error = try_open_as(&path, group, id, 1, &given(&peer(id))).err().unwrap();
+        let error = try_open_as(&path, group, id, 1, &given(&rejected)).err().unwrap();
         assert_eq!(error.kind(), ErrorKind::InvalidArgument, "{case}: {error}");
         assert!(error.to_string().contains(&new.raft_address)
             && error.to_string().contains("add a replacement server"), "{case}: {error}");

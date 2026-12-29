@@ -230,6 +230,7 @@ impl Database {
                 return Err(Error::Corruption("applied-prefix receipt mismatch".into()));
             }
         }
+        rocks.activate_history(rocks.history_mark())?;
         let data_generation = required_u64(rocks.get(GENERATION)?, "data generation")?;
         // Only a validated writer holding the controller lease can sweep a
         // previous process's discarded generation. Inspection is read-only.
@@ -826,13 +827,19 @@ pub(crate) fn durability(sync_writes: bool) -> Durability {
         Durability::Wal
     }
 }
+const SYNC_FORMAT: &[u8; 8] = b"STORDB04";
+const ASYNC_FORMAT: &[u8; 8] = b"STORDBA4";
+
+pub(crate) fn check_format_version(bytes: &[u8]) -> Result<()> {
+    if !bytes.starts_with(SYNC_FORMAT) && !bytes.starts_with(ASYNC_FORMAT) {
+        return Err(Error::Corruption("unsupported data format".into()));
+    }
+    Ok(())
+}
+
 pub(crate) fn format_bytes(group: u64, sync_writes: bool) -> Vec<u8> {
     // Async is a distinct, incompatible durability identity.
-    let mut bytes = if sync_writes {
-        b"STORDB03".to_vec()
-    } else {
-        b"STORDBA3".to_vec()
-    };
+    let mut bytes = if sync_writes { SYNC_FORMAT } else { ASYNC_FORMAT }.to_vec();
     put_u64(&mut bytes, group);
     // The adoption intent, selected generation and immutable images must
     // agree on the timestamped layout, even before any rows are present.

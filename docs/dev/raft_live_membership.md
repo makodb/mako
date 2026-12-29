@@ -162,9 +162,9 @@ suffixes. Missing membership in a Raft checkpoint is an error.
 
 All peers use wire version 9. The receiver checks the separate
 `sync_writes` flag, group and destination before dispatching a request.
-Authority is `raft-host/3`. Old Mako log formats, membership files and wire
-versions are not upgraded. Use compatible logs. Ordinary native RocksDB
-user-file adoption remains supported.
+Authority is `raft-host/4`. Old Mako log formats, membership files and wire
+versions are not upgraded. Use compatible logs. Only timestamped RocksDB
+seeds with the Mako row comparator can be adopted.
 An empty learner learns the group's original row identity from the first
 authorized image, including when the founder adopted preexisting rows. The
 durable image reference precedes publication into the working store. A restart

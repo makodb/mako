@@ -130,6 +130,11 @@ pub struct Store {
     capped_events: capped_notify::Registry,
 }
 
+#[cfg(feature = "adoption-test-hooks")]
+pub(crate) use sto_rocksdb::adoption_crash_point as cut;
+#[cfg(not(feature = "adoption-test-hooks"))]
+pub(crate) fn cut(_: &str) {}
+
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Arc<Self>> {
         Self::open_role(path.as_ref(), None)
@@ -144,17 +149,10 @@ impl Store {
     }
 
     fn open_role(path: &Path, name: Option<&str>) -> Result<Arc<Self>> {
-        if path
-            .join("MAKO_REPLICA")
-            .try_exists()
-            .map_err(sto_rocksdb::Error::from)?
-        {
-            return Err(Error::new(
-                2,
-                "BadValue",
-                "replicated data requires the configured Mako Raft group",
-            ));
-        }
+        let _lease = backend::raft::standalone(path).map_err(|error| match error {
+            sto_rocksdb::Error::InvalidState(message) => Error::bad_value(message),
+            other => other.into(),
+        })?;
         // STO publishes a symlink beside its generation directory. Keep
         // both inside --dbpath and never shadow a pre-generation database.
         if path
@@ -197,37 +195,25 @@ impl Store {
         Ok(store)
     }
 
+    #[cfg(test)]
     pub(crate) fn open_group(path: &Path, config: raft_host::Config) -> Result<Arc<Self>> {
-        let directory = path.join("member-local");
-        let documents = path.join("documents");
-        // The private store is initialized before the document marker. A
-        // repeat of that enrollment must also preserve the voter's local rows.
-        let resuming = !config.create
-            || sto_rocksdb::control_path(&documents)
-                .join("ADOPTING")
-                .try_exists()
-                .map_err(sto_rocksdb::Error::from)?;
-        if resuming
-            && !directory
-                .join("CURRENT")
-                .try_exists()
-                .map_err(sto_rocksdb::Error::from)?
-        {
-            return Err(Error::new(
-                2,
-                "BadValue",
-                "missing member-local/CURRENT, restore this voter's private store before reopening the group",
-            ));
-        }
-        let inspected = backend::raft::inspect(&documents, &config)?;
-        // Initialize this directory before starting Raft. A failed reopen
-        // must not join the group with a silently empty local database.
-        let (private, local_table) = Database::open(directory)?;
+        let bootstrap = config.create.then_some(config.group);
+        Self::open_enrolled(backend::raft::Enrollment::open(path, bootstrap, |_| {
+            (config, Vec::new())
+        })?)
+    }
+
+    pub(crate) fn open_enrolled(enrollment: backend::raft::Enrollment) -> Result<Arc<Self>> {
+        let (private, inspected) = enrollment.inspect()?;
+        let (private, local_table) = private.private()?;
         let local = Self::from_backend(private, local_table, Placement::MemberLocal)?;
+        cut("mongo-private-ready");
         // Raft metadata and member-local rows must survive replacement of
         // the replicated STO generation during checkpoint installation.
-        let (database, table) = Database::replicated(&documents, config, inspected)?;
-        Self::from_backend(database, table, Placement::Replicated(local))
+        let (database, table) = Database::replicated(enrollment.config.clone(), inspected)?;
+        let store = Self::from_backend(database, table, Placement::Replicated(local))?;
+        enrollment.finish()?;
+        Ok(store)
     }
 
     pub(crate) fn member_local(&self) -> Option<&Arc<Store>> {

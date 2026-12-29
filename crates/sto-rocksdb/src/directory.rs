@@ -15,6 +15,9 @@ use std::{
     sync::Arc,
 };
 
+mod creation;
+pub use creation::Creation;
+
 /// Placement applies to just this application. The journal never inherits it.
 #[derive(Clone, Debug, Default)]
 pub enum Placement {
@@ -132,11 +135,13 @@ fn publish_link(root: &Path, public: &Path, name: &str) -> Result<()> {
 }
 
 /// Transfer the very same lease from read-only inspection to the writer.
-pub(crate) struct Directory {
-    pub root: PathBuf,
+pub struct Directory {
+    pub(crate) root: PathBuf,
     public: PathBuf,
     lock: File,
-    pub rebuild_id: Option<[u8; 32]>,
+    pub(crate) creation: Option<Creation>,
+    // A checked working reader can be handed to the writer under this lease.
+    pub(crate) inspected: Option<Arc<RocksBlobs>>,
 }
 
 /// Backups can omit the empty controller LOCK. Restoring just that file
@@ -175,10 +180,15 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
         if root.join("CURRENT").try_exists()? {
             let name = selector(&root)?;
             if !name.starts_with("s3-") {
-                inspect_selected(&root, &root.join(name), BlockLayout::Default)?;
+                let reader = inspect_selected(&root, &root.join(name), BlockLayout::Default)?;
+                check_format_version(&selected_format(&reader)?)?;
             }
         } else if create && public.join("CURRENT").try_exists()? {
-            RocksBlobs::check_rows(&public, META, BlockLayout::Default)?;
+            check_seed_history(&RocksBlobs::inspect_rows(
+                &public,
+                META,
+                BlockLayout::Default,
+            )?)?;
         }
     }
     if create {
@@ -191,7 +201,14 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
         root,
         public,
         lock,
-        rebuild_id: None,
+        creation: None,
+        inspected: None,
+    })
+}
+
+fn selected_format(reader: &RocksBlobs) -> Result<Vec<u8>> {
+    reader.get_cf(META, FORMAT)?.ok_or_else(|| {
+        Error::Corruption("selected generation has no format metadata".into())
     })
 }
 
@@ -230,9 +247,17 @@ fn adoption_identity(
     durable: bool,
     distributed: bool,
     tables: Option<&[Table]>,
+    placement: &Placement,
 ) -> Result<Vec<u8>> {
     let mut identity = format_bytes(group, durable);
     identity.push(u8::from(distributed));
+    let location = match placement {
+        Placement::Local => String::new(),
+        #[cfg(feature = "s3-sim")]
+        Placement::Simulation(s) => s.identity(),
+    };
+    identity.extend_from_slice(&(location.len() as u64).to_be_bytes());
+    identity.extend_from_slice(location.as_bytes());
     if let Some(tables) = tables {
         let mut ids = std::collections::BTreeSet::new();
         let mut names = std::collections::BTreeSet::new();
@@ -260,13 +285,10 @@ pub(crate) fn check_adoption(
     durable: bool,
     distributed: bool,
     tables: Option<&[Table]>,
+    placement: &Placement,
 ) -> Result<()> {
-    if fs::read(root.join("ADOPTING"))? != adoption_identity(group, durable, distributed, tables)? {
-        return Err(Error::Corruption(
-            "interrupted adoption identity mismatch".into(),
-        ));
-    }
-    Ok(())
+    let layout = adoption_identity(group, durable, distributed, tables, placement)?;
+    Creation::check_layout(root, &layout).map(drop)
 }
 
 // FORMAT, local ID, application profile and initial position are one batch.
@@ -278,15 +300,30 @@ fn check_private_generation(
     durable: bool,
     distributed: bool,
     layout: BlockLayout,
+    id: [u8; 32],
 ) -> Result<()> {
     if !generation.join("CURRENT").try_exists()? {
         return Ok(());
     }
     let native = RocksBlobs::inspect_rows(generation, META, layout)?;
     if !native.has_family(META) {
-        return Ok(());
+        return check_seed_history(&native);
     }
     let db = Store::from_native(Arc::new(native))?;
+    // A private generation may contain the unmanaged seed, but neither
+    // journal metadata nor a paged import can precede its publication.
+    let mut logged = false;
+    db.for_each_entry_from(crate::distributed::METADATA, 1, &mut |key, _| {
+        logged = key.starts_with(crate::distributed::METADATA);
+        Ok(false)
+    })?;
+    if logged || db.history_mark().1 != 0 || db.get(crate::distributed::IMPORTING)?.is_some()
+        || db.get(crate::history::CUTOFF_RECEIPT)?.is_some()
+    {
+        return Err(Error::Corruption(
+            "private generation contains journal or import state".into(),
+        ));
+    }
     let Some(format) = db.get(FORMAT)? else {
         if db.get(crate::recovery::DATABASE_ID)?.is_some()
             || db.get(APPLIED)?.is_some()
@@ -299,7 +336,11 @@ fn check_private_generation(
         }
         return Ok(());
     };
-    crate::recovery::database_id(&db)?;
+    if crate::recovery::database_id(&db)? != id {
+        return Err(Error::Corruption(
+            "private generation database ID mismatch".into(),
+        ));
+    }
     if format != format_bytes(group, durable)
         || db.get(APPLIED)?.as_deref() != Some(&position_bytes(Default::default()))
         || db.get(GENERATION)?.as_deref() != Some(&1u64.to_be_bytes())
@@ -325,22 +366,38 @@ pub fn check_unpublished(
     if !control_path(path).try_exists()? {
         return Ok(());
     }
-    let directory = lock(path, false)?;
-    let root = &directory.root;
-    if root.join("CURRENT").try_exists()? {
-        return Err(Error::InvalidState("database selected during preflight"));
+    lock(path, false)?.check_unpublished(group, tables, layout, &Placement::Local)
+}
+
+impl Directory {
+    /// Retain this very lease through all remaining sibling inspections and
+    /// into the creation of the private generation.
+    pub fn check_unpublished(
+        &self,
+        group: u64,
+        tables: Option<&[Table]>,
+        layout: BlockLayout,
+        placement: &Placement,
+    ) -> Result<()> {
+        let root = &self.root;
+        if root.join("CURRENT").try_exists()? {
+            return Err(Error::InvalidState("database selected during preflight"));
+        }
+        if !pending(root)? {
+            return check_controller(fs::read_dir(root)?);
+        }
+        check_adoption(root, group, true, tables.is_some(), tables, placement)?;
+        check_private_generation(
+            &root.join("generation-0"),
+            group,
+            true,
+            tables.is_some(),
+            layout,
+            self.creation()?
+                .ok_or_else(|| Error::Corruption("missing adoption identity".into()))?
+                .id,
+        )
     }
-    if !pending(root)? {
-        return check_controller(fs::read_dir(root)?);
-    }
-    check_adoption(root, group, true, tables.is_some(), tables)?;
-    check_private_generation(
-        &root.join("generation-0"),
-        group,
-        true,
-        tables.is_some(),
-        layout,
-    )
 }
 
 pub(crate) fn open(
@@ -356,35 +413,69 @@ pub(crate) fn open(
         root,
         public,
         lock,
-        rebuild_id,
+        creation,
+        inspected,
     } = directory;
     let resuming = pending(&root)?;
-    if resuming {
-        check_adoption(&root, group, durable, distributed, tables)?;
-    }
+    let record = if resuming {
+        let layout = adoption_identity(group, durable, distributed, tables, placement)?;
+        let stored = Creation::check_layout(&root, &layout)?;
+        if creation
+            .as_ref()
+            .is_some_and(|expected| *expected != stored)
+        {
+            return Err(Error::Corruption(
+                "database creation identity changed".into(),
+            ));
+        }
+        Some(stored)
+    } else {
+        creation
+    };
     if root.join("CURRENT").try_exists()? {
         // A prior stop can make a selector rename or marker removal visible
         // before its fsync. Complete the barrier before any new journal writes.
         sync(&root)?;
         let name = selector(&root)?;
-        let rocks = Arc::new(match placement {
-            Placement::Local if name.starts_with("s3-") => {
+        // Native writable open can replay a WAL, rewrite the manifest or
+        // rotate LOG. Validate the format even for an idle member at zero.
+        let path = root.join(&name);
+        let reader = if matches!(placement, Placement::Local) {
+            if name.starts_with("s3-") {
                 return Err(Error::InvalidState(
                     "cloud generation requires its explicit placement",
                 ));
             }
+            let reader = match inspected {
+                Some(reader) => reader,
+                None => Arc::new(inspect_selected(&root, &path, block_layout)?),
+            };
+            let format = selected_format(&reader)?;
+            check_format_version(&format)?;
+            if format == format_bytes(group, !durable) {
+                return Err(Error::Corruption("database durability mode mismatch".into()));
+            }
+            if format != format_bytes(group, durable) {
+                return Err(Error::WrongGroup);
+            }
+            Some(reader)
+        } else {
+            None
+        };
+        let rocks = Arc::new(match placement {
             Placement::Local if resuming => {
                 Store::open_existing_strict(&root.join(&name), durability(durable), block_layout)?
             }
-            Placement::Local => Store::from_native(Arc::new(RocksBlobs::reopen_working_rows(
-                &root.join(&name),
+            Placement::Local => Store::from_native(Arc::new(RocksBlobs::reopen_working_rows::<crate::row::Collapsed>(
+                &path,
                 META,
                 durability(durable),
                 block_layout,
+                reader.as_deref().expect("local generation inspected"),
             )?))?,
             #[cfg(feature = "s3-sim")]
             Placement::Simulation(base) => {
-                Store::from_native(Arc::new(RocksBlobs::reopen_s3(&root, &name, base)?))?
+                Store::from_native(Arc::new(RocksBlobs::reopen_s3(&root, &name, base, META)?))?
             }
         });
         publish_link(&root, &public, &name)?;
@@ -406,7 +497,17 @@ pub(crate) fn open(
             "cloud creation requires a fresh path or explicit rebuild",
         ));
     }
-    let identity = adoption_identity(group, durable, distributed, tables)?;
+    let record = match record {
+        Some(record) => record,
+        None => Creation::new(Vec::new())?,
+    };
+    let identity = record.encode(adoption_identity(
+        group,
+        durable,
+        distributed,
+        tables,
+        placement,
+    )?);
     let pending = root.join("ADOPTING");
     if !resuming {
         check_controller(fs::read_dir(&root)?)?;
@@ -491,11 +592,18 @@ pub(crate) fn open(
             ));
         }
         // Finish either half of the cross-directory rename barrier on retry.
-        check_private_generation(&generation, group, durable, distributed, block_layout)?;
+        check_private_generation(
+            &generation,
+            group,
+            durable,
+            distributed,
+            block_layout,
+            record.id,
+        )?;
         sync(&root)?;
         sync(public.parent().unwrap())?;
     }
-    let native = Arc::new(RocksBlobs::open_rows(
+    let native = Arc::new(RocksBlobs::open_rows_with_filter::<crate::row::Collapsed>(
         &generation,
         META,
         durability(durable),
@@ -513,10 +621,7 @@ pub(crate) fn open(
         let format = format_bytes(group, durable);
         let position = position_bytes(Default::default());
         let initial_generation = 1u64.to_be_bytes();
-        let database_id = match rebuild_id {
-            Some(id) => id,
-            None => crate::recovery::new_id()?,
-        };
+        let database_id = record.id;
         let mut ops = vec![
             BlobOp::Put {
                 key: crate::recovery::DATABASE_ID,
@@ -575,7 +680,22 @@ pub(crate) fn open(
         lock,
     })
 }
+// An unmanaged seed has no log or authenticated mark. Refuse a preexisting
+// native low before creating the controller, then recheck under the writer
+// lease before moving any files or recording ADOPTING.
+fn check_seed_history(native: &RocksBlobs) -> Result<()> {
+    for family in native.row_families(META) {
+        if native.history_low(&family)?.is_some() {
+            return Err(Error::InvalidCommand(
+                "cannot adopt a seed with an unowned history low",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_rows(native: &Arc<RocksBlobs>, tables: &[Table]) -> Result<()> {
+    check_seed_history(native)?;
     let snapshot = native.snapshot()?;
     for table in tables {
         crate::row::visit_seed(&snapshot, &table.name, |_, _| Ok(()))?;
@@ -650,8 +770,18 @@ pub(crate) fn import_cloud(
     source: &Path,
     base: &crate::Simulator,
 ) -> Result<(String, Arc<Store>)> {
-    let (name, db) = RocksBlobs::import_s3(root, source, base)?;
+    let (name, db) = RocksBlobs::import_s3(root, source, base, META)?;
     Ok((name, Arc::new(Store::from_native(Arc::new(db))?)))
+}
+
+#[cfg(feature = "s3-sim")]
+impl Directory {
+    pub(crate) fn recover_cloud(&self, image: &RocksBlobs, base: &crate::Simulator) -> Result<()> {
+        let (name, verified) = image.copy_to_s3(&self.root, base, META)?;
+        drop(verified);
+        cut("cloud-recovered");
+        publish(&self.root, &self.public, &name)
+    }
 }
 
 /// Exclusive access to the dirty generation selected by a group member.
@@ -786,7 +916,7 @@ fn dirty_generation_requires_both_locks_and_matching_scope() {
         crate::recovery::Inspection::open(&public, 0, true, &Placement::Simulation(base.clone())),
         Err(Error::Corruption(_))
     ));
-    assert!(RocksBlobs::reopen_s3(&root, &name, &base)
+    assert!(RocksBlobs::reopen_s3(&root, &name, &base, META)
         .err()
         .unwrap()
         .is_corruption());
