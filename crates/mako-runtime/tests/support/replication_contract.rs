@@ -188,6 +188,7 @@ fn peers(n: u16) -> Vec<Peer> {
         .map(|(index, socket)| Peer {
             id: index as u16 + 1,
             address: socket.local_addr().unwrap().to_string(),
+            endpoint: String::new(),
         })
         .collect()
 }

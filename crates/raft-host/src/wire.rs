@@ -52,8 +52,8 @@ impl<'a> OrderedEntry<'a> {
         }
     }
 
-    pub(crate) fn decode(bytes: &'a [u8], replicated: bool) -> Result<Self, String> {
-        if let (true, Some((&2, payload))) = (replicated, bytes.split_first()) {
+    pub(crate) fn decode(bytes: &'a [u8]) -> Result<Self, String> {
+        if let Some((&2, payload)) = bytes.split_first() {
             let _: Membership = decode(payload)?;
             Ok(Self { tag: 2, payload })
         } else {
@@ -142,6 +142,7 @@ pub(crate) struct Envelope {
     pub group: u64,
     pub initial_state: [u8; 32],
     pub sender: u16,
+    pub recipient: u16,
     pub membership_index: u64,
     pub request: Request,
 }
@@ -154,13 +155,16 @@ pub(crate) enum Request {
     Append {
         term: u64,
         previous: Position,
+        fingerprint: Option<[u8; 32]>,
         commit: u64,
         batch: Batch,
     },
     SnapshotBegin {
         term: u64,
         position: Position,
+        // File integrity and log agreement are distinct checks.
         digest: [u8; 32],
+        fingerprint: Option<[u8; 32]>,
     },
     SnapshotChunk {
         term: u64,
@@ -204,6 +208,7 @@ pub(crate) enum Response {
     },
     Error(String),
     Status(crate::PeerStatus),
+    NeedsSnapshot,
 }
 pub(crate) fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
     bincode::DefaultOptions::new()
@@ -277,10 +282,12 @@ mod tests {
             group: (1u64 << 55) + 9,
             initial_state: [0; 32],
             sender: 17,
+            recipient: 18,
             membership_index: position.index,
             request: Request::Append {
                 term: position.term,
                 previous: position,
+                fingerprint: Some([7; 32]),
                 commit: position.index,
                 batch: Batch(Vec::new()),
             },
@@ -292,11 +299,13 @@ mod tests {
             Request::Append {
                 term,
                 previous,
+                fingerprint,
                 commit,
                 ..
             } => {
                 assert_eq!(term, position.term);
                 assert_eq!(previous, position);
+                assert_eq!(fingerprint, Some([7; 32]));
                 assert_eq!(commit, position.index);
             }
             _ => panic!("wrong wire variant"),

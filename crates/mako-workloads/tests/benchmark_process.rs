@@ -102,6 +102,7 @@ fn two_replicated_shards_run_native_tpcc_and_retain_committed_order_counts() {
                 replication: Some(ReplicaConfig {
                     group: owner as u64 + 700,
                     id: replica as u16 + 1,
+                    address: None,
                     listen: addresses[index + 6].clone(),
                     directory: directory.path().join(format!("data-{index}")),
                     create: true,
@@ -110,6 +111,7 @@ fn two_replicated_shards_run_native_tpcc_and_retain_committed_order_counts() {
                         .map(|id| ReplicaPeer {
                             id: id as u16 + 1,
                             address: addresses[owner * 3 + id + 6].clone(),
+                            endpoint: addresses[owner * 3 + id].clone(),
                         })
                         .collect(),
                 }),

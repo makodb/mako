@@ -14,6 +14,7 @@ fn configs(root: &Path) -> Vec<Config> {
         .map(|(i, s)| Peer {
             id: i as u16,
             address: s.local_addr().unwrap().to_string(),
+            endpoint: String::new(),
         })
         .collect();
     peers

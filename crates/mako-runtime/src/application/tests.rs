@@ -96,9 +96,15 @@ impl Fixture {
         record: &Record,
     ) -> Result<(Vec<Row>, Entry)> {
         let source = crate::wire::encode(&(bytes, record))?;
-        let rows = self.save(self.index_for(owner)?.journal(
+        let index = self.index_for(owner)?;
+        let fingerprint = index.ordered_fingerprint(
             internal(p),
-            self.receipt(p, Some(&source))?,
+            internal(p).into(),
+            raft_host::OrderedEntry::local(Some(&source)),
+        )?;
+        let rows = self.save(index.journal(
+            internal(p),
+            fingerprint,
             owner,
             true,
             record,
@@ -412,7 +418,9 @@ fn prepared_intent_survives_restart_without_becoming_a_committed_row() {
 fn open_rejects_legacy_layout_and_invalid_journal_evidence() {
     let position = position(1);
     let index = Index::default();
-    let metadata = index.no_op(internal(position)).unwrap().metadata().unwrap();
+    let p = internal(position);
+    let fingerprint = index.ordered_fingerprint(p, p.into(), raft_host::OrderedEntry::local(None)).unwrap();
+    let metadata = index.no_op(p, fingerprint).unwrap().metadata().unwrap();
     let restore = |data| Index::from_metadata(data, external(position), 0, true);
     restore(metadata.clone()).unwrap();
     assert!(restore(metadata[1..].to_vec()).is_err());
@@ -483,7 +491,8 @@ fn overwrites_keep_only_fixed_size_evidence_for_completed_intents() {
         for record in commit_records(&tx, write) {
             let p = internal(position(index.position.index + 1));
             let bytes = crate::wire::encode(&record).unwrap();
-            let change = index.journal(p, &bytes, 0, true, &record).unwrap();
+            let fingerprint = index.ordered_fingerprint(p, p.into(), raft_host::OrderedEntry::local(Some(&bytes))).unwrap();
+            let change = index.journal(p, fingerprint, 0, true, &record).unwrap();
             metadata.extend(change.metadata().unwrap());
             for row in &change.rows {
                 latest.insert(row.key.clone(), row.commit_time);

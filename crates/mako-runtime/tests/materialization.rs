@@ -80,7 +80,7 @@ fn start(
             group: 77,
             node: 7,
             listen: address.clone(),
-            peers: vec![raft_host::Peer { id: 7, address }],
+            peers: vec![raft_host::Peer { id: 7, address, endpoint: String::new() }],
             directory: root.join("log"),
             create,
             sync_writes: true,

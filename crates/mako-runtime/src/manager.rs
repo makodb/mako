@@ -220,7 +220,17 @@ pub fn configure(node: &mut NodeConfig) -> Result<()> {
         return Err(invalid("invalid manager worker count"));
     }
     match (shard.replicas.as_ref(), node.replication.as_ref()) {
-        (Some(group), Some(replica)) if group.group == replica.group => {}
+        (Some(group), Some(replica)) if group.group == replica.group => {
+            // The first membership carries both addresses for the group's
+            // whole life. Without them no later learner could be promoted.
+            if replica.create
+                && !replica.peers.iter().all(|p| group.endpoints.contains(&p.endpoint))
+            {
+                return Err(invalid(
+                    "every initial voter needs its registered transaction endpoint",
+                ));
+            }
+        }
         (None, None) => {}
         _ => return Err(invalid("shard replication group differs from manager")),
     }

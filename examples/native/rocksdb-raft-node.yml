@@ -1,4 +1,6 @@
-# One-member Raft example; configure distinct directories and peers for a group.
+# One server that can grow into a group. With group 0 it generates a random group
+# ID at creation. If you list several peers, give all of them the same random ID,
+# for example from: od -An -N8 -tu8 /dev/urandom
 owner: 0
 nodes: 1
 listen: 127.0.0.1:7810
@@ -8,12 +10,13 @@ engine:
   kind: rocksdb
   directory: ./data/rocksdb-raft-node/data
 replication:
-  group: 1
+  group: 0
   id: 1
   listen: 127.0.0.1:7821
   peers:
     - id: 1
       address: 127.0.0.1:7821
+      endpoint: 127.0.0.1:7810
   directory: ./data/rocksdb-raft-node
   create: true
   sync_writes: true

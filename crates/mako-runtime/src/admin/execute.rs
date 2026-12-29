@@ -291,6 +291,21 @@ fn change(
     };
     submit(client, cli, Intent::Registry(request))
 }
+/// A retry of an accepted request finds the ID that it was given before.
+fn assign_group(client: &Client<'_>, mutation: &Mutation) -> Result<u64, Failure> {
+    use std::io::Read;
+    let id = (mutation.id.client, mutation.id.sequence);
+    if let Some(receipt) = client.registry()?.receipts.get(&id) {
+        if let Action::Add { replicas: Some(set), .. } = &receipt.request.action {
+            return Ok(set.group);
+        }
+    }
+    let mut bytes = [0; 8];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|e| rejected(format!("group ID: {e}")))?;
+    Ok(u64::from_ne_bytes(bytes).max(1))
+}
 fn replica_change(
     client: &Client<'_>,
     cli: &Cli,
@@ -702,6 +717,10 @@ pub fn run(client: &Client<'_>, cli: &Cli, command: &Command) -> Result<Value, F
                 for endpoint in replicas {
                     profiles::endpoint(endpoint)?;
                 }
+                let group = match group {
+                    None if !replicas.is_empty() => Some(assign_group(client, mutation)?),
+                    group => *group,
+                };
                 let replicas = group.map(|group| wire::ReplicaSet {
                     group,
                     endpoints: if replicas.is_empty() {

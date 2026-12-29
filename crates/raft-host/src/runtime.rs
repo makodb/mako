@@ -1,5 +1,6 @@
 use crate::{
-    durable::Disk,
+    durable::{Disk, Opened},
+    membership_core::{self as policy, Recovery},
     snapshot::{self, Image, Incoming},
     transport::{self, Job, ReplyToken, Tag},
     wire::{Batch, Command, Envelope, Request, Response},
@@ -45,17 +46,17 @@ pub(crate) enum Message {
         reply: CheckpointReply,
     },
     Inbound(Envelope, ReplyToken),
-    Network(u64, Tag, Result<Response, String>),
+    Network(u64, u16, Tag, Result<Response, String>),
     Applied(Position, Result<(), String>),
     Created(Result<Image, String>, CheckpointReply),
-    Staged(Result<Image, String>, u16, u64, ReplyToken),
+    Staged(Result<Option<Image>, String>, u16, u64, ReplyToken),
     Published(Image, Result<(), String>, ReplyToken),
     Checkpoint(CheckpointReply),
     Shutdown,
 }
 enum Application {
     Apply(Position, Command),
-    Create(Position, Membership, CheckpointReply),
+    Create(Position, Membership, [u8; 32], CheckpointReply),
     Begin {
         position: Position,
         digest: [u8; 32],
@@ -72,9 +73,8 @@ enum Application {
         token: ReplyToken,
     },
     Stage {
-        position: Position,
-        sender: u16,
-        term: u64,
+        transfer: Transfer,
+        joining: bool,
         token: ReplyToken,
     },
     Publish(Image, ReplyToken),
@@ -143,13 +143,26 @@ fn next_election_delay(
     base + sample % base
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Transfer {
+    sender: u16,
+    term: u64,
+    position: Position,
+    origin: [u8; 32],
+    membership_index: u64,
+}
 struct LearnerProgress {
+    needs_image: bool,
     next: u64,
     matched: u64,
     term: u64,
     inflight: bool,
 }
 struct Group {
+    incoming: Option<Transfer>,
+    awaiting_image: bool,
+    stalled: Option<String>,
+    peer_errors: BTreeMap<u16, String>,
     membership: Membership,
     membership_scanned: u64,
     learners: BTreeMap<u16, LearnerProgress>,
@@ -190,10 +203,40 @@ struct Group {
     failure: Option<String>,
 }
 pub(crate) fn start(
-    mut cfg: Config,
+    cfg: Config,
     machine: Arc<dyn StateMachine>,
     placement: crate::JournalPlacement,
     binding: Option<crate::JournalBinding>,
+) -> Result<Host, HostError> {
+    launch(cfg, machine, false, move |cfg| {
+        let mut opened = Opened::open(cfg, &placement, binding)?;
+        opened.readdress(cfg)?;
+        Ok(opened)
+    })
+}
+
+pub(crate) fn resume(
+    cfg: Config,
+    machine: Arc<dyn StateMachine>,
+    opened: Opened,
+) -> Result<Host, HostError> {
+    launch(cfg, machine, false, move |_| Ok(opened))
+}
+
+pub(crate) fn handoff(
+    cfg: Config,
+    machine: Arc<dyn StateMachine>,
+    take: impl FnOnce(&Config) -> Result<Opened, HostError> + Send + 'static,
+) -> Result<Host, HostError> {
+    crash_point(&cfg, "handoff.before-bind");
+    launch(cfg, machine, true, take)
+}
+
+fn launch(
+    mut cfg: Config,
+    machine: Arc<dyn StateMachine>,
+    switching: bool,
+    open: impl FnOnce(&Config) -> Result<Opened, HostError> + Send + 'static,
 ) -> Result<Host, HostError> {
     cfg.peers.sort_by_key(|p| p.id);
     if cfg.peers.is_empty()
@@ -234,30 +277,46 @@ pub(crate) fn start(
     let handle = std::thread::Builder::new()
         .name(format!("raft-group-{}-{}", cfg.group, cfg.node))
         .spawn(move || {
-            let recovered = recover(&cfg, &*machine, &placement, binding);
-            let Recovered {
-                disk,
-                core,
-                applied,
-                image,
-                membership,
-            } = match recovered {
+            // During live expansion bind before making the add irrevocable.
+            // A port of zero is replaced by the actual listener in that entry.
+            let poll = srpc::reactor::PollThread::create();
+            let listen = |cfg: &Config| {
+                transport::listen(cfg, tx.clone(), poll.clone(), isolation.clone())
+                    .map_err(HostError::Storage)
+            };
+            let startup = (|| {
+                let early = if switching {
+                    let server = listen(&cfg)?;
+                    let mut addr = cfg.listen.parse::<std::net::SocketAddr>()
+                        .map_err(|e| HostError::Unavailable(e.to_string()))?;
+                    if addr.port() == 0 {
+                        addr.set_port(u16::try_from(server.get_bound_port())
+                            .map_err(|_| HostError::Storage("invalid bound Raft port".into()))?);
+                        cfg.listen = addr.to_string();
+                    }
+                    Some(server)
+                } else {
+                    None
+                };
+                let opened = open(&cfg)?;
+                let recovered = recover(&mut cfg, &*machine, opened)?;
+                let server = match early {
+                    Some(server) => server,
+                    None => listen(&cfg)?,
+                };
+                Ok((recovered, server))
+            })();
+            let (Recovered { disk, core, applied, image, membership, awaiting_image }, server) = match startup {
                 Ok(v) => v,
                 Err(e) => {
                     let _ = ready.send(Err(e));
-                    return;
-                }
-            };
-            let poll = srpc::reactor::PollThread::create();
-            let server = match transport::listen(&cfg, tx.clone(), poll.clone(), isolation.clone())
-            {
-                Ok(s) => s,
-                Err(e) => {
-                    let _ = ready.send(Err(HostError::Storage(e)));
                     poll.shutdown();
                     return;
                 }
             };
+            if switching {
+                crash_point(&cfg, "handoff.replayed");
+            }
             let (application, app_rx) = mpsc::channel();
             let app_tx = tx.clone();
             let app_cfg = cfg.clone();
@@ -273,6 +332,10 @@ pub(crate) fn start(
                 .map(|(_, cmd)| cmd.data().map_or(0, |b| b.len() as u64))
                 .fold(0u64, u64::saturating_add);
             let mut group = Group {
+                incoming: None,
+                awaiting_image,
+                stalled: None,
+                peer_errors: BTreeMap::new(),
                 membership_scanned: core.commit_index_,
                 membership,
                 learners: BTreeMap::new(),
@@ -312,8 +375,17 @@ pub(crate) fn start(
             };
             group.refresh_transports();
             group.reset_timer();
+            if switching {
+                // The old hard state and receipt were restored verbatim. A
+                // real election now advances the term under the sole voter.
+                if let Err(error) = group.start_campaign(false) {
+                    group.fence(error);
+                }
+                crash_point(&group.cfg, "handoff.elected");
+            }
             group.publish_status();
             let _ = ready.send(Ok(()));
+            let mut starting_term = switching.then_some(group.core.current_term_);
             'group: loop {
                 let message = rx.recv_timeout(Duration::from_millis(5));
                 match message {
@@ -356,6 +428,10 @@ pub(crate) fn start(
                     {
                         group.fence(e);
                     }
+                }
+                if starting_term == Some(group.applied.term) {
+                    crash_point(&group.cfg, "handoff.applied");
+                    starting_term = None;
                 }
                 group.resolve_reads();
                 group.publish_status();
@@ -400,6 +476,7 @@ pub(crate) fn start(
     }
 }
 struct Recovered {
+    awaiting_image: bool,
     disk: Disk,
     core: RaftCore<Command>,
     applied: Position,
@@ -407,52 +484,23 @@ struct Recovered {
     membership: Membership,
 }
 fn recover(
-    cfg: &Config,
+    cfg: &mut Config,
     machine: &dyn StateMachine,
-    placement: &crate::JournalPlacement,
-    binding: Option<crate::JournalBinding>,
+    opened: Opened,
 ) -> Result<Recovered, HostError> {
-    let (disk, checked) = Disk::open_bound(cfg, placement, binding)?;
+    let (disk, checked) = Disk::from_open(cfg, opened)?;
+    cfg.group = checked.header.group;
+    cfg.initial_state = checked.origin;
+    let awaiting_image = checked.recovery == Recovery::AwaitImage;
     let saved = &disk.state;
-    let image = checked.image;
-    let membership = checked
-        .membership
-        .ok_or_else(|| HostError::Corruption("missing Raft membership".into()))?;
-    let mut applied = machine.recovery_position()?;
-    if applied.index > saved.hard.commit {
-        return Err(HostError::Corruption(
-            "application is newer than recoverable committed authority".into(),
-        ));
-    }
-    if let Some(image) = &image {
-        if applied.index <= image.reference.position.index {
-            machine.restore_checkpoint(&image.directory, image.reference.position)?;
-            applied = machine.recovery_position()?;
-            if applied != image.reference.position {
-                return Err(HostError::Corruption(
-                    "published checkpoint position mismatch".into(),
-                ));
-            }
+    let membership = &checked.membership;
+    if let Some(peer) = membership.peers().find(|p| p.id == cfg.node) {
+        // The Raft listener stays the caller's. It can be a wildcard or sit
+        // behind a port mapping, so it need not equal the advertised address.
+        // The transaction listener is owned by a different service.
+        if !peer.endpoint.is_empty() && peer.endpoint != cfg.endpoint {
+            return Err(HostError::Unavailable("transaction address differs from committed membership".into()));
         }
-    }
-    if applied.index < saved.snap_index {
-        return Err(HostError::Corruption(
-            "application behind compacted history".into(),
-        ));
-    }
-    let term = if applied.index == saved.snap_index {
-        saved.snap_term
-    } else {
-        saved
-            .entries
-            .get((applied.index - saved.snap_index - 1) as usize)
-            .ok_or_else(|| HostError::Corruption("application prefix absent from log".into()))?
-            .0
-    };
-    if applied.term != term {
-        return Err(HostError::Corruption(
-            "application applied term disagrees with committed authority".into(),
-        ));
     }
     let mut core = RaftCore::new();
     core.step::<Batch>(
@@ -502,21 +550,9 @@ fn recover(
     {
         return Err(HostError::Corruption("core refused Raft membership".into()));
     }
-    for index in applied.index + 1..=saved.hard.commit {
-        let entry = core
-            .raft_log_
-            .get(index)
-            .ok_or_else(|| HostError::Corruption("committed recovery entry missing".into()))?;
-        let position = Position {
-            index,
-            term: entry.term() as u64,
-        };
-        entry.cmd().apply(machine, position)?;
-        applied = position;
-    }
-    machine
-        .verify_recovered(applied)
-        .map_err(HostError::Corruption)?;
+    let applied = disk.replay(&checked, machine)?;
+    let image = checked.image;
+    let membership = checked.membership;
     core.step::<Batch>(
         Event::Applied {
             index: applied.index,
@@ -527,6 +563,7 @@ fn recover(
     snapshot::cleanup(&cfg.directory, image.as_ref(), cfg.sync_writes)
         .map_err(HostError::Storage)?;
     Ok(Recovered {
+        awaiting_image,
         disk,
         core,
         applied,
@@ -737,6 +774,23 @@ impl Group {
     }
     fn publish_status(&self) {
         *self.status.lock() = Status {
+            group: self.cfg.group,
+            node: self.cfg.node,
+            awaiting_snapshot: self.awaiting_image,
+            stalled: self.stalled.clone().or_else(|| {
+                if self.awaiting_image {
+                    Some("waiting for a full snapshot containing this learner".into())
+                } else if self.membership.removed.contains(&self.cfg.node) {
+                    Some("server removed from membership".into())
+                } else if self.maintenance {
+                    Some("installing a snapshot".into())
+                } else if self.core.current_leader_id_ == u16::MAX {
+                    Some("waiting for a leader".into())
+                } else {
+                    None
+                }
+            }),
+            peer_errors: self.peer_errors.clone(),
             membership: self.membership.clone(),
             term: self.core.current_term_,
             leader: (self.core.current_leader_id_ != u16::MAX)
@@ -882,9 +936,9 @@ impl Group {
                 }
             }
             Message::Inbound(envelope, token) => self.inbound(envelope, token)?,
-            Message::Network(index, tag, response) => {
+            Message::Network(index, peer, tag, response) => {
                 if self.failure.is_none() && index == self.membership.index {
-                    self.network(tag, response)?;
+                    self.network(peer, tag, response)?;
                 }
             }
             Message::Applied(position, result) => {
@@ -961,7 +1015,14 @@ impl Group {
                 outcome?;
             }
             Message::Staged(result, sender, term, token) => {
-                let image = result?;
+                let stream = self.incoming.take().ok_or("missing snapshot stream")?;
+                let Some(image) = result? else {
+                    self.maintenance = false;
+                    let error = "snapshot does not authorize this learner, sender or initial state";
+                    self.stalled = Some(error.into());
+                    token.send(Response::Error(error.into()));
+                    return Ok(());
+                };
                 crash_point(&self.cfg, "snapshot.staged");
                 let p = image.reference.position;
                 let (_, contact, install) = self
@@ -1017,6 +1078,9 @@ impl Group {
                     )
                     .map_err(|e| e.to_string())?;
                     self.membership_scanned = self.disk.state.hard.commit;
+                    // The durable image reference pins the new baseline before
+                    // publication. New transports must use the same one.
+                    self.cfg.initial_state = stream.origin;
                     self.install_membership(membership)?;
                     crash_point(&self.cfg, "snapshot.authority");
                     // WAL above is recovery authority BEFORE application generation swap.
@@ -1036,6 +1100,8 @@ impl Group {
                     None,
                 )?;
                 self.applied = p;
+                self.awaiting_image = false;
+                self.stalled = None;
                 self.applied_bytes = 0;
                 self.maintenance = false;
                 self.disk.checkpoint_base()?;
@@ -1089,6 +1155,7 @@ impl Group {
                             self.applied.index,
                         )
                         .map_err(|e| e.to_string())?,
+                        self.cfg.initial_state,
                         reply,
                     ))
                     .map_err(|_| "application worker stopped")?;
@@ -1126,19 +1193,36 @@ impl Group {
         let eligible = self.core.is_config_member(envelope.sender)
             || (envelope.membership_index > self.membership.index
                 && !self.membership.removed.contains(&envelope.sender));
-        if envelope.version != crate::wire::version(self.cfg.sync_writes)
-            || envelope.initial_state != self.cfg.initial_state
-            || envelope.group != self.cfg.group
-            || envelope.membership_index >= RAFT_INDEX_LIMIT
-            || envelope.sender == u16::MAX
-            || !eligible
-            || envelope.sender == self.cfg.node
+        let snapshot_request = matches!(envelope.request, Request::SnapshotBegin { .. }
+            | Request::SnapshotChunk { .. } | Request::SnapshotFinish { .. });
+        let cause = if envelope.group != self.cfg.group {
+            Some("wrong Raft group ID")
+        } else if envelope.version != crate::wire::version(self.cfg.sync_writes) {
+            Some("wrong Raft version or durability policy")
+        } else if envelope.membership_index >= RAFT_INDEX_LIMIT || envelope.sender == u16::MAX
+            || !eligible || envelope.sender == self.cfg.node || envelope.recipient != self.cfg.node
         {
-            token.send(Response::Error(
-                "wrong Raft group/version/durability/member".into(),
-            ));
+            Some("wrong Raft member or recipient")
+        } else {
+            None
+        };
+        if !policy::receive(cause.is_none(), self.awaiting_image, snapshot_request,
+                            envelope.initial_state == self.cfg.initial_state)
+        {
+            if let Some(error) = cause {
+                self.stalled = Some(error.into());
+                token.send(Response::Error(error.into()));
+            } else if self.awaiting_image {
+                // This is not a term, log match, vote or read acknowledgement.
+                token.send(Response::NeedsSnapshot);
+            } else {
+                let error = "wrong initial application state";
+                self.stalled = Some(error.into());
+                token.send(Response::Error(error.into()));
+            }
             return Ok(());
         }
+        self.stalled = None;
         if let Some(error) = &self.failure {
             token.send(Response::Error(error.clone()));
             return Ok(());
@@ -1201,6 +1285,7 @@ impl Group {
             Request::Append {
                 term,
                 previous,
+                fingerprint,
                 commit,
                 batch,
             } => {
@@ -1215,6 +1300,20 @@ impl Group {
                     })
                 {
                     token.send(Response::Error("invalid append bounds".into()));
+                    return Ok(());
+                }
+                // D7 compares the same previous (index, term) on both
+                // sides, before RecvAppendEntries can persist or acknowledge.
+                // Missing entries and term conflicts still take Raft's normal
+                // backtracking path.
+                if previous.index >= self.disk.state.snap_index
+                    && previous.index <= self.disk.state.last()
+                    && self.position(previous.index) == previous
+                    && self.disk.cumulative_fingerprint(previous) != fingerprint
+                {
+                    let error = "Raft cumulative prefix fingerprint mismatch";
+                    self.stalled = Some(error.into());
+                    token.send(Response::Error(error.into()));
                     return Ok(());
                 }
                 let (_, accepted, term, last) = self
@@ -1258,8 +1357,43 @@ impl Group {
                     });
                     return Ok(());
                 }
-                let (reply_term, contact, install) = self
-                    .step(
+                // SnapshotCurrent can give a sender replication credit
+                // without transferring a file. Check the same prefix there
+                // as for Append, before any contact or acknowledgement.
+                if let Request::SnapshotBegin { fingerprint, .. } = &request {
+                    if self.applied.index >= position.index
+                        && self.disk.cumulative_fingerprint(position) != *fingerprint
+                    {
+                        let error = "Raft cumulative snapshot fingerprint mismatch";
+                        self.stalled = Some(error.into());
+                        token.send(Response::Error(error.into()));
+                        return Ok(());
+                    }
+                }
+                let transfer = Transfer {
+                    sender, term, position, origin: envelope.initial_state,
+                    membership_index: envelope.membership_index,
+                };
+                if self.awaiting_image && (term < self.core.current_term_ || term == 0
+                    || position.term == 0 || position.term > term || envelope.membership_index == 0
+                    || position.index < envelope.membership_index)
+                {
+                    token.send(Response::NeedsSnapshot);
+                    return Ok(());
+                }
+                if matches!(request, Request::SnapshotChunk { .. } | Request::SnapshotFinish { .. })
+                    && self.incoming != Some(transfer)
+                {
+                    token.send(Response::Error("snapshot stream identity changed".into()));
+                    return Ok(());
+                }
+                // An empty receiver acknowledges private file transfer only.
+                // Defer even the durable term update until the entire image
+                // and the committed membership have been checked.
+                let (reply_term, contact, install) = if self.awaiting_image {
+                    (term, true, true)
+                } else {
+                    self.step(
                         Event::RecvInstallSnapshot {
                             membership_override: if self.core.is_config_member(sender) {
                                 None
@@ -1276,7 +1410,8 @@ impl Group {
                         },
                         None,
                     )?
-                    .into_install_contact();
+                    .into_install_contact()
+                };
                 // Unlike AppendEntries, the existing core's snapshot contact
                 // only resets on an actual role transition. Every accepted
                 // chunk/keepalive is leader contact, even while already following.
@@ -1307,6 +1442,9 @@ impl Group {
                         accepted: false,
                     });
                     return Ok(());
+                }
+                if matches!(request, Request::SnapshotBegin { .. }) {
+                    self.incoming = Some(transfer);
                 }
                 let job = match request {
                     Request::SnapshotBegin { digest, .. } => Application::Begin {
@@ -1346,9 +1484,8 @@ impl Group {
                         }
                         self.maintenance = true;
                         Application::Stage {
-                            position,
-                            sender,
-                            term,
+                            transfer,
+                            joining: self.awaiting_image,
                             token,
                         }
                     }
@@ -1375,7 +1512,7 @@ impl Group {
                     Job::Inspect(_) => return,
                 };
                 // Called by the group itself: never block its bounded inbox.
-                let _ = self.network(tag, Err("peer transport queue busy".into()));
+                let _ = self.network(peer, tag, Err("peer transport queue busy".into()));
             }
         }
     }
@@ -1463,6 +1600,9 @@ impl Group {
             )?
             .into_campaign();
         if campaign.started_ {
+            if !timer_guarded && self.cfg.namespace.is_some() {
+                crash_point(&self.cfg, "handoff.voted");
+            }
             self.campaign = Some(Campaign {
                 term: campaign.term_,
                 votes: BTreeMap::new(),
@@ -1549,15 +1689,14 @@ impl Group {
                         })
                         .collect()
                 };
+                let previous = Position { index: send.prev_log_index_, term: send.prev_log_term_ };
                 self.send(
                     send.site_id_,
                     Job::Rpc {
                         request: Request::Append {
                             term: send.term_,
-                            previous: Position {
-                                index: send.prev_log_index_,
-                                term: send.prev_log_term_,
-                            },
+                            previous,
+                            fingerprint: self.disk.cumulative_fingerprint(previous),
                             commit: send.commit_index_,
                             batch: Batch(entries),
                         },
@@ -1592,8 +1731,11 @@ impl Group {
                         self.send(
                             send.site_id_,
                             Job::Snapshot {
-                                image,
-                                term: send.term_,
+                                offer: transport::SnapshotOffer {
+                                    term: send.term_,
+                                    fingerprint: self.disk.cumulative_fingerprint(image.reference.position),
+                                    image,
+                                },
                                 tag: Tag::Snapshot {
                                     ordinal: send.ord_,
                                     peer: send.site_id_,
@@ -1647,12 +1789,26 @@ impl Group {
         self.reset_timer();
         Ok(())
     }
-    fn network(&mut self, tag: Tag, result: Result<Response, String>) -> Result<(), String> {
+    fn network(&mut self, peer: u16, tag: Tag, result: Result<Response, String>) -> Result<(), String> {
         let result = if self.isolation.active() {
             Err("Raft peer isolated by test hook".into())
         } else {
             result
         };
+        match &result {
+            Err(error) | Ok(Response::Error(error)) => {
+                self.peer_errors.insert(peer, error.clone());
+            }
+            Ok(Response::NeedsSnapshot) => {
+                self.peer_errors.insert(peer, "learner requires a full snapshot".into());
+            }
+            Ok(Response::Append { accepted: false, .. }) => {
+                self.peer_errors.insert(peer, "follower is missing the log prefix".into());
+            }
+            _ => {
+                self.peer_errors.remove(&peer);
+            }
+        }
         // Higher terms remain authoritative even after a campaign or an append
         // slot has been retired. Transport correlation fences replication credit,
         // never the core's higher-term rule.
@@ -1843,14 +1999,15 @@ fn application_loop(
                     .apply(&*machine, position)
                     .map_err(|e| e.to_string()),
             ),
-            Application::Create(position, membership, reply) => Message::Created(
+            Application::Create(position, membership, origin, reply) => Message::Created(
                 snapshot::create(
                     &cfg.directory,
                     cfg.group,
                     position,
                     &*machine,
                     cfg.sync_writes,
-                    Some(&membership),
+                    &membership,
+                    origin,
                 ),
                 reply,
             ),
@@ -1870,6 +2027,7 @@ fn application_loop(
                 }
                 match Incoming::begin(&cfg.directory, cfg.group, position, digest) {
                     Ok(stage) => {
+                        crash_point(&cfg, "snapshot.receiving");
                         incoming = Some(stage);
                         token.send(Response::Snapshot {
                             term,
@@ -1895,10 +2053,10 @@ fn application_loop(
                     .ok_or_else(|| "snapshot staging not found".to_string())
                     .and_then(|stage| stage.chunk(file, offset, &bytes, last));
                 match result {
-                    Ok(()) => token.send(Response::Snapshot {
-                        term,
-                        accepted: true,
-                    }),
+                    Ok(()) => {
+                        crash_point(&cfg, "snapshot.partial");
+                        token.send(Response::Snapshot { term, accepted: true });
+                    }
                     Err(e) => {
                         incoming = None;
                         token.send(Response::Error(e));
@@ -1906,18 +2064,28 @@ fn application_loop(
                 }
                 continue;
             }
-            Application::Stage {
-                position,
-                sender,
-                term,
-                token,
-            } => {
+            Application::Stage { transfer, joining, token } => {
                 let result = incoming
                     .take()
-                    .filter(|i| i.image.reference.position == position)
+                    .filter(|i| i.image.reference.position == transfer.position)
                     .ok_or_else(|| "snapshot staging not found".to_string())
-                    .and_then(|stage| stage.finish(&*machine, cfg.sync_writes));
-                Message::Staged(result, sender, term, token)
+                    .and_then(|stage| stage.finish(&*machine, cfg.sync_writes, |manifest, members| {
+                        if !joining {
+                            return transfer.origin == manifest.initial_state;
+                        }
+                        policy::join_image(policy::ImageAuthority {
+                            sender_voter: members.is_voter(transfer.sender),
+                            addressed_learner: members.learners.iter().any(|p|
+                                p.id == cfg.node && p.address == cfg.listen && p.endpoint == cfg.endpoint),
+                            group: cfg.group,
+                            offered_group: manifest.group,
+                            same_origin: transfer.origin == manifest.initial_state,
+                            membership: members.index,
+                            offered_membership: transfer.membership_index,
+                            cut: manifest.position.index,
+                        })
+                    }));
+                Message::Staged(result, transfer.sender, transfer.term, token)
             }
             Application::Publish(image, token) => {
                 let result = machine
@@ -1950,7 +2118,7 @@ fn application_loop(
 
 /// Explicit process-crash cutpoints for real-server recovery qualification.
 /// Unset by default; no consensus decision depends on them.
-fn crash_point(cfg: &Config, point: &str) {
+pub(crate) fn crash_point(cfg: &Config, point: &str) {
     if std::env::var("RAFT_HOST_CRASH_POINT").as_deref() == Ok(point)
         && std::env::var("RAFT_HOST_CRASH_GROUP").map_or(true, |g| g == cfg.group.to_string())
     {

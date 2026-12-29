@@ -109,6 +109,11 @@ impl DB {
         let managed = file_exists(&sidecar.join("CURRENT"))?;
         let exists = managed || file_exists(&path.join("CURRENT"))?;
         let pending = file_exists(&sidecar.join("ADOPTING"))?;
+        if !managed && (exists || pending) && options.replication.as_ref().is_some_and(|r|
+            !r.initial_voters.contains(&r.replica_id))
+        {
+            return Err(Error::invalid("new learner must start in an empty directory"));
+        }
         let node_directory = sidecar.join("node");
         if managed
             && !pending
@@ -144,26 +149,31 @@ impl DB {
         let mut peers = Vec::new();
         if let Some(replication) = &options.replication {
             peers = replication.peers.clone();
-            config.listen = peers
-                .iter()
-                .find(|p| p.id == replication.replica_id)
-                .expect("validated local replica")
-                .transaction_address
-                .clone();
-            config.replica_groups.insert(
-                0,
-                w::ReplicaSet {
-                    group: replication.group_id,
-                    endpoints: peers
-                        .iter()
-                        .map(|p| p.transaction_address.clone())
-                        .collect(),
-                },
-            );
+            if replication.initial_voters == [replication.replica_id] {
+                // The original voter allocates the group, and its log supplies
+                // the directory. While it is alone, an open with other
+                // addresses saves them before this server listens.
+                config.replication.as_mut().expect("configured replica").group = 0;
+            } else {
+                config.replica_groups.insert(
+                    0,
+                    w::ReplicaSet {
+                        group: replication.group_id,
+                        endpoints: peers
+                            .iter()
+                            .filter(|p| replication.initial_voters.contains(&p.id))
+                            .map(|p| p.transaction_address.clone())
+                            .collect(),
+                    },
+                );
+            }
         }
         let db = Self::open_config_with_peers(config, peers)?;
         if options.replication.is_none() {
-            db.wait_ready(TIMEOUT)?;
+            let s = db.replica_status()?;
+            if s.voters.len() == 1 && s.learners.is_empty() && s.removed.is_empty() {
+                db.wait_ready(TIMEOUT)?;
+            }
         }
         Ok(db)
     }
@@ -228,11 +238,13 @@ impl DB {
                 .iter()
                 .find(|p| p.id == replication.replica_id)
                 .expect("validated local replica");
+            config.listen = peer.transaction_address.clone();
             config.persistence = None;
             config.replication = Some(mako_runtime::node::ReplicaConfig {
                 group: replication.group_id,
                 id: replication.replica_id,
                 listen: peer.raft_address.clone(),
+                address: Some(peer.raft_address.clone()),
                 directory: node_directory,
                 peers: replication
                     .peers
@@ -241,6 +253,7 @@ impl DB {
                     .map(|p| mako_runtime::node::ReplicaPeer {
                         id: p.id,
                         address: p.raft_address.clone(),
+                        endpoint: p.transaction_address.clone(),
                     })
                     .collect(),
                 create,
@@ -449,18 +462,26 @@ impl Backend for Native {
             });
         };
         Ok(ReplicaStatus {
-            group_id: observed.group,
-            replica_id: self.0.config.replication.as_ref().map(|r| r.id),
+            group_id: Some(status.group),
+            replica_id: Some(status.node),
             leader_id: status.leader,
             term: status.term,
-            healthy: healthy && status.failure.is_none(),
+            healthy: healthy && status.failure.is_none() && !status.awaiting_snapshot,
+            awaiting_snapshot: status.awaiting_snapshot,
             serving: serving && status.is_leader,
             committed_index: status.committed.index,
             applied_index: status.applied.index,
             membership_index: status.membership.index,
             voters: status.membership.voters.iter().map(|p| p.id).collect(),
             learners: status.membership.learners.iter().map(|p| p.id).collect(),
+            peers: status.membership.voters.iter().chain(&status.membership.learners)
+                .map(|p| ReplicaPeer {
+                    id: p.id, raft_address: p.address.clone(), transaction_address: p.endpoint.clone(),
+                }).collect(),
             removed: status.membership.removed,
+            stalled: status.failure.or(status.stalled),
+            peer_errors: status.peer_errors,
+            checkpoint_index: status.checkpoint.index,
         })
     }
     fn check_authority(&self, timeout: Duration) -> Result<ReplicaStatus> {
@@ -485,9 +506,15 @@ impl Backend for Native {
             ));
         }
         let change = match change {
+            MembershipChange::AddPeer(peer) => {
+                peer.validate(&mut BTreeSet::new())?;
+                ReplicaChange::AddLearner {
+                    id: peer.id,
+                    raft: peer.raft_address,
+                    endpoint: peer.transaction_address,
+                }
+            }
             MembershipChange::AddLearner(id) => {
-                // The complete routing directory must be installed on every
-                // application replica before adding a new voting member.
                 let peer = self
                     .0
                     .replica_peers

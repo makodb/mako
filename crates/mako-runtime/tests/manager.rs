@@ -138,6 +138,7 @@ fn replicated_manager_fences_partitioned_leader_and_recovers_checkpoint() {
         .map(|(i, a)| ReplicaPeer {
             id: i as u16 + 1,
             address: a.clone(),
+            endpoint: apps[i].clone(),
         })
         .collect();
     let mut data = configs(root.path());
@@ -731,6 +732,7 @@ fn newly_registered_replica_group_recovers_after_leader_loss() {
             config.replication = Some(ReplicaConfig {
                 group: group.group,
                 id: i as u16 + 1,
+                address: None,
                 listen: rafts[i].clone(),
                 peers: rafts
                     .iter()
@@ -738,6 +740,7 @@ fn newly_registered_replica_group_recovers_after_leader_loss() {
                     .map(|(j, a)| ReplicaPeer {
                         id: j as u16 + 1,
                         address: a.clone(),
+                        endpoint: endpoints[j].clone(),
                     })
                     .collect(),
                 directory: root.path().join(format!("replica-{i}/log")),
@@ -933,10 +936,12 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         config.replication = Some(ReplicaConfig {
             group: 800,
             id: i as u16 + 1,
+            address: None,
             listen: rafts[i].clone(),
             peers: vec![ReplicaPeer {
                 id: 1,
                 address: rafts[0].clone(),
+                endpoint: endpoints[0].clone(),
             }],
             directory: root.path().join(format!("replica-{i}/journal")),
             create: true,
@@ -995,6 +1000,7 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
     wrong.replication.as_mut().unwrap().peers.push(ReplicaPeer {
         id: 2,
         address: rafts[1].clone(),
+        endpoint: endpoints[1].clone(),
     });
     assert!(mako_runtime::manager::configure(&mut wrong).is_err());
     mako_runtime::manager::configure(&mut node_config(1)).unwrap();
@@ -1151,10 +1157,12 @@ fn prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_remov
     configs[0].replication = Some(ReplicaConfig {
         group: 801,
         id: 1,
+        address: None,
         listen: raft0.clone(),
         peers: vec![ReplicaPeer {
             id: 1,
             address: raft0,
+            endpoint: old.clone(),
         }],
         directory: root.path().join("coordinator-log"),
         create: true,

@@ -184,6 +184,19 @@ fn daemon_cli_inspection_saved_requests_conflicts_and_restart() {
             .unwrap()
             >= 2
     );
+    // Replicas without a group ID get a random one, which a retry finds again.
+    let add = |request: &str, extra: &[&str]| {
+        let words = ["shard", "add", "3", "127.0.0.1:49997", "--replica", "127.0.0.1:49997",
+            "--replica", "127.0.0.1:49996", "--replica", "127.0.0.1:49995", "--request-id", request];
+        good(run(c, &[&words, extra].concat()))
+    };
+    let assigned = |v: &Value| v["action"]["Add"]["replicas"]["group"].as_u64().unwrap();
+    let dry = |request| assigned(&add(request, &["--dry-run"])["request"]["Registry"]);
+    let ids = [dry("770:3"), dry("770:3"), dry("770:4")];
+    assert!(ids.iter().all(|id| *id != 0) && ids[0] != ids[1] && ids[1] != ids[2], "{ids:?}");
+    let added = add("770:3", &["--wait"]);
+    assert_ne!(assigned(&added["request"]), 0);
+    assert_eq!(add("770:3", &[]), added);
     let wrong = manager::Connection {
         cluster: "wrong-cluster".into(),
         endpoints: c.endpoints.clone(),
@@ -394,6 +407,7 @@ fn daemon_cli_replicated_follower_status_and_leader_failover() {
         .map(|(i, a)| mako_runtime::node::ReplicaPeer {
             id: i as u16 + 1,
             address: a.clone(),
+            endpoint: apps[i].clone(),
         })
         .collect();
     let configs: Vec<_> = (0..3)

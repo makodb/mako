@@ -1,6 +1,6 @@
 //! Embedded replication configuration and observations. Status is not a lease.
 use crate::{Error, Result};
-use std::{collections::BTreeSet, net::SocketAddr, time::Duration};
+use std::{collections::{BTreeSet, BTreeMap}, net::SocketAddr, time::Duration};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplicaPeer {
@@ -9,9 +9,32 @@ pub struct ReplicaPeer {
     pub transaction_address: String,
 }
 
+impl ReplicaPeer {
+    pub(crate) fn validate(&self, addresses: &mut BTreeSet<SocketAddr>) -> Result<()> {
+        let invalid = || Error::invalid("invalid embedded replica ID or socket pair");
+        if self.id == u16::MAX {
+            return Err(invalid());
+        }
+        for endpoint in [&self.raft_address, &self.transaction_address] {
+            let address: SocketAddr = endpoint.parse().map_err(|_| invalid())?;
+            if address.port() == 0 || address.ip().is_unspecified() || address.ip().is_multicast()
+                || !addresses.insert(address)
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One application process owns one replica and its private data/log directory.
-/// `peers` is the permanent endpoint directory, including planned learners.
-/// `initial_voters` is immutable bootstrap information, not live membership.
+/// An existing group supplies its ID and voters. A sole initial voter
+/// generates its own ID at creation and ignores the configured one. Use the ID
+/// in status when starting a learner. A quorum that is set up in one step shares
+/// an assigned ID: generate one random nonzero number for all of its servers.
+/// `peers` need only include the bootstrap voters and this server. The log
+/// supplies the current membership and both addresses for each member. A server
+/// that is alone saves the pair given here if it is new. Others must keep theirs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplicationOptions {
     pub group_id: u64,
@@ -26,25 +49,17 @@ impl ReplicationOptions {
             || self.peers.is_empty()
             || self.peers.len() > 1024
             || self.initial_voters.is_empty()
+            || self.initial_voters.len() > 256
         {
             return Err(invalid());
         }
         let mut ids = BTreeSet::new();
         let mut addresses = BTreeSet::new();
         for peer in &self.peers {
-            if peer.id == u16::MAX || !ids.insert(peer.id) {
+            if !ids.insert(peer.id) {
                 return Err(invalid());
             }
-            for endpoint in [&peer.raft_address, &peer.transaction_address] {
-                let address: SocketAddr = endpoint.parse().map_err(|_| invalid())?;
-                if address.port() == 0
-                    || address.ip().is_unspecified()
-                    || address.ip().is_multicast()
-                    || !addresses.insert(address)
-                {
-                    return Err(invalid());
-                }
-            }
+            peer.validate(&mut addresses)?;
         }
         if !ids.contains(&self.replica_id)
             || self.initial_voters.iter().any(|id| !ids.contains(id))
@@ -59,14 +74,17 @@ impl ReplicationOptions {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MembershipChange {
+    /// Use a planned peer from the bootstrap options.
     AddLearner(u16),
+    /// Commit the addresses of a new server without editing any bootstrap options.
+    AddPeer(ReplicaPeer),
     Promote(u16),
     Remove(u16),
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReplicaStatus {
-    /// None means a local durable database, without Raft.
+    /// Persistent group identity, including on an unexpanded singleton.
     pub group_id: Option<u64>,
     pub replica_id: Option<u16>,
     pub leader_id: Option<u16>,
@@ -80,8 +98,31 @@ pub struct ReplicaStatus {
     pub voters: Vec<u16>,
     pub learners: Vec<u16>,
     pub removed: Vec<u16>,
+    /// Committed voters and learners. A direct founder advertises its
+    /// addresses atomically with the first learner.
+    pub peers: Vec<ReplicaPeer>,
+    pub stalled: Option<String>,
+    pub awaiting_snapshot: bool,
+    pub peer_errors: BTreeMap<u16, String>,
+    pub checkpoint_index: u64,
 }
 impl ReplicaStatus {
+    /// Bootstrap an empty replica after its addition is committed.
+    pub fn learner_options(&self, replica_id: u16) -> Result<ReplicationOptions> {
+        if !self.learners.contains(&replica_id) {
+            return Err(Error::invalid("replica is not a committed learner"));
+        }
+        let options = ReplicationOptions {
+            group_id: self.group_id.ok_or_else(|| Error::invalid("no group identity"))?,
+            replica_id,
+            peers: self.peers.iter()
+                .filter(|p| self.voters.contains(&p.id) || p.id == replica_id)
+                .cloned().collect(),
+            initial_voters: self.voters.clone(),
+        };
+        options.validate()?;
+        Ok(options)
+    }
     pub fn apply_lag(&self) -> u64 {
         self.committed_index.saturating_sub(self.applied_index)
     }

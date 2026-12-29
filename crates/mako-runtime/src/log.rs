@@ -9,7 +9,7 @@ use crate::{
     storage::{engine, CommitLog, CommitPermit, Store},
     wire::{self, Error, ErrorCode, Result},
 };
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use raft_host::{Host, JournalPlacement, OrderedEntry, Position, ProposalStatus, StateMachine};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,7 +21,7 @@ use std::{
         mpsc, Arc, OnceLock,
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use sto_core::clock::distributed::CommitTime;
 use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
@@ -522,6 +522,16 @@ impl StateMachine for State {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+    fn validate_origin(
+        &self, path: &Path, p: Position, origin: [u8; 32],
+    ) -> std::result::Result<(), String> {
+        let image = ownership::checkpoint(path, self.owner, self.durable_transactions, p, &self.identity, None)
+            .map_err(|e| e.to_string())?;
+        if image.initial_state_id().map_err(|e| e.to_string())? != origin {
+            return Err("application checkpoint baseline differs from Raft manifest".into());
+        }
+        Ok(())
+    }
     fn publish_checkpoint(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         self.publish(path, p).map_err(|error| error.to_string())
     }
@@ -594,14 +604,16 @@ impl Driver {
         Ok(match config {
             Mode::Raft(mut config) => {
                 config.initial_state = initial_state;
-                let group = config.group;
-                (
-                    Driver::Raft(
-                        Host::start_bound(config, machine, placement, Some(binding))
-                            .map_err(ownership::host_error)?,
-                    ),
-                    Some(group),
-                )
+                let driver = if config.group == 0 && config.namespace.is_some() {
+                    Driver::Local(raft_host::LocalHost::start_singleton(
+                        config, machine, placement, Some(binding),
+                    ).map_err(ownership::host_error)?)
+                } else {
+                    Driver::Raft(Host::start_bound(config, machine, placement, Some(binding))
+                        .map_err(ownership::host_error)?)
+                };
+                let group = driver.status().group;
+                (driver, Some(group))
             }
             Mode::Local(mut config) => {
                 config.initial_state = initial_state;
@@ -621,6 +633,12 @@ impl Driver {
         })
     }
 
+    fn raft(&self) -> Option<&Host> {
+        match self {
+            Self::Local(local) => local.raft(),
+            Self::Raft(host) => Some(host),
+        }
+    }
     fn status(&self) -> raft_host::Status {
         match self {
             Self::Local(host) => host.status(),
@@ -674,6 +692,7 @@ pub(crate) struct Backing {
 pub struct Log<C> {
     backend: std::marker::PhantomData<fn() -> C>,
     binding: OnceLock<Binding>,
+    admission: RwLock<()>,
     placement: JournalPlacement,
     timeout: Duration,
     incarnation: u64,
@@ -695,6 +714,7 @@ impl<C: Into<Mode>> Log<C> {
         Ok(Arc::new(Self {
             backend: std::marker::PhantomData,
             binding: OnceLock::new(),
+            admission: RwLock::new(()),
             placement: placement.clone(),
             timeout,
             incarnation: u64::from_ne_bytes(nonce).max(1),
@@ -814,7 +834,7 @@ impl<C: Into<Mode>> Log<C> {
             &self.placement,
             binding,
         )?;
-        if let Driver::Raft(host) = &host {
+        if let Some(host) = host.raft() {
             store
                 .raft
                 .set(host.clone())
@@ -861,10 +881,7 @@ impl<C: Into<Mode>> Log<C> {
     pub fn host(&self) -> Result<&Host> {
         self.binding
             .get()
-            .and_then(|binding| match &binding.host {
-                Driver::Raft(host) => Some(host),
-                Driver::Local(_) => None,
-            })
+            .and_then(|binding| binding.host.raft())
             .ok_or_else(|| storage("Raft is not configured or started"))
     }
     /// Checkpoint the applied engine/protocol cut and durably retire its log
@@ -922,6 +939,67 @@ impl<C: Into<Mode>> Log<C> {
             .map_err(engine)
     }
 }
+impl Log<Mode> {
+    /// No state locks cross the handoff. Replaying the configuration and
+    /// applying the new term's no-op both need to enter the state machine.
+    pub(crate) fn add_first_learner(
+        &self,
+        store: &Store,
+        term: u64,
+        index: u64,
+        learner: raft_host::Peer,
+        timeout: Duration,
+    ) -> Result<()> {
+        let start = Instant::now();
+        let remaining = || timeout.saturating_sub(start.elapsed());
+        let busy = || Error::new(ErrorCode::Busy, "transactions still active at first learner deadline");
+        let binding = self.binding.get().ok_or_else(|| storage("log not started"))?;
+        if !matches!(binding.scope, Scope::Single(_)) {
+            return Err(Error::new(ErrorCode::Invalid, "first add requires a standalone database"));
+        }
+        let Driver::Local(local) = &binding.host else {
+            return Err(Error::new(ErrorCode::Invalid, "expected a singleton log"));
+        };
+        let endpoint = store.endpoint.read().clone()
+            .ok_or_else(|| storage("no local transaction endpoint"))?;
+        let mut listen = endpoint.parse::<std::net::SocketAddr>()
+            .map_err(|e| Error::new(ErrorCode::Invalid, e.to_string()))?;
+        if listen.port() == 0 || listen.ip().is_unspecified() || listen.ip().is_multicast() {
+            return Err(Error::new(ErrorCode::Invalid, "founder must advertise a reachable transaction address"));
+        }
+        listen.set_port(0);
+        let _coordinators = store.coordinators.try_write_for(remaining()).ok_or_else(busy)?;
+        let _admission = loop {
+            if remaining().is_zero() {
+                return Err(busy());
+            }
+            let exclusive = self.admission.try_write_for(remaining()).ok_or_else(busy)?;
+            let gate = binding.state.gate.try_lock_for(remaining()).ok_or_else(busy)?;
+            binding.state.ensure(&gate)?;
+            if gate.active == 0 && gate.pending.is_empty() {
+                break exclusive;
+            }
+            drop(gate);
+            drop(exclusive);
+            std::thread::sleep(Duration::from_millis(1).min(remaining()));
+        };
+        if remaining().is_zero() {
+            return Err(busy());
+        }
+        let host = local.add_first_learner(term, index, listen.to_string(), endpoint, learner)
+            .map_err(|e| match e {
+                raft_host::HostError::Unknown => Error::new(ErrorCode::Unknown, "first learner outcome unknown, reopen and inspect membership"),
+                raft_host::HostError::NotLeader => Error::new(ErrorCode::RouteChanged, "singleton authority changed"),
+                raft_host::HostError::Unavailable(message) => Error::new(ErrorCode::Invalid, message),
+                e => ownership::host_error(e),
+            })?;
+        store.raft.set(host.clone()).map_err(|_| storage("Raft control already attached"))?;
+        host.read_barrier(host.status().term, remaining()).map_err(|e|
+            Error::new(ErrorCode::Unknown, format!("learner committed, waiting for Raft authority: {e}")))?;
+        Ok(())
+    }
+}
+
 struct Permit {
     state: Arc<State>,
     host: Driver,
@@ -1050,16 +1128,20 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
                 leader: false,
                 term: 0,
                 healthy: false,
+                stalled: Some("transaction log not started".into()),
                 durable_receipts: true,
             };
         };
         let status = binding.host.status();
         wire::ReplicaStatus {
             owner,
-            group: binding.group,
+            group: binding.host.raft().map(|_| status.group).or(binding.group),
             leader: status.is_leader,
             term: status.term,
-            healthy: status.failure.is_none() && !binding.state.faulted.load(Ordering::Acquire),
+            healthy: status.failure.is_none()
+                && !status.awaiting_snapshot
+                && !binding.state.faulted.load(Ordering::Acquire),
+            stalled: status.failure.or(status.stalled),
             durable_receipts: true,
         }
     }
@@ -1089,6 +1171,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
         ))
     }
     fn admit(&self) -> Result<Box<dyn CommitPermit>> {
+        let _enter = self.admission.read();
         let binding = self
             .binding
             .get()

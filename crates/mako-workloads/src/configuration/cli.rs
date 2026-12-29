@@ -20,6 +20,7 @@ pub struct Args {
     cluster: Option<String>,
     volatile: bool,
     raft: Vec<(Option<u32>, PathBuf)>,
+    raft_group: Option<u64>,
     data: Option<PathBuf>,
     create: bool,
     pub load_only: bool,
@@ -88,6 +89,7 @@ impl Args {
                     };
                     result.raft.push(entry);
                 }
+                "--raft-group" => result.raft_group = Some(number(&value()?, &flag)?),
                 "--data-dir" => result.data = Some(value()?.into()),
                 "--create" => result.create = true,
                 "--migration" => result.migration = true,
@@ -124,6 +126,7 @@ impl Args {
                     || self.site.is_some()
                     || self.data.is_some()
                     || !self.raft.is_empty()
+                    || self.raft_group.is_some()
                     || self.replicated
                     || self.volatile
                 {
@@ -139,6 +142,7 @@ impl Args {
                     workers: self.workers.unwrap_or(1),
                     replicated: self.replicated,
                     raft_files: self.raft.clone(),
+                    raft_group: self.raft_group,
                     data_root: self.data.clone(),
                     create: self.create,
                     migration: self.migration || !self.manager.is_empty(),
@@ -192,4 +196,4 @@ fn number<T: std::str::FromStr>(value: &str, flag: &str) -> Result<T> {
         .parse()
         .map_err(|_| invalid(format!("invalid value for {flag}: {value}")))
 }
-pub const HELP:&str="Usage: mako_bench --config FILE [options]\n       mako_bench --shard-config FILE [-g SHARD | -L all|LIST] [-N SITE] [options]\n\nNative --config accepts JSON/YAML, one node or a nodes list.\n--shard-config accepts the existing role-based and sites/shard_map topologies.\n-t, --num-threads N         Worker threads per shard\n-u, --runtime SECONDS       Workload duration\n-C, --cpu-limit PERCENT     Work/sleep duty cycle; 0 or 100 disables it\n-Y, --throttle-cycle MS     Duty-cycle period, default 100 ms\n-T, --startup-timeout-sec N Readiness timeout\n--is-micro                 Run the item read/update workload\n-R, --replication raft      Enable native Raft for a topology file\n-F, --raft-config [N=]FILE  Raft site file or mode fragment; qualify colocated shard files\n--data-dir DIRECTORY       Required durable storage root for local/Raft topology mode\n--create                   Allow creation of new native durable databases\n--volatile                 Explicit in-memory development mode\n--manager ADDRESS          Separate manager endpoint; repeat for replicas\n--cluster NAME             Cluster identity for manager discovery\n--migration                Enable migration with an explicitly configured manager\n--print-config             Print the validated native configuration and exit\n--load-only | --serve-only  Load without workload, or serve without loading\n--exit-after-run            Exit when all unreplicated colocated shards finish\n--exit-on-stdin-close       Stop when stdin closes or receives 'stop'\n\nBy default servers remain available after the workload. SIGINT/SIGTERM joins all workers.\nNative loading uses committed completion markers; the old --sync-dir barrier is retired.";
+pub const HELP:&str="Usage: mako_bench --config FILE [options]\n       mako_bench --shard-config FILE [-g SHARD | -L all|LIST] [-N SITE] [options]\n\nNative --config accepts JSON/YAML, one node or a nodes list.\n--shard-config accepts the existing role-based and sites/shard_map topologies.\n-t, --num-threads N         Worker threads per shard\n-u, --runtime SECONDS       Workload duration\n-C, --cpu-limit PERCENT     Work/sleep duty cycle; 0 or 100 disables it\n-Y, --throttle-cycle MS     Duty-cycle period, default 100 ms\n-T, --startup-timeout-sec N Readiness timeout\n--is-micro                 Run the item read/update workload\n-R, --replication raft      Enable native Raft for a topology file\n-F, --raft-config [N=]FILE  Raft site file or mode fragment; qualify colocated shard files\n--raft-group ID            One random number for the cluster, the same in every process (od -An -N8 -tu8 /dev/urandom)\n--data-dir DIRECTORY       Required durable storage root for local/Raft topology mode\n--create                   Allow creation of new native durable databases\n--volatile                 Explicit in-memory development mode\n--manager ADDRESS          Separate manager endpoint; repeat for replicas\n--cluster NAME             Cluster identity for manager discovery\n--migration                Enable migration with an explicitly configured manager\n--print-config             Print the validated native configuration and exit\n--load-only | --serve-only  Load without workload, or serve without loading\n--exit-after-run            Exit when all unreplicated colocated shards finish\n--exit-on-stdin-close       Stop when stdin closes or receives 'stop'\n\nBy default servers remain available after the workload. SIGINT/SIGTERM joins all workers.\nNative loading uses committed completion markers; the old --sync-dir barrier is retired.";

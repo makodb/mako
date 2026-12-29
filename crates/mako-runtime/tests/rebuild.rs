@@ -72,7 +72,7 @@ fn start(root: &Path, create: bool, raft: bool) -> (Arc<Log<Mode>>, Arc<Store>) 
             directory: root.join("log"),
             create,
             listen: address.clone(),
-            peers: vec![raft_host::Peer { id: 3, address }],
+            peers: vec![raft_host::Peer { id: 3, address, endpoint: String::new() }],
             ..Default::default()
         })
     } else {
@@ -391,6 +391,7 @@ fn stopped_raft_replica_replays_its_own_log_and_rejoins() {
         group: 91,
         id: 3,
         peers: vec![],
+        address: None,
         listen: "unused".into(),
         create: false,
         sync_writes: true,

@@ -140,6 +140,7 @@ pub trait CommitLog: crate::protocol::journal::Journal {
             leader: true,
             term: 0,
             healthy: true,
+            stalled: None,
             durable_receipts: false,
         }
     }

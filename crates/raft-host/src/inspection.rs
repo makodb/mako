@@ -2,7 +2,7 @@
 //! catalog and seed checks identical to normal host recovery while inspecting
 //! the committed prefix before opening either native database for writing.
 use crate::{
-    durable, local, snapshot, Config, JournalPlacement, LocalConfig, Membership, Position,
+    durable, membership_core::{self, Recovery}, snapshot, Config, HostError, JournalPlacement, StateMachine, LocalConfig, Membership, Position,
 };
 use raft_store::{
     journal::{Binding, Inspection},
@@ -44,7 +44,10 @@ pub struct JournalInspection {
 
 pub(crate) struct Verified {
     pub image: Option<snapshot::Image>,
-    pub membership: Option<Membership>,
+    pub header: durable::Header,
+    pub membership: Membership,
+    pub origin: [u8; 32],
+    pub recovery: Recovery,
 }
 
 pub(crate) fn invalid(reason: impl ToString) -> io::Error {
@@ -57,25 +60,7 @@ impl JournalInspection {
         placement: &JournalPlacement,
         database: &[u8],
     ) -> io::Result<Self> {
-        let reader = Inspection::open(&config.directory, config.sync_writes, placement, |_| {
-            Ok(local::authority(config))
-        })?;
-        let state = reader.state();
-        if reader.sequence() != 0
-            && (state.hard.term != 1
-                || state.hard.commit != state.last()
-                || state.snap_index != 0 && state.snap_term != 1)
-        {
-            return Err(invalid("invalid local journal authority"));
-        }
-        Self::checked(
-            reader,
-            &config.directory,
-            config.group,
-            config.create,
-            None,
-            database,
-        )
+        Self::replicated(&config.as_raft(), placement, database)
     }
 
     pub fn replicated(
@@ -83,42 +68,30 @@ impl JournalInspection {
         placement: &JournalPlacement,
         database: &[u8],
     ) -> io::Result<Self> {
-        let mut bootstrap = crate::Membership::default();
+        let mut header = None;
         let reader = Inspection::open(&config.directory, config.sync_writes, placement, |saved| {
-            let (id, bytes, members) = durable::authority(config, Some(saved))?;
-            bootstrap = members;
+            let (id, bytes, resolved) = durable::authority(config, Some(saved))?;
+            header = Some(resolved);
             Ok((id, bytes))
         })?;
-        Self::checked(
-            reader,
-            &config.directory,
-            config.group,
-            config.create,
-            Some(bootstrap),
-            database,
-        )
-    }
-
-    fn checked(
-        reader: Inspection,
-        root: &Path,
-        group: u64,
-        create: bool,
-        membership: Option<Membership>,
-        database: &[u8],
-    ) -> io::Result<Self> {
         if reader.database() != database {
             return Err(invalid(
                 "journal database ID mismatch: foreign journal authority",
             ));
         }
-        if create && reader.sequence() != 0 {
+        if config.create && reader.sequence() != 0 {
             return Err(invalid(
                 "log already contains records; reopen without create",
             ));
         }
-        let verified = Verified::read(root, group, reader.state(), membership)?;
+        let verified = Verified::read(config, reader.state(), header.expect("resolved journal"))?;
+        verified.membership.check_open(config.node)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         Ok(Self { reader, verified })
+    }
+
+    pub fn initial_state(&self) -> [u8; 32] {
+        self.verified.origin
     }
 
     pub fn committed_index(&self) -> u64 {
@@ -147,8 +120,13 @@ impl JournalInspection {
     where
         R: Fn(u64) -> Result<(u64, [u8; 32]), E>,
     {
-        if applied.index > self.committed_index() {
-            return Err(error(invalid("journal behind the applied data")));
+        if !membership_core::may_replay(self.verified.recovery, applied.index, self.committed_index()) {
+            let reason = if applied.index > self.committed_index() {
+                "journal behind the applied data"
+            } else {
+                "nonempty learner has wrong journal origin"
+            };
+            return Err(error(invalid(reason)));
         }
         let compare = |index, term, digest| {
             if index == applied.index && applied.term != term || receipt(index)? != (term, digest) {
@@ -189,7 +167,7 @@ impl JournalInspection {
 
     pub fn command(&self, index: u64) -> io::Result<(Position, crate::OrderedEntry<'_>)> {
         let (term, command) = self.reader.entry(index)?;
-        let entry = crate::OrderedEntry::decode(command, self.verified.membership.is_some())
+        let entry = crate::OrderedEntry::decode(command)
             .map_err(invalid)?;
         Ok((Position { index, term }, entry))
     }
@@ -207,11 +185,13 @@ impl Verified {
     /// A fresh or unbound host has no preflight result. Existing databases
     /// transfer this value from inspection through the same locked open.
     pub(crate) fn read(
-        root: &Path,
-        group: u64,
+        cfg: &Config,
         state: &SavedState<Vec<u8>>,
-        mut membership: Option<Membership>,
+        header: durable::Header,
     ) -> io::Result<Self> {
+        let joining = !header.bootstrap.is_voter(header.node);
+        let mut origin = header.initial_state;
+        let mut membership = header.bootstrap.clone();
         let image = if let Some(name) = &state.image {
             let position = Position {
                 index: state.snap_index,
@@ -219,13 +199,23 @@ impl Verified {
             };
             let (image, manifest) = snapshot::Image::from_journal(
                 &RealFs::with_sync_writes(true),
-                root,
-                group,
+                &cfg.directory,
+                header.group,
                 position,
                 name,
             )?;
-            if membership.is_some() {
-                membership = Some(image.read_membership(&manifest)?);
+            if origin != manifest.initial_state && (!joining || origin != [0; 32]) {
+                return Err(invalid("checkpoint initial state differs from journal authority"));
+            }
+            origin = manifest.initial_state;
+            membership = image.read_membership(&manifest)?;
+            if membership.index == 0 && membership != header.bootstrap {
+                return Err(invalid("checkpoint bootstrap disagreement"));
+            }
+            if joining && !membership.peers().any(|peer| peer.id == header.node)
+                && !membership.removed.contains(&header.node)
+            {
+                return Err(invalid("learner absent from installed checkpoint"));
             }
             Some(image)
         } else if state.snap_index != 0 {
@@ -233,26 +223,91 @@ impl Verified {
         } else {
             None
         };
-        // Storage already checked every key, term bound and command tag.
-        // Only the host knows whether a membership record is legal here.
+        let recovery = membership_core::recover_origin(
+            joining,
+            image.is_some(),
+            cfg.initial_state == [0; 32],
+            state.last() == 0 && state.hard.commit == 0 && state.hard.vote == u16::MAX,
+            cfg.initial_state == origin,
+        );
+        if recovery == Recovery::Refuse {
+            return Err(invalid("empty learner requires snapshot or journal origin differs"));
+        }
+        // The same bounds, command tags and membership history apply to both
+        // drivers. Uncommitted configurations do not confer voting rights.
+        let mut prior = state.snap_term;
+        if (state.snap_index == 0) != (state.snap_term == 0)
+            || state.hard.term >= raft_core::RAFT_INDEX_LIMIT
+            || state.last() >= raft_core::RAFT_INDEX_LIMIT - 1
+            || state.hard.term == 0 && state.hard.vote != u16::MAX
+        {
+            return Err(invalid("invalid Raft hard state or snapshot boundary"));
+        }
         for (offset, (term, bytes)) in state.entries.iter().enumerate() {
-            if membership.is_none() && *term != 1 {
-                return Err(invalid("invalid local journal entry term"));
+            if *term == 0 || *term < prior {
+                return Err(invalid("journal entry terms must be positive and monotone"));
             }
+            prior = *term;
             if let Some((&2, payload)) = bytes.split_first() {
-                let current = membership
-                    .as_mut()
-                    .ok_or_else(|| invalid("membership in local journal"))?;
-                let next: crate::Membership = crate::wire::decode(payload).map_err(invalid)?;
+                let next: Membership = crate::wire::decode(payload).map_err(invalid)?;
                 let index = state.snap_index + offset as u64 + 1;
                 if index <= state.hard.commit {
-                    current
-                        .successor(&next, Position { index, term: *term })
-                        .map_err(invalid)?;
-                    *current = next;
+                    membership.successor(&next, Position { index, term: *term }).map_err(invalid)?;
+                    membership = next;
                 }
             }
         }
-        Ok(Self { image, membership })
+        Ok(Self { image, header, membership, origin, recovery })
+    }
+}
+
+pub(crate) fn term(state: &SavedState<Vec<u8>>, index: u64) -> Option<u64> {
+    if index == state.snap_index {
+        return Some(state.snap_term);
+    }
+    index.checked_sub(state.snap_index + 1)
+        .and_then(|i| state.entries.get(i as usize))
+        .map(|entry| entry.0)
+}
+
+impl Verified {
+    /// The direct writer, Raft and offline restoration consume exactly the
+    /// same authenticated checkpoint, tagged bytes and committed suffix.
+    pub(crate) fn replay(&self, state: &SavedState<Vec<u8>>, machine: &dyn StateMachine)
+        -> Result<Position, HostError>
+    {
+        let mut applied = machine.recovery_position()?;
+        if !membership_core::may_replay(self.recovery, applied.index, state.hard.commit)
+            || applied.index == 0 && applied.term != 0
+        {
+            return Err(HostError::Corruption("application exceeds committed authority or lacks its origin".into()));
+        }
+        if let Some(image) = &self.image {
+            let expected = image.reference.position;
+            if applied.index <= expected.index {
+                machine.validate_origin(&image.directory, expected, self.origin)
+                    .map_err(HostError::Corruption)?;
+                machine.restore_checkpoint(&image.directory, expected)?;
+                applied = machine.recovery_position()?;
+                if applied != expected {
+                    return Err(HostError::Corruption("checkpoint publication mismatch".into()));
+                }
+            }
+        }
+        if term(state, applied.index) != Some(applied.term) {
+            return Err(HostError::Corruption("application prefix differs from journal authority".into()));
+        }
+        for index in applied.index + 1..=state.hard.commit {
+            let (term, bytes) = &state.entries[(index - state.snap_index - 1) as usize];
+            let position = Position { index, term: *term };
+            let entry = crate::OrderedEntry::decode(bytes).map_err(HostError::Corruption)?;
+            machine.apply_ordered(position, entry)?;
+            if machine.recovery_position()? != position {
+                return Err(HostError::Corruption("application replay did not advance exactly".into()));
+            }
+            applied = position;
+        }
+        machine.verify_recovered(applied).map_err(HostError::Corruption)?;
+        Ok(applied)
     }
 }

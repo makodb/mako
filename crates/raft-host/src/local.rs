@@ -1,80 +1,51 @@
-//! Single-disk ordering over the same RocksDB log used by the Raft driver.
-use crate::{AdmissionError, HostError, Position, Proposal, ProposalStatus, StateMachine, Status};
-use parking_lot::{Condvar, Mutex, RwLock};
-use raft_store::{
-    journal::{decode_command, encode_command, RocksLog},
-    Hard, Identity, RealFs, Record, SnapRef,
+//! Direct ordering for the founding voter. The full driver takes ownership
+//! of the very same locked journal when this server adds its first learner.
+use crate::{
+    durable::Opened, inspection, membership_core as policy, AdmissionError, Config, Host, HostError,
+    Peer, Position, Proposal, ProposalStatus, StateMachine, Status,
 };
+use parking_lot::{Condvar, Mutex, RwLock};
+use raft_store::{journal::encode_command, Codec, Hard, RealFs, Record, SnapRef};
 use std::{
     path::PathBuf,
-    sync::{atomic::AtomicBool, Arc},
+    sync::{atomic::AtomicBool, Arc, OnceLock},
     time::Duration,
 };
 
 #[derive(Clone, Debug)]
 pub struct LocalConfig {
+    /// Local namespace (for example the shard number), not the group ID.
     pub group: u64,
-    /// Identity of application data that predates this journal, zero if empty.
     pub initial_state: [u8; 32],
     pub directory: PathBuf,
     pub create: bool,
     pub sync_writes: bool,
 }
+impl LocalConfig {
+    pub(crate) fn as_raft(&self) -> Config {
+        Config {
+            group: 0,
+            namespace: Some(self.group),
+            initial_state: self.initial_state,
+            node: 1,
+            peers: vec![Peer { id: 1, address: String::new(), endpoint: String::new() }],
+            directory: self.directory.clone(),
+            create: self.create,
+            sync_writes: self.sync_writes,
+            ..Config::default()
+        }
+    }
+}
 struct Inner {
-    disk: Mutex<RocksLog>,
+    disk: Mutex<Option<Opened>>,
     status: RwLock<Status>,
+    raft: OnceLock<Host>,
     machine: Arc<dyn StateMachine>,
-    directory: PathBuf,
-    group: u64,
+    config: Config,
 }
 #[derive(Clone)]
 pub struct LocalHost(Arc<Inner>);
-pub(crate) fn open_log(
-    config: &LocalConfig,
-    placement: &crate::JournalPlacement,
-) -> Result<RocksLog, String> {
-    open_bound(config, placement, None)
-        .map(|(log, _)| log)
-        .map_err(|e| e.to_string())
-}
-pub(crate) fn open_bound(
-    config: &LocalConfig,
-    placement: &crate::JournalPlacement,
-    binding: Option<crate::JournalBinding>,
-) -> std::io::Result<(RocksLog, Option<crate::snapshot::Image>)> {
-    let (binding, verified) = crate::JournalBinding::split(binding);
-    let log = RocksLog::open_bound(
-        &config.directory,
-        config.create,
-        config.sync_writes,
-        placement,
-        binding,
-        |_| Ok(authority(config)),
-    )?;
-    let checked = match verified {
-        Some(checked) => checked,
-        None => crate::inspection::Verified::read(
-            &config.directory,
-            config.group,
-            &log.journal.state,
-            None,
-        )?,
-    };
-    Ok((log, checked.image))
-}
-pub(crate) fn authority(config: &LocalConfig) -> (Identity, Vec<u8>) {
-    let id = Identity {
-        site: 0,
-        partition: config.group as u32,
-        fingerprint: config.group,
-        format: 0x524c_0001,
-    };
-    let mut authority = format!("local-log/1\ngroup={}\n", config.group);
-    if config.initial_state != [0; 32] {
-        authority.push_str(&format!("initial_state={:02x?}\n", config.initial_state));
-    }
-    (id, authority.into_bytes())
-}
+
 impl LocalHost {
     pub fn start(config: LocalConfig, machine: Arc<dyn StateMachine>) -> Result<Self, HostError> {
         Self::start_with_placement(config, machine, &crate::JournalPlacement::Local)
@@ -94,112 +65,184 @@ impl LocalHost {
         placement: &crate::JournalPlacement,
         binding: Option<crate::JournalBinding>,
     ) -> Result<Self, HostError> {
-        let storage = HostError::Storage;
-        let (mut disk, image) = open_bound(&config, placement, binding)?;
-        let mut applied = machine.recovery_position()?;
-        if disk.journal.sequence == 0 {
-            if applied != Position::default() {
-                return Err(HostError::Corruption("applied data exists without its local command log; restore data and log together".into()));
-            }
-            disk.journal
-                .persist(Record {
-                    hard: Some(Hard {
-                        term: 1,
-                        vote: u16::MAX,
-                        commit: 1,
-                    }),
-                    replace_from: Some(1),
-                    entries: vec![(1, encode_command(None))],
-                    ..Record::default()
-                })
-                .map_err(storage)?;
-        }
-        let state = &disk.journal.state;
-        let mut retained_generation = None;
-        if let Some(image) = image {
-            let expected = image.reference.position;
-            retained_generation = Some(image.reference.generation.clone());
-            if applied.index <= expected.index {
-                machine.restore_checkpoint(&image.directory, expected)?;
-                applied = machine.recovery_position()?;
-                if applied != expected {
-                    return Err(HostError::Corruption(
-                        "local checkpoint publication mismatch".into(),
-                    ));
-                }
-            }
-        } else if state.snap_index != 0 {
-            return Err(HostError::Corruption(
-                "local snapshot has no application checkpoint".into(),
-            ));
-        }
-        if state.hard.term != 1
-            || state.hard.commit != state.last()
-            || applied.index < state.snap_index
-            || applied.index > state.hard.commit
-            || (applied.index == 0 && applied.term != 0)
-            || (applied.index > 0 && applied.term != 1)
+        Self::start_singleton(config.as_raft(), machine, placement, binding)
+    }
+
+    /// Allocate or recover the founding voter. The caller can supply its pair
+    /// of addresses at creation, or on any later open while it is alone.
+    pub fn start_singleton(
+        mut cfg: Config,
+        machine: Arc<dyn StateMachine>,
+        placement: &crate::JournalPlacement,
+        binding: Option<crate::JournalBinding>,
+    ) -> Result<Self, HostError> {
+        if cfg.group != 0 || cfg.namespace.is_none() || cfg.peers.len() != 1
+            || cfg.peers[0].id != cfg.node
         {
-            return Err(HostError::Corruption(
-                "local applied prefix disagrees with committed authority".into(),
-            ));
+            return Err(HostError::Unavailable("expected a single founding voter".into()));
         }
-        for index in applied.index + 1..=state.hard.commit {
-            let position = Position { index, term: 1 };
-            let command = decode_command(&state.entries[(index - state.snap_index - 1) as usize].1)
-                .map_err(HostError::Corruption)?;
-            machine.apply_ordered(position, crate::OrderedEntry::local(command))?;
-            if machine.recovery_position()? != position {
-                return Err(HostError::Corruption(
-                    "local application did not advance its prefix".into(),
-                ));
+        let mut opened = Opened::open(&cfg, placement, binding)?;
+        cfg.group = opened.checked.header.group;
+        cfg.create = false;
+        let node = cfg.node;
+        opened.checked.membership.check_open(node).map_err(HostError::Unavailable)?;
+        if opened.log.journal.sequence == 0 && opened.checked.membership.original(node) {
+            if machine.recovery_position()? != Position::default() {
+                return Err(HostError::Corruption("applied data exists without its command log".into()));
             }
-            applied = position;
+            // A singleton has one vote and a quorum of one. Never reset this
+            // vote to the no-vote sentinel on a subsequent direct write.
+            opened.log.journal.persist(Record {
+                hard: Some(Hard { term: 1, vote: node, commit: 1 }),
+                replace_from: Some(1),
+                entries: vec![(1, encode_command(None))],
+                ..Record::default()
+            }).map_err(HostError::Storage)?;
         }
-        machine
-            .verify_recovered(applied)
-            .map_err(HostError::Corruption)?;
-        collect_artifacts(
-            &config.directory,
-            state.image.as_deref(),
-            retained_generation.as_deref(),
-        )
-        .map_err(storage)?;
-        let status = Status {
-            membership: Default::default(),
-            term: 1,
-            leader: Some(0),
-            is_leader: true,
-            committed: applied,
-            applied,
-            checkpoint: Position {
-                index: state.snap_index,
-                term: state.snap_term,
-            },
-            applied_bytes_since_checkpoint: state
-                .entries
-                .iter()
-                .map(|(_, bytes)| bytes.len().saturating_sub(1) as u64) // exclude command tag
-                .fold(0, u64::saturating_add),
-            durable_sequence: disk.journal.sequence,
-            failure: None,
+        opened.readdress(&cfg)?;
+        let membership = opened.checked.membership.clone();
+        let state = &opened.log.journal.state;
+        let p = opened.prefix();
+        let term = inspection::term(state, p.commit).ok_or_else(||
+            HostError::Corruption("missing committed entry".into()))?;
+        let raft = OnceLock::new();
+        let (direct, status) = if policy::direct(p, node, membership.unshared(node), term) {
+            let applied = opened.checked.replay(state, &*machine)?;
+            collect_artifacts(
+                &cfg.directory,
+                state.image.as_deref(),
+                opened.checked.image.as_ref().map(|i| i.reference.generation.as_str()),
+            ).map_err(HostError::Storage)?;
+            let status = Status {
+                group: cfg.group,
+                node,
+                membership,
+                term: p.term,
+                leader: Some(node),
+                is_leader: true,
+                committed: applied,
+                applied,
+                checkpoint: Position { index: state.snap_index, term: state.snap_term },
+                applied_bytes_since_checkpoint: state.entries.iter()
+                    .map(|(_, bytes)| bytes.len().saturating_sub(1) as u64)
+                    .fold(0, u64::saturating_add),
+                durable_sequence: opened.log.journal.sequence,
+                ..Status::default()
+            };
+            (Some(opened), status)
+        } else {
+            // Membership, not a process option, decides whether quorum is
+            // needed. In particular, removing all peers never undoes the add.
+            let owner = membership.peers().find(|p| p.id == node && !p.address.is_empty())
+                .ok_or_else(|| HostError::Unavailable("no active address for this Raft member".into()))?;
+            if cfg.advertised().is_none() {
+                cfg.listen = owner.address.clone();
+            }
+            cfg.endpoint = owner.endpoint.clone();
+            let host = crate::runtime::resume(cfg.clone(), machine.clone(), opened)?;
+            let status = host.status();
+            let _ = raft.set(host);
+            (None, status)
         };
         Ok(Self(Arc::new(Inner {
-            disk: Mutex::new(disk),
+            disk: Mutex::new(direct),
             status: RwLock::new(status),
+            raft,
             machine,
-            directory: config.directory,
-            group: config.group,
+            config: cfg,
         })))
     }
-    pub fn status(&self) -> Status {
-        self.0.status.read().clone()
+
+    pub fn raft(&self) -> Option<&Host> {
+        self.0.raft.get()
     }
+
+    pub fn status(&self) -> Status {
+        self.raft().map_or_else(|| self.0.status.read().clone(), Host::status)
+    }
+
+    /// Called with new application admission paused and existing permits
+    /// drained. A bind or validation error leaves direct ownership intact.
+    /// After commitment the only safe recovery path is the full driver.
+    pub fn add_first_learner(
+        &self,
+        expected_term: u64,
+        expected_index: u64,
+        listen: String,
+        endpoint: String,
+        learner: Peer,
+    ) -> Result<Host, HostError> {
+        let mut cfg = self.0.config.clone();
+        let status = self.status();
+        if self.raft().is_some() || !status.membership.unshared(cfg.node) {
+            return Err(HostError::NotLeader);
+        }
+        // Every address given to an open is saved. A server without one binds
+        // any port of the caller and publishes it in the same record.
+        let saved = status.membership.voters[0].address.clone();
+        if cfg.advertised().is_none() {
+            cfg.listen = if saved.is_empty() { listen } else { saved.clone() };
+        }
+        cfg.endpoint = endpoint;
+        let this = self.clone();
+        let result = crate::runtime::handoff(cfg, self.0.machine.clone(), move |cfg| {
+            let mut slot = this.0.disk.lock();
+            let opened = slot.as_mut().ok_or(HostError::NotLeader)?;
+            let status = this.status();
+            if !status.is_leader || status.failure.is_some() || status.membership.index != expected_index {
+                return Err(HostError::NotLeader);
+            }
+            let next = policy::handoff(
+                opened.prefix(), cfg.node, status.membership.unshared(cfg.node),
+                status.applied.index, status.applied.term, expected_term, raft_core::RAFT_INDEX_LIMIT - 2,
+            ).ok_or(HostError::NotLeader)?;
+            let address = if saved.is_empty() { cfg.listen.clone() } else { saved };
+            let owner = Peer { id: cfg.node, address, endpoint: cfg.endpoint.clone() };
+            let members = status.membership.first_learner(next.commit, owner, learner)
+                .map_err(HostError::Unavailable)?;
+            let position = Position { index: next.commit, term: next.term };
+            status.membership.successor(&members, position).map_err(HostError::Corruption)?;
+            let mut bytes = Vec::new();
+            crate::wire::CommandCodec.encode(&crate::wire::Command::Membership(members.clone()), &mut bytes);
+            crate::runtime::crash_point(cfg, "handoff.before-add");
+            let mut opened = slot.take().expect("direct writer holds the journal");
+            opened.log.journal.persist(Record {
+                hard: Some(Hard { term: next.term, vote: next.vote, commit: next.commit }),
+                replace_from: Some(next.commit),
+                entries: vec![(next.term, bytes)],
+                ..Record::default()
+            }).map_err(HostError::Storage)?;
+            crate::runtime::crash_point(cfg, "handoff.committed");
+            opened.checked.membership = members;
+            Ok(opened)
+        });
+        match result {
+            Ok(host) => {
+                self.0.raft.set(host.clone()).map_err(|_| HostError::Unknown)?;
+                Ok(host)
+            }
+            Err(error) => {
+                if self.0.disk.lock().is_none() && self.raft().is_none() {
+                    let mut status = self.0.status.write();
+                    status.is_leader = false;
+                    status.failure = Some(format!("Raft handoff requires recovery: {error}"));
+                    return Err(HostError::Unknown);
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Publish a complete application checkpoint before discarding log entries.
     /// The same checked image/reference format is used by the Raft host. An I/O
     /// error leaves authority uncertain and fences this host until recovery.
     pub fn checkpoint(&self) -> Result<Position, HostError> {
-        let mut disk = self.0.disk.lock();
+        if let Some(host) = self.raft() {
+            return host.checkpoint();
+        }
+        let mut guard = self.0.disk.lock();
+        let opened = guard.as_mut().ok_or(HostError::NotLeader)?;
+        let disk = &mut opened.log;
         let status = self.status();
         if status.failure.is_some() || !status.is_leader {
             return Err(HostError::Unavailable(
@@ -211,12 +254,13 @@ impl LocalHost {
         }
         let result: Result<Position, String> = (|| {
             let image = crate::snapshot::create(
-                &self.0.directory,
-                self.0.group,
+                &self.0.config.directory,
+                self.0.config.group,
                 status.applied,
                 &*self.0.machine,
                 true, // A compacted prefix must have durable checkpoint files.
-                None,
+                &status.membership,
+                opened.checked.origin,
             )?;
             self.0
                 .machine
@@ -232,7 +276,7 @@ impl LocalHost {
             let fs = RealFs::with_sync_writes(true);
             let name = raft_store::images::write(
                 &fs,
-                &self.0.directory.join("images"),
+                &self.0.config.directory.join("images"),
                 status.applied.index,
                 status.applied.term,
                 &crate::wire::encode(&image.reference)?,
@@ -251,10 +295,11 @@ impl LocalHost {
             // Local logs have no outgoing snapshot streams. Only after the
             // new reference is durable may older or unpublished files go away.
             collect_artifacts(
-                &self.0.directory,
+                &self.0.config.directory,
                 Some(&name),
                 Some(&image.reference.generation),
             )?;
+            opened.checked.image = Some(image);
             Ok(status.applied)
         })();
         match result {
@@ -274,9 +319,15 @@ impl LocalHost {
     pub fn read_barrier(
         &self,
         expected_term: u64,
-        _timeout: Duration,
+        timeout: Duration,
     ) -> Result<Position, HostError> {
-        let _gate = self.0.disk.lock();
+        if let Some(host) = self.raft() {
+            return host.read_barrier(expected_term, timeout);
+        }
+        let gate = self.0.disk.lock();
+        if gate.is_none() {
+            return Err(HostError::NotLeader);
+        }
         let status = self.status();
         if status.failure.is_some() || !status.is_leader {
             return Err(HostError::Unavailable("local log unavailable".into()));
@@ -290,14 +341,18 @@ impl LocalHost {
         if bytes.len() > crate::MAX_COMMAND_BYTES {
             return Err(AdmissionError::TooLarge);
         }
-        let mut disk = self.0.disk.lock();
+        if let Some(host) = self.raft() {
+            return host.propose(expected_term, bytes);
+        }
+        let mut guard = self.0.disk.lock();
+        let disk = &mut guard.as_mut().ok_or_else(|| AdmissionError::Unavailable("Raft handoff".into()))?.log;
         let status = self.status();
         if let Some(failure) = status.failure {
             return Err(AdmissionError::Unavailable(failure));
         }
-        if !status.is_leader || expected_term != 1 {
+        if !status.is_leader || expected_term != status.term {
             return Err(AdmissionError::NotLeader {
-                term: 1,
+                term: status.term,
                 leader: None,
             });
         }
@@ -306,16 +361,17 @@ impl LocalHost {
             .state
             .last()
             .checked_add(1)
+            .filter(|i| *i < raft_core::RAFT_INDEX_LIMIT - 1)
             .ok_or_else(|| AdmissionError::Unavailable("local log exhausted".into()))?;
-        let position = Position { index, term: 1 };
+        let position = Position { index, term: status.term };
         if let Err(error) = disk.journal.persist(Record {
             hard: Some(Hard {
-                term: 1,
-                vote: u16::MAX,
+                term: status.term,
+                vote: disk.journal.state.hard.vote,
                 commit: index,
             }),
             replace_from: Some(index),
-            entries: vec![(1, encode_command(Some(&bytes)))],
+            entries: vec![(status.term, encode_command(Some(&bytes)))],
             ..Record::default()
         }) {
             self.0.status.write().failure = Some(error);
@@ -358,6 +414,9 @@ impl LocalHost {
         Ok(proposal)
     }
     pub fn shutdown(&self) {
+        if let Some(host) = self.raft() {
+            return host.shutdown();
+        }
         let _gate = self.0.disk.lock();
         let mut status = self.0.status.write();
         status.is_leader = false;

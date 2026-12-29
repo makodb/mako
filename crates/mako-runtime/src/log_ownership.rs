@@ -25,6 +25,7 @@ pub(super) fn host_error(error: raft_host::HostError) -> Error {
         raft_host::HostError::Corruption(reason) => corrupt(reason),
         raft_host::HostError::Busy(reason) => Error::new(ErrorCode::Busy, reason),
         raft_host::HostError::Storage(reason) => storage(reason),
+        raft_host::HostError::Unavailable(reason) => Error::new(ErrorCode::Invalid, reason),
         _ => storage(error),
     }
 }
@@ -95,7 +96,7 @@ impl Head {
         let application = data
             .metadata(&[0])
             .map_err(data_error)?
-            .map(|v| wire::decode::<application::Position>(&v))
+            .map(|v| application::decode_head(&v))
             .transpose()
             .map_err(corrupt)?
             .unwrap_or_default();
@@ -143,6 +144,9 @@ impl Head {
                 // and publish_checkpoint will not install a private copy.
                 let selected = selected.filter(|_| self.position.index < p.index);
                 let image = checkpoint(path, owner, sync, p, identity, selected)?;
+                if image.initial_state_id().map_err(data_error)? != journal.initial_state() {
+                    return Err(corrupt("journal checkpoint baseline mismatch"));
+                }
                 Ok(move |index| receipt(&image, index))
             },
             journal_error,
@@ -213,6 +217,10 @@ pub(crate) struct Open {
     pub journal: Option<JournalInspection>,
 }
 
+pub(super) fn joining(mode: &Mode) -> bool {
+    matches!(mode, Mode::Raft(c) if !c.peers.iter().any(|p| p.id == c.node))
+}
+
 pub(crate) fn inspect(
     mode: &mut Mode,
     placement: &JournalPlacement,
@@ -232,6 +240,9 @@ pub(crate) fn inspect(
             return Err(corrupt(
                 "journal authority has no matching Mako data; restore data and log together",
             ));
+        }
+        if joining(mode) && path.join("CURRENT").try_exists().map_err(storage)? {
+            return Err(Error::new(ErrorCode::Invalid, "new learner cannot adopt existing rows"));
         }
         return Ok(Open::default());
     }
@@ -294,6 +305,9 @@ pub(super) fn bind(
     if !root.try_exists().map_err(storage)? {
         if p != Default::default() {
             return Err(corrupt("applied data without its journal"));
+        }
+        if joining(mode) && application.initial_state_id().map_err(engine)? != [0; 32] {
+            return Err(Error::new(ErrorCode::Invalid, "new learner must start empty"));
         }
         return Ok(JournalBinding::fresh(id.to_vec()));
     }

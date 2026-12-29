@@ -146,10 +146,19 @@ fn existing_topologies_and_raft_fragments_translate_to_reviewable_native_configu
         "--data-dir".into(),
         data.to_str().unwrap().into(),
         "--create".into(),
+        "--raft-group=9876543210123456789".into(),
         "--runtime=4".into(),
         "-C5".into(),
         "-Y50".into(),
     ];
+    let assigned = |a: &String| a.starts_with("--raft-group");
+    for id in [None, Some("--raft-group=0"), Some("--raft-group=18446744073709551615")] {
+        let mut changed = arguments.clone();
+        changed.retain(|a| !assigned(a));
+        changed.extend(id.map(String::from));
+        let error = Args::parse(changed).unwrap().load().map(|_| ()).unwrap_err();
+        assert!(error.to_string().contains("--raft-group"), "{error}");
+    }
     let (file, notices) = Args::parse(arguments).unwrap().load().unwrap();
     let (nodes, settings) = file.into_parts().unwrap();
     assert_eq!(nodes.len(), 1);
@@ -157,7 +166,9 @@ fn existing_topologies_and_raft_fragments_translate_to_reviewable_native_configu
     assert_eq!((node.owner, node.nodes, node.workers), (1, 2, 2));
     assert_eq!(node.listen, "127.0.0.1:32100");
     let raft = node.replication.as_ref().unwrap();
-    assert_eq!((raft.group, raft.id, raft.peers.len()), (2, 2, 3));
+    assert_eq!((raft.group, raft.id, raft.peers.len()), (9876543210123456790, 2, 3));
+    assert_eq!(node.replica_groups[&0].group, 9876543210123456789);
+    assert_eq!(node.replica_groups[&1].group, raft.group);
     assert_eq!(raft.listen, "127.0.0.1:56101");
     assert_eq!(raft.peers[0].address, "127.0.0.1:56001");
     assert_eq!(raft.directory, data.join("replica-1/shard-1"));

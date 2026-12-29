@@ -130,6 +130,8 @@ pub struct ReplicaStatus {
     pub leader: bool,
     pub term: u64,
     pub healthy: bool,
+    /// Why this replica makes no progress, if it knows.
+    pub stalled: Option<String>,
     pub durable_receipts: bool,
 }
 impl GatewayReceipt {

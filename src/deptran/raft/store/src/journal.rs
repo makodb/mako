@@ -1,6 +1,6 @@
 //! Shared local and replicated log format. A durable atomic batch saves entries,
 //! hard state and sequence together. Authority is an exact, immutable identity;
-//! opening local data as a Raft replica (or conversely) is never implicit.
+//! the ordering driver is independent of that immutable identity.
 use crate::{
     base::{self, Base, Op},
     Hard, Identity, Record, SavedState,
@@ -43,7 +43,7 @@ pub fn decode_command(bytes: &[u8]) -> Result<Option<&[u8]>, String> {
 }
 
 /// Storage recognizes the internal configuration tag without interpreting Raft.
-/// Local application decoders still reject it, preventing silent conversion.
+/// The host decodes this tag and validates the configuration history.
 pub fn validate_command(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() > MAX_PAYLOAD + 1 { return Err("log command exceeds limit".into()); }
     match bytes.split_first() {

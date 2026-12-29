@@ -137,7 +137,14 @@ def main():
                 listener.bind((host, int(port)))
                 reservations[key] = listener
         addresses = {key: f"127.0.0.1:{value.getsockname()[1]}" for key, value in reservations.items()}
-        groups = {owner: dict(group=owner + 1, endpoints=[addresses[owner, replica, "app"] for replica in range(args.replicas)])
+        # Every replica of a shard needs the same random group ID, also on reopen.
+        ids_path = directory / "groups.json"
+        if args.replicas > 1 and create:
+            ids = [random.SystemRandom().randrange(1, 1 << 64) for _ in range(args.shards)]
+            ids_path.write_text(json.dumps(ids) + "\n")
+        elif args.replicas > 1:
+            ids = json.loads(ids_path.read_text())
+        groups = {owner: dict(group=ids[owner], endpoints=[addresses[owner, replica, "app"] for replica in range(args.replicas)])
                   for owner in range(args.shards)} if args.replicas > 1 else {}
         if create:
             topology_path.write_text(json.dumps([dict(key=list(key), address=value) for key, value in addresses.items()], indent=2) + "\n")
@@ -179,9 +186,9 @@ def main():
                 if args.engine == "rocksdb":
                     node["engine"] = dict(kind="rocksdb", directory=str(data / "data"))
                 if args.replicas > 1:
-                    node["replication"] = dict(group=owner + 1, id=replica + 1,
+                    node["replication"] = dict(group=ids[owner], id=replica + 1,
                         listen=addresses[owner, replica, "raft"], directory=str(data), create=create,
-                        peers=[dict(id=peer + 1, address=addresses[owner, peer, "raft"]) for peer in range(args.replicas)])
+                        peers=[dict(id=peer + 1, address=addresses[owner, peer, "raft"], endpoint=addresses[owner, peer, "app"]) for peer in range(args.replicas)])
                 elif not args.volatile:
                     node["persistence"] = dict(directory=str(data), create=create)
                 else:

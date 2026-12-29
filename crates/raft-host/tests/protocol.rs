@@ -33,6 +33,26 @@ fn change(host: &Host, request: MembershipChange) -> raft_host::Proposal {
 }
 
 #[test]
+fn a_listener_behind_a_port_mapping_survives_restart() {
+    let root = Directory::new();
+    // TEST-NET-1 is never a local address, so binding it must fail.
+    let advertised = Peer {
+        id: 1,
+        address: "192.0.2.1:7000".into(),
+        endpoint: String::new(),
+    };
+    let machine = Machine::open(root.0.join("app-1"));
+    for create in [true, false] {
+        let mut cfg = config(&root.0, 611, 1, std::slice::from_ref(&advertised), create);
+        cfg.listen = "127.0.0.1:0".into();
+        let host = Host::start(cfg, machine.clone()).unwrap();
+        until(|| host.status().is_leader);
+        assert_eq!(host.status().membership.voters, std::slice::from_ref(&advertised));
+        host.shutdown();
+    }
+}
+
+#[test]
 fn live_membership_growth_shrink_snapshot_and_restart() {
     let root = Directory::new();
     let all = peers(4);
@@ -690,6 +710,7 @@ fn peers(n: u16) -> Vec<Peer> {
         .map(|(i, l)| Peer {
             id: i as u16 + 1,
             address: l.local_addr().unwrap().to_string(),
+            endpoint: String::new(),
         })
         .collect()
 }
@@ -1442,6 +1463,7 @@ fn snapshot_process() {
         .map(|(i, address)| Peer {
             id: i as u16 + 1,
             address: address.to_owned(),
+            endpoint: String::new(),
         })
         .collect::<Vec<_>>();
     let machine = Machine::open(root.join("app-3"));
@@ -1552,6 +1574,58 @@ fn interrupted_snapshot_stage_authority_and_generation_publication_recover() {
             host.shutdown();
         }
     }
+}
+
+#[test]
+fn a_lone_founder_moves_before_and_after_a_checkpoint_and_keeps_the_direct_writer() {
+    use raft_host::{JournalPlacement, LocalHost};
+    let root = Directory::new();
+    let machine = Machine::open(root.0.join("rows"));
+    // TEST-NET-1 is never a local address. The listener stays the caller's.
+    let at = |port: u16| Peer { id: 1, address: format!("192.0.2.1:{port}"), endpoint: format!("192.0.2.1:{}", port + 1) };
+    let open = |address: Option<Peer>, create| {
+        let blank = Peer { id: 1, address: String::new(), endpoint: String::new() };
+        let mut cfg = config(&root.0, 0, 1, &[address.unwrap_or(blank)], create);
+        cfg.namespace = Some(5);
+        cfg.listen = "127.0.0.1:0".into();
+        LocalHost::start_singleton(cfg, machine.clone(), &JournalPlacement::Local, None).unwrap()
+    };
+    let write = |host: &LocalHost, bytes: &[u8]| {
+        assert!(host.raft().is_none(), "one server alone needs no Raft driver");
+        let done = host.propose(host.status().term, bytes.to_vec()).unwrap();
+        assert_eq!(done.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    };
+    let host = open(Some(at(7000)), true);
+    write(&host, b"a");
+    host.checkpoint().unwrap();
+    write(&host, b"b");
+    let group = host.status().group;
+    drop(host);
+    let host = open(Some(at(7100)), false);
+    let moved = host.status();
+    assert_eq!((moved.group, &moved.membership.voters[..]), (group, &[at(7100)][..]));
+    assert_eq!((moved.term, moved.membership.index), (2, moved.applied.index));
+    write(&host, b"c");
+    drop(host);
+    let host = open(None, false);
+    assert_eq!(host.status().membership, moved.membership);
+    host.checkpoint().unwrap();
+    write(&host, b"d");
+    drop(host);
+    let host = open(Some(at(7100)), false);
+    assert_eq!(host.status().membership, moved.membership);
+    assert_eq!(host.status().checkpoint.index, moved.applied.index + 1);
+    // The first learner is told the saved pair, although the listener differs.
+    let learner = Peer { id: 2, address: "192.0.2.2:7000".into(), endpoint: "192.0.2.2:7001".into() };
+    let s = host.status();
+    let raft = host.add_first_learner(s.term, s.membership.index, "127.0.0.1:0".into(), at(7100).endpoint, learner.clone()).unwrap();
+    assert_eq!(raft.status().membership.voters, [at(7100)]);
+    drop(raft);
+    drop(host);
+    let host = open(Some(at(7100)), false);
+    until(|| host.status().is_leader);
+    assert_eq!(host.status().membership.learners, [learner]);
+    assert_eq!(machine.bytes(), b"abcd");
 }
 
 #[test]

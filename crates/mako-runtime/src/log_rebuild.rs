@@ -44,7 +44,7 @@ impl Source {
                 directory: c.directory.clone(),
             },
             Mode::Raft(c) => Self {
-                group: c.group,
+                group: c.namespace.unwrap_or(c.group),
                 replica: Some(c.node),
                 directory: c.directory.clone(),
             },
@@ -188,25 +188,19 @@ impl<C: Into<Mode>> Log<C> {
 }
 
 fn mode(config: &Config, seed: [u8; 32]) -> Result<Mode> {
-    match (&config.persistence, &config.replication) {
-        (Some(c), None) if c.sync_writes => Ok(Mode::Local(raft_host::LocalConfig {
-            directory: c.directory.join("log"),
-            group: u64::from(config.owner),
-            create: false,
-            initial_state: seed,
-            sync_writes: true,
-        })),
-        (None, Some(c)) if c.sync_writes => Ok(Mode::Raft(raft_host::Config {
-            directory: c.directory.join("log"),
-            group: c.group,
-            node: c.id,
-            create: false,
-            initial_state: seed,
-            sync_writes: true,
-            ..Default::default()
-        })),
-        _ => Err(storage("rebuild requires exactly one synchronous journal")),
+    let mut mode = config.log_mode()?;
+    match &mut mode {
+        Mode::Local(c) if c.sync_writes => {
+            c.create = false;
+            c.initial_state = seed;
+        }
+        Mode::Raft(c) if c.sync_writes => {
+            c.create = false;
+            c.initial_state = seed;
+        }
+        _ => return Err(storage("rebuild requires exactly one synchronous journal")),
     }
+    Ok(mode)
 }
 
 fn open_log(

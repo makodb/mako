@@ -42,6 +42,7 @@ impl Group {
         self.peers.clear();
         self.snapshot_peers.clear();
         self.snapshot_sending.clear();
+        self.peer_errors.retain(|id, _| self.membership.peers().any(|p| p.id == *id));
         self.learners
             .retain(|id, _| self.membership.learners.iter().any(|p| p.id == *id));
         for peer in self.membership.peers().filter(|p| p.id != self.cfg.node) {
@@ -66,6 +67,7 @@ impl Group {
             self.learners
                 .entry(peer.id)
                 .or_insert(LearnerProgress {
+                    needs_image: false,
                     next: self.core.raft_log_.last_index() + 1,
                     matched: 0,
                     term: 0,
@@ -176,6 +178,7 @@ impl Group {
                         request: Request::Append {
                             term: notice.term,
                             previous,
+                            fingerprint: self.disk.cumulative_fingerprint(previous),
                             commit: notice.commit,
                             batch: Batch(Vec::new()),
                         },
@@ -222,6 +225,7 @@ impl Group {
         let term = self.core.current_term_;
         let last = self.core.raft_log_.last_index();
         let mut jobs = Vec::new();
+        let mut capture = false;
         for (&peer, progress) in &mut self.learners {
             if peer == self.cfg.node {
                 continue;
@@ -236,19 +240,30 @@ impl Group {
                 continue;
             }
             let next = progress.next.min(last + 1);
-            if next < self.core.raft_log_.base() {
+            if progress.needs_image && self.image.as_ref().is_none_or(|image|
+                    image.reference.position.index < self.membership.index) {
+                // An empty learner must see its committed add in the image.
+                // Coalesce simultaneous joins, and let application reach that
+                // cut before scheduling capture. An offline peer cannot force it.
+                capture = true;
+                continue;
+            }
+            if progress.needs_image || next < self.core.raft_log_.base() {
                 if let Some(image) = self.image.clone() {
                     progress.inflight = true;
                     jobs.push((
                         peer,
                         Job::Snapshot {
-                            term,
                             tag: Tag::LearnerSnapshot {
                                 peer,
                                 term,
                                 position: image.reference.position,
                             },
-                            image,
+                            offer: transport::SnapshotOffer {
+                                term,
+                                fingerprint: self.disk.cumulative_fingerprint(image.reference.position),
+                                image,
+                            },
                         },
                     ));
                 }
@@ -260,22 +275,28 @@ impl Group {
                 continue;
             };
             let end = batch.previous + batch.entries.len() as u64;
+            let previous = Position { index: batch.previous, term: batch.previous_term };
             progress.inflight = true;
             jobs.push((
                 peer,
                 Job::Rpc {
                     request: Request::Append {
                         term: batch.term,
-                        previous: Position {
-                            index: batch.previous,
-                            term: batch.previous_term,
-                        },
+                        previous,
+                        fingerprint: self.disk.cumulative_fingerprint(previous),
                         commit: batch.commit,
                         batch: Batch(batch.entries),
                     },
                     tag: Tag::LearnerAppend { peer, term, end },
                 },
             ));
+        }
+        if capture && self.applied.index >= self.membership.index
+            && !self.creating && !self.maintenance && !self.paused() && self.checkpoint_waiter.is_none()
+        {
+            // The same path as an explicit checkpoint, including the fatal
+            // error and crash contracts. No caller is waiting on this reply.
+            self.checkpoint_waiter = Some(mpsc::sync_channel(1).0);
         }
         for (peer, job) in jobs {
             self.send(peer, job);
@@ -297,6 +318,11 @@ impl Group {
             return;
         }
         progress.inflight = false;
+        if matches!(result, Ok(Response::NeedsSnapshot)) {
+            progress.needs_image = true;
+            progress.matched = 0;
+            return;
+        }
         let (reply_term, accepted) = match result {
             Ok(Response::Append { term: reply_term, accepted, .. }) if !snapshot => (reply_term, accepted),
             Ok(Response::Snapshot { term: reply_term, accepted }) if snapshot => (reply_term, accepted),
@@ -305,6 +331,7 @@ impl Group {
         };
         if policy::learner_reply(self.core.is_leader_, term, self.core.current_term_,
             reply_term, accepted, end, self.core.raft_log_.last_index()) {
+            progress.needs_image = false;
             progress.matched = progress.matched.max(end);
             progress.next = progress.matched + 1;
         } else if !snapshot {

@@ -150,6 +150,7 @@ impl Peers {
                 .map(|(id, endpoint)| raft_host::Peer {
                     id: id as u16,
                     address: endpoint.clone(),
+                    endpoint: String::new(),
                 })
                 .collect(),
             listen: self.endpoints[self.local as usize].clone(),

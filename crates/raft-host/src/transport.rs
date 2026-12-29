@@ -142,10 +142,16 @@ pub(crate) enum Tag {
         term: u64,
     },
 }
+pub(crate) struct SnapshotOffer {
+    pub image: Image,
+    pub term: u64,
+    pub fingerprint: Option<[u8; 32]>,
+}
+
 pub(crate) enum Job {
     Inspect(mpsc::Sender<crate::PeerStatus>),
     Rpc { request: WireRequest, tag: Tag },
-    Snapshot { image: Image, tag: Tag, term: u64 },
+    Snapshot { offer: SnapshotOffer, tag: Tag },
 }
 pub(crate) fn peer_thread(
     config: Config,
@@ -182,16 +188,16 @@ pub(crate) fn peer_thread(
                 } else if connected {
                     match job {
                         Job::Inspect(_) => {
-                            call(&client, &config, WireRequest::Inspect, &isolation, membership_index)
+                            call(&client, &config, peer.id, WireRequest::Inspect, &isolation, membership_index)
                         }
                         Job::Rpc { request, .. } => {
-                            call(&client, &config, request, &isolation, membership_index)
+                            call(&client, &config, peer.id, request, &isolation, membership_index)
                         }
-                        Job::Snapshot { image, term, .. } => send_snapshot(
+                        Job::Snapshot { offer, .. } => send_snapshot(
                             &client,
                             &config,
-                            image,
-                            term,
+                            peer.id,
+                            offer,
                             &isolation,
                             membership_index,
                         ),
@@ -214,7 +220,7 @@ pub(crate) fn peer_thread(
                 }
                 if let Some(tag) = tag {
                     if tx
-                        .send(Message::Network(membership_index, tag, result))
+                        .send(Message::Network(membership_index, peer.id, tag, result))
                         .is_err()
                     {
                         break;
@@ -233,6 +239,7 @@ pub(crate) fn peer_thread(
 fn call(
     client: &Arc<Client>,
     cfg: &Config,
+    recipient: u16,
     request: WireRequest,
     isolation: &crate::Isolation,
     membership_index: u64,
@@ -257,6 +264,7 @@ fn call(
         group: cfg.group,
         initial_state: cfg.initial_state,
         sender: cfg.node,
+        recipient,
         membership_index,
         request,
     })?;
@@ -291,19 +299,22 @@ fn call(
 fn send_snapshot(
     client: &Arc<Client>,
     cfg: &Config,
-    image: Image,
-    term: u64,
+    recipient: u16,
+    offer: SnapshotOffer,
     isolation: &crate::Isolation,
     membership_index: u64,
 ) -> Result<Response, String> {
+    let SnapshotOffer { image, term, fingerprint } = offer;
     let position = image.reference.position;
     let begin = call(
         client,
         cfg,
+        recipient,
         WireRequest::SnapshotBegin {
             term,
             position,
             digest: image.reference.digest,
+            fingerprint,
         },
         isolation,
         membership_index,
@@ -331,6 +342,7 @@ fn send_snapshot(
                 let reply = call(
                     client,
                     cfg,
+                    recipient,
                     WireRequest::SnapshotChunk {
                         term,
                         position,
@@ -369,6 +381,7 @@ fn send_snapshot(
     call(
         client,
         cfg,
+        recipient,
         WireRequest::SnapshotFinish { term, position },
         isolation,
         membership_index,

@@ -21,6 +21,7 @@ pub(crate) struct FileEntry {
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Manifest {
     pub group: u64,
+    pub initial_state: [u8; 32],
     pub position: Position,
     pub files: Vec<FileEntry>,
 }
@@ -129,7 +130,8 @@ pub(crate) fn create(
     position: Position,
     machine: &dyn StateMachine,
     sync_writes: bool,
-    membership: Option<&Membership>,
+    membership: &Membership,
+    initial_state: [u8; 32],
 ) -> Result<Image, String> {
     let checkpoints = root.join("checkpoints");
     fs::create_dir_all(&checkpoints).map_err(err)?;
@@ -154,7 +156,7 @@ pub(crate) fn create(
         return Err("checkpoint generation already exists".into());
     }
     machine.create_checkpoint(&directory, position)?;
-    if let Some(membership) = membership {
+    {
         let mut membership_file = OpenOptions::new()
             .create_new(true)
             .write(true)
@@ -169,6 +171,7 @@ pub(crate) fn create(
     files.sort_by(|a, b| a.name.cmp(&b.name));
     let manifest = Manifest {
         group,
+        initial_state,
         position,
         files,
     };
@@ -383,11 +386,22 @@ impl Incoming {
         }
         Ok(())
     }
-    pub fn finish(self, machine: &dyn StateMachine, sync_writes: bool) -> Result<Image, String> {
+    pub fn finish(
+        self, machine: &dyn StateMachine, sync_writes: bool,
+        authorize: impl FnOnce(&Manifest, &Membership) -> bool,
+    ) -> Result<Option<Image>, String> {
         // Files remain private and have one writer. Hashing each received
         // chunk avoids a second whole-checkpoint read on the staging RPC.
         // Recovery independently hashes each persisted image under the journal lease.
         self.validate_received()?;
+        let manifest = self.image.manifest()?;
+        let members = self.image.read_membership(&manifest).map_err(err)?;
+        // No call into the application (including private generation
+        // staging) is allowed before validating the committed directory.
+        if !authorize(&manifest, &members) {
+            fs::remove_dir_all(&self.image.directory).map_err(err)?;
+            return Ok(None);
+        }
         if sync_writes {
             sync_tree(&self.image.directory)?;
             sync_dir(
@@ -397,8 +411,9 @@ impl Incoming {
                     .ok_or("missing checkpoint root")?,
             )?;
         }
+        machine.validate_origin(&self.image.directory, self.image.reference.position, manifest.initial_state)?;
         machine.validate_checkpoint(&self.image.directory, self.image.reference.position)?;
-        Ok(self.image)
+        Ok(Some(self.image))
     }
 }
 /// Send one file with a fixed memory bound, even when it exceeds the RPC frame
@@ -517,6 +532,7 @@ mod tests {
         };
         let manifest = Manifest {
             group: 1u64 << 50,
+            initial_state: [0; 32],
             position,
             files: vec![FileEntry {
                 name: "table.sst".into(),

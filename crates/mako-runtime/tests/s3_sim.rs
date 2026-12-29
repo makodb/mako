@@ -41,10 +41,12 @@ fn config(root: &Path, raft: bool) -> Config {
         cfg.replication = Some(node::ReplicaConfig {
             group: 77,
             id: 7,
+            address: None,
             listen: listen.clone(),
             peers: vec![node::ReplicaPeer {
                 id: 7,
                 address: listen,
+                endpoint: String::new(),
             }],
             directory: cfg.persistence.take().unwrap().directory,
             create: true,
