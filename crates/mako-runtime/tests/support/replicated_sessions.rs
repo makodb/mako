@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(feature = "test-hooks")]
+use std::sync::mpsc;
 #[path = "session_vote.rs"]
 mod vote;
 use sto_core::{
@@ -76,6 +78,41 @@ impl Cluster {
         self.replicas[old] = Some(self.open(old, false));
         self.compare();
     }
+
+    /// Keep the old thread paused until its replica has actually applied a
+    /// transaction from the new leader. A Raft no-op alone cannot hit the fence.
+    #[cfg(feature = "test-hooks")]
+    fn replace_and_apply(&self, old: &ReplicatedLog, record: Record) {
+        self.compare();
+        let host = old.host().unwrap();
+        let before = host.status();
+        assert!(before.is_leader);
+        host.set_isolated(true);
+        let mut target = before.applied;
+        wait(|| {
+            let Some(next) = self.replicas.iter().flatten().find(|other| {
+                let s = other.log.host().unwrap().status();
+                s.node != before.node && s.term > before.term && s.is_leader
+            }) else {
+                return false;
+            };
+            match next.log.apply(&record) {
+                Ok(_) => {
+                    target = next.log.host().unwrap().status().applied;
+                    true
+                }
+                Err(e) if matches!(e.code, ErrorCode::RouteChanged | ErrorCode::Unknown) => false,
+                Err(e) => panic!("replacement record: {e}"),
+            }
+        });
+        assert!(target.term > before.term && target.index > before.applied.index);
+        host.set_isolated(false);
+        wait(|| {
+            old.health().unwrap();
+            host.status().applied.index >= target.index
+        });
+        self.compare();
+    }
 }
 
 /// A transaction which some coordinator registers directly.
@@ -100,6 +137,235 @@ fn foreign(session: SessionKey) -> Transaction {
             lease: 1,
         }],
     }
+}
+
+#[cfg(feature = "test-hooks")]
+fn saved_gateway_begin(cluster: &Cluster) -> (SessionKey, GatewayReceipt) {
+    use mako_sharding::gateway as core;
+    let sessions = cluster.sessions();
+    let key = sessions.open(SessionKind::Gateway).unwrap();
+    let reply = GatewayReceipt {
+        request: GatewayRequest {
+            client: key.id,
+            sequence: 1,
+            session: 0,
+            kind: core::BEGIN,
+            target: None,
+            key: Vec::new(),
+            value: Vec::new(),
+            forwarded: false,
+        },
+        response: GatewayResponse {
+            client: key.id,
+            sequence: 1,
+            snapshot_version: mako_sharding::types::NO_SNAPSHOT,
+            status: 0,
+            outcome: core::COMMITTED,
+            op_result: true,
+            value: Vec::new(),
+        },
+    };
+    sessions.respond(key.token, reply.clone(), 0, 1).unwrap();
+    (key, reply)
+}
+
+#[cfg(feature = "test-hooks")]
+fn pause_session(log: &ReplicatedLog) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (admitted, ready) = mpsc::channel();
+    let (resume, paused) = mpsc::channel();
+    log.after_next_session_admission(move || {
+        admitted.send(()).unwrap();
+        // Dropping the sender on a test failure releases the worker too.
+        let _ = paused.recv();
+    });
+    (ready, resume)
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn an_old_leader_can_apply_a_foreign_record_during_a_gateway_retry() {
+    use mako_runtime::{gateway, receiver::RunningShard};
+    let cluster = Cluster::new();
+    let (key, saved) = saved_gateway_begin(&cluster);
+    let tx = foreign(cluster.sessions().open(SessionKind::Client).unwrap());
+    let old = cluster.replicas[cluster.elected()].as_ref().unwrap();
+    let network = Arc::new(Network::default());
+    let server = RunningShard::start_with_gateway(
+        old.store.clone(),
+        network.clone(),
+        "127.0.0.1:0",
+        1,
+        1,
+        16,
+        gateway::Config {
+            schema: Replica::schema(),
+            endpoints: BTreeMap::new(),
+            replicas: BTreeMap::new(),
+            workers: 1,
+        },
+    )
+    .unwrap();
+    let retry = Message::NumberedGateway {
+        request: saved.request.clone(),
+        token: key.token,
+        acknowledged: 0,
+    };
+    std::thread::scope(|scope| {
+        let (ready, resume) = pause_session(&old.log);
+        let address = server.address();
+        let reply = scope.spawn(move || network.call(address, retry, Duration::from_secs(60)));
+        ready.recv_timeout(Duration::from_secs(20)).unwrap();
+        cluster.replace_and_apply(&old.log, Record::Begin(tx));
+        resume.send(()).unwrap();
+        match reply.join().unwrap().unwrap() {
+            Reply::Error(e) => assert_eq!(e.code, ErrorCode::RouteChanged),
+            other => panic!("old leader answered a retry: {other:?}"),
+        }
+    });
+    old.log.health().unwrap();
+    let sessions = cluster.sessions();
+    let permit = sessions.admit_session().unwrap();
+    let pin = sessions
+        .reserve(foreign(key).id, 0, SessionKind::Gateway, permit.authority().unwrap())
+        .unwrap();
+    assert_eq!(pin.reply, Some(saved));
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn an_old_leader_can_apply_a_foreign_record_during_orphan_completion() {
+    let cluster = Cluster::new();
+    let tx = foreign(cluster.sessions().open(SessionKind::Client).unwrap());
+    let old = cluster.leader();
+    old.apply(&Record::Begin(tx.clone())).unwrap();
+    old.apply(&Record::Decide {
+        transaction: tx.clone(),
+        outcome: Outcome::Abort,
+    })
+    .unwrap();
+    let (ready, resume) = pause_session(old);
+    let sessions = old.sessions().unwrap();
+    sessions
+        .configure(Limits {
+            idle_ms: 1,
+            ..Limits::default()
+        })
+        .unwrap();
+    ready.recv_timeout(Duration::from_secs(20)).unwrap();
+    // Only the paused timer should be trying to complete the abort.
+    sessions.configure(Limits::default()).unwrap();
+    cluster.replace_and_apply(
+        old,
+        Record::Complete {
+            transaction: tx.clone(),
+            outcome: Outcome::Abort,
+        },
+    );
+    resume.send(()).unwrap();
+    let saved = cluster.leader().lookup(tx.id).unwrap().unwrap();
+    assert_eq!(saved.participant.unwrap().outcome, Some(Outcome::Abort));
+    old.health().unwrap();
+    cluster.compare();
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn a_gateway_reservation_cannot_return_a_saved_group_reply_without_a_quorum() {
+    let cluster = Cluster::new();
+    let (key, reply) = saved_gateway_begin(&cluster);
+    cluster.compare();
+    let leader = cluster.leader();
+    let host = leader.host().unwrap();
+    let permit = leader.admit().unwrap();
+    let term = permit.authority().unwrap();
+    let retry = || {
+        leader
+            .sessions()
+            .unwrap()
+            .reserve(foreign(key).id, 0, SessionKind::Gateway, term)
+    };
+    assert_eq!(retry().unwrap().reply.as_ref(), Some(&reply));
+    // A previously valid term and local leader flag do not prove the
+    // caller can still read this answer.
+    host.set_isolated(true);
+    let result = retry();
+    drop(permit);
+    host.set_isolated(false);
+    assert_eq!(
+        result.err().expect("returned an isolated reply").code,
+        ErrorCode::RouteChanged
+    );
+}
+
+#[test]
+fn a_follower_cannot_answer_from_its_gateway_receipt_cache() {
+    use mako_sharding::gateway as core;
+    let mut cluster = Cluster::new();
+    let key = cluster.sessions().open(SessionKind::Gateway).unwrap();
+    let tx = foreign(key);
+    let request = GatewayRequest {
+        client: key.id,
+        sequence: 1,
+        session: 0,
+        kind: core::GET,
+        target: Some(target()),
+        key: b"cached".to_vec(),
+        value: Vec::new(),
+        forwarded: false,
+    };
+    let response = GatewayResponse {
+        client: key.id,
+        sequence: 1,
+        snapshot_version: mako_sharding::types::NO_SNAPSHOT,
+        status: 0,
+        outcome: core::COMMITTED,
+        op_result: true,
+        value: b"saved".to_vec(),
+    };
+    for record in [
+        Record::Begin(tx.clone()),
+        Record::Prepare {
+            transaction: tx.clone(),
+            rows: Vec::new(),
+            receipt: Some(GatewayReceipt {
+                request: request.clone(),
+                response: response.clone(),
+            }),
+        },
+        Record::Decide {
+            transaction: tx.clone(),
+            outcome: Outcome::Commit,
+        },
+        Record::Complete {
+            transaction: tx,
+            outcome: Outcome::Commit,
+        },
+    ] {
+        let replica = cluster.replicas[cluster.elected()].as_ref().unwrap();
+        vote::apply(&replica.store, &record);
+    }
+    cluster.compare();
+    let follower = cluster.replicas[(cluster.elected() + 1) % 3]
+        .as_ref()
+        .unwrap();
+    let public: &dyn CommitLog = &*follower.log;
+    assert_eq!(
+        public.gateway_receipt(&request).unwrap_err().code,
+        ErrorCode::RouteChanged
+    );
+    assert_eq!(
+        public.gateway_receipt_for(key, &request).unwrap_err().code,
+        ErrorCode::RouteChanged
+    );
+    assert_eq!(
+        cluster.leader().gateway_receipt_for(key, &request).unwrap(),
+        Some(response.clone())
+    );
+    cluster.rotate();
+    assert_eq!(
+        cluster.leader().gateway_receipt_for(key, &request).unwrap(),
+        Some(response)
+    );
 }
 
 #[test]
@@ -313,6 +579,107 @@ fn unknown_prepare_releases_its_bytes_only_after_durable_replacement() {
     assert_eq!(cluster.leader().lookup(tx.id).unwrap().unwrap().decision, Some(Outcome::Abort));
     participant.finish(false).unwrap();
     cluster.compare();
+}
+
+/// A replacement can close a completed session. On the old leader its worker
+/// might still hold the row. Apply must fence just as for a foreign record.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn a_foreign_close_cannot_retire_a_participant_which_still_owns_rows() {
+    let mut cluster = Cluster::new();
+    let key = cluster.sessions().open(SessionKind::Client).unwrap();
+    let old = cluster.elected();
+    {
+        let replica = cluster.replicas[old].as_ref().unwrap();
+        let log = &replica.log;
+        let host = log.host().unwrap();
+        let sessions = log.sessions().unwrap();
+        let permit = log.admit().unwrap();
+        let mut tx = foreign(key);
+        let request = sessions
+            .reserve(tx.id, 0, SessionKind::Client, permit.authority().unwrap())
+            .unwrap();
+        let pin = sessions.retain_participant(tx.id).unwrap();
+        let mut worker = replica.store.database.worker().unwrap();
+        let table = replica.store.table(target().access.table).unwrap();
+        let mut participant = worker.begin_participant(0).unwrap();
+        participant
+            .mutate(
+                &table.tree,
+                1,
+                mako_storage_api::Mutation::Put,
+                b"held",
+                b"value",
+                false,
+            )
+            .unwrap();
+        participant.lock().unwrap();
+        tx.commit_time = CommitTime::new(
+            participant.timestamp().unwrap(),
+            DistributedTerm::new(0).unwrap(),
+        );
+        log.apply(&Record::Begin(tx.clone())).unwrap();
+        participant.validate().unwrap();
+        let rows = participant
+            .prepared_rows_for(tx.id, tx.commit_time)
+            .unwrap();
+        log.apply(&Record::Prepare {
+            transaction: tx.clone(),
+            rows,
+            receipt: None,
+        })
+        .unwrap();
+        log.apply(&Record::Decide {
+            transaction: tx.clone(),
+            outcome: Outcome::Abort,
+        })
+        .unwrap();
+        log.apply(&Record::Complete {
+            transaction: tx,
+            outcome: Outcome::Abort,
+        })
+        .unwrap();
+        drop(request);
+        cluster.compare();
+        let before = host.status();
+        host.set_isolated(true);
+        let mut closed = before.applied.index;
+        wait(|| {
+            let Some(next) = cluster.replicas.iter().flatten().find(|other| {
+                let s = other.log.host().unwrap().status();
+                s.is_leader && s.term > before.term && s.node != before.node
+            }) else {
+                return false;
+            };
+            match next.log.sessions().unwrap().close(key) {
+                Ok(()) => (),
+                Err(e) if e.code == ErrorCode::SessionExpired => (),
+                Err(e) if matches!(e.code, ErrorCode::RouteChanged | ErrorCode::Unknown) => {
+                    return false
+                }
+                Err(e) => panic!("replacement close: {e}"),
+            }
+            closed = next.log.host().unwrap().status().applied.index;
+            true
+        });
+        host.set_isolated(false);
+        wait(|| log.health().is_err() || host.status().applied.index >= closed);
+        assert!(host.status().applied.index < closed);
+        assert!(log
+            .health()
+            .unwrap_err()
+            .message
+            .contains("active prepared transactions"));
+        participant.finish(false).unwrap();
+        drop((pin, permit));
+    }
+    drop(cluster.replicas[old].take());
+    cluster.replicas[old] = Some(cluster.open(old, false));
+    cluster.compare();
+    assert_eq!(
+        cluster.leader().lookup(foreign(key).id).unwrap_err().code,
+        ErrorCode::SessionExpired
+    );
 }
 
 /// Opening, expiring and answering hold nothing in memory that a new leader

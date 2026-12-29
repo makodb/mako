@@ -76,6 +76,13 @@ fn delete(mut key: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
 }
 
 impl Change {
+    pub fn removes_participant(&self, running: &sessions::Running) -> bool {
+        self.session
+            .remove
+            .iter()
+            .any(|id| running.holds_rows(id.incarnation, id.attempt))
+    }
+
     pub(super) fn session_metadata(&self, metadata: &mut mako_storage_api::Metadata) -> Result<()> {
         if let Some((id, live)) = &self.session.update {
             let key = metadata_key(4, id)?;

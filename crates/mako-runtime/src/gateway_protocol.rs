@@ -104,8 +104,17 @@ fn request(prepared: &core::Request) -> Result<GatewayRequest> {
 enum Connection {
     Open,
     Resume(u64),
-    Numbered,
+    Numbered { resumed: bool },
     MultiOwner,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    Fresh,
+    /// The caller has selected the session for the next operation.
+    Selected,
+    /// A copy may have been sent, possibly on another connection.
+    Pending,
 }
 
 pub struct GatewayClient {
@@ -115,8 +124,7 @@ pub struct GatewayClient {
     sequencer: core::Client,
     identity: SessionKey,
     connection: Connection,
-    /// The pending request was sent, and nothing says yet what became of it.
-    uncertain: bool,
+    delivery: Delivery,
     /// The open BEGIN group, which a new session has to begin again.
     session: u64,
     regroup: bool,
@@ -167,18 +175,26 @@ impl GatewayClient {
                 Connection::MultiOwner
             },
             // The first request may repeat one from an earlier connection.
-            uncertain: numbered(client.id),
+            delivery: if numbered(client.id) {
+                Delivery::Pending
+            } else {
+                Delivery::Fresh
+            },
             session: 0,
             regroup: false,
             session_endpoint: None,
             timeout,
         })
     }
-    /// Save this key with the pending sequence before sending a request whose
-    /// reply must be recoverable through a new connection. An idle session can
-    /// have expired, so ask for the key again after a pause.
+    /// Select the session for the next operation. Asking again after a pause
+    /// refreshes an idle session if no request is pending. Use request_id to
+    /// save the sequence as well, including after an implicit BEGIN.
     pub fn session_id(&mut self) -> Result<SessionKey> {
-        if matches!(self.connection, Connection::Numbered) && !self.uncertain {
+        // A resumed sequence may already have run on another connection.
+        // Only a new, unbound request can start in a different session.
+        if matches!(self.connection, Connection::Numbered { resumed: false })
+            && self.delivery != Delivery::Pending
+        {
             match self.open_session(Some((self.identity, u64::MAX))) {
                 Err(e) if e.code == ErrorCode::SessionExpired => self.reset(),
                 other => {
@@ -186,7 +202,30 @@ impl GatewayClient {
                 }
             }
         }
-        self.connected()
+        let key = self.connected()?;
+        // Finish the hidden request before exposing the user's number. If its
+        // reply is lost, the same BEGIN must be retried first.
+        if self.regroup {
+            let begun = self.request(core::BEGIN, None, &[], &[])?;
+            terminal(&begun)?;
+            self.regroup = false;
+        }
+        if self.delivery == Delivery::Fresh {
+            self.delivery = Delivery::Selected;
+        }
+        Ok(key)
+    }
+    /// Save this pair with the exact operation before sending. Repeated calls
+    /// return the selected or pending identity. Resume with `with_identity`.
+    pub fn request_id(&mut self) -> Result<(SessionKey, u64)> {
+        if self.delivery != Delivery::Selected {
+            self.session_id()?;
+        }
+        let sequence = self
+            .sequencer
+            .next_sequence()
+            .ok_or_else(|| Error::new(ErrorCode::Capacity, "gateway sequence exhausted"))?;
+        Ok((self.identity, sequence))
     }
     fn open_session(&self, resume: Option<(SessionKey, u64)>) -> Result<Option<GatewaySession>> {
         match self.network.call(
@@ -203,6 +242,10 @@ impl GatewayClient {
                     "invalid session open reply",
                 ))
             }
+            Reply::Session(Ok(None)) if self.identity.token != [0; 2] => Err(Error::new(
+                ErrorCode::Transport,
+                "gateway cannot resume a numbered session",
+            )),
             Reply::Session(opened) => opened,
             Reply::Error(e) => Err(e),
             _ => Err(Error::new(
@@ -214,7 +257,7 @@ impl GatewayClient {
     /// The next request opens a new session. Its numbers start again.
     fn reset(&mut self) {
         self.connection = Connection::Open;
-        self.uncertain = false;
+        self.delivery = Delivery::Fresh;
         self.regroup |= self.session != 0;
         self.session = 0;
     }
@@ -222,13 +265,13 @@ impl GatewayClient {
     /// expires. Refused while a request has no known result: repeat it first.
     /// Dropping the client only disconnects, so that it can be resumed.
     pub fn close(&mut self) -> Result<()> {
-        if self.uncertain {
+        if self.delivery == Delivery::Pending {
             return Err(Error::new(
                 ErrorCode::Unknown,
                 "a pending gateway request has no known result",
             ));
         }
-        if matches!(self.connection, Connection::Numbered) {
+        if matches!(self.connection, Connection::Numbered { .. }) {
             let message = Message::CloseSession(self.identity);
             match self
                 .network
@@ -254,7 +297,7 @@ impl GatewayClient {
         let resume = match self.connection {
             Connection::Open => None,
             Connection::Resume(first) => Some((self.identity, first)),
-            Connection::Numbered | Connection::MultiOwner => return Ok(self.identity),
+            Connection::Numbered { .. } | Connection::MultiOwner => return Ok(self.identity),
         };
         match self.open_session(resume)? {
             Some(opened) => {
@@ -264,11 +307,13 @@ impl GatewayClient {
                     self.identity = opened.client;
                 }
                 self.session = opened.group;
-                self.connection = Connection::Numbered;
+                self.connection = Connection::Numbered {
+                    resumed: resume.is_some(),
+                };
             }
             None => {
                 self.connection = Connection::MultiOwner;
-                self.uncertain = false;
+                self.delivery = Delivery::Fresh;
             }
         }
         Ok(self.identity)
@@ -333,9 +378,9 @@ impl GatewayClient {
     }
     /// Unknown and in-flight responses retain the exact request. Calling again
     /// with the same intent resends that identity; a different intent is refused.
-    /// SessionExpired means that such a request can no longer be answered. A
-    /// request which never ran moves to a new session by itself, and after the
-    /// error the client can be used for new requests again.
+    /// An idle session can be replaced before a new request gets a number.
+    /// After that, SessionExpired is final for this delivery. The caller
+    /// decides whether to start a new operation.
     pub fn execute(
         &mut self,
         kind: u32,
@@ -343,20 +388,13 @@ impl GatewayClient {
         key: &[u8],
         value: &[u8],
     ) -> Result<GatewayResponse> {
-        const OPENS: usize = 4;
-        for _ in 0..OPENS {
-            match self.request(kind, target.clone(), key, value) {
-                Err(error) if error.code == ErrorCode::SessionExpired => {
-                    let uncertain = self.uncertain;
-                    self.reset();
-                    if uncertain {
-                        return Err(error);
-                    }
-                }
-                result => return result,
-            }
+        let result = self
+            .request_id()
+            .and_then(|_| self.request(kind, target, key, value));
+        if matches!(&result, Err(e) if e.code == ErrorCode::SessionExpired) {
+            self.reset();
         }
-        Err(sto_core::protocol::sessions::busy())
+        result
     }
     fn request(
         &mut self,
@@ -365,16 +403,6 @@ impl GatewayClient {
         key: &[u8],
         value: &[u8],
     ) -> Result<GatewayResponse> {
-        self.connected()?;
-        if std::mem::take(&mut self.regroup) {
-            let begun = self
-                .request(core::BEGIN, None, &[], &[])
-                .and_then(|reply| terminal(&reply));
-            if begun.is_err() {
-                self.regroup = true;
-                begun?;
-            }
-        }
         let proposed = GatewayRequest {
             client: 0,
             sequence: 0,
@@ -395,9 +423,13 @@ impl GatewayClient {
                 )
             })?
             .clone();
+        let numbered = matches!(self.connection, Connection::Numbered { .. });
+        if numbered {
+            self.delivery = Delivery::Pending;
+        }
         let request = request(&prepared)?;
         let endpoint = self.endpoint()?;
-        let message = if matches!(self.connection, Connection::Numbered) {
+        let message = if numbered {
             // This SDK keeps exactly one request pending. Pipelined callers
             // of the wire protocol supply their own contiguous prefix.
             Message::NumberedGateway {
@@ -408,22 +440,11 @@ impl GatewayClient {
         } else {
             Message::Gateway(request)
         };
-        let numbered = matches!(self.connection, Connection::Numbered);
-        let first = numbered && !std::mem::replace(&mut self.uncertain, numbered);
         let reply = match self.network.call(&endpoint, message, self.timeout)? {
             Reply::Gateway(reply) => reply,
             // A transport rejection can follow a previously committed
             // attempt. Keep its identity pending until the journal answers.
-            Reply::Error(error) if numbered => {
-                // These refuse a request before it runs. If it was never sent
-                // before, nothing of it can be saved.
-                self.uncertain = !first
-                    || !matches!(
-                        error.code,
-                        ErrorCode::SessionExpired | ErrorCode::SessionBusy | ErrorCode::Busy
-                    );
-                return Err(error);
-            }
+            Reply::Error(error) if numbered => return Err(error),
             Reply::Error(error)
                 if matches!(
                     error.code,
@@ -463,7 +484,7 @@ impl GatewayClient {
             reply.snapshot_version,
             reply.outcome,
         ) {
-            self.uncertain = false;
+            self.delivery = Delivery::Fresh;
         }
         if reply.outcome == core::COMMITTED {
             match kind {

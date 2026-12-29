@@ -400,14 +400,11 @@ impl State {
     }
     fn gateway_receipt(
         &self,
+        session: sessions::SessionKey,
         request: &wire::GatewayRequest,
     ) -> Result<Option<wire::GatewayResponse>> {
         let index = self.index.lock();
-        if index.sessions.managed(request.client) {
-            index
-                .sessions
-                .check_receipt(request.client, request.sequence)?;
-        }
+        index.sessions.check_receipt(session, request)?;
         match index.receipts.get(&(request.client, request.sequence)) {
             Some(receipt) if &receipt.request == request => Ok(Some(receipt.response.clone())),
             Some(_) => Err(storage("gateway request identity reused")),
@@ -458,10 +455,12 @@ impl State {
                 .pending
                 .get(&(command.incarnation, command.sequence))
                 .is_some_and(|pending| pending == bytes);
-            if !local && gate.active != 0 && matches!(command.operation, Operation::Record(_)) {
-                return Err(storage(
-                    "leadership changed with active prepared transactions; recovery required",
-                ));
+            let foreign = !local && gate.active != 0;
+            let changed_leader = || {
+                storage("leadership changed with active prepared transactions; recovery required")
+            };
+            if foreign && matches!(command.operation, Operation::Record(_)) {
+                return Err(changed_leader());
             }
             let mut index = self.index.lock();
             let fingerprint = index.ordered_fingerprint(p.into(), shared, entry)?;
@@ -493,6 +492,16 @@ impl State {
                     ))
                 }
             };
+            // A replacement leader may retire a completed number before our
+            // worker released its rows. Fence before discarding its decision.
+            if foreign
+                && self
+                    .running
+                    .as_ref()
+                    .is_some_and(|running| change.removes_participant(running))
+            {
+                return Err(changed_leader());
+            }
             self.persist(&mut gate, index.position, &change)?;
             if self.accelerated && !local && !change.rows.is_empty() {
                 self.replay.apply(change.rows.clone())?;
@@ -812,6 +821,10 @@ pub struct Log<C> {
     next: AtomicU64,
     #[cfg(feature = "test-hooks")]
     isolate_next: AtomicBool,
+    #[cfg(feature = "test-hooks")]
+    before_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(feature = "test-hooks")]
+    after_session_admission: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 impl<C: Into<Mode>> Log<C> {
     pub fn new(timeout: Duration) -> Result<Arc<Self>> {
@@ -836,12 +849,26 @@ impl<C: Into<Mode>> Log<C> {
             next: AtomicU64::new(1),
             #[cfg(feature = "test-hooks")]
             isolate_next: AtomicBool::new(false),
+            #[cfg(feature = "test-hooks")]
+            before_close: Mutex::new(None),
+            #[cfg(feature = "test-hooks")]
+            after_session_admission: Mutex::new(None),
         }))
     }
     /// Break quorum between a successful admission barrier and the append.
     #[cfg(feature = "test-hooks")]
     pub fn isolate_next_proposal(&self) {
         self.isolate_next.store(true, Ordering::Release);
+    }
+    /// Run once after the authority barrier and before reserving a close.
+    #[cfg(feature = "test-hooks")]
+    pub fn before_next_close(&self, run: impl FnOnce() + Send + 'static) {
+        *self.before_close.lock() = Some(Box::new(run));
+    }
+    /// Pause a gateway lookup or an idle abort after its authority barrier.
+    #[cfg(feature = "test-hooks")]
+    pub fn after_next_session_admission(&self, run: impl FnOnce() + Send + 'static) {
+        *self.after_session_admission.lock() = Some(Box::new(run));
     }
     #[cfg(feature = "test-hooks")]
     pub fn pending_bytes(&self) -> usize {
@@ -1299,16 +1326,15 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
     fn retains_gateway_receipts(&self) -> bool {
         true
     }
-    fn gateway_receipt(
+    fn gateway_receipt_for(
         &self,
+        session: sessions::SessionKey,
         request: &wire::GatewayRequest,
     ) -> Result<Option<wire::GatewayResponse>> {
-        let binding = self
-            .binding
-            .get()
-            .ok_or_else(|| storage("transaction log not started"))?;
-        binding.state.ensure(&binding.state.gate.lock())?;
-        binding.state.gateway_receipt(request)
+        let (binding, term) = self.authority()?;
+        let answer = binding.state.gateway_receipt(session, request)?;
+        binding.leads(&binding.state.gate.lock(), term)?;
+        Ok(answer)
     }
     fn append_gateway(
         &self,
@@ -1381,6 +1407,15 @@ impl<C: Into<Mode>> Log<C> {
 
     fn apply_record(&self, record: &Record, expected: Option<u64>) -> Result<Entry> {
         let permit = <Self as CommitLog>::admit(self)?;
+        self.apply_admitted(record, &*permit, expected)
+    }
+
+    fn apply_admitted(
+        &self,
+        record: &Record,
+        permit: &dyn CommitPermit,
+        expected: Option<u64>,
+    ) -> Result<Entry> {
         let authority = permit.authority().expect("persistent log permit");
         if expected.is_some_and(|term| term != authority) {
             return Err(Error::new(

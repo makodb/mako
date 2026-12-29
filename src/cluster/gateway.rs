@@ -531,6 +531,12 @@ impl Client {
         if client < 0x8000_0000_0000_0000u64 || first == 0 { return None; }
         Some(Self { client, next: Some(first), pending: None })
     }
+    /// The sequence prepare will use, including when repeating a pending request.
+    pub fn next_sequence(&self) -> (out: Option<u64>)
+        ensures out == self@.next,
+    {
+        self.next
+    }
     pub fn prepare(&mut self, mut intent: Request) -> (out: Result<&Request, ()>)
         requires old(self).wf(),
         ensures final(self).wf(), prepare_effect(old(self)@, final(self)@, intent@, out.is_ok()),

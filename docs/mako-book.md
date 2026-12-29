@@ -327,30 +327,30 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 42 accounting units across 4,770 owned source files:
-**831,449 nonblank lines**
-and 900,505 physical lines including blanks. Excluded
+Counted 42 accounting units across 4,789 owned source files:
+**846,088 nonblank lines**
+and 915,641 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-mongodb` | 195,087 | 178,162 | 16,685 | 0 | 240 | 0 | 6 / 0 | 1,131 |
+| `mako-mongodb` | 195,169 | 178,183 | 16,746 | 0 | 240 | 0 | 6 / 0 | 1,131 |
 | `mako-mongodb-calendar` | 1,417 | 1,369 | 0 | 0 | 48 | 0 | 0 / 1 | 29 |
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 6,717 | 2,605 | 4,083 | 0 | 29 | 0 | 3 / 0 | 174 |
+| `mako-rocksdb` | 8,625 | 2,912 | 5,684 | 0 | 29 | 0 | 3 / 0 | 181 |
 | `mako-rocksdb-cloud` | 1,892 | 938 | 650 | 0 | 304 | 0 | 0 / 2 | 11 |
-| `mako-rocksdb-store` | 2,414 | 1,398 | 1,016 | 0 | 0 | 0 | 1 / 1 | 59 |
-| `mako-runtime` | 31,079 | 18,156 | 12,388 | 0 | 535 | 0 | 9 / 2 | 334 |
-| `mako-sharding` | 31,737 | 16,003 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,020 |
+| `mako-rocksdb-store` | 2,488 | 1,472 | 1,016 | 0 | 0 | 0 | 1 / 1 | 62 |
+| `mako-runtime` | 37,004 | 20,229 | 16,225 | 0 | 550 | 0 | 9 / 2 | 361 |
+| `mako-sharding` | 31,759 | 16,025 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,022 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
-| `mako-storage-api` | 1,513 | 493 | 1,020 | 0 | 0 | 0 | 1 / 5 | 57 |
+| `mako-storage-api` | 1,519 | 499 | 1,020 | 0 | 0 | 0 | 1 / 5 | 57 |
 | `mako-storage-masstree` | 362 | 362 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 1,195 | 1,195 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
-| `mako-workloads` | 4,247 | 2,924 | 1,254 | 0 | 69 | 0 | 3 / 0 | 106 |
+| `mako-storage-rocksdb` | 1,202 | 1,202 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
+| `mako-workloads` | 4,275 | 2,939 | 1,267 | 0 | 69 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
 | `mongodb-tests` | 215,706 | 0 | 215,706 | 0 | 0 | 0 | 0 / 0 | 0 |
@@ -359,24 +359,24 @@ and 900,505 physical lines including blanks. Excluded
 | `native-masstree-rows` | 783 | 783 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
-| `raft-core` | 16,902 | 10,004 | 1,110 | 5,788 | 0 | 0 | 0 / 2 | 496 |
-| `raft-host` | 8,053 | 5,955 | 1,848 | 250 | 0 | 0 | 3 / 2 | 103 |
+| `raft-core` | 17,055 | 10,157 | 1,110 | 5,788 | 0 | 0 | 0 / 2 | 510 |
+| `raft-host` | 11,344 | 8,337 | 2,610 | 397 | 0 | 0 | 3 / 2 | 176 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 5,438 | 4,024 | 1,414 | 0 | 0 | 0 | 1 / 1 | 202 |
-| `repository-tooling` | 22,214 | 0 | 1,617 | 0 | 20,597 | 0 | 0 / 0 | 0 |
+| `raft-store` | 5,877 | 4,357 | 1,520 | 0 | 0 | 0 | 1 / 1 | 210 |
+| `repository-tooling` | 22,484 | 0 | 1,617 | 0 | 20,867 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 37,523 | 22,977 | 12,347 | 1,294 | 905 | 0 | 0 / 9 | 802 |
+| `sto-core` | 39,773 | 24,912 | 12,662 | 1,294 | 905 | 0 | 0 / 9 | 902 |
 | `sto-masstree` | 5,854 | 2,529 | 3,008 | 0 | 317 | 0 | 2 / 1 | 114 |
 | `sto-masstree-api` | 2,024 | 1,128 | 885 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 8,796 | 5,499 | 2,998 | 299 | 0 | 0 | 2 / 3 | 195 |
+| `sto-rocksdb` | 8,980 | 5,639 | 3,042 | 299 | 0 | 0 | 2 / 3 | 199 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **831,449** | **343,110** | **316,918** | **50,203** | **121,102** | **116** | | |
+| **Total** | **846,088** | **350,578** | **323,657** | **50,350** | **121,387** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -429,17 +429,17 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/cluster/host.rs`](../src/cluster/host.rs) | `ManagerClient` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeLocks` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeGuard` | 3 |
-| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 10 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 13 |
 | [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 10 |
 | [`crates/sto-core/src/protocol/commit.rs`](../crates/sto-core/src/protocol/commit.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/verified/driver.rs`](../crates/sto-core/src/protocol/verified/driver.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
-| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 16 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 18 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 2 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 5 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 19 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 21 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 3 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `WorkerBackend` | 7 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `LocalTransaction` | 7 |
@@ -450,7 +450,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelConnectionBase` | 9 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelListenerBase` | 6 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelFactoryBase` | 3 |
-| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 9 |
+| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 14 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Source` | 1 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Store` | 4 |
 | [`src/cluster/transfer.rs`](../src/cluster/transfer.rs) | `RawStore` | 3 |
@@ -462,26 +462,26 @@ This table uses the Source category, so inline tests and proofs remain included.
 
 | File | Nonblank lines |
 | --- | ---: |
-| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,737 |
+| [`crates/mako-mongodb/src/storage.rs`](../crates/mako-mongodb/src/storage.rs) | 5,726 |
 | [`src/srpc/reactor/reactor.rs`](../src/srpc/reactor/reactor.rs) | 5,247 |
-| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,816 |
+| [`crates/mako-mongodb/src/document.rs`](../crates/mako-mongodb/src/document.rs) | 4,815 |
 | [`crates/sto-core/src/transaction.rs`](../crates/sto-core/src/transaction.rs) | 4,358 |
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,004 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
+| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,747 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
 | [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
 | [`src/masstree/clp.c`](../src/masstree/clp.c) | 2,245 |
-| [`crates/raft-host/src/runtime.rs`](../crates/raft-host/src/runtime.rs) | 2,217 |
 | [`src/srpc/rpc/tcp_channel.rs`](../src/srpc/rpc/tcp_channel.rs) | 2,148 |
 | [`src/deptran/raft/core/src/heartbeat.rs`](../src/deptran/raft/core/src/heartbeat.rs) | 1,930 |
 | [`crates/mako-history/src/application.rs`](../crates/mako-history/src/application.rs) | 1,915 |
 | [`crates/mako-mongodb/src/storage/index_build.rs`](../crates/mako-mongodb/src/storage/index_build.rs) | 1,835 |
 | [`src/masstree/mtd.cc`](../src/masstree/mtd.cc) | 1,600 |
-| [`crates/masstree/src/native.rs`](../crates/masstree/src/native.rs) | 1,572 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 1,583 |
 
 <!-- component-inventory:end -->
 
@@ -1066,7 +1066,7 @@ does a missing registration of a transaction without a number.
 ### Numbered transactions
 
 For one database and its replicas, the first transaction opens a session
-through the log. An external gateway also makes one open RPC. Each session
+through the log. The gateway SDK opens a session by RPC. Each session
 numbers transactions starting at one. Workers sharing the session may finish
 in any order. A later request acknowledges the contiguous prefix of delivered
 results and unused numbers. The database deletes those results and their
@@ -1076,19 +1076,28 @@ the preceding sequence as its prefix. Pipelined clients send their own prefix
 in `Message::NumberedGateway`. A session is named by its ID and a random
 128-bit token from the open reply. Requests with another token, or a bare
 `Message::Gateway` with a session ID, get `SessionExpired`.
-To resume a gateway request, save the key from
-`GatewayClient::session_id()` and its sequence and use `with_identity` with
-that exact request. On reconnect the SDK makes one RPC to recover the original
-group token. It can then retry even a closing request whose reply was lost.
+Before sending a recoverable gateway request, save the pair returned by
+`GatewayClient::request_id()` along with the exact operation. This finishes
+any implicit `begin` needed to reopen a group before returning the session
+key and sequence. The next operation uses that pair. Asking for the pair
+again returns the same one until the operation finishes. A separate call to
+`session_id()` explicitly refreshes the key if no request is pending.
+On reconnect, pass the saved pair to `with_identity` and repeat the exact
+operation. The SDK recovers the original group token by RPC. It can then
+retry even a closing request whose reply was lost.
 Gateway `begin` and `commit` still group operations that commit individually.
 
 The gateway server repeats an operation which conflicts, up to 16 times, under
 the same number. Only its final answer is saved.
 
-A session ends after `idle_ms` without a transaction. Asking for a result
-does not extend it. The next new transaction opens another session by
-itself. Only the retry or `resolve` of an earlier transaction reports
-`SessionExpired`. Dropping the last `DB` handle closes its session, except
+A session ends after `idle_ms` without a transaction. A new transaction
+can open another session before it gets a number. The gateway SDK checks
+its own session before assigning that number. A resumed session or an
+already numbered request can report `SessionExpired` even on its first
+delivery over this connection. Another copy may have committed. The caller
+decides whether to start new work.
+
+Dropping the last `DB` handle closes its session, except
 during a panic, and so does `mako_client` at the end of its input. Call
 `GatewayClient::close` or `Client::close` in other programs. Closing is
 refused while a transaction has no known result. Dropping a `GatewayClient`
@@ -1105,9 +1114,13 @@ limits while the database runs.
 
 These are the defaults. All four values must be positive. The window can
 reach 65,536. At 128, a stalled number 1 permits numbers 2 through 128.
-`result_bytes` limits the saved results of one session. Beyond it, only
-retries and requests which acknowledge enough results are admitted. One
-result, and those of requests already running, can exceed the limit.
+`result_bytes` limits the saved results of one session. The database first
+subtracts results acknowledged by the request. At or above the limit it
+admits retries and the missing number immediately after the acknowledged
+prefix. For example, if number 2 fills the budget before 1 arrives, 1 can
+still run so the client can acknowledge both. Only one new request at a
+time can use this exception in a session. Its result, the result that fills
+the budget and work already running can take the session over the limit.
 `SessionBusy` means the session or database cannot admit more work yet.
 Lowering a limit preserves admitted work. Idle expiry frees sessions with
 no running transaction or outstanding decision or completion. The leader

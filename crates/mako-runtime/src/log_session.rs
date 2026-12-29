@@ -1,7 +1,7 @@
 //! Leader-only scheduling and admission. Application and replay depend solely
 //! on the command, its host position and the previous application image.
 use super::*;
-use sessions::{now_ms, Command, Kind, Limits, Reservation, SessionKey, Token};
+use sessions::{now_ms, Command, EndSession, Kind, Limits, Reservation, SessionKey, Token};
 
 impl Operation {
     /// Both ways to end a session hold off new bodies until they apply.
@@ -68,6 +68,22 @@ impl Drop for Timer {
     }
 }
 
+/// Session work can lose its authority without leaving locks or rows behind.
+/// Only a storage transaction registers in Gate::active.
+struct SessionPermit<'a> {
+    binding: &'a Binding,
+    term: u64,
+}
+impl CommitPermit for SessionPermit<'_> {
+    fn authority(&self) -> Option<u64> {
+        Some(self.term)
+    }
+
+    fn check(&self) -> Result<()> {
+        self.binding.leads(&self.binding.state.gate.lock(), self.term)
+    }
+}
+
 impl<C: Into<Mode>> Log<C> {
     fn session_binding(&self) -> Result<(&Binding, &sessions::Running)> {
         let binding = self
@@ -87,32 +103,20 @@ impl<C: Into<Mode>> Log<C> {
         self.propose(binding, term, Operation::Session(op), stamp)
     }
 
-    /// End a session which is idle at `time`, or without a time one which its
-    /// client closes.
-    fn end_session(&self, id: u64, time: Option<u64>, term: u64) -> Result<bool> {
+    fn end_session(&self, id: u64, end: EndSession, term: u64) -> Result<bool> {
         let (binding, running) = self.session_binding()?;
-        let now_ms = time.map_or_else(now_ms, Ok)?;
-        let op = {
-            // Selection and the reservation of a new body take the same lock.
-            // Keep the expiry marker through an unknown proposal outcome.
+        let (op, stamp) = {
+            // Keep the marker through an unknown proposal outcome. Do not
+            // hold the index lock while the proposal waits for application.
             let index = binding.state.index.lock();
-            if !running.begin_expiry(&index.sessions, &index.transactions, id, time, term) {
+            let Some(removal) =
+                running.begin_expiry(&index.sessions, &index.transactions, id, end, term)?
+            else {
                 return Ok(false);
-            }
-            let live = &index.sessions.live[&id];
-            match time {
-                Some(_) => Command::Expire {
-                    session: id,
-                    revision: live.revision,
-                },
-                None => Command::Close(SessionKey {
-                    id,
-                    token: live.token,
-                }),
-            }
+            };
+            removal
         };
-        let op = Operation::Session(op);
-        if let Err(error) = self.propose(binding, term, op, Stamp::at(now_ms)) {
+        if let Err(error) = self.propose(binding, term, Operation::Session(op), stamp) {
             if error.code != ErrorCode::Unknown {
                 running.end_expiry(id, term);
             }
@@ -124,15 +128,40 @@ impl<C: Into<Mode>> Log<C> {
     /// The Abort of a transaction without rows can be saved after its commit
     /// call timed out. No lane has anything to complete then, so do it here.
     fn finish_orphan(&self, entry: &Entry) -> Result<()> {
-        self.apply(&Record::Complete {
-            transaction: entry.transaction.clone(),
-            outcome: journal::Outcome::Abort,
-        })
+        let permit = self.admit_session()?;
+        // This record has no transaction holding off the first learner handoff.
+        let _handoff = self.admission.read();
+        self.apply_admitted(
+            &Record::Complete {
+                transaction: entry.transaction.clone(),
+                outcome: journal::Outcome::Abort,
+            },
+            &*permit,
+            None,
+        )
         .map(|_| ())
     }
 }
 
 impl<C: Into<Mode>> Sessions for Log<C> {
+    fn admit_session(&self) -> Result<Box<dyn CommitPermit + '_>> {
+        let (binding, term) = self.authority()?;
+        #[cfg(feature = "test-hooks")]
+        {
+            let after = self.after_session_admission.lock().take();
+            if let Some(run) = after {
+                run();
+            }
+        }
+        Ok(Box::new(SessionPermit { binding, term }))
+    }
+
+    fn retain_participant(&self, id: TransactionId) -> Result<sessions::ParticipantPin> {
+        let (binding, running) = self.session_binding()?;
+        let index = binding.state.index.lock();
+        running.retain_participant(&index.sessions, &index.transactions, id)
+    }
+
     fn check_packet(&self, id: TransactionId, body: bool) -> Result<()> {
         let (binding, running) = self.session_binding()?;
         let index = binding.state.index.lock();
@@ -157,7 +186,7 @@ impl<C: Into<Mode>> Sessions for Log<C> {
     fn gateway_group(&self, session: SessionKey, number: u64) -> Result<u64> {
         let (binding, _) = self.session_binding()?;
         let (_, term) = self.authority()?;
-        self.end_session(session.id, Some(now_ms()?), term)?;
+        self.end_session(session.id, EndSession::Idle(now_ms()?), term)?;
         let group = {
             let index = binding.state.index.lock();
             index
@@ -168,13 +197,15 @@ impl<C: Into<Mode>> Sessions for Log<C> {
         Ok(group)
     }
     fn close(&self, session: SessionKey) -> Result<()> {
-        let (binding, term) = self.authority()?;
-        let check = || {
-            let index = binding.state.index.lock();
-            index.sessions.check_request(session, u64::MAX)
-        };
-        check()?;
-        if self.end_session(session.id, None, term)? {
+        let (_, term) = self.authority()?;
+        #[cfg(feature = "test-hooks")]
+        {
+            let before = self.before_close.lock().take();
+            if let Some(run) = before {
+                run();
+            }
+        }
+        if self.end_session(session.id, EndSession::Close(session.token), term)? {
             Ok(())
         } else {
             Err(sessions::busy())
@@ -184,7 +215,7 @@ impl<C: Into<Mode>> Sessions for Log<C> {
         let (binding, running) = self.session_binding()?;
         let (_, term) = self.authority()?;
         let time = now_ms()?;
-        self.end_session(id.incarnation, Some(time), term)?;
+        self.end_session(id.incarnation, EndSession::Idle(time), term)?;
         let saved = || {
             let index = binding.state.index.lock();
             index.sessions.check_lookup(id)?;
@@ -210,7 +241,7 @@ impl<C: Into<Mode>> Sessions for Log<C> {
         let (binding, running) = self.session_binding()?;
         let (_, term) = self.authority()?;
         let time = now_ms()?;
-        self.end_session(session.id, Some(time), term)?;
+        self.end_session(session.id, EndSession::Idle(time), term)?;
         let check = || {
             binding
                 .state
@@ -264,8 +295,13 @@ impl<C: Into<Mode>> Sessions for Log<C> {
     }
     fn reserve(&self, id: TransactionId, ack: u64, kind: Kind, term: u64) -> Result<Reservation> {
         let (binding, running) = self.session_binding()?;
-        let status = binding.host.status();
-        if !status.is_leader || status.term != term || status.failure.is_some() {
+        // A gateway reservation can itself return a saved control reply.
+        // A term supplied by the caller does not authorize that read.
+        let current = match kind {
+            Kind::Gateway => Some(self.authority()?.1),
+            Kind::Client => binding.host.leader_term(),
+        };
+        if current != Some(term) {
             return Err(Error::new(
                 ErrorCode::RouteChanged,
                 "session authority changed",
@@ -274,10 +310,27 @@ impl<C: Into<Mode>> Sessions for Log<C> {
         // The first number follows the open directly. A very short idle limit
         // must not end the session in between.
         if id.attempt != 1 {
-            self.end_session(id.incarnation, Some(now_ms()?), term)?;
+            self.end_session(id.incarnation, EndSession::Idle(now_ms()?), term)?;
         }
         let index = binding.state.index.lock();
-        running.reserve(&index.sessions, &index.transactions, id, ack, kind, term)
+        let pin = running.reserve(&index.sessions, &index.transactions, id, ack, kind, term)?;
+        if kind == Kind::Gateway {
+            drop(index);
+            binding.leads(&binding.state.gate.lock(), term)?;
+        } else if let Some(op) = pin.pending_prefix(&index.sessions)? {
+            drop(index);
+            let stamp = running.command_stamp(&op, now_ms()?);
+            self.propose(binding, term, Operation::Session(op), stamp)?;
+            // An applied session command can have lost a race and done
+            // nothing. Do not hand out a number until it is recoverable.
+            if pin
+                .pending_prefix(&binding.state.index.lock().sessions)?
+                .is_some()
+            {
+                return Err(sessions::busy());
+            }
+        }
+        Ok(pin)
     }
     fn respond(
         &self,
@@ -355,7 +408,7 @@ impl<C: Into<Mode>> Sessions for Log<C> {
             if expired == limit {
                 break;
             }
-            expired += usize::from(self.end_session(id, Some(time), term)?);
+            expired += usize::from(self.end_session(id, EndSession::Idle(time), term)?);
         }
         Ok(expired)
     }

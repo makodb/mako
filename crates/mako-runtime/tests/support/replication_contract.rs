@@ -24,8 +24,8 @@ struct Replica {
     backing: Arc<dyn mako_storage_api::PersistentApplication>,
 }
 impl Replica {
-    fn start(root: &Path, config: Config) -> Self {
-        let schema = Schema::new(
+    fn schema() -> Arc<Schema> {
+        Schema::new(
             vec![TableSpec {
                 id: 1,
                 name: "rows".into(),
@@ -36,7 +36,10 @@ impl Replica {
             1,
             0,
         )
-        .unwrap();
+        .unwrap()
+    }
+    fn start(root: &Path, config: Config) -> Self {
+        let schema = Self::schema();
         let log = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
         let store = Store::with_engine(0, false, log.clone(), super::database(root, 0)).unwrap();
         {

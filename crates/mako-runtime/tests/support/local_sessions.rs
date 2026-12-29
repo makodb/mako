@@ -201,6 +201,10 @@ fn open_registration_prepare_decision_ack_and_expiry_survive_each_restart() {
 }
 
 pub(super) fn gateway(store: &Arc<Store>) -> RunningShard {
+    gateway_with_workers(store, 2)
+}
+
+pub(super) fn gateway_with_workers(store: &Arc<Store>, workers: usize) -> RunningShard {
     RunningShard::start_with_gateway(
         store.clone(),
         Arc::new(Network::default()),
@@ -223,7 +227,7 @@ pub(super) fn gateway(store: &Arc<Store>) -> RunningShard {
             .unwrap(),
             endpoints: BTreeMap::new(),
             replicas: BTreeMap::new(),
-            workers: 2,
+            workers,
         },
     )
     .unwrap()

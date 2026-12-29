@@ -199,7 +199,8 @@ expires. Group members use the common host position for ID allocation and their
 own application position for session revisions. A position can be issued twice
 if the log tail is lost, as without synchronous writes or persistence. The
 opening leader therefore adds a random 128-bit token, which the Open record
-saves with the session. The coordinator stores the session ID in
+saves with the session. Every replica refuses an all-zero token both at
+Open and when restoring a saved session. The coordinator stores the session ID in
 `TransactionId.incarnation`, the token in `token` and the number in `attempt`.
 Every request, packet and lookup that names the session must carry the token. A
 wrong or missing one gets SessionExpired before it can reach a result. An
@@ -212,10 +213,24 @@ Pipelined requests can use smaller prefixes. A bare gateway request has no
 token and cannot use a session. On reconnect the SDK reads the saved grouping
 token for that request. An already closed group can still replay its closing
 reply until it is acknowledged. The embedded allocator tracks completed holes
-across workers and piggybacks its contiguous prefix on registration. A delayed
-smaller prefix has no effect. Only the API receiving a terminal reply may close
+across workers and piggybacks its contiguous prefix on registration. Rollbacks
+before Begin can move that prefix without reaching the log. Before issuing a
+number more than 65,536 ahead of the logged prefix, the allocator holds its
+reservation while a Touch saves the prefix. Even a lost Begin can then be
+sealed after a restart. A delayed smaller prefix has no effect.
+Only the API receiving a terminal reply may close
 a delivery gap. While a prefix is in flight no earlier number it covers can
 acquire a new reservation.
+
+The worker holds its own number from locking or restoring rows until it
+installs and releases them or completes an abort. This hold survives loss of
+the Complete reply. The leader blocks a prefix covering the oldest such
+number, close and idle expiry. A retry of the same number can still reach
+the original worker. It finishes local publication before handing back the
+saved result, even when Complete is already in the log. These holds are
+local admission state. If a replacement leader retires a result needed by
+a worker still holding rows, the old replica fences before applying that
+removal. Restart releases the worker and replays the same durable records.
 
 The leader excludes running reservations before proposing idle expiry.
 Application checks the logged time, saved session revision, current timeout
@@ -238,7 +253,10 @@ is saved as a control reply, in place of its last aborted run. Each run claims
 a fresh lease, so late packets of an earlier one are refused.
 
 `result_bytes` bounds the encoded results per session. The leader compares it
-when it reserves a new number. It is not checked during replay. No replay
+when it reserves a new number, after subtracting the effective prefix. At
+capacity only a retry or the first number after that prefix may start.
+Compatible reservations cannot both use this exception at the same logged
+prefix, and the window still applies. Replay skips the byte check. No replay
 step reads the local clock. The batch that changes the prefix or expires the
 session also removes the corresponding transaction and gateway receipt keys.
 Replies without a storage registration occupy separate keys in the same window.
@@ -307,6 +325,10 @@ while old native transactions remain active; restart reconstructs that replica.
 Gateway receipts bind the exact request and response to prepared intent and
 completion. Reads and no-change mutations need receipts too. A pending prepared
 gateway operation must not execute again under a fresh transaction ID.
+Only legacy requests may use the bare receipt lookup or journal scan. For a
+numbered request the log checks the full session key and sequence under the
+same lock as the saved response. A replicated read requires a current leader
+barrier and a term check, including when a reservation returns a group reply.
 
 Raft consensus, RocksDB atomicity and their recovery are component obligations.
 The upper tests supply journals that can acknowledge, refuse, persist before a

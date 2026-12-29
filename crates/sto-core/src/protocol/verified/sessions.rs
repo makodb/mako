@@ -22,13 +22,22 @@ pub fn same_token(saved: [u64; 2], sent: [u64; 2]) -> (yes: bool)
     saved[0] == sent[0] && saved[1] == sent[1] && !(sent[0] == 0 && sent[1] == 0)
 }
 
-/// Bytes only gate a new number. A retry, or a body which already runs, can
-/// always reach its result, and a session without results can always start.
-pub fn within_budget(stored: u64, limit: u64, retained: bool) -> (yes: bool)
-    ensures yes == (retained || stored < limit),
-        limit > 0 && stored == 0 ==> yes,
+/// Open and restore must both accept exactly the tokens that can name
+/// their own session.
+pub fn valid_token(token: [u64; 2]) -> (yes: bool)
+    ensures yes == (token[0] != 0 || token[1] != 0),
 {
-    retained || stored < limit
+    same_token(token, token)
+}
+
+/// A later result may already fill the budget before the next number
+/// arrives. Only that first gap can start over budget. Retries still pass.
+pub fn within_budget(stored: u64, limit: u64, retained: bool, ack: u64, n: u64) -> (yes: bool)
+    ensures yes == (retained || stored < limit || n == ack + 1),
+        limit > 0 && stored == 0 ==> yes,
+        yes && !retained && stored >= limit ==> n == ack + 1,
+{
+    retained || stored < limit || (ack < n && n - ack == 1)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,13 +72,33 @@ pub fn on_lease(bound: u64, attempt: u64) -> (yes: bool)
     bound == 0 || bound == attempt
 }
 
+pub open spec fn fills_gap(logged: u64, sent: u64, n: u64) -> bool {
+    n == (if logged < sent { sent } else { logged }) + 1
+}
+
 /// Until a pending acknowledgement reaches the log neither body may
 /// run a number the other has already declared finished. This permits
-/// both arrival orders when the numbers are independent.
+/// both arrival orders when the numbers are independent. Two compatible
+/// bodies cannot both claim the budget exception on the same logged prefix.
 pub fn compatible(n: u64, ack: u64, other: u64, prefix: u64) -> (yes: bool)
     ensures yes == (n != other && prefix < n && ack < other),
+        yes ==> forall|logged: u64| #[trigger] fills_gap(logged, ack, n) ==>
+            !fills_gap(logged, prefix, other),
 {
     n != other && n > prefix && other > ack
+}
+
+/// The oldest participant still holding its rows limits the prefix, even
+/// after the log has applied Complete. Close and expiry cover every number.
+pub fn crosses_participant(prefix: u64, first: Option<u64>) -> (yes: bool)
+    ensures yes == (first is Some && first->Some_0 <= prefix),
+        first is Some && !yes ==> prefix < first->Some_0,
+        first is Some && prefix == u64::MAX ==> yes,
+{
+    match first {
+        Some(number) => number <= prefix,
+        None => false,
+    }
 }
 
 /// An execution packet belongs to an admitted live body. Once Begin has
@@ -116,6 +145,18 @@ pub fn admit(issued: bool, live: bool, ack: u64, n: u64, window: u32,
     else if retained { Admission::Retry }
     else if n - ack > window as u64 { Admission::Busy }
     else { Admission::Start }
+}
+
+/// Before issuing an embedded number, it must be possible to seal it
+/// using just the logged prefix if Begin never reaches the journal.
+pub fn sealable(logged: u64, n: u64, maximum: u32) -> (yes: bool)
+    ensures
+        yes == (logged < n && n - logged <= maximum),
+        yes == (admission(true, true, logged, n, maximum, false) == Admission::Start),
+        forall|later: u64| yes && logged <= later < n ==>
+            #[trigger] admission(true, true, later, n, maximum, false) == Admission::Start,
+{
+    logged < n && n - logged <= maximum as u64
 }
 
 /// A gap is legal (the client can seal unused numbers). A registered or

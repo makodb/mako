@@ -1,13 +1,17 @@
 //! Database-issued transaction identities. The replicated book has no clock
 //! or transport dependency. Its changes are staged before atomic publication.
 use crate::protocol::{
+    contracts::CommitPermit,
     journal::{Entry, Outcome, Record, TransactionId},
     verified::sessions::{self as policy, Admission},
-    wire::{encoded_size, Error, ErrorCode, GatewayReceipt, Result},
+    wire::{encoded_size, Error, ErrorCode, GatewayReceipt, GatewayRequest, Result},
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 // Keep the existing high-bit gateway convention. The tag is meaningful only
 // with the one-owner journal. Legacy clients can use all 64 bits elsewhere.
@@ -72,8 +76,8 @@ pub struct Limits {
     pub idle_ms: u64,
     pub window: u32,
     pub max_sessions: u32,
-    /// Saved results of one session. A new number is refused from here on.
-    /// Transactions which already run may still add their results.
+    /// Saved results of one session. At the limit only the first gap may
+    /// start. Retries and already running transactions can still finish.
     pub result_bytes: u64,
 }
 impl Default for Limits {
@@ -307,9 +311,20 @@ impl Book {
     pub fn check_request(&self, session: SessionKey, n: u64) -> Result<()> {
         self.active(session, n).map(|_| ())
     }
-    /// The receipt cache is keyed by the bare ID, below a checked request.
-    pub fn check_receipt(&self, session: u64, n: u64) -> Result<()> {
-        self.current(session, n, |_| true).map(|_| ())
+    /// A legacy ID can have the same high bits on a multi-owner log. It
+    /// cannot stand in for a numbered request or accept a numbered key.
+    pub fn check_receipt(&self, session: SessionKey, request: &GatewayRequest) -> Result<()> {
+        if session.id != request.client {
+            return Err(invalid("gateway receipt belongs to another session"));
+        }
+        if self.managed(request.client) {
+            if self.active(session, request.sequence)?.kind != Kind::Gateway {
+                return Err(invalid("wrong session kind"));
+            }
+        } else if session.token != Token::default() {
+            return Err(invalid("numbered key for a legacy gateway request"));
+        }
+        Ok(())
     }
     /// True once the log says that this number never began.
     pub fn sealed(&self, session: u64, n: u64) -> bool {
@@ -516,6 +531,9 @@ impl Book {
         let mut change = self.unchanged();
         match command {
             Command::Open { kind, token } => {
+                if !policy::valid_token(*token) {
+                    return Err(invalid("zero session token"));
+                }
                 let id = issued_id(host_index)?;
                 if !policy::allocate(
                     self.header.high,
@@ -720,7 +738,7 @@ impl Book {
                 || live.revision == 0
                 || live.revision > revision
                 || live.last_ms == 0
-                || !policy::same_token(live.token, live.token)
+                || !policy::valid_token(live.token)
                 || live.kind == Kind::Client && live.group != 0
             {
                 return Err(invalid("invalid saved session identity or revision"));
@@ -731,7 +749,7 @@ impl Book {
             match reply {
                 Some(reply) => live.validate_reply(id, n, reply)?,
                 None if live.kind == Kind::Client
-                    && n - live.ack <= u64::from(Limits::MAX_WINDOW) => {}
+                    && policy::sealable(live.ack, n, Limits::MAX_WINDOW) => {}
                 None => return Err(invalid("invalid saved seal")),
             }
         }
@@ -802,6 +820,13 @@ impl Live {
     }
 }
 
+/// An idle check carries the leader's time. An explicit close carries the
+/// supplied token, which must match the live session at reservation.
+pub enum EndSession {
+    Idle(u64),
+    Close(Token),
+}
+
 /// A local guard starts before the first body instruction, earlier than
 /// durable Begin (which requires a frozen member set and commit timestamp).
 #[derive(Default, Clone)]
@@ -809,10 +834,21 @@ pub struct Running(Arc<Mutex<Leases>>);
 #[derive(Default)]
 struct Leases {
     active: BTreeMap<(u64, u64), (TransactionId, u64, u32)>,
+    /// Unlike a delivery, a participant may outlive a lost Complete reply.
+    participants: BTreeSet<(u64, u64)>,
     expiring: BTreeMap<u64, u64>,
     term: u64,
 }
 impl Leases {
+    fn crosses_participant(&self, session: u64, prefix: u64) -> bool {
+        let first = self
+            .participants
+            .range((session, 0)..=(session, u64::MAX))
+            .next()
+            .map(|&(_, number)| number);
+        policy::crosses_participant(prefix, first)
+    }
+
     fn observe_term(&mut self, term: u64) -> bool {
         if self.term < term {
             // The new authority has passed a read barrier. A proposal from
@@ -830,6 +866,21 @@ pub struct Reservation {
     pub reply: Option<GatewayReceipt>,
     pub saved: Option<TransactionId>,
 }
+impl Reservation {
+    /// Rollbacks before Begin only move the client's prefix. If the next
+    /// number would be out of reach of Seal, log that prefix under the
+    /// reservation before letting the client take the number.
+    pub fn pending_prefix(&self, book: &Book) -> Result<Option<Command>> {
+        if self.live.kind != Kind::Client {
+            return Ok(None);
+        }
+        let session = self.id.session();
+        let number = self.id.attempt;
+        let logged = book.active(session, number)?.ack;
+        Ok((!policy::sealable(logged, number, Limits::MAX_WINDOW))
+            .then_some(Command::Touch { session, number }))
+    }
+}
 impl Drop for Reservation {
     fn drop(&mut self) {
         self.running
@@ -840,7 +891,44 @@ impl Drop for Reservation {
     }
 }
 
+/// Kept by the affine worker through installation or abort. This excludes
+/// retirement, but a retry must be able to reserve the number and finish it.
+pub struct ParticipantPin {
+    running: Running,
+    key: (u64, u64),
+}
+impl Drop for ParticipantPin {
+    fn drop(&mut self) {
+        self.running.0.lock().participants.remove(&self.key);
+    }
+}
+
 impl Running {
+    /// The body reservation protects a new worker. A restored worker instead
+    /// has an unresolved registration in the book. Called under the book lock.
+    pub fn retain_participant(
+        &self,
+        book: &Book,
+        entries: &Entries,
+        id: TransactionId,
+    ) -> Result<ParticipantPin> {
+        book.check_request(id.session(), id.attempt)?;
+        let key = (id.incarnation, id.attempt);
+        let mut leases = self.0.lock();
+        let admitted = leases
+            .active
+            .get(&key)
+            .is_some_and(|(owner, ..)| *owner == id);
+        let restoring = book.number(id) == Some(id) && entries[&id].unresolved();
+        if !(admitted || restoring) || !leases.participants.insert(key) {
+            return Err(busy());
+        }
+        Ok(ParticipantPin {
+            running: self.clone(),
+            key,
+        })
+    }
+
     pub fn check_packet(
         &self,
         book: &Book,
@@ -894,12 +982,15 @@ impl Running {
             book.stored_after(id.incarnation, live.ack),
             book.header.limits.result_bytes,
             admission == Admission::Retry,
+            live.ack,
+            id.attempt,
         ) {
             return Err(busy());
         }
         let key = (id.incarnation, id.attempt);
         if !leases.observe_term(term)
             || leases.expiring.get(&id.incarnation) == Some(&term)
+            || leases.crosses_participant(id.incarnation, live.ack)
             || leases
                 .active
                 .range((id.incarnation, 0)..=(id.incarnation, u64::MAX))
@@ -950,33 +1041,60 @@ impl Running {
         }
     }
     pub fn is_running(&self, session: u64, number: u64) -> bool {
-        self.0.lock().active.contains_key(&(session, number))
+        let leases = self.0.lock();
+        let key = (session, number);
+        leases.active.contains_key(&key) || leases.participants.contains(&key)
     }
-    /// Reserve the end of a session against new bodies. No time means that
-    /// the client asked for it.
+    pub fn holds_rows(&self, session: u64, number: u64) -> bool {
+        self.0.lock().participants.contains(&(session, number))
+    }
+    /// Check the client's key and reserve removal against new bodies under
+    /// the same book lock. Only timer candidates may already be absent.
     pub fn begin_expiry(
         &self,
         book: &Book,
         entries: &Entries,
         session: u64,
-        time: Option<u64>,
+        end: EndSession,
         term: u64,
-    ) -> bool {
+    ) -> Result<Option<(Command, Stamp)>> {
         let mut leases = self.0.lock();
         let running = leases
             .active
             .range((session, 0)..=(session, u64::MAX))
             .next()
-            .is_some();
-        let ready = match time {
-            Some(time) => book.due(entries, session, time, running),
-            None => policy::close(running, book.unfinished(entries, session, u64::MAX)),
+            .is_some()
+            || leases.crosses_participant(session, u64::MAX);
+        let (command, time) = match end {
+            EndSession::Close(token) => {
+                let key = SessionKey { id: session, token };
+                book.check_request(key, u64::MAX)?;
+                if !policy::close(running, book.unfinished(entries, session, u64::MAX)) {
+                    return Ok(None);
+                }
+                (Command::Close(key), now_ms()?)
+            }
+            EndSession::Idle(time) => {
+                let Some(live) = book.live.get(&session) else {
+                    return Ok(None);
+                };
+                if !book.due(entries, session, time, running) {
+                    return Ok(None);
+                }
+                (
+                    Command::Expire {
+                        session,
+                        revision: live.revision,
+                    },
+                    time,
+                )
+            }
         };
-        if !leases.observe_term(term) || leases.expiring.get(&session) == Some(&term) || !ready {
-            return false;
+        if !leases.observe_term(term) || leases.expiring.get(&session) == Some(&term) {
+            return Ok(None);
         }
         leases.expiring.insert(session, term);
-        true
+        Ok(Some((command, Stamp::at(time))))
     }
     pub fn end_expiry(&self, session: u64, term: u64) {
         let mut leases = self.0.lock();
@@ -987,6 +1105,11 @@ impl Running {
 }
 
 pub trait Sessions: Send + Sync {
+    /// Check leader authority for session work that holds no rows. A storage
+    /// transaction still needs its own admission through CommitLog::admit.
+    fn admit_session(&self) -> Result<Box<dyn CommitPermit + '_>>;
+    /// Hold a numbered participant until its local rows are released.
+    fn retain_participant(&self, id: TransactionId) -> Result<ParticipantPin>;
     /// Reject retired numbers before a volatile stream can answer or execute.
     fn check_packet(&self, id: TransactionId, body: bool) -> Result<()>;
     fn limits(&self) -> Result<Limits>;
@@ -1002,7 +1125,7 @@ pub trait Sessions: Send + Sync {
     /// body has ended: decide it now unless it is registered. Asking does not
     /// count as activity, and an idle session expires here too.
     fn never_began(&self, id: TransactionId, seal: bool) -> Result<bool>;
-    /// The caller holds the normal transaction admission permit for `term`.
+    /// The caller holds a transaction or gateway session permit for `term`.
     fn reserve(&self, id: TransactionId, ack: u64, kind: Kind, term: u64) -> Result<Reservation>;
     fn respond(
         &self,

@@ -295,7 +295,7 @@ impl State {
                         .as_ref()
                         .is_some_and(|target| target.owner == self.store.owner)
                 {
-                    match self.store.gateway_receipt(&request) {
+                    match self.store.gateway_receipt(&request, None) {
                         Ok(Some(saved)) => {
                             let resolved =
                                 terminal(saved.status, saved.outcome, saved.op_result, saved.value);
@@ -432,7 +432,7 @@ impl State {
                     }
                 }
             } else {
-                if let Some(reply) = self.store.gateway_receipt(request)? {
+                if let Some(reply) = self.store.gateway_receipt(request, None)? {
                     return Ok(terminal(
                         reply.status,
                         reply.outcome,

@@ -91,6 +91,59 @@ fn numbered(session: u64, n: u64) -> Transaction {
 }
 
 #[test]
+fn a_zero_token_is_refused_at_open_on_live_and_restored_replicas() {
+    for kind in [Kind::Client, Kind::Gateway] {
+        let mut image = Image::default();
+        image.control(
+            Command::Open {
+                kind,
+                token: [0, 1],
+            },
+            1,
+        );
+        let before = image.data.clone();
+        let p = internal(position(2));
+        let bytes = crate::wire::encode(&Command::Open {
+            kind,
+            token: [0, 0],
+        })
+        .unwrap();
+        let op = crate::wire::decode(&bytes).unwrap();
+        for replica in [&image.index, &image.load().unwrap()] {
+            let digest = replica
+                .ordered_fingerprint(p, p.into(), raft_host::OrderedEntry::local(Some(&bytes)))
+                .unwrap();
+            let result = replica.session_command(p, digest, p.index, &op, Stamp::at(2));
+            assert_eq!(
+                result.err().expect("accepted a zero token").code,
+                ErrorCode::Invalid
+            );
+            assert_eq!(replica.sessions.header.high, issued_id(1).unwrap());
+            assert_eq!(replica.sessions.live.len(), 1);
+        }
+        assert_eq!(image.data, before);
+        image.control(
+            Command::Open {
+                kind,
+                token: [1, 0],
+            },
+            2,
+        );
+        image.reopen();
+        assert_eq!(image.index.sessions.live.len(), 2);
+        // The same invalid value must still be refused in a saved image.
+        let id = issued_id(2).unwrap();
+        let mut live = image.index.sessions.live[&id].clone();
+        live.token = [0, 0];
+        image.data.insert(
+            super::super::metadata_key(4, &id).unwrap(),
+            crate::wire::encode(&live).unwrap(),
+        );
+        assert!(image.load().is_err());
+    }
+}
+
+#[test]
 fn a_logged_query_refreshes_idle_time_without_sealing_a_missing_number() {
     let mut image = Image::default();
     image.control(open_session(Kind::Client), 1);

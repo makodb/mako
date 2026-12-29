@@ -541,7 +541,11 @@ impl Journal for MemoryLog {
     fn lookup(&self, id: TransactionId) -> Result<Option<Entry>> {
         let mut state = self.state.lock();
         if let Some(running) = &self.running {
-            state.expire(running, id.incarnation, Some(sessions::now_ms()?))?;
+            state.expire(
+                running,
+                id.incarnation,
+                sessions::EndSession::Idle(sessions::now_ms()?),
+            )?;
             state.sessions.check_lookup(id)?;
         }
         Ok(state.entries.get(&id).cloned())
@@ -558,6 +562,35 @@ impl crate::protocol::contracts::CommitLog for MemoryLog {
     fn sessions(&self) -> Option<&dyn Sessions> {
         self.running.as_ref()?;
         Some(self)
+    }
+    fn gateway_receipt_for(
+        &self,
+        session: sessions::SessionKey,
+        request: &super::wire::GatewayRequest,
+    ) -> Result<Option<super::wire::GatewayResponse>> {
+        let mut state = self.state.lock();
+        if let Some(running) = &self.running {
+            state.expire(
+                running,
+                session.id,
+                sessions::EndSession::Idle(sessions::now_ms()?),
+            )?;
+        }
+        state.sessions.check_receipt(session, request)?;
+        // Volatile logs have no separate receipt cache. Look up the checked
+        // number directly, never by scanning for a matching bare ID.
+        let receipt = state
+            .sessions
+            .registered(session.id, request.sequence)
+            .and_then(|id| state.entries.get(&id))
+            .and_then(|entry| entry.participant.as_ref())
+            .filter(|p| p.outcome == Some(Outcome::Commit))
+            .and_then(|p| p.receipt.as_ref());
+        match receipt {
+            Some(saved) if &saved.request == request => Ok(Some(saved.response.clone())),
+            Some(_) => Err(invalid("gateway request identity reused")),
+            None => Ok(None),
+        }
     }
     fn append(&self, _: &[u8], _: CommitTime) -> Result<()> {
         Ok(())
