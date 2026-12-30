@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "fdc3efa27cb8126c430b9f17252cde9838d375b4c65bba509cf1aa843b8eb82a",
+  "source_sha256": "cc6c4b3bd436c5d102bd831e9b018d92de1e520cef1eee2b56f792a81680c60c",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -286,14 +286,14 @@
     "mako-storage-rocksdb": {
       "path": "crates/mako-storage-rocksdb",
       "kind": "cargo",
-      "source": 1312,
+      "source": 1435,
       "tests": 0,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 3,
-      "lines": 1322,
-      "nloc": 1312,
+      "lines": 1449,
+      "nloc": 1435,
       "pub_hits": 9,
       "out": [
         "mako-storage-api",
@@ -5690,8 +5690,8 @@
     {"path": "crates/mako-storage-api/src/votes.rs", "component": "mako-storage-api", "category": "source", "lines": 67, "nloc": 60, "pub_hits": 5},
     {"path": "crates/mako-storage-api/tests/gateway_protocol.rs", "component": "mako-storage-api", "category": "tests", "lines": 7, "nloc": 7, "pub_hits": 0},
     {"path": "crates/mako-storage-masstree/src/lib.rs", "component": "mako-storage-masstree", "category": "source", "lines": 381, "nloc": 376, "pub_hits": 2},
-    {"path": "crates/mako-storage-rocksdb/src/lane.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 363, "nloc": 363, "pub_hits": 0},
-    {"path": "crates/mako-storage-rocksdb/src/lib.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 707, "nloc": 699, "pub_hits": 9},
+    {"path": "crates/mako-storage-rocksdb/src/lane.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 402, "nloc": 402, "pub_hits": 0},
+    {"path": "crates/mako-storage-rocksdb/src/lib.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 795, "nloc": 783, "pub_hits": 9},
     {"path": "crates/mako-storage-rocksdb/src/persistent.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 252, "nloc": 250, "pub_hits": 0},
     {"path": "crates/mako-workloads/src/benchmark.rs", "component": "mako-workloads", "category": "source", "lines": 421, "nloc": 415, "pub_hits": 7},
     {"path": "crates/mako-workloads/src/bin/bench.rs", "component": "mako-workloads", "category": "auxiliary", "lines": 73, "nloc": 73, "pub_hits": 0},
