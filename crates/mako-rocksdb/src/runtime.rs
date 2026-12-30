@@ -18,7 +18,8 @@ use std::{
 
 pub(crate) mod group;
 
-const TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+mod read_tests;
 
 impl DB {
     /// Open an embedded data shard using the separate manager's catalog and
@@ -333,9 +334,20 @@ impl DB {
     fn from_running(
         owner: Owner,
         node: Handle,
-        mut config: Config,
+        config: Config,
         replica_peers: Vec<ReplicaPeer>,
     ) -> Result<Self> {
+        Self::from_backend(Arc::new(Native::new(owner, node, config, replica_peers)))
+    }
+}
+
+impl Native {
+    fn new(
+        owner: Owner,
+        node: Handle,
+        mut config: Config,
+        replica_peers: Vec<ReplicaPeer>,
+    ) -> Self {
         if let (Some(route), Some(status)) = (
             config.replica_groups.get_mut(&config.owner),
             node.raft_status(),
@@ -346,7 +358,7 @@ impl DB {
             slots: vec![Lane::Free; config.workers as usize],
             waiting: 0,
         };
-        let shared = Arc::new(Shared {
+        Self(Arc::new(Shared {
             node,
             owner,
             config,
@@ -354,8 +366,7 @@ impl DB {
             session: client::ClientSession::default(),
             recovered_term: Mutex::new(None),
             replica_peers,
-        });
-        Self::from_backend(Arc::new(Native(shared)))
+        }))
     }
 }
 
@@ -370,11 +381,26 @@ enum Lane {
     Starting,
     Active,
     Pending(TransactionId),
+    // A read cannot have a saved decision. An unconfirmed participant
+    // release still fences its stream, without exposing an ID to resolve.
+    ReadFenced,
     Resolving,
 }
 struct Lanes {
     slots: Vec<Lane>,
     waiting: usize,
+}
+impl Lanes {
+    fn busy(&self, mode: &Mode) -> Error {
+        if matches!(mode, Mode::Read(_)) && self.slots.iter().any(|s| matches!(s, Lane::ReadFenced))
+        {
+            return Error::read_interrupted();
+        }
+        Error::new(
+            ErrorKind::Busy,
+            "all coordinator streams are occupied or awaiting resolution",
+        )
+    }
 }
 struct Shared {
     node: Handle,
@@ -401,13 +427,7 @@ impl Drop for Shared {
     }
 }
 impl Shared {
-    fn start_lane(&self) -> Result<usize> {
-        let busy = || {
-            Error::new(
-                ErrorKind::Busy,
-                "all coordinator streams are occupied or awaiting resolution",
-            )
-        };
+    fn start_lane(&self, mode: &Mode) -> Result<Option<usize>> {
         // Count arrivals before waiting for the journal handoff. Leave the
         // actual slots free for recovery to reserve any unresolved streams.
         {
@@ -417,10 +437,19 @@ impl Shared {
                 .iter()
                 .filter(|lane| matches!(lane, Lane::Free))
                 .nth(lanes.waiting)
-                .ok_or_else(busy)?;
+                .ok_or_else(|| lanes.busy(mode))?;
             lanes.waiting += 1;
         }
-        let recovered = self.reserve_recovered_streams();
+        // The journal handoff can block. For a plain read, let the bounded
+        // lane worker wait for it while the caller observes its deadline.
+        if matches!(mode, Mode::Read(_)) {
+            return Ok(None);
+        }
+        self.claim_lane(mode).map(Some)
+    }
+
+    fn claim_lane(&self, mode: &Mode) -> Result<usize> {
+        let recovered = self.reserve_recovered_streams(mode);
         let mut lanes = self.lanes.lock().expect("coordinator lanes");
         lanes.waiting -= 1;
         recovered?;
@@ -428,12 +457,12 @@ impl Shared {
             .slots
             .iter()
             .position(|lane| matches!(lane, Lane::Free))
-            .ok_or_else(busy)?;
+            .ok_or_else(|| lanes.busy(mode))?;
         lanes.slots[index] = Lane::Starting;
         Ok(index)
     }
 
-    fn reserve_recovered_streams(&self) -> Result<()> {
+    fn reserve_recovered_streams(&self, mode: &Mode) -> Result<()> {
         let Some(term) = self.node.coordinator_term() else {
             return Err(Error::new(
                 ErrorKind::TryAgain,
@@ -444,12 +473,20 @@ impl Shared {
             .recovered_term
             .lock()
             .expect("coordinator recovery term");
+        if mode.expired() {
+            return Err(Error::read_interrupted());
+        }
         if *recovered == Some(term) {
             return Ok(());
         }
         // Defer the authoritative journal read until this replica has authority.
         // Opening followers must not depend on a quorum already being present.
-        let entries = self.node.store.journal.entries().map_err(convert)?;
+        let entries = self
+            .node
+            .store
+            .journal
+            .entries()
+            .map_err(|e| mode.convert(e))?;
         let mut lanes = self.lanes.lock().expect("coordinator lanes");
         for entry in entries {
             if entry.unresolved() && entry.transaction.id.coordinator == self.config.owner {
@@ -724,13 +761,16 @@ impl Backend for Native {
         Ok(())
     } // All configured logs sync.
     fn begin(&self) -> Result<Box<dyn Session>> {
-        self.start_session(None)
+        self.start_session(Mode::Transaction)
+    }
+    fn begin_read(&self, deadline: Instant) -> Result<Box<dyn Session>> {
+        self.start_session(Mode::Read(deadline))
     }
     fn begin_snapshot(&self, pin: &backend::PinnedSnapshot) -> Result<Box<dyn Session>> {
         let backend::PinnedSnapshot::Native(lease) = pin else {
             return Err(Error::invalid("native reads require a runtime lease"));
         };
-        self.start_session(Some(lease.clone()))
+        self.start_session(Mode::Snapshot(lease.clone()))
     }
     fn resolve(&self, id: TransactionId) -> Result<Outcome> {
         if id.coordinator != self.0.config.owner
@@ -810,47 +850,82 @@ impl Backend for Native {
     }
 }
 
+#[derive(Clone)]
+enum Mode {
+    Transaction,
+    Snapshot(Arc<mako_runtime::history::SnapshotLease>),
+    Read(Instant),
+}
+
+impl Mode {
+    fn expired(&self) -> bool {
+        matches!(self, Self::Read(end) if Instant::now() >= *end)
+    }
+
+    fn wait<T>(&self, replies: Receiver<T>) -> Option<T> {
+        match self {
+            Self::Read(end) => replies
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+                .ok(),
+            _ => replies.recv().ok(),
+        }
+    }
+
+    fn convert(&self, error: w::Error) -> Error {
+        if matches!(self, Self::Read(_))
+            && matches!(
+                error.code,
+                w::ErrorCode::Transport
+                    | w::ErrorCode::Closed
+                    | w::ErrorCode::RouteChanged
+                    | w::ErrorCode::Unknown
+                    | w::ErrorCode::CommittedFailure
+            )
+        {
+            return Error::read_interrupted();
+        }
+        convert(error)
+    }
+}
+
 impl Native {
-    fn start_session(
-        &self,
-        snapshot: Option<Arc<mako_runtime::history::SnapshotLease>>,
-    ) -> Result<Box<dyn Session>> {
-        let index = self.0.start_lane()?;
+    fn start_session(&self, mode: Mode) -> Result<Box<dyn Session>> {
+        let index = self.0.start_lane(&mode)?;
         let (send, receive) = mpsc::sync_channel(1);
         let (ready, wait) = mpsc::sync_channel(1);
         let shared = self.0.clone();
-        let lease = snapshot.clone();
+        let attempt = mode.clone();
         let thread = match thread::Builder::new()
-            .name(format!("rocks-api-{index}"))
-            .spawn(move || lane(shared, index, receive, ready, lease))
+            .name(index.map_or_else(|| "rocks-api-read".into(), |i| format!("rocks-api-{i}")))
+            .spawn(move || lane(shared, index, receive, ready, attempt))
         {
             Ok(thread) => thread,
             Err(error) => {
-                self.0.lanes.lock().expect("coordinator lanes").slots[index] = Lane::Free;
+                let mut lanes = self.0.lanes.lock().expect("coordinator lanes");
+                match index {
+                    Some(i) => lanes.slots[i] = Lane::Free,
+                    None => lanes.waiting -= 1,
+                }
                 return Err(io_error(error));
             }
         };
-        match wait.recv() {
-            Ok(Ok((id, authority))) => Ok(Box::new(NativeSession {
+        match mode.wait(wait) {
+            Some(Ok((id, authority))) => Ok(Box::new(NativeSession {
                 shared: self.0.clone(),
-                index,
+                index: id.worker as usize,
                 id,
                 authority,
-                snapshot,
+                mode,
                 send,
                 thread: Some(thread),
             })),
+            None if matches!(mode, Mode::Read(_)) => Err(Error::read_interrupted()),
             failure => {
                 drop(send);
                 let _ = thread.join();
-                Err(failure
-                    .unwrap_or_else(|_| {
-                        Err(Error::new(
-                            ErrorKind::IOError,
-                            "coordinator failed to initialize",
-                        ))
-                    })
-                    .unwrap_err())
+                Err(failure.and_then(Result::err).unwrap_or_else(|| {
+                    Error::new(ErrorKind::IOError, "coordinator failed to initialize")
+                }))
             }
         }
     }
@@ -862,7 +937,10 @@ enum Command {
     Delete(u64, Vec<u8>),
     Scan(u64, Bound, Bound, bool, usize),
     ScanPage(u64, Bound, Bound, bool),
-    Commit,
+    Commit {
+        #[cfg(test)]
+        drop_reply: bool,
+    },
     Abort,
 }
 enum Response {
@@ -876,19 +954,25 @@ struct NativeSession {
     index: usize,
     id: TransactionId,
     authority: Option<u64>,
-    snapshot: Option<Arc<mako_runtime::history::SnapshotLease>>,
+    mode: Mode,
     send: SyncSender<Work>,
     thread: Option<JoinHandle<()>>,
 }
 impl NativeSession {
     fn call(&self, command: Command) -> Result<Response> {
         let (send, receive) = mpsc::sync_channel(1);
+        if self.mode.expired() {
+            return Err(Error::read_interrupted());
+        }
         self.send
             .send((command, send))
             .map_err(|_| self.disconnected())?;
-        receive.recv().map_err(|_| self.disconnected())?
+        self.mode.wait(receive).ok_or_else(|| self.disconnected())?
     }
     fn disconnected(&self) -> Error {
+        if matches!(self.mode, Mode::Read(_)) {
+            return Error::read_interrupted();
+        }
         Error::new(
             ErrorKind::UnknownCommit,
             "coordinator lane stopped; resolve the saved identity",
@@ -898,11 +982,21 @@ impl NativeSession {
     fn finish(&mut self, command: Command) -> Result<()> {
         let result = self.call(command).map(|_| ());
         if let Some(thread) = self.thread.take() {
+            // On a timeout, dropping the sender asks the worker to abort.
+            // It owns the read slot through cleanup, even after we return.
+            if self.mode.expired() {
+                return Err(Error::read_interrupted());
+            }
             if thread.join().is_err() {
-                self.shared.lanes.lock().expect("coordinator lanes").slots[self.index] =
-                    Lane::Pending(self.id);
+                if !matches!(self.mode, Mode::Read(_)) {
+                    self.shared.lanes.lock().expect("coordinator lanes").slots[self.index] =
+                        Lane::Pending(self.id);
+                }
                 return Err(self.disconnected());
             }
+        }
+        if matches!(self.mode, Mode::Read(_)) {
+            return result;
         }
         // Release only after the caller received the terminal result and joined
         // the owner. A lost reply must never create a stream reuse window.
@@ -924,11 +1018,7 @@ impl Session for NativeSession {
         let backend::PinnedSnapshot::Native(lease) = pin else {
             return Err(Error::invalid("native reads require a runtime lease"));
         };
-        if self
-            .snapshot
-            .as_ref()
-            .is_some_and(|bound| Arc::ptr_eq(bound, lease))
-        {
+        if matches!(&self.mode, Mode::Snapshot(bound) if Arc::ptr_eq(bound, lease)) {
             Ok(())
         } else {
             Err(Error::invalid("session started with a different lease"))
@@ -977,7 +1067,10 @@ impl Session for NativeSession {
         }
     }
     fn commit(mut self: Box<Self>) -> Result<()> {
-        self.finish(Command::Commit)
+        self.finish(Command::Commit {
+            #[cfg(test)]
+            drop_reply: DROP_COMMIT_REPLY.replace(false),
+        })
     }
     fn rollback(mut self: Box<Self>) -> Result<()> {
         self.finish(Command::Abort)
@@ -993,11 +1086,22 @@ impl Drop for NativeSession {
 
 fn lane(
     shared: Arc<Shared>,
-    index: usize,
+    index: Option<usize>,
     receive: Receiver<Work>,
     ready: SyncSender<Result<(TransactionId, Option<u64>)>>,
-    lease: Option<Arc<mako_runtime::history::SnapshotLease>>,
+    mode: Mode,
 ) {
+    let plain = matches!(mode, Mode::Read(_));
+    let index = match index {
+        Some(index) => index,
+        None => match shared.claim_lane(&mode) {
+            Ok(index) => index,
+            Err(error) => {
+                let _ = ready.send(Err(error));
+                return;
+            }
+        },
+    };
     let setup = (|| {
         let mut client = Client::new(
             shared.node.network.clone(),
@@ -1009,7 +1113,11 @@ fn lane(
             0,
             TIMEOUT,
         )?;
-        client = client.with_handoff(shared.session.clone());
+        client = if plain {
+            client.with_session(shared.session.clone())
+        } else {
+            client.with_handoff(shared.session.clone())
+        };
         for (owner, replicas) in &shared.config.replica_groups {
             client.set_replicas(*owner, replicas.clone())?;
         }
@@ -1025,7 +1133,7 @@ fn lane(
         Ok(value) => value,
         Err(error) => {
             shared.lanes.lock().expect("coordinator lanes").slots[index] = Lane::Free;
-            let _ = ready.send(Err(convert(error)));
+            let _ = ready.send(Err(mode.convert(error)));
             return;
         }
     };
@@ -1036,14 +1144,22 @@ fn lane(
         &mut worker,
         receive,
         &ready,
-        lease,
+        &mode,
     );
     let id = client.last_attempt_id();
     let fenced = client.is_fenced();
     {
         let mut lanes = shared.lanes.lock().expect("coordinator lanes");
         let started = matches!(lanes.slots[index], Lane::Active);
-        lanes.slots[index] = if fenced || (started && reply.is_none()) {
+        lanes.slots[index] = if plain {
+            // The caller may already have timed out. No result handoff is
+            // needed, but an unconfirmed cleanup must fence this stream.
+            if fenced {
+                Lane::ReadFenced
+            } else {
+                Lane::Free
+            }
+        } else if fenced || (started && reply.is_none()) {
             Lane::Pending(id)
         } else if started {
             Lane::Active
@@ -1052,10 +1168,10 @@ fn lane(
         };
     }
     let result = result.map_err(|error| {
-        if fenced {
+        if fenced && !plain {
             Error::new(ErrorKind::UnknownCommit, error.to_string()).with_transaction(id)
         } else {
-            convert(error)
+            mode.convert(error)
         }
     });
     if let Some(reply) = reply {
@@ -1071,11 +1187,14 @@ fn serve(
     worker: &mut mako_storage_api::Worker,
     receive: Receiver<Work>,
     ready: &SyncSender<Result<(TransactionId, Option<u64>)>>,
-    lease: Option<Arc<mako_runtime::history::SnapshotLease>>,
+    mode: &Mode,
 ) -> (w::Result<()>, Option<SyncSender<Result<Response>>>) {
-    let attempt = match lease {
-        Some(pin) => client.begin_snapshot(shared.node.store.clone(), worker, pin),
-        None => client.begin(shared.node.store.clone(), worker),
+    let attempt = match mode {
+        Mode::Snapshot(pin) => {
+            client.begin_snapshot(shared.node.store.clone(), worker, pin.clone())
+        }
+        Mode::Transaction => client.begin(shared.node.store.clone(), worker),
+        Mode::Read(end) => client.begin_read_until(shared.node.store.clone(), worker, *end),
     };
     let mut tx = match attempt {
         Ok(tx) => tx,
@@ -1121,12 +1240,13 @@ fn serve(
             Command::Scan(t, l, u, r, n) => tx
                 .scan_routed(&shared.node.schema, table(t), l, u, r, n)
                 .map(Response::Rows),
-            Command::Commit => {
+            Command::Commit {
+                #[cfg(test)]
+                drop_reply,
+            } => {
                 let result = tx.commit();
                 #[cfg(test)]
-                if result.is_ok()
-                    && DROP_COMMIT_REPLY.swap(false, std::sync::atomic::Ordering::Relaxed)
-                {
+                if result.is_ok() && drop_reply {
                     return (result, None);
                 }
                 return (result, Some(reply));
@@ -1134,6 +1254,9 @@ fn serve(
             Command::Abort => return (tx.abort(), Some(reply)),
         }
         .map_err(|error| {
+            if matches!(mode, Mode::Read(_)) {
+                return mode.convert(error);
+            }
             let error = if scanning && error.code == w::ErrorCode::Capacity {
                 Error::new(ErrorKind::Incomplete, error.to_string())
             } else {
@@ -1180,7 +1303,11 @@ fn file_exists(path: &Path) -> Result<bool> {
 }
 
 #[cfg(test)]
-static DROP_COMMIT_REPLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    // Carry the caller's fault on its command so a concurrent test cannot
+    // accidentally consume another transaction's lost reply.
+    static DROP_COMMIT_REPLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 #[cfg(test)]
 mod tests {
@@ -1362,7 +1489,7 @@ mod tests {
         let tx = db.transaction();
         tx.put(b"committed", b"once").unwrap();
         let id = tx.transaction_id().unwrap();
-        DROP_COMMIT_REPLY.store(true, std::sync::atomic::Ordering::Relaxed);
+        DROP_COMMIT_REPLY.set(true);
         let error = tx.commit().unwrap_err();
         assert_eq!(error.kind(), ErrorKind::UnknownCommit);
         assert_eq!(error.transaction_id(), Some(id));
@@ -1377,7 +1504,7 @@ mod tests {
         let tx = db.transaction();
         tx.put(b"second", b"recover").unwrap();
         let pending = tx.transaction_id().unwrap();
-        DROP_COMMIT_REPLY.store(true, std::sync::atomic::Ordering::Relaxed);
+        DROP_COMMIT_REPLY.set(true);
         assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::UnknownCommit);
         drop(db);
         let db = DB::open(&Options::default(), &root).unwrap();
@@ -1400,7 +1527,7 @@ mod tests {
         let tx = db.transaction();
         tx.put(b"lost", b"applied").unwrap();
         let id = tx.transaction_id().unwrap();
-        DROP_COMMIT_REPLY.store(true, std::sync::atomic::Ordering::Relaxed);
+        DROP_COMMIT_REPLY.set(true);
         assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::UnknownCommit);
         assert_eq!(db.pending_transactions(), [id]);
         db.set_session_limits(SessionLimits {
@@ -1428,7 +1555,7 @@ mod tests {
         tx.put(b"uncertain", b"once").unwrap();
         let missing = tx.transaction_id().unwrap();
         assert_eq!(missing.attempt, 1);
-        DROP_COMMIT_REPLY.store(true, std::sync::atomic::Ordering::Relaxed);
+        DROP_COMMIT_REPLY.set(true);
         assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::UnknownCommit);
 
         let mut ids = vec![missing];

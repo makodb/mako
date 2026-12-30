@@ -214,10 +214,10 @@ token and cannot use a session. On reconnect the SDK reads the saved grouping
 token for that request. An already closed group can still replay its closing
 reply until it is acknowledged. The embedded allocator tracks completed holes
 across workers and piggybacks its contiguous prefix on registration. Rollbacks
-before Begin can move that prefix without reaching the log. Before issuing a
-number more than 65,536 ahead of the logged prefix, the allocator holds its
-reservation while a Touch saves the prefix. A runtime client without an
-external result handoff can defer this check until its first mutation.
+before Begin can move that prefix without reaching the log. Before handing
+out a recoverable ID more than 65,536 ahead of the logged prefix, the
+allocator holds its reservation while a Touch saves the prefix. A runtime
+client without an external result handoff can defer this check until its first mutation.
 Even a lost Begin can then be sealed after a restart. A delayed smaller
 prefix has no effect.
 Only the API receiving a terminal reply may close
@@ -239,6 +239,17 @@ failover a request to resolve a read can check the session without sealing
 the missing registration as an aborted write. A bare transaction ID alone
 cannot distinguish a quiet read from a write whose Begin never arrived.
 
+The embedded point API keeps the identity private. A live session supplies
+the same numbered reservation, including the token, window, budget,
+participant pins and leader-local prefix. Each attempt can retire its own
+number without a handoff because it cannot register a transaction. The
+allocator still waits for every lower number, including any lost explicit
+commit reply. Before Open or after the idle limit, admission checks the
+session limit under the session book lock and uses a fresh unnumbered
+stream lease. These reads count towards the handle's window. They cannot
+issue a session ID, remove an expired session or reach the write path.
+Expiry and creation of the next session remain logged operations.
+
 The worker holds its own number from locking or restoring rows until it
 installs and releases them or completes an abort. This hold survives loss of
 the Complete reply. The leader blocks a prefix covering the oldest such
@@ -253,9 +264,11 @@ The leader excludes running reservations before proposing idle expiry.
 Application checks the logged time, saved session revision, current timeout
 and absence of unfinished records. A saved gateway reply refreshes activity through a
 logged Touch. A lookup or resolution does not. Only recoverable operations
-use result resolution. A known read has no decision to look up and returns
-`try again`. A resolution which finds no registration for a recoverable
-issued number proposes a Seal. The log order decides
+use result resolution. A known read has no decision to look up. On a reusable
+stream the client returns `RouteChanged` so the caller can repeat the read.
+After unconfirmed cleanup the lookup still returns `Transport` and the
+stream stays fenced. A resolution which finds
+no registration for a recoverable issued number proposes a Seal. The log order decides
 between it and a delayed Begin. The winning Seal occupies the number like a
 control reply, so the result is a final Abort and the prefix can pass it. A
 leader refuses to seal a number whose body it is still running. A number that
@@ -356,11 +369,29 @@ absence and predicates and binds the common time with an empty row set.
 While protection is held, a fresh read barrier must confirm the original
 authority. These checks certify the observations without a vote, publication
 or decision. The driver sends unprepared cleanup to every member even on
-failure. A standalone scan can resend a lost cleanup request once to the
-same participant with the same lease and sequence within its deadline.
-Unconfirmed cleanup still fences the affected stream. An outer API that
-owns recoverable result delivery through `with_handoff` continues to use
-the logged driver.
+failure. A standalone scan or embedded point read can resend a lost cleanup
+request once to the same participant with the same lease and sequence within
+its deadline. Even after demotion, the embedded worker may release its own
+unprepared read. Only a local `Abort` with the same owner can do this. Its
+origin is private to the local dispatch queue. Network requests, claims and
+data operations still require leadership. Health and payload admission,
+lease, sequence and phase checks still apply to the release.
+The caller can time out while the worker still owns the stream. Only the
+terminal Abort can finish waiting for its bounded RPC after the deadline.
+Unconfirmed cleanup still fences the affected stream. A runtime client
+whose release was not confirmed gets `Transport` and needs a new stream.
+When the stream is reusable, interrupted reads and failed quorum discovery
+return `RouteChanged`. The existing whole-transaction retry loops accept
+that code, `Busy` and `Conflict`. A standalone gateway GET or scan can
+rediscover the leader within its original deadline. A mutation with an
+uncertain outcome retains its original identity and must be resolved.
+Embedded DB gets and `multi_get` keep the entire result private until certification and cleanup
+finish. Only this repeatable body can restart with a fresh authority and
+lease under the same deadline. A completed write has been installed by all
+participants. Current version validation, a majority barrier in the same
+term, and recovery before admission on a new leader preserve that ordering
+across threads and terms. Explicit embedded transactions still use
+`with_handoff` and the logged driver even when they only read.
 
 Raft consensus, RocksDB atomicity and their recovery are component obligations.
 The upper tests supply journals that can acknowledge, refuse, persist before a
@@ -538,8 +569,10 @@ separate from Raft position, routing generation, transaction ID and cache HLC.
 ## Rust RocksDB facade contract
 
 `mako-rocksdb::backend` assumes a session records point, absence and range
-observations, sees its staged writes, and commits through the existing global
-write-lock barrier and durable 2PC. Abort must release unprepared protection or
+observations and sees its staged writes. All current reads require the
+global lock barrier and validation. `Backend::begin_read` uses the read-only
+driver for DB point reads and batches. Mutations and explicit commits use
+durable 2PC. Abort must release unprepared protection or
 report uncertainty and retain the stream. Resolution must use the saved identity,
 finish every participant and never reexecute the body. Production uses the
 runtime coordinator, not the storage adapter's local transaction entry point.

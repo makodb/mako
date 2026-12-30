@@ -2,8 +2,9 @@
 //! transactions. Enable `rocksdb-engine` for opening a production database and
 //! `masstree-engine` for the optional Masstree transaction adapter.
 //!
-//! Ordinary reads are OCC dependencies. Commit runs Mako's global prepare
-//! barrier and durable 2PC. Read-only snapshots select committed versions at a
+//! Ordinary reads are OCC dependencies. DB point reads certify them without
+//! saving a result. Writes and explicit transaction commits use durable 2PC,
+//! even for an explicit transaction that only read. Snapshots select versions at a
 //! retained HLC, pinning each logged shard touched. Unmanaged seeds must use
 //! Mako's timestamped row format.
 //!
@@ -50,6 +51,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     marker::PhantomData,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 pub use sto_core::clock::MakoTimestamp;
 pub use sto_core::protocol::history::{
@@ -60,6 +62,7 @@ pub use sto_core::protocol::sessions::Limits as SessionLimits;
 use sto_core::protocol::wire::{Bound, Row, MAX_KEY, MAX_VALUE};
 
 pub const DEFAULT_COLUMN_FAMILY_NAME: &str = "default";
+const TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_ITERATOR_ROWS: usize = 4096;
 pub const MAX_ITERATOR_BYTES: usize = sto_core::limits::MAX_TRANSACTION_BYTES;
 pub const MAX_BATCH_OPERATIONS: usize = 10_000;
@@ -245,8 +248,9 @@ impl OptimisticTransactionDB {
     }
     /// Resolve an identity returned by an unknown result, including after reopening
     /// this coordinator. Success means all participants acknowledged the decision.
-    /// Use the same database that issued the identity. Later ordinary requests
-    /// acknowledge delivered results. OldNumber and SessionExpired do not imply
+    /// Use the same database that issued the identity. Later requests can
+    /// acknowledge delivered results. Plain DB reads have no ID to resolve.
+    /// OldNumber and SessionExpired do not imply
     /// an abort and never authorize replay of the transaction body.
     pub fn resolve(&self, id: TransactionId) -> Result<Outcome> {
         let result = self.backend.resolve(id);
@@ -310,6 +314,47 @@ impl OptimisticTransactionDB {
             }
         }
     }
+    // Buffer the whole answer until validation and cleanup have succeeded.
+    // Only this private, repeatable body may start a fresh attempt. No attempt
+    // can publish a write or leave a result for pending_transactions().
+    fn current_read<T>(&self, body: impl Fn(&mut dyn backend::Session) -> Result<T>) -> Result<T> {
+        let deadline = Instant::now() + TIMEOUT;
+        let mut delay = Duration::from_millis(1);
+        loop {
+            if Instant::now() >= deadline {
+                return Err(Error::read_interrupted());
+            }
+            let result = self.backend.begin_read(deadline).and_then(|mut session| {
+                let read = body(&mut *session).and_then(|value| {
+                    self.check_admission(&*session)?;
+                    Ok(value)
+                });
+                match read {
+                    Ok(value) => {
+                        session.commit()?;
+                        Ok(value)
+                    }
+                    Err(error) => {
+                        session.rollback()?;
+                        Err(error)
+                    }
+                }
+            });
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(Error::read_interrupted());
+            }
+            match result.map_err(Error::for_read) {
+                Err(e) if e.kind() == ErrorKind::TryAgain && delay < remaining => {
+                    std::thread::sleep(delay);
+                    delay = (delay * 2).min(Duration::from_millis(25));
+                }
+                answer => return answer,
+            }
+        }
+    }
+    /// Read the latest committed value. Interrupted attempts may repeat
+    /// within this call. A lost read has no saved result or transaction ID.
     pub fn get<K: AsRef<[u8]>>(&self, key: K) -> Result<Option<Vec<u8>>> {
         self.get_opt(key, &ReadOptions::default())
     }
@@ -318,13 +363,7 @@ impl OptimisticTransactionDB {
         key: K,
         options: &ReadOptions,
     ) -> Result<Option<Vec<u8>>> {
-        if let Some(snapshot) = &options.snapshot {
-            validate_key(key.as_ref())?;
-            return self.snapshot_read(snapshot, |session| {
-                session.get(self.table(None)?, key.as_ref())
-            });
-        }
-        self.run(&WriteOptions::default(), |tx| tx.get_opt(key, options))
+        self.read(None, key.as_ref(), options)
     }
     pub fn get_cf<K: AsRef<[u8]>>(&self, cf: &ColumnFamily, key: K) -> Result<Option<Vec<u8>>> {
         self.get_cf_opt(cf, key, &ReadOptions::default())
@@ -335,13 +374,22 @@ impl OptimisticTransactionDB {
         key: K,
         options: &ReadOptions,
     ) -> Result<Option<Vec<u8>>> {
+        self.read(Some(cf), key.as_ref(), options)
+    }
+    fn read(
+        &self,
+        cf: Option<&ColumnFamily>,
+        key: &[u8],
+        options: &ReadOptions,
+    ) -> Result<Option<Vec<u8>>> {
+        validate_key(key)?;
+        let table = self.table(cf)?;
         if let Some(snapshot) = &options.snapshot {
-            validate_key(key.as_ref())?;
-            let table = self.table(Some(cf))?;
-            return self.snapshot_read(snapshot, |session| session.get(table, key.as_ref()));
+            return self.snapshot_read(snapshot, |session| session.get(table, key));
         }
-        self.run(&WriteOptions::default(), |tx| {
-            tx.get_cf_opt(cf, key, options)
+        self.current_read(|session| {
+            self.check_admission(session)?;
+            session.get(table, key)
         })
     }
     pub fn put<K: AsRef<[u8]>, V: AsRef<[u8]>>(&self, key: K, value: V) -> Result<()> {
@@ -389,15 +437,33 @@ impl OptimisticTransactionDB {
     ) -> Result<()> {
         self.run(options, |tx| tx.delete_cf(cf, key))
     }
+    /// One read time and certification for all keys. Preserve order, duplicates
+    /// and missing keys. A retry repeats the whole read, and a failure applies
+    /// to every key.
     pub fn multi_get<K: AsRef<[u8]>, I: IntoIterator<Item = K>>(
         &self,
         keys: I,
     ) -> Vec<Result<Option<Vec<u8>>>> {
-        let tx = self.transaction();
-        let results = tx.multi_get(keys);
-        match tx.commit() {
-            Ok(()) => results,
-            Err(error) => results.into_iter().map(|_| Err(error.clone())).collect(),
+        // Consume application code once, even if certification must repeat.
+        let owned: Vec<_> = keys.into_iter().collect();
+        let keys: Vec<_> = owned.iter().map(AsRef::as_ref).collect();
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        if let Err(error) = keys.iter().try_for_each(|key| validate_key(key)) {
+            return vec![Err(error); keys.len()];
+        }
+        let table = self.families[DEFAULT_COLUMN_FAMILY_NAME].table;
+        match self.current_read(|session| {
+            keys.iter()
+                .map(|key| {
+                    self.check_admission(session)?;
+                    session.get(table, key)
+                })
+                .collect::<Result<Vec<_>>>()
+        }) {
+            Ok(values) => values.into_iter().map(Ok).collect(),
+            Err(error) => vec![Err(error); keys.len()],
         }
     }
     pub fn write(&self, batch: WriteBatch) -> Result<()> {

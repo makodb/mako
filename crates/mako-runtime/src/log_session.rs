@@ -307,6 +307,22 @@ impl<C: Into<Mode>> Sessions for Log<C> {
         }
         Ok(SessionKey { id, token })
     }
+    fn reserve_read(
+        &self,
+        id: Option<TransactionId>,
+        ack: u64,
+        term: u64,
+    ) -> Result<Option<Reservation>> {
+        let (binding, running) = self.session_binding()?;
+        if binding.host.leader_term() != Some(term) {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "read session authority changed",
+            ));
+        }
+        let index = binding.state.index.lock();
+        running.reserve_read(&index.sessions, &index.transactions, id, ack, term)
+    }
     fn reserve_body(
         &self,
         id: TransactionId,

@@ -149,6 +149,19 @@ impl Sessions for MemoryLog {
         state.command(op, stamp)?;
         Ok(())
     }
+    fn reserve_read(
+        &self,
+        id: Option<TransactionId>,
+        ack: u64,
+        term: u64,
+    ) -> Result<Option<Reservation>> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let state = self.state.lock();
+        running.reserve_read(&state.sessions, &state.entries, id, ack, term)
+    }
     fn reserve_body(
         &self,
         id: TransactionId,

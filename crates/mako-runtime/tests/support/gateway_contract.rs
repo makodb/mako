@@ -428,7 +428,7 @@ fn lost_read_exhausts_one_deadline_and_leaves_the_next_number_free() {
     let mut client =
         GatewayClient::with_identity(network.clone(), "node".into(), 1 << 63, 1, budget).unwrap();
     let error = client.get(read_target(), b"k").unwrap_err();
-    assert_eq!(error.code, ErrorCode::Transport);
+    assert_eq!(error.code, ErrorCode::RouteChanged);
     assert!(error.message.contains("try again"));
     let calls = network.0.lock().unwrap();
     assert!(calls.len() >= 2);
@@ -467,7 +467,7 @@ fn grouped_get_fails_once_and_does_not_replay_its_group() {
     .unwrap();
     client.begin_session().unwrap();
     let error = client.get(read_target(), b"k").unwrap_err();
-    assert_eq!(error.code, ErrorCode::Transport);
+    assert_eq!(error.code, ErrorCode::RouteChanged);
     assert!(error.message.contains("try again"));
     client.end_session(false).unwrap();
     assert_eq!(

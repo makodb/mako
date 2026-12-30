@@ -878,6 +878,29 @@ impl Leases {
         policy::crosses_participant(prefix, first)
     }
 
+    fn running(&self, session: u64) -> bool {
+        self.active
+            .range((session, 0)..=(session, u64::MAX))
+            .next()
+            .is_some()
+            || self.crosses_participant(session, u64::MAX)
+    }
+
+    fn due(&self, book: &Book, entries: &Entries, session: u64, time: u64) -> bool {
+        let running = self.running(session);
+        book.due(entries, session, time, running)
+            && self.reads.get(&session).is_none_or(|read| {
+                policy::expire(
+                    time,
+                    read.last_ms,
+                    book.header.limits.idle_ms,
+                    true,
+                    running,
+                    false,
+                )
+            })
+    }
+
     fn observe_term(&mut self, term: u64) -> bool {
         if self.term < term {
             // The new authority has passed a read barrier. A proposal from
@@ -958,6 +981,56 @@ impl Drop for ParticipantPin {
 }
 
 impl Running {
+    /// A current embedded read must not open or expire a session. While the
+    /// application has a live one, use exactly the usual numbered reservation.
+    /// Otherwise check capacity for a new client, without issuing any identity.
+    /// The caller holds the book lock throughout.
+    pub fn reserve_read(
+        &self,
+        book: &Book,
+        entries: &Entries,
+        id: Option<TransactionId>,
+        ack: u64,
+        term: u64,
+    ) -> Result<Option<Reservation>> {
+        let mut leases = self.0.lock();
+        // A newer term won the race for the book. Retry this read
+        // under fresh authority even if there is ample session capacity.
+        if !leases.observe_term(term) {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "read authority changed",
+            ));
+        }
+        let time = now_ms()?;
+        if let Some(id) = id {
+            if book.active(id.session(), id.attempt)?.kind != Kind::Client {
+                return Err(invalid("wrong session kind"));
+            }
+            if leases.expiring.get(&id.incarnation) == Some(&term) {
+                return Err(busy());
+            }
+            if !leases.due(book, entries, id.incarnation, time) {
+                drop(leases);
+                return self
+                    .reserve(book, entries, id, ack, Kind::Client, term)
+                    .map(Some);
+            }
+        }
+        // As at Open, an idle session can make room. Leave its actual
+        // retirement to the expiry timer or the next recoverable operation.
+        let limit = book.header.limits.max_sessions as usize;
+        if book.live.len() > limit
+            || (book.live.len() == limit
+                && !book.live.keys().any(|&id| {
+                    leases.expiring.get(&id) != Some(&term) && leases.due(book, entries, id, time)
+                }))
+        {
+            return Err(busy());
+        }
+        Ok(None)
+    }
+
     /// The body reservation protects a new worker. A restored worker instead
     /// has an unresolved registration in the book. Called under the book lock.
     pub fn retain_participant(
@@ -1101,7 +1174,7 @@ impl Running {
             .is_some_and(|read| read.numbers.contains(&id.attempt))
         {
             return Err(Error::new(
-                ErrorCode::Transport,
+                ErrorCode::RouteChanged,
                 "read not saved, try again",
             ));
         }
@@ -1157,17 +1230,14 @@ impl Running {
         if !leases.observe_term(term) || leases.expiring.get(&session) == Some(&term) {
             return Ok(None);
         }
-        let running = leases
-            .active
-            .range((session, 0)..=(session, u64::MAX))
-            .next()
-            .is_some()
-            || leases.crosses_participant(session, u64::MAX);
         let (command, time) = match end {
             EndSession::Close(token) => {
                 let key = SessionKey { id: session, token };
                 book.check_request(key, u64::MAX)?;
-                if !policy::close(running, book.unfinished(entries, session, u64::MAX)) {
+                if !policy::close(
+                    leases.running(session),
+                    book.unfinished(entries, session, u64::MAX),
+                ) {
                     return Ok(None);
                 }
                 (Command::Close(key), now_ms()?)
@@ -1176,18 +1246,7 @@ impl Running {
                 let Some(live) = book.live.get(&session) else {
                     return Ok(None);
                 };
-                if !book.due(entries, session, time, running)
-                    || leases.reads.get(&session).is_some_and(|read| {
-                        !policy::expire(
-                            time,
-                            read.last_ms,
-                            book.header.limits.idle_ms,
-                            true,
-                            running,
-                            false,
-                        )
-                    })
-                {
+                if !leases.due(book, entries, session, time) {
                     return Ok(None);
                 }
                 (
@@ -1251,6 +1310,14 @@ pub trait Sessions: Send + Sync {
         kind: Kind,
         term: u64,
     ) -> Result<Reservation>;
+    /// Reserve a live client number without logging an Open, Expire or Touch.
+    /// None permits a fresh, unnumbered read only. It cannot publish a write.
+    fn reserve_read(
+        &self,
+        id: Option<TransactionId>,
+        ack: u64,
+        term: u64,
+    ) -> Result<Option<Reservation>>;
     fn ensure_sealable(&self, pin: &Reservation) -> Result<()>;
     fn respond(
         &self,

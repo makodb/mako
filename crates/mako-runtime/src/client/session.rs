@@ -13,6 +13,17 @@ struct Numbers {
     last: u64,
     ack: u64,
     delivered: BTreeSet<u64>,
+    // Plain reads which started without a live numbered session.
+    unbound: u32,
+}
+
+impl Numbers {
+    fn reset(&mut self) {
+        *self = Self {
+            unbound: self.unbound,
+            ..Self::default()
+        };
+    }
 }
 
 /// Share between coordinator workers of one logical database connection.
@@ -26,7 +37,7 @@ impl ClientSession {
     pub fn expired(&self, id: journal::TransactionId) {
         let mut state = self.0.lock();
         if state.session == id.session() {
-            *state = Numbers::default();
+            state.reset();
         }
     }
 
@@ -46,6 +57,9 @@ impl ClientSession {
     /// the results then stay until the session expires.
     pub fn close(&self) -> Result<()> {
         let mut state = self.0.lock();
+        if state.unbound > 0 {
+            return Err(sessions::busy());
+        }
         if state.session.id == 0 {
             return Ok(());
         }
@@ -87,16 +101,31 @@ impl ClientSession {
         term: u64,
         stream: Stream,
         handoff: bool,
-    ) -> Result<(journal::TransactionId, Reservation)> {
+        read: Option<Instant>,
+    ) -> Result<Option<Reservation>> {
         // A new transaction has not started, so an expired session is no
         // reason to fail it. Only its successor has to be opened. More than one
         // turn needs an idle limit about as short as a log write.
         const OPENS: usize = 4;
-        let mut state = self.0.lock();
+        let mut state = match read {
+            Some(end) => self
+                .0
+                .try_lock_until(end)
+                .ok_or_else(|| Error::new(ErrorCode::Transport, "read session deadline elapsed"))?,
+            None => self.0.lock(),
+        };
         for _ in 0..OPENS {
+            if state.unbound > 0
+                && (state.last - state.ack).saturating_add(u64::from(state.unbound))
+                    >= u64::from(sessions.limits()?.window)
+            {
+                return Err(sessions::busy());
+            }
             if state.session.id == 0 {
-                state.session = sessions.open(Kind::Client)?;
-                state.store = Arc::downgrade(store);
+                if read.is_none() {
+                    state.session = sessions.open(Kind::Client)?;
+                    state.store = Arc::downgrade(store);
+                }
             } else if !Weak::ptr_eq(&state.store, &Arc::downgrade(store)) {
                 return Err(Error::new(
                     ErrorCode::Invalid,
@@ -112,19 +141,30 @@ impl ClientSession {
                 })?,
                 token: state.session.token,
             };
-            let reservation = if handoff {
-                sessions.reserve(id, state.ack, Kind::Client, term)
+            let reservation = if read.is_some() {
+                sessions.reserve_read((state.session.id != 0).then_some(id), state.ack, term)
+            } else if handoff {
+                sessions
+                    .reserve(id, state.ack, Kind::Client, term)
+                    .map(Some)
             } else {
-                sessions.reserve_body(id, state.ack, Kind::Client, term)
+                sessions
+                    .reserve_body(id, state.ack, Kind::Client, term)
+                    .map(Some)
             };
             let pin = match reservation {
                 Err(e) if e.code == ErrorCode::SessionExpired => {
                     // Saved attempts keep their original identities, and only
                     // asking about one of those reports the expiry.
-                    *state = Numbers::default();
+                    state.reset();
                     continue;
                 }
-                pin => pin?,
+                Ok(None) => {
+                    state.unbound += 1;
+                    return Ok(None);
+                }
+                Ok(Some(pin)) => pin,
+                Err(error) => return Err(error),
             };
             if pin.saved.is_some() {
                 return Err(Error::new(
@@ -133,7 +173,7 @@ impl ClientSession {
                 ));
             }
             state.last = id.attempt;
-            return Ok((id, pin));
+            return Ok(Some(pin));
         }
         Err(sessions::busy())
     }
@@ -147,32 +187,40 @@ pub(super) enum Allocation {
 }
 
 pub(super) struct Ticket {
-    pin: Reservation,
-    id: journal::TransactionId,
+    pin: Option<Reservation>,
     sender: ClientSession,
     handoff: bool,
+    plain: bool,
 }
 impl Ticket {
     pub(super) fn before_write(&self, store: &Store) -> Result<()> {
-        if !self.handoff && self.pin.needs_prefix {
+        let pin = self.pin.as_ref().expect("numbered write");
+        if !self.handoff && pin.needs_prefix {
             store
                 .log
                 .sessions()
                 .expect("numbered client")
-                .ensure_sealable(&self.pin)?;
+                .ensure_sealable(pin)?;
         }
         Ok(())
     }
 
     pub(super) fn finish_read(&self) -> Result<()> {
-        self.pin.finish_read()
+        self.pin.as_ref().map_or(Ok(()), Reservation::finish_read)
     }
 
     /// `known` once nothing of this number can still reach the log.
     pub(super) fn finish(self, known: bool, started: bool) {
-        drop(self.pin);
-        if known && (!self.handoff || !started) {
-            self.sender.acknowledge(self.id);
+        let Some(pin) = self.pin else {
+            self.sender.0.lock().unbound -= 1;
+            return;
+        };
+        let id = pin.id;
+        drop(pin);
+        // An embedded point read can never register, even if it lost
+        // cleanup. Its participant pin still blocks premature retirement.
+        if self.plain || (known && (!self.handoff || !started)) {
+            self.sender.acknowledge(id);
         }
     }
 }
@@ -215,6 +263,7 @@ impl Client {
         &mut self,
         store: &Arc<Store>,
         protection: &Protection,
+        read: Option<Instant>,
     ) -> Result<Option<Ticket>> {
         if matches!(self.allocation, Allocation::Gateway) {
             // The request dispatcher pins the number through receipt delivery.
@@ -224,21 +273,28 @@ impl Client {
             (store.log.sessions(), &self.allocation)
         {
             let handoff = matches!(self.allocation, Allocation::Handoff(_));
-            let (id, pin) = session.take(
+            let pin = session.take(
                 log,
                 store,
                 protection.authority().unwrap_or(0),
                 self.stream,
                 handoff,
+                read,
             )?;
-            self.incarnation = id.incarnation;
-            self.attempt = id.attempt;
-            self.token = id.token;
+            if let Some(pin) = &pin {
+                self.incarnation = pin.id.incarnation;
+                self.attempt = pin.id.attempt;
+                self.token = pin.id.token;
+            } else {
+                // The fresh client's nonce names a single stream lease.
+                // Never issue an unlogged session ID.
+                self.attempt = 1;
+            }
             return Ok(Some(Ticket {
                 pin,
-                id,
                 sender: session.clone(),
                 handoff,
+                plain: read.is_some(),
             }));
         }
         self.attempt = self

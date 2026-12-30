@@ -44,6 +44,16 @@ impl Error {
         self.transaction = Some(id);
         self
     }
+    pub(crate) fn read_interrupted() -> Self {
+        Self::new(ErrorKind::TryAgain, "read interrupted, try again")
+    }
+    pub(crate) fn for_read(mut self) -> Self {
+        if matches!(self.kind, ErrorKind::UnknownCommit | ErrorKind::Aborted) {
+            return Self::read_interrupted();
+        }
+        self.transaction = None;
+        self
+    }
     pub(crate) fn invalid(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::InvalidArgument, message)
     }

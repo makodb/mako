@@ -366,6 +366,11 @@ impl Handle {
     pub fn raft_status(&self) -> Option<raft_host::Status> {
         self.store.raft_status()
     }
+    /// Fault injection for an embedded fixture with a live Raft group.
+    #[cfg(feature = "adoption-test-hooks")]
+    pub fn raft_for_test(&self) -> &raft_host::Host {
+        self.store.raft.get().expect("replicated fixture")
+    }
     /// Term hint for reserving recovered coordinator streams. Like coordinator
     /// admission, wait out the interval between the two journal owners. The
     /// journal read and transaction admission still check authority themselves.

@@ -134,43 +134,55 @@ fn ignoring_a_remote_operation_error_cannot_commit_a_partial_local_body() {
 
 #[test]
 fn failed_abort_is_reported_as_unknown_and_fences_the_client_immediately() {
-    check_failed_cleanup(true);
-    check_failed_cleanup(false);
+    check_failed_cleanup(true, false);
+    check_failed_cleanup(false, false);
 }
 
-fn check_failed_cleanup(write: bool) {
+#[test]
+fn a_retryable_read_error_cannot_hide_an_unconfirmed_abort() {
+    check_failed_cleanup(false, true);
+}
+
+fn check_failed_cleanup(write: bool, interrupt_read: bool) {
     use mako_runtime::rpc::RpcServer;
     let local = store(0);
     let network = Arc::new(Network::default());
-    let server = RpcServer::start(&network, &mako_test_ports::address(), |message, respond| match message {
-        Message::OpenStream { .. } => respond(Reply::OpenStream(Ok(400))),
-        Message::Participant(request) => {
-            let result = match request.action {
-                Action::Get { .. } => Ok(Value::Point {
-                    value: Some(b"read".to_vec()),
-                    commit_time: CommitTime::new(
-                        MakoTimestamp::new(1, 0, 1).unwrap(),
-                        DistributedTerm::new(0).unwrap(),
-                    ),
-                }),
-                Action::Timestamp => Ok(Value::Timestamp(
-                    sto_core::clock::MakoTimestamp::new(10, 0, 1).unwrap(),
-                )),
-                Action::Validate | Action::Abort => {
-                    Err(Error::new(ErrorCode::Conflict, "injected phase rejection"))
-                }
-                _ => Err(Error::new(ErrorCode::Invalid, "unexpected action")),
-            };
-            respond(Reply::Participant(Response {
-                identity: request.identity,
-                result,
-            }));
-        }
-        _ => respond(Reply::Error(Error::new(
-            ErrorCode::Invalid,
-            "unexpected message",
-        ))),
-    })
+    let server = RpcServer::start(
+        &network,
+        &mako_test_ports::address(),
+        move |message, respond| match message {
+            Message::OpenStream { .. } => respond(Reply::OpenStream(Ok(400))),
+            Message::Participant(request) => {
+                let result = match request.action {
+                    Action::Get { .. } if interrupt_read => {
+                        Err(Error::new(ErrorCode::RouteChanged, "leader changed"))
+                    }
+                    Action::Get { .. } => Ok(Value::Point {
+                        value: Some(b"read".to_vec()),
+                        commit_time: CommitTime::new(
+                            MakoTimestamp::new(1, 0, 1).unwrap(),
+                            DistributedTerm::new(0).unwrap(),
+                        ),
+                    }),
+                    Action::Timestamp => Ok(Value::Timestamp(
+                        sto_core::clock::MakoTimestamp::new(10, 0, 1).unwrap(),
+                    )),
+                    Action::Validate | Action::Abort => {
+                        Err(Error::new(ErrorCode::Conflict, "injected phase rejection"))
+                    }
+                    _ => Err(Error::new(ErrorCode::Invalid, "unexpected action")),
+                };
+                respond(Reply::Participant(Response {
+                    identity: request.identity,
+                    result,
+                }));
+            }
+            _ => respond(Reply::Error(Error::new(
+                ErrorCode::Invalid,
+                "unexpected message",
+            ))),
+        },
+    )
     .unwrap();
     let mut client = Client::new(
         network,
@@ -185,7 +197,11 @@ fn check_failed_cleanup(write: bool) {
         if write {
             tx.mutate(&target(0), Mutation::Put, b"key", b"pending")?;
         }
-        assert!(tx.get(&target(1), b"key")?.is_some());
+        let read = tx.get(&target(1), b"key");
+        if interrupt_read {
+            assert_eq!(read.as_ref().unwrap_err().code, ErrorCode::RouteChanged);
+        }
+        assert!(read?.is_some());
         Ok(())
     });
     let error = result.unwrap_err();
@@ -193,7 +209,14 @@ fn check_failed_cleanup(write: bool) {
         assert_eq!(error.code, ErrorCode::Unknown);
     } else {
         assert_eq!(error.code, ErrorCode::Transport);
-        assert!(error.message.contains("try again"));
+        assert!(error.message.contains("try again on a new stream"));
+        assert!(client.is_fenced());
+        let lookup = client
+            .resolve(local.clone(), client.last_attempt_id())
+            .unwrap_err();
+        assert_eq!(lookup.code, ErrorCode::Transport);
+        assert!(lookup.message.contains("try again on a new stream"));
+        assert!(client.is_fenced());
     }
     assert_eq!(
         client
@@ -578,7 +601,7 @@ fn check_scan_retry(lost_releases: usize) {
             tx.scan(&target(1), Bound::Unbounded, Bound::Unbounded, false, 2)
         })
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::Transport);
+    assert_eq!(error.code, ErrorCode::RouteChanged);
     assert!(error.message.contains("try again"));
     assert_eq!(bodies, 1);
     assert_eq!(*history.lock().unwrap(), [2, 3, 4]);
@@ -587,7 +610,7 @@ fn check_scan_retry(lost_releases: usize) {
     let error = tx
         .scan(&target(1), Bound::Unbounded, Bound::Unbounded, false, 2)
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::Transport);
+    assert_eq!(error.code, ErrorCode::RouteChanged);
     assert!(error.message.contains("try again"));
     tx.abort().unwrap();
     assert_eq!(*history.lock().unwrap(), [2, 3, 4, 5]);
