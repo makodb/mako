@@ -15,6 +15,16 @@ mkdir -p "$build_dir"
 # Keep component qualification independent of Masstree/native storage settings.
 unset MAKO_MTREE_NATIVE_INTEGRATION MAKO_MTREE_NATIVE_LIB_DIRS MAKO_MTREE_NATIVE_LIBS
 common=(--locked --manifest-path "$root/crates/Cargo.toml")
+# Cargo can build the same C++ library four times. The lockfiles and the
+# build-dependency profiles of the runtime and component tests differ. Give
+# the producer its own target so changing ROCKSDB_LIB_DIR never rebuilds it.
+if [[ ! -v ROCKSDB_LIB_DIR && ! -v ROCKSDB_INCLUDE_DIR && ! -v ROCKSDB_COMPILE && ! -v ROCKSDB_STATIC ]]; then
+    rocks="$(cargo build "${common[@]}" -p mako-rocksdb-store --lib --message-format=json-render-diagnostics \
+        --target-dir "$CARGO_TARGET_DIR/rocksdb-producer" | python3 scripts/ci/share_rocksdb.py "$build_dir")"
+    if [[ -n "$rocks" ]]; then
+        export ROCKSDB_LIB_DIR="$rocks" ROCKSDB_INCLUDE_DIR="$rocks/include" ROCKSDB_STATIC=1
+    fi
+fi
 {
     cargo test "${common[@]}" -p sto-core --no-default-features --features test-install-observer
     cargo test "${common[@]}" -p sto-core --features test-install-observer
@@ -35,23 +45,17 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
 cmake --build "$build_dir" --parallel "$CARGO_BUILD_JOBS" \
     --target rust_runtime_tests rocks_runtime_audit 2>&1 | tee "$build_dir/runtime.log"
 
-# Exercise leader replacement and quorum loss with admission paused. Keep
-# test-only hooks out of the ordinary runtime build and dependency audit.
-python3 scripts/run_native_rust_tests.py --manifest "$root/crates/Cargo.toml" \
-    --package mako-runtime --features logging,rocksdb-engine,test-hooks --test rocks_replication \
-    --case contract::discovery_requires_fresh_authority_and_status_expires_without_contact \
-    --case contract::sessions::an_old_leader_can_apply_a_foreign_record_during_a_gateway_retry \
-    --case contract::sessions::an_old_leader_can_apply_a_foreign_record_during_orphan_completion \
-    --case contract::sessions::a_gateway_reservation_cannot_return_a_saved_group_reply_without_a_quorum \
-    --case contract::sessions::unknown_prepare_releases_its_bytes_only_after_durable_replacement \
-    --case contract::sessions::a_foreign_close_cannot_retire_a_participant_which_still_owns_rows \
-    --case contract::sessions::a_leader_which_is_replaced_during_session_work_stays_usable \
-    2>&1 | tee "$build_dir/session-hooks.log"
-
-# Keep the named session checks above as an inventory guard. Run the whole
-# runtime with hooks too, including recovery, migration and manager fixtures.
+# Require the session and quorum cases in their integration target. Run
+# them once as part of the full inventory with hooks, outside the normal audit.
 python3 scripts/run_native_rust_tests.py --manifest "$root/crates/Cargo.toml" \
     --package mako-runtime --features logging,rocksdb-engine,test-hooks \
+    --require-case rocks_replication contract::discovery_requires_fresh_authority_and_status_expires_without_contact \
+    --require-case rocks_replication contract::sessions::an_old_leader_can_apply_a_foreign_record_during_a_gateway_retry \
+    --require-case rocks_replication contract::sessions::an_old_leader_can_apply_a_foreign_record_during_orphan_completion \
+    --require-case rocks_replication contract::sessions::a_gateway_reservation_cannot_return_a_saved_group_reply_without_a_quorum \
+    --require-case rocks_replication contract::sessions::unknown_prepare_releases_its_bytes_only_after_durable_replacement \
+    --require-case rocks_replication contract::sessions::a_foreign_close_cannot_retire_a_participant_which_still_owns_rows \
+    --require-case rocks_replication contract::sessions::a_leader_which_is_replaced_during_session_work_stays_usable \
     2>&1 | tee "$build_dir/runtime-hooks.log"
 
 # Small correctness workload for the leaf executable, outside performance CI.

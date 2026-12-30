@@ -354,6 +354,7 @@ pub proof fn registry_step(c: p::Constants, s: State, action: Action)
     }
     assemble_registry(c,z);
 }
+#[verifier::spinoff_prover]
 pub proof fn backing_step(c: p::Constants, s: State, action: Action, n: int, k: int)
     requires inv(c,s),enabled(c,s,action),c.shards.contains(n),c.keys.contains(k),
         p::inv(c,apply(c,s,action).core.placement)
@@ -410,6 +411,7 @@ pub proof fn backing_step(c: p::Constants, s: State, action: Action, n: int, k: 
         _ => {},
     }
 }
+#[verifier::spinoff_prover]
 pub proof fn protocol_step(c: p::Constants, s: State, action: Action)
     requires inv(c,s),enabled(c,s,action),p::inv(c,apply(c,s,action).core.placement)
     ensures protocol_inv(c,apply(c,s,action))

@@ -191,6 +191,7 @@ pub proof fn wire_origin(t:nat,cert:p::Certificate)->(id:nat)
     }
 }
 
+#[verifier::spinoff_prover]
 pub proof fn witness_network()
     ensures emission_registry(placement(),physical_world(),network(),0,1)
 {

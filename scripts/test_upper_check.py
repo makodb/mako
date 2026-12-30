@@ -42,6 +42,10 @@ class UpperScheduler(unittest.TestCase):
         budgets = {step.name: step.cpus for step in steps}
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual((names[0], steps[0].cpus), ('production-sharding', 6))
+        self.assertEqual([s.name for s in steps if s.during_load], names[1:5])
+        four = list(upper.verification_steps(4, host, core, record, lambda: None))
+        self.assertEqual([step.name for step in four], names)
+        self.assertEqual(four[0].cpus, 3)
         self.assertIn('scenarios', names)
         upper.schedule(steps, 8, lambda: None)
         self.assertCountEqual(names, [name for name, _, _ in calls])
@@ -49,11 +53,35 @@ class UpperScheduler(unittest.TestCase):
         for name, minimum in {
             'production-sharding': 1654, 'storage-host-core': 40,
             'distributed-sto-decisions': 155, 'historical-scalar-coordinator': 10,
-            'raft-log-retention': 13, 'historical-version-policy': 37, 'resumable-bootstrap': 23,
+            'raft-log-retention': 13, 'historical-version-policy': 55, 'resumable-bootstrap': 23,
         }.items():
             self.assertGreaterEqual(positives[name], minimum)
-        self.assertGreaterEqual(sum(reject for _, reject, _ in calls), 222)
+        self.assertGreaterEqual(sum(reject for _, reject, _ in calls), 254)
         self.assertEqual(before, upper.source_inputs())
+
+    def test_loads_overlap_only_in_the_first_wave(self):
+        start = threading.Barrier(4, timeout=5)
+        completed = []
+        refilled = threading.Event()
+
+        def sharding():
+            start.wait()
+            self.assertTrue(refilled.wait(5))
+
+        def load(number):
+            start.wait()
+            completed.append(number)
+
+        def refill():
+            # Three CPUs remain reserved for the full proof. Even another
+            # sharding control must wait for a free slot after startup.
+            self.assertCountEqual(completed, range(3))
+            refilled.set()
+
+        steps = [upper.Step('production-sharding', sharding, 3)]
+        steps.extend(upper.Step(str(i), partial(load, i), during_load=True) for i in range(3))
+        steps.append(upper.Step('remaining', refill, during_load=True))
+        upper.schedule(steps, 4, refilled.set)
 
     def test_refills_a_free_slot_while_first_step_is_busy(self):
         started = threading.Event()

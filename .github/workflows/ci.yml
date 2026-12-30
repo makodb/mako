@@ -36,6 +36,7 @@ jobs:
           python3 -m unittest discover -s scripts/ci -p test_select_gates.py
           python3 -m unittest discover -s scripts/ci -p test_weekly_performance.py
           python3 -m unittest discover -s scripts/ci -p test_test_inventory.py
+          python3 -m unittest discover -s scripts/ci -p test_share_rocksdb.py
           python3 -m unittest discover -s scripts -p test_run_rust_sto_miri.py
           python3 -m unittest discover -s scripts -p test_run_native_runners.py
           python3 -m unittest discover -s scripts -p test_upper_check.py
@@ -186,7 +187,6 @@ jobs:
           path: |
             build_replication/components.log
             build_replication/runtime.log
-            build_replication/session-hooks.log
             build_replication/runtime-hooks.log
             build_replication/rocks-runtime-audit.json
 

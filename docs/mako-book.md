@@ -351,9 +351,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 43 accounting units across 4,831 owned source files:
-**883,088 nonblank lines**
-and 954,046 physical lines including blanks. Excluded
+Counted 43 accounting units across 4,834 owned source files:
+**883,600 nonblank lines**
+and 954,609 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -369,7 +369,7 @@ and 954,046 physical lines including blanks. Excluded
 | `mako-rocksdb-cloud` | 1,932 | 979 | 649 | 0 | 304 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,161 | 2,145 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
 | `mako-runtime` | 48,940 | 27,143 | 21,205 | 0 | 592 | 0 | 9 / 2 | 407 |
-| `mako-sharding` | 31,777 | 16,043 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,023 |
+| `mako-sharding` | 31,779 | 16,043 | 2,587 | 13,043 | 106 | 0 | 0 / 1 | 1,023 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
 | `mako-storage-masstree` | 376 | 376 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
@@ -383,12 +383,12 @@ and 954,046 physical lines including blanks. Excluded
 | `native-masstree` | 33,968 | 24,931 | 8,014 | 0 | 1,023 | 0 | 0 / 0 | 0 |
 | `native-masstree-rows` | 807 | 807 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
-| `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
+| `protocol-models` | 18,912 | 0 | 0 | 18,245 | 667 | 0 | 0 / 0 | 0 |
 | `raft-core` | 17,328 | 10,263 | 1,110 | 5,955 | 0 | 0 | 0 / 2 | 518 |
 | `raft-host` | 18,232 | 12,534 | 4,925 | 773 | 0 | 0 | 3 / 2 | 246 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,074 | 4,542 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
-| `repository-tooling` | 23,769 | 0 | 1,768 | 0 | 22,001 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 24,276 | 0 | 2,175 | 0 | 22,101 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -401,7 +401,7 @@ and 954,046 physical lines including blanks. Excluded
 | `sto-rocksdb` | 12,422 | 7,897 | 3,804 | 721 | 0 | 0 | 2 / 3 | 296 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **883,088** | **367,470** | **341,577** | **51,315** | **122,610** | **116** | | |
+| **Total** | **883,600** | **367,470** | **341,984** | **51,320** | **122,710** | **116** | | |
 
 #### Declared local production dependencies
 

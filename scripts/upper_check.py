@@ -8,7 +8,6 @@ JSON report live under $BUILD_DIR/upper/runs. No result is reused across runs.
 from pathlib import Path
 import argparse
 import ast
-import ctypes
 import hashlib
 import json
 import os
@@ -25,6 +24,8 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
+
+from process_groups import adopt_children, kill_group, reap_group
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = Path(os.environ.get('BUILD_DIR', ROOT/'build_docker')).resolve()
@@ -107,41 +108,17 @@ def source_inputs():
     files.update(core.BOOTSTRAP_ROOT/p for p in (*core.BOOTSTRAP_FILES, 'src/lib.rs', 'Cargo.toml'))
     files.add(ROOT/'crates/mako-runtime/tests/support/gateway_contract.rs')
     files.update(ROOT/p for p in ('crates/Cargo.toml','crates/Cargo.lock','scripts/upper_check.py',
-        'scripts/upper_protocol_proof.py','scripts/check_sto_boundary.py','scripts/native_sharding_proof_sources.py',
+        'scripts/upper_protocol_proof.py','scripts/process_groups.py','scripts/check_sto_boundary.py','scripts/native_sharding_proof_sources.py',
         'scripts/shard_host_core_proof.py','scripts/shard_host_core_trusted.txt',
         'tla/mako/scripts/verify_controls.py','ci/upper.sh'))
     return {str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}
-
-
-def kill_group(process):
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-
-
-def reap_group(process):
-    # The command itself has been joined. Wait only for children inherited
-    # from this group, including solvers that outlived a failed verifier.
-    try:
-        while True:
-            pid, _ = os.waitpid(-process.pid, os.WNOHANG)
-            if pid == 0:
-                kill_group(process)
-                os.waitpid(-process.pid, 0)
-    except ChildProcessError:
-        pass
 
 
 class Stages:
     """One deadline and one set of owned process groups for the entire gate."""
 
     def __init__(self, output, env, deadline, stages):
-        # Linux can reparent orphaned grandchildren to the gate. PID 1 in a
-        # build container need not reap them when a process group is killed.
-        PR_SET_CHILD_SUBREAPER = 36
-        if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0):
-            raise OSError(ctypes.get_errno(), 'cannot adopt upper gate descendants')
+        adopt_children()
         self.output = output
         self.env = env
         self.deadline = deadline
@@ -213,6 +190,7 @@ class Step:
     name: str
     check: Callable[[], None]
     cpus: int = 1
+    during_load: bool = False
 
 
 def schedule(steps, workers, stop):
@@ -221,17 +199,22 @@ def schedule(steps, workers, stop):
     step = next(todo, None)
     active = {}
     free = workers
+    loading = True
     with ThreadPoolExecutor(max_workers=workers) as pool:
         try:
             while step or active:
-                while step:
+                while step and len(active) < workers:
                     if not 1 <= step.cpus <= workers:
                         raise ValueError(f'{step.name}: invalid CPU budget {step.cpus}')
-                    if step.cpus > free:
+                    # Verus loads the sharding crate on one thread. Other
+                    # invocations loading that same crate can use the idle
+                    # cores. Charge all solver threads before refilling.
+                    if step.cpus > free and not (loading and step.during_load and step.cpus == 1):
                         break
                     active[pool.submit(step.check)] = step
                     free -= step.cpus
                     step = next(todo, None)
+                loading = False
                 done, _ = wait(active, return_when=FIRST_COMPLETED)
                 for future in done:
                     finished = active.pop(future)
@@ -253,12 +236,12 @@ def verification_steps(workers, host, core, proof, scenarios):
     def positive(name, entry, minimum, threads=1):
         return Step(name, partial(proof, name, entry, minimum=minimum, threads=threads), threads)
 
-    def negative(control):
-        return Step(control.name, partial(control.check, proof))
+    def negative(control, *, during_load=False):
+        return Step(control.name, partial(control.check, proof), during_load=during_load)
 
-    # Longest first. On eight CPUs sharding averages about five busy cores.
-    # Give it six Verus threads, leaving two CPUs for independent single-
-    # threaded checks. Its full reservation returns to the pool at completion.
+    # Start the full crate and its slowest controls first. Loading takes
+    # about 20 s for each, nearly the entire run of each sharding control.
+    # Once the solvers are busy, reserve three of four CPUs (six of eight).
     threads = max(1, 3 * workers // 4)
     yield positive('production-sharding', 'src/cluster/lib.rs', 1654, threads)
 
@@ -272,7 +255,7 @@ def verification_steps(workers, host, core, proof, scenarios):
         sources[path] = ROOT/path
     for name, filename, before, after, target in (native[0], native[8], *core.RANGE_BRIDGE_CONTROLS):
         control = core.Control(name, filename, before, after, *target, 'src/cluster/lib.rs', sources)
-        yield negative(control)
+        yield negative(control, during_load=True)
 
     yield positive('distributed-sto-decisions', core.ENTRY, 155)
     yield Step('scenarios', scenarios)

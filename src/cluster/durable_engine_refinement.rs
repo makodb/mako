@@ -1154,6 +1154,7 @@ pub proof fn virtual_lease_image(c:p::Constants,s:r::State,ctx:source::SourceCon
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn transaction_snapshot_path(c:p::Constants,s:r::State,id:TxnId)
     -> (out:(r::State,Seq<r::State>))
     requires r::inv(c,s),bridge::old_slots(s),public_copy_boundary(s),
@@ -1215,6 +1216,7 @@ proof fn transaction_reconstructed_path(c:p::Constants,s:r::State,id:TxnId)
 /// assuming it was independently admitted by owner KV. Its engine suffix is
 /// empty by recovery::durable_inv. Only the proof journal/cache is changed;
 /// participant admission, bytes, and all owner-local registries are framed.
+#[verifier::spinoff_prover]
 pub proof fn transaction_authority_path(c:p::Constants,s:r::State,id:TxnId)
     -> (out:(r::State,Seq<r::State>))
     requires r::inv(c,s),bridge::old_slots(s),public_copy_boundary(s),
