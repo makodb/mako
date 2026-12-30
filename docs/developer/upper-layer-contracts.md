@@ -524,12 +524,27 @@ range's absence. Successful raw mutations change only the requested cell;
 definite errors preserve the selected window. Admission and completed drain
 supply exclusion for that window, not for unrelated ranges.
 
-The storage host maps ambiguous raw installation or cleanup to fail-stop because
-its callback contract has no Unknown variant. Transaction participants do have
-Unknown and retain their native protection and migration pin. Durable migration
-uses the selected synchronous LocalLog or ReplicatedLog and restores control
-state together with rows and prepared protection. The older standalone metadata
-inspection path does not provide application recovery or serving authority.
+An internal metadata or row write binds its single-owner descriptor to the
+original worker's permit before Begin. A lost journal reply closes admission
+while that worker resolves the same ID. An outstanding proposal can still take
+effect until it applies, is durably displaced, or an applied higher term rules
+it out. A missing registration is a definite non-write only after that check
+and successful unprepared cleanup.
+
+The worker can observe an irrevocable decision and completion in the applied
+prefix on a follower. Only a leader that passes a fresh barrier can compete to
+save Abort for an undecided registration or complete the saved decision. The
+successor's matching Complete leaves native publication to the original worker
+if it still owns the rows. Recovery never submits another mutation or Commit
+decision. Inconsistent journal evidence, failed installation or unconfirmed
+cleanup still fence the shard. Metadata can return Unknown. The raw row
+callback permits only a definite effect or no effect, so it must stop the
+process in that case. Ordinary prepared transactions retain their native
+protection and migration pin on Unknown.
+
+Durable migration restores control state together with rows and prepared
+protection. The older standalone metadata inspection path does not provide
+application recovery or serving authority.
 
 A timestamp proposal must be positive, encodable and greater than its read
 dependencies. Allocation cannot wrap. The distributed row/redo timestamp is

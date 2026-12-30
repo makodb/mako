@@ -278,6 +278,23 @@ pub trait CommitLog: crate::protocol::journal::Journal {
     fn append(&self, bytes: &[u8], commit_time: CommitTime) -> Result<()>;
 }
 pub trait CommitPermit: Send + Sync {
+    /// Bind this worker's live locks to one single-owner internal transaction
+    /// until the permit drops. A successor may finish that exact transaction.
+    fn own_internal(&mut self, _transaction: &super::journal::Transaction) -> Result<()> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "internal recovery unavailable",
+        ))
+    }
+    /// Close admission and inspect only the bound transaction in the applied
+    /// prefix. Busy while one of its proposals could still take effect. Only
+    /// irrevocable outcomes may be used without a new leader read barrier.
+    fn internal_entry(&self) -> Result<Option<super::journal::Entry>> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "internal recovery unavailable",
+        ))
+    }
     /// A current read must pass the time fences normally checked at the
     /// first vote. Volatile logs have no retained or closed history.
     fn check_read_time(&self, _at: crate::clock::MakoTimestamp) -> Result<()> {

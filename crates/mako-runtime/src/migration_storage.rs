@@ -16,6 +16,7 @@ use std::{
     io::Read,
     ops::Bound,
     sync::{atomic::Ordering, Arc},
+    time::Duration,
 };
 
 pub(crate) struct Row {
@@ -170,7 +171,7 @@ impl Worker {
             0
         };
         let table = self.store.table(TableKey { table, warehouse })?;
-        let permit = self.store.log.admit()?;
+        let mut permit = self.store.log.admit()?;
         if crate::migration_metadata::row_authority()
             .is_some_and(|term| permit.authority() != Some(term))
         {
@@ -231,7 +232,7 @@ impl Worker {
                 attempt: self.attempt,
                 token: [0; 2],
             },
-            &*permit,
+            &mut *permit,
         )
         .map(|_| ())
     }
@@ -242,7 +243,7 @@ pub(crate) fn commit_participant(
     store: &Arc<Store>,
     term: u32,
     id: TransactionId,
-    permit: &dyn CommitPermit,
+    permit: &mut dyn CommitPermit,
 ) -> Result<CommitTime> {
     let mut effects = One {
         participant: Some(participant),
@@ -250,33 +251,58 @@ pub(crate) fn commit_participant(
         term,
         id,
         permit,
+        transaction: None,
+        voted: false,
+        unprepared: false,
+        phase: "lock",
     };
-    match commit::coordinate(&mut effects) {
+    let cause = match commit::coordinate(&mut effects) {
         Ok(completion) if completion.acknowledged && completion.outcome == Outcome::Commit => {
-            Ok(completion.transaction.commit_time)
+            return Ok(completion.transaction.commit_time);
         }
         Ok(completion) if completion.acknowledged && completion.outcome == Outcome::Abort => {
-            Err(completion
+            // A lost Prepare reply is no longer ambiguous after a saved
+            // Abort and successful cleanup. The row callback must know this.
+            return Err(completion
                 .failure
-                .unwrap_or_else(|| Error::new(ErrorCode::Conflict, "internal transaction aborted")))
+                .filter(|error| error.code != ErrorCode::Unknown)
+                .unwrap_or_else(aborted));
         }
-        Ok(_)
-        | Err(Error {
-            code: ErrorCode::Unknown,
-            ..
-        }) => {
+        Ok(completion) => completion
+            .delivery_failure
+            .expect("unacknowledged completion"),
+        Err(error) if error.code == ErrorCode::Unknown => error,
+        Err(error) => return Err(error),
+    };
+    let kind = match id.worker {
+        u32::MAX => "migration row",
+        n if n == u32::MAX - 1 => "participant metadata",
+        _ => "coordinator metadata",
+    };
+    eprintln!(
+        "resolving {kind} {id:?} term={:?} phase={}: {cause}",
+        effects.permit.authority(),
+        effects.phase
+    );
+    match effects.resolve() {
+        Ok(Some(time)) => Ok(time),
+        Ok(None) => Err(aborted()),
+        Err(failure) => {
             if let Some(participant) = effects.participant.take() {
                 participant.retain();
             }
             let error = Error::new(
                 ErrorCode::Unknown,
-                "internal storage outcome requires recovery",
+                format!("internal storage outcome requires recovery: {kind} {id:?} {}: {cause}, {failure}", effects.phase),
             );
             store.fence(error.clone());
             Err(error)
         }
-        Err(error) => Err(error),
     }
+}
+
+fn aborted() -> Error {
+    Error::new(ErrorCode::Conflict, "internal transaction aborted")
 }
 
 struct One<'a, 'worker> {
@@ -284,7 +310,13 @@ struct One<'a, 'worker> {
     store: &'a Arc<Store>,
     term: u32,
     id: TransactionId,
-    permit: &'a dyn CommitPermit,
+    permit: &'a mut dyn CommitPermit,
+    transaction: Option<Transaction>,
+    // An acknowledged Prepare authenticated this worker's exact payload.
+    voted: bool,
+    // Only failed registration lets the driver release rows before recovery.
+    unprepared: bool,
+    phase: &'static str,
 }
 impl One<'_, '_> {
     fn apply(&self, record: &Record) -> Result<journal::Entry> {
@@ -292,6 +324,110 @@ impl One<'_, '_> {
             Some(term) => self.store.log.apply_at(record, term),
             None => self.store.journal.apply(record),
         }
+    }
+
+    /// Keep the original worker and permit until the log settles. Never
+    /// re-run the mutation or propose Commit in recovery. A follower can
+    /// observe a terminal record but only a leader can order a new one.
+    fn resolve(&mut self) -> Result<Option<CommitTime>> {
+        const POLL: Duration = Duration::from_millis(20);
+        let transaction = self
+            .transaction
+            .take()
+            .ok_or_else(|| Error::new(ErrorCode::Fatal, "internal registration unavailable"))?;
+        if self.participant.is_none() && !self.unprepared {
+            return Err(Error::new(
+                ErrorCode::Fatal,
+                "native publication or cleanup failed",
+            ));
+        }
+        loop {
+            self.store.health()?;
+            let entry = match self.permit.internal_entry() {
+                Ok(Some(entry)) => entry,
+                // Begin was rejected or displaced before any vote. The
+                // verified driver has already released the unprepared rows.
+                Ok(None) if self.unprepared => return Ok(None),
+                Ok(None) => {
+                    return Err(Error::new(
+                        ErrorCode::Fatal,
+                        "registered transaction missing",
+                    ))
+                }
+                Err(e) if e.code == ErrorCode::Busy => {
+                    std::thread::sleep(POLL);
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            journal::acknowledge(&Record::Begin(transaction.clone()), &entry)?;
+            entry.validate(self.store.owner, transaction.durable)?;
+            if (entry.decision == Some(Outcome::Commit) && !self.voted)
+                || (self.voted && entry.participant.is_none())
+            {
+                return Err(Error::new(
+                    ErrorCode::Fatal,
+                    "internal vote does not match the journal",
+                ));
+            }
+            let record = if let Some(outcome) = entry.decision {
+                let complete = Record::Complete {
+                    transaction: transaction.clone(),
+                    outcome,
+                };
+                if !entry.unresolved() {
+                    // A registration-only Abort has no participant to complete.
+                    if entry.participant.is_some() {
+                        journal::acknowledge(&complete, &entry)?;
+                    }
+                    if !self.unprepared {
+                        self.publish(&transaction, outcome)?;
+                    }
+                    return Ok((outcome == Outcome::Commit).then_some(transaction.commit_time));
+                }
+                complete
+            } else {
+                Record::Decide {
+                    transaction: transaction.clone(),
+                    outcome: Outcome::Abort,
+                }
+            };
+            let status = self.store.log.replica_status(self.store.owner);
+            if status.leader {
+                // apply_at takes a fresh quorum barrier and checks this term.
+                // A concurrent decision wins by journal CAS. Read it back.
+                match self.store.log.apply_at(&record, status.term) {
+                    Ok(_) => continue,
+                    Err(e)
+                        if matches!(
+                            e.code,
+                            ErrorCode::Unknown
+                                | ErrorCode::RouteChanged
+                                | ErrorCode::Busy
+                                | ErrorCode::Transport
+                                | ErrorCode::Conflict
+                        ) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+    fn publish(&mut self, transaction: &Transaction, outcome: Outcome) -> Result<()> {
+        self.store.log.publish(transaction.id, &mut || {
+            let mut participant = self.participant.take().ok_or_else(|| {
+                Error::new(ErrorCode::Invalid, "migration participant already finished")
+            })?;
+            if outcome == Outcome::Commit {
+                participant
+                    .install(transaction.commit_time.timestamp())
+                    .map_err(engine)?;
+            }
+            participant
+                .finish(outcome == Outcome::Commit)
+                .map_err(engine)?;
+            Ok(())
+        })
     }
 }
 impl Effects for One<'_, '_> {
@@ -335,10 +471,16 @@ impl Effects for One<'_, '_> {
                 lease: self.id.attempt,
             }],
         };
+        if self.permit.authority().is_some() {
+            self.permit.own_internal(&transaction)?;
+        }
+        self.transaction = Some(transaction.clone());
+        self.phase = "begin";
         self.apply(&Record::Begin(transaction.clone()))?;
         Ok(transaction)
     }
     fn prepare(&mut self, _: usize, transaction: &Transaction) -> Result<()> {
+        self.phase = "prepare";
         self.permit.check()?;
         let participant = self.participant.as_mut().unwrap();
         participant.validate().map_err(engine)?;
@@ -350,6 +492,7 @@ impl Effects for One<'_, '_> {
             rows,
             receipt: None,
         })?;
+        self.voted = true;
         #[cfg(feature = "test-hooks")]
         if self.id.worker == u32::MAX {
             mako_sharding::runtime_durability::test_pause("row-prepared");
@@ -357,6 +500,7 @@ impl Effects for One<'_, '_> {
         Ok(())
     }
     fn decide(&mut self, transaction: &Transaction, outcome: Outcome) -> Result<Outcome> {
+        self.phase = "decide";
         self.permit.check()?;
         self.apply(&Record::Decide {
             transaction: transaction.clone(),
@@ -366,29 +510,19 @@ impl Effects for One<'_, '_> {
         .ok_or_else(|| Error::new(ErrorCode::Unknown, "migration decision not saved"))
     }
     fn complete(&mut self, _: usize, transaction: &Transaction, outcome: Outcome) -> Result<()> {
+        self.phase = "complete";
         self.permit.check()?;
         self.apply(&Record::Complete {
             transaction: transaction.clone(),
             outcome,
         })?;
-        self.store.log.publish(transaction.id, &mut || {
-            let mut participant = self.participant.take().ok_or_else(|| {
-                Error::new(ErrorCode::Invalid, "migration participant already finished")
-            })?;
-            if outcome == Outcome::Commit {
-                participant
-                    .install(transaction.commit_time.timestamp())
-                    .map_err(engine)?;
-            }
-            participant
-                .finish(outcome == Outcome::Commit)
-                .map_err(engine)?;
-            Ok(())
-        })
+        self.phase = "publish";
+        self.publish(transaction, outcome)
     }
     fn abort_unprepared(&mut self, _: usize) -> Result<()> {
         if let Some(participant) = self.participant.take() {
             participant.finish(false).map_err(engine)?;
+            self.unprepared = true;
         }
         Ok(())
     }

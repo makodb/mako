@@ -232,7 +232,7 @@ impl Kv {
                         }
                         Work::Write(batch, reply) => {
                             let result = (|| {
-                                let permit = admission?;
+                                let mut permit = admission?;
                                 attempt = attempt.checked_add(1).ok_or_else(|| {
                                     Error::new(ErrorCode::Capacity, "metadata IDs exhausted")
                                 })?;
@@ -267,7 +267,7 @@ impl Kv {
                                         attempt,
                                         token: [0; 2],
                                     },
-                                    &*permit,
+                                    &mut *permit,
                                 )?;
                                 if let Some(generation) = copied {
                                     store.history.copied(generation, time.timestamp());
