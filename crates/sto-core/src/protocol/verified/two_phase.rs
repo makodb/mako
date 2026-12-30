@@ -230,6 +230,10 @@ pub fn may_abort_locally(phase: Phase) -> (yes: bool)
     ensures yes <==> matches!(phase, Phase::Executing) || matches!(phase, Phase::Locked),
 { matches!(phase, Phase::Executing) || matches!(phase, Phase::Locked) }
 
+pub fn may_validate_read(phase: Phase, historical: bool, wrote: bool) -> (yes: bool)
+    ensures yes <==> phase == Phase::Locked && !historical && !wrote,
+{ matches!(phase, Phase::Locked) && !historical && !wrote }
+
 pub fn begin_prepare(phase: Phase, all_locked: bool, validated: bool) -> (out: Phase)
     ensures
         matches!(out, Phase::Preparing) <==> matches!(phase, Phase::Preparing)

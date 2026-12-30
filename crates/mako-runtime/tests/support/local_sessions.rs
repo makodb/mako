@@ -546,11 +546,18 @@ fn gateway_receipts_are_recovered_and_removed_with_their_result() {
     assert_eq!(metadata(&store, 3), 0);
     resumed.put(target(), b"item", b"new").unwrap();
     resumed.end_session(true).unwrap();
+    assert_eq!(metadata(&store, 2), 0);
+    assert_eq!(metadata(&store, 3), 0);
+    let saved = store.database.persistent().unwrap().metadata().unwrap();
     assert_eq!(
         resumed.get(target(), b"item").unwrap().as_deref(),
         Some(b"new".as_slice())
     );
-    assert_eq!(metadata(&store, 3), 1);
+    assert_eq!(metadata(&store, 3), 0);
+    assert_eq!(
+        store.database.persistent().unwrap().metadata().unwrap(),
+        saved
+    );
     resumed
         .set_session_limits(Limits {
             idle_ms: 1,
@@ -778,5 +785,245 @@ fn racing_open_replies_are_unique_and_expired_ids_cannot_be_reissued() {
         );
     }
     assert_eq!(metadata(&store, 4), 1);
+    stop(log, store);
+}
+
+#[test]
+fn quiet_gateway_reads_obey_gaps_and_carry_the_prefix_to_the_next_write() {
+    use mako_sharding::gateway as core;
+    let root = tempfile::tempdir().unwrap();
+    let (log, store) = start(root.path(), true);
+    let server = gateway(&store);
+    let key = log.sessions().unwrap().open(SessionKind::Gateway).unwrap();
+    let network = Network::default();
+    let send = |address: &str, kind, sequence, acknowledged, value: &[u8]| {
+        network
+            .call(
+                address,
+                Message::NumberedGateway {
+                    request: GatewayRequest {
+                        client: key.id,
+                        sequence,
+                        session: 0,
+                        kind,
+                        target: Some(target()),
+                        key: b"item".to_vec(),
+                        value: value.to_vec(),
+                        forwarded: false,
+                    },
+                    token: key.token,
+                    acknowledged,
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap()
+    };
+    let ok = |reply: Reply| match reply {
+        Reply::Gateway(r) if r.outcome == core::COMMITTED => r,
+        other => panic!("expected committed reply, received {other:?}"),
+    };
+    let get = |n, ack| send(server.address(), core::GET, n, ack, &[]);
+    let insert = |n, ack| send(server.address(), core::INSERT, n, ack, b"first");
+    let first = ok(insert(1, 0));
+    assert!(first.op_result);
+    let before = log.status().unwrap().durable_sequence;
+    assert_eq!(ok(get(128, 0)).value, b"first");
+    assert!(matches!(get(129, 0), Reply::Error(e) if e.code == ErrorCode::SessionBusy));
+    assert!(matches!(get(1, 0), Reply::Gateway(r) if r.outcome == core::REJECTED));
+    assert!(matches!(insert(128, 0), Reply::Gateway(r) if r.outcome == core::REJECTED));
+    assert!(matches!(get(2, 2), Reply::Error(e) if e.code == ErrorCode::Invalid));
+    assert_eq!(log.status().unwrap().durable_sequence, before);
+
+    let sessions = log.sessions().unwrap();
+    let limits = sessions.limits().unwrap();
+    sessions
+        .configure(Limits {
+            window: 1,
+            result_bytes: 1,
+            ..limits
+        })
+        .unwrap();
+    let before = log.status().unwrap().durable_sequence;
+    assert_eq!(ok(get(128, 0)).value, b"first");
+    assert!(matches!(get(127, 0), Reply::Error(e) if e.code == ErrorCode::SessionBusy));
+    assert_eq!(log.status().unwrap().durable_sequence, before);
+    sessions.configure(limits).unwrap();
+
+    // The read has no saved result. A different number can change its answer.
+    assert!(ok(send(server.address(), core::PUT, 2, 0, b"second")).op_result);
+    assert_eq!(ok(insert(1, 0)), first);
+    let before = store.database.persistent().unwrap().metadata().unwrap();
+    assert_eq!(ok(get(128, 0)).value, b"second");
+    assert_eq!(ok(get(129, 1)).value, b"second");
+    assert!(matches!(insert(1, 0), Reply::Error(e) if e.code == ErrorCode::OldNumber));
+    assert!(matches!(get(130, 0), Reply::Error(e) if e.code == ErrorCode::SessionBusy));
+    assert_eq!(
+        store.database.persistent().unwrap().metadata().unwrap(),
+        before
+    );
+
+    // A delayed write carries an older prefix. It must persist the higher
+    // prefix without discarding number 2 or its own negative result.
+    assert!(!ok(insert(3, 0)).op_result);
+    assert_eq!(metadata(&store, 2), 2);
+    assert_eq!(metadata(&store, 3), 2);
+    drop(server);
+    stop(log, store);
+
+    let (log, store) = start(root.path(), false);
+    let server = gateway(&store);
+    let insert = |n| send(server.address(), core::INSERT, n, 0, b"first");
+    assert!(matches!(insert(1), Reply::Error(e) if e.code == ErrorCode::OldNumber));
+    assert!(!ok(insert(3)).op_result);
+    // Seal all known gaps and run through several windows with no journal
+    // activity. The next mutation can still retire every earlier number.
+    let before = log.status().unwrap().durable_sequence;
+    for n in 130..=390 {
+        assert_eq!(
+            ok(send(server.address(), core::GET, n, n - 1, &[])).value,
+            b"second"
+        );
+    }
+    assert_eq!(log.status().unwrap().durable_sequence, before);
+    assert!(matches!(insert(3), Reply::Error(e) if e.code == ErrorCode::OldNumber));
+    assert!(ok(send(server.address(), core::DELETE, 391, 390, &[])).op_result);
+    assert!(matches!(insert(390), Reply::Error(e) if e.code == ErrorCode::OldNumber));
+    assert_eq!(metadata(&store, 2), 1);
+    assert_eq!(metadata(&store, 3), 1);
+    drop(server);
+    stop(log, store);
+}
+
+#[test]
+fn a_read_beyond_the_seal_window_defers_the_prefix_until_a_write() {
+    let root = tempfile::tempdir().unwrap();
+    let (log, store) = start(root.path(), true);
+    let sessions = log.sessions().unwrap();
+    let key = sessions.open(SessionKind::Client).unwrap();
+    let permit = log.admit().unwrap();
+    let term = permit.authority().unwrap();
+    let reserve = |n| {
+        sessions
+            .reserve_body(descriptor(key, n).id, n - 1, SessionKind::Client, term)
+            .unwrap()
+    };
+    let before = log.status().unwrap();
+    let n = u64::from(Limits::MAX_WINDOW) + 1;
+    let read = reserve(n);
+    assert!(read.needs_prefix);
+    read.finish_read().unwrap();
+    let read_id = read.id;
+    drop(read);
+    assert_eq!(
+        log.lookup(descriptor(key, n - 1).id).unwrap_err().code,
+        ErrorCode::OldNumber
+    );
+    for body in [false, true] {
+        assert_eq!(
+            sessions
+                .check_packet(descriptor(key, n - 1).id, body)
+                .unwrap_err()
+                .code,
+            ErrorCode::OldNumber
+        );
+    }
+    assert!(log.lookup(read_id).unwrap().is_none());
+    for seal in [false, true] {
+        let error = sessions.never_began(read_id, seal).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Transport);
+        assert!(error.message.contains("try again"));
+    }
+    assert_eq!(
+        log.status().unwrap().durable_sequence,
+        before.durable_sequence
+    );
+    let write = reserve(n + 1);
+    assert!(write.needs_prefix);
+    sessions.ensure_sealable(&write).unwrap();
+    assert_eq!(
+        log.status().unwrap().applied.index,
+        before.applied.index + 1
+    );
+    let lost = write.id;
+    drop((write, permit));
+    stop(log, store);
+
+    let (log, store) = start(root.path(), false);
+    assert_eq!(
+        log.lookup(descriptor(key, n).id).unwrap_err().code,
+        ErrorCode::OldNumber
+    );
+    assert!(log.sessions().unwrap().never_began(lost, true).unwrap());
+    assert_eq!(metadata(&store, 5), 1);
+    stop(log, store);
+}
+
+#[test]
+fn looking_up_a_read_never_seals_it_or_hides_a_later_write() {
+    let root = tempfile::tempdir().unwrap();
+    let (log, store) = start(root.path(), true);
+    let mut client = client();
+    let mut worker = store.database.worker().unwrap();
+    let read = |tx: &mut mako_runtime::client::Transaction<'_, '_>| tx.get(&target(), b"k");
+    assert_eq!(client.run(store.clone(), &mut worker, read).unwrap(), None);
+    let id = client.last_attempt_id();
+    let before = log.status().unwrap().durable_sequence;
+    let error = client.resolve(store.clone(), id).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Transport);
+    assert!(error.message.contains("try again"));
+    assert_eq!(log.status().unwrap().durable_sequence, before);
+    assert_eq!(metadata(&store, 5), 0);
+
+    client
+        .run(store.clone(), &mut worker, |tx| {
+            assert_eq!(read(tx)?, None);
+            tx.mutate(&target(), Mutation::Put, b"k", b"v")
+        })
+        .unwrap();
+    let write = client.last_attempt_id();
+    assert_eq!(write.attempt, id.attempt + 1);
+    assert_eq!(
+        client.resolve(store.clone(), write).unwrap(),
+        Outcome::Commit
+    );
+    assert_eq!(
+        client
+            .run(store.clone(), &mut worker, read)
+            .unwrap()
+            .unwrap(),
+        b"v"
+    );
+    let last = client.last_attempt_id();
+    client.close().unwrap();
+    assert_eq!(
+        client.resolve(store.clone(), last).unwrap_err().code,
+        ErrorCode::SessionExpired
+    );
+    drop(worker);
+    stop(log, store);
+}
+
+#[test]
+fn current_reads_check_the_closed_time_without_a_vote() {
+    let root = tempfile::tempdir().unwrap();
+    let (log, store) = start(root.path(), true);
+    let permit = log.admit().unwrap();
+    let at = MakoTimestamp::new(100, 2, 1).unwrap();
+    let next = MakoTimestamp::new(100, 3, 1).unwrap();
+    let before = log.status().unwrap();
+    permit.check_read_time(at).unwrap();
+    permit.close_history(at).unwrap();
+    for time in [MakoTimestamp::new(100, 1, 1).unwrap(), at] {
+        assert_eq!(
+            permit.check_read_time(time).unwrap_err().code,
+            ErrorCode::Conflict
+        );
+    }
+    permit.check_read_time(next).unwrap();
+    assert_eq!(
+        log.status().unwrap().durable_sequence,
+        before.durable_sequence
+    );
+    drop(permit);
     stop(log, store);
 }

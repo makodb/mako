@@ -547,6 +547,7 @@ impl Journal for MemoryLog {
                 sessions::EndSession::Idle(sessions::now_ms()?),
             )?;
             state.sessions.check_lookup(id)?;
+            running.check_read_prefix(id.incarnation, id.attempt)?;
         }
         Ok(state.entries.get(&id).cloned())
     }
@@ -577,6 +578,9 @@ impl crate::protocol::contracts::CommitLog for MemoryLog {
             )?;
         }
         state.sessions.check_receipt(session, request)?;
+        if let Some(running) = &self.running {
+            running.check_read_prefix(session.id, request.sequence)?;
+        }
         // Volatile logs have no separate receipt cache. Look up the checked
         // number directly, never by scanning for a matching bare ID.
         let receipt = state

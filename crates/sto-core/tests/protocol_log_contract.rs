@@ -13,6 +13,57 @@ fn memory_log_obeys_the_common_contract_without_restart_durability() {
 }
 
 #[test]
+fn an_unlogged_read_refreshes_idle_time_without_changing_the_book() {
+    use sto_core::protocol::{
+        journal::TransactionId,
+        sessions::{issued_id, now_ms, Book, Command, EndSession, Kind, Running, Stamp},
+        wire::ErrorCode,
+    };
+    let mut book = Book::for_database(true);
+    let entries = Default::default();
+    let token = [7, 8];
+    let open = Command::Open {
+        kind: Kind::Gateway,
+        token,
+    };
+    let change = book.command(&entries, &open, Stamp::at(1), 1, 1).unwrap();
+    book.publish(change, None);
+    let logged = book.clone();
+    let session = issued_id(1).unwrap();
+    let idle = book.header.limits.idle_ms;
+    let running = Running::default();
+    let id = TransactionId {
+        coordinator: 0,
+        worker: 0,
+        incarnation: session,
+        attempt: 2,
+        token,
+    };
+    let read = running
+        .reserve(&book, &entries, id, 1, Kind::Gateway, 3)
+        .unwrap();
+    let at = now_ms().unwrap();
+    assert!(book.due(&entries, session, at, false));
+    read.finish_read().unwrap();
+    let later = now_ms().unwrap() + idle;
+    let expiry = |time| running.begin_expiry(&book, &entries, session, EndSession::Idle(time), 3);
+    assert!(
+        expiry(later).unwrap().is_none(),
+        "a held number cannot expire"
+    );
+    drop(read);
+    assert!(expiry(at).unwrap().is_none(), "the read refreshed activity");
+    assert_eq!(
+        running.check_read_prefix(session, 1).unwrap_err().code,
+        ErrorCode::OldNumber
+    );
+    assert!(
+        matches!(expiry(later).unwrap(), Some((Command::Expire { session: expired, .. }, _)) if expired == session)
+    );
+    assert!(book == logged);
+}
+
+#[test]
 fn every_client_reservation_is_sealable_even_when_the_prefix_moves_one_place_at_a_time() {
     use sto_core::protocol::{
         journal::TransactionId,

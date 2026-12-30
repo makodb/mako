@@ -138,6 +138,51 @@ impl NativeEngine {
             durable: store.journal.durable(),
         })
     }
+
+    fn validate_read(&mut self, transaction: &Transaction) -> Result<TransactionValue> {
+        if self.id != Some(transaction.id)
+            || !self.retained
+            || self
+                .proposal
+                .is_none_or(|time| transaction.commit_time.timestamp() < time)
+            || !core::may_validate_read(self.phase, self.snapshot_only, self.wrote)
+        {
+            return Err(Error::new(
+                ErrorCode::Conflict,
+                "no locked read participant",
+            ));
+        }
+        let store = self.store()?;
+        if transaction.durable != store.journal.durable() {
+            return Err(Error::new(ErrorCode::Invalid, "read durability mismatch"));
+        }
+        let protection = self.protection.as_ref().expect("locked epoch");
+        protection.check()?;
+        let mut participant = self.worker.resume_participant().map_err(engine)?;
+        // Bind the same logical time and validate the same point and predicate
+        // dependencies as Prepare. There is no vote or recoverable intent.
+        let rows = participant
+            .validate()
+            .and_then(|()| participant.prepared_rows(transaction.commit_time));
+        participant.retain();
+        if !rows.map_err(engine)?.is_empty() {
+            return Err(Error::new(ErrorCode::Invalid, "read produced staged rows"));
+        }
+        // A local term check alone cannot exclude an isolated old leader.
+        // Obtain a fresh read barrier while still holding the original locks.
+        let current = store.log.admit()?;
+        if current.authority() != protection.authority() {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "read authority changed",
+            ));
+        }
+        current.check_read_time(transaction.commit_time.timestamp())?;
+        protection.check()?;
+        self.last_progress = Instant::now();
+        Ok(TransactionValue::ReadValidated)
+    }
+
     fn prepare(
         &mut self,
         transaction: &Transaction,
@@ -622,7 +667,8 @@ pub(crate) fn transaction(
                 lane.engine_mut()
                     .lock(request.id, request.lease, request.term)
             }
-            TransactionAction::Prepare(transaction)
+            TransactionAction::ValidateRead(transaction)
+            | TransactionAction::Prepare(transaction)
             | TransactionAction::PrepareGateway { transaction, .. }
             | TransactionAction::Decide { transaction, .. } => {
                 transaction.validate()?;
@@ -637,7 +683,15 @@ pub(crate) fn transaction(
                         "transaction envelope mismatch",
                     ));
                 }
-                if matches!(
+                if matches!(request.action, TransactionAction::ValidateRead(_)) {
+                    if !current {
+                        return Err(Error::new(
+                            ErrorCode::Conflict,
+                            "read does not own this attempt",
+                        ));
+                    }
+                    lane.engine_mut().validate_read(transaction)
+                } else if matches!(
                     request.action,
                     TransactionAction::Prepare(_) | TransactionAction::PrepareGateway { .. }
                 ) {

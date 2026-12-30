@@ -8,6 +8,35 @@ use std::{
 };
 use sto_core::protocol::sessions::{numbered, Limits, SessionKey};
 
+/// A lost read has no durable decision to recover. Preserve permanent errors
+/// and the distinct session refusal codes.
+pub(crate) fn read_error(error: Error) -> Error {
+    match error.code {
+        ErrorCode::Transport
+        | ErrorCode::Closed
+        | ErrorCode::RouteChanged
+        | ErrorCode::Unknown
+        | ErrorCode::CommittedFailure => {
+            Error::new(ErrorCode::Transport, "read interrupted, try again")
+        }
+        ErrorCode::Busy => Error::new(ErrorCode::Busy, "read busy, try again"),
+        _ => error,
+    }
+}
+
+pub(crate) fn read_reply(reply: Reply) -> Reply {
+    match reply {
+        Reply::Error(error) => Reply::Error(read_error(error)),
+        Reply::Gateway(r) if r.outcome == core::IN_FLIGHT => {
+            Reply::Error(Error::new(ErrorCode::Busy, "read in flight, try again"))
+        }
+        Reply::Gateway(r) if matches!(r.outcome, core::UNKNOWN | core::ABORTED) => Reply::Error(
+            Error::new(ErrorCode::Transport, "read interrupted, try again"),
+        ),
+        other => other,
+    }
+}
+
 pub fn intent(request: &GatewayRequest) -> Result<core::Request> {
     if request.key.len() > 64 || request.value.len() > 8000 {
         return Err(Error::new(
@@ -120,10 +149,11 @@ enum Delivery {
     Pending,
 }
 
-/// Session setup, an implicit BEGIN and delivery share one discovery and
-/// one deadline. A retry starts a new attempt with the same pending identity.
+/// Setup, discovery and delivery share the call's start time. A standalone
+/// read reserves the second half for rediscovery if its first delivery stalls.
 struct Attempt {
     started: Instant,
+    first_delivery: Option<Duration>,
     endpoint: Option<String>,
 }
 
@@ -131,6 +161,7 @@ impl Attempt {
     fn new() -> Self {
         Self {
             started: Instant::now(),
+            first_delivery: None,
             endpoint: None,
         }
     }
@@ -375,7 +406,9 @@ impl GatewayClient {
         Ok(())
     }
     fn remaining(&self, attempt: &Attempt) -> Result<Duration> {
-        self.timeout
+        attempt
+            .first_delivery
+            .unwrap_or(self.timeout)
             .checked_sub(attempt.started.elapsed())
             .filter(|left| !left.is_zero())
             .ok_or_else(|| Error::new(ErrorCode::Transport, "gateway deadline elapsed"))
@@ -426,7 +459,7 @@ impl GatewayClient {
         attempt.endpoint = Some(selected.clone());
         Ok(selected)
     }
-    /// Unknown and in-flight responses retain the exact request. Calling again
+    /// Unresolved mutations retain the exact request. Calling again
     /// with the same intent resends that identity; a different intent is refused.
     /// An idle session can be replaced before a new request gets a number.
     /// After that, SessionExpired is final for this delivery. The caller
@@ -438,14 +471,46 @@ impl GatewayClient {
         key: &[u8],
         value: &[u8],
     ) -> Result<GatewayResponse> {
-        let attempt = &mut Attempt::new();
-        let result = self
-            .select_request(attempt)
-            .and_then(|_| self.request(kind, target, key, value, attempt));
-        if matches!(&result, Err(e) if e.code == ErrorCode::SessionExpired) {
-            self.reset();
+        let mut attempt = Attempt::new();
+        if kind == core::GET
+            && self.session == 0
+            && !self.regroup
+            && !self.sequencer.pending_effect()
+        {
+            attempt.first_delivery = Some((self.timeout / 2).max(Duration::from_nanos(1)));
         }
-        result
+        let mut delay = Duration::from_millis(1);
+        loop {
+            let result = self
+                .select_request(&mut attempt)
+                .and_then(|_| self.request(kind, target.clone(), key, value, &mut attempt));
+            let Err(error) = result else { return result };
+            if error.code == ErrorCode::SessionExpired {
+                self.reset();
+                return Err(error);
+            }
+            // A different pending operation (including a hidden BEGIN)
+            // still needs its exact reply. Never consume or retry it as a GET.
+            if kind != core::GET || self.sequencer.pending_effect() || self.regroup {
+                return Err(error);
+            }
+            let error = read_error(error);
+            attempt.first_delivery = None;
+            if self.session == 0
+                && matches!(error.code, ErrorCode::Transport | ErrorCode::Busy)
+                && self.remaining(&attempt).is_ok_and(|left| left > delay)
+            {
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(Duration::from_millis(25));
+                // Keep the original request and deadline, rediscover authority.
+                attempt.endpoint = None;
+                continue;
+            }
+            if self.sequencer.abandon_read() {
+                self.delivery = Delivery::Fresh;
+            }
+            return Err(error);
+        }
     }
     fn request(
         &mut self,
@@ -492,14 +557,19 @@ impl GatewayClient {
         } else {
             Message::Gateway(request)
         };
-        let reply = match self
+        let reply = self
             .network
-            .call(&endpoint, message, self.remaining(attempt)?)?
-        {
+            .call(&endpoint, message, self.remaining(attempt)?)?;
+        let reply = if kind == core::GET {
+            read_reply(reply)
+        } else {
+            reply
+        };
+        let reply = match reply {
             Reply::Gateway(reply) => reply,
             // A transport rejection can follow a previously committed
             // attempt. Keep its identity pending until the journal answers.
-            Reply::Error(error) if numbered => return Err(error),
+            Reply::Error(error) if numbered || kind == core::GET => return Err(error),
             Reply::Error(error)
                 if matches!(
                     error.code,

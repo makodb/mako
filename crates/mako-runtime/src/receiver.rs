@@ -587,16 +587,17 @@ pub(crate) struct LocalTransport {
     pub(crate) network: Arc<Network>,
     pub(crate) endpoint: String,
     pub(crate) owner: u32,
+    pub(crate) deadline: Option<std::time::Instant>,
 }
-impl Transport for LocalTransport {
-    fn find_leader(&self, owner: u32, replicas: &ReplicaSet, timeout: Duration) -> Result<String> {
-        if owner == self.owner {
-            Ok(self.endpoint.clone())
-        } else {
-            self.network.find_leader(owner, replicas, timeout)
-        }
+impl LocalTransport {
+    fn remaining(&self, timeout: Duration) -> Duration {
+        self.deadline.map_or(timeout, |limit| {
+            timeout.min(limit.saturating_duration_since(std::time::Instant::now()))
+        })
     }
-    fn call(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
+
+    fn deliver(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
+        let timeout = self.remaining(timeout);
         if endpoint != self.endpoint {
             return self.network.call(endpoint, message, timeout);
         }
@@ -610,6 +611,33 @@ impl Transport for LocalTransport {
         receive
             .recv_timeout(timeout)
             .map_err(|_| Error::new(ErrorCode::Transport, "local participant deadline elapsed"))
+    }
+}
+impl Transport for LocalTransport {
+    fn find_leader(&self, owner: u32, replicas: &ReplicaSet, timeout: Duration) -> Result<String> {
+        if owner == self.owner {
+            Ok(self.endpoint.clone())
+        } else {
+            self.network
+                .find_leader(owner, replicas, self.remaining(timeout))
+        }
+    }
+    fn call(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
+        // Only a standalone scan has a call deadline. If its release reply
+        // was lost, the same participant can replay the exact Abort. Never
+        // start a fresh scan until cleanup has been confirmed.
+        if self.deadline.is_some()
+            && matches!(&message, Message::Participant(r) if matches!(r.action, Action::Abort))
+        {
+            let reply = self.deliver(endpoint, message.clone(), timeout);
+            if !matches!(&reply, Err(e) | Ok(Reply::Error(e))
+                if matches!(e.code, ErrorCode::Transport | ErrorCode::Closed))
+                || self.remaining(timeout).is_zero()
+            {
+                return reply;
+            }
+        }
+        self.deliver(endpoint, message, timeout)
     }
 }
 pub(crate) fn fresh_lease() -> Result<u64> {

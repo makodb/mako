@@ -453,6 +453,9 @@ impl State {
     fn transaction(&self, id: TransactionId) -> Result<Option<Entry>> {
         let index = self.index.lock();
         index.sessions.check_lookup(id)?;
+        if let Some(running) = &self.running {
+            running.check_read_prefix(id.incarnation, id.attempt)?;
+        }
         Ok(index.transactions.get(&id).cloned())
     }
     fn transactions(&self) -> Result<Vec<Entry>> {
@@ -465,6 +468,9 @@ impl State {
     ) -> Result<Option<wire::GatewayResponse>> {
         let index = self.index.lock();
         index.sessions.check_receipt(session, request)?;
+        if let Some(running) = &self.running {
+            running.check_read_prefix(session.id, request.sequence)?;
+        }
         match index.receipts.get(&(request.client, request.sequence)) {
             Some(receipt) if &receipt.request == request => Ok(Some(receipt.response.clone())),
             Some(_) => Err(storage("gateway request identity reused")),
@@ -581,10 +587,11 @@ impl State {
             }
             index.publish(change);
             if let Some(session) = command.operation.ends_session() {
-                self.running
-                    .as_ref()
-                    .expect("session journal")
-                    .end_expiry(session, p.term);
+                let running = self.running.as_ref().expect("session journal");
+                if !index.sessions.live.contains_key(&session) {
+                    running.removed(session);
+                }
+                running.end_expiry(session, p.term);
             }
             // A proposal waiter may have timed out. Release the owned Prepare
             // bytes on authenticated application even when no waiter remains.
@@ -1525,6 +1532,19 @@ struct Permit {
     writer: Option<crate::epoch::Pin>,
 }
 impl CommitPermit for Permit {
+    fn check_read_time(&self, at: MakoTimestamp) -> Result<()> {
+        // The locked read has no first vote. Apply both of its time checks
+        // under the same gate without publishing a pending proposal.
+        {
+            let gate = self.state.gate.lock();
+            self.state.ensure(&gate)?;
+            let cutoff = self.state.index.lock().history.record.cutoff;
+            if !sto_rocksdb::history::above_cutoff(cutoff.max(gate.closed), at) {
+                return Err(Error::new(ErrorCode::Conflict, "read time already closed"));
+            }
+        }
+        self.check()
+    }
     fn close_history(&self, at: MakoTimestamp) -> Result<()> {
         self.close_sharded_history(at)
     }
@@ -1757,24 +1777,15 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
     fn admit(&self) -> Result<Box<dyn CommitPermit>> {
         let _enter = self.admission.read();
         let (binding, term) = self.authority()?;
-        let mut gate = binding.state.gate.lock();
-        binding.leads(&gate, term)?;
-        history::check_pending(&mut gate, term)?;
-        gate.active = gate
-            .active
-            .checked_add(1)
-            .ok_or_else(|| storage("replica admission count exhausted"))?;
-        Ok(Box::new(Permit {
-            state: binding.state.clone(),
-            host: binding.host.clone(),
-            term,
-            historical: false,
-            writer: binding
-                .state
-                .writer_epochs
-                .as_ref()
-                .map(|epochs| epochs.enter()),
-        }))
+        binding.permit(term, None)
+    }
+    fn admit_until(&self, deadline: Instant) -> Result<Box<dyn CommitPermit>> {
+        let _enter = self
+            .admission
+            .try_read_until(deadline)
+            .ok_or_else(read_timeout)?;
+        let (binding, term) = self.authority_until(Some(deadline))?;
+        binding.permit(term, Some(deadline))
     }
     fn append(&self, _bytes: &[u8], _commit_time: CommitTime) -> Result<()> {
         Err(Error::new(
@@ -1784,7 +1795,39 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
     }
 }
 
+fn read_timeout() -> Error {
+    Error::new(ErrorCode::Transport, "read admission timed out")
+}
+
 impl Binding {
+    fn gate_until(&self, deadline: Option<Instant>) -> Result<parking_lot::MutexGuard<'_, Gate>> {
+        match deadline {
+            Some(end) => self.state.gate.try_lock_until(end).ok_or_else(read_timeout),
+            None => Ok(self.state.gate.lock()),
+        }
+    }
+
+    fn permit(&self, term: u64, deadline: Option<Instant>) -> Result<Box<dyn CommitPermit>> {
+        let mut gate = self.gate_until(deadline)?;
+        self.leads(&gate, term)?;
+        history::check_pending(&mut gate, term)?;
+        gate.active = gate
+            .active
+            .checked_add(1)
+            .ok_or_else(|| storage("replica admission count exhausted"))?;
+        Ok(Box::new(Permit {
+            state: self.state.clone(),
+            host: self.host.clone(),
+            term,
+            historical: false,
+            writer: self
+                .state
+                .writer_epochs
+                .as_ref()
+                .map(|epochs| epochs.enter()),
+        }))
+    }
+
     fn route(&self, command: Vec<u8>) -> Vec<u8> {
         match self.scope {
             Scope::Single(_) => command,
@@ -1810,20 +1853,31 @@ impl<C: Into<Mode>> Log<C> {
     /// that leaves everything to its proposal under the same term. Work which
     /// also holds locks or rows in memory needs the permit of `admit`.
     fn authority(&self) -> Result<(&Binding, u64)> {
+        self.authority_until(None)
+    }
+
+    fn authority_until(&self, deadline: Option<Instant>) -> Result<(&Binding, u64)> {
         let binding = self
             .binding
             .get()
             .ok_or_else(|| Error::new(ErrorCode::Closed, "transaction log not started"))?;
-        binding.state.ensure(&binding.state.gate.lock())?;
+        binding.state.ensure(&*binding.gate_until(deadline)?)?;
         let status = binding.host.status();
         if !status.is_leader {
             return Err(Error::new(ErrorCode::RouteChanged, "replica is not leader"));
         }
+        let timeout = deadline.map_or(self.timeout, |end| {
+            self.timeout
+                .min(end.saturating_duration_since(Instant::now()))
+        });
+        if timeout.is_zero() {
+            return Err(read_timeout());
+        }
         binding
             .host
-            .read_barrier(status.term, self.timeout)
+            .read_barrier(status.term, timeout)
             .map_err(|error| Error::new(ErrorCode::RouteChanged, error.to_string()))?;
-        binding.leads(&binding.state.gate.lock(), status.term)?;
+        binding.leads(&*binding.gate_until(deadline)?, status.term)?;
         Ok((binding, status.term))
     }
 

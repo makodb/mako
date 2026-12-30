@@ -216,11 +216,28 @@ reply until it is acknowledged. The embedded allocator tracks completed holes
 across workers and piggybacks its contiguous prefix on registration. Rollbacks
 before Begin can move that prefix without reaching the log. Before issuing a
 number more than 65,536 ahead of the logged prefix, the allocator holds its
-reservation while a Touch saves the prefix. Even a lost Begin can then be
-sealed after a restart. A delayed smaller prefix has no effect.
+reservation while a Touch saves the prefix. A runtime client without an
+external result handoff can defer this check until its first mutation.
+Even a lost Begin can then be sealed after a restart. A delayed smaller
+prefix has no effect.
 Only the API receiving a terminal reply may close
 a delivery gap. While a prefix is in flight no earlier number it covers can
 acquire a new reservation.
+
+A gateway GET reserves a number with the same token, window, result budget
+and checks against live bodies and participants. A completed read advances
+the leader's in-memory prefix and activity time. Outstanding read numbers
+fence reuse as a mutation and remain retryable after a limit reduction.
+The next request admitted for logging includes the maximum
+acknowledged prefix even when its own packet carried an older one. Only log
+application deletes durable results. Term changes clear the local progress,
+so clients keep sending their contiguous prefix across failover. The new
+leader may still have a previous write receipt and the last logged idle time.
+It cannot re-execute a committed write. A caller must repeat the same intent.
+The runtime client keeps the kind of its last attempt so that even after
+failover a request to resolve a read can check the session without sealing
+the missing registration as an aborted write. A bare transaction ID alone
+cannot distinguish a quiet read from a write whose Begin never arrived.
 
 The worker holds its own number from locking or restoring rows until it
 installs and releases them or completes an abort. This hold survives loss of
@@ -234,9 +251,11 @@ removal. Restart releases the worker and replays the same durable records.
 
 The leader excludes running reservations before proposing idle expiry.
 Application checks the logged time, saved session revision, current timeout
-and absence of unfinished records. A gateway retry refreshes activity through a
-logged Touch. A lookup or resolution does not. A resolution which finds no
-registration for an issued number proposes a Seal. The log order decides
+and absence of unfinished records. A saved gateway reply refreshes activity through a
+logged Touch. A lookup or resolution does not. Only recoverable operations
+use result resolution. A known read has no decision to look up and returns
+`try again`. A resolution which finds no registration for a recoverable
+issued number proposes a Seal. The log order decides
 between it and a delayed Begin. The winning Seal occupies the number like a
 control reply, so the result is a final Abort and the prefix can pass it. A
 leader refuses to seal a number whose body it is still running. A number that
@@ -245,10 +264,10 @@ the request of the client, and both refuse a running or unresolved transaction.
 An Abort saved after its caller gave up can lack its Complete. The leader
 writes it when it finds the session idle.
 
-The gateway may run a request again under its number, but only over a completed
+The gateway may run a mutation again under its number, but only over a completed
 Abort of the same session. The new Begin replaces that registration. A Commit,
 a control reply or a seal closes the number. The reservation held by the
-dispatcher covers all runs. The final answer of a request which never committed
+dispatcher covers all runs. The final answer of a mutation which never committed
 is saved as a control reply, in place of its last aborted run. Each run claims
 a fresh lease, so late packets of an earlier one are refused.
 
@@ -323,12 +342,25 @@ The native replica adapter may fail closed if another leader's prefix arrives
 while old native transactions remain active; restart reconstructs that replica.
 
 Gateway receipts bind the exact request and response to prepared intent and
-completion. Reads and no-change mutations need receipts too. A pending prepared
+completion, including no-change mutations. A pending prepared
 gateway operation must not execute again under a fresh transaction ID.
 Only legacy requests may use the bare receipt lookup or journal scan. For a
 numbered request the log checks the full session key and sequence under the
 same lock as the saved response. A replicated read requires a current leader
 barrier and a term check, including when a reservation returns a group reply.
+
+The read-only driver shares the write lock barrier, timestamp selection and
+membership checks. `ValidateRead` requires the same locked attempt and a
+current, unmodified participant. The engine checks the observed versions,
+absence and predicates and binds the common time with an empty row set.
+While protection is held, a fresh read barrier must confirm the original
+authority. These checks certify the observations without a vote, publication
+or decision. The driver sends unprepared cleanup to every member even on
+failure. A standalone scan can resend a lost cleanup request once to the
+same participant with the same lease and sequence within its deadline.
+Unconfirmed cleanup still fences the affected stream. An outer API that
+owns recoverable result delivery through `with_handoff` continues to use
+the logged driver.
 
 Raft consensus, RocksDB atomicity and their recovery are component obligations.
 The upper tests supply journals that can acknowledge, refuse, persist before a
@@ -671,9 +703,11 @@ group with durable receipts. `ConfirmLeader` runs on a bounded worker and
 requires a fresh applied read barrier. The owner, group, term and health
 must still match and the returned configuration must be covered by the
 barrier. These wire additions require upgrading clients and servers together.
-The gateway keeps the confirmed directory across calls. Each public operation
-uses one discovery, with up to 256 distinct status probes, a 500 ms cap per
-discovery RPC and a shared deadline for session setup and delivery.
+The gateway keeps the confirmed directory across calls. Each attempt uses
+one discovery, with up to 256 distinct status probes and a 500 ms cap per
+discovery RPC. A standalone GET may rediscover the leader after interruption.
+Setup, discovery and retries share the original call deadline. Retries keep
+the number and route. On exhaustion the SDK can consume only a pending GET.
 Status and confirmation use separate SRPC connections from application
 requests so cancelling a probe cannot cancel a concurrent write.
 

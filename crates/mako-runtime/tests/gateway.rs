@@ -175,15 +175,25 @@ fn native_gateway_retains_mutation_result_bits_and_exact_read_bytes() {
         .op_result
     );
     let get = request(3, protocol::GET, target.clone(), b"");
+    let saved = log.entries().unwrap();
     let read = call(&network, server.address(), get.clone());
     assert_eq!(read.value, b"first");
+    assert_eq!(log.entries().unwrap(), saved);
     let mut other = request(1, protocol::PUT, target.clone(), b"changed");
     other.client += 1;
     assert_eq!(
         call(&network, server.address(), other).outcome,
         protocol::COMMITTED
     );
-    assert_eq!(call(&network, server.address(), get.clone()), read);
+    let saved = log.entries().unwrap();
+    assert_eq!(
+        call(&network, server.address(), get.clone()),
+        GatewayResponse {
+            value: b"changed".to_vec(),
+            ..read
+        }
+    );
+    assert_eq!(log.entries().unwrap(), saved);
     let mut mismatched = get;
     mismatched.key = b"different".to_vec();
     assert_eq!(
@@ -305,10 +315,30 @@ fn forwarded_gateway_resolves_lost_reply_without_replaying_effect() {
         let endpoint = target_address.clone();
         let count = count.clone();
         std::thread::spawn(move || {
+            let attempt = count.fetch_add(1, Ordering::SeqCst);
+            let update = if attempt == 2 {
+                let Message::Gateway(read) = &message else {
+                    panic!("expected GET")
+                };
+                assert!(read.forwarded && read.kind == protocol::GET);
+                let mut update = request(1, protocol::PUT, read.target.clone().unwrap(), b"newer");
+                update.client += 1;
+                Some(update)
+            } else {
+                None
+            };
             let reply = network
                 .call(&endpoint, message, Duration::from_secs(3))
                 .unwrap();
-            if count.fetch_add(1, Ordering::SeqCst) != 0 {
+            if let Some(update) = update {
+                assert!(matches!(reply, Reply::Gateway(r) if r.value == b"exactly once"));
+                assert_eq!(
+                    call(&network, &endpoint, update).outcome,
+                    protocol::COMMITTED
+                );
+                // Lose the old answer between the owner and the ingress.
+                respond(Reply::Error(Error::new(ErrorCode::Transport, "lost GET")));
+            } else if attempt != 0 {
                 respond(reply);
             }
         });
@@ -339,7 +369,8 @@ fn forwarded_gateway_resolves_lost_reply_without_replaying_effect() {
     .unwrap();
     let target = route(&network, ingress.address());
     assert_eq!(target.owner, 1);
-    let put = request(1, protocol::PUT, target, b"exactly once");
+    let put = request(1, protocol::PUT, target.clone(), b"exactly once");
+    let client = put.client;
     let lost = call(&network, ingress.address(), put.clone());
     assert_eq!((lost.status, lost.outcome), (1, protocol::UNKNOWN));
     assert_eq!(log.calls.load(Ordering::Relaxed), 1);
@@ -347,6 +378,18 @@ fn forwarded_gateway_resolves_lost_reply_without_replaying_effect() {
     assert_eq!(resolved.outcome, protocol::COMMITTED);
     assert_eq!(log.calls.load(Ordering::Relaxed), 1);
     assert_eq!(deliveries.load(Ordering::Relaxed), 2);
+    let mut sdk = GatewayClient::with_identity(
+        network.clone(),
+        ingress.address().to_owned(),
+        client,
+        2,
+        Duration::from_secs(6),
+    )
+    .unwrap();
+    assert_eq!(sdk.get(target, b"key").unwrap().unwrap(), b"newer");
+    assert_eq!(deliveries.load(Ordering::Relaxed), 4);
+    assert_eq!(log.calls.load(Ordering::Relaxed), 2);
+    assert_eq!(log.entries().unwrap().len(), 2);
     drop(ingress);
     proxy.shutdown();
 }

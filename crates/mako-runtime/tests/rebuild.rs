@@ -1925,7 +1925,12 @@ fn check_failed_rollback(via_commit: bool) {
                 .unwrap();
         }
         let err = if via_commit { tx.commit() } else { tx.abort() }.unwrap_err();
-        assert_eq!(err.code, ErrorCode::Unknown);
+        if via_commit && !write {
+            assert_eq!(err.code, ErrorCode::Transport);
+            assert!(err.message.contains("try again"));
+        } else {
+            assert_eq!(err.code, ErrorCode::Unknown);
+        }
         assert!(err.to_string().contains("lost rollback reply"));
         assert!(client.is_fenced());
         drop(lease);

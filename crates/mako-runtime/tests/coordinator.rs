@@ -134,6 +134,11 @@ fn ignoring_a_remote_operation_error_cannot_commit_a_partial_local_body() {
 
 #[test]
 fn failed_abort_is_reported_as_unknown_and_fences_the_client_immediately() {
+    check_failed_cleanup(true);
+    check_failed_cleanup(false);
+}
+
+fn check_failed_cleanup(write: bool) {
     use mako_runtime::rpc::RpcServer;
     let local = store(0);
     let network = Arc::new(Network::default());
@@ -177,10 +182,19 @@ fn failed_abort_is_reported_as_unknown_and_fences_the_client_immediately() {
     .unwrap();
     let mut worker = local.database.worker().unwrap();
     let result = client.run(local.clone(), &mut worker, |tx| {
+        if write {
+            tx.mutate(&target(0), Mutation::Put, b"key", b"pending")?;
+        }
         assert!(tx.get(&target(1), b"key")?.is_some());
         Ok(())
     });
-    assert_eq!(result.unwrap_err().code, ErrorCode::Unknown);
+    let error = result.unwrap_err();
+    if write {
+        assert_eq!(error.code, ErrorCode::Unknown);
+    } else {
+        assert_eq!(error.code, ErrorCode::Transport);
+        assert!(error.message.contains("try again"));
+    }
     assert_eq!(
         client
             .run(local.clone(), &mut worker, |_| Ok(()))
@@ -367,4 +381,215 @@ fn a_busy_discovery_health_snapshot_does_not_refuse_an_authoritative_completion(
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn quiet_read_still_validates_points_absence_and_scan_predicates() {
+    for mode in ["point", "absence", "scan"] {
+        let local = store(0);
+        let network = Arc::new(Network::default());
+        let client = |worker| {
+            Client::new(
+                network.clone(),
+                BTreeMap::new(),
+                Stream { node: 0, worker },
+                0,
+                Duration::from_secs(5),
+            )
+            .unwrap()
+        };
+        let mut reader = client(1);
+        let mut writer = client(2);
+        let mut observed = local.database.worker().unwrap();
+        if mode == "point" {
+            writer
+                .run(local.clone(), &mut observed, |tx| {
+                    tx.mutate(&target(0), Mutation::Put, b"k", b"first")
+                })
+                .unwrap();
+        }
+        let mut tx = reader.begin(local.clone(), &mut observed).unwrap();
+        if mode == "scan" {
+            assert!(tx
+                .scan(&target(0), Bound::Unbounded, Bound::Unbounded, false, 8)
+                .unwrap()
+                .is_empty());
+        } else {
+            assert_eq!(
+                tx.get(&target(0), b"k").unwrap(),
+                (mode == "point").then(|| b"first".to_vec())
+            );
+        }
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut update = local.database.worker().unwrap();
+                writer
+                    .run(local.clone(), &mut update, |tx| {
+                        tx.mutate(&target(0), Mutation::Put, b"k", b"second")
+                    })
+                    .unwrap();
+            });
+        });
+        let before = local.journal.entries().unwrap();
+        assert_eq!(tx.commit().unwrap_err().code, ErrorCode::Conflict, "{mode}");
+        assert_eq!(local.journal.entries().unwrap(), before);
+        assert!(!reader.is_fenced());
+        assert_eq!(
+            reader
+                .run(local.clone(), &mut observed, |tx| tx.get(&target(0), b"k"))
+                .unwrap()
+                .unwrap(),
+            b"second"
+        );
+    }
+}
+
+#[test]
+fn only_a_standalone_scan_restarts_after_a_lost_page() {
+    check_scan_retry(0);
+}
+
+#[test]
+fn standalone_scan_confirms_an_interrupted_release_before_retrying() {
+    check_scan_retry(1);
+}
+
+#[test]
+fn standalone_scan_stays_fenced_if_release_cannot_be_confirmed() {
+    check_scan_retry(2);
+}
+
+fn check_scan_retry(lost_releases: usize) {
+    use mako_runtime::rpc::RpcServer;
+    let local = store(0);
+    let remote = store(1);
+    let network = Arc::new(Network::default());
+    let server = RunningShard::start(remote, network.clone(), &mako_test_ports::address(), 2, 2, 16).unwrap();
+    let destination = server.address().to_owned();
+    let history = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let attempts = history.clone();
+    let releases = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let cleanup = releases.clone();
+    let forward = network.clone();
+    let mut proxy = RpcServer::start(&network, &mako_test_ports::address(), move |msg, respond| {
+        let drop_release = match &msg {
+            Message::Participant(r) if matches!(r.action, Action::Abort) => {
+                let mut seen = cleanup.lock().unwrap();
+                seen.push(r.clone());
+                seen.len() <= lost_releases
+            }
+            _ => false,
+        };
+        let drop_reply = if let Message::Participant(Request {
+            identity,
+            action: Action::Scan { .. },
+            ..
+        }) = &msg
+        {
+            let mut seen = attempts.lock().unwrap();
+            seen.push(identity.attempt);
+            matches!(seen.len(), 1 | 3 | 4)
+        } else {
+            false
+        };
+        let forward = forward.clone();
+        let destination = destination.clone();
+        std::thread::spawn(move || {
+            let answer = forward
+                .call(&destination, msg, Duration::from_secs(3))
+                .unwrap();
+            if drop_release {
+                assert!(matches!(
+                    answer,
+                    Reply::Participant(Response { result: Ok(_), .. })
+                ));
+                respond(Reply::Error(Error::new(
+                    ErrorCode::Transport,
+                    "lost release reply",
+                )));
+            } else if drop_reply {
+                assert!(matches!(
+                    answer,
+                    Reply::Participant(Response {
+                        result: Ok(Value::Scan { .. }),
+                        ..
+                    })
+                ));
+                respond(Reply::Error(Error::new(
+                    ErrorCode::Transport,
+                    "lost scan reply",
+                )));
+            } else {
+                respond(answer);
+            }
+        });
+    })
+    .unwrap();
+    let mut client = Client::new(
+        network,
+        BTreeMap::from([(1, proxy.address().to_owned())]),
+        Stream { node: 0, worker: 0 },
+        0,
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let mut worker = local.database.worker().unwrap();
+    client
+        .run(local.clone(), &mut worker, |tx| {
+            tx.mutate(&target(1), Mutation::Put, b"k", b"v")
+        })
+        .unwrap();
+    let mut scan = |client: &mut Client| {
+        client.scan(
+            local.clone(),
+            &mut worker,
+            &target(1),
+            (Bound::Unbounded, Bound::Unbounded),
+            false,
+            2,
+        )
+    };
+    let result = scan(&mut client);
+    if lost_releases > 0 {
+        let seen = releases.lock().unwrap();
+        assert_eq!(seen[0], seen[1]);
+        assert_eq!(seen[0].identity.attempt, 2);
+        assert_eq!(seen.len(), if lost_releases == 1 { 3 } else { 2 });
+    }
+    if lost_releases == 2 {
+        for error in [result.unwrap_err(), scan(&mut client).unwrap_err()] {
+            assert_eq!(error.code, ErrorCode::Transport);
+            assert!(error.message.contains("try again on a new stream"));
+        }
+        assert!(client.is_fenced());
+        assert_eq!(*history.lock().unwrap(), [2]);
+        assert_eq!(releases.lock().unwrap().len(), 2);
+        proxy.shutdown();
+        return;
+    }
+    let rows = result.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].value, b"v");
+    let mut bodies = 0;
+    let error = client
+        .run(local.clone(), &mut worker, |tx| {
+            bodies += 1;
+            assert_eq!(tx.get(&target(0), b"absent")?, None);
+            tx.scan(&target(1), Bound::Unbounded, Bound::Unbounded, false, 2)
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Transport);
+    assert!(error.message.contains("try again"));
+    assert_eq!(bodies, 1);
+    assert_eq!(*history.lock().unwrap(), [2, 3, 4]);
+    assert!(!client.is_fenced());
+    let mut tx = client.begin(local.clone(), &mut worker).unwrap();
+    let error = tx
+        .scan(&target(1), Bound::Unbounded, Bound::Unbounded, false, 2)
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Transport);
+    assert!(error.message.contains("try again"));
+    tx.abort().unwrap();
+    assert_eq!(*history.lock().unwrap(), [2, 3, 4, 5]);
+    proxy.shutdown();
 }
