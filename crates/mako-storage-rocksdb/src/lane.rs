@@ -38,12 +38,30 @@ enum Phase<'a> {
     Prepared(Box<sto::Prepared<'a>>),
     Failed,
 }
+/// One half-open range whose full snapshot dependency is already in the
+/// attempt's maximum, including tombstones and rows beyond the scan limit.
+struct ScannedRange {
+    table: u64,
+    lower: Vec<u8>,
+    upper: Option<Vec<u8>>,
+}
+impl ScannedRange {
+    fn covers(&self, table: u64, lower: &[u8], upper: Option<&[u8]>) -> bool {
+        self.table == table
+            && self.lower.as_slice() <= lower
+            && self
+                .upper
+                .as_deref()
+                .is_none_or(|end| upper.is_some_and(|hi| hi <= end))
+    }
+}
 struct Attempt<'a> {
     // Drop the journal certificate before releasing the owner's locks.
     vote: Option<api::votes::Reservation>,
     phase: Phase<'a>,
     term: u32,
     dependency: MakoTimestamp,
+    scanned: Option<ScannedRange>,
     validated: bool,
     /// The frozen writes keep the logical table and size limits.
     bounded: bool,
@@ -72,6 +90,7 @@ pub(super) fn run(
                         phase: Phase::Active(transaction),
                         term,
                         dependency: MakoTimestamp::ZERO,
+                        scanned: None,
                         validated: false,
                         bounded: false,
                         installed: None,
@@ -123,6 +142,7 @@ impl<'a> Attempt<'a> {
         }
         match std::mem::replace(&mut self.phase, Phase::Failed) {
             Phase::Active(tx) => {
+                self.scanned = None;
                 self.phase = Phase::Prepared(Box::new(
                     tx.prepare(sto::RequestId {
                         client: 1,
@@ -261,6 +281,11 @@ impl<'a> Attempt<'a> {
                 Ok(Response::Bool(changed))
             }
             Op::Scan(table, lower, upper, reverse, limit) => {
+                let covered = self
+                    .scanned
+                    .as_ref()
+                    .is_some_and(|range| range.covers(table, &lower, upper.as_deref()));
+                let mut dependency = self.dependency;
                 let tx = self.active()?;
                 let rows = if reverse {
                     tx.reverse_scan(table, &lower, upper.as_deref(), limit)
@@ -268,9 +293,16 @@ impl<'a> Attempt<'a> {
                     tx.scan(table, &lower, upper.as_deref(), limit)
                 }
                 .map_err(error)?;
-                let dependency = tx
-                    .distributed_range_dependency(table, &lower, upper.as_deref())
-                    .map_err(error)?;
+                // Page construction asks for one row at a time. A continuation
+                // only narrows the range on the same immutable snapshot. Still
+                // scan for staged writes, record the predicate and observe each
+                // row below. Empty results lack distributed_time's fence check.
+                if !covered || rows.is_empty() {
+                    dependency = dependency.max(
+                        tx.distributed_range_dependency(table, &lower, upper.as_deref())
+                            .map_err(error)?,
+                    );
+                }
                 let mut result = Vec::new();
                 for (key, value) in rows {
                     let commit_time = tx.distributed_time(table, &key).map_err(error)?;
@@ -280,7 +312,14 @@ impl<'a> Attempt<'a> {
                         commit_time,
                     });
                 }
-                self.dependency = self.dependency.max(dependency);
+                self.dependency = dependency;
+                if !covered {
+                    self.scanned = Some(ScannedRange {
+                        table,
+                        lower,
+                        upper,
+                    });
+                }
                 Ok(Response::Scan(api::VersionedScan {
                     rows: result,
                     read_dependency: self.dependency,

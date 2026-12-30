@@ -352,8 +352,8 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 43 accounting units across 4,831 owned source files:
-**882,965 nonblank lines**
-and 953,919 physical lines including blanks. Excluded
+**883,088 nonblank lines**
+and 954,046 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -373,7 +373,7 @@ and 953,919 physical lines including blanks. Excluded
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
 | `mako-storage-masstree` | 376 | 376 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 1,312 | 1,312 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
+| `mako-storage-rocksdb` | 1,435 | 1,435 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
 | `mako-test-ports` | 151 | 108 | 0 | 0 | 43 | 0 | 0 / 0 | 4 |
 | `mako-workloads` | 4,299 | 2,955 | 1,271 | 0 | 73 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
@@ -401,7 +401,7 @@ and 953,919 physical lines including blanks. Excluded
 | `sto-rocksdb` | 12,422 | 7,897 | 3,804 | 721 | 0 | 0 | 2 / 3 | 296 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **882,965** | **367,347** | **341,577** | **51,315** | **122,610** | **116** | | |
+| **Total** | **883,088** | **367,470** | **341,577** | **51,315** | **122,610** | **116** | | |
 
 #### Declared local production dependencies
 

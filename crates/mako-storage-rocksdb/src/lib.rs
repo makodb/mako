@@ -696,6 +696,94 @@ mod tests {
     }
 
     #[test]
+    fn scan_continuations_keep_the_full_dependency_and_see_staged_writes() {
+        use super::{api, CommitTime, MakoTimestamp};
+        use std::ops::Bound::*;
+
+        let directory = tempfile::tempdir().unwrap();
+        let db = super::database(directory.path(), 1, false).unwrap();
+        let mut worker = db.worker().unwrap();
+        let table = worker.create_table(api::TableConfig { id: 1 }).unwrap();
+        let other = worker.create_table(api::TableConfig { id: 2 }).unwrap();
+        let time = |n| MakoTimestamp::new(1 << 52, n, 1).unwrap();
+        for (t, key, deleted, n) in [
+            (&table, b"a\0".as_slice(), false, 1),
+            (&other, b"a", false, 1),
+            (&table, b"b", false, 2),
+            (&table, b"c", true, 3),
+            (&table, b"c\0", true, 4),
+            (&table, b"a", false, 5),
+            (&table, b"z", false, 6),
+            (&other, b"b", false, 7),
+        ] {
+            let stamp = CommitTime::new(time(n), Default::default());
+            worker
+                .replay(t, key, (!deleted).then_some(key), stamp)
+                .unwrap();
+        }
+        let mut p = worker.begin_participant(0).unwrap();
+        let first = p
+            .scan(&table, Excluded(b"a"), Included(b"c"), false, 1)
+            .unwrap();
+        assert_eq!(first.rows.len(), 1);
+        assert_eq!(first.rows[0].key, b"a\0");
+        assert_eq!(first.read_dependency, time(3)); // omitted tombstone
+        assert!(p
+            .mutate(&table, 1, api::Mutation::Put, b"b", b"new", false)
+            .unwrap());
+        let next = p
+            .scan(&table, Excluded(b"a\0"), Excluded(b"c"), true, 1)
+            .unwrap();
+        assert_eq!(next.rows.len(), 1);
+        assert_eq!(next.rows[0].key, b"b");
+        assert_eq!(next.rows[0].value, b"new");
+        assert_eq!(next.rows[0].commit_time.timestamp(), time(2));
+        assert_eq!(next.read_dependency, time(3));
+
+        // Widen either end, remove the upper bound, then change tables.
+        for (t, lo, hi, n) in [
+            (
+                &table,
+                Excluded(b"a".as_slice()),
+                Included(b"c\0".as_slice()),
+                4,
+            ),
+            (&table, Included(b"a"), Included(b"c\0"), 5),
+            (&table, Included(b"a"), Unbounded, 6),
+            (&other, Included(b"a"), Unbounded, 7),
+        ] {
+            let scan = p.scan(t, lo, hi, false, 1).unwrap();
+            assert_eq!(scan.read_dependency, time(n));
+        }
+        assert_eq!(p.finish(false).unwrap().read_dependency, time(7));
+        // Neither the range nor its larger maximum carries into a new attempt.
+        let mut p = worker.begin_participant(0).unwrap();
+        let fresh = p
+            .scan(&other, Included(b"a"), Included(b"a"), true, 1)
+            .unwrap();
+        assert_eq!(fresh.read_dependency, time(1));
+        p.finish(false).unwrap();
+    }
+
+    #[test]
+    fn an_empty_continuation_still_checks_the_database_fence() {
+        use std::ops::Bound::*;
+        let directory = tempfile::tempdir().unwrap();
+        let db = super::database(directory.path(), 1, false).unwrap();
+        let mut worker = db.worker().unwrap();
+        let table = worker.create_table(Default::default()).unwrap();
+        let mut p = worker.begin_participant(0).unwrap();
+        p.scan(&table, Unbounded, Unbounded, false, 1).unwrap();
+        super::native_database(&db).unwrap().fence();
+        let err = p
+            .scan(&table, Excluded(b"k"), Unbounded, false, 1)
+            .unwrap_err();
+        assert_eq!(err.kind, super::api::ErrorKind::Fatal);
+        assert!(err.message.contains("Fenced"), "{err}");
+        p.finish(false).unwrap();
+    }
+
+    #[test]
     fn rocksdb_replay_collisions() {
         let directory = tempfile::tempdir().unwrap();
         let mut i = 0;

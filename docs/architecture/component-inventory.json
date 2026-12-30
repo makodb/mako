@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "metric": "nonblank physical source lines including comments",
-  "source_sha256": "787199e77061b8ade2a9630909aa638772643d1b96e01e24c52fe4c3f414c4f2",
+  "source_sha256": "f84bf424e4eb74abb665eeae36cf5e9806513d29596593a59694c823436f8cfb",
   "components": {
     "historical-models": {
       "path": "tla",
@@ -286,14 +286,14 @@
     "mako-storage-rocksdb": {
       "path": "crates/mako-storage-rocksdb",
       "kind": "cargo",
-      "source": 1312,
+      "source": 1435,
       "tests": 0,
       "proofs": 0,
       "auxiliary": 0,
       "generated": 0,
       "files": 3,
-      "lines": 1322,
-      "nloc": 1312,
+      "lines": 1449,
+      "nloc": 1435,
       "pub_hits": 9,
       "out": [
         "mako-storage-api",
@@ -5758,8 +5758,8 @@
     {"path": "crates/mako-storage-api/src/votes.rs", "component": "mako-storage-api", "category": "source", "lines": 67, "nloc": 60, "pub_hits": 5},
     {"path": "crates/mako-storage-api/tests/gateway_protocol.rs", "component": "mako-storage-api", "category": "tests", "lines": 7, "nloc": 7, "pub_hits": 0},
     {"path": "crates/mako-storage-masstree/src/lib.rs", "component": "mako-storage-masstree", "category": "source", "lines": 381, "nloc": 376, "pub_hits": 2},
-    {"path": "crates/mako-storage-rocksdb/src/lane.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 363, "nloc": 363, "pub_hits": 0},
-    {"path": "crates/mako-storage-rocksdb/src/lib.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 707, "nloc": 699, "pub_hits": 9},
+    {"path": "crates/mako-storage-rocksdb/src/lane.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 402, "nloc": 402, "pub_hits": 0},
+    {"path": "crates/mako-storage-rocksdb/src/lib.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 795, "nloc": 783, "pub_hits": 9},
     {"path": "crates/mako-storage-rocksdb/src/persistent.rs", "component": "mako-storage-rocksdb", "category": "source", "lines": 252, "nloc": 250, "pub_hits": 0},
     {"path": "crates/mako-test-ports/mako_test_ports.py", "component": "mako-test-ports", "category": "auxiliary", "lines": 56, "nloc": 43, "pub_hits": 0},
     {"path": "crates/mako-test-ports/src/lib.rs", "component": "mako-test-ports", "category": "source", "lines": 120, "nloc": 108, "pub_hits": 4},
