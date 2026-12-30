@@ -354,3 +354,16 @@ fn restart_recovers_hlc_floor_from_a_transaction_without_user_rows() {
         String::from_utf8_lossy(&child.stderr)
     );
 }
+
+#[path = "support/gateway_reads.rs"]
+mod gateway_reads;
+
+#[test]
+fn gateway_read_cost_on_one_server() {
+    let root = tempfile::tempdir().unwrap();
+    let (log, store) = start(root.path(), true);
+    gateway_reads::exercise(&store, target(), attach(&store, false), || {
+        vec![gateway_reads::counts(&store, log.status().unwrap())]
+    });
+    stop(log, store);
+}

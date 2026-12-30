@@ -106,13 +106,13 @@ impl Peer {
             other => panic!("unexpected control reply: {other:?}"),
         }
     }
-    fn lock(&self, store: &Store, attempt: u64) -> Transaction {
+    fn lock_only(&self, attempt: u64) -> Transaction {
         let TransactionValue::Locked { timestamp, durable } =
             self.control(attempt, TransactionAction::Lock).unwrap()
         else {
             panic!("lock reply");
         };
-        let transaction = Transaction {
+        Transaction {
             version: journal::VERSION,
             id: TransactionId {
                 coordinator: 0,
@@ -128,7 +128,10 @@ impl Peer {
                 endpoints: vec![self.endpoint.clone()],
                 lease: self.lease,
             }],
-        };
+        }
+    }
+    fn lock(&self, store: &Store, attempt: u64) -> Transaction {
+        let transaction = self.lock_only(attempt);
         store
             .journal
             .apply(&Record::Begin(transaction.clone()))
@@ -181,6 +184,52 @@ fn read() -> Action {
         access: access(),
         key: b"key".to_vec(),
     }
+}
+
+#[test]
+fn validate_read_requires_the_locked_unmodified_attempt_and_its_time() {
+    let store = Store::new(0, false, Arc::new(MemoryLog::new(0))).unwrap();
+    provision(&store);
+    let network = Arc::new(Network::default());
+    let server =
+        RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
+    let peer = Peer::new(network, server.address());
+    let validate =
+        |tx: Transaction| peer.control(tx.id.attempt, TransactionAction::ValidateRead(tx));
+    peer.ordinary(1, 1, write(b"uncommitted")).unwrap();
+    let write = peer.lock_only(1);
+    assert_eq!(
+        validate(write.clone()).unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    peer.ordinary(1, 2, Action::Abort).unwrap();
+
+    assert!(matches!(
+        peer.ordinary(2, 1, read()).unwrap(),
+        Value::Point { value: None, .. }
+    ));
+    let tx = peer.lock_only(2);
+    let mut wrong_lease = tx.clone();
+    wrong_lease.members[0].lease = if peer.lease == 1 { 2 } else { 1 };
+    assert_eq!(validate(wrong_lease).unwrap_err().code, ErrorCode::Invalid);
+    let mut wrong_mode = tx.clone();
+    wrong_mode.durable = !tx.durable;
+    assert_eq!(validate(wrong_mode).unwrap_err().code, ErrorCode::Invalid);
+    let mut too_early = tx.clone();
+    too_early.commit_time = CommitTime::new(
+        sto_core::clock::MakoTimestamp::new(1, 0, 1).unwrap(),
+        tx.commit_time.term(),
+    );
+    assert_eq!(validate(too_early).unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(validate(write).unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(
+        validate(tx.clone()).unwrap(),
+        TransactionValue::ReadValidated
+    );
+    peer.ordinary(2, 2, Action::Abort).unwrap();
+    assert_eq!(validate(tx).unwrap_err().code, ErrorCode::Conflict);
+    assert!(store.journal.entries().unwrap().is_empty());
+    assert!(store.epochs.drained(store.epochs.cut().unwrap()).unwrap());
 }
 
 #[test]

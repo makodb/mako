@@ -182,6 +182,20 @@ NATIVE_CONTROLS = [
         "node.envelope_view(plan) && node.owner_view() == plan.destination",
         ("transfer", "precopy_fenced_at"),
     ),
+    (
+        "gateway caches the bytes of a completed read",
+        "src/cluster/gateway.rs",
+        "if !stream.read_done { stream.reply = Some(reply); }",
+        "stream.reply = Some(reply);",
+        ("gateway", "Gateway::finish"),
+    ),
+    (
+        "read timeout abandons a pending mutation",
+        "src/cluster/gateway.rs",
+        "if pending.kind != GET { return false; }",
+        "if false { return false; }",
+        ("gateway", "Client::abandon_read"),
+    ),
 ]
 
 CONTROLS = [

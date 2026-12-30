@@ -753,3 +753,184 @@ fn a_leader_which_is_replaced_during_session_work_stays_usable() {
         cluster.compare();
     }
 }
+
+#[path = "gateway_reads.rs"]
+mod gateway_reads;
+
+#[test]
+fn gateway_read_cost_on_three_servers() {
+    let group = Cluster::new();
+    let leader = group.replicas[group.elected()].as_ref().unwrap();
+    gateway_reads::exercise(&leader.store, target(), Replica::schema(), || {
+        group.compare();
+        group
+            .replicas
+            .iter()
+            .flatten()
+            .map(|r| gateway_reads::counts(&r.store, r.log.status().unwrap()))
+            .collect()
+    });
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn standalone_scan_bounds_the_initial_majority_wait_by_its_call_deadline() {
+    let cluster = Cluster::new();
+    let leader = cluster.replicas[cluster.elected()].as_ref().unwrap();
+    let mut worker = leader.store.database.worker().unwrap();
+    let mut client = Client::new(
+        Arc::new(Network::default()),
+        BTreeMap::new(),
+        Stream { node: 0, worker: 0 },
+        0,
+        Duration::from_millis(200),
+    )
+    .unwrap();
+    let host = leader.log.host().unwrap();
+    host.set_isolated(true);
+    let start = Instant::now();
+    let result = client.scan(
+        leader.store.clone(),
+        &mut worker,
+        &target(),
+        (Bound::Unbounded, Bound::Unbounded),
+        false,
+        2,
+    );
+    let elapsed = start.elapsed();
+    host.set_isolated(false);
+    let error = result.unwrap_err();
+    assert_eq!(error.code, ErrorCode::Transport);
+    assert!(error.message.contains("try again"));
+    // Leave room for scheduling while distinguishing the five-second
+    // replica deadline from the scan's shared 200 ms call budget.
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "scan blocked for {elapsed:?}"
+    );
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn a_read_losing_quorum_after_observation_cannot_return_its_old_value() {
+    use mako_runtime::{gateway, receiver::RunningShard};
+    use mako_sharding::gateway as core;
+    let mut cluster = Cluster::new();
+    let old = cluster.replicas[cluster.elected()].as_ref().unwrap();
+    let key = cluster.sessions().open(SessionKind::Gateway).unwrap();
+    let request = |kind, sequence, acknowledged, value: &[u8]| Message::NumberedGateway {
+        request: GatewayRequest {
+            client: key.id,
+            sequence,
+            session: 0,
+            kind,
+            target: Some(target()),
+            key: b"k".to_vec(),
+            value: value.to_vec(),
+            forwarded: false,
+        },
+        token: key.token,
+        acknowledged,
+    };
+    let network = Arc::new(Network::default());
+    let serve = |replica: &Replica| {
+        RunningShard::start_with_gateway(
+            replica.store.clone(),
+            network.clone(),
+            &mako_test_ports::address(),
+            2,
+            1,
+            16,
+            gateway::Config {
+                schema: Replica::schema(),
+                endpoints: BTreeMap::new(),
+                replicas: BTreeMap::new(),
+                workers: 1,
+            },
+        )
+        .unwrap()
+    };
+    let server = serve(old);
+    let call = |server: &RunningShard, request| {
+        network
+            .call(server.address(), request, Duration::from_secs(20))
+            .unwrap()
+    };
+    let delete = request(core::DELETE, 1, 0, &[]);
+    let insert = request(core::INSERT, 2, 0, b"first");
+    let get = |server: &RunningShard| call(server, request(core::GET, 3, 1, &[]));
+    assert!(matches!(call(&server, delete.clone()), Reply::Gateway(r)
+        if r.outcome == core::COMMITTED && !r.op_result));
+    let Reply::Gateway(saved) = call(&server, insert.clone()) else {
+        panic!("missing first insert reply");
+    };
+    assert_eq!(saved.outcome, core::COMMITTED);
+    assert!(saved.op_result);
+    assert!(matches!(get(&server), Reply::Gateway(r)
+        if r.outcome == core::COMMITTED && r.value == b"first"));
+    assert!(
+        matches!(call(&server, delete.clone()), Reply::Error(e) if e.code == ErrorCode::OldNumber)
+    );
+    let mut worker = old.store.database.worker().unwrap();
+    let mut client = old.client();
+    let mut tx = client.begin(old.store.clone(), &mut worker).unwrap();
+    assert_eq!(tx.get(&target(), b"k").unwrap().unwrap(), b"first");
+    assert_eq!(
+        tx.scan(&target(), Bound::Unbounded, Bound::Unbounded, false, 2)
+            .unwrap()[0]
+            .value,
+        b"first"
+    );
+    cluster.compare();
+    let before = old.transactions();
+    let host = old.log.host().unwrap();
+    let original = host.status();
+    host.set_isolated(true);
+    let result = tx.commit();
+    let retry = get(&server);
+    host.set_isolated(false);
+    let error = result.unwrap_err();
+    assert_eq!(error.code, ErrorCode::Transport);
+    assert!(error.message.contains("try again"));
+    assert!(matches!(retry, Reply::Error(e)
+        if e.code == ErrorCode::Transport && e.message.contains("try again")));
+    drop((server, worker));
+    // The isolated host can still claim its old term immediately after
+    // healing. Wait for the replacement leader's entry before taking a cut.
+    wait(|| {
+        let status = host.status();
+        status.term > original.term && status.applied.index > original.applied.index
+    });
+    cluster.compare();
+    assert_eq!(old.transactions(), before);
+
+    let current = cluster.replicas[cluster.elected()].as_ref().unwrap();
+    // The replacement has no registration for this read. An explicit
+    // question from the originating client must never turn it into a Seal.
+    let before = current.log.host().unwrap().status().applied;
+    let error = client
+        .resolve(current.store.clone(), client.last_attempt_id())
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Transport);
+    assert!(error.message.contains("try again"));
+    assert_eq!(current.log.host().unwrap().status().applied, before);
+    current.put(b"k", b"second");
+    let server = serve(current);
+    let before = current.transactions();
+    assert!(matches!(get(&server), Reply::Gateway(r)
+        if r.outcome == core::COMMITTED && r.value == b"second"));
+    assert_eq!(current.transactions(), before);
+    // Redelivering the GET carries the same prefix after failover. The
+    // unacknowledged INSERT must replay its positive result even though a
+    // new INSERT would now fail. Its logged Touch also persists prefix 1.
+    assert!(matches!(call(&server, delete), Reply::Error(e) if e.code == ErrorCode::OldNumber));
+    assert!(matches!(call(&server, insert), Reply::Gateway(r) if r == saved));
+    assert!(matches!(get(&server), Reply::Gateway(r) if r.value == b"second"));
+    drop(server);
+    cluster.rotate();
+    assert_eq!(
+        cluster.sessions().gateway_group(key, 1).unwrap_err().code,
+        ErrorCode::OldNumber
+    );
+    assert_eq!(cluster.sessions().gateway_group(key, 2).unwrap(), 0);
+}

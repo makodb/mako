@@ -37,6 +37,9 @@ impl Volatile {
             return Ok(false);
         };
         let result = self.command(op, stamp);
+        if !self.sessions.live.contains_key(&id) {
+            running.removed(id);
+        }
         running.end_expiry(id, 0);
         result.map(|_| !self.sessions.live.contains_key(&id))
     }
@@ -107,6 +110,7 @@ impl Sessions for MemoryLog {
         let time = now_ms()?;
         state.expire(running, id.incarnation, EndSession::Idle(time))?;
         state.sessions.check_lookup(id)?;
+        running.check_resolution(id)?;
         if seal && !state.sessions.sealed(id.incarnation, id.attempt) {
             if running.is_running(id.incarnation, id.attempt) {
                 return Err(sessions::busy());
@@ -122,9 +126,13 @@ impl Sessions for MemoryLog {
     fn gateway_group(&self, session: SessionKey, number: u64) -> Result<u64> {
         self.expire_idle()?;
         let state = self.state.lock();
-        state
+        let group = state
             .sessions
-            .gateway_group(&state.entries, session, number)
+            .gateway_group(&state.entries, session, number)?;
+        if let Some(running) = &self.running {
+            running.check_read_prefix(session.id, number)?;
+        }
+        Ok(group)
     }
     fn touch(&self, session: SessionKey, number: u64) -> Result<()> {
         let running = self
@@ -134,12 +142,20 @@ impl Sessions for MemoryLog {
         let mut state = self.state.lock();
         let time = now_ms()?;
         state.expire(running, session.id, EndSession::Idle(time))?;
+        state.sessions.check_request(session, number)?;
+        running.check_read_prefix(session.id, number)?;
         let op = Command::Touch { session, number };
         let stamp = running.command_stamp(&op, time);
         state.command(op, stamp)?;
         Ok(())
     }
-    fn reserve(&self, id: TransactionId, ack: u64, kind: Kind, term: u64) -> Result<Reservation> {
+    fn reserve_body(
+        &self,
+        id: TransactionId,
+        ack: u64,
+        kind: Kind,
+        term: u64,
+    ) -> Result<Reservation> {
         let running = self
             .running
             .as_ref()
@@ -148,12 +164,19 @@ impl Sessions for MemoryLog {
         if id.attempt != 1 {
             state.expire(running, id.incarnation, EndSession::Idle(now_ms()?))?;
         }
-        let pin = running.reserve(&state.sessions, &state.entries, id, ack, kind, term)?;
+        running.reserve(&state.sessions, &state.entries, id, ack, kind, term)
+    }
+    fn ensure_sealable(&self, pin: &Reservation) -> Result<()> {
+        let running = self
+            .running
+            .as_ref()
+            .ok_or_else(|| invalid("multi-owner log"))?;
+        let mut state = self.state.lock();
         if let Some(op) = pin.pending_prefix(&state.sessions)? {
             let stamp = running.command_stamp(&op, now_ms()?);
             state.command(op, stamp)?;
         }
-        Ok(pin)
+        Ok(())
     }
     fn respond(
         &self,

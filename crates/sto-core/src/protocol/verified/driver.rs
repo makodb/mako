@@ -9,6 +9,8 @@ verus! {
 pub struct Context {
     pub count: usize,
     pub locked: Set<usize>,
+    pub read_time: bool,
+    pub validated: Set<usize>,
     pub registered: bool,
     pub attempted: Set<usize>,
     pub yes: Set<usize>,
@@ -26,7 +28,7 @@ pub open spec fn members(count: usize) -> Set<usize> {
 }
 
 pub open spec fn initial(count: usize) -> Context {
-    Context { count, locked: Set::empty(), registered: false,
+    Context { count, locked: Set::empty(), read_time: false, validated: Set::empty(), registered: false,
         attempted: Set::empty(), yes: Set::empty(), decided: false,
         proposal: Decision::Pending, saved: Decision::Pending,
         attempted_completion: Set::empty(), completed: Set::empty(),
@@ -152,6 +154,90 @@ pub fn cleanup<E: Effects>(effects: &mut E, count: usize)
     }
 }
 
+/// Both paths freeze the entire membership before the first final check.
+fn lock_all<E: Effects>(effects: &mut E, count: usize) -> (ok: bool)
+    requires old(effects).context() == initial(count),
+    ensures
+        ok ==> final(effects).context() == (Context { locked: members(count), ..initial(count) }),
+        !ok ==> final(effects).context().early_failed
+            && final(effects).context() == (Context { locked: final(effects).context().locked,
+                early_failed: true, ..initial(count) }),
+{
+    proof { empty_members(); }
+    let mut member = 0;
+    while member < count
+        invariant member <= count,
+            effects.context() == (Context { locked: members(member), ..initial(count) }),
+        decreases count - member,
+    {
+        if !effects.lock(member) { return false; }
+        proof { assert(members(member).insert(member) =~= members((member + 1) as usize)); }
+        member += 1;
+    }
+    true
+}
+
+/// The adapter checks the common timestamp and membership without registering
+/// a coordinator. Each validation includes the participant's authority check.
+pub trait ReadEffects: Effects {
+    fn read_time(&mut self) -> (ok: bool)
+        requires old(self).context().locked == members(old(self).context().count),
+            !old(self).context().registered,
+        ensures final(self).context() == (Context { read_time: ok, early_failed: !ok,
+            ..old(self).context() });
+
+    fn validate_read(&mut self, member: usize) -> (ok: bool)
+        requires member < old(self).context().count, old(self).context().read_time,
+            old(self).context().locked == members(old(self).context().count),
+            !old(self).context().registered, old(self).context().cleanup.is_empty(),
+        ensures final(self).context() == (Context {
+            validated: if ok { old(self).context().validated.insert(member) }
+                else { old(self).context().validated },
+            early_failed: !ok, ..old(self).context() });
+}
+
+/// A conditional write can owe a result even if it staged no rows.
+pub fn may_read_only(wrote: bool, save_result: bool) -> (allowed: bool)
+    ensures allowed <==> !wrote && !save_result,
+{ !wrote && !save_result }
+
+/// Nothing can be installed or recovered. Release every unprepared member,
+/// including after a failed validation. The adapter also checks cleanup errors.
+pub fn read_only<E: ReadEffects>(effects: &mut E, count: usize) -> (ok: bool)
+    ensures
+        !final(effects).context().registered && !final(effects).context().decided,
+        final(effects).context().attempted.is_empty(),
+        final(effects).context().attempted_completion.is_empty(),
+        final(effects).context().cleanup == members(count),
+        ok <==> 0 < count <= 256 && !final(effects).context().early_failed,
+        ok ==> final(effects).context().locked == members(count)
+            && final(effects).context().read_time
+            && final(effects).context().validated == members(count),
+{
+    effects.start(count);
+    proof { empty_members(); }
+    if count == 0 || count > 256 || !lock_all(effects, count) || !effects.read_time() {
+        cleanup(effects, count);
+        return false;
+    }
+    let mut member = 0;
+    while member < count
+        invariant member <= count, 0 < count <= 256,
+            effects.context() == (Context { locked: members(count), read_time: true,
+                validated: members(member), ..initial(count) }),
+        decreases count - member,
+    {
+        if !effects.validate_read(member) {
+            cleanup(effects, count);
+            return false;
+        }
+        proof { assert(members(member).insert(member) =~= members((member + 1) as usize)); }
+        member += 1;
+    }
+    cleanup(effects, count);
+    true
+}
+
 /// Callbacks are bounded by the fixed member count; failures still visit every
 /// required cleanup/completion member. No timeout or absent reply certifies an
 /// outcome. The adapter handles its concrete error/descriptor representation.
@@ -180,25 +266,12 @@ pub fn coordinate<E: Effects>(effects: &mut E, count: usize) -> (result: RunResu
     if count == 0 || count > 256 { return RunResult::InvalidCount; }
     effects.start(count);
     proof { empty_members(); }
-    let mut member = 0;
-    while member < count
-        invariant member <= count, 0 < count <= 256,
-            effects.context() == (Context { locked: members(member), ..initial(count) }),
-        decreases count - member,
-    {
-        if !effects.lock(member) {
-            cleanup(effects, count);
-            return RunResult::UnpreparedFailure;
-        }
-        proof { assert(members(member).insert(member) =~= members((member + 1) as usize)); }
-        member += 1;
-    }
-    if !effects.register() {
+    if !lock_all(effects, count) || !effects.register() {
         cleanup(effects, count);
         return RunResult::UnpreparedFailure;
     }
     let ghost registered = effects.context();
-    member = 0;
+    let mut member = 0;
     let mut all_yes = true;
     while member < count && all_yes
         invariant member <= count, 0 < count <= 256,

@@ -1,5 +1,5 @@
-//! Each outstanding gateway number owns its receipt. The authoritative
-//! journal is also the reply cache, including across a leader change.
+//! The journal owns the receipt of each mutation and group command, including
+//! across a leader change. Reads borrow a number only for admission.
 use super::*;
 use sto_core::protocol::journal::{Outcome, TransactionId};
 
@@ -12,8 +12,8 @@ impl State {
         request: GatewayRequest,
         delivery: (sessions::Token, u64),
     ) -> Result<GatewayResponse> {
-        // A retry reaching another worker waits for the first execution,
-        // then reads its authoritative result. Never cache a reply here.
+        // A retry waits for the first execution, then looks up the mutation's
+        // result or takes another read. Never cache a reply here.
         // Group changes share a turn per session. Zero is never a storage
         // sequence. Independent numbered storage operations remain concurrent.
         let turn = match request.kind {
@@ -54,7 +54,8 @@ impl State {
         service.recover()?;
         let permit = sessions.admit_session()?;
         // Rejection here says nothing about other deliveries of this number.
-        // Once reserved, a loss of the session leaves the outcome unknown.
+        // Once reserved, a loss of the session can leave a write unresolved.
+        let read = request.kind == core::GET;
         let ticket = sessions.reserve(
             id,
             acknowledged,
@@ -63,7 +64,7 @@ impl State {
         )?;
         self.run_reserved(sessions, worker, lane, request, &*permit, &ticket)
             .map_err(|error| match error.code {
-                ErrorCode::SessionExpired => Error::new(ErrorCode::Unknown, error.message),
+                ErrorCode::SessionExpired if !read => Error::new(ErrorCode::Unknown, error.message),
                 _ => error,
             })
     }
@@ -78,6 +79,12 @@ impl State {
         ticket: &sessions::Reservation,
     ) -> Result<GatewayResponse> {
         let id = ticket.id;
+        let read = request.kind == core::GET;
+        if (read && (ticket.reply.is_some() || ticket.saved.is_some()))
+            || (!read && ticket.was_read)
+        {
+            return Ok(response(&request, rejected()));
+        }
         if let Some(reply) = &ticket.reply {
             return Ok(if reply.matches(&request) {
                 sessions.touch(id.session(), id.attempt)?;
@@ -107,6 +114,7 @@ impl State {
                 } else {
                     let reply = match self.local(worker, lane, &request, Some(id.token)) {
                         Ok(reply) => reply,
+                        Err(error) if read => return Err(error),
                         Err(error)
                             if matches!(
                                 error.code,
@@ -119,10 +127,12 @@ impl State {
                         }
                         Err(error) => failed(error, false),
                     };
-                    if matches!(
-                        reply.outcome,
-                        core::COMMITTED | core::UNKNOWN | core::IN_FLIGHT
-                    ) {
+                    if !read
+                        && matches!(
+                            reply.outcome,
+                            core::COMMITTED | core::UNKNOWN | core::IN_FLIGHT
+                        )
+                    {
                         return Ok(response(&request, reply));
                     }
                     // This is the final answer. It takes the place of the last
@@ -133,6 +143,10 @@ impl State {
         };
         let result = response(&request, reply);
         permit.check()?;
+        if read {
+            ticket.finish_read()?;
+            return Ok(result);
+        }
         sessions.respond(
             id.token,
             GatewayReceipt {

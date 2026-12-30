@@ -383,6 +383,7 @@ impl Book {
         n: u64,
         sent: u64,
         admitted_window: u32,
+        read_retry: bool,
     ) -> Result<(Live, Admission)> {
         let mut live = self.active(session, n)?.clone();
         let session = session.id;
@@ -391,8 +392,9 @@ impl Book {
         }
         let crosses = sent > live.ack && self.unfinished(entries, session, sent);
         live.ack = policy::advance(live.ack, sent, crosses).ok_or_else(busy)?;
-        let retained =
-            self.numbers.contains_key(&(session, n)) || self.replies.contains_key(&(session, n));
+        let retained = read_retry
+            || self.numbers.contains_key(&(session, n))
+            || self.replies.contains_key(&(session, n));
         if admitted_window > Limits::MAX_WINDOW {
             return Err(invalid("invalid admission window"));
         }
@@ -473,6 +475,7 @@ impl Book {
             id.attempt,
             stamp.acknowledged,
             stamp.admitted_window,
+            false,
         )?;
         if !policy::allow_record(
             admission,
@@ -573,6 +576,7 @@ impl Book {
                         *number,
                         stamp.acknowledged,
                         stamp.admitted_window,
+                        false,
                     )?
                     .0
                 };
@@ -638,8 +642,14 @@ impl Book {
                     id: session,
                     token: *token,
                 };
-                let (mut live, admission) =
-                    self.acknowledge(entries, named, n, stamp.acknowledged, stamp.admitted_window)?;
+                let (mut live, admission) = self.acknowledge(
+                    entries,
+                    named,
+                    n,
+                    stamp.acknowledged,
+                    stamp.admitted_window,
+                    false,
+                )?;
                 let saved = self.replies.get(&(session, n));
                 if saved.and_then(Option::as_ref) == Some(receipt) {
                     return Ok(self.update(entries, session, Some(live)));
@@ -837,9 +847,28 @@ struct Leases {
     /// Unlike a delivery, a participant may outlive a lost Complete reply.
     participants: BTreeSet<(u64, u64)>,
     expiring: BTreeMap<u64, u64>,
+    // Read acknowledgements are carried by the next logged operation.
+    // Until then enforce them on this authority, separately from the
+    // replicated book. No response or row bytes live here.
+    reads: BTreeMap<u64, ReadProgress>,
     term: u64,
 }
+#[derive(Default)]
+struct ReadProgress {
+    ack: u64,
+    last_ms: u64,
+    // Fence reuse as a mutation within the outstanding window.
+    numbers: BTreeSet<u64>,
+}
 impl Leases {
+    fn read_progress(&self, session: u64, number: u64) -> Result<Option<&ReadProgress>> {
+        let read = self.reads.get(&session);
+        if read.is_some_and(|p| number <= p.ack) {
+            refuse(Admission::Old)?;
+        }
+        Ok(read)
+    }
+
     fn crosses_participant(&self, session: u64, prefix: u64) -> bool {
         let first = self
             .participants
@@ -854,6 +883,7 @@ impl Leases {
             // The new authority has passed a read barrier. A proposal from
             // a prior term is already reflected in the book or discarded.
             self.expiring.clear();
+            self.reads.clear();
             self.term = term;
         }
         self.term == term
@@ -861,12 +891,36 @@ impl Leases {
 }
 pub struct Reservation {
     running: Running,
+    pub term: u64,
+    pub needs_prefix: bool,
+    pub was_read: bool,
     pub id: TransactionId,
     pub live: Live,
     pub reply: Option<GatewayReceipt>,
     pub saved: Option<TransactionId>,
 }
 impl Reservation {
+    /// Record only session progress. Keeping this outside the book is
+    /// essential: replay and checkpoint images depend solely on the log.
+    pub fn finish_read(&self) -> Result<()> {
+        let time = now_ms()?;
+        let mut leases = self.running.0.lock();
+        if leases.term != self.term {
+            return Err(Error::new(
+                ErrorCode::RouteChanged,
+                "read authority changed",
+            ));
+        }
+        let read = leases.reads.entry(self.id.incarnation).or_default();
+        read.ack = read.ack.max(self.live.ack);
+        read.last_ms = read.last_ms.max(time);
+        while read.numbers.first().is_some_and(|&n| n <= read.ack) {
+            read.numbers.pop_first();
+        }
+        read.numbers.insert(self.id.attempt);
+        Ok(())
+    }
+
     /// Rollbacks before Begin only move the client's prefix. If the next
     /// number would be out of reach of Seal, log that prefix under the
     /// reservation before letting the client take the number.
@@ -936,11 +990,9 @@ impl Running {
         id: TransactionId,
         body: bool,
     ) -> Result<()> {
-        let held = {
-            let leases = self.0.lock();
-            let active = leases.active.get(&(id.incarnation, id.attempt));
-            active.is_some_and(|(owner, ..)| *owner == id)
-        };
+        let leases = self.0.lock();
+        let active = leases.active.get(&(id.incarnation, id.attempt));
+        let held = active.is_some_and(|(owner, ..)| *owner == id);
         // Another run of a gateway request may use another lane. The aborted
         // run no longer owns the number.
         let abandoned = (body || held)
@@ -952,6 +1004,7 @@ impl Running {
         } else {
             book.check_lookup(id)?;
         }
+        leases.read_progress(id.incarnation, id.attempt)?;
         if body && book.managed(id.incarnation) {
             let control = book.replies.contains_key(&(id.incarnation, id.attempt));
             let registered = !abandoned && book.number(id).is_some();
@@ -974,7 +1027,21 @@ impl Running {
         term: u64,
     ) -> Result<Reservation> {
         let mut leases = self.0.lock();
-        let (live, admission) = book.acknowledge(entries, id.session(), id.attempt, ack, 0)?;
+        if !leases.observe_term(term) {
+            return Err(busy());
+        }
+        let progress = leases.reads.get(&id.incarnation);
+        let prefix = progress.map_or(0, |read| read.ack);
+        if id.attempt <= prefix {
+            book.check_request(id.session(), id.attempt)?;
+            refuse(Admission::Old)?;
+        }
+        let ack = ack.max(prefix);
+        let was_read = progress.is_some_and(|read| read.numbers.contains(&id.attempt));
+        // A smaller budget or window cannot strand a read already admitted
+        // on this authority. Replay never consults these volatile numbers.
+        let (live, admission) =
+            book.acknowledge(entries, id.session(), id.attempt, ack, 0, was_read)?;
         if live.kind != kind {
             return Err(invalid("wrong session kind"));
         }
@@ -988,8 +1055,7 @@ impl Running {
             return Err(busy());
         }
         let key = (id.incarnation, id.attempt);
-        if !leases.observe_term(term)
-            || leases.expiring.get(&id.incarnation) == Some(&term)
+        if leases.expiring.get(&id.incarnation) == Some(&term)
             || leases.crosses_participant(id.incarnation, live.ack)
             || leases
                 .active
@@ -1006,11 +1072,40 @@ impl Running {
             .insert(key, (id, ack, book.header.limits.window));
         Ok(Reservation {
             running: self.clone(),
+            term,
+            needs_prefix: kind == Kind::Client
+                && !policy::sealable(
+                    book.live[&id.incarnation].ack,
+                    id.attempt,
+                    Limits::MAX_WINDOW,
+                ),
+            was_read,
             id,
             live,
             reply: book.replies.get(&key).cloned().flatten(),
             saved,
         })
+    }
+    /// After the book has checked the session key, reject a late lookup
+    /// even when the prefix has only arrived with a read so far.
+    pub fn check_read_prefix(&self, session: u64, number: u64) -> Result<()> {
+        self.0.lock().read_progress(session, number).map(|_| ())
+    }
+    /// An issued read has no recoverable outcome. Sealing it would create
+    /// a spurious Abort and would write a record just for a result lookup.
+    pub fn check_resolution(&self, id: TransactionId) -> Result<()> {
+        if self
+            .0
+            .lock()
+            .read_progress(id.incarnation, id.attempt)?
+            .is_some_and(|read| read.numbers.contains(&id.attempt))
+        {
+            return Err(Error::new(
+                ErrorCode::Transport,
+                "read not saved, try again",
+            ));
+        }
+        Ok(())
     }
     pub fn stamp(&self, id: TransactionId, now_ms: u64) -> Stamp {
         self.number_stamp((id.incarnation, id.attempt), Some(id), now_ms)
@@ -1059,6 +1154,9 @@ impl Running {
         term: u64,
     ) -> Result<Option<(Command, Stamp)>> {
         let mut leases = self.0.lock();
+        if !leases.observe_term(term) || leases.expiring.get(&session) == Some(&term) {
+            return Ok(None);
+        }
         let running = leases
             .active
             .range((session, 0)..=(session, u64::MAX))
@@ -1078,7 +1176,18 @@ impl Running {
                 let Some(live) = book.live.get(&session) else {
                     return Ok(None);
                 };
-                if !book.due(entries, session, time, running) {
+                if !book.due(entries, session, time, running)
+                    || leases.reads.get(&session).is_some_and(|read| {
+                        !policy::expire(
+                            time,
+                            read.last_ms,
+                            book.header.limits.idle_ms,
+                            true,
+                            running,
+                            false,
+                        )
+                    })
+                {
                     return Ok(None);
                 }
                 (
@@ -1090,9 +1199,6 @@ impl Running {
                 )
             }
         };
-        if !leases.observe_term(term) || leases.expiring.get(&session) == Some(&term) {
-            return Ok(None);
-        }
         leases.expiring.insert(session, term);
         Ok(Some((command, Stamp::at(time))))
     }
@@ -1101,6 +1207,9 @@ impl Running {
         if leases.expiring.get(&session) == Some(&term) {
             leases.expiring.remove(&session);
         }
+    }
+    pub fn removed(&self, session: u64) {
+        self.0.lock().reads.remove(&session);
     }
 }
 
@@ -1126,7 +1235,23 @@ pub trait Sessions: Send + Sync {
     /// count as activity, and an idle session expires here too.
     fn never_began(&self, id: TransactionId, seal: bool) -> Result<bool>;
     /// The caller holds a transaction or gateway session permit for `term`.
-    fn reserve(&self, id: TransactionId, ack: u64, kind: Kind, term: u64) -> Result<Reservation>;
+    fn reserve(&self, id: TransactionId, ack: u64, kind: Kind, term: u64) -> Result<Reservation> {
+        let pin = self.reserve_body(id, ack, kind, term)?;
+        if pin.needs_prefix {
+            self.ensure_sealable(&pin)?;
+        }
+        Ok(pin)
+    }
+    /// A body without an external result handoff can defer the prefix write
+    /// until its first mutation. A read alone will never need a Seal.
+    fn reserve_body(
+        &self,
+        id: TransactionId,
+        ack: u64,
+        kind: Kind,
+        term: u64,
+    ) -> Result<Reservation>;
+    fn ensure_sealable(&self, pin: &Reservation) -> Result<()>;
     fn respond(
         &self,
         token: Token,

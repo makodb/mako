@@ -14,6 +14,7 @@ use parking_lot::RwLock;
 use std::{
     collections::BTreeMap,
     sync::{atomic::AtomicU32, Arc, OnceLock},
+    time::Instant,
 };
 
 pub fn engine(error: sto::Error) -> Error {
@@ -252,6 +253,15 @@ impl Store {
         let _enter = self.coordinators.read();
         self.protect_inner(false, true)
     }
+    pub(crate) fn protect_coordinator_until(&self, deadline: Instant) -> Result<Protection> {
+        #[cfg(feature = "logging")]
+        let _enter = self
+            .coordinators
+            .try_read_until(deadline)
+            .ok_or_else(|| Error::new(ErrorCode::Transport, "coordinator admission timed out"))?;
+        self.health()?;
+        self.protect_admitted(false, true, self.log.admit_until(deadline)?)
+    }
     // Recovered intents have already passed routing admission. They may only
     // resolve their saved decision, never execute new reads/writes under this
     // protection. Pin them before publishing migration admission or a drain cut.
@@ -260,7 +270,14 @@ impl Store {
     }
     fn protect_inner(&self, recovered: bool, coordinator: bool) -> Result<Protection> {
         self.health()?;
-        let permit = self.log.admit()?;
+        self.protect_admitted(recovered, coordinator, self.log.admit()?)
+    }
+    fn protect_admitted(
+        &self,
+        recovered: bool,
+        coordinator: bool,
+        permit: Box<dyn CommitPermit>,
+    ) -> Result<Protection> {
         let pin = if !recovered {
             if let Some(membership) = self.membership.get() {
                 membership.enter(self, coordinator)?

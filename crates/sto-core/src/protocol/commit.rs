@@ -34,6 +34,13 @@ pub trait Effects {
     fn abort_unprepared(&mut self, member: usize) -> Result<()>;
 }
 
+/// A read uses the same lock barrier and logical time, but has neither
+/// rows to publish nor a client result to recover.
+pub trait ReadEffects: Effects {
+    fn descriptor(&self) -> Result<Transaction>;
+    fn validate_read(&mut self, member: usize, transaction: &Transaction) -> Result<()>;
+}
+
 #[derive(Clone, Debug)]
 pub struct Completion {
     pub transaction: Transaction,
@@ -163,20 +170,83 @@ impl<E: Effects> driver::Effects for Adapter<'_, E> {
     }
 }
 
+impl<E: ReadEffects> driver::ReadEffects for Adapter<'_, E> {
+    fn read_time(&mut self) -> bool {
+        match self.effects.descriptor() {
+            Ok(transaction) if transaction.members.len() == self.count => {
+                self.transaction = Some(transaction);
+                true
+            }
+            result => {
+                self.early_failure = Some(result.err().unwrap_or_else(|| {
+                    Error::new(
+                        ErrorCode::Invalid,
+                        "read membership differs from lock barrier",
+                    )
+                }));
+                false
+            }
+        }
+    }
+
+    fn validate_read(&mut self, member: usize) -> bool {
+        match self.effects.validate_read(
+            member,
+            self.transaction.as_ref().expect("verified read time"),
+        ) {
+            Ok(()) => true,
+            Err(error) => {
+                self.early_failure = Some(error);
+                false
+            }
+        }
+    }
+}
+
+impl<'a, E: Effects> Adapter<'a, E> {
+    fn new(effects: &'a mut E) -> Self {
+        Self {
+            count: effects.participants(),
+            effects,
+            transaction: None,
+            early_failure: None,
+            cleanup_failure: None,
+            decision_failure: None,
+            failure: None,
+            delivery_failure: None,
+        }
+    }
+}
+
+/// A failed cleanup still fences the stream. No read has an unknown decision.
+#[derive(Debug)]
+pub enum ReadFailure {
+    Validation(Error),
+    Cleanup(Error),
+}
+
+pub fn read_only<E: ReadEffects>(effects: &mut E) -> std::result::Result<(), ReadFailure> {
+    let mut adapter = Adapter::new(effects);
+    let count = adapter.count;
+    let ok = driver::read_only(&mut adapter, count);
+    if let Some(error) = adapter.cleanup_failure {
+        return Err(ReadFailure::Cleanup(error));
+    }
+    if !ok {
+        return Err(ReadFailure::Validation(
+            adapter.early_failure.unwrap_or_else(|| {
+                Error::new(ErrorCode::Invalid, "invalid read participant count")
+            }),
+        ));
+    }
+    Ok(())
+}
+
 /// Completion reports an irrevocable outcome separately from delivery failure.
 /// The caller must not retry the transaction body after Commit or Unknown.
 pub fn coordinate<E: Effects>(effects: &mut E) -> Result<Completion> {
-    let count = effects.participants();
-    let mut adapter = Adapter {
-        effects,
-        count,
-        transaction: None,
-        early_failure: None,
-        cleanup_failure: None,
-        decision_failure: None,
-        failure: None,
-        delivery_failure: None,
-    };
+    let mut adapter = Adapter::new(effects);
+    let count = adapter.count;
     match driver::coordinate(&mut adapter, count) {
         driver::RunResult::InvalidCount => Err(Error::new(
             ErrorCode::Invalid,

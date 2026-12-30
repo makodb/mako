@@ -194,14 +194,16 @@ impl<C: Into<Mode>> Sessions for Log<C> {
         Ok(())
     }
     fn gateway_group(&self, session: SessionKey, number: u64) -> Result<u64> {
-        let (binding, _) = self.session_binding()?;
+        let (binding, running) = self.session_binding()?;
         let (_, term) = self.authority()?;
         self.end_session(session.id, EndSession::Idle(now_ms()?), term)?;
         let group = {
             let index = binding.state.index.lock();
-            index
+            let group = index
                 .sessions
-                .gateway_group(&index.transactions, session, number)?
+                .gateway_group(&index.transactions, session, number)?;
+            running.check_read_prefix(session.id, number)?;
+            group
         };
         binding.leads(&binding.state.gate.lock(), term)?;
         Ok(group)
@@ -229,6 +231,7 @@ impl<C: Into<Mode>> Sessions for Log<C> {
         let saved = || {
             let index = binding.state.index.lock();
             index.sessions.check_lookup(id)?;
+            running.check_resolution(id)?;
             Ok(index.sessions.sealed(id.incarnation, id.attempt))
         };
         let sealed = saved()?;
@@ -258,7 +261,8 @@ impl<C: Into<Mode>> Sessions for Log<C> {
                 .index
                 .lock()
                 .sessions
-                .check_request(session, number)
+                .check_request(session, number)?;
+            running.check_read_prefix(session.id, number)
         };
         check()?;
         let op = Command::Touch { session, number };
@@ -303,7 +307,13 @@ impl<C: Into<Mode>> Sessions for Log<C> {
         }
         Ok(SessionKey { id, token })
     }
-    fn reserve(&self, id: TransactionId, ack: u64, kind: Kind, term: u64) -> Result<Reservation> {
+    fn reserve_body(
+        &self,
+        id: TransactionId,
+        ack: u64,
+        kind: Kind,
+        term: u64,
+    ) -> Result<Reservation> {
         let (binding, running) = self.session_binding()?;
         // A gateway reservation can itself return a saved control reply.
         // A term supplied by the caller does not authorize that read.
@@ -327,12 +337,18 @@ impl<C: Into<Mode>> Sessions for Log<C> {
         if kind == Kind::Gateway {
             drop(index);
             binding.leads(&binding.state.gate.lock(), term)?;
-        } else if let Some(op) = pin.pending_prefix(&index.sessions)? {
+        }
+        Ok(pin)
+    }
+    fn ensure_sealable(&self, pin: &Reservation) -> Result<()> {
+        let (binding, running) = self.session_binding()?;
+        let index = binding.state.index.lock();
+        if let Some(op) = pin.pending_prefix(&index.sessions)? {
             drop(index);
             let stamp = running.command_stamp(&op, now_ms()?);
-            self.propose(binding, term, Operation::Session(op), stamp)?;
+            self.propose(binding, pin.term, Operation::Session(op), stamp)?;
             // An applied session command can have lost a race and done
-            // nothing. Do not hand out a number until it is recoverable.
+            // nothing. Do not allow a write until it is recoverable.
             if pin
                 .pending_prefix(&binding.state.index.lock().sessions)?
                 .is_some()
@@ -340,7 +356,7 @@ impl<C: Into<Mode>> Sessions for Log<C> {
                 return Err(sessions::busy());
             }
         }
-        Ok(pin)
+        Ok(())
     }
     fn respond(
         &self,

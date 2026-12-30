@@ -366,6 +366,8 @@ pub enum TransactionAction {
         transaction: crate::protocol::journal::Transaction,
         receipt: GatewayReceipt,
     },
+    /// Check a locked read at the common time, without casting a vote.
+    ValidateRead(crate::protocol::journal::Transaction),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -384,6 +386,7 @@ pub enum TransactionValue {
     },
     Prepared,
     Completed(crate::protocol::journal::Outcome),
+    ReadValidated,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

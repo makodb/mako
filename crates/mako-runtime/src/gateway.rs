@@ -148,6 +148,7 @@ impl RunningGateway {
                                 }
                                 Work::Operation(request, numbered, respond) => {
                                     let lane = index as u32;
+                                    let read = request.kind == core::GET;
                                     let reply = match state.store.log.sessions() {
                                         Some(log) if !request.forwarded => state
                                             .numbered(
@@ -177,7 +178,11 @@ impl RunningGateway {
                                             request,
                                         )),
                                     };
-                                    respond(reply);
+                                    respond(if read {
+                                        crate::gateway_protocol::read_reply(reply)
+                                    } else {
+                                        reply
+                                    });
                                 }
                             }
                         }
@@ -387,7 +392,7 @@ impl State {
                 terminal(4, core::ABORTED, false, Vec::new())
             }
             // The verified gateway permits repeating the exact forwarded
-            // request after a lost reply. The destination retains its receipt.
+            // request after a lost reply. The destination retains mutations.
             _ => terminal(1, core::UNKNOWN, false, Vec::new()),
         }
     }
@@ -422,16 +427,15 @@ impl State {
         for (&owner, replicas) in &self.replicas {
             client.set_replicas(owner, replicas.clone())?;
         }
+        let read = request.kind == core::GET;
         for run in 0..16 {
-            if numbered.is_some() {
-                // A run replaces the aborted one before it, which first has to
-                // release its own lane.
-                if run > 0 {
-                    if let Some(reply) = self.finish_run(client.last_attempt_id(), request)? {
-                        return Ok(reply);
-                    }
+            // Only writes can have an earlier run to resolve. In particular
+            // a GET must not replay a receipt left by an older executable.
+            if !read && numbered.is_some() && run > 0 {
+                if let Some(reply) = self.finish_run(client.last_attempt_id(), request)? {
+                    return Ok(reply);
                 }
-            } else {
+            } else if !read && numbered.is_none() {
                 if let Some(reply) = self.store.gateway_receipt(request, None)? {
                     return Ok(terminal(
                         reply.status,
@@ -495,10 +499,13 @@ impl State {
                     changed,
                     value,
                 );
-                transaction.gateway_receipt(GatewayReceipt {
-                    request: request.clone(),
-                    response: response(request, success.clone()),
-                });
+                // An unsuccessful INSERT or DELETE owes a receipt too.
+                if !read {
+                    transaction.gateway_receipt(GatewayReceipt {
+                        request: request.clone(),
+                        response: response(request, success.clone()),
+                    });
+                }
                 Ok(success)
             });
             match result {
@@ -511,6 +518,7 @@ impl State {
                 {
                     return Err(error)
                 }
+                Err(error) if read && client.is_fenced() => return Err(error),
                 Err(error) if numbered.is_some() && client.is_fenced() => {
                     return Ok(failed(error, true))
                 }
