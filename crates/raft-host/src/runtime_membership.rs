@@ -257,9 +257,10 @@ impl Group {
         &mut self,
         term: u64,
         change: MembershipChange,
-        deadline: Option<Instant>,
+        limit: Option<Arc<HandoffDeadline>>,
         reply: AdmissionReply,
     ) -> Result<(), String> {
+        let deadline = limit.as_ref().map(|l| l.expires);
         let result = (|| {
             // The event loop supplies one stable observation. Descriptor checks
             // below preserve their existing priority over learner readiness.
@@ -297,6 +298,7 @@ impl Group {
         match result {
             Ok(next) => self.handle(Message::Propose {
                 _bytes: None,
+                limit,
                 term,
                 command: Command::Membership(next),
                 reply,

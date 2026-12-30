@@ -652,6 +652,8 @@ fn promotion_confirmation_covers_a_later_write_saved_in_the_old_batch() {
     assert_eq!(gap.wait(Duration::from_secs(5)), ProposalStatus::Applied);
     until(|| old.status().applied == gap.position);
     let before = gap.position.index;
+    let promotion_index = before + 1;
+    let write_index = promotion_index + 1;
     let (idle, waiting, send) = pause();
     let (tail, held, resume) = pause();
     leader.set_replication_hook(move |peer, _, rpc, reply| {
@@ -668,9 +670,12 @@ fn promotion_confirmation_covers_a_later_write_saved_in_the_old_batch() {
                 if reply && entries == 0 {
                     idle();
                 }
-            } else if !reply && entries > 0 && previous.index > before {
-                if previous.index > before + 1 {
-                    return false; // Never catch up to a moving tip.
+            } else if !reply && entries > 0 && previous.index + entries as u64 >= write_index {
+                // Lost replies can split the gap from P, then batch P with
+                // the write. Refuse that batch until the retry sends P alone.
+                // Also keep every retry of the later proposal out of C's log.
+                if previous.index != promotion_index || entries != 1 {
+                    return false;
                 }
                 tail();
             }
@@ -678,14 +683,39 @@ fn promotion_confirmation_covers_a_later_write_saved_in_the_old_batch() {
         true
     });
     wait_for_worker(&waiting);
+    // A may have checkpointed the initial prefix to admit C. Compare
+    // growth from the gap, not the two journals' total sizes.
+    let leader_bytes = leader.status().log.retained_bytes;
+    let old_bytes = old.status().log.retained_bytes;
     let promote = leader
         .change_membership(term, MembershipChange::Promote(3))
         .unwrap();
     let write = leader.propose(term, vec![2; 3 << 20]).unwrap();
-    // B saves P and the write in one batch. C can fit the gap and P, but
-    // not the write. C needs the write to win B's vote after A stops.
+    assert_eq!(promote.position.index, promotion_index);
+    assert_eq!(write.position.index, write_index);
+    // B saves P and the write in one batch. Two lost replies can leave A
+    // with only an acknowledgement of P on a shorter retry. Check B's
+    // saved log before letting C help, even in that case.
+    let batch_bytes = leader.status().log.retained_bytes - leader_bytes;
+    assert!(batch_bytes > 3 << 20);
+    let write_by = Instant::now() + Duration::from_secs(5);
     send.send(()).unwrap();
-    assert_eq!(write.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    until(|| {
+        assert!(
+            Instant::now() < write_by,
+            "old voter did not save the batch"
+        );
+        promote.is_committed() && old.status().log.retained_bytes == old_bytes + batch_bytes
+    });
+    assert_eq!(old.status().applied, gap.position);
+    let acknowledged = leader.voter_match_index(2);
+    if acknowledged == Some(write_index) {
+        assert_eq!(write.wait_until(write_by), ProposalStatus::Applied);
+    } else {
+        assert_eq!(acknowledged, Some(promotion_index));
+        assert!(!write.is_committed());
+    }
+    // C can fit the gap and P, but needs the write to win B's vote.
     joining.set_isolated(false);
     wait_for_worker(&held);
     assert_eq!(old.status().membership.voters.len(), 2);
@@ -701,14 +731,18 @@ fn promotion_confirmation_covers_a_later_write_saved_in_the_old_batch() {
         promote.wait(Duration::from_millis(100)),
         ProposalStatus::Committed
     );
-    // A lost reply can make the leader retry from P. Keep the later proposal
-    // out of that 4 MiB batch so the hook still stops it after the 3 MiB write.
+    // The 3 MiB write and the later proposal must not fit in one 4 MiB retry.
     let later = leader.propose(term, vec![3; 2 << 20]).unwrap();
+    if acknowledged == Some(promotion_index) {
+        assert!(
+            Instant::now() < write_by,
+            "write deadline expired before C resumed"
+        );
+    }
+    let confirm_by = Instant::now() + Duration::from_secs(5);
     resume.send(()).unwrap();
-    assert_eq!(
-        promote.wait(Duration::from_secs(5)),
-        ProposalStatus::Applied
-    );
+    assert_eq!(write.wait_until(write_by), ProposalStatus::Applied);
+    assert_eq!(promote.wait_until(confirm_by), ProposalStatus::Applied);
     assert!(!later.is_committed());
     assert_eq!(
         leader.status().membership_confirmation_index,
@@ -716,8 +750,12 @@ fn promotion_confirmation_covers_a_later_write_saved_in_the_old_batch() {
     );
     assert_eq!(leader.status().membership_confirmed, 2);
     leader.shutdown();
-    joining.campaign().unwrap();
-    until(|| joining.status().is_leader);
+    // B still knows only the old voters. If its vote reply is lost, let C
+    // campaign again as soon as the previous election finishes.
+    until(|| {
+        joining.campaign().unwrap();
+        joining.status().is_leader
+    });
     let after = joining.propose(joining.status().term, vec![4]).unwrap();
     assert_eq!(after.wait(Duration::from_secs(5)), ProposalStatus::Applied);
     until(|| old.status().applied == after.position);

@@ -42,6 +42,7 @@ JOURNAL_HASH = {
     'version_check': 'v0.9.5 []',
     'crypto-common': 'v0.1.7 [std]',
 }
+TEST_PORTS = f"mako-test-ports v0.1.0 ({ROOT/'crates/mako-test-ports'}) []"
 PACKAGES = ['-p','shard-host-core','-p','mako-storage-api','-p','mako-rocksdb']
 VERSION = '0.2026.08.02.b677dd5'
 SHA = '4c769256e888ee84bde85aae44d95c46bccbb8cf70e1d09f537b0d05fe965dee'
@@ -59,7 +60,7 @@ def validate_proof(result, reject=False, minimum=1):
     if not valid:
         raise RuntimeError('expected semantic rejection' if reject else 'complete positive proof did not pass')
 
-def audit_tree(output, journal=False):
+def audit_tree(output, journal=False, *, port_users=''):
     seen = set()
     for line in output.splitlines():
         if not line.strip(): continue
@@ -67,6 +68,11 @@ def audit_tree(output, journal=False):
         if journal and match and match[1] in JOURNAL_HASH:
             if line.removesuffix(' (*)') != match[1] + ' ' + JOURNAL_HASH[match[1]]:
                 raise RuntimeError(f'unreviewed journal digest dependency: {line}')
+        elif line.removesuffix(' (*)') == TEST_PORTS:
+            # A flat tree hides edge kinds. Require the complete list of
+            # direct users, even when there is also a legitimate dev edge.
+            if port_users.splitlines() != ['mako_test_ports', '[dev-dependencies]', '`-- mako_rocksdb']:
+                raise RuntimeError('mako-test-ports is only reviewed for mako-rocksdb tests')
         elif not match or match[1] not in ALLOWED:
             raise RuntimeError(f'unreviewed upper dependency: {line}')
         if match[1] == 'mako-sharding' and set(match[2].split(',')) != {'protocol'}:
@@ -77,10 +83,19 @@ def audit_tree(output, journal=False):
         raise RuntimeError('incomplete journal digest dependency closure')
     return sorted(seen)
 
+def audit_dependencies(run, name, selection):
+    graph = ['cargo', 'tree', '--locked', *selection, '-e', 'normal,build,dev']
+    tree = run(name+'-dependencies', [*graph, '--prefix', 'none', '--format', '{p} [{f}]'], machine=True)
+    users = ''
+    if name == 'workspace' and TEST_PORTS in tree.stdout:
+        users = run('test-ports-users', [*graph, '--invert', 'mako-test-ports', '--depth', '1',
+                                        '--charset', 'ascii', '--format', '{lib}'], machine=True).stdout
+    return audit_tree(tree.stdout, journal=name in ('distributed-sto', 'workspace'), port_users=users)
+
 def source_inputs():
     files={ROOT/'crates/replica_address.rs'}
     for directory in ('src/cluster','tla/mako/src','crates/sto-core',
-                      'crates/shard-host-core','crates/mako-storage-api','crates/mako-rocksdb',
+                      'crates/shard-host-core','crates/mako-storage-api','crates/mako-rocksdb','crates/mako-test-ports',
                       'crates/sto-rocksdb/verification'):
         files.update(p for p in (ROOT/directory).rglob('*') if p.is_file() and p.suffix in ('.rs','.toml','.lock'))
     import upper_protocol_proof as core
@@ -345,6 +360,11 @@ def main():
             try: audit_tree(bad)
             except RuntimeError: pass
             else: raise RuntimeError('dependency audit control accepted forbidden implementation')
+        for edge in ('', '[build-dependencies]\n'):
+            users = f'mako_test_ports\n{edge}`-- mako_rocksdb\n[dev-dependencies]\n`-- mako_rocksdb'
+            try: audit_tree(TEST_PORTS, port_users=users)
+            except RuntimeError: pass
+            else: raise RuntimeError('dependency audit accepted a non-test use of mako-test-ports')
         digest_tree = '\n'.join(name + ' ' + pin for name, pin in JOURNAL_HASH.items())
         for bad in (digest_tree.replace('v0.10.9', 'v0.10.8'), digest_tree.replace('[default,std]', '[]'),
                     digest_tree.split('\n', 1)[1]):
@@ -365,8 +385,7 @@ def main():
                    ('sharding',['--manifest-path','src/cluster/Cargo.toml','--no-default-features','--features','protocol'])]
         suites = []
         for name,selection in manifests:
-            tree=run(name+'-dependencies',['cargo','tree','--locked',*selection,'-e','normal,build,dev','--prefix','none','--format','{p} [{f}]'],machine=True)
-            report[name+'_dependencies']=audit_tree(tree.stdout, journal=name in ('distributed-sto','workspace'))
+            report[name+'_dependencies'] = audit_dependencies(run, name, selection)
             targets = ['--lib', *[arg for target in sto_tests for arg in ('--test',target)]] if name == 'distributed-sto' else []
             artifacts=run(name+'-compile',['cargo','test','--locked',*selection,*targets,'--no-run','--message-format=json'])
             tests=[]

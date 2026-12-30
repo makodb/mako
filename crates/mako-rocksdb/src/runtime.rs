@@ -1306,10 +1306,32 @@ mod tests {
                         };
                         replies.push(reply);
                     }
+                    // Unlike the offline promotion, removal can be proposed.
+                    // Hold application past its deadline, then verify the
+                    // change takes effect without submitting it again.
+                    scope.spawn(|| {
+                        let err = public
+                            .change_membership(
+                                added.term,
+                                added.membership_index,
+                                MembershipChange::Remove(2),
+                                Duration::from_millis(250),
+                            )
+                            .unwrap_err();
+                        assert_eq!(err.kind(), ErrorKind::Incomplete, "{err}");
+                        send.send("removal").unwrap();
+                    });
+                    assert_eq!(
+                        recv.recv_timeout(Duration::from_secs(1)).unwrap(),
+                        "removal"
+                    );
                     Ok(())
                 })
                 .unwrap();
         });
+        let removed = public.check_authority(TIMEOUT).unwrap();
+        assert!(removed.membership_index > added.membership_index);
+        assert_eq!(removed.removed, [2]);
         drop((public, db));
         std::fs::remove_dir_all(root).unwrap();
         replies.sort();

@@ -742,6 +742,7 @@ impl Host {
             .tx
             .try_send(runtime::Message::Propose {
                 _bytes: Some(permit),
+                limit: None,
                 term: expected_term,
                 command: wire::Command::Data(Arc::from(bytes)),
                 reply: tx,
@@ -773,7 +774,8 @@ impl Host {
         self.submit_membership(expected_term, Some(expected_index), change, None)
     }
     /// Bound admission as well as the caller's subsequent proposal wait.
-    /// After enqueue a missing reply cannot be treated as a refusal.
+    /// A timeout cancels a still-waiting change. Once the owner has claimed
+    /// submission, a missing reply means the outcome is unknown.
     pub fn change_membership_before(
         &self,
         expected_term: u64,
@@ -799,6 +801,7 @@ impl Host {
                 "deadline expired, change not submitted".into(),
             ));
         }
+        let limit = deadline.map(|end| Arc::new(HandoffDeadline::new(end)));
         let (reply, receiver) = mpsc::sync_channel(1);
         self.shared
             .tx
@@ -806,14 +809,21 @@ impl Host {
                 term: expected_term,
                 expected_index,
                 change,
-                deadline,
+                limit: limit.clone(),
                 reply,
             })
             .map_err(|_| AdmissionError::Unavailable("admission queue unavailable".into()))?;
-        match deadline {
-            Some(end) => receiver
-                .recv_timeout(end.saturating_duration_since(Instant::now()))
-                .unwrap_or(Err(AdmissionError::Unknown)),
+        match limit {
+            Some(limit) => {
+                let remaining = limit.expires.saturating_duration_since(Instant::now());
+                match receiver.recv_timeout(remaining) {
+                    Ok(result) => result,
+                    Err(error) if limit.cancel() => Err(AdmissionError::Unavailable(format!(
+                        "membership admission {error}, change not submitted"
+                    ))),
+                    Err(_) => Err(AdmissionError::Unknown),
+                }
+            }
             None => receiver.recv().unwrap_or(Err(AdmissionError::Unknown)),
         }
     }
@@ -879,6 +889,7 @@ impl Host {
         let (tx, rx) = mpsc::sync_channel(1);
         self.shared.tx.send(runtime::Message::Propose {
             _bytes: None,
+            limit: None,
             term: self.status().term,
             command: wire::Command::CheckpointBytes(limit),
             reply: tx,
@@ -936,9 +947,7 @@ mod tests {
         assert!(timed_out.stalled.unwrap().contains("majority"));
     }
 
-    #[test]
-    fn membership_deadline_distinguishes_a_refusal_from_a_missing_admission_reply() {
-        // Keep the real admission queue open without letting the owner reply.
+    fn queued_host() -> (Host, mpsc::Receiver<runtime::Message>) {
         let (tx, queue) = mpsc::sync_channel(1);
         let host = Host {
             shared: Arc::new(Shared {
@@ -951,6 +960,12 @@ mod tests {
                 isolation: Isolation::default(),
             }),
         };
+        (host, queue)
+    }
+
+    #[test]
+    fn membership_deadline_distinguishes_a_refusal_from_a_missing_admission_reply() {
+        let (host, queue) = queued_host();
         let invalid = MembershipChange::AddLearner(Peer {
             id: 2,
             address: "server:4000".into(),
@@ -967,26 +982,193 @@ mod tests {
             Err(AdmissionError::Unavailable(_))
         ));
         assert!(matches!(queue.try_recv(), Err(mpsc::TryRecvError::Empty)));
-        std::thread::scope(|scope| {
-            let (done, result) = mpsc::channel();
-            scope.spawn(move || {
-                let end = Instant::now() + Duration::from_millis(250);
-                let outcome = change(end);
-                done.send((end, outcome)).unwrap();
+        for submitting in [false, true] {
+            std::thread::scope(|scope| {
+                let (done, result) = mpsc::channel();
+                scope.spawn(move || {
+                    let end = Instant::now() + Duration::from_millis(250);
+                    let outcome = change(end);
+                    done.send((end, outcome)).unwrap();
+                });
+                let request = queue.recv_timeout(Duration::from_secs(2)).unwrap();
+                let runtime::Message::Membership {
+                    limit: Some(limit),
+                    reply,
+                    ..
+                } = request
+                else {
+                    panic!("expected bounded membership admission");
+                };
+                if submitting {
+                    assert!(limit.admit());
+                }
+                // Keep the reply channel open until the caller's budget expires.
+                let response = result.recv_timeout(Duration::from_secs(2));
+                drop(reply);
+                let (end, outcome) = response.expect("admission blocked on the owner");
+                assert_eq!(limit.expires, end);
+                assert!(Instant::now() >= end);
+                if submitting {
+                    assert!(matches!(outcome, Err(AdmissionError::Unknown)));
+                } else {
+                    assert!(matches!(outcome, Err(AdmissionError::Unavailable(why))
+                        if why.contains("not submitted")));
+                    assert!(!limit.cancel(), "the caller did not cancel");
+                    assert!(!limit.admit(), "late submission after cancellation");
+                }
             });
-            let request = queue.recv_timeout(Duration::from_secs(2)).unwrap();
-            let runtime::Message::Membership {
-                deadline, reply, ..
-            } = request
-            else {
-                panic!("expected membership admission");
-            };
-            let response = result.recv_timeout(Duration::from_secs(2));
-            drop(reply);
-            let (end, outcome) = response.expect("admission blocked on the owner");
-            assert_eq!(deadline, Some(end));
-            assert!(Instant::now() >= end);
-            assert!(matches!(outcome, Err(AdmissionError::Unknown)));
-        });
+        }
+    }
+
+    #[test]
+    fn a_timed_out_promotion_keeps_the_gap_only_before_submission() {
+        let (host, queue) = queued_host();
+        let gap = LearnerStatus {
+            id: 2,
+            matched: 0,
+            last: 3,
+            entries_behind: 3,
+            bytes_behind: 128,
+            offline: true,
+            snapshot_required: true,
+            installing_snapshot: false,
+            ready: false,
+        };
+        for submitting in [false, true] {
+            std::thread::scope(|scope| {
+                let caller = scope.spawn(|| {
+                    host.change_membership_at_until(
+                        1,
+                        0,
+                        MembershipChange::Promote(2),
+                        Instant::now() + Duration::from_millis(250),
+                    )
+                });
+                let next = || {
+                    let msg = queue.recv_timeout(Duration::from_secs(2)).unwrap();
+                    let runtime::Message::Membership {
+                        limit: Some(limit),
+                        reply,
+                        ..
+                    } = msg
+                    else {
+                        panic!("expected bounded membership admission");
+                    };
+                    (limit, reply)
+                };
+                next()
+                    .1
+                    .send(Err(AdmissionError::LearnerNotCaughtUp(gap)))
+                    .unwrap();
+                let (limit, reply) = next();
+                if submitting {
+                    assert!(limit.admit());
+                }
+                let outcome = caller.join().unwrap().err();
+                drop(reply);
+                let expected = if submitting {
+                    AdmissionError::Unknown
+                } else {
+                    AdmissionError::LearnerNotCaughtUp(gap)
+                };
+                assert_eq!(outcome, Some(expected));
+                assert!(!limit.admit());
+                assert!(matches!(queue.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            });
+        }
+
+        // No attempt answered. The publication must match both fences.
+        {
+            let mut status = host.shared.status.lock();
+            status.value.is_leader = true;
+            status.value.term = 1;
+            status.value.membership.index = 3;
+            status.value.learners.push(gap);
+        }
+        let expired = |term, index| {
+            host.change_membership_at_until(
+                term,
+                index,
+                MembershipChange::Promote(2),
+                Instant::now(),
+            )
+            .err()
+        };
+        assert_eq!(expired(1, 3), Some(AdmissionError::LearnerNotCaughtUp(gap)));
+        assert!(matches!(
+            expired(2, 3),
+            Some(AdmissionError::Unavailable(_))
+        ));
+        assert!(matches!(
+            expired(1, 4),
+            Some(AdmissionError::Unavailable(_))
+        ));
+        let _publishing = host.shared.status.lock();
+        assert!(matches!(
+            expired(1, 3),
+            Some(AdmissionError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn an_expired_queued_removal_leaves_the_same_index_available() {
+        use crate::offline::tests::Machine;
+        let root = std::env::temp_dir().join(format!("raft-queued-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let local = LocalHost::start(
+            LocalConfig {
+                directory: root.join("log"),
+                group: 1,
+                initial_state: [0; 32],
+                create: true,
+                sync_writes: true,
+            },
+            Arc::new(Machine::default()),
+        )
+        .unwrap();
+        let before = local.status();
+        let host = local
+            .add_first_learner(
+                before.term,
+                before.membership.index,
+                "127.0.0.1:0".into(),
+                mako_test_ports::address(),
+                Peer {
+                    id: 2,
+                    address: mako_test_ports::address(),
+                    endpoint: mako_test_ports::address(),
+                },
+            )
+            .unwrap();
+        let added = host.status();
+        // The first election appends a no-op after the learner entry.
+        let wait = Duration::from_secs(5);
+        let tip = host.read_barrier(added.term, wait).unwrap();
+        assert_eq!(tip.index, added.membership.index + 1);
+        let remove = |timeout| {
+            host.change_membership_before(
+                added.term,
+                added.membership.index,
+                MembershipChange::Remove(2),
+                Instant::now() + timeout,
+            )
+        };
+        // A rendezvous reply stops the real owner one message before removal.
+        let (reply, resume) = mpsc::sync_channel(0);
+        host.shared
+            .tx
+            .send(runtime::Message::PromotionLimits(added.promotion, reply))
+            .unwrap();
+        assert!(matches!(
+            remove(Duration::from_millis(100)),
+            Err(AdmissionError::Unavailable(_))
+        ));
+        resume.recv_timeout(wait).unwrap().unwrap();
+        // This retry is behind the expired request in the same FIFO.
+        let proposal = remove(wait).unwrap();
+        assert_eq!(proposal.position.index, tip.index + 1);
+        assert_eq!(proposal.wait(wait), ProposalStatus::Applied);
+        drop((host, local));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

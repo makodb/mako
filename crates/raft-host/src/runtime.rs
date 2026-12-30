@@ -4,8 +4,8 @@ use crate::{
     snapshot::{self, Image, Incoming, Retirement},
     transport::{self, Job, ReplyToken, Tag},
     wire::{Batch, Command, Envelope, Request, Response, BATCHABLE, BATCH_BYTES, BATCH_ENTRIES},
-    AdmissionError, Config, Host, HostError, Membership, MembershipChange, Position, Proposal,
-    ProposalStatus, PublishedStatus, Shared, StateMachine, Status,
+    AdmissionError, Config, HandoffDeadline, Host, HostError, Membership, MembershipChange,
+    Position, Proposal, ProposalStatus, PublishedStatus, Shared, StateMachine, Status,
 };
 use parking_lot::Mutex;
 use raft_core::{CoreActionKind, CoreOutput, Event, RaftCore, Reply, RAFT_INDEX_LIMIT};
@@ -44,11 +44,12 @@ pub(crate) enum Message {
         term: u64,
         expected_index: Option<u64>,
         change: MembershipChange,
-        deadline: Option<Instant>,
+        limit: Option<Arc<HandoffDeadline>>,
         reply: AdmissionReply,
     },
     Propose {
         _bytes: Option<srpc::request_queue::BytePermit>,
+        limit: Option<Arc<HandoffDeadline>>,
         term: u64,
         command: Command,
         reply: AdmissionReply,
@@ -1141,10 +1142,10 @@ impl Group {
                 term,
                 expected_index,
                 change,
-                deadline,
+                limit,
                 reply,
             } => {
-                if deadline.is_some_and(|end| Instant::now() >= end) {
+                if limit.as_ref().is_some_and(|l| Instant::now() >= l.expires) {
                     let _ = reply.send(Err(AdmissionError::Unavailable(
                         "membership deadline expired before admission".into(),
                     )));
@@ -1153,7 +1154,7 @@ impl Group {
                         "stale membership index".into(),
                     )));
                 } else {
-                    self.admit_membership(term, change, deadline, reply)?;
+                    self.admit_membership(term, change, limit, reply)?;
                 }
             }
             Message::ReadBarrier {
@@ -1187,6 +1188,7 @@ impl Group {
             }
             Message::Propose {
                 _bytes,
+                limit,
                 term,
                 command,
                 reply,
@@ -1220,6 +1222,14 @@ impl Group {
                     let size = command.size();
                     let promotion = matches!(&command, Command::Membership(next)
                         if next.voters.len() > self.membership.voters.len());
+                    // Claim only after every refusal check. From here the
+                    // caller may time out while step persists the proposal.
+                    if limit.is_some_and(|limit| !limit.admit()) {
+                        let _ = reply.send(Err(AdmissionError::Unavailable(
+                            "membership deadline expired before submission".into(),
+                        )));
+                        return Ok(());
+                    }
                     let index = match self.step(
                         Event::Propose {
                             cmd: command,
@@ -1530,7 +1540,7 @@ impl Group {
                 self.opening_limit = None;
                 if self.log_usage().checkpoint_bytes != limit {
                     self.handle(Message::Propose {
-                        _bytes: None, term: self.core.current_term_,
+                        _bytes: None, limit: None, term: self.core.current_term_,
                         command: Command::CheckpointBytes(limit),
                         reply: mpsc::sync_channel(1).0,
                     })?;

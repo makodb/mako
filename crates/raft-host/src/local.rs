@@ -109,10 +109,10 @@ impl Drop for Worker {
 #[derive(Clone)]
 pub struct LocalHost(Arc<Inner>, Arc<Worker>);
 
-/// Race a caller's timeout against taking the only writable journal.
-/// Once taken, the owner must finish the transfer even if the caller left.
+/// Race a caller's timeout against the owner's first irreversible step:
+/// taking the writable journal on the first add, or submitting a Raft change.
 pub struct HandoffDeadline {
-    expires: Instant,
+    pub(super) expires: Instant,
     claimed: AtomicBool,
 }
 
@@ -124,12 +124,12 @@ impl HandoffDeadline {
         }
     }
 
-    /// Only the winner of this race can guarantee the add was never submitted.
+    /// Only the winner of this race can guarantee the change was never submitted.
     pub fn cancel(&self) -> bool {
         !self.claimed.swap(true, Ordering::AcqRel)
     }
 
-    fn admit(&self) -> bool {
+    pub(super) fn admit(&self) -> bool {
         Instant::now() < self.expires && !self.claimed.swap(true, Ordering::AcqRel)
     }
 }

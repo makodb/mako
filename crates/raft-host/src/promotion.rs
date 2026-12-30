@@ -87,7 +87,32 @@ impl Host {
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     std::thread::sleep(remaining.min(Duration::from_millis(10)));
                 }
+                // The final attempt may expire in the queue. Keep the gap
+                // from the last refusal, but never mask an unknown append.
+                Err(error @ AdmissionError::Unavailable(_)) if Instant::now() >= deadline => {
+                    if !matches!(last, AdmissionError::LearnerNotCaughtUp(_)) {
+                        last = error;
+                    }
+                    break;
+                }
                 result => return result,
+            }
+        }
+        if matches!(last, AdmissionError::LearnerNotCaughtUp(_)) {
+            return Err(last);
+        }
+        // Even the first attempt can spend its whole budget behind a write.
+        // Use a published gap only for the same leader and configuration,
+        // without waiting for another publication after the deadline.
+        if let MembershipChange::Promote(id) = change {
+            let Some(published) = self.shared.status.try_lock() else {
+                return Err(last);
+            };
+            let status = &published.value;
+            if status.leader_term() == Some(term) && status.membership.index == index {
+                if let Some(gap) = status.learners.iter().find(|s| s.id == id && !s.ready) {
+                    return Err(AdmissionError::LearnerNotCaughtUp(*gap));
+                }
             }
         }
         Err(last)
