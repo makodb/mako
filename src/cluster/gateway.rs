@@ -158,22 +158,27 @@ impl View for Admission {
 pub struct StreamView {
     pub request: RequestView, pub reply: Option<ReplyView>, pub session: Option<u64>,
     pub prior_terminal: Option<(RequestView, ReplyView)>, pub request_present: bool,
+    pub read_done: bool,
 }
 struct Stream {
     request: Option<Request>, reply: Option<Reply>, session: Option<u64>,
     prior_terminal: Option<(Request, Reply)>,
+    // Keep the identity fence, never a read result. None without this bit
+    // means a callback is still running.
+    read_done: bool,
 }
 impl View for Stream {
     type V = StreamView;
     closed spec fn view(&self) -> StreamView {
         StreamView { request: self.request.unwrap()@, request_present: self.request.is_some(),
-            reply: reply_view(self.reply),
+            reply: reply_view(self.reply), read_done: self.read_done,
             session: self.session, prior_terminal: match self.prior_terminal {
                 Some((r, p)) => Some((r@, p@)), None => None } }
     }
 }
 pub open spec fn stream_wf(s: StreamView) -> bool {
     s.request_present && valid(s.request)
+        && (s.read_done ==> s.request.kind == GET && s.reply.is_none() && s.prior_terminal.is_none())
         && ((s.reply.is_none() || s.reply.unwrap().outcome == UNKNOWN) ==> storage(s.request.kind))
         && match s.prior_terminal {
         Some((r, p)) => valid(r) && r.client == s.request.client && r.sequence < s.request.sequence
@@ -183,13 +188,13 @@ pub open spec fn stream_wf(s: StreamView) -> bool {
 }
 pub open spec fn initial(r: RequestView, session: Option<u64>) -> StreamView {
     if r.kind == BEGIN && session.is_none() && r.session == r.sequence {
-        StreamView { request: r, reply: Some(success()), session: Some(r.session), prior_terminal: None, request_present: true }
+        StreamView { request: r, reply: Some(success()), session: Some(r.session), prior_terminal: None, request_present: true, read_done: false }
     } else if (r.kind == COMMIT || r.kind == ROLLBACK) && session == Some(r.session) {
-        StreamView { request: r, reply: Some(success()), session: None, prior_terminal: None, request_present: true }
+        StreamView { request: r, reply: Some(success()), session: None, prior_terminal: None, request_present: true, read_done: false }
     } else if storage(r.kind) && ((r.session == 0 && session.is_none()) || session == Some(r.session)) {
-        StreamView { request: r, reply: None, session, prior_terminal: None, request_present: true }
+        StreamView { request: r, reply: None, session, prior_terminal: None, request_present: true, read_done: false }
     } else {
-        StreamView { request: r, reply: Some(rejected()), session, prior_terminal: None, request_present: true }
+        StreamView { request: r, reply: Some(rejected()), session, prior_terminal: None, request_present: true, read_done: false }
     }
 }
 pub open spec fn response(s: StreamView) -> AdmissionView {
@@ -205,18 +210,18 @@ pub open spec fn stream_admission(before: StreamView, after: StreamView, r: Requ
         after == before && out == AdmissionView::Reply(
             if r == before.prior_terminal.unwrap().0 { before.prior_terminal.unwrap().1 } else { rejected() })
     } else if r.sequence == before.request.sequence {
-        if remote_resume(before, r, participant) {
-            after == StreamView { reply: None, ..before } && out is Execute
+        if (before.read_done && r == before.request) || remote_resume(before, r, participant) {
+            after == StreamView { reply: None, read_done: false, ..before } && out is Execute
         } else {
             after == before && out == AdmissionView::Reply(if r != before.request { rejected() }
                 else { match before.reply { Some(p) => p, None => in_flight() } })
         }
     } else if r.sequence <= before.request.sequence
-        || before.reply.is_none() || before.reply.unwrap().outcome == UNKNOWN {
+        || (!before.read_done && (before.reply.is_none() || before.reply.unwrap().outcome == UNKNOWN)) {
         after == before && out == AdmissionView::Reply(rejected())
     } else {
         let next = initial(r, before.session);
-        after == StreamView { prior_terminal: if next.reply.is_none() {
+        after == StreamView { prior_terminal: if next.reply.is_none() && before.reply.is_some() {
             Some((before.request, before.reply.unwrap())) } else { None }, ..next }
             && out == response(next)
     }
@@ -235,7 +240,7 @@ impl Stream {
             || session == Some(request.session)) {
             reply = None;
         } else { reply = Some(Reply::rejected()); }
-        Self { request: Some(request), reply, session, prior_terminal: None }
+        Self { request: Some(request), reply, session, prior_terminal: None, read_done: false }
     }
     fn response(&self) -> (out: Admission) ensures out@ == response(self@),
     {
@@ -256,7 +261,8 @@ impl Stream {
             let exact = request.same_request(current);
             let resume = match &self.reply {
                 Some(reply) => reply.outcome == UNKNOWN && reply.status == 1, None => false };
-            if exact && request.owner != participant && resume {
+            if exact && (self.read_done || (request.owner != participant && resume)) {
+                self.read_done = false;
                 self.reply = None;
                 return Admission::Execute;
             }
@@ -266,7 +272,7 @@ impl Stream {
                 None => Admission::Reply(Reply::in_flight()),
             };
         }
-        let blocked = match &self.reply { Some(reply) => reply.outcome == UNKNOWN, None => true };
+        let blocked = match &self.reply { Some(reply) => reply.outcome == UNKNOWN, None => !self.read_done };
         if request.sequence <= current.sequence || blocked {
             return Admission::Reply(Reply::rejected());
         }
@@ -306,8 +312,10 @@ pub open spec fn finish_effect(before: Map<u64, StreamView>, after: Map<u64, Str
     if before.contains_key(client) && before[client].request.sequence == sequence
         && before[client].reply.is_none() {
         after == before.insert(client, StreamView {
-            reply: Some(reply),
-            prior_terminal: if reply.outcome == UNKNOWN { before[client].prior_terminal } else { None },
+            read_done: before[client].request.kind == GET,
+            reply: if before[client].request.kind == GET { None } else { Some(reply) },
+            prior_terminal: if before[client].request.kind != GET && reply.outcome == UNKNOWN {
+                before[client].prior_terminal } else { None },
             ..before[client] })
     } else { after == before }
 }
@@ -322,10 +330,14 @@ pub proof fn admission_safety(before: Map<u64, StreamView>, after: Map<u64, Stre
     ensures
         out is Execute ==> valid(request) && storage(request.kind)
             && after.contains_key(request.client) && after[request.client].request == request
-            && after[request.client].reply.is_none(),
+            && after[request.client].reply.is_none() && !after[request.client].read_done,
         out is Execute && before.contains_key(request.client)
             && request.sequence <= before[request.client].request.sequence
-            ==> remote_resume(before[request.client], request, participant),
+            ==> remote_resume(before[request.client], request, participant)
+                || (request.kind == GET && before[request.client].read_done
+                    && request == before[request.client].request),
+        before.contains_key(request.client) && before[request.client].read_done
+            && request == before[request.client].request ==> out is Execute,
         before.contains_key(request.client) && before[request.client].reply.is_some()
             && before[request.client].reply.unwrap().outcome == UNKNOWN
             && (request != before[request.client].request || request.owner == participant)
@@ -337,7 +349,7 @@ pub proof fn admission_safety(before: Map<u64, StreamView>, after: Map<u64, Stre
         before.contains_key(request.client) && request.sequence < before[request.client].request.sequence
             ==> !(out is Execute) && after == before,
         before.contains_key(request.client) && before[request.client].reply.is_none()
-            ==> !(out is Execute) && after == before,
+            && !before[request.client].read_done ==> !(out is Execute) && after == before,
         before.contains_key(request.client) && request.sequence == before[request.client].request.sequence
             && request != before[request.client].request
             ==> out == AdmissionView::Reply(rejected()) && after == before,
@@ -355,8 +367,8 @@ pub proof fn admission_safety(before: Map<u64, StreamView>, after: Map<u64, Stre
 }
 
 /// The engine supplies this result; no storage mutation, rollback, or lease
-/// refinement is assumed here. The source gateway preserves its exact binding
-/// to the admitted identity, grant, operation, key/value and returned bytes.
+/// refinement is assumed here. Preserve the admitted identity and grant.
+/// Only mutations retain the exact callback bytes. An exact GET may run again.
 pub proof fn retained_callback_result(before: Map<u64, StreamView>, after: Map<u64, StreamView>,
                                        admitted: RequestView, result: ReplyView)
     requires
@@ -365,14 +377,16 @@ pub proof fn retained_callback_result(before: Map<u64, StreamView>, after: Map<u
         finish_effect(before, after, admitted.client, admitted.sequence, result),
     ensures
         after.contains_key(admitted.client), after[admitted.client].request == admitted,
-        after[admitted.client].reply == Some(result),
+        after[admitted.client].read_done == (admitted.kind == GET),
+        after[admitted.client].reply == if admitted.kind == GET { None } else { Some(result) },
+        admitted.kind == GET ==> after[admitted.client].prior_terminal.is_none(),
         after.dom() == before.dom(),
         forall|other: u64| before.contains_key(other) && other != admitted.client
             ==> after[other] == before[other],
 {}
 impl Gateway {
-    /// The database log already checked the number and retained the exact
-    /// reply. Only the grouping transition is needed on a first request.
+    /// The database already checked the number and any retained mutation
+    /// reply. Compute the grouping transition for a new execution.
     pub fn numbered(request: Request, session: Option<u64>) -> (out: (Admission, Option<u64>))
         ensures
             valid(request@) ==> out.0@ == response(initial(request@, session))
@@ -444,8 +458,9 @@ impl Gateway {
                 let stream = entry.into_mut();
                 proof { assert(stream@ == before[client]); }
                 if stream.request.as_ref().unwrap().sequence == sequence && stream.reply.is_none() {
-                    if reply.outcome != UNKNOWN { stream.prior_terminal = None; }
-                    stream.reply = Some(reply);
+                    stream.read_done = stream.request.as_ref().unwrap().kind == GET;
+                    if stream.read_done || reply.outcome != UNKNOWN { stream.prior_terminal = None; }
+                    if !stream.read_done { stream.reply = Some(reply); }
                 }
             }
         }
@@ -582,6 +597,32 @@ impl Client {
             }
         }
     }
+    pub fn pending_effect(&self) -> (yes: bool)
+        ensures yes == (self@.pending.is_some() && self@.pending.unwrap().kind != GET),
+    {
+        match &self.pending { Some(request) => request.kind != GET, None => false }
+    }
+
+    /// A timed-out GET has no effect to resolve. Consume the number once,
+    /// leaving every pending mutation and group command untouched.
+    pub fn abandon_read(&mut self) -> (done: bool)
+        requires old(self).wf(),
+        ensures final(self).wf(),
+            done == (old(self)@.pending.is_some() && old(self)@.pending.unwrap().kind == GET),
+            !done ==> final(self)@ == old(self)@,
+            done ==> final(self)@ == (ClientView {
+                client: old(self)@.client, pending: None,
+                next: if old(self)@.next.unwrap() == u64::MAX { None }
+                    else { Some((old(self)@.next.unwrap() + 1) as u64) } }),
+    {
+        let pending = match &self.pending { Some(pending) => pending, None => return false };
+        if pending.kind != GET { return false; }
+        let sequence = pending.sequence;
+        self.next = if sequence == u64::MAX { None } else { Some(sequence + 1) };
+        self.pending = None;
+        true
+    }
+
     pub fn complete(&mut self, client: u64, sequence: u64, snapshot_version: u64, outcome: u32) -> (out: bool)
         requires old(self).wf(),
         ensures final(self).wf(),
@@ -620,6 +661,43 @@ mod tests {
         assert!(matches!(gateway.admit(put.clone()), Admission::Reply(r) if r == result));
         gateway.finish(put.client, 2, Reply::success());
         assert!(matches!(gateway.admit(put), Admission::Reply(r) if r.outcome == REJECTED));
+    }
+    #[test]
+    fn completed_read_keeps_only_its_identity_and_reexecutes() {
+        for owner in [0, 1] {
+            let mut gateway = Gateway::new(owner);
+            let get = request(1, GET);
+            for outcome in [COMMITTED, UNKNOWN, ABORTED] {
+                assert!(matches!(gateway.admit(get.clone()), Admission::Execute));
+                assert!(matches!(gateway.admit(get.clone()), Admission::Reply(r) if r.outcome == IN_FLIGHT));
+                gateway.finish(get.client, get.sequence,
+                    Reply {status: 0, outcome, op_result: true, value: b"old".to_vec()});
+                let stream = &gateway.streams[&get.client];
+                assert!(stream.read_done && stream.reply.is_none() && stream.prior_terminal.is_none());
+                assert!(matches!(gateway.admit(request(1, PUT)), Admission::Reply(r) if r.outcome == REJECTED));
+                let mut changed = get.clone();
+                changed.snapshot_version += 1;
+                assert!(matches!(gateway.admit(changed), Admission::Reply(r) if r.outcome == REJECTED));
+            }
+            assert!(matches!(gateway.admit(request(2, PUT)), Admission::Execute));
+            assert!(matches!(gateway.admit(get), Admission::Reply(r) if r.outcome == REJECTED));
+        }
+    }
+    #[test]
+    fn only_a_pending_read_can_be_abandoned_even_at_exhaustion() {
+        for kind in [BEGIN, PUT, INSERT, DELETE, GET] {
+            let mut client = Client::new(1u64 << 63, u64::MAX).unwrap();
+            let pending = client.prepare(request(0, kind)).unwrap().clone();
+            assert_eq!(client.pending_effect(), kind != GET);
+            assert_eq!(client.abandon_read(), kind == GET);
+            assert!(!client.abandon_read());
+            if kind == GET {
+                assert_eq!(client.next_sequence(), None);
+                assert!(client.prepare(request(0, PUT)).is_err());
+            } else {
+                assert_eq!(client.prepare(request(0, kind)).unwrap(), &pending);
+            }
+        }
     }
     #[test]
     fn changed_grant_and_inflight_cannot_execute() {

@@ -113,6 +113,13 @@ fn gateway_loss_preserves_original_intent_until_exact_receipt_arrives() {
             .code,
         ErrorCode::Unknown
     );
+    // An attempted GET cannot discard an unresolved mutation, even when
+    // the next transport delivery would return a successful answer.
+    assert_eq!(
+        client.get(target.clone(), b"key").unwrap_err().code,
+        ErrorCode::Unknown
+    );
+    assert_eq!(network.0.lock().unwrap().0.len(), 1);
     let mut moved = target.clone();
     moved.access.route.as_mut().unwrap().snapshot_version = 9;
     // A refreshed route cannot replace the retained route of this pending write.
@@ -234,4 +241,237 @@ fn proven_directory_survives_loss_of_the_original_gateway_seed() {
     client.session_limits().unwrap();
     net.0.store(true, Ordering::Release);
     client.session_limits().unwrap();
+}
+
+fn read_target() -> Target {
+    Target {
+        owner: 1,
+        log_id: 1,
+        access: Access {
+            table: TableKey {
+                table: 1,
+                warehouse: 0,
+            },
+            route: None,
+        },
+    }
+}
+
+fn success(request: &GatewayRequest, value: &[u8]) -> GatewayResponse {
+    GatewayResponse {
+        client: request.client,
+        sequence: request.sequence,
+        snapshot_version: NO_SNAPSHOT,
+        status: 0,
+        outcome: gateway::COMMITTED,
+        op_result: true,
+        value: value.to_vec(),
+    }
+}
+
+#[test]
+fn standalone_get_rediscovers_authority_and_reuses_the_unacknowledged_number() {
+    use sto_core::protocol::sessions::SessionKey;
+    const KEY: SessionKey = SessionKey {
+        id: u64::MAX,
+        token: [9, 7],
+    };
+    const FIRST: &str = "127.0.0.1:2";
+    const NEXT: &str = "127.0.0.1:3";
+    #[derive(Default)]
+    struct Election(Mutex<Vec<GatewayRequest>>);
+    impl Transport for Election {
+        fn call(&self, address: &str, message: Message, _: Duration) -> Result<Reply> {
+            let mut calls = self.0.lock().unwrap();
+            let leader = if calls.is_empty() { FIRST } else { NEXT };
+            let status = ReplicaStatus {
+                group: Some(7),
+                owner: 1,
+                healthy: true,
+                leader: address == leader,
+                leader_endpoint: Some(leader.into()),
+                term: if leader == FIRST { 10 } else { 11 },
+                endpoints: vec![FIRST.into(), NEXT.into()],
+                durable_receipts: true,
+                ..Default::default()
+            };
+            match message {
+                Message::ReplicaStatus => Ok(Reply::ReplicaStatus(status)),
+                Message::ConfirmLeader { term, .. } if status.leader && term == status.term => {
+                    Ok(Reply::LeaderConfirmed(status))
+                }
+                Message::OpenSession(None) if calls.is_empty() && status.leader => {
+                    Ok(Reply::Session(Ok(Some(GatewaySession {
+                        client: KEY,
+                        group: 0,
+                    }))))
+                }
+                Message::NumberedGateway {
+                    request,
+                    token,
+                    acknowledged,
+                } => {
+                    assert!(status.leader);
+                    assert_eq!(request.kind, gateway::GET);
+                    assert_eq!(
+                        (request.client, token, request.sequence, acknowledged),
+                        (KEY.id, KEY.token, 1, 0)
+                    );
+                    calls.push(request.clone());
+                    if calls.len() == 1 {
+                        return Err(Error::new(ErrorCode::Unknown, "lost reply"));
+                    }
+                    assert_eq!(address, NEXT);
+                    assert_eq!(calls[0], request);
+                    Ok(Reply::Gateway(success(&request, b"newer")))
+                }
+                other => panic!("unexpected {address} {other:?}"),
+            }
+        }
+    }
+
+    let network = Arc::new(Election::default());
+    let mut client =
+        GatewayClient::connect(network.clone(), FIRST.into(), Duration::from_secs(1)).unwrap();
+    client
+        .set_replicas(
+            1,
+            ReplicaSet {
+                group: 7,
+                endpoints: vec![FIRST.into()],
+            },
+        )
+        .unwrap();
+    assert_eq!(client.get(read_target(), b"k").unwrap().unwrap(), b"newer");
+    assert_eq!(network.0.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn standalone_get_can_retry_a_silent_session_resume_within_the_same_deadline() {
+    use sto_core::protocol::sessions::SessionKey;
+    const KEY: SessionKey = SessionKey {
+        id: u64::MAX,
+        token: [17, 9],
+    };
+    struct Resume(Mutex<Vec<Duration>>);
+    impl Transport for Resume {
+        fn call(&self, _: &str, message: Message, timeout: Duration) -> Result<Reply> {
+            let mut calls = self.0.lock().unwrap();
+            calls.push(timeout);
+            match message {
+                Message::OpenSession(Some((key, 7))) if key == KEY => {
+                    if calls.len() == 1 {
+                        std::thread::sleep(timeout);
+                        return Err(Error::new(ErrorCode::Transport, "connection closed"));
+                    }
+                    Ok(Reply::Session(Ok(Some(GatewaySession {
+                        client: KEY,
+                        group: 0,
+                    }))))
+                }
+                Message::NumberedGateway {
+                    request,
+                    acknowledged,
+                    token,
+                } => {
+                    assert_eq!(request.kind, gateway::GET);
+                    assert_eq!(
+                        (request.client, token, request.sequence, acknowledged),
+                        (KEY.id, KEY.token, 7, 6)
+                    );
+                    Ok(Reply::Gateway(success(&request, b"again")))
+                }
+                other => panic!("unexpected packet {other:?}"),
+            }
+        }
+    }
+    let transport = Arc::new(Resume(Mutex::new(Vec::new())));
+    let budget = Duration::from_millis(500);
+    let mut client =
+        GatewayClient::with_identity(transport.clone(), "node".into(), KEY, 7, budget).unwrap();
+    assert_eq!(client.get(read_target(), b"k").unwrap().unwrap(), b"again");
+    let calls = transport.0.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert!(calls[0] <= budget / 2);
+    assert!(calls[0] + calls[2] <= budget);
+}
+
+#[test]
+fn lost_read_exhausts_one_deadline_and_leaves_the_next_number_free() {
+    #[derive(Default)]
+    struct Silent(Mutex<Vec<Duration>>);
+    impl Transport for Silent {
+        fn call(&self, _: &str, message: Message, timeout: Duration) -> Result<Reply> {
+            let Message::Gateway(request) = message else {
+                panic!("unexpected packet")
+            };
+            if request.kind == gateway::PUT {
+                assert_eq!(request.sequence, 2);
+                return Ok(Reply::Gateway(success(&request, &[])));
+            }
+            assert_eq!((request.sequence, request.kind), (1, gateway::GET));
+            let mut calls = self.0.lock().unwrap();
+            calls.push(timeout);
+            if calls.len() == 1 {
+                // Even a legacy gateway's ambiguous response must not
+                // terminate a read or consume its number before the retry.
+                let mut reply = success(&request, &[]);
+                reply.outcome = gateway::ABORTED;
+                return Ok(Reply::Gateway(reply));
+            }
+            std::thread::sleep(timeout);
+            Err(Error::new(ErrorCode::Transport, "reply lost"))
+        }
+    }
+    let network = Arc::new(Silent::default());
+    let budget = Duration::from_millis(200);
+    let mut client =
+        GatewayClient::with_identity(network.clone(), "node".into(), 1 << 63, 1, budget).unwrap();
+    let error = client.get(read_target(), b"k").unwrap_err();
+    assert_eq!(error.code, ErrorCode::Transport);
+    assert!(error.message.contains("try again"));
+    let calls = network.0.lock().unwrap();
+    assert!(calls.len() >= 2);
+    assert!(calls[1..].iter().sum::<Duration>() <= budget);
+    drop(calls);
+    client.put(read_target(), b"k", b"next").unwrap();
+}
+
+#[test]
+fn grouped_get_fails_once_and_does_not_replay_its_group() {
+    #[derive(Default)]
+    struct Group(Mutex<Vec<u32>>);
+    impl Transport for Group {
+        fn call(&self, _: &str, message: Message, _: Duration) -> Result<Reply> {
+            let Message::Gateway(request) = message else {
+                panic!("unexpected packet")
+            };
+            let mut calls = self.0.lock().unwrap();
+            calls.push(request.kind);
+            assert_eq!(request.sequence, calls.len() as u64);
+            assert_eq!(request.session, 1);
+            if request.kind == gateway::GET {
+                return Err(Error::new(ErrorCode::Closed, "disconnected"));
+            }
+            Ok(Reply::Gateway(success(&request, &[])))
+        }
+    }
+    let network = Arc::new(Group::default());
+    let mut client = GatewayClient::with_identity(
+        network.clone(),
+        "node".into(),
+        1 << 63,
+        1,
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    client.begin_session().unwrap();
+    let error = client.get(read_target(), b"k").unwrap_err();
+    assert_eq!(error.code, ErrorCode::Transport);
+    assert!(error.message.contains("try again"));
+    client.end_session(false).unwrap();
+    assert_eq!(
+        *network.0.lock().unwrap(),
+        [gateway::BEGIN, gateway::GET, gateway::COMMIT]
+    );
 }

@@ -282,8 +282,8 @@ pub open spec fn request_writes(request:crate::gateway::RequestView,reply:crate:
 }
 
 /// End-to-end external point-operation binding: checked Gateway admission
-/// selects this exact request; the retained callback reply binds its actual
-/// bytes/outcome. Only the explicit atomic engine image relation is trusted.
+/// selects this exact request. Retain mutation replies and bind GET bytes to
+/// the observed engine image, leaving no read result in the stream.
 pub proof fn gateway_engine_committed(c:p::Constants,s:p::State,participant:u32,
     admission_before:Map<u64,crate::gateway::StreamView>,admission_after:Map<u64,crate::gateway::StreamView>,
     callback_before:Map<u64,crate::gateway::StreamView>,callback_after:Map<u64,crate::gateway::StreamView>,
@@ -311,7 +311,9 @@ pub proof fn gateway_engine_committed(c:p::Constants,s:p::State,participant:u32,
         request.kind == crate::gateway::INSERT ==> reply.op_result == !before[request.owner as int].dom().contains(labels[key]),
         request.kind == crate::gateway::DELETE ==> reply.op_result == before[request.owner as int].dom().contains(labels[key]),
     ensures out.0.valid(c,s),out.1.matches(TxnId { client:request.client,sequence:request.sequence }),
-        callback_after[request.client].request == request,callback_after[request.client].reply == Some(reply),
+        callback_after[request.client].request == request,
+        callback_after[request.client].read_done == (request.kind == crate::gateway::GET),
+        callback_after[request.client].reply == if request.kind == crate::gateway::GET { None } else { Some(reply) },
         out.0.after(s).sessions[master::nonce(TxnId { client:request.client,sequence:request.sequence })].resolved,
         request.kind == crate::gateway::GET ==> p::read(s,master::nonce(TxnId { client:request.client,sequence:request.sequence }),key).unwrap().value
             == if reply.op_result { Some(crate::sharding_bytes::value_code(reply.value)) } else { None },
@@ -354,7 +356,9 @@ pub proof fn gateway_engine_aborted(c:p::Constants,s:p::State,participant:u32,
         s.sessions.contains_key(master::nonce(TxnId { client:request.client,sequence:request.sequence })),
         !s.sessions[master::nonce(TxnId { client:request.client,sequence:request.sequence })].resolved,
     ensures out.0.valid(c,s),out.1.matches(TxnId { client:request.client,sequence:request.sequence }),
-        callback_after[request.client].request == request,callback_after[request.client].reply == Some(reply),
+        callback_after[request.client].request == request,
+        callback_after[request.client].read_done == (request.kind == crate::gateway::GET),
+        callback_after[request.client].reply == if request.kind == crate::gateway::GET { None } else { Some(reply) },
         out.0.after(s).sessions[master::nonce(TxnId { client:request.client,sequence:request.sequence })].resolved,
 {
     crate::gateway::admission_safety(admission_before,admission_after,participant,request,crate::gateway::AdmissionView::Execute);

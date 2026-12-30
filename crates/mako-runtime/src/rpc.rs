@@ -259,17 +259,29 @@ impl Network {
         Ok(client)
     }
     pub fn call(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
+        let read = matches!(&message, Message::Gateway(r) | Message::NumberedGateway { request: r, .. }
+            if r.kind == mako_sharding::gateway::GET);
+        let reply = self.call_inner(endpoint, message, timeout);
+        if read {
+            reply
+                .map(crate::gateway_protocol::read_reply)
+                .map_err(crate::gateway_protocol::read_error)
+        } else {
+            reply
+        }
+    }
+    fn call_inner(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
         let deadline = Instant::now() + timeout;
         let may_commit = matches!(&message, Message::Participant(r) if matches!(r.action, Action::Install { .. }))
+            || matches!(&message, Message::Gateway(r) | Message::NumberedGateway { request: r, .. }
+                if r.kind != mako_sharding::gateway::GET)
             || matches!(
                 &message,
-                Message::Gateway(_)
-                    | Message::NumberedGateway { .. }
-                    | Message::OpenSession(_)
+                Message::OpenSession(_)
                     | Message::CloseSession(_)
                     | Message::SessionLimits(Some(_))
             )
-            || matches!(&message, Message::Transaction(r) if !matches!(r.action, TransactionAction::Lock))
+            || matches!(&message, Message::Transaction(r) if !matches!(r.action, TransactionAction::Lock | TransactionAction::ValidateRead(_)))
             || matches!(&message, Message::TransactionOutcome { resolve: true, .. });
         // Oversized local encoding cannot have sent an effect.
         let _permit = self

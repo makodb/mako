@@ -476,7 +476,13 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
     );
     assert_eq!(client.get(target(0), b"deleted").unwrap(), None);
     for (token, request, expected) in &receipts {
-        assert_eq!(call(&recovered.address, *token, request), *expected);
+        let mut expected = expected.clone();
+        if request.kind == core::GET {
+            // Only mutations recover the old response. The same read after
+            // SIGKILL sees the subsequently committed generation.
+            expected.value = b"new generation".to_vec();
+        }
+        assert_eq!(call(&recovered.address, *token, request), expected);
     }
     assert_eq!(
         client.get(target(0), b"inserted").unwrap().as_deref(),

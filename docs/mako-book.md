@@ -2,9 +2,9 @@
 
 Mako's application runtime is Rust. The outer protocol combines distributed
 transactions, sharding and range migration. The distributed transaction protocol
-uses optimistic concurrency control and two-phase commit. It acquires every
-participant's write locks before final read validation, saves one coordinator
-decision, and then completes that decision at each participant.
+uses optimistic concurrency control. It acquires every participant's write
+locks before final read validation. Transactions that write or promise a
+recoverable result use two-phase commit to save and complete one decision.
 
 C++ remains in Masstree, RocksDB and their storage ABI/runtime dependencies.
 SRPC builds as Rust with its platform C and assembly bindings. Paxos and the C++
@@ -351,9 +351,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 42 accounting units across 4,823 owned source files:
-**881,322 nonblank lines**
-and 952,163 physical lines including blanks. Excluded
+Counted 42 accounting units across 4,824 owned source files:
+**883,450 nonblank lines**
+and 954,362 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -368,8 +368,8 @@ and 952,163 physical lines including blanks. Excluded
 | `mako-rocksdb` | 15,629 | 3,453 | 12,147 | 0 | 29 | 0 | 3 / 0 | 196 |
 | `mako-rocksdb-cloud` | 1,933 | 979 | 650 | 0 | 304 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,161 | 2,145 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
-| `mako-runtime` | 49,064 | 27,148 | 21,324 | 0 | 592 | 0 | 9 / 2 | 407 |
-| `mako-sharding` | 31,777 | 16,043 | 2,587 | 13,041 | 106 | 0 | 0 / 1 | 1,023 |
+| `mako-runtime` | 50,664 | 27,608 | 22,464 | 0 | 592 | 0 | 9 / 2 | 408 |
+| `mako-sharding` | 31,857 | 16,119 | 2,587 | 13,045 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
 | `mako-storage-masstree` | 376 | 376 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
@@ -382,25 +382,25 @@ and 952,163 physical lines including blanks. Excluded
 | `native-masstree` | 33,943 | 24,931 | 7,989 | 0 | 1,023 | 0 | 0 / 0 | 0 |
 | `native-masstree-rows` | 807 | 807 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
-| `protocol-models` | 18,909 | 0 | 0 | 18,242 | 667 | 0 | 0 / 0 | 0 |
+| `protocol-models` | 18,923 | 0 | 0 | 18,242 | 681 | 0 | 0 / 0 | 0 |
 | `raft-core` | 17,332 | 10,267 | 1,110 | 5,955 | 0 | 0 | 0 / 2 | 518 |
 | `raft-host` | 17,916 | 12,324 | 4,819 | 773 | 0 | 0 | 3 / 2 | 246 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,074 | 4,542 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
-| `repository-tooling` | 23,734 | 0 | 1,763 | 0 | 21,971 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 23,820 | 0 | 1,763 | 0 | 22,057 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 40,170 | 25,263 | 12,708 | 1,294 | 905 | 0 | 0 / 9 | 920 |
+| `sto-core` | 40,518 | 25,561 | 12,758 | 1,294 | 905 | 0 | 0 / 9 | 931 |
 | `sto-masstree` | 5,970 | 2,572 | 3,081 | 0 | 317 | 0 | 2 / 1 | 115 |
 | `sto-masstree-api` | 2,054 | 1,130 | 913 | 0 | 11 | 0 | 3 / 1 | 57 |
 | `sto-rocksdb` | 12,422 | 7,897 | 3,804 | 721 | 0 | 0 | 2 / 3 | 296 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,039 | 0 | 8,039 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **881,322** | **367,023** | **340,331** | **51,315** | **122,537** | **116** | | |
+| **Total** | **883,450** | **367,857** | **341,521** | **51,319** | **122,637** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -459,8 +459,8 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`crates/sto-core/src/protocol/verified/driver.rs`](../crates/sto-core/src/protocol/verified/driver.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
-| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 20 |
-| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 4 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 21 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 5 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 6 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 35 |
@@ -496,7 +496,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,392 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,442 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
 | [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
@@ -1017,13 +1017,14 @@ all write locks until the commit driver begins preparation.
 
 Participant membership, routes and the read/write sets stop changing before
 preparation. The coordinator includes its own shard even for an empty or
-read-only local participant. Read-only participants follow the same validation
-and decision protocol.
+read-only local participant. In a transaction that writes, participants that
+only read follow the same validation and decision protocol as the writers.
 
 ## OCC and two-phase commit
 
-The production entry points are `sto_core::protocol::commit::coordinate`, runtime
-`client.rs::NativeEffects`, and `prepared.rs::NativeEngine`.
+The runtime connects `client.rs::NativeEffects` and `prepared.rs::NativeEngine`
+to the two drivers in `sto_core::protocol::commit`. The `coordinate` driver
+handles writes and recoverable results.
 
 1. **Lock every participant.** Freeze execution and acquire each participant's
    write locks. A conflict causes cleanup before any Prepare is sent. Each
@@ -1046,6 +1047,12 @@ The production entry points are `sto_core::protocol::commit::coordinate`, runtim
 5. **Reply to the client.** Success requires Commit acknowledgements from every
    member. A saved Commit with missing acknowledgements is still committed and
    returns Unknown to the caller. It must never become a retryable Abort.
+
+The `read_only` driver uses step 1 and the same common timestamp. It checks
+each observation and confirms the original leader with a fresh majority
+while the transaction is still protected. Since there are no changes to
+publish and the caller can repeat the read, it releases every participant
+without registering a transaction, casting a vote or saving a result.
 
 The lock barrier and validation round are substeps of Prepare. They do not add
 another transaction-commit phase. There is no shard-wide certification lock.
@@ -1093,9 +1100,10 @@ For one database and its replicas, the first transaction opens a session
 through the log. The gateway SDK opens a session by RPC. Each session
 numbers transactions starting at one. Workers sharing the session may finish
 in any order. A later request acknowledges the contiguous prefix of delivered
-results and unused numbers. The database deletes those results and their
-gateway receipts in the same operation. A retry above the prefix returns the
-saved result or joins the original request. The sequential gateway SDK sends
+results and unused numbers. When a logged operation advances the prefix it
+also deletes the corresponding results and gateway receipts. A retry of a
+mutation above the prefix returns its saved result or joins the original
+request. The sequential gateway SDK sends
 the preceding sequence as its prefix. Pipelined clients send their own prefix
 in `Message::NumberedGateway`. A session is named by its ID and a random
 128-bit token from the open reply. Requests with another token, or a bare
@@ -1112,7 +1120,12 @@ retry even a closing request whose reply was lost.
 Gateway `begin` and `commit` still group operations that commit individually.
 
 The gateway server repeats an operation which conflicts, up to 16 times, under
-the same number. Only its final answer is saved.
+the same number. It saves the final answer for mutations and group commands.
+A GET uses the same number window and checks. The leader remembers the prefix
+and activity received with a read in memory. The next logged request carries
+the prefix into the journal. After a leader change the client must keep
+sending its contiguous prefix, including the reads. Never reuse a read
+number for a different operation.
 
 A session ends after `idle_ms` without a transaction. A new transaction
 can open another session before it gets a number. The gateway SDK checks
@@ -1381,12 +1394,24 @@ The gateway commits each storage operation independently. Session grouping does
 not undo already committed operations. Redis MULTI/EXEC uses the distributed
 transaction client instead.
 
-Gateway writes, reads, unsuccessful inserts and missing-key deletes all use the
-same OCC + 2PC driver. The saved prepare includes the exact response. Completion
+Gateway writes, including unsuccessful inserts and missing-key deletes, use
+OCC and two-phase commit. The saved prepare includes the exact response. Completion
 persists that response with the row effects, allowing an identical gateway
 request to recover its result after a lost reply or failover. Reusing a gateway
-identity with another payload is rejected. A pending prepared gateway operation
+write identity with another payload is rejected. A pending prepared gateway operation
 returns Unknown and cannot be executed as a fresh operation.
+
+GET and read-only runtime transactions lock the participants, choose the common
+read time, validate point and range observations, and confirm current leader
+authority before releasing the locks. They write no transaction or result
+record. An interrupted read reports `try again`. A repeat reads again and can
+see newer data. The gateway SDK retries a standalone GET within the original
+call deadline. The runtime's `Client::scan` does the same for a standalone
+scan after confirming cleanup of the previous attempt. If a second cleanup
+reply is lost, the stream stays fenced and the caller needs a new stream.
+Neither API replays a read inside a longer transaction. Retry that whole
+transaction only when its outcome permits it. Opening a session and changing
+the session group still use the log.
 
 The native SDK accepts owned keys and values. Routed requests include the table,
 owner and ownership generation. Paged scans verify cursor identity, ordering,

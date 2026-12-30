@@ -344,7 +344,7 @@ CHECKPOINT_STEPS = [
     ('crates/mako-runtime/src/log.rs', (
         'writer_epochs: store.migration.then(Arc::default)',
         'gate.handoff_readers += 1', 'self.release_active(&mut gate); self.writer.take()',
-        'self.historical = true', 'writer: binding.state.writer_epochs.as_ref().map(|epochs| epochs.enter())')),
+        'self.historical = true', 'writer: self.state.writer_epochs.as_ref().map(|epochs| epochs.enter())')),
     ('crates/mako-runtime/src/log_history.rs', (
         'self.writer_epochs.as_ref().unwrap_or(&store.epochs)',
         'let writers = state.writer_epochs(store)', 'if !writers.drained(cut)?',
@@ -395,8 +395,10 @@ CHECKPOINT_STEPS = [
     ('crates/mako-runtime/src/log.rs', (
         'fn admit(&self) -> Result<Box<dyn CommitPermit>>',
         'let _enter = self.admission.read(); let (binding, term) = self.authority()?',
-        'fn authority(&self) -> Result<(&Binding, u64)>', '.read_barrier(status.term, self.timeout)',
-        'binding.leads(&binding.state.gate.lock(), status.term)?')),
+        'binding.permit(term, None)', 'fn authority(&self) -> Result<(&Binding, u64)>',
+        'self.authority_until(None)', 'fn authority_until(&self, deadline: Option<Instant>)',
+        'let timeout = deadline.map_or(self.timeout,', 'self.timeout.min(end.saturating_duration_since(Instant::now()))',
+        '.read_barrier(status.term, timeout)', 'binding.leads(&*binding.gate_until(deadline)?, status.term)?')),
     ('crates/mako-runtime/src/client.rs', (
         'fn check_read_snapshot(&self)', '.map_or(Ok(()), |pin| pin.check())',
         'fn attempt<T>(&mut self, operation:', 'let result = operation(this)?',
@@ -407,7 +409,7 @@ CHECKPOINT_STEPS = [
     ('crates/mako-runtime/src/client.rs', (
         'if !timestamp.is_valid() || timestamp.origin() != 1',
         'self.proposal = self.proposal.max(timestamp)', 'fn register(&mut self)',
-        '.with_origin(origin)', 'self.store.journal.apply(&Record::Begin(')),
+        'let transaction = self.descriptor()?', 'self.store.journal.apply(&Record::Begin(')),
     ('crates/mako-runtime/src/prepared.rs', (
         'if begin {', 'store.protect_participant(request.stream.node)?',
         'self.worker.begin_participant(request.identity.term)')),
@@ -552,12 +554,89 @@ CHECKPOINT_STEPS = [
         'group.snapshot_peers.clear()', 'drop(group.application)', 'for thread in group.peer_threads',
         'let _ = app_thread.join()', 'drop(group.retire)', 'let _ = cleanup.join(); poll.shutdown(); };')),
 ]
-for adapter, steps in CHECKPOINT_STEPS:
+READ_STEPS = [
+    ('crates/mako-runtime/src/storage.rs', (
+        'fn protect_coordinator_until(&self, deadline: Instant)', 'self.coordinators.try_read_until(deadline)',
+        'self.protect_admitted(false, true, self.log.admit_until(deadline)?)')),
+    ('crates/mako-runtime/src/log.rs', (
+        'fn admit_until(&self, deadline: Instant)', 'self.admission.try_read_until(deadline)',
+        'let (binding, term) = self.authority_until(Some(deadline))?', 'binding.permit(term, Some(deadline))',
+        'let mut gate = self.gate_until(deadline)?', 'self.leads(&gate, term)?',
+        'history::check_pending(&mut gate, term)?', 'gate.active = gate.active.checked_add(1)')),
+    ('crates/sto-core/src/protocol/commit.rs', (
+        'driver::read_only(&mut adapter, count)', 'if let Some(error) = adapter.cleanup_failure')),
+    ('crates/mako-runtime/src/client.rs', (
+        'if self.last_read {', 'sessions.never_began(id, false).map_err(read_error)?',
+        'resolve_issued(self.network.clone(), store, id, self.timeout)',
+        'self.last_read = scan_deadline.is_some()', 'client_last_read: &mut self.last_read',
+        'driver::may_read_only(self.wrote,', 'self.handoff || self.receipt.is_some()',
+        '*self.client_last_read = read_only',
+        'if read_only { match commit::read_only(&mut effects)',
+        'ticket.finish_read()', 'commit::coordinate(&mut effects)')),
+    ('crates/mako-runtime/src/client.rs', (
+        'impl ReadEffects for NativeEffects', 'fn descriptor(&self)', 'self.proposal.with_origin(origin)',
+        'commit_time: CommitTime::new(timestamp, term)', 'members: self.remotes.members()', 'transaction.validate()?',
+        'TransactionAction::ValidateRead(transaction.clone())', 'TransactionValue::ReadValidated')),
+    ('crates/mako-runtime/src/prepared.rs', (
+        'fn validate_read(', 'core::may_validate_read(self.phase, self.snapshot_only, self.wrote)',
+        'protection.check()?; let mut participant', 'let rows = participant.validate()',
+        'participant.prepared_rows(transaction.commit_time)',
+        'if !rows.map_err(engine)?.is_empty()', 'let current = store.log.admit()?',
+        'current.authority() != protection.authority()', 'current.check_read_time(transaction.commit_time.timestamp())?',
+        'protection.check()?; self.last_progress',
+        'Ok(TransactionValue::ReadValidated)')),
+    ('crates/mako-runtime/src/log.rs', (
+        'fn check_read_time(&self, at: MakoTimestamp)', 'let cutoff = self.state.index.lock().history.record.cutoff',
+        'sto_rocksdb::history::above_cutoff(cutoff.max(gate.closed), at)', 'self.check() } fn close_history(')),
+    ('crates/mako-runtime/src/gateway.rs', (
+        'if !read && numbered.is_some() && run > 0', 'else if !read && numbered.is_none()',
+        'let result = client.run(', 'if !read { transaction.gateway_receipt(')),
+    ('crates/mako-runtime/src/gateway/numbered.rs', (
+        'let permit = sessions.admit_session()?', 'let ticket = sessions.reserve(',
+        '(!read && ticket.was_read)', 'core::Gateway::numbered(intent, group)',
+        'self.local(worker, lane, &request, Some(id.token))', 'permit.check()?',
+        'if read { ticket.finish_read()?; return Ok(result); }', 'sessions.respond(')),
+    ('crates/mako-runtime/src/gateway_protocol.rs', (
+        'kind != core::GET || self.sequencer.pending_effect() || self.regroup',
+        'if self.session == 0 && matches!(error.code, ErrorCode::Transport | ErrorCode::Busy)',
+        'self.remaining(&attempt).is_ok_and(|left| left > delay)', 'attempt.endpoint = None',
+        'self.sequencer.abandon_read()')),
+    ('crates/mako-runtime/src/client.rs', (
+        'fn check_scan_fence(&self)', 'if self.fenced && self.last_read',
+        'self.check_scan_fence()?; let deadline = Instant::now().checked_add(self.timeout)',
+        '.begin_inner(store.clone(), worker, None, Some(deadline))',
+        'tx.scan(target, bounds.0.clone(), bounds.1.clone(), reverse, limit)?; tx.commit()?',
+        'self.check_scan_fence()?; let error = read_error(error)',
+        'deadline.saturating_duration_since(Instant::now()) <= delay')),
+    ('crates/mako-runtime/src/receiver.rs', (
+        'fn deliver(&self, endpoint: &str, message: Message, timeout: Duration)',
+        'let timeout = self.remaining(timeout)', 'impl Transport for LocalTransport',
+        'if self.deadline.is_some() && matches!(&message, Message::Participant(r) if matches!(r.action, Action::Abort))',
+        'let reply = self.deliver(endpoint, message.clone(), timeout)',
+        'if matches!(e.code, ErrorCode::Transport | ErrorCode::Closed)) || self.remaining(timeout).is_zero()',
+        'return reply; } } self.deliver(endpoint, message, timeout)')),
+    ('crates/mako-runtime/src/client/session.rs', (
+        'sessions.reserve(id, state.ack, Kind::Client, term)',
+        'sessions.reserve_body(id, state.ack, Kind::Client, term)',
+        'if !self.handoff && self.pin.needs_prefix', '.ensure_sealable(&self.pin)?')),
+    ('crates/mako-runtime/src/client.rs', (
+        'let first_write = !self.wrote', 'if first_write {', 'ticket.before_write(&this.store)?',
+        'this.remotes.stage(target.owner, target.log_id, mutation, key, value)')),
+    ('crates/sto-core/src/protocol/sessions.rs', (
+        'read.ack = read.ack.max(self.live.ack)', 'read.numbers.pop_first()',
+        'read.numbers.insert(self.id.attempt)')),
+    ('crates/sto-core/src/protocol/sessions.rs', (
+        'let ack = ack.max(prefix)', 'book.acknowledge(entries, id.session(), id.attempt, ack, 0, was_read)?',
+        'leases.crosses_participant(id.incarnation, live.ack)', 'policy::compatible(',
+        'needs_prefix: kind == Kind::Client && !policy::sealable(')),
+]
+
+for adapter, steps in CHECKPOINT_STEPS + READ_STEPS:
     ADAPTERS.setdefault(adapter, []).extend(steps)
 
 
 def audit_checkpoint_order():
-    for name, steps in CHECKPOINT_STEPS:
+    for name, steps in CHECKPOINT_STEPS + READ_STEPS:
         code = re.sub(r'\s+', '', host.core_code((ROOT/name).read_text()))
         sites = [re.sub(r'\s+', '', step) for step in steps]
 
@@ -758,7 +837,15 @@ CONTROLS = [
      '&& #[trigger] h[t].reads[r].region.contains(key) ==>\n        read_contract(h, t, h[t].reads[r], key)',
      '&& #[trigger] h[t].reads[r].region.contains(key) && (h[t].reads[r].observed)(key) is Some ==>\n        read_contract(h, t, h[t].reads[r], key)',
      'occ', 'earlier_barrier_installed_before_read'),
-    ('driver skips a write-lock effect', 'driver.rs', 'if !effects.lock(member) {', 'if false {', 'driver', 'coordinate'),
+    ('driver skips a write-lock effect', 'driver.rs', 'if !effects.lock(member) {', 'if false {', 'driver', 'lock_all'),
+    ('driver bypasses write lock barrier', 'driver.rs', '!lock_all(effects, count) || !effects.register()', '!effects.register()', 'driver', 'coordinate'),
+    ('driver skips a read lock barrier', 'driver.rs', '!lock_all(effects, count) || !effects.read_time()', '!effects.read_time()', 'driver', 'read_only'),
+    ('driver skips read time', 'driver.rs', '|| !effects.read_time()', '|| false', 'driver', 'read_only'),
+    ('driver skips final read validation', 'driver.rs', 'if !effects.validate_read(member) {', 'if false {', 'driver', 'read_only'),
+    ('driver skips cleanup after failed validation', 'driver.rs', 'if !effects.validate_read(member) {\n            cleanup(effects, count);', 'if !effects.validate_read(member) {', 'driver', 'read_only'),
+    ('driver drops a conditional write result', 'driver.rs', '{ !wrote && !save_result }', '{ !wrote }', 'driver', 'may_read_only'),
+    ('driver treats a write as a read', 'driver.rs', '{ !wrote && !save_result }', '{ !save_result }', 'driver', 'may_read_only'),
+    ('participant validates an unlocked read', 'two_phase.rs', '{ matches!(phase, Phase::Locked) && !historical && !wrote }', '{ !historical && !wrote }', 'two_phase', 'may_validate_read'),
     ('driver skips prepare effects', 'driver.rs', 'let prepared = effects.prepare(member);', 'let prepared = true;', 'driver', 'coordinate'),
     ('driver proposes Commit after a No vote', 'driver.rs', 'let proposed = if all_yes { Decision::Commit } else { Decision::Abort };', 'let proposed = Decision::Commit;', 'driver', 'coordinate'),
     ('driver aborts after an unknown decision', 'driver.rs', 'if matches!(saved, Decision::Pending) { return RunResult::DecisionUnknown; }', 'if matches!(saved, Decision::Pending) { cleanup(effects, count); return RunResult::DecisionUnknown; }', 'driver', 'coordinate'),

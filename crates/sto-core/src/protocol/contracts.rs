@@ -268,11 +268,21 @@ pub trait CommitLog: crate::protocol::journal::Journal {
     fn admit(&self) -> Result<Box<dyn CommitPermit>> {
         Ok(Box::new(()))
     }
+    /// Standalone scans share one deadline across attempts. A backend with
+    /// blocking authority checks must limit that wait to the remaining time.
+    fn admit_until(&self, _deadline: Instant) -> Result<Box<dyn CommitPermit>> {
+        self.admit()
+    }
     /// Return success only after the configured durability contract is met.
     /// A failure occurs after local installation and therefore fences the lane.
     fn append(&self, bytes: &[u8], commit_time: CommitTime) -> Result<()>;
 }
 pub trait CommitPermit: Send + Sync {
+    /// A current read must pass the time fences normally checked at the
+    /// first vote. Volatile logs have no retained or closed history.
+    fn check_read_time(&self, _at: crate::clock::MakoTimestamp) -> Result<()> {
+        self.check()
+    }
     /// Establish that a sharded read cannot race a first vote through this
     /// HLC. This needs the same authority and application gate as admission.
     fn close_history(&self, _at: crate::clock::MakoTimestamp) -> Result<()> {

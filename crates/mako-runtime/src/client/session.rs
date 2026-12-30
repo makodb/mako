@@ -86,6 +86,7 @@ impl ClientSession {
         store: &Arc<Store>,
         term: u64,
         stream: Stream,
+        handoff: bool,
     ) -> Result<(journal::TransactionId, Reservation)> {
         // A new transaction has not started, so an expired session is no
         // reason to fail it. Only its successor has to be opened. More than one
@@ -111,7 +112,12 @@ impl ClientSession {
                 })?,
                 token: state.session.token,
             };
-            let pin = match sessions.reserve(id, state.ack, Kind::Client, term) {
+            let reservation = if handoff {
+                sessions.reserve(id, state.ack, Kind::Client, term)
+            } else {
+                sessions.reserve_body(id, state.ack, Kind::Client, term)
+            };
+            let pin = match reservation {
                 Err(e) if e.code == ErrorCode::SessionExpired => {
                     // Saved attempts keep their original identities, and only
                     // asking about one of those reports the expiry.
@@ -147,6 +153,21 @@ pub(super) struct Ticket {
     handoff: bool,
 }
 impl Ticket {
+    pub(super) fn before_write(&self, store: &Store) -> Result<()> {
+        if !self.handoff && self.pin.needs_prefix {
+            store
+                .log
+                .sessions()
+                .expect("numbered client")
+                .ensure_sealable(&self.pin)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_read(&self) -> Result<()> {
+        self.pin.finish_read()
+    }
+
     /// `known` once nothing of this number can still reach the log.
     pub(super) fn finish(self, known: bool, started: bool) {
         drop(self.pin);
@@ -202,8 +223,14 @@ impl Client {
         if let (Some(log), Allocation::Local(session) | Allocation::Handoff(session)) =
             (store.log.sessions(), &self.allocation)
         {
-            let (id, pin) =
-                session.take(log, store, protection.authority().unwrap_or(0), self.stream)?;
+            let handoff = matches!(self.allocation, Allocation::Handoff(_));
+            let (id, pin) = session.take(
+                log,
+                store,
+                protection.authority().unwrap_or(0),
+                self.stream,
+                handoff,
+            )?;
             self.incarnation = id.incarnation;
             self.attempt = id.attempt;
             self.token = id.token;
@@ -211,7 +238,7 @@ impl Client {
                 pin,
                 id,
                 sender: session.clone(),
-                handoff: matches!(self.allocation, Allocation::Handoff(_)),
+                handoff,
             }));
         }
         self.attempt = self

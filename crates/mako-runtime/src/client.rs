@@ -1,14 +1,20 @@
 //! Distributed OCC coordinator over service-owned participants.
 use crate::{
+    gateway_protocol::read_error,
     rpc::Network,
     storage::{Protection, Store},
     wire::*,
 };
 use mako_storage_api as sto;
-use std::{collections::BTreeMap, io::Read, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use sto_core::clock::MakoTimestamp;
 use sto_core::protocol::{
-    commit::{self, Effects},
+    commit::{self, Effects, ReadEffects},
     journal::{self, Outcome, Record},
     remote::Remotes,
 };
@@ -28,6 +34,9 @@ pub struct Client {
     term: u32,
     timeout: Duration,
     fenced: bool,
+    // A new leader cannot infer this from an absent registration. Remember
+    // the kind of the last attempt, never its value or outcome.
+    last_read: bool,
     allocation: session::Allocation,
 }
 impl Client {
@@ -61,6 +70,7 @@ impl Client {
             term,
             timeout,
             fenced: false,
+            last_read: false,
             allocation: session::Allocation::Local(ClientSession::default()),
         })
     }
@@ -77,6 +87,16 @@ impl Client {
     pub fn is_fenced(&self) -> bool {
         self.fenced
     }
+
+    fn check_fence(&self) -> Result<()> {
+        if self.fenced {
+            return Err(Error::new(
+                ErrorCode::Unknown,
+                "client has an unresolved outcome or remote cleanup",
+            ));
+        }
+        Ok(())
+    }
     pub fn set_replicas(&mut self, owner: u32, mut replicas: ReplicaSet) -> Result<()> {
         replicas.normalize()?;
         self.replicas.insert(owner, replicas);
@@ -84,13 +104,28 @@ impl Client {
     }
     /// Resolve the saved attempt without executing its body again. An available
     /// authority can choose Abort only while Pending; a saved Commit is
-    /// completed at every participant. The number of a session which never
-    /// reached the log becomes an Abort. Without a session it remains Unknown.
+    /// completed at every participant. A missing write registration can be
+    /// sealed as Abort for a session. An unsaved read must be repeated.
     pub fn resolve(&mut self, store: Arc<Store>, id: journal::TransactionId) -> Result<Outcome> {
         if id.coordinator != store.owner || id != self.last_attempt_id() {
             return Err(Error::new(
                 ErrorCode::Invalid,
                 "transaction does not identify this client's last attempt",
+            ));
+        }
+        if self.last_read {
+            // Preserve the session refusals, but never seal a read. Even
+            // after failover a status question must not create a decision.
+            if let Some(sessions) = store
+                .log
+                .sessions()
+                .filter(|_| sto_core::protocol::sessions::numbered(id.incarnation))
+            {
+                sessions.never_began(id, false).map_err(read_error)?;
+            }
+            return Err(Error::new(
+                ErrorCode::Transport,
+                "read not saved, try again",
             ));
         }
         let outcome =
@@ -113,7 +148,7 @@ impl Client {
         store: Arc<Store>,
         worker: &'worker mut sto::Worker,
     ) -> Result<Transaction<'a, 'worker>> {
-        self.begin_inner(store, worker, None)
+        self.begin_inner(store, worker, None, None)
     }
 
     /// Start an attempt known to be read-only. The first participant
@@ -124,7 +159,7 @@ impl Client {
         worker: &'worker mut sto::Worker,
         lease: Arc<crate::history::SnapshotLease>,
     ) -> Result<Transaction<'a, 'worker>> {
-        self.begin_inner(store, worker, Some(lease))
+        self.begin_inner(store, worker, Some(lease), None)
     }
 
     fn begin_inner<'a, 'worker>(
@@ -132,13 +167,9 @@ impl Client {
         store: Arc<Store>,
         worker: &'worker mut sto::Worker,
         lease: Option<Arc<crate::history::SnapshotLease>>,
+        scan_deadline: Option<Instant>,
     ) -> Result<Transaction<'a, 'worker>> {
-        if self.fenced {
-            return Err(Error::new(
-                ErrorCode::Unknown,
-                "client has an unresolved outcome or remote cleanup",
-            ));
-        }
+        self.check_fence()?;
         if store.owner != self.stream.node {
             return Err(Error::new(
                 ErrorCode::Invalid,
@@ -151,7 +182,15 @@ impl Client {
                 "worker belongs to another database",
             ));
         }
-        let protection = store.protect_coordinator()?;
+        let timeout = if scan_deadline.is_some() {
+            (self.timeout / 2).max(Duration::from_nanos(1))
+        } else {
+            self.timeout
+        };
+        let protection = match scan_deadline {
+            Some(end) => store.protect_coordinator_until(end.min(Instant::now() + timeout))?,
+            None => store.protect_coordinator()?,
+        };
         let service = crate::receiver::ParticipantService::for_store(&store, self.network.clone())?;
         let endpoint = service.endpoint(&store)?;
         let transport = Arc::new(crate::receiver::LocalTransport {
@@ -159,6 +198,7 @@ impl Client {
             network: self.network.clone(),
             endpoint: endpoint.clone(),
             owner: store.owner,
+            deadline: scan_deadline,
         });
         let registry = store.membership.get().map(|m| m.snapshot());
         let mut endpoints = registry
@@ -185,6 +225,8 @@ impl Client {
         };
         endpoints.insert(store.owner, endpoint);
         let ticket = self.take_number(&store, &protection)?;
+        // Only a standalone scan is known to be a read before the body.
+        self.last_read = scan_deadline.is_some();
         let mut remotes = Remotes::new(
             transport,
             Arc::new(endpoints),
@@ -197,7 +239,7 @@ impl Client {
                 term: self.term,
             },
             store.log.clone(),
-            self.timeout,
+            timeout,
         )
         .with_token(self.token);
         // Logged stores start historical participants with SnapshotBegin.
@@ -219,9 +261,11 @@ impl Client {
             store,
             protection: Some(protection),
             client_fenced: &mut self.fenced,
+            client_last_read: &mut self.last_read,
             ticket,
             failed: None,
             receipt: None,
+            handoff: matches!(self.allocation, session::Allocation::Handoff(_)),
             retain_snapshot: false,
             read_snapshot: None,
             wrote: false,
@@ -234,6 +278,62 @@ impl Client {
         }
         Ok(attempt)
     }
+
+    fn check_scan_fence(&self) -> Result<()> {
+        if self.fenced && self.last_read {
+            return Err(Error::new(
+                ErrorCode::Transport,
+                "read cleanup unconfirmed, try again on a new stream",
+            ));
+        }
+        // A previously unresolved write still needs its original resolution.
+        self.check_fence()
+    }
+
+    /// A standalone scan may restart from the original bounds on transport
+    /// loss. Transaction::scan never retries part of a larger body.
+    pub fn scan(
+        &mut self,
+        store: Arc<Store>,
+        worker: &mut sto::Worker,
+        target: &Target,
+        bounds: (Bound, Bound),
+        reverse: bool,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.check_scan_fence()?;
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "scan deadline overflow"))?;
+        let mut delay = Duration::from_millis(1);
+        loop {
+            if Instant::now() >= deadline {
+                return Err(Error::new(
+                    ErrorCode::Transport,
+                    "scan timed out, try again",
+                ));
+            }
+            let result = self
+                .begin_inner(store.clone(), worker, None, Some(deadline))
+                .and_then(|mut tx| {
+                    let rows =
+                        tx.scan(target, bounds.0.clone(), bounds.1.clone(), reverse, limit)?;
+                    tx.commit()?;
+                    Ok(rows)
+                });
+            let Err(error) = result else { return result };
+            self.check_scan_fence()?;
+            let error = read_error(error);
+            if !matches!(error.code, ErrorCode::Transport | ErrorCode::Busy)
+                || deadline.saturating_duration_since(Instant::now()) <= delay
+            {
+                return Err(error);
+            }
+            std::thread::sleep(delay);
+            delay = (delay * 2).min(Duration::from_millis(25));
+        }
+    }
+
     /// A body error runs cleanup before returning. Unknown outcomes and failed
     /// cleanup fence this stream; callers cannot retry it.
     pub fn run<T>(
@@ -249,8 +349,15 @@ impl Client {
                 Ok(value)
             }
             Err(error) => {
-                transaction.abort()?;
-                Err(error)
+                let interrupted_read = transaction.failed.is_some()
+                    && transaction.read_snapshot.is_none()
+                    && transaction.read_only();
+                let error = transaction.abort().err().unwrap_or(error);
+                Err(if interrupted_read {
+                    read_error(error)
+                } else {
+                    error
+                })
             }
         }
     }
@@ -268,9 +375,9 @@ pub fn resolve_transaction(
     resolve(network, store, id, timeout, false)
 }
 
-/// Like `resolve_transaction`, for a caller which knows that a transaction took
-/// this number and that its body has ended. A numbered transaction without a
-/// registration is then closed through the log, so the answer is always final.
+/// Like `resolve_transaction`, for a caller which knows that a recoverable
+/// transaction took this number and its body has ended. A missing registration
+/// is closed through the log. Never use this to look up a quiet read.
 pub fn resolve_issued(
     network: Arc<Network>,
     store: Arc<Store>,
@@ -325,6 +432,7 @@ fn resolve(
         network: network.clone(),
         endpoint: endpoint.clone(),
         owner: store.owner,
+        deadline: None,
     };
     let mut failure = None;
     for member in &transaction.members {
@@ -397,10 +505,13 @@ pub struct Transaction<'client, 'worker> {
     store: Arc<Store>,
     protection: Option<Protection>,
     client_fenced: &'client mut bool,
+    client_last_read: &'client mut bool,
     ticket: Option<session::Ticket>,
     // A failed operation cannot be ignored to publish a partial transaction.
     failed: Option<Error>,
     receipt: Option<GatewayReceipt>,
+    // An outer API can promise resolution by ID even for an empty write set.
+    handoff: bool,
     retain_snapshot: bool,
     read_snapshot: Option<Arc<crate::history::SnapshotLease>>,
     wrote: bool,
@@ -675,11 +786,16 @@ impl Transaction<'_, '_> {
     }
 
     fn attempt<T>(&mut self, operation: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        self.with_protection(|this| {
+        let result = self.with_protection(|this| {
             let result = operation(this)?;
             this.check_read_snapshot()?;
             Ok(result)
-        })
+        });
+        if self.read_snapshot.is_none() && self.read_only() {
+            result.map_err(read_error)
+        } else {
+            result
+        }
     }
 
     fn with_protection<T>(&mut self, operation: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
@@ -754,8 +870,14 @@ impl Transaction<'_, '_> {
                 "snapshot attempt is read-only",
             ));
         }
+        let first_write = !self.wrote;
         self.wrote = true;
         self.attempt(|this| {
+            if first_write {
+                if let Some(ticket) = &this.ticket {
+                    ticket.before_write(&this.store)?;
+                }
+            }
             if key.len() > MAX_KEY || value.len() > MAX_VALUE {
                 return Err(Error::new(
                     ErrorCode::Capacity,
@@ -804,6 +926,13 @@ impl Transaction<'_, '_> {
             }
         })
     }
+    fn read_only(&self) -> bool {
+        sto_core::protocol::verified::driver::may_read_only(
+            self.wrote,
+            self.handoff || self.receipt.is_some(),
+        )
+    }
+
     pub fn commit(mut self) -> Result<()> {
         if self.read_snapshot.is_some() {
             self.abort()?;
@@ -815,13 +944,14 @@ impl Transaction<'_, '_> {
         if let Err(error) = self.protection.as_ref().expect("transaction epoch").check() {
             self.failed.get_or_insert(error);
         }
+        let read_only = self.read_only();
+        *self.client_last_read = read_only;
         if let Some(error) = self.failed.take() {
-            self.abort_inner()?;
-            return Err(error);
+            let error = self.abort_inner().err().unwrap_or(error);
+            return Err(if read_only { read_error(error) } else { error });
         }
         self.finished = true;
-        // Until there is a definite answer below, and after a panic, only the
-        // log knows how this attempt ends.
+        // Keep the stream fenced through protocol execution and cleanup.
         *self.client_fenced = true;
         let owners = self.remotes.owners();
         let mut effects = NativeEffects {
@@ -833,6 +963,31 @@ impl Transaction<'_, '_> {
             receipt: self.receipt.take(),
             registered: false,
         };
+        if read_only {
+            match commit::read_only(&mut effects) {
+                Err(commit::ReadFailure::Cleanup(error)) => {
+                    self.fence_after_failure(false);
+                    return Err(Error::new(
+                        ErrorCode::Transport,
+                        format!("read cleanup unconfirmed ({}), try again", error.message),
+                    ));
+                }
+                Err(commit::ReadFailure::Validation(error)) => {
+                    *self.client_fenced = false;
+                    return Err(read_error(error));
+                }
+                Ok(()) => *self.client_fenced = false,
+            }
+            self.protection
+                .as_ref()
+                .expect("transaction epoch")
+                .check()
+                .map_err(read_error)?;
+            if let Some(ticket) = &self.ticket {
+                ticket.finish_read().map_err(read_error)?;
+            }
+            return Ok(());
+        }
         let result = match commit::coordinate(&mut effects) {
             Ok(completion) if completion.outcome == Outcome::Commit && completion.acknowledged => {
                 Ok(())
@@ -885,6 +1040,9 @@ impl Transaction<'_, '_> {
         if self.finished {
             return Ok(());
         }
+        if self.failed.is_some() && self.read_snapshot.is_none() && self.read_only() {
+            *self.client_last_read = true;
+        }
         self.finished = true;
         self.remotes.abort().map_err(|error| {
             self.fence_after_failure(false);
@@ -919,6 +1077,44 @@ struct NativeEffects<'a> {
     receipt: Option<GatewayReceipt>,
     registered: bool,
 }
+impl ReadEffects for NativeEffects<'_> {
+    fn descriptor(&self) -> Result<journal::Transaction> {
+        use sto_core::clock::distributed::{CommitTime, DistributedTerm};
+        let origin = self
+            .store
+            .owner
+            .checked_add(1)
+            .ok_or_else(|| Error::new(ErrorCode::Capacity, "timestamp origin exhausted"))?;
+        let timestamp = self
+            .proposal
+            .with_origin(origin)
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "invalid timestamp origin"))?;
+        let term = DistributedTerm::new(self.remotes.identity().term)
+            .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
+        let transaction = journal::Transaction {
+            version: journal::VERSION,
+            id: self.remotes.transaction_id(),
+            commit_time: CommitTime::new(timestamp, term),
+            durable: self.durable.expect("locked membership"),
+            members: self.remotes.members(),
+        };
+        transaction.validate()?;
+        Ok(transaction)
+    }
+    fn validate_read(&mut self, member: usize, transaction: &journal::Transaction) -> Result<()> {
+        match self.remotes.transaction_call(
+            self.owners[member],
+            TransactionAction::ValidateRead(transaction.clone()),
+        )? {
+            TransactionValue::ReadValidated => Ok(()),
+            _ => Err(Error::new(
+                ErrorCode::Transport,
+                "missing participant read validation",
+            )),
+        }
+    }
+}
+
 impl Effects for NativeEffects<'_> {
     fn participants(&self) -> usize {
         self.owners.len()
@@ -955,26 +1151,7 @@ impl Effects for NativeEffects<'_> {
         }
     }
     fn register(&mut self) -> Result<journal::Transaction> {
-        use sto_core::clock::distributed::{CommitTime, DistributedTerm};
-        let origin = self
-            .store
-            .owner
-            .checked_add(1)
-            .ok_or_else(|| Error::new(ErrorCode::Capacity, "timestamp origin exhausted"))?;
-        let timestamp = self
-            .proposal
-            .with_origin(origin)
-            .ok_or_else(|| Error::new(ErrorCode::Invalid, "invalid timestamp origin"))?;
-        let term = DistributedTerm::new(self.remotes.identity().term)
-            .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
-        let transaction = journal::Transaction {
-            version: journal::VERSION,
-            id: self.remotes.transaction_id(),
-            commit_time: CommitTime::new(timestamp, term),
-            durable: self.durable.expect("locked membership"),
-            members: self.remotes.members(),
-        };
-        transaction.validate()?;
+        let transaction = self.descriptor()?;
         self.store
             .journal
             .apply(&Record::Begin(transaction.clone()))?;
