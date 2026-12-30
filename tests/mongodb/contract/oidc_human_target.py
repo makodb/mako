@@ -8,6 +8,7 @@ import socket
 import struct
 import warnings
 
+from ports import listener as reserve_listener
 import bsoncodec
 import loss
 from mongo80 import oidc, oidc_human as model
@@ -100,8 +101,7 @@ def callbacks(req, sample):
 class Peer:
     def __init__(self, stack, port, req, sample):
         self.stack, self.req, self.sample = stack, req, sample
-        self.listener = stack.enter_context(socket.socket())
-        self.listener.bind(("127.0.0.1", 0))
+        self.listener = stack.enter_context(reserve_listener())
         self.listener.listen(4)
         self.controller = stack.enter_context(wire.connect(port))
         self.server = stack.enter_context(wire.connect(port))

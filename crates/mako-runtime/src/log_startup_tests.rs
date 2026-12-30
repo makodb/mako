@@ -63,7 +63,7 @@ fn pending_async_creation_resumes_with_create_disabled() {
         RunningNode::start(serde_json::from_value(serde_json::json!({
             "engine": {"kind":"rocksdb", "directory":root.join("data"), "history":{"window":window}},
             "persistence": {"directory":root, "create":create, "sync_writes":false},
-            "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+            "owner":0, "nodes":1, "listen":mako_test_ports::address(),
             "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
         })).unwrap())
     };
@@ -147,7 +147,7 @@ fn pending_async_creation_resumes_with_create_disabled() {
 #[test]
 fn failed_replica_start_releases_leases_with_retained_store() {
     let dir = tempfile::tempdir().unwrap();
-    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = mako_test_ports::listener();
     let address = socket.local_addr().unwrap().to_string();
     let config = raft_host::Config {
         group: 37,
@@ -252,7 +252,7 @@ fn gateway_worker_failure_returns_and_releases_membership_thread() {
         let error = RunningShard::start_with_gateway(
             store,
             Arc::new(Network::default()),
-            "127.0.0.1:0",
+            &mako_test_ports::address(),
             1,
             1,
             4,
@@ -453,7 +453,7 @@ fn volatile_storage_and_async_logging_are_distinct_at_creation() {
     let open = |root: &Path, volatile: bool| {
         let mut cfg: Config = serde_json::from_value(serde_json::json!({
             "engine":{"kind":"rocksdb","directory":root.join("data")},
-            "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+            "owner":0, "nodes":1, "listen":mako_test_ports::address(),
             "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
             "volatile":volatile
         }))
@@ -549,7 +549,7 @@ fn losing_creator_cannot_reopen_a_finished_but_empty_learner() {
     let local = learner(root);
     let mut cfg: Config = serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":root.join("data")},
-        "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+        "owner":0, "nodes":1, "listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
         "replication":{"directory":root,"create":true,"group":91,"id":2,
             "listen":local.listen,"address":local.address,
@@ -589,7 +589,7 @@ fn losing_creator_inspects_the_winners_generation_under_lock() {
     let root = dir.path();
     let mut cfg: Config = serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":root.join("data")},
-        "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+        "owner":0, "nodes":1, "listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
         "persistence":{"directory":root.join("a"),"create":true}
     }))
@@ -688,9 +688,9 @@ fn fail_second_listener(accelerated: bool) {
     };
     const WAIT: Duration = Duration::from_secs(20);
     let dir = tempfile::tempdir().unwrap();
-    let raft = TcpListener::bind("127.0.0.1:0").unwrap();
+    let raft = mako_test_ports::listener();
     let address = raft.local_addr().unwrap().to_string();
-    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let occupied = mako_test_ports::listener();
     let endpoint = occupied.local_addr().unwrap().to_string();
     let mut retry: Config = serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":dir.path().join("data"), "masstree":accelerated},
@@ -795,7 +795,7 @@ fn failed_listener_cannot_start_cleanup_before_serving() {
     };
     let (position, clock) = {
         let node =
-            RunningNode::start(config(true, "127.0.0.1:0", wire::HistoryWindow::KeepAll)).unwrap();
+            RunningNode::start(config(true, &mako_test_ports::address(), wire::HistoryWindow::KeepAll)).unwrap();
         let mut worker = node.store.database.worker().unwrap();
         crate::client::Client::new(
             node.network.clone(),
@@ -822,7 +822,7 @@ fn failed_listener_cannot_start_cleanup_before_serving() {
         (data.position().unwrap(), data.history_clock().unwrap())
     };
     assert!(!clock.is_zero());
-    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let occupied = mako_test_ports::listener();
     let address = occupied.local_addr().unwrap().to_string();
     let retry = config(false, &address, wire::HistoryWindow::Seconds(0));
     BEFORE_LISTENER.set(Some(Box::new(move |store| {
@@ -867,7 +867,7 @@ fn open_shard(root: &Path) -> crate::node::RunningNode {
     crate::node::RunningNode::start(serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":root.join("data"),"history":{"window":"keep_all"}},
         "persistence":{"directory":root,"create":true,"sync_writes":true},
-        "owner":0,"nodes":2,"listen":"127.0.0.1:0",
+        "owner":0,"nodes":2,"listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
     })).unwrap()).unwrap()
 }
@@ -1017,7 +1017,7 @@ fn failed_timer_start_releases_the_listener_and_both_leases() {
     use crate::node::{Config, RunningNode};
 
     let dir = tempfile::tempdir().unwrap();
-    let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let address = mako_test_ports::socket_addr();
     let config = |create| -> Config {
         serde_json::from_value(serde_json::json!({
             "engine":{"kind":"rocksdb","directory":dir.path().join("data")},
@@ -1052,7 +1052,7 @@ fn group_expiry_failure_leaves_a_complete_publication_and_releases_all_members()
             id,
             config: serde_json::from_value(serde_json::json!({
                 "engine":{"kind":"rocksdb","directory":root.join(format!("databases/{id}"))},
-                "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+                "owner":0, "nodes":1, "listen":mako_test_ports::address(),
                 "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
                 "persistence":{"directory":root,"create":create}
             }))
@@ -1091,7 +1091,7 @@ fn failed_listener_waits_for_masstree_replay() {
 }
 
 fn learner(root: &Path) -> raft_host::Config {
-    let [local, voter] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [local, voter] = [(); 2].map(|_| mako_test_ports::listener());
     let listen = local.local_addr().unwrap().to_string();
     raft_host::Config {
         group: 91,
@@ -1423,7 +1423,7 @@ fn populated_volatile_store_stays_out_of_async_learner_bootstrap() {
     let root = dir.path();
     let mut cfg: Config = serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":root.join("data")},
-        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "owner":0,"nodes":1,"listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
         "initial":[{"table":1,"key":[1],"value":[2]}],"volatile":true
     }))
@@ -1527,7 +1527,7 @@ fn unknown_and_oversized_stored_table_ids_are_damage() {
             crate::node::RunningNode::start(serde_json::from_value(serde_json::json!({
             "engine": {"kind":"rocksdb", "directory":path},
             "persistence": {"directory":dir.path(), "create":create, "sync_writes":true},
-            "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+            "owner":0, "nodes":1, "listen":mako_test_ports::address(),
             "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
         })).unwrap())
         };
@@ -1559,7 +1559,7 @@ fn losing_creator_cannot_claim_a_member_of_a_new_group() {
     let config = |root: &Path| -> Config {
         serde_json::from_value(serde_json::json!({
             "engine":{"kind":"rocksdb","directory":root.join("databases/11")},
-            "owner":0, "nodes":1, "listen":"127.0.0.1:0",
+            "owner":0, "nodes":1, "listen":mako_test_ports::address(),
             "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}],
             "persistence":{"directory":root,"create":true}
         }))

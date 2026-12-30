@@ -18,7 +18,6 @@ use mako_rocksdb::{
 };
 use std::{
     fs,
-    net::TcpListener,
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -760,16 +759,11 @@ fn recover_two_dirty_cloud_databases_from_their_original_group_journal() {
 }
 
 fn peers() -> Vec<ReplicaPeer> {
-    let sockets: Vec<_> = (0..6)
-        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    sockets
-        .chunks_exact(2)
-        .enumerate()
-        .map(|(i, pair)| ReplicaPeer {
-            id: (i + 1) as u16,
-            raft_address: pair[0].local_addr().unwrap().to_string(),
-            transaction_address: pair[1].local_addr().unwrap().to_string(),
+    (1..=3)
+        .map(|id| ReplicaPeer {
+            id,
+            raft_address: mako_test_ports::address(),
+            transaction_address: mako_test_ports::address(),
         })
         .collect()
 }

@@ -10,7 +10,6 @@ use mako_runtime::{
 };
 use std::{
     fs,
-    net::TcpListener,
     path::Path,
     time::{Duration, Instant},
 };
@@ -37,7 +36,7 @@ fn config(root: &Path, peers: &[ReplicaPeer], i: usize, create: bool, masstree: 
             "directory":directory,"group":GROUP,"id":peers[i].id,"listen":peers[i].address,
             "peers":peers,"create":create,"sync_writes":true
         },
-        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "owner":0,"nodes":1,"listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
     }))
     .unwrap()
@@ -96,19 +95,13 @@ fn transfer(masstree: bool, cloud_journal: bool) {
     if cloud_journal {
         flags.extend(["--journal-s3-sim", &spec]);
     }
-    let sockets: Vec<_> = (0..3)
-        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    let peers: Vec<_> = sockets
-        .iter()
-        .enumerate()
-        .map(|(i, s)| ReplicaPeer {
-            id: i as u16 + 1,
-            address: s.local_addr().unwrap().to_string(),
+    let peers: Vec<_> = (1..=3)
+        .map(|id| ReplicaPeer {
+            id,
+            address: mako_test_ports::address(),
             endpoint: String::new(),
         })
         .collect();
-    drop(sockets);
     let start = |i, create| {
         Process::spawn_with_args(config(root, &peers, i, create, masstree), &[], &flags)
     };

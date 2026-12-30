@@ -21,6 +21,7 @@ serde_json = "1"
 srpc = { path = "../../src/srpc" }
 
 [dev-dependencies]
+mako-test-ports = { path = "../mako-test-ports" }
 tempfile = "3"
 
 [[bin]]

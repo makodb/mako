@@ -3,6 +3,7 @@
 from contextlib import ExitStack, contextmanager
 from io import BytesIO
 
+from ports import listener as reserve_listener
 import bsoncodec
 import map_observer
 import pool_target
@@ -351,7 +352,6 @@ def vectors(collection, req, listener):
 
 def plain_validation(port, req):
     import select
-    import socket
     from pymongo import MongoClient
     from pymongo.errors import ConfigurationError
     from mongo80 import plain_validation as model
@@ -361,8 +361,7 @@ def plain_validation(port, req):
     control = {k: v.replace("\0", "") for k, v in options.items()}
     # A passive loopback listener can detect a connect but cannot complete
     # a handshake or accept any authentication exchange.
-    with socket.socket() as sink:
-        sink.bind(("127.0.0.1", 0))
+    with reserve_listener() as sink:
         sink.listen(1)
         endpoint = sink.getsockname()
         with MongoClient(*endpoint, connect=False, **control):

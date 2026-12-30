@@ -5,7 +5,7 @@ Mako Correctness Tests - Task 1: Basic Key-Value Operations
 Tests 1.1-1.7: Single key put/get, overwrite, delete, non-existent key,
 large values, key boundary conditions, and bulk write/read.
 
-Uses the Redis-compatible makoCon server on port 6380.
+Uses the Redis-compatible server started by server_manager.
 """
 
 import sys

@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 import selectors
-import socket
+from contract import ports
 import subprocess
 import tempfile
 import time
@@ -893,7 +893,7 @@ def wait_ready(address, child):
 
 @contextmanager
 def mako_server(binary, data, log, *, include_child=False):
-    with process([str(binary), "--dbpath", str(data), "--bind", "127.0.0.1:0"],
+    with process([str(binary), "--dbpath", str(data), "--bind", ports.address()],
                  stdout=subprocess.PIPE, stderr=log, text=True) as child:
         with selectors.DefaultSelector() as selector:
             selector.register(child.stdout, selectors.EVENT_READ)
@@ -1687,12 +1687,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mongodb-compat-") as temporary:
         data = Path(temporary) / "reference"
         data.mkdir()
-        with socket.socket() as reservation:
-            reservation.bind(("127.0.0.1", 0))
-            port = reservation.getsockname()[1]
+        port = ports.available_port()
         with (results / "reference.log").open("w") as reference_log, (results / "mako.log").open("w") as mako_log:
             with process([paths["mongod"], "--dbpath", str(data), "--bind_ip", "127.0.0.1", "--port", str(port), "--nounixsocket"], stdout=reference_log, stderr=subprocess.STDOUT) as reference:
-                with process([str(target / "debug/mako-mongodb"), "--bind", "127.0.0.1:0", "--dbpath", str(Path(temporary) / "mako")], stdout=subprocess.PIPE, stderr=mako_log, text=True) as mako:
+                with process([str(target / "debug/mako-mongodb"), "--bind", ports.address(), "--dbpath", str(Path(temporary) / "mako")], stdout=subprocess.PIPE, stderr=mako_log, text=True) as mako:
                     with selectors.DefaultSelector() as selector:
                         selector.register(mako.stdout, selectors.EVENT_READ)
                         if not selector.select(timeout=30):

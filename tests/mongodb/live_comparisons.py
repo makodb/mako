@@ -5,7 +5,7 @@ from multiprocessing import get_context
 import os
 from pathlib import Path
 import shutil
-import socket
+from contract import ports
 import subprocess
 import tempfile
 import time
@@ -122,9 +122,7 @@ def compare_group(suites, results, part=None, identity=None):
     with tempfile.TemporaryDirectory(prefix="mongodb-compare-") as temporary:
         data = Path(temporary) / "mongo"
         data.mkdir()
-        with socket.socket() as reservation:
-            reservation.bind(("127.0.0.1", 0))
-            port = reservation.getsockname()[1]
+        port = ports.available_port()
         reference = f"127.0.0.1:{port}"
         with (results / "mongo.log").open("w") as reference_log, (results / "mako.log").open("w") as mako_log:
             with process([paths["mongod"], "--dbpath", str(data), "--bind_ip", "127.0.0.1",

@@ -13,7 +13,6 @@ use mako_rocksdb::{
 use std::{
     collections::BTreeMap,
     fs,
-    net::TcpListener,
     os::unix::{
         fs::{symlink, MetadataExt},
         process::ExitStatusExt,
@@ -627,7 +626,7 @@ fn config(root: &Path) -> mako_runtime::node::Config {
     serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":data(root)},
         "persistence":{"directory":root.join("data.mako/node")},
-        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "owner":0,"nodes":1,"listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
     }))
     .unwrap()
@@ -685,7 +684,10 @@ fn incomplete_working_wal_replays_only_with_its_own_journal() {
     let dir = Directory::new();
     let source = dir.0.join("source");
     let value = vec![LARGE; 7 * WAL_BLOCK];
-    create(&source, Some(b"base"));
+    // Keep the setting across the checkpoint and reopen. A later, synced
+    // history mark would also make the large write durable, so tearing its
+    // WAL fragments would no longer model a power loss.
+    fork_seed(&source, b"base");
     checkpoint(&source);
     create(&source, Some(&value));
     for delta in [0, 3, 7, WAL_BLOCK / 2, WAL_BLOCK - 1] {
@@ -1105,7 +1107,7 @@ fn group_and_offline_inspection_preserve_lock_and_selector_errors() {
 fn group_identity_refusals_leave_the_whole_directory_unchanged() {
     let dir = Directory::new();
     let root = dir.0.join("group");
-    let sockets = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let sockets = [(); 2].map(|_| mako_test_ports::listener());
     let peer = ReplicaPeer {
         id: 1,
         raft_address: sockets[0].local_addr().unwrap().to_string(),
@@ -1237,8 +1239,8 @@ fn group_checks_all_databases_before_replay_or_checkpoint_publication() {
 }
 
 fn single_voter() -> Options {
-    let raft = TcpListener::bind("127.0.0.1:0").unwrap();
-    let tx = TcpListener::bind("127.0.0.1:0").unwrap();
+    let raft = mako_test_ports::listener();
+    let tx = mako_test_ports::listener();
     let mut options = Options::default();
     options.create_if_missing(true);
     options
@@ -1298,7 +1300,7 @@ fn installed_learner_checks_its_own_id_and_the_founders_origin_before_replay() {
     {
         let founder = DB::open_cf(&options, &source, ["other"]).unwrap();
         let s = founder.check_authority(wait).unwrap();
-        let addresses = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+        let addresses = [(); 2].map(|_| mako_test_ports::listener());
         let added = founder
             .change_membership(
                 s.term,
@@ -1382,8 +1384,7 @@ fn identical_raft_elections_cannot_mask_the_last_application_command() {
         db.put(b"shared", b"common").unwrap();
         // Start the election driver before forking. A founding voter now
         // stays on the direct path until its first membership change.
-        let listen = || TcpListener::bind("127.0.0.1:0").unwrap();
-        let (raft, transaction) = (listen(), listen());
+        let (raft, transaction) = (mako_test_ports::listener(), mako_test_ports::listener());
         let learner = ReplicaPeer {
             id: 2,
             raft_address: raft.local_addr().unwrap().to_string(),
@@ -1668,14 +1669,7 @@ fn membership_fork(grouped: bool) {
         wire::ErrorCode,
     };
     let dir = Directory::new();
-    let listeners: Vec<_> = (0..6)
-        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    let ports: Vec<_> = listeners
-        .iter()
-        .map(|l| l.local_addr().unwrap().to_string())
-        .collect();
-    drop(listeners);
+    let ports = mako_test_ports::addresses(6);
     let base = |root: &Path| {
         if grouped {
             root.to_owned()

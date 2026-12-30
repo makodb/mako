@@ -42,9 +42,7 @@ pub fn capture<C:Clone>(core:&RaftCore<C>,next:u64,max_entries:usize,max_bytes:u
     let previous_term=if previous==0 {0}
     else if previous==core.snapidx_ {core.snapterm_ as u64}
     else {
-        let entry=core.raft_log_.get(previous);
-        if entry.is_none() {return None;}
-        entry.unwrap().term() as u64
+        core.raft_log_.get(previous)?.term() as u64
     };
     let mut entries:Vec<(u64,C)>=Vec::new();
     let mut size:u64=0;
@@ -62,9 +60,7 @@ pub fn capture<C:Clone>(core:&RaftCore<C>,next:u64,max_entries:usize,max_bytes:u
             previous as int+entries@.len()<=core.raft_log_.spec_last_index(),
         decreases core.raft_log_.spec_last_index()+1-index,
     {
-        let entry=core.raft_log_.get(index);
-        if entry.is_none() {return None;}
-        let entry=entry.unwrap();
+        let entry=core.raft_log_.get(index)?;
         let bytes=entry.payload_bytes();
         if !entries.is_empty() && size.saturating_add(bytes)>max_bytes {break;}
         size=size.saturating_add(bytes);
@@ -97,9 +93,7 @@ pub fn notice<C:Clone>(core:&RaftCore<C>)->(r:Option<LogBatch<C>>)
     let previous_term=if previous==0 {0}
     else if previous==core.snapidx_ {core.snapterm_ as u64}
     else {
-        let entry=core.raft_log_.get(previous);
-        if entry.is_none() {return None;}
-        entry.unwrap().term() as u64
+        core.raft_log_.get(previous)?.term() as u64
     };
     Some(LogBatch {term:core.current_term_,previous,previous_term,commit:core.commit_index_,entries:Vec::new()})
 }

@@ -11,6 +11,7 @@ use mako_runtime::{
     node::{Config, EngineConfig, PersistenceConfig, ReplicaConfig, ReplicaPeer, RunningNode},
     rpc::Network,
 };
+use mako_test_ports::addresses;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -227,24 +228,6 @@ fn open_options_and_schema_mismatches_fail_explicitly() {
         std::fs::read(foreign.0.join("CURRENT")).unwrap(),
         b"ordinary RocksDB"
     );
-}
-
-fn addresses(n: usize) -> Vec<String> {
-    // These ports are reserved from ephemeral connections in the build runner.
-    // bind(:0) can otherwise allocate a future listener as an outgoing socket.
-    static NEXT: AtomicU64 = AtomicU64::new(41000);
-    let mut sockets = Vec::new();
-    while sockets.len() < n {
-        let port = NEXT.fetch_add(1, Ordering::Relaxed);
-        assert!(port < 64000);
-        if let Ok(socket) = std::net::TcpListener::bind(("127.0.0.1", port as u16)) {
-            sockets.push(socket);
-        }
-    }
-    sockets
-        .iter()
-        .map(|s| s.local_addr().unwrap().to_string())
-        .collect()
 }
 
 fn config(

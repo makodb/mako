@@ -12,7 +12,7 @@ fn config(owner: u32, nodes: u32) -> Config {
         manager: None,
         owner,
         nodes,
-        listen: "127.0.0.1:0".into(),
+        listen: mako_test_ports::address(),
         tables: tables(),
         workers: 1,
         gateway_workers: 1,

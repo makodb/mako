@@ -472,7 +472,7 @@ mod tests {
     fn config(path: &Path) -> Config {
         Config {
             cluster: "metadata-test".into(),
-            listen: "127.0.0.1:0".into(),
+            listen: mako_test_ports::address(),
             directory: path.to_path_buf(),
             create: true,
             manifest: Manifest {
@@ -560,7 +560,7 @@ mod tests {
             warehouse: false,
             initial_owner: 0,
         });
-        let sockets = [(); 4].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let sockets = [(); 4].map(|_| mako_test_ports::listener());
         let [app, raft, other_app, other_raft] =
             sockets.map(|socket| socket.local_addr().unwrap().to_string());
         cfg.listen = app.clone();
@@ -631,7 +631,7 @@ mod tests {
             return;
         }
         let root = tempfile::tempdir().unwrap();
-        let sockets = [(); 6].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        let sockets = [(); 6].map(|_| mako_test_ports::listener());
         let [control, endpoint, first, saved, other, raft] =
             sockets.map(|socket| socket.local_addr().unwrap().to_string());
         let mut cfg = config(&root.path().join("manager"));

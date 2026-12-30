@@ -6,13 +6,12 @@ use crate::{
     wire::{Batch, Command, Request},
     Host, Isolation, OrderedEntry,
 };
-use std::{net::TcpListener, time::{Duration, Instant}};
+use std::time::{Duration, Instant};
 
 fn with_follower(group: u64, check: impl FnOnce(&Host, &dyn Fn(Request) -> Response)) {
     let root = std::env::temp_dir().join(format!("raft-follower-prefix-{group}-{}", std::process::id()));
-    let address = || TcpListener::bind("127.0.0.1:0").unwrap();
-    let sender = address();
-    let listen = address().local_addr().unwrap().to_string();
+    let sender = mako_test_ports::listener();
+    let listen = mako_test_ports::address();
     let cfg = Config {
         node: 2,
         group,
@@ -171,11 +170,7 @@ fn full_follower_saves_through_the_election_noop_without_confirming_the_whole_ba
 #[test]
 fn late_covered_replies_preserve_terms_and_only_report_comparable_mismatches() {
     let root = std::env::temp_dir().join(format!("raft-late-covered-{}", std::process::id()));
-    let listen = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    let listen = mako_test_ports::address();
     let host = Host::start(
         Config {
             node: 1,

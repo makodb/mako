@@ -25,6 +25,9 @@ from werkzeug.serving import make_server, WSGIRequestHandler
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "crates" / "mako-test-ports"))
+from mako_test_ports import available_port
+
 BUCKET = "mako-sim"
 FOREGROUND = ("insert", "overwrite", "first_pass", "warm_pass", "missing")
 
@@ -83,7 +86,7 @@ def serve():
             meter[f"status_{response.status_code}"] += 1
         return response
 
-    server = make_server("127.0.0.1", 0, app, threaded=True, request_handler=QuietHandler)
+    server = make_server("127.0.0.1", available_port(), app, threaded=True, request_handler=QuietHandler)
     Thread(target=server.serve_forever, daemon=True).start()
     return server, meter
 

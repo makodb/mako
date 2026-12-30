@@ -6,6 +6,8 @@ import socket
 import socketserver
 import threading
 
+from ports import available_port
+
 
 HOST = "127.0.0.1"
 
@@ -54,7 +56,7 @@ def listener(members, *, dns_fixture=False, passthrough=False):
         raise ValueError("expected the two DNS fixture listeners")
     if type(passthrough) is not bool or passthrough and (dns_fixture or len(members) != 1):
         raise ValueError("TLS relay requires one private listener")
-    with socketserver.ThreadingTCPServer((HOST, 8000 if dns_fixture else 0), Proxy) as server:
+    with socketserver.ThreadingTCPServer((HOST, 8000 if dns_fixture else available_port()), Proxy) as server:
         server.passthrough = passthrough
         server.members = members
         server.lock = threading.Lock()

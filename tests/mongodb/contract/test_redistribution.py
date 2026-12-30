@@ -1,4 +1,5 @@
 from dataclasses import replace
+import errno
 from threading import Barrier
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
@@ -8,6 +9,7 @@ from mongo80 import redistribution as changes, replica
 from mongo80.terms import Long, Millis, Violation, check
 import run
 import targets
+import mako_test_ports
 import wire
 
 
@@ -156,10 +158,29 @@ class RedistributionTests(unittest.TestCase):
         self.assertNotIn("historyTimes", report)
 
     def test_unbound_ephemeral_ports_cannot_be_allocated_twice(self):
-        with patch.object(targets, "_assigned_ports", set()), patch.object(targets.socket, "socket") as create:
-            sock = create.return_value.__enter__.return_value
-            sock.getsockname.side_effect = [("127.0.0.1", n) for n in (25001, 25001, 25002)]
+        # Both calls try 25001 first. Only the UDP claim remains by the
+        # second call, so it must skip that candidate and try 25002.
+        busy = Mock()
+        busy.bind.side_effect = OSError(errno.EADDRINUSE, "already claimed")
+        first, second = MagicMock(), MagicMock()
+        for sock in (first, second):
+            sock.__enter__.return_value = sock
+            sock.getsockname.side_effect = lambda s=sock: s.bind.call_args.args[0]
+        with patch.object(mako_test_ports, "_start", return_value=25001 - mako_test_ports._FIRST), \
+                patch.object(mako_test_ports, "_claims", []), \
+                patch.object(mako_test_ports.socket, "socket", side_effect=[
+                    Mock(), first, busy, Mock(), Mock(), second]):
             self.assertEqual([targets.available_port(), targets.available_port()], [25001, 25002])
+            busy.bind.assert_called_once_with(("127.0.0.1", 25001))
+
+    def test_offline_server_keeps_its_port(self):
+        first = targets.available_port()
+        # Force the first candidate again after its TCP reservation closes.
+        with patch.object(mako_test_ports, "_start", return_value=first - mako_test_ports._FIRST):
+            second = targets.available_port()
+        self.assertNotEqual(first, second)
+        for port in (first, second):
+            self.assertIn(port, range(1024, 32768))
 
     def test_shared_deployments_are_ineligible_for_long_jobs(self):
         groups = list(run.deployments(run.selected("reshard-clock", None)))

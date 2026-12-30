@@ -145,7 +145,7 @@ fn native_gateway_retains_mutation_result_bits_and_exact_read_bytes() {
     let server = RunningShard::start_with_gateway(
         store,
         network.clone(),
-        "127.0.0.1:0",
+        &mako_test_ports::address(),
         1,
         1,
         16,
@@ -240,7 +240,7 @@ fn unknown_gateway_commit_is_not_reexecuted_or_reported_as_an_abort() {
     let server = RunningShard::start_with_gateway(
         store.clone(),
         network.clone(),
-        "127.0.0.1:0",
+        &mako_test_ports::address(),
         1,
         1,
         16,
@@ -284,7 +284,7 @@ fn forwarded_gateway_resolves_lost_reply_without_replaying_effect() {
     let target = RunningShard::start_with_gateway(
         target_store,
         network.clone(),
-        "127.0.0.1:0",
+        &mako_test_ports::address(),
         2,
         1,
         16,
@@ -300,7 +300,7 @@ fn forwarded_gateway_resolves_lost_reply_without_replaying_effect() {
     let forward_network = network.clone();
     let deliveries = Arc::new(AtomicUsize::new(0));
     let count = deliveries.clone();
-    let mut proxy = RpcServer::start(&network, "127.0.0.1:0", move |message, respond| {
+    let mut proxy = RpcServer::start(&network, &mako_test_ports::address(), move |message, respond| {
         let network = forward_network.clone();
         let endpoint = target_address.clone();
         let count = count.clone();
@@ -325,7 +325,7 @@ fn forwarded_gateway_resolves_lost_reply_without_replaying_effect() {
     let ingress = RunningShard::start_with_gateway(
         ingress_store,
         network.clone(),
-        "127.0.0.1:0",
+        &mako_test_ports::address(),
         2,
         1,
         16,

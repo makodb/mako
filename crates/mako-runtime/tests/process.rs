@@ -25,7 +25,7 @@ mod manager_process;
 #[cfg(feature = "logging")]
 fn separate_process_migration_moves_raw_and_lazy_warehouse_tables() {
     use mako_sharding::{types::TxnId, wire as control};
-    let sockets: Vec<_> = (0..2).map(|_| manager_process::listener()).collect();
+    let sockets: Vec<_> = (0..2).map(|_| mako_test_ports::listener()).collect();
     let peers: BTreeMap<_, _> = sockets
         .iter()
         .enumerate()
@@ -239,7 +239,7 @@ fn separate_process_clocks_commit_and_abort_through_native_srpc() {
         replica_groups: BTreeMap::new(),
         owner: 1,
         nodes: 2,
-        listen: "127.0.0.1:0".into(),
+        listen: mako_test_ports::address(),
         tables: vec![TableSpec {
             id: 1,
             name: "rows".into(),
@@ -355,9 +355,7 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
     use mako_runtime::node::{ReplicaConfig, ReplicaPeer};
     use mako_sharding::gateway as core;
     let root = tempfile::tempdir().unwrap();
-    let socket = manager_process::listener();
-    let raft_address = socket.local_addr().unwrap().to_string();
-    drop(socket);
+    let raft_address = mako_test_ports::address();
     let mut config = Config {
         manager: None,
         persistence: None,
@@ -374,7 +372,7 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
         replica_groups: BTreeMap::new(),
         owner: 0,
         nodes: 1,
-        listen: "127.0.0.1:0".into(),
+        listen: mako_test_ports::address(),
         tables: vec![TableSpec {
             id: 1,
             name: "rows".into(),
@@ -467,6 +465,8 @@ fn replicated_server_recovers_rows_in_a_fresh_process_engine(rocks: bool) {
     first.crash();
     drop(first);
     config.replication.as_mut().unwrap().create = false;
+    // Use a fresh endpoint so the receipt lookup cannot reuse the killed connection.
+    config.listen = mako_test_ports::address();
     let mut recovered = Process::start(config);
     let mut client =
         GatewayClient::connect(recovered.address.clone(), Duration::from_secs(10)).unwrap();
@@ -515,7 +515,7 @@ fn local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft_engin
         manager: None,
         owner: 0,
         nodes: 1,
-        listen: "127.0.0.1:0".into(),
+        listen: mako_test_ports::address(),
         tables: vec![TableSpec {
             id: 1,
             name: "rows".into(),
@@ -598,6 +598,7 @@ fn local_disk_server_recovers_rows_and_receipts_after_sigkill_without_raft_engin
     server.crash();
     drop(server);
     config.persistence.as_mut().unwrap().create = false;
+    config.listen = mako_test_ports::address();
     let mut recovered = Process::start(config);
     match network
         .call(

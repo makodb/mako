@@ -17,4 +17,5 @@ librocksdb-sys = { version = "=0.19.0", default-features = false, optional = tru
 cc = { version = "1", features = ["parallel"], optional = true }
 
 [dev-dependencies]
+mako-test-ports = { path = "../mako-test-ports" }
 tempfile = "3"

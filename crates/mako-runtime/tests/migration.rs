@@ -137,9 +137,9 @@ fn migration_case(rocks_source: bool, rocks_destination: bool) {
     }
     let network = Arc::new(Network::default());
     let server0 =
-        RunningShard::start(source.clone(), network.clone(), "127.0.0.1:0", 2, 1, 16).unwrap();
+        RunningShard::start(source.clone(), network.clone(), &mako_test_ports::address(), 2, 1, 16).unwrap();
     let server1 =
-        RunningShard::start(target.clone(), network.clone(), "127.0.0.1:0", 2, 1, 16).unwrap();
+        RunningShard::start(target.clone(), network.clone(), &mako_test_ports::address(), 2, 1, 16).unwrap();
     let endpoints = BTreeMap::from([
         (0, server0.address().to_owned()),
         (1, server1.address().to_owned()),
@@ -354,7 +354,7 @@ fn failed_cold_start_leaves_only_owned_weak_callback_anchors() {
     runtime().replication_replay(true).unwrap();
     let store = Store::new(0, true, Arc::new(MemoryLog::new(0))).unwrap();
     let network = Arc::new(Network::default());
-    let server=RunningShard::start(store.clone(),network.clone(),"127.0.0.1:0",1,1,8).unwrap();
+    let server=RunningShard::start(store.clone(),network.clone(),&mako_test_ports::address(),1,1,8).unwrap();
     let endpoints=BTreeMap::from([(0,server.address().to_owned())]);
     let manager=manager_process::Manager::start(mako_runtime::manager::Manifest {
         workers:1,nodes:1,tables:schema.table_specs(),warehouses_per_shard:1,peers:endpoints.clone(),replica_groups:BTreeMap::new(),durable_shards:false,
@@ -423,11 +423,11 @@ fn paged_scans_preserve_binary_cursors_order_and_limits_across_migrated_ranges()
     }
     let network = Arc::new(Network::default());
     let server0 =
-        RunningShard::start(source.clone(), network.clone(), "127.0.0.1:0", 2, 1, 16).unwrap();
+        RunningShard::start(source.clone(), network.clone(), &mako_test_ports::address(), 2, 1, 16).unwrap();
     let server1 = RunningShard::start(
         destination.clone(),
         network.clone(),
-        "127.0.0.1:0",
+        &mako_test_ports::address(),
         2,
         1,
         16,

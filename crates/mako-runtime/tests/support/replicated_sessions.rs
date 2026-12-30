@@ -193,7 +193,7 @@ fn an_old_leader_can_apply_a_foreign_record_during_a_gateway_retry() {
     let server = RunningShard::start_with_gateway(
         old.store.clone(),
         network.clone(),
-        "127.0.0.1:0",
+        &mako_test_ports::address(),
         1,
         1,
         16,
@@ -695,11 +695,13 @@ fn a_leader_which_is_replaced_during_session_work_stays_usable() {
         }
     }
     let cluster = Cluster::new();
-    let session = cluster.sessions().open(SessionKind::Client).unwrap();
+    let session = on_elected(&cluster.replicas, |_, r| {
+        r.log.sessions().unwrap().open(SessionKind::Client)
+    });
     // The order between the end of the old work and the first record of the
     // new leader is up to the scheduler, so try it several times.
     for attempt in 1..=5 {
-        let old = cluster.elected();
+        let (old, followers) = retry_aborted(|| request_leader(&cluster.replicas));
         let log = &cluster.replicas[old].as_ref().unwrap().log;
         let host = log.host().unwrap();
         let done = AtomicBool::new(false);
@@ -717,6 +719,7 @@ fn a_leader_which_is_replaced_during_session_work_stays_usable() {
             }
             std::thread::sleep(Duration::from_millis(100));
             host.set_isolated(true);
+            drop(followers);
             let next = || {
                 cluster.replicas.iter().enumerate().position(|(i, r)| {
                     let status = r.as_ref().unwrap().log.host().unwrap().status();
@@ -724,10 +727,20 @@ fn a_leader_which_is_replaced_during_session_work_stays_usable() {
                 })
             };
             wait(|| next().is_some());
-            let new = &cluster.replicas[next().unwrap()].as_ref().unwrap().log;
             let mut tx = foreign(session);
             tx.id.attempt = attempt;
-            wait(|| new.apply(&Record::Begin(tx.clone())).is_ok());
+            let begin = Record::Begin(tx);
+            let mut writer = None;
+            wait(|| {
+                let Some(i) = next() else { return false };
+                let new = &cluster.replicas[i].as_ref().unwrap().log;
+                if new.apply(&begin).is_err() {
+                    return false;
+                }
+                writer = Some(new);
+                true
+            });
+            let new = writer.unwrap();
             host.set_isolated(false);
             let applied = |log: &ReplicatedLog| log.host().unwrap().status().applied.index;
             wait(|| {

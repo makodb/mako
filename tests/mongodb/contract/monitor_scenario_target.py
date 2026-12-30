@@ -1,10 +1,10 @@
 """Fresh application clients on known unavailable seeds and private failCommand deployments."""
 
 from contextlib import ExitStack
-import socket
 import threading
 import time
 
+from ports import listener as reserve_listener
 from mongo80 import monitor_scenarios as model
 from mongo80.terms import Violation
 import pool_target
@@ -69,8 +69,7 @@ def unavailable(admin, req):
     with ExitStack() as stack:
         seeds = []
         for _ in range(req["seeds"]):
-            held = stack.enter_context(socket.socket())
-            held.bind(("127.0.0.1", 0))  # Reserved for this test, never listening.
+            held = stack.enter_context(reserve_listener())  # Reserved, never listening.
             seeds.append(held.getsockname())
         client = stack.enter_context(MongoClient([f"{host}:{port}" for host, port in seeds],
                                                 event_listeners=log.listeners(), **req["options"]))

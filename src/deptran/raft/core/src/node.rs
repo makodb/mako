@@ -676,6 +676,7 @@ impl<C: Clone> RaftCore<C> {
     /// binding for its term even when its candidate was removed or the local
     /// replica has not yet applied that candidate's newer configuration. The
     /// caller supplies the exact saved vote; this never clears or changes it.
+    #[expect(clippy::too_many_arguments, reason = "Keep the same verified WAL fields as restore")]
     pub fn restore_with_membership_history(&mut self, term: u64, vote: u16, commit: u64,
                    snap_index: u64, snap_term: i64,  // [fix, F30]
                    entries_rev: Vec<RaftEntry<C>>, out: &mut CoreOutput) -> (r: bool)
@@ -718,6 +719,7 @@ impl<C: Clone> RaftCore<C> {
         self.restore_saved_state(term, vote, commit, snap_index, snap_term, true, entries_rev, out)
     }
 
+    #[expect(clippy::too_many_arguments, reason = "Both restore contracts pass the WAL fields and vote policy")]
     fn restore_saved_state(&mut self, term: u64, vote: u16, commit: u64,
                    snap_index: u64, snap_term: i64, historical_vote: bool,  // [fix, F30]
                    entries_rev: Vec<RaftEntry<C>>, out: &mut CoreOutput) -> (r: bool)

@@ -23,7 +23,7 @@ import signal
 sys.path.insert(0, os.path.dirname(__file__))
 from server_manager import (ensure_server, get_client, extract_user_value,
                             start_server, stop_server, get_server_pid,
-                            is_server_running)
+                            is_server_running, MAKO_HOST, MAKO_PORT)
 
 RUN_ID = uuid.uuid4().hex[:8]
 RESULTS = []
@@ -168,7 +168,7 @@ def test_4_3_uncommitted_not_persisted():
     # Start MULTI but don't EXEC
     import socket
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.connect(("127.0.0.1", 6380))
+    sock.connect((MAKO_HOST, MAKO_PORT))
     sock.settimeout(5)
 
     def send_cmd(sock, *args):

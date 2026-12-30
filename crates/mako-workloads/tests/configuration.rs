@@ -73,17 +73,10 @@ fn typed_yaml_anchors_parse_and_invalid_topologies_are_rejected_before_startup()
 
 #[test]
 fn native_executable_runs_two_colocated_shards_from_yaml_and_joins_workers() {
-    let sockets: Vec<_> = (0..2)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    let addresses: Vec<_> = sockets
-        .iter()
-        .map(|socket| socket.local_addr().unwrap().to_string())
-        .collect();
+    let addresses = mako_test_ports::addresses(2);
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("config.yaml");
     std::fs::write(&file, yaml(&addresses)).unwrap();
-    drop(sockets);
     let output = Command::new(env!("CARGO_BIN_EXE_mako_bench"))
         .args(["--config", file.to_str().unwrap(), "--exit-after-run"])
         .output()

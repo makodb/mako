@@ -7,7 +7,7 @@ import json
 import os
 from itertools import product
 from pathlib import Path
-import socket
+from contract import ports
 import subprocess
 import tempfile
 
@@ -43,9 +43,7 @@ def main():
     target = Path(os.environ['CARGO_TARGET_DIR'])
     paths = json.loads((target / 'mongo-tools/paths.json').read_text())
     with tempfile.TemporaryDirectory() as directory:
-        with socket.socket() as reservation:
-            reservation.bind(('127.0.0.1', 0))
-            port = reservation.getsockname()[1]
+        port = ports.available_port()
         with process([paths['mongod'], '--dbpath', directory, '--port', str(port),
                       '--bind_ip', '127.0.0.1', '--nounixsocket'],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as reference:

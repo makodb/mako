@@ -1,8 +1,8 @@
 """Run one closed driver operation and observe only trace relationships."""
 
 import secrets
-import socket
 
+from ports import listener as reserve_listener
 from mongo80 import trace_cursors, trace_errors, trace_fields, trace_prose as model, trace_samples, trace_tree
 from mongo80.terms import same_pattern
 import java_observer
@@ -43,8 +43,7 @@ def observe(port, req, java):
             return trace_match.snapshot(raw, req["client"], req["checks"])
         if action == "selection":
             # A reserved, non-listening endpoint avoids DNS and port reuse.
-            with socket.socket() as unavailable:
-                unavailable.bind(("127.0.0.1", 0))
+            with reserve_listener() as unavailable:
                 raw = java_observer.execute(java, unavailable.getsockname()[1], req, req["environment"])
         elif "install" in req:
             control = pool_target.Control(admin, req)

@@ -8,13 +8,15 @@ import queue
 import random
 import shutil
 import signal
-import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "crates" / "mako-test-ports"))
+from mako_test_ports import listener
 
 
 def group_ids(directory, shards, create):
@@ -36,19 +38,6 @@ def group_ids(directory, shards, create):
                 or len(set(ids)) != shards):
             raise ValueError("saved Raft group IDs must be distinct nonzero 64-bit numbers, one per shard")
     return ids
-
-
-def reserve():
-    # This band is reserved from ephemeral allocation by the build containers.
-    # Also retain sockets until each owning process starts.
-    for _ in range(1000):
-        listener = socket.socket()
-        try:
-            listener.bind(("127.0.0.1", random.SystemRandom().randrange(40000, 64000)))
-            return listener
-        except OSError:
-            listener.close()
-    raise RuntimeError("cannot reserve a local test port")
 
 
 def tables(workload):
@@ -140,23 +129,21 @@ def main():
     completed = False
     events = queue.Queue()
     try:
-        for owner in range(args.shards):
-            for replica in range(args.replicas):
-                for kind in ["app"] + (["raft"] if args.replicas > 1 else []):
-                    reservations[owner, replica, kind] = reserve()
-        reservations[-1, 0, "manager"] = reserve()
+        kinds = ["app", "raft"] if args.replicas > 1 else ["app"]
+        keys = [(owner, replica, kind) for owner in range(args.shards)
+                for replica in range(args.replicas) for kind in kinds]
+        keys.append((-1, 0, "manager"))
         topology_path = directory / "endpoints.json"
         if not create:
             saved = {tuple(item["key"]): item["address"] for item in json.loads(topology_path.read_text())}
-            if set(saved) != set(reservations):
+            if set(saved) != set(keys):
                 raise RuntimeError("saved cluster topology differs from requested topology")
-            for key in list(reservations):
-                reservations[key].close()
-                listener = socket.socket()
-                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        for key in keys:
+            if create:
+                reservations[key] = listener()
+            else:
                 host, port = saved[key].rsplit(":", 1)
-                listener.bind((host, int(port)))
-                reservations[key] = listener
+                reservations[key] = listener((host, int(port)))
         addresses = {key: f"127.0.0.1:{value.getsockname()[1]}" for key, value in reservations.items()}
         if args.replicas > 1:
             ids = group_ids(directory, args.shards, create)

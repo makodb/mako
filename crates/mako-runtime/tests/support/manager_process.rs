@@ -30,7 +30,7 @@ impl Manager {
     }
     pub fn start(manifest: Manifest) -> Self {
         let directory = Directory::new();
-        let address = listener().local_addr().unwrap().to_string();
+        let address = mako_test_ports::address();
         let config = Config {
             cluster: format!("fixture-{}", std::process::id()),
             listen: address.clone(),
@@ -148,17 +148,6 @@ fn spawn_until(config: &Config, env: &[(&str, &str)], marker: &'static str) -> C
         panic!("manager readiness deadline");
     }
     child
-}
-
-pub fn listener() -> std::net::TcpListener {
-    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(42000);
-    loop {
-        let port = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        assert!(port < 64000);
-        if let Ok(socket) = std::net::TcpListener::bind(("127.0.0.1", port)) {
-            return socket;
-        }
-    }
 }
 
 struct Directory(std::path::PathBuf);

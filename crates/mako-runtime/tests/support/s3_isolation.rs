@@ -8,10 +8,7 @@ fn migration_enabled_shard_keeps_manager_journal_local_across_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let mut cfg = config(root, false);
-    cfg.listen = manager_process::listener()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    cfg.listen = mako_test_ports::address();
     cfg.peers.insert(cfg.owner, cfg.listen.clone());
     cfg.migration = true;
     let mut manager = manager_process::Manager::for_node(&cfg);

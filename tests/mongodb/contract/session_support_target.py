@@ -8,6 +8,7 @@ import socketserver
 import struct
 import threading
 
+from ports import available_port
 import driver
 import loss
 from message_codec import OP_MSG
@@ -88,7 +89,7 @@ def observe(binary, port, plan):
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError("one private replica port required")
     mode = model.condition(plan)
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Connection) as server:
         server.mode, server.port = mode, port
         server.handshakes = server.probes = 0
         server.errors = []

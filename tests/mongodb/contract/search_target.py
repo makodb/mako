@@ -6,6 +6,7 @@ import socketserver
 import struct
 import threading
 
+from ports import available_port
 import bsoncodec
 import loss
 import wire
@@ -118,7 +119,7 @@ class Handler(socketserver.BaseRequestHandler):
 @contextmanager
 def listen():
     script = Script()
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Handler) as server:
         server.daemon_threads = True
         server.script = script
         script.port = server.server_address[1]

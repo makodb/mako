@@ -870,6 +870,7 @@ dependencies = [
  "mako-mongodb-collation",
  "mako-mongodb-compression",
  "mako-mongodb-decimal",
+ "mako-test-ports",
  "md-5",
  "murmur3",
  "num-bigint",
@@ -930,6 +931,7 @@ dependencies = [
  "mako-runtime",
  "mako-sharding",
  "mako-storage-api",
+ "mako-test-ports",
  "rocksdb",
  "serde_json",
  "sha2",
@@ -942,6 +944,7 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "librocksdb-sys",
+ "mako-test-ports",
  "rocksdb",
  "tempfile",
 ]
@@ -968,6 +971,7 @@ dependencies = [
  "mako-storage-api",
  "mako-storage-masstree",
  "mako-storage-rocksdb",
+ "mako-test-ports",
  "parking_lot",
  "raft-host",
  "rustyline",
@@ -1020,11 +1024,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mako-test-ports"
+version = "0.1.0"
+
+[[package]]
 name = "mako-workloads"
 version = "0.1.0"
 dependencies = [
  "mako-runtime",
  "mako-storage-api",
+ "mako-test-ports",
  "serde",
  "serde_json",
  "srpc",
@@ -1283,6 +1292,7 @@ name = "raft-host"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "mako-test-ports",
  "parking_lot",
  "raft-core",
  "raft-store",

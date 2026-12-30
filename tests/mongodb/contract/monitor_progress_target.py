@@ -5,6 +5,7 @@ import select
 import socketserver
 import threading
 
+from ports import available_port
 import driver
 import loss
 from mongo80 import monitor_progress as model
@@ -83,7 +84,7 @@ class Monitor(socketserver.BaseRequestHandler):
 
 @contextmanager
 def relay(port, gates, hold):
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Monitor) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Monitor) as server:
         server.port, server.gates, server.hold = port, gates, hold
         thread = threading.Thread(target=server.serve_forever, args=(0.01,))
         thread.start()

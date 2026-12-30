@@ -85,20 +85,24 @@ impl Replica {
         )
         .unwrap()
     }
-    fn put(&self, key: &[u8], value: &[u8]) {
+    fn try_put(&self, key: &[u8], value: &[u8]) -> Result<()> {
         let mut worker = self.store.database.worker().unwrap();
         self.client()
             .run(self.store.clone(), &mut worker, |tx| {
                 tx.mutate(&target(), Mutation::Put, key, value)?;
                 Ok(())
             })
-            .unwrap();
     }
-    fn read(&self, key: &[u8]) -> Option<Vec<u8>> {
+    fn put(&self, key: &[u8], value: &[u8]) {
+        self.try_put(key, value).unwrap()
+    }
+    fn try_read(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
         let mut worker = self.store.database.worker().unwrap();
         self.client()
             .run(self.store.clone(), &mut worker, |tx| tx.get(&target(), key))
-            .unwrap()
+    }
+    fn read(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.try_read(key).unwrap()
     }
 }
 impl Drop for Replica {
@@ -145,6 +149,66 @@ fn retry_aborted<T>(mut run: impl FnMut() -> Result<T>) -> T {
         }
     }
 }
+
+// An election during a journal write can leave its result Unknown.
+// Let a single request finish in one term. Followers still replicate
+// and vote. Release them between requests and discover the leader anew.
+struct Followers(Vec<raft_host::Host>);
+impl Followers {
+    fn hold(&mut self, host: &raft_host::Host) -> Result<()> {
+        match host.defer_election(Instant::now() + Duration::from_secs(20), false) {
+            Ok(()) => self.0.push(host.clone()),
+            Err(raft_host::HostError::Unavailable(_)) if host.status().is_leader => {
+                return Err(Error::new(ErrorCode::RouteChanged, "leader changed"));
+            }
+            Err(error) => panic!("could not defer election on follower: {error:?}"),
+        }
+        Ok(())
+    }
+}
+impl Drop for Followers {
+    fn drop(&mut self) {
+        for host in &self.0 {
+            host.defer_election(Instant::now(), false).unwrap();
+        }
+    }
+}
+fn request_leader(replicas: &[Option<Replica>]) -> Result<(usize, Followers)> {
+    let changed = || Error::new(ErrorCode::RouteChanged, "election in progress");
+    let (i, term) = replicas
+        .iter()
+        .enumerate()
+        .find_map(|(i, r)| Some((i, r.as_ref()?.log.host().unwrap().leader_term()?)))
+        .ok_or_else(changed)?;
+    for replica in replicas.iter().flatten() {
+        let status = replica.log.host().unwrap().status();
+        assert!(status.failure.is_none(), "{status:?}");
+        if status.term != term || status.leader != Some(i as u16 + 1) {
+            return Err(changed());
+        }
+    }
+    let mut followers = Followers(Vec::new());
+    for (j, replica) in replicas.iter().enumerate() {
+        if let Some(replica) = replica.as_ref().filter(|_| j != i) {
+            followers.hold(replica.log.host().unwrap())?;
+        }
+    }
+    let host = replicas[i].as_ref().unwrap().log.host().unwrap();
+    if host.leader_term() != Some(term) {
+        return Err(changed());
+    }
+    Ok((i, followers))
+}
+fn on_elected<T>(
+    replicas: &[Option<Replica>],
+    mut operation: impl FnMut(usize, &Replica) -> Result<T>,
+) -> T {
+    retry_aborted(|| {
+        let (i, _followers) = request_leader(replicas)?;
+        operation(i, replicas[i].as_ref().unwrap())
+    })
+}
+
 fn resolve_gateway<T>(mut operation: impl FnMut() -> Result<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -184,15 +248,10 @@ fn config(root: &Path, id: u16, peers: &[Peer], create: bool) -> Config {
     }
 }
 fn peers(n: u16) -> Vec<Peer> {
-    let sockets: Vec<_> = (0..n)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    sockets
-        .iter()
-        .enumerate()
-        .map(|(index, socket)| Peer {
-            id: index as u16 + 1,
-            address: socket.local_addr().unwrap().to_string(),
+    (1..=n)
+        .map(|id| Peer {
+            id,
+            address: mako_test_ports::address(),
             endpoint: String::new(),
         })
         .collect()
@@ -252,28 +311,10 @@ fn native_replicas_fail_over_and_install_a_checkpoint_for_a_missing_peer() {
             ))
         })
         .collect();
-    let leader = |replicas: &[Option<Replica>]| {
-        replicas.iter().position(|replica| {
-            replica
-                .as_ref()
-                .is_some_and(|replica| replica.log.host().unwrap().status().is_leader)
-        })
-    };
-    wait(|| leader(&replicas).is_some());
-    let first = leader(&replicas).unwrap();
-    replicas[first]
-        .as_ref()
-        .unwrap()
-        .put(b"a", b"before failure");
-    let position = replicas[first]
-        .as_ref()
-        .unwrap()
-        .log
-        .host()
-        .unwrap()
-        .status()
-        .applied
-        .index;
+    let (writer, position) = on_elected(&replicas, |i, r| {
+        r.try_put(b"a", b"before failure")?;
+        Ok((i, r.log.host().unwrap().status().applied.index))
+    });
     wait(|| {
         replicas.iter().all(|replica| {
             replica
@@ -288,25 +329,24 @@ fn native_replicas_fail_over_and_install_a_checkpoint_for_a_missing_peer() {
                 >= position
         })
     });
-    let offline = (first + 1) % 3;
+    let offline = (writer + 1) % 3;
     drop(replicas[offline].take());
-    replicas[first]
-        .as_ref()
-        .unwrap()
-        .put(b"b", b"checkpoint state");
-    let checkpoint = replicas[first]
-        .as_ref()
-        .unwrap()
-        .log
-        .host()
-        .unwrap()
-        .checkpoint()
-        .unwrap();
+    // The missing peer must rejoin as a follower and the checkpoint
+    // author must still be leader when we crash it below.
+    let (first, mut followers, checkpoint) = retry_aborted(|| {
+        let (first, followers) = request_leader(&replicas)?;
+        let replica = replicas[first].as_ref().unwrap();
+        replica.try_put(b"b", b"checkpoint state")?;
+        let checkpoint = replica.log.host().unwrap().checkpoint().unwrap();
+        Ok((first, followers, checkpoint))
+    });
     let id = offline as u16 + 1;
-    replicas[offline] = Some(Replica::start(
+    let returning = Replica::start(
         &root.path().join(format!("rows-{id}")),
         config(root.path(), id, &peers, false),
-    ));
+    );
+    followers.hold(returning.log.host().unwrap()).unwrap();
+    replicas[offline] = Some(returning);
     wait(|| {
         replicas[offline]
             .as_ref()
@@ -333,23 +373,17 @@ fn native_replicas_fail_over_and_install_a_checkpoint_for_a_missing_peer() {
         assert_eq!(replica.transactions(), expected);
     }
     drop(replicas[first].take());
-    wait(|| leader(&replicas).is_some());
-    let next = leader(&replicas).unwrap();
-    assert_ne!(first, next);
-    let promoted = replicas[next].as_ref().unwrap();
-    assert_eq!(
-        promoted.read(b"a").as_deref(),
-        Some(b"before failure".as_slice())
-    );
-    assert_eq!(
-        promoted.read(b"b").as_deref(),
-        Some(b"checkpoint state".as_slice())
-    );
-    promoted.put(b"a", b"after failover");
-    assert_eq!(
-        promoted.read(b"a").as_deref(),
-        Some(b"after failover".as_slice())
-    );
+    drop(followers);
+    let read = |key: &[u8]| {
+        on_elected(&replicas, |next, r| {
+            assert_ne!(first, next);
+            r.try_read(key)
+        })
+    };
+    assert_eq!(read(b"a").as_deref(), Some(b"before failure".as_slice()));
+    assert_eq!(read(b"b").as_deref(), Some(b"checkpoint state".as_slice()));
+    on_elected(&replicas, |_, r| r.try_put(b"a", b"after failover"));
+    assert_eq!(read(b"a").as_deref(), Some(b"after failover".as_slice()));
 }
 
 #[test]
@@ -435,7 +469,7 @@ fn discovery_requires_fresh_authority_and_status_expires_without_contact() {
             RunningShard::start(
                 replica.store.clone(),
                 network.clone(),
-                "127.0.0.1:0",
+                &mako_test_ports::address(),
                 1,
                 1,
                 16,
@@ -532,7 +566,7 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
                 RunningShard::start_with_gateway(
                     replica.as_ref().unwrap().store.clone(),
                     network.clone(),
-                    "127.0.0.1:0",
+                    &mako_test_ports::address(),
                     2,
                     1,
                     16,
@@ -589,11 +623,7 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
         b"receipt",
         b"original"
     )));
-    let first = leader(&replicas).unwrap();
-    replicas[first]
-        .as_ref()
-        .unwrap()
-        .put(b"receipt", b"new value");
+    on_elected(&replicas, |_, r| r.try_put(b"receipt", b"new value"));
     let local_log = LocalLog::new(Duration::from_secs(5)).unwrap();
     let local = Store::with_engine(
         1,
@@ -637,7 +667,7 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     let proxy = RunningShard::start_with_gateway(
         local.clone(),
         network.clone(),
-        "127.0.0.1:0",
+        &mako_test_ports::address(),
         2,
         1,
         16,
@@ -651,7 +681,12 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     .unwrap();
     let mut forwarded =
         GatewayClient::connect(proxy.address().to_owned(), Duration::from_secs(5)).unwrap();
-    resolve_gateway(|| forwarded.put(target(), b"forwarded", b"before failover"));
+    // A forwarded transaction that loses its term can stay unresolved.
+    // Hold only during the call. The proxy must still discover the leader.
+    resolve_gateway(|| {
+        let (_, _followers) = request_leader(&replicas)?;
+        forwarded.put(target(), b"forwarded", b"before failover")
+    });
     let mut coordinator = Client::new(
         network.clone(),
         BTreeMap::new(),
@@ -661,12 +696,15 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     )
     .unwrap();
     coordinator.set_replicas(0, group.clone()).unwrap();
-    retry_aborted(|| {
+    let (first, followers) = retry_aborted(|| {
+        // Crash the leader that accepted the two-shard transaction.
+        let election = request_leader(&replicas)?;
         coordinator.run(local.clone(), &mut worker, |tx| {
             tx.mutate(&target(), Mutation::Put, b"remote", b"first leader")?;
             tx.mutate(&local_target, Mutation::Put, b"local", b"first leader")?;
             Ok(())
-        })
+        })?;
+        Ok(election)
     });
     let committed = replicas[first]
         .as_ref()
@@ -693,6 +731,7 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
     });
     drop(servers[first].take());
     drop(replicas[first].take());
+    drop(followers);
     wait(|| leader(&replicas).is_some());
     let mut resumed = sdk();
     resolve_gateway(|| grouped.put(target(), b"grouped", b"after failover"));
@@ -702,10 +741,17 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
         Some(b"after failover".to_vec())
     );
     assert_eq!(
-        resolve_gateway(|| forwarded.get(target(), b"forwarded")).as_deref(),
+        resolve_gateway(|| {
+            let (_, _followers) = request_leader(&replicas)?;
+            forwarded.get(target(), b"forwarded")
+        })
+        .as_deref(),
         Some(b"before failover".as_slice())
     );
-    resolve_gateway(|| forwarded.put(target(), b"forwarded", b"after failover"));
+    resolve_gateway(|| {
+        let (_, _followers) = request_leader(&replicas)?;
+        forwarded.put(target(), b"forwarded", b"after failover")
+    });
     // Retry the original identity after losing its response/connection. A
     // newly elected gateway returns the old INSERT result without repeating it.
     assert!(resolve_gateway(|| resumed.insert(
@@ -714,11 +760,9 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
         b"original"
     )));
     // A matching row digest alone cannot acknowledge a different response.
-    let journal = &replicas[leader(&replicas).unwrap()]
-        .as_ref()
-        .unwrap()
-        .store
-        .journal;
+    let (next, followers) = retry_aborted(|| request_leader(&replicas));
+    assert_ne!(next, first);
+    let journal = &replicas[next].as_ref().unwrap().store.journal;
     let saved = journal
         .entries()
         .unwrap()
@@ -754,11 +798,12 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
         );
         assert!(sto_core::protocol::journal::acknowledge(&changed, &saved).is_err());
     }
+    drop(followers);
     assert_eq!(
         resolve_gateway(|| resumed.get(target(), b"receipt")).as_deref(),
         Some(b"new value".as_slice())
     );
-    retry_aborted(|| {
+    on_elected(&replicas, |_, _| {
         coordinator.run(local.clone(), &mut worker, |tx| {
             assert_eq!(
                 tx.get(&target(), b"remote")?.as_deref(),
@@ -783,6 +828,7 @@ fn clients_discover_new_leaders_and_recover_durable_gateway_receipts() {
 fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
     use mako_runtime::receiver::RunningShard;
     use sto_core::protocol::journal::{self, Member, Outcome, Record, Transaction, TransactionId};
+
     for saved in [Some(Outcome::Commit), None] {
         let root = tempfile::tempdir().unwrap();
         let peers = peers(3);
@@ -802,7 +848,7 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
                     RunningShard::start(
                         replica.as_ref().unwrap().store.clone(),
                         network.clone(),
-                        "127.0.0.1:0",
+                        &mako_test_ports::address(),
                         1,
                         1,
                         16,
@@ -811,15 +857,9 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
                 )
             })
             .collect();
-        let leader = |replicas: &[Option<Replica>]| {
-            replicas.iter().position(|replica| {
-                replica
-                    .as_ref()
-                    .is_some_and(|replica| replica.log.host().unwrap().status().is_leader)
-            })
-        };
-        wait(|| leader(&replicas).is_some());
-        let first = leader(&replicas).unwrap();
+        // Staging, locking and saving the intent are one crash fixture.
+        // Until Prepare, the stream and its locks live on one worker.
+        let (first, followers) = retry_aborted(|| request_leader(&replicas));
         let endpoint = servers[first].as_ref().unwrap().address();
         let session = replicas[first]
             .as_ref()
@@ -902,15 +942,16 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
                     Duration::from_secs(5),
                 )
                 .unwrap();
-            let Reply::Transaction(response) = reply else {
-                panic!("control: {reply:?}");
-            };
-            response.result.unwrap()
+            match reply {
+                Reply::Transaction(response) => response.result,
+                Reply::Error(error) => Err(error),
+                other => panic!("control: {other:?}"),
+            }
         };
         let TransactionValue::Locked {
             timestamp,
             durable: true,
-        } = control(endpoint, TransactionAction::Lock)
+        } = control(endpoint, TransactionAction::Lock).unwrap()
         else {
             panic!("lock");
         };
@@ -935,7 +976,7 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
             .apply(&Record::Begin(transaction.clone()))
             .unwrap();
         assert_eq!(
-            control(endpoint, TransactionAction::Prepare(transaction.clone())),
+            control(endpoint, TransactionAction::Prepare(transaction.clone())).unwrap(),
             TransactionValue::Prepared
         );
         let live = original.store.journal.lookup(id).unwrap().unwrap();
@@ -974,6 +1015,7 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
         });
         drop(servers[first].take());
         drop(replicas[first].take());
+        drop(followers);
         // No request has restored the saved locks here yet. A caller that uses
         // the journal directly gets the engine locks, but no vote.
         let second_vote = |store: &Store| -> Result<()> {
@@ -1020,74 +1062,52 @@ fn elected_replica_restores_prepared_intent_and_obeys_the_saved_decision() {
                 receipt: None,
             });
             participant.finish(false).unwrap();
-            assert!(store.journal.lookup(second.id)?.is_none());
-            assert!(store.journal.lookup(id)?.unwrap().unresolved());
-            result.map(drop)
-        };
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let next = loop {
-            wait(|| leader(&replicas).is_some());
-            let next = leader(&replicas).unwrap();
-            let error = second_vote(&replicas[next].as_ref().unwrap().store).unwrap_err();
-            // A busy host can elect once more in between.
-            if error.code == ErrorCode::RouteChanged && Instant::now() < deadline {
-                continue;
+            let error = result.unwrap_err();
+            if error.code == ErrorCode::RouteChanged {
+                return Err(error);
             }
             assert_eq!(error.code, ErrorCode::Conflict, "{error}");
-            break next;
+            assert!(store.journal.lookup(second.id)?.is_none());
+            assert!(store.journal.lookup(id)?.unwrap().unresolved());
+            Ok(())
         };
-        let endpoint = servers[next].as_ref().unwrap().address();
+        on_elected(&replicas, |_, r| second_vote(&r.store));
         let outcome = saved.unwrap_or(Outcome::Abort);
         assert_eq!(
-            control(
-                endpoint,
+            on_elected(&replicas, |i, _| control(
+                servers[i].as_ref().unwrap().address(),
                 TransactionAction::Decide {
                     transaction: transaction.clone(),
-                    outcome
+                    outcome,
                 }
-            ),
+            )),
             TransactionValue::Completed(outcome)
         );
-        let recovered = replicas[next].as_ref().unwrap();
+        let lookup = || on_elected(&replicas, |_, r| r.store.journal.lookup(id)).unwrap();
+        assert_eq!(lookup().decision, Some(outcome));
         assert_eq!(
-            recovered
-                .store
-                .journal
-                .lookup(id)
-                .unwrap()
-                .unwrap()
-                .decision,
-            Some(outcome)
-        );
-        assert_eq!(
-            recovered.read(b"in-doubt").as_deref(),
+            on_elected(&replicas, |_, r| r.try_read(b"in-doubt")).as_deref(),
             if saved.is_some() {
                 Some(b"prepared data".as_slice())
             } else {
                 None
             }
         );
-        let finished = recovered.store.journal.lookup(id).unwrap().unwrap();
+        let finished = lookup();
         let participant = finished.participant.as_ref().unwrap();
         assert_eq!(participant.outcome, Some(outcome));
         assert!(participant.rows.is_none() && participant.rows_digest.is_some());
-        if outcome == Outcome::Commit {
-            assert_eq!(recovered.store.journal.apply(&retry).unwrap(), finished);
-        } else {
-            assert_eq!(
-                recovered.store.journal.apply(&retry).unwrap_err().code,
-                ErrorCode::Conflict
-            );
-        }
+        on_elected(&replicas, |_, r| {
+            match r.store.journal.apply(&retry) {
+                Err(e) if e.code == ErrorCode::RouteChanged => return Err(e),
+                result if outcome == Outcome::Commit => assert_eq!(result.unwrap(), finished),
+                result => assert_eq!(result.unwrap_err().code, ErrorCode::Conflict),
+            }
+            Ok(())
+        });
+        let complete = Record::Complete { transaction, outcome };
         assert_eq!(
-            recovered
-                .store
-                .journal
-                .apply(&Record::Complete {
-                    transaction,
-                    outcome
-                })
-                .unwrap(),
+            on_elected(&replicas, |_, r| r.store.journal.apply(&complete)),
             finished
         );
     }

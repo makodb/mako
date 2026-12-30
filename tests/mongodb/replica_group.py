@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 import secrets
-import socket
+from contract import ports
 import subprocess
 import tempfile
 import time
@@ -30,11 +30,7 @@ SET = "mako-group"
 
 
 def addresses(count):
-    with ExitStack() as stack:
-        held = [stack.enter_context(socket.socket()) for _ in range(count)]
-        for sock in held:
-            sock.bind(("127.0.0.1", 0))
-        return [f"127.0.0.1:{s.getsockname()[1]}" for s in held]
+    return [ports.address() for _ in range(count)]
 
 
 def poll(f, timeout=40):

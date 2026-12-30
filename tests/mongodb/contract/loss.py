@@ -6,6 +6,7 @@ import socketserver
 import struct
 import threading
 
+from ports import available_port
 from mongo80.terms import Violation
 import wire
 
@@ -300,7 +301,7 @@ def discard_first(port, name, *, before=False, find_faults=(), concern=None, ski
                         or any(f != "close" and (type(f) is not int or not 0 < f < 2**31) for f in find_faults)):
         raise ValueError("invalid read fault sequence")
     # No endpoint is taken from a client command or an environment variable.
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Connection) as server:
         server.port = port
         server.attempts = attempts
         server.command = name

@@ -7,6 +7,7 @@ import socketserver
 import struct
 import threading
 
+from ports import available_port
 from bsoncodec import Reader
 from mongo80.terms import Violation
 import wire
@@ -99,7 +100,7 @@ class Listener(socketserver.ThreadingTCPServer):
 
     def __init__(self, links, member):
         self.links, self.member = links, member
-        super().__init__(("127.0.0.1", 0), Handler)
+        super().__init__(("127.0.0.1", available_port()), Handler)
 
 
 class Links:

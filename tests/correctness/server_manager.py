@@ -6,14 +6,21 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
 import redis
 
 MAKO_ROOT = str(Path(__file__).resolve().parents[2])
-MAKO_PORT = int(os.environ.get("MAKO_REDIS_PORT", "6380"))
+sys.path.insert(0, str(Path(MAKO_ROOT) / "crates" / "mako-test-ports"))
+from mako_test_ports import address, listener
+
 MAKO_HOST = "127.0.0.1"
+# Raw clients and the Redis listener share this endpoint across restarts.
+_port = int(os.environ.get("MAKO_REDIS_PORT", "0"))
+with listener((MAKO_HOST, _port) if _port else None) as _socket:
+    MAKO_PORT = _socket.getsockname()[1]
 SERVER_STARTUP_TIMEOUT = 30
 MAKOCON_BIN = str(Path(MAKO_ROOT) / os.environ.get("BUILD_DIR", "build") / "mako_redis")
 _server_proc = None
@@ -40,7 +47,7 @@ def start_server():
     runs.mkdir(exist_ok=True)
     _server_dir = Path(tempfile.mkdtemp(prefix="redis-correctness-", dir=runs))
     directory = _server_dir
-    config = dict(node=dict(owner=0, nodes=1, listen="127.0.0.1:0", workers=4,
+    config = dict(node=dict(owner=0, nodes=1, listen=address(), workers=4, volatile=True,
         warehouses_per_shard=1, tables=[dict(id=1, name="records", kind="governed",
         warehouse=True, initial_owner=0)]), redis_listen=f"{MAKO_HOST}:{MAKO_PORT}")
     path = directory / "config.json"
@@ -87,6 +94,9 @@ def get_server_pid():
 
 def get_client(**kwargs):
     defaults = dict(host=MAKO_HOST, port=MAKO_PORT, socket_timeout=10, decode_responses=False)
+    # The native listener speaks RESP2. Older redis-py clients only support RESP2.
+    if redis.VERSION >= (5,):
+        defaults["protocol"] = 2
     defaults.update(kwargs)
     return redis.Redis(**defaults)
 

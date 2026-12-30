@@ -50,7 +50,7 @@ fn reopen_case(replicated: bool, migration: bool, toggle: bool) {
         },
         owner: 0,
         nodes: 1,
-        listen: "127.0.0.1:0".into(),
+        listen: mako_test_ports::address(),
         tables: vec![TableSpec {
             id: 1,
             name: "rows".into(),
@@ -75,9 +75,7 @@ fn reopen_case(replicated: bool, migration: bool, toggle: bool) {
         replica_groups: BTreeMap::new(),
     };
     if replicated {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        drop(listener);
+        let address = mako_test_ports::address();
         config.replication = Some(mako_runtime::node::ReplicaConfig {
             promotion: Default::default(),
             group: 77,
@@ -91,7 +89,7 @@ fn reopen_case(replicated: bool, migration: bool, toggle: bool) {
         });
     }
     let _manager=if migration {
-        config.listen=manager_process::listener().local_addr().unwrap().to_string();
+        config.listen=mako_test_ports::address();
         config.peers.insert(0,config.listen.clone());
         let manager=manager_process::Manager::for_node(&config);
         config.manager=Some(manager.connection.clone());Some(manager)

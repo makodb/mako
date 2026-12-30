@@ -701,7 +701,9 @@ fn promotion_confirmation_covers_a_later_write_saved_in_the_old_batch() {
         promote.wait(Duration::from_millis(100)),
         ProposalStatus::Committed
     );
-    let later = leader.propose(term, vec![3]).unwrap();
+    // A lost reply can make the leader retry from P. Keep the later proposal
+    // out of that 4 MiB batch so the hook still stops it after the 3 MiB write.
+    let later = leader.propose(term, vec![3; 2 << 20]).unwrap();
     resume.send(()).unwrap();
     assert_eq!(
         promote.wait(Duration::from_secs(5)),

@@ -9,6 +9,7 @@ members = [
     "mako-mongodb-compression",
     "mako-mongodb-decimal",
     "mako-runtime",
+    "mako-test-ports",
     "mako-workloads",
     "mako-rocksdb",
     "mako-storage-api",

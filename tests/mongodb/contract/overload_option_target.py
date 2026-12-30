@@ -6,6 +6,7 @@ import struct
 import threading
 import time
 
+from ports import available_port
 from mongo80 import overload_options as model
 from mongo80.terms import Long, same_pattern, Violation
 import deadline_samples
@@ -46,7 +47,7 @@ class Backoff(socketserver.BaseRequestHandler):
 
 @contextmanager
 def controlled(port, base):
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Backoff) as relay:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Backoff) as relay:
         relay.port, relay.base, relay.times, relay.errors = port, base, [], []
         thread = threading.Thread(target=relay.serve_forever, args=(0.01,))
         thread.start()

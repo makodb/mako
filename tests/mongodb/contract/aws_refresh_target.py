@@ -3,6 +3,7 @@
 import subprocess
 import threading
 
+from ports import available_port
 import aws_target as aws
 import bsoncodec
 import deadline_samples
@@ -18,7 +19,7 @@ def observe(port, plan, adapter):
     environment = "temporary" if case == "remove" else "ordinary"
     env = aws.environment(driver.adapter_env(adapter), environment)
     mode = "remove" if case == "remove" else "add"
-    with aws.Peer(("127.0.0.1", 0), aws.Handler) as local:
+    with aws.Peer(("127.0.0.1", available_port()), aws.Handler) as local:
         local.case, local.port, local.rotation, local.samples, local.failed = case, port, True, [], False
         uri = (f"mongodb://127.0.0.1:{local.server_address[1]}/?authMechanism=MONGODB-AWS"
                "&directConnection=true&retryReads=false&serverSelectionTimeoutMS=2400&socketTimeoutMS=3000")

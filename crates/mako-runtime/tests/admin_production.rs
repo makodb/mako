@@ -34,10 +34,7 @@ fn manifest() -> manager::Manifest {
             .map(|i| {
                 (
                     i,
-                    manager_process::listener()
-                        .local_addr()
-                        .unwrap()
-                        .to_string(),
+                    mako_test_ports::address(),
                 )
             })
             .collect(),
@@ -159,10 +156,7 @@ fn script_context_does_not_inherit_another_deployments_endpoint() {
         .into_iter()
         .map(|cluster| manager::Config {
             cluster: cluster.into(),
-            listen: manager_process::listener()
-                .local_addr()
-                .unwrap()
-                .to_string(),
+            listen: mako_test_ports::address(),
             directory: root.path().join(cluster),
             create: true,
             manifest: manifest(),
@@ -208,7 +202,7 @@ fn metrics_remain_available_under_overload_and_shutdown_rejects_queued_mutations
     let pending = Arc::new(Mutex::new(Vec::new()));
     let retained = pending.clone();
     let (received, receive) = std::sync::mpsc::sync_channel(1);
-    let blackhole = RpcServer::start(&network, "127.0.0.1:0", move |_, reply| {
+    let blackhole = RpcServer::start(&network, &mako_test_ports::address(), move |_, reply| {
         retained.lock().unwrap().push(reply);
         let _ = received.try_send(());
     })
@@ -358,10 +352,7 @@ fn repeated_admin_replay_checkpoint_restart_and_cold_restore_keep_exact_receipts
     let mut saved = Vec::new();
     for n in 0..20u32 {
         let id = n + 2;
-        let endpoint = manager_process::listener()
-            .local_addr()
-            .unwrap()
-            .to_string();
+        let endpoint = mako_test_ports::address();
         let request_id = format!("903:{}", n * 2 + 1);
         let path = root.path().join(format!("request-{id}.json"));
         let receipt = result(

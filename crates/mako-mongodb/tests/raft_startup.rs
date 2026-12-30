@@ -1,7 +1,6 @@
 //! Exercise the CLI, including publication of the replica identity before
 //! either of its two databases. Each stop discards all native handles.
 use std::fs;
-use std::net::TcpListener;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, Command, ExitStatus};
 use std::time::{Duration, Instant};
@@ -61,10 +60,7 @@ struct Pair {
 
 impl Pair {
     fn new() -> Self {
-        let sockets: [_; 4] = std::array::from_fn(|_| TcpListener::bind("127.0.0.1:0").unwrap());
-        let [a, b, c, d] = sockets
-            .each_ref()
-            .map(|s| s.local_addr().unwrap().to_string());
+        let [a, b, c, d] = std::array::from_fn(|_| mako_test_ports::address());
         Self {
             db: std::array::from_fn(|_| tempfile::tempdir().unwrap()),
             peers: format!("{a}@{b},{c}@{d}"),

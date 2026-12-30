@@ -21,7 +21,7 @@ common=(--locked --manifest-path "$root/crates/Cargo.toml")
     cargo test "${common[@]}" -p sto-core --no-default-features --features clock-test-hooks --lib clock::
     cargo test "${common[@]}" -p sto-core --features clock-test-hooks --lib clock::
     # Protocol scenarios own real SRPC workers, disk fsyncs and snapshots.
-    cargo test "${common[@]}" -p mako-rocksdb-store -p sto-rocksdb -p raft-host \
+    cargo test "${common[@]}" -p mako-test-ports -p mako-rocksdb-store -p sto-rocksdb -p raft-host \
         --all-targets --features mako-rocksdb-store/test-hooks,sto-rocksdb/test-hooks,raft-host/test-hooks \
         -- --test-threads=1
     cargo test --locked --manifest-path "$root/src/cluster/Cargo.toml" -- --test-threads=1
@@ -47,6 +47,12 @@ python3 scripts/run_native_rust_tests.py --manifest "$root/crates/Cargo.toml" \
     --case contract::sessions::a_foreign_close_cannot_retire_a_participant_which_still_owns_rows \
     --case contract::sessions::a_leader_which_is_replaced_during_session_work_stays_usable \
     2>&1 | tee "$build_dir/session-hooks.log"
+
+# Keep the named session checks above as an inventory guard. Run the whole
+# runtime with hooks too, including recovery, migration and manager fixtures.
+python3 scripts/run_native_rust_tests.py --manifest "$root/crates/Cargo.toml" \
+    --package mako-runtime --features logging,rocksdb-engine,test-hooks \
+    2>&1 | tee "$build_dir/runtime-hooks.log"
 
 # Small correctness workload for the leaf executable, outside performance CI.
 python3 examples/run_native.py tpcc --build "$build_dir" --engine rocksdb \

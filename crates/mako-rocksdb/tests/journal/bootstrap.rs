@@ -28,16 +28,12 @@ impl Case {
         if !ids.contains(&id) {
             ids.push(id);
         }
-        let sockets: Vec<_> = (0..2 * ids.len())
-            .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
-            .collect();
         let peers = ids
             .into_iter()
-            .zip(sockets.chunks_exact(2))
-            .map(|(id, pair)| ReplicaPeer {
+            .map(|id| ReplicaPeer {
                 id,
-                raft_address: pair[0].local_addr().unwrap().to_string(),
-                transaction_address: pair[1].local_addr().unwrap().to_string(),
+                raft_address: mako_test_ports::address(),
+                transaction_address: mako_test_ports::address(),
             })
             .collect();
         Self {

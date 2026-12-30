@@ -19,10 +19,7 @@ fn configs(root: &std::path::Path) -> Vec<Config> {
         .map(|i| {
             (
                 i,
-                manager_process::listener()
-                    .local_addr()
-                    .unwrap()
-                    .to_string(),
+                mako_test_ports::address(),
             )
         })
         .collect();
@@ -129,7 +126,7 @@ fn daemon_cli_inspection_saved_requests_conflicts_and_restart() {
             "shard",
             "add",
             "2",
-            "127.0.0.1:49999",
+            &mako_test_ports::address(),
             "--request-id",
             "770:1",
             "--dry-run",
@@ -148,7 +145,7 @@ fn daemon_cli_inspection_saved_requests_conflicts_and_restart() {
             "shard",
             "add",
             "2",
-            "127.0.0.1:49998",
+            &mako_test_ports::address(),
             "--request-id",
             "770:1",
         ],
@@ -186,9 +183,12 @@ fn daemon_cli_inspection_saved_requests_conflicts_and_restart() {
             >= 2
     );
     // Replicas without a group ID get a random one, which a retry finds again.
+    let [a, b, d] = std::array::from_fn(|_| mako_test_ports::address());
     let add = |request: &str, extra: &[&str]| {
-        let words = ["shard", "add", "3", "127.0.0.1:49997", "--replica", "127.0.0.1:49997",
-            "--replica", "127.0.0.1:49996", "--replica", "127.0.0.1:49995", "--request-id", request];
+        let words = [
+            "shard", "add", "3", &a, "--replica", &a, "--replica", &b,
+            "--replica", &d, "--request-id", request,
+        ];
         good(run(c, &[&words, extra].concat()))
     };
     let assigned = |v: &Value| v["action"]["Add"]["replicas"]["group"].as_u64().unwrap();
@@ -386,22 +386,8 @@ fn daemon_cli_replicated_follower_status_and_leader_failover() {
         replica_groups: BTreeMap::new(),
         durable_shards: true,
     };
-    let apps: Vec<_> = (0..3)
-        .map(|_| {
-            manager_process::listener()
-                .local_addr()
-                .unwrap()
-                .to_string()
-        })
-        .collect();
-    let rafts: Vec<_> = (0..3)
-        .map(|_| {
-            manager_process::listener()
-                .local_addr()
-                .unwrap()
-                .to_string()
-        })
-        .collect();
+    let apps = mako_test_ports::addresses(3);
+    let rafts = mako_test_ports::addresses(3);
     let peers: Vec<_> = rafts
         .iter()
         .enumerate()

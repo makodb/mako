@@ -40,8 +40,11 @@ def select(paths, event='pull_request'):
         elif path.startswith(('crates/sto-core/src/protocol/','crates/sto-core/verification/','src/cluster/','tla/mako/',
                               'scripts/upper_', 'scripts/check_sto_boundary.py', 'ci/upper.sh')):
             gates['upper']=True
-        elif path in ('crates/mako-runtime/src/gateway_protocol.rs', 'crates/mako-runtime/tests/support/gateway_contract.rs'):
-            gates['upper']=gates['integration']=True
+        elif path.startswith('crates/mako-runtime/'):
+            # The runtime's test-hooks suite runs in replication.
+            gates['replication']=gates['integration']=True
+            if path in ('crates/mako-runtime/src/gateway_protocol.rs', 'crates/mako-runtime/tests/support/gateway_contract.rs'):
+                gates['upper']=True
         elif path in ('src/deptran/raft/core/src/retention.rs', 'src/deptran/raft/core/src/lib.rs'):
             gates['upper']=gates['replication']=gates['integration']=gates['raft_proofs']=True
         elif path.startswith(('src/deptran/raft/', 'crates/raft-host/')):
@@ -53,7 +56,7 @@ def select(paths, event='pull_request'):
         elif path.startswith(('src/deptran/raft/','crates/raft-host/','crates/sto-rocksdb/',
                               'crates/mako-rocksdb-store/','ci/replication.sh','cmake/RocksdbRuntime.cmake')):
             gates['replication']=gates['integration']=True
-        elif path.startswith(('crates/mako-runtime/','crates/mako-workloads/','examples/','tests/')):
+        elif path.startswith(('crates/mako-workloads/','examples/','tests/')):
             gates['integration']=True
         elif path.startswith(('ci/masstree_engine.sh', 'cmake/MasstreeEngine.cmake',
                               'scripts/check_masstree_tx_component.py',

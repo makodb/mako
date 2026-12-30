@@ -15,11 +15,8 @@ mod manager_process;
 #[path = "support/node_process.rs"]
 mod node_process;
 fn configs(root: &std::path::Path) -> Vec<Config> {
-    let sockets: Vec<_> = (0..2).map(|_| manager_process::listener()).collect();
-    let peers: BTreeMap<_, _> = sockets
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (i as u32, s.local_addr().unwrap().to_string()))
+    let peers: BTreeMap<_, _> = (0..2)
+        .map(|owner| (owner, mako_test_ports::address()))
         .collect();
     (0..2)
         .map(|owner| Config {
@@ -117,22 +114,8 @@ fn replicated_manager_fences_partitioned_leader_and_recovers_checkpoint() {
     use mako_runtime::manager::{Config, Replication};
     use mako_runtime::node::ReplicaPeer;
     let root = tempfile::tempdir().unwrap();
-    let apps: Vec<_> = (0..3)
-        .map(|_| {
-            manager_process::listener()
-                .local_addr()
-                .unwrap()
-                .to_string()
-        })
-        .collect();
-    let rafts: Vec<_> = (0..3)
-        .map(|_| {
-            manager_process::listener()
-                .local_addr()
-                .unwrap()
-                .to_string()
-        })
-        .collect();
+    let apps = mako_test_ports::addresses(3);
+    let rafts = mako_test_ports::addresses(3);
     let peers: Vec<_> = rafts
         .iter()
         .enumerate()
@@ -207,20 +190,17 @@ fn replicated_manager_fences_partitioned_leader_and_recovers_checkpoint() {
     };
     let first = leader(None);
     use mako_runtime::manager::registry::{Action, Change};
+    let endpoints = mako_test_ports::addresses(3);
     let addition = Change {
         client: 333,
         sequence: 1,
         expected_version: 0,
         action: Action::Add {
             id: 2,
-            endpoint: "127.0.0.1:49001".into(),
+            endpoint: endpoints[0].clone(),
             replicas: Some(ReplicaSet {
                 group: 888,
-                endpoints: vec![
-                    "127.0.0.1:49001".into(),
-                    "127.0.0.1:49002".into(),
-                    "127.0.0.1:49003".into(),
-                ],
+                endpoints,
             }),
         },
     };
@@ -634,7 +614,7 @@ fn registry_grows_a_live_shard_migrates_drains_retires_and_recovers() {
             registry.version,
             Action::Add {
                 id: 0,
-                endpoint: "127.0.0.1:49999".into(),
+                endpoint: mako_test_ports::address(),
                 replicas: None,
             }
         ))
@@ -716,22 +696,8 @@ fn newly_registered_replica_group_recovers_after_leader_loss() {
     };
     let route = client.resolve(request.clone()).unwrap();
     client.put(route, b"key", b"replicated addition").unwrap();
-    let endpoints: Vec<_> = (0..3)
-        .map(|_| {
-            manager_process::listener()
-                .local_addr()
-                .unwrap()
-                .to_string()
-        })
-        .collect();
-    let rafts: Vec<_> = (0..3)
-        .map(|_| {
-            manager_process::listener()
-                .local_addr()
-                .unwrap()
-                .to_string()
-        })
-        .collect();
+    let endpoints = mako_test_ports::addresses(3);
+    let rafts = mako_test_ports::addresses(3);
     let group = ReplicaSet {
         group: 771,
         endpoints: endpoints.clone(),
@@ -874,7 +840,7 @@ fn never_activated_shard_can_be_cancelled_through_cli_without_reusing_its_identi
         expected_version: 0,
         action: Action::Add {
             id: 2,
-            endpoint: "127.0.0.1:49999".into(),
+            endpoint: mako_test_ports::address(),
             replicas: None,
         },
     };
@@ -1013,22 +979,8 @@ fn manager_replaces_live_replica_and_recovers_durable_intent() {
         wire::{HistoryLimit, HistoryOptions, HistoryWindow, Message, Reply},
     };
     let root = tempfile::tempdir().unwrap();
-    let endpoints: Vec<_> = (0..3)
-        .map(|_| {
-            manager_process::listener()
-                .local_addr()
-                .unwrap()
-                .to_string()
-        })
-        .collect();
-    let rafts: Vec<_> = (0..3)
-        .map(|_| {
-            manager_process::listener()
-                .local_addr()
-                .unwrap()
-                .to_string()
-        })
-        .collect();
+    let endpoints = mako_test_ports::addresses(3);
+    let rafts = mako_test_ports::addresses(3);
     let mut template = configs(root.path()).remove(0);
     template.nodes = 1;
     template.peers = BTreeMap::from([(0, endpoints[0].clone())]);
@@ -1568,18 +1520,9 @@ fn prepared_transaction_resolves_after_all_saved_coordinator_endpoints_are_remov
         config.tables[0].initial_owner = 1;
     }
     let old = configs[0].listen.clone();
-    let replacement = manager_process::listener()
-        .local_addr()
-        .unwrap()
-        .to_string();
-    let raft0 = manager_process::listener()
-        .local_addr()
-        .unwrap()
-        .to_string();
-    let raft1 = manager_process::listener()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    let replacement = mako_test_ports::address();
+    let raft0 = mako_test_ports::address();
+    let raft1 = mako_test_ports::address();
     for config in &mut configs {
         config.replica_groups = BTreeMap::from([(
             0,

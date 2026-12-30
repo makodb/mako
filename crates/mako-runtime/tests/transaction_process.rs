@@ -126,8 +126,8 @@ fn verify(stats: &Stats, shards: u32, initial: u64) {
 #[cfg(feature = "replication")]
 fn local_transaction_example_reopens_persistent_data() {
     let directory = tempfile::tempdir().unwrap();
-    let mut config = node(0, BTreeMap::from([(0, "127.0.0.1:0".into())]));
-    // Reopening can choose another local port. Never publish port zero.
+    let mut config = node(0, BTreeMap::from([(0, mako_test_ports::address())]));
+    // The local node has no remote peers.
     config.peers.clear();
     config.volatile = false;
     config.persistence = Some(PersistenceConfig {
@@ -139,6 +139,7 @@ fn local_transaction_example_reopens_persistent_data() {
     verify(&first.completed(), 1, 0);
     first.stop();
     config.persistence.as_mut().unwrap().create = false;
+    config.listen = mako_test_ports::address();
     let mut second = Process::start(directory.path(), 1, file(config), true);
     verify(&second.completed(), 1, 60);
     second.stop();
@@ -147,15 +148,9 @@ fn local_transaction_example_reopens_persistent_data() {
 #[test]
 fn separate_shards_run_transaction_example() {
     let directory = tempfile::tempdir().unwrap();
-    let sockets: Vec<_> = (0..2)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+    let peers: BTreeMap<_, _> = (0..2)
+        .map(|owner| (owner, mako_test_ports::address()))
         .collect();
-    let peers: BTreeMap<_, _> = sockets
-        .iter()
-        .enumerate()
-        .map(|(i, socket)| (i as u32, socket.local_addr().unwrap().to_string()))
-        .collect();
-    drop(sockets);
     let mut remote = Process::start(directory.path(), 1, file(node(1, peers.clone())), false);
     let mut origin = Process::start(directory.path(), 0, file(node(0, peers)), false);
     verify(&origin.completed(), 2, 0);
@@ -171,8 +166,8 @@ fn two_managed_founders_discover_each_other_before_loading() {
         wire::ReplicaSet,
     };
     let directory = tempfile::tempdir().unwrap();
-    let sockets = [(); 4].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
-    let address = |i: usize| sockets[i].local_addr().unwrap().to_string();
+    let addresses = mako_test_ports::addresses(4);
+    let address = |i: usize| addresses[i].clone();
     let peers = BTreeMap::from([(0, address(0)), (1, address(1))]);
     let groups: BTreeMap<_, _> = peers
         .iter()
@@ -217,7 +212,6 @@ fn two_managed_founders_discover_each_other_before_loading() {
     for config in &mut nodes {
         config.manager = Some(manager.connection.clone());
     }
-    drop(sockets);
     let file = File {
         node: None,
         nodes,
@@ -249,13 +243,7 @@ fn replicated_shards_run_transaction_example() {
         wire::ReplicaSet,
     };
     let directory = tempfile::tempdir().unwrap();
-    let sockets: Vec<_> = (0..12)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    let addresses: Vec<_> = sockets
-        .iter()
-        .map(|socket| socket.local_addr().unwrap().to_string())
-        .collect();
+    let addresses = mako_test_ports::addresses(12);
     let peers = BTreeMap::from([(0, addresses[0].clone()), (1, addresses[3].clone())]);
     let groups: BTreeMap<_, _> = (0..2usize)
         .map(|owner| {
@@ -268,7 +256,6 @@ fn replicated_shards_run_transaction_example() {
             )
         })
         .collect();
-    drop(sockets);
     let mut processes = Vec::new();
     for owner in 0..2usize {
         for replica in 0..3usize {

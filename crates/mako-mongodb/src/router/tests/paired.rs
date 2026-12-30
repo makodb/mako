@@ -1,7 +1,6 @@
 //! Regression checks for the bounded owners.member and owners.admit profile.
 use super::*;
 use crate::wire;
-use std::net::TcpListener;
 
 fn parse(tail: &str) -> std::result::Result<Option<Startup>, String> {
     Startup::parse(
@@ -67,7 +66,7 @@ fn paired_context(peer: &str, store: Arc<Store>) -> Context {
 
 #[test]
 fn causal_shard_read_requires_an_applied_time_before_promoting_a_snapshot() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = mako_test_ports::listener();
     let member = listener.local_addr().unwrap().to_string();
     let mut router = paired_router(&format!("data/{member}"));
     let seed = ok(
@@ -152,7 +151,7 @@ fn causal_shard_read_requires_an_applied_time_before_promoting_a_snapshot() {
 
 #[test]
 fn never_use_a_seed_from_the_command_to_choose_a_new_endpoint() {
-    let candidate = TcpListener::bind("127.0.0.1:0").unwrap();
+    let candidate = mako_test_ports::listener();
     let address = format!("other/{}", candidate.local_addr().unwrap());
     let mut router = paired_router("data/localhost:27019");
     let result = run(&mut router, doc! {"addShard":address, "name":"east"});
@@ -170,7 +169,7 @@ fn never_use_a_seed_from_the_command_to_choose_a_new_endpoint() {
 
 #[test]
 fn failed_admission_and_duplicate_registration_preserve_catalog_cardinality() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = mako_test_ports::listener();
     let member = listener.local_addr().unwrap().to_string();
     let peer = format!("data/{member}");
     let mut router = paired_router(&peer);
@@ -311,7 +310,7 @@ fn remote_primary_is_transactional_and_a_missing_peer_never_falls_back_locally()
 
 #[test]
 fn dedicated_routing_requires_a_verified_peer_to_assign_a_new_primary() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = mako_test_ports::listener();
     let peer = format!("data/{}", listener.local_addr().unwrap());
     let store = Store::in_memory_config().unwrap();
     let mut router = paired_context(&peer, store.clone());

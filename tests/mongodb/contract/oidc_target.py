@@ -12,6 +12,7 @@ import socket
 import struct
 import subprocess
 
+from ports import listener as reserve_listener
 import bsoncodec
 import client_frames
 import driver
@@ -73,8 +74,7 @@ class Peer:
     def __init__(self, sockets, port):
         self.sockets = sockets
         self.port = port
-        self.listener = sockets.enter_context(socket.socket())
-        self.listener.bind(("127.0.0.1", 0))
+        self.listener = sockets.enter_context(reserve_listener())
         self.listener.listen(2)
         self.client = self.application = None
         self.number = self.connections = self.counter = 0

@@ -5,6 +5,7 @@ import socketserver
 import struct
 import threading
 
+from ports import available_port
 import bsoncodec
 import loss
 import monitor_relay
@@ -131,7 +132,7 @@ def relay(port, plan):
             + [pool_supplement.retries(), pool_prose.setup_error()]):
         raise ValueError("expected a reviewed pool schedule and a private port")
     schedule = Schedule(plan)
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Connection) as server:
         server.port = port
         server.schedule = schedule
         thread = threading.Thread(target=server.serve_forever, args=(0.025,))

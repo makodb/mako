@@ -10,6 +10,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+from ports import available_port
 import bsoncodec
 import deadline_samples
 import driver
@@ -155,7 +156,7 @@ def observe(binary, port, plan):
         raise ValueError("unregistered automatic batch")
     req = plan.steps[0].request
     uri = f"mongodb://127.0.0.1:{port}/?directConnection=true&retryWrites=false"
-    with Peer(("127.0.0.1", 0), Analysis) as server:
+    with Peer(("127.0.0.1", available_port()), Analysis) as server:
         server.groups, server.req, server.failed, server.connections = [], req, False, 0
         server.arrivals = []
         thread = threading.Thread(target=server.serve_forever, args=(0.03,), daemon=True)

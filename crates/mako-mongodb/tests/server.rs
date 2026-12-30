@@ -1,7 +1,7 @@
 use bson::{doc, Document};
 use mako_mongodb::{command, document::Engine, server, storage::Store, wire};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -45,7 +45,7 @@ fn unknown_options_and_invalid_api_versions_are_errors() {
 
 #[test]
 fn tcp_endpoint_handles_requests_and_shutdown_interrupts_partial_input() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = mako_test_ports::listener();
     let address = listener.local_addr().unwrap();
     let shutdown = Arc::new(AtomicBool::new(false));
     let stop = shutdown.clone();
@@ -95,7 +95,7 @@ fn tcp_endpoint_handles_requests_and_shutdown_interrupts_partial_input() {
 
 #[test]
 fn idle_connections_survive_io_timeouts_but_partial_frames_expire() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = mako_test_ports::listener();
     let address = listener.local_addr().unwrap();
     let shutdown = Arc::new(AtomicBool::new(false));
     let stop = shutdown.clone();
@@ -176,7 +176,7 @@ fn receive_command(socket: &mut TcpStream) -> Document {
 fn shutdown_interrupts_backup_waiters_and_releases_retained_files() {
     let directory = tempfile::tempdir().unwrap();
     let engine = Engine::new(Store::open(directory.path()).unwrap());
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = mako_test_ports::listener();
     let address = listener.local_addr().unwrap();
     let shutdown = Arc::new(AtomicBool::new(false));
     let stop = Arc::clone(&shutdown);

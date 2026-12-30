@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from threading import Thread
 
@@ -18,6 +19,9 @@ from werkzeug.serving import make_server
 from werkzeug.wrappers import Response
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "crates" / "mako-test-ports"))
+from mako_test_ports import available_port
+
 BUCKET = "mako-sim"
 
 
@@ -167,7 +171,7 @@ def main():
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
     with tempfile.TemporaryDirectory() as directory:
         sim = Simulation(Path(directory))
-        server = make_server("127.0.0.1", 0, sim, threaded=True)
+        server = make_server("127.0.0.1", available_port(), sim, threaded=True)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

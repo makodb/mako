@@ -8,6 +8,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 
+from ports import available_port
 from mongo80 import key_vault, kmip_transport as model
 from mongo80.terms import Violation, same_pattern
 import bsoncodec
@@ -105,7 +106,7 @@ class Peer(socketserver.TCPServer):
 
 def run(binary, port, req):
     state = {"accepted": 0, "names": [], "proxyNames": [], "clients": 0, "requests": 0, "tunnels": 0}
-    with tempfile.TemporaryDirectory() as tmp, Peer(("127.0.0.1", 0), Handler) as server:
+    with tempfile.TemporaryDirectory() as tmp, Peer(("127.0.0.1", available_port()), Handler) as server:
         root = Path(tmp)
         server.state, server.route, server.failed = state, req["route"], False
         server.service = context(root, req, state, proxy=False)

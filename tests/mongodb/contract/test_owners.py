@@ -214,7 +214,7 @@ class OwnerTests(unittest.TestCase):
                 if not data_member:
                     with self.assertRaises(OSError):
                         probe.bind(("127.0.0.1", peer_port))
-                    probe.bind(("127.0.0.1", 0))
+                    probe.bind(("127.0.0.1", targets.available_port()))
                 else:
                     probe.bind(("127.0.0.1", port))
                 yield targets.Endpoint(Mock(), probe.getsockname()[1])

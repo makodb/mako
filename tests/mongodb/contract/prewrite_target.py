@@ -5,6 +5,7 @@ import socketserver
 import threading
 import time
 
+from ports import available_port
 from mongo80 import prewrite_labels as model
 from mongo80.terms import same_pattern, Violation
 import deadline_samples
@@ -154,7 +155,7 @@ def observe(ports, req):
             or not any(same_pattern(req, p.steps[0].request) for p in model.histories())):
         raise ValueError("unregistered pre-write failure")
     from pymongo import MongoClient
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Gate) as gate:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Gate) as gate:
         gate.port, gate.fault, gate.errors = ports[0], req["fault"], []
         gate.inserts, gate.waiting = 0, False
         gate.recover, gate.count = req["recover"], 0

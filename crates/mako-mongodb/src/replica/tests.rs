@@ -890,12 +890,9 @@ fn snapshot_window_releases_history_without_revoking_a_cursor() {
 #[test]
 fn raft_promotion_parameters_reach_the_live_group() {
     let root = tempfile::tempdir().unwrap();
-    let sockets = (0..4)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect::<Vec<_>>();
-    let address = |i: usize| sockets[i].local_addr().unwrap();
-    let bind = address(0);
-    let peers = format!("{}@{},{}@{}", bind, address(1), address(2), address(3));
+    let [bind, raft, other_bind, other_raft] =
+        std::array::from_fn(|_| mako_test_ports::socket_addr());
+    let peers = format!("{bind}@{raft},{other_bind}@{other_raft}");
     let parse = |client: std::net::SocketAddr, bytes: &str| {
         Startup::parse(vec![
             "mako-mongodb".into(),
@@ -920,8 +917,7 @@ fn raft_promotion_parameters_reach_the_live_group() {
     };
     assert!(parse(bind, "-1").is_err());
     let startup = parse(bind, "4294967296").unwrap().unwrap();
-    let other = parse(address(2), "4294967296").unwrap().unwrap();
-    drop(sockets);
+    let other = parse(other_bind, "4294967296").unwrap().unwrap();
     let peer = std::thread::spawn(move || other.open_store().unwrap());
     let store = startup.open_store().unwrap();
     let peer = peer.join().unwrap();

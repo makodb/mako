@@ -9,6 +9,7 @@ import socket
 import threading
 from types import SimpleNamespace
 
+from ports import available_port, listener as reserve_listener
 import java_observer
 from mongo80 import socks_prose as model
 from mongo80.terms import same_pattern
@@ -93,7 +94,7 @@ def listener(java, member, auth):
                 return
 
     args = SimpleNamespace(auth=auth, map=[])
-    with upstream.Socks5Server((LOOPBACK, 0), Handler, args) as server:
+    with upstream.Socks5Server((LOOPBACK, available_port()), Handler, args) as server:
         server.address_remapper = member
         worker = threading.Thread(target=server.serve_forever, args=(0.02,))
         worker.start()
@@ -112,8 +113,7 @@ def observe(port, req, java, ca):
     # Only the equivalence class of the disposable credential enters the model.
     user, value = secrets.token_hex(9), secrets.token_hex(15)
     auth = user + ":" + value if req["protected"] else None
-    with socket.socket() as reserved:
-        reserved.bind((LOOPBACK, 0))
+    with reserve_listener() as reserved:
         target = reserved.getsockname()[1] if req["direct"] else port
         member = LocalMember(port, target)
         client = {"direct": req["direct"], "form": req["form"], "target": target}

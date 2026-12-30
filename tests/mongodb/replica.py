@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import socket
+from contract import ports
 import subprocess
 import tempfile
 import time
@@ -230,9 +230,7 @@ def driver_checks(paths, address, cycle, node_script):
 
 
 def run(paths, binary, log, directory, node_script):
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        address = f"127.0.0.1:{reservation.getsockname()[1]}"
+    address = ports.address()
     directory.mkdir()
     session_id = Binary(bytes.fromhex("6aff32ecf8554e4d98d4968323f50ee6"), 4)
     with member(paths, binary, directory, address, log) as (conn, digest):

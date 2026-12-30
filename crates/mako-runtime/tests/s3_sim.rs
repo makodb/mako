@@ -31,12 +31,12 @@ fn config(root: &Path, raft: bool) -> Config {
     let mut cfg: Config = serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":root.join("data")},
         "persistence":{"directory":root,"create":true,"sync_writes":true},
-        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "owner":0,"nodes":1,"listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
     }))
     .unwrap();
     if raft {
-        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = mako_test_ports::listener();
         let listen = socket.local_addr().unwrap().to_string();
         cfg.replication = Some(node::ReplicaConfig {
             promotion: Default::default(),
@@ -700,10 +700,7 @@ fn migration_control_and_exact_receipt_survive_rebuild() {
     let root = tmp.path();
     let mut cfg = config(root, false);
     cfg.migration = true;
-    cfg.listen = manager_process::listener()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    cfg.listen = mako_test_ports::address();
     cfg.peers.insert(0, cfg.listen.clone());
     let manager = manager_process::Manager::for_node(&cfg);
     cfg.manager = Some(manager.connection.clone());

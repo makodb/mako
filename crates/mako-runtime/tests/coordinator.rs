@@ -11,13 +11,7 @@ use sto_core::clock::distributed::CommitTime;
 use sto_core::clock::distributed::DistributedTerm;
 use sto_core::clock::MakoTimestamp;
 
-fn address() -> String {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string()
-}
+use mako_test_ports::address;
 fn target(owner: u32) -> Target {
     Target {
         owner,
@@ -143,7 +137,7 @@ fn failed_abort_is_reported_as_unknown_and_fences_the_client_immediately() {
     use mako_runtime::rpc::RpcServer;
     let local = store(0);
     let network = Arc::new(Network::default());
-    let server = RpcServer::start(&network, "127.0.0.1:0", |message, respond| match message {
+    let server = RpcServer::start(&network, &mako_test_ports::address(), |message, respond| match message {
         Message::OpenStream { .. } => respond(Reply::OpenStream(Ok(400))),
         Message::Participant(request) => {
             let result = match request.action {
@@ -206,7 +200,7 @@ fn global_lock_barrier_rejects_point_absence_and_scan_write_skew() {
         let servers: Vec<_> = stores
             .iter()
             .map(|store| {
-                RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 2, 2, 16)
+                RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 2, 2, 16)
                     .unwrap()
             })
             .collect();

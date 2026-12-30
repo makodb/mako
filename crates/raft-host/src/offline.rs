@@ -243,7 +243,7 @@ pub(crate) mod tests {
             let root =
                 std::env::temp_dir().join(format!("raft-spawn-{}-{started}", std::process::id()));
             fs::create_dir(&root).unwrap();
-            let [port, standby] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+            let [port, standby] = [(); 2].map(|_| mako_test_ports::listener());
             let listen = port.local_addr().unwrap().to_string();
             let mut cfg = Config {
                 node: 1,
@@ -349,7 +349,7 @@ pub(crate) mod tests {
         };
         let mut config = local.as_raft();
         if !direct {
-            let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let socket = mako_test_ports::listener();
             config.listen = socket.local_addr().unwrap().to_string();
             config.peers[0].address = config.listen.clone();
             config.namespace = None;

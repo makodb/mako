@@ -27,10 +27,11 @@ if [ "${1:-}" = --staged ]; then
   if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh &&
         ( ( "${3:-}" == run && "${4:-}" == mongodb ) ||
           "${3:-}" == driver-model || "${3:-}" == reference-report || "${3:-}" == dns-discovery ) ]]; then
-    # The independent product check only needs the harness and its
-    # optional Rust observer. No Mako sources or submodules are included.
+    # Include the harness's Python port allocator and optional Rust
+    # observer. No Mako server sources or submodules are needed.
     git -C "$checkout" archive "$tree" -- scripts/mongodb_in_container.sh scripts/test_mongodb.sh \
-      spec/mongodb/8.0 tests/mongodb/contract tests/mongodb/reference.json | tar -xf - -C "$snapshot"
+      crates/mako-test-ports/mako_test_ports.py spec/mongodb/8.0 \
+      tests/mongodb/contract tests/mongodb/reference.json | tar -xf - -C "$snapshot"
   else
     git -C "$checkout" archive "$tree" -- crates scripts spec/mongodb tests/mongodb third-party \
       src/cluster src/deptran/raft src/srpc | tar -xf - -C "$snapshot"

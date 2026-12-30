@@ -61,9 +61,7 @@ fn all_three_backends_obey_the_same_transaction_log_contract() {
 
     let replicated = ReplicatedLog::new(Duration::from_secs(5)).unwrap();
     let replicated_store = Store::new(0, false, replicated.clone()).unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    drop(listener);
+    let address = mako_test_ports::address();
     replicated
         .start_engine(
             raft_host::Config {

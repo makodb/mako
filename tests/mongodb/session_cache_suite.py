@@ -1,6 +1,6 @@
 """Isolated startup settings for logical-session cache conformance checks."""
 from pathlib import Path
-import socket
+from contract import ports
 import subprocess
 import tempfile
 from session_lifecycle_cases import session_lifecycle_commands
@@ -60,11 +60,10 @@ def session_cache_suite(binary, mongod, results, client, process, wait_ready):
         flags = [value for setting in settings for value in ['--setParameter', setting]]
         with tempfile.TemporaryDirectory(prefix='mongodb-sessions-') as temporary:
             data = Path(temporary); (data/'reference').mkdir()
-            with socket.socket() as reservation:
-                reservation.bind(('127.0.0.1', 0)); port = reservation.getsockname()[1]
+            port = ports.available_port()
             with (results/f'session-{name}-reference.log').open('w') as reference_log, (results/f'session-{name}-mako.log').open('w') as mako_log:
                 with process([str(mongod), '--dbpath', str(data/'reference'), '--port', str(port), '--bind_ip', '127.0.0.1', '--nounixsocket', *flags], stdout=reference_log, stderr=subprocess.STDOUT) as reference:
-                    with process([str(binary), '--dbpath', str(data/'mako'), '--bind', '127.0.0.1:0', *flags], stdout=subprocess.PIPE, stderr=mako_log, text=True) as mako:
+                    with process([str(binary), '--dbpath', str(data/'mako'), '--bind', ports.address(), *flags], stdout=subprocess.PIPE, stderr=mako_log, text=True) as mako:
                         line = mako.stdout.readline().strip()
                         if not line.startswith('MAKO_MONGODB_LISTEN='):
                             raise RuntimeError(f'unexpected server output: {line}')

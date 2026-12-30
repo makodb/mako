@@ -1,7 +1,7 @@
 from dataclasses import replace
-import socket
 import unittest
 
+from ports import listener as reserve_listener
 import contract
 import driver
 import loss
@@ -63,9 +63,8 @@ class GridRetries(unittest.TestCase):
                 self.fail("invalid relay opened")
 
     def test_injected_errors_echo_request_ids_and_preserve_the_next_read(self):
-        with socket.socket() as listener:
+        with reserve_listener() as listener:
             listener.settimeout(3)
-            listener.bind(("127.0.0.1", 0))
             listener.listen()
             with loss.discard_first(listener.getsockname()[1], "find", before=True,
                                     find_faults=[10107, 10107]) as relay:

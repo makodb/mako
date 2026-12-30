@@ -186,6 +186,8 @@ jobs:
           path: |
             build_replication/components.log
             build_replication/runtime.log
+            build_replication/session-hooks.log
+            build_replication/runtime-hooks.log
             build_replication/rocks-runtime-audit.json
 
   mongodb:

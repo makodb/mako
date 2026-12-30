@@ -258,7 +258,6 @@ fn first_batch(reply: &Document) -> Result<&[Bson]> {
 mod tests {
     use super::*;
     use crate::document::{Context, Engine};
-    use std::net::TcpListener;
 
     #[test]
     fn short_shared_reads_and_move_admission_wait_for_each_other() {
@@ -316,7 +315,7 @@ mod tests {
     // the timer. No external deployment or recorded reply is involved.
     #[test]
     fn recipient_checks_bytes_and_refuses_an_existing_destination() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = mako_test_ports::listener();
         let address = listener.local_addr().unwrap();
         let member = std::thread::spawn(move || {
             let mut ctx = Context::new(Engine::new(Store::in_memory().unwrap())).unwrap();

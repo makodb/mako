@@ -120,9 +120,7 @@ fn try_start(
     }
     preload(&store);
     let config = if raft {
-        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = socket.local_addr().unwrap().to_string();
-        drop(socket);
+        let address = mako_test_ports::address();
         Mode::Raft(raft_host::Config {
             group: 77,
             node: 7,

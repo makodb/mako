@@ -4,6 +4,7 @@ import socket
 import struct
 import threading
 from bson import BSON
+from contract import ports
 from compression_wire import MAX_MESSAGE, decompress
 
 
@@ -14,8 +15,7 @@ class Proxy:
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.frames, self.errors, self.streams, self.workers = [], [], [], []
-        self.listener = socket.socket()
-        self.listener.bind(('127.0.0.1', 0))
+        self.listener = ports.listener()
         self.listener.listen()
         self.listener.settimeout(.2)
         self.address = '127.0.0.1:' + str(self.listener.getsockname()[1])

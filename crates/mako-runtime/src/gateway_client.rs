@@ -75,7 +75,7 @@ mod tests {
         let network = Arc::new(Network::default());
         let seen = Arc::new(Mutex::new(Vec::<GatewayRequest>::new()));
         let capture = seen.clone();
-        let mut server = RpcServer::start(&network, "127.0.0.1:0", move |message, respond| {
+        let mut server = RpcServer::start(&network, &mako_test_ports::address(), move |message, respond| {
             let Message::Gateway(request) = message else {
                 panic!("expected gateway request");
             };

@@ -22,6 +22,7 @@ serde_json = { version = "1", optional = true }
 rocksdb = { version = "=0.25.0", optional = true }
 
 [dev-dependencies]
+mako-test-ports = { path = "../mako-test-ports" }
 libc = "0.2"
 sha2 = "0.10"
 mako-sharding = { path = "../../src/cluster", default-features = false, features = ["protocol"] }

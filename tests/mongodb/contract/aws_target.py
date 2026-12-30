@@ -10,6 +10,7 @@ import socketserver
 import subprocess
 import threading
 
+from ports import available_port
 import bsoncodec
 import deadline_samples
 import driver
@@ -153,7 +154,7 @@ def observe(port, plan, adapter):
         raise ValueError("registered AWS test required")
     case = plan.steps[0].request["example"]
     state = initial()
-    with Peer(("127.0.0.1", 0), Handler) as local:
+    with Peer(("127.0.0.1", available_port()), Handler) as local:
         local.case, local.port, local.state, local.failed = case, port, state, False
         prefix = URI_KEY + ":" + URI_DUMMY + "@" if case == "uri" else ""
         uri = (f"mongodb://{prefix}127.0.0.1:{local.server_address[1]}/?authMechanism=MONGODB-AWS"

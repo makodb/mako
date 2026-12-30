@@ -6,6 +6,7 @@ import socketserver
 import threading
 import time
 
+from ports import available_port
 from mongo80 import scan_cooldown as model
 from mongo80.terms import same_pattern, Violation
 import deadline_samples
@@ -45,7 +46,7 @@ class Router(socketserver.BaseRequestHandler):
 
 @contextmanager
 def local(port, drop):
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Router) as relay:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Router) as relay:
         relay.port, relay.drop, relay.lost = port, drop, None
         relay.scans, relay.pings, relay.errors = [], [], []
         thread = threading.Thread(target=relay.serve_forever, args=(0.02,))

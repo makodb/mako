@@ -5,6 +5,7 @@ import socketserver
 import struct
 import threading
 
+from ports import available_port
 from mongo80 import reply_sections as model
 from mongo80.terms import same_pattern, Violation
 import deadline_samples
@@ -62,7 +63,7 @@ def observe(ports, plan, adapter):
     step, = plan.steps
     batch = replace(plan, steps=(step, step))
     messages = list(driver.inputs(batch))
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Listener) as state:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Listener) as state:
         state.port, state.case, state.closed = ports[0], step.request["section"], threading.Event()
         state.pings, state.errors = [], []
         thread = threading.Thread(target=state.serve_forever, args=(0.02,))

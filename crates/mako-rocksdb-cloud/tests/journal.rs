@@ -254,10 +254,9 @@ fn reusing_an_unpublished_file_number_does_not_replace_its_object() {
 #[test]
 fn failed_sst_upload_leaves_the_synced_wal_recoverable() {
     use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
 
     // Let the bucket check succeed, then drop the listener before any PUT.
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = mako_test_ports::listener();
     let s3 = Simulator::new(listener.local_addr().unwrap().port(), "mako-sim", "offline").unwrap();
     let check = std::thread::spawn(move || {
         let (mut connection, _) = listener.accept().unwrap();

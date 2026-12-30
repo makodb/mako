@@ -1,7 +1,7 @@
 from dataclasses import replace
-import socket
 import unittest
 
+from ports import listener as reserve_listener
 import contract
 import driver
 import loss
@@ -40,9 +40,8 @@ class CatalogWriteConcern(unittest.TestCase):
         plan = self.by_method["createCollection"]
         index, call, skip = driver.concern_position(plan)
         self.assertEqual((index, call.command, skip), (3, "create", 2))
-        with socket.socket() as listener:
+        with reserve_listener() as listener:
             listener.settimeout(3)
-            listener.bind(("127.0.0.1", 0))
             listener.listen()
             with loss.discard_first(listener.getsockname()[1], call.command, concern=model.ERROR, skip=skip) as relay:
                 with wire.connect(relay.server_address[1]) as client, listener.accept()[0] as upstream:

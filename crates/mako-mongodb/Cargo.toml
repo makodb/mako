@@ -52,6 +52,9 @@ tempfile = "3"
 x509-cert = { version = "0.2.5", default-features = false, features = ["std"] }
 zeroize = "1"
 
+[dev-dependencies]
+mako-test-ports = { path = "../mako-test-ports" }
+
 [build-dependencies]
 pkg-config = "0.3"
 

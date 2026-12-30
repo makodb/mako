@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 
+from ports import available_port
 import bsoncodec
 import deadline_samples
 import loss
@@ -78,7 +79,7 @@ class Relay(socketserver.BaseRequestHandler):
 
 @contextmanager
 def relay(port, req):
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Relay) as svc:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Relay) as svc:
         svc.port, svc.request_options = port, req
         svc.invalid, svc.ordinal, svc.order, svc.lock = False, 0, [], threading.Lock()
         task = threading.Thread(target=svc.serve_forever, kwargs={"poll_interval": 0.05})

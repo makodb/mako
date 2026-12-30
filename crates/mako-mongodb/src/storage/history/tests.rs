@@ -216,12 +216,9 @@ fn physical(store: &Store, prefix: &[u8]) -> usize {
 
 #[test]
 fn returning_primary_uses_replicated_retry_watermarks_after_history_cleanup() {
-    use std::{net::TcpListener, time::Instant};
+    use std::time::Instant;
     let root = tempfile::tempdir().unwrap();
-    let sockets = (0..4)
-        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect::<Vec<_>>();
-    let [a, b, c, d] = [0, 1, 2, 3].map(|i| sockets[i].local_addr().unwrap());
+    let [a, b, c, d] = std::array::from_fn(|_| mako_test_ports::socket_addr());
     let peers = format!("{a}@{b},{c}@{d}");
     let options = [a, c].map(|address| {
         Startup::parse(vec![
@@ -245,7 +242,6 @@ fn returning_primary_uses_replicated_retry_watermarks_after_history_cleanup() {
         .unwrap()
         .unwrap()
     });
-    drop(sockets);
     let stores = std::thread::scope(|s| {
         let first = s.spawn(|| options[0].open_store().unwrap());
         let second = options[1].open_store().unwrap();

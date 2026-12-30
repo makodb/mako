@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import socket
+from contract import ports
 import subprocess
 import tempfile
 
@@ -23,9 +23,7 @@ def server_lifecycle(_addresses, client):
             with mako_server(binary, data, log, include_child=True) as (address, _, child):
                 yield address, child
             return
-        with socket.socket() as reservation:
-            reservation.bind(("127.0.0.1", 0))
-            port = reservation.getsockname()[1]
+        port = ports.available_port()
         address = f"127.0.0.1:{port}"
         with process([paths["mongod"], "--dbpath", str(data), "--port", str(port),
                       "--bind_ip", "127.0.0.1", "--nounixsocket"],

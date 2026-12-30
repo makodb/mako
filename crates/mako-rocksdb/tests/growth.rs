@@ -53,29 +53,11 @@ impl Drop for Directory {
 }
 
 fn peer(id: u16) -> ReplicaPeer {
-    let sockets = [0; 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
     ReplicaPeer {
         id,
-        raft_address: sockets[0].local_addr().unwrap().to_string(),
-        transaction_address: sockets[1].local_addr().unwrap().to_string(),
+        raft_address: mako_test_ports::address(),
+        transaction_address: mako_test_ports::address(),
     }
-}
-
-// A stopped server's ports are free but its addresses still appear in
-// the supplied directory. Reserve the new pairs together, excluding both.
-fn fresh_peers<const N: usize>(ids: [u16; N], saved: &ReplicaPeer) -> [ReplicaPeer; N] {
-    let sockets: Vec<_> = std::iter::repeat_with(|| TcpListener::bind("127.0.0.1:0").unwrap())
-        .filter(|socket| {
-            let address = socket.local_addr().unwrap().to_string();
-            address != saved.raft_address && address != saved.transaction_address
-        })
-        .take(2 * N)
-        .collect();
-    std::array::from_fn(|i| ReplicaPeer {
-        id: ids[i],
-        raft_address: sockets[2 * i].local_addr().unwrap().to_string(),
-        transaction_address: sockets[2 * i + 1].local_addr().unwrap().to_string(),
-    })
 }
 
 fn join(status: &ReplicaStatus, path: &Path, id: u16) -> DB {
@@ -899,7 +881,7 @@ fn invalid_membership_is_final_on_the_first_and_subsequent_adds() {
     reject(MembershipChange::AddPeer(peer(2)), "ID");
     reject(MembershipChange::Promote(3), "learner");
     reject(MembershipChange::Remove(1), "voter");
-    let [mut duplicate] = fresh_peers([3], &two.peers[1]);
+    let mut duplicate = peer(3);
     duplicate.raft_address = two.peers[1].transaction_address.clone();
     reject(MembershipChange::AddPeer(duplicate.clone()), "address");
     duplicate.raft_address = duplicate.raft_address.replace(':', ":00000");
@@ -1378,7 +1360,7 @@ fn singleton_checkpoint(root: &Directory, path: &Path) -> u64 {
     let config = serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":path},
         "persistence":{"directory":root.0.join("db-1.mako/node")},
-        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "owner":0,"nodes":1,"listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
     }))
     .unwrap();
@@ -1750,11 +1732,12 @@ fn a_server_that_is_alone_reopens_at_a_new_address_across_a_crash() {
     for (case, id) in [("founder", 1), ("shrunk", 1), ("survivor", 2)] {
         let root = Directory::new();
         let path = root.path(id);
+        let founder = peer(1);
         let transaction = {
             let mut options = Options::default();
             options.create_if_missing(true);
             options.set_replication(mako_rocksdb::ReplicationOptions {
-                group_id: 77, replica_id: 1, initial_voters: vec![1], peers: vec![peer(1)],
+                group_id: 77, replica_id: 1, initial_voters: vec![1], peers: vec![founder.clone()],
             }).unwrap();
             let db = DB::open(&options, root.path(1)).unwrap();
             let tx = db.transaction();
@@ -1770,7 +1753,7 @@ fn a_server_that_is_alone_reopens_at_a_new_address_across_a_crash() {
             shrink_to(&root, id)
         };
         let group = old.group_id.unwrap();
-        let [founder, new, rejected] = fresh_peers([1, id, id], &old.peers[0]);
+        let [new, rejected] = [id, id].map(peer);
         let given = |me: &ReplicaPeer| if id == 1 { vec![me.clone()] } else { vec![founder.clone(), me.clone()] };
         let saved = |me: &ReplicaPeer| {
             let db = if id == 1 {
@@ -1929,7 +1912,7 @@ fn a_removed_server_is_told_that_it_needs_an_empty_directory() {
         drop(DB::open_default(root.path(1)).unwrap());
         let s = shrink_to(&root, keep);
         let gone = 3 - keep;
-        let [removed, founder] = fresh_peers([gone, 1], &s.peers[0]);
+        let [removed, founder] = [gone, 1].map(peer);
         let mut results = vec![try_open_as(
             &root.path(gone),
             s.group_id.unwrap(),
@@ -2058,7 +2041,7 @@ fn configured_singletons_resolve_their_own_group_on_creation_and_reopen() {
 fn duplicate_founder_addresses_are_refused_before_the_first_add() {
     let root = Directory::new();
     let [raft, transactions, other_raft, other_transactions] =
-        [(); 4].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+        [(); 4].map(|_| mako_test_ports::listener());
     let founder = ReplicaPeer {
         id: 1,
         raft_address: raft.local_addr().unwrap().to_string(),
@@ -2178,7 +2161,7 @@ fn identical_singleton_bootstrap_labels_allocate_different_groups() {
 fn refused_first_add_can_retry_the_same_peer_after_reopening_on_another_socket() {
     let root = Directory::new();
     let path = root.path(1);
-    let [shared, endpoint, next] = [(); 3].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [shared, endpoint, next] = [(); 3].map(|_| mako_test_ports::listener());
     let learner = ReplicaPeer {
         id: 2,
         raft_address: shared.local_addr().unwrap().to_string(),

@@ -10,6 +10,7 @@ import struct
 import threading
 import time
 
+from ports import available_port
 from bsoncodec import Reader
 import driver
 import loss
@@ -84,7 +85,7 @@ class Connection(socketserver.BaseRequestHandler):
 def relay(port):
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError("one private heartbeat port required")
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Connection) as server:
         server.port = port
         server.changed = threading.Condition()
         server.armed = server.sent_time = server.following = False

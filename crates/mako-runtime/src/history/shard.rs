@@ -268,7 +268,7 @@ fn a_slow_first_registration_counts_against_the_remote_age_limit() {
         let cfg = serde_json::from_value(serde_json::json!({
             "engine":{"kind":"rocksdb","directory":root.join("data")},
             "persistence":{"directory":root,"create":true,"sync_writes":true},
-            "owner":owner,"nodes":2,"listen":"127.0.0.1:0",
+            "owner":owner,"nodes":2,"listen":mako_test_ports::address(),
             "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
         }))
         .unwrap();
@@ -351,7 +351,6 @@ fn a_partitioned_coordinator_cannot_release_a_buffered_sharded_read() {
         wire,
     };
     use std::{
-        net::TcpListener,
         sync::{
             atomic::{AtomicUsize, Ordering},
             Once,
@@ -400,21 +399,17 @@ fn a_partitioned_coordinator_cannot_release_a_buffered_sharded_read() {
     const EXTRA_ROWS: usize = 2 * mako_sharding::full_scan_core::PAGE_ROWS;
     let dir = tempfile::tempdir().unwrap();
     let shard = |owner: u32| {
-        let sockets: Vec<_> = (20_000..32_000)
-            .filter_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
-            .take(6)
-            .collect();
-        assert_eq!(sockets.len(), 6);
-        let peers: Vec<_> = sockets
+        let addresses: Vec<_> = mako_test_ports::addresses(6);
+        assert_eq!(addresses.len(), 6);
+        let peers: Vec<_> = addresses
             .chunks_exact(2)
             .enumerate()
             .map(|(i, pair)| ReplicaPeer {
                 id: i as u16 + 1,
-                address: pair[0].local_addr().unwrap().to_string(),
-                endpoint: pair[1].local_addr().unwrap().to_string(),
+                address: pair[0].clone(),
+                endpoint: pair[1].clone(),
             })
             .collect();
-        drop(sockets);
         [0, 1, 2].map(|i| {
             let local = &peers[i];
             let root = dir.path().join(format!("{owner}-{i}"));

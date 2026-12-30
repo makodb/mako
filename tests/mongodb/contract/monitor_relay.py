@@ -7,6 +7,7 @@ import struct
 import threading
 import time
 
+from ports import available_port
 import bsoncodec
 import client_frames
 import loss
@@ -220,7 +221,7 @@ def observe(port, plan, *, passive=False):
         raise ValueError("invalid private monitor program")
     if passive and (not plan.checkout or plan.after_insert or plan.intercept):
         raise ValueError("passive gate requires a polling checkout")
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Monitor) as relay:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Monitor) as relay:
         relay.plan = plan
         relay.passive = passive
         relay.port = port

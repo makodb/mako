@@ -1148,7 +1148,7 @@ fn cold_flush_requires_a_new_cutoff_and_idle_polls_do_not_grow_the_log() {
     let config: Config = serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":root.path().join("data"),"history":{"window":0}},
         "persistence":{"directory":root.path(),"create":true,"sync_writes":true},
-        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "owner":0,"nodes":1,"listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
     }))
     .unwrap();

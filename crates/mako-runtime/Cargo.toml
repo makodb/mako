@@ -41,6 +41,7 @@ sha2 = { version = "0.10", optional = true }
 raft-host = { path = "../raft-host", optional = true }
 
 [dev-dependencies]
+mako-test-ports = { path = "../mako-test-ports" }
 tempfile = "3"
 
 [[bin]]

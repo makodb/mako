@@ -2964,7 +2964,7 @@ fn first_listener_skips_both_learner_addresses_and_the_founder_endpoint() {
         Arc::new(Machine::default()),
     )
     .unwrap();
-    let sockets = [(); 4].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+    let sockets = [(); 4].map(|_| mako_test_ports::listener());
     let [address, endpoint, mine, expected] =
         sockets.each_ref().map(|s| s.local_addr().unwrap().to_string());
     let learner = Peer { id: 2, address, endpoint };

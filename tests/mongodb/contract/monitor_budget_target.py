@@ -7,6 +7,7 @@ import socketserver
 import struct
 import threading
 
+from ports import available_port
 import bsoncodec
 import deadline_samples
 import loss
@@ -122,7 +123,7 @@ class Relay(socketserver.BaseRequestHandler):
 
 @contextmanager
 def observe_replies(port, req):
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Relay) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Relay) as server:
         server.port, server.count = port, 0
         server.protocol = req["options"]["serverMonitoringMode"]
         server.delay, server.claimed = req["delay"], set()

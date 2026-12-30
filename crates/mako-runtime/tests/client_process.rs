@@ -3,7 +3,7 @@ use mako_runtime::{node::Config, redis, transactions};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     process::{Child, Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
@@ -19,7 +19,7 @@ impl Server {
         let path = directory.join(format!("redis-{}.json", config.owner));
         std::fs::write(
             &path,
-            serde_json::to_vec(&serde_json::json!({"node":config,"redis_listen":"127.0.0.1:0"}))
+            serde_json::to_vec(&serde_json::json!({"node":config,"redis_listen":mako_test_ports::address()}))
                 .unwrap(),
         )
         .unwrap();
@@ -102,8 +102,8 @@ fn config(owner: u32, peers: BTreeMap<u32, String>) -> Config {
     }
 }
 fn standalone() -> Config {
-    let mut node = config(0, BTreeMap::from([(0, "127.0.0.1:0".into())]));
-    // Only the listener can use port zero. This shard has no remote peers.
+    let mut node = config(0, BTreeMap::from([(0, mako_test_ports::address())]));
+    // This shard has no remote peers.
     node.peers.clear();
     node
 }
@@ -178,7 +178,7 @@ fn batch(stream: &mut BufReader<TcpStream>, commands: &[Vec<&[u8]>]) -> Resp {
 fn redis_exec_is_atomic_across_shards_and_idle_clients_do_not_own_workers() {
     let directory = tempfile::tempdir().unwrap();
     let mut sockets: Vec<_> = (0..2)
-        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
+        .map(|_| mako_test_ports::listener())
         .collect();
     let peers = sockets
         .iter()

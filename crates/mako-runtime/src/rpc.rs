@@ -395,7 +395,7 @@ mod tests {
     fn discovery_timeout_does_not_wait_for_an_unrelated_connect_on_cleanup() {
         let network = Arc::new(Network::bounded(1));
         let (hold, received) = mpsc::sync_channel(1);
-        let slow = RpcServer::start(&network, "127.0.0.1:0", move |request, reply| {
+        let slow = RpcServer::start(&network, &mako_test_ports::address(), move |request, reply| {
             assert!(matches!(request, Message::ReplicaStatus));
             hold.send(reply).unwrap();
         })
@@ -419,7 +419,7 @@ mod tests {
         caller.join().unwrap();
         assert_eq!(result.unwrap().unwrap_err().code, ErrorCode::RouteChanged);
         drop(pending);
-        let replacement = RpcServer::start(&network, "127.0.0.1:0", |_, reply| {
+        let replacement = RpcServer::start(&network, &mako_test_ports::address(), |_, reply| {
             reply(Reply::ReplicaStatus(wire::ReplicaStatus::default()))
         })
         .unwrap();
@@ -439,7 +439,7 @@ mod tests {
         let (hold, delayed) = mpsc::sync_channel(1);
         let server = RpcServer::start(
             &network,
-            "127.0.0.1:0",
+            &mako_test_ports::address(),
             move |request, reply| match request {
                 Message::CloseSession(_) => save.send(reply).unwrap(),
                 Message::ReplicaStatus => reply(Reply::ReplicaStatus(wire::ReplicaStatus {
@@ -486,7 +486,7 @@ mod tests {
     fn native_srpc_preserves_owned_request_and_reply_across_worker_threads() {
         let network = Network::default();
         let (send, receive) = mpsc::sync_channel::<(Message, Respond)>(4);
-        let mut server = RpcServer::start(&network, "127.0.0.1:0", move |request, reply| {
+        let mut server = RpcServer::start(&network, &mako_test_ports::address(), move |request, reply| {
             send.send((request, reply)).unwrap()
         })
         .unwrap();
@@ -528,14 +528,14 @@ mod tests {
     #[test]
     fn bounded_network_rejects_new_endpoints_until_failed_connection_is_released() {
         let network = Network::bounded(1);
-        let mut first = RpcServer::start(&network, "127.0.0.1:0", |_, reply| {
+        let mut first = RpcServer::start(&network, &mako_test_ports::address(), |_, reply| {
             reply(Reply::Migration {
                 status: 0,
                 payload: Vec::new(),
             })
         })
         .unwrap();
-        let second = RpcServer::start(&network, "127.0.0.1:0", |_, reply| {
+        let second = RpcServer::start(&network, &mako_test_ports::address(), |_, reply| {
             reply(Reply::Migration {
                 status: 0,
                 payload: Vec::new(),
@@ -584,7 +584,7 @@ mod tests {
         let network = Network::default();
         let pending = Arc::new(Mutex::new(Vec::new()));
         let hold = pending.clone();
-        let mut server = RpcServer::start(&network, "127.0.0.1:0", move |_, reply| {
+        let mut server = RpcServer::start(&network, &mako_test_ports::address(), move |_, reply| {
             hold.lock().push(reply)
         })
         .unwrap();

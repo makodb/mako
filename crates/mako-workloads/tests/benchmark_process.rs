@@ -40,13 +40,7 @@ impl Drop for Process {
 #[test]
 fn two_replicated_shards_run_native_tpcc_and_retain_committed_order_counts() {
     let directory = tempfile::tempdir().unwrap();
-    let sockets: Vec<_> = (0..12)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    let addresses: Vec<_> = sockets
-        .iter()
-        .map(|socket| socket.local_addr().unwrap().to_string())
-        .collect();
+    let addresses = mako_test_ports::addresses(12);
     let groups: BTreeMap<_, _> = (0..2)
         .map(|owner| {
             (
@@ -78,7 +72,6 @@ fn two_replicated_shards_run_native_tpcc_and_retain_committed_order_counts() {
     };
     let (send, events) = mpsc::channel();
     let mut processes = Vec::new();
-    drop(sockets);
     for owner in 0..2usize {
         for replica in 0..3usize {
             let index = owner * 3 + replica;

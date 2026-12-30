@@ -3,6 +3,7 @@ import socket
 import unittest
 from urllib.parse import parse_qs, urlparse
 
+from ports import listener as reserve_listener
 import balance_proxy
 import contract
 import driver
@@ -22,9 +23,8 @@ class BalancedEndpointTests(unittest.TestCase):
         for members in ((), (1, 1), (True,), (22, 33, 44)):
             with self.assertRaises(ValueError), balance_proxy.listener(members):
                 pass
-        with socket.socket() as a, socket.socket() as b:
+        with reserve_listener() as a, reserve_listener() as b:
             for s in a, b:
-                s.bind((loopback, 0))
                 s.listen()
                 s.settimeout(3)
             with balance_proxy.listener(tuple(s.getsockname()[1] for s in (a, b))) as port:

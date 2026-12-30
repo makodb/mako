@@ -4,6 +4,7 @@ import socketserver
 import threading
 import time
 
+from ports import available_port
 import client_frames
 import loss
 from mongo80 import heartbeat_prose as model
@@ -46,7 +47,7 @@ def startup(port, req):
                 record("invalid")
 
     timed_out = False
-    with socketserver.TCPServer(("127.0.0.1", 0), FirstHello) as peer:
+    with socketserver.TCPServer(("127.0.0.1", available_port()), FirstHello) as peer:
         worker = threading.Thread(target=peer.serve_forever, args=(0.02,))
         worker.start()
         try:

@@ -175,7 +175,7 @@ fn a_listener_behind_a_port_mapping_survives_restart() {
     let machine = Machine::open(root.0.join("app-1"));
     for create in [true, false] {
         let mut cfg = config(&root.0, 611, 1, std::slice::from_ref(&advertised), create);
-        cfg.listen = "127.0.0.1:0".into();
+        cfg.listen = mako_test_ports::address();
         let host = Host::start(cfg, machine.clone()).unwrap();
         until(|| host.status().is_leader);
         assert_eq!(host.status().membership.voters, std::slice::from_ref(&advertised));
@@ -912,15 +912,10 @@ fn config(root: &Path, group: u64, n: u16, peers: &[Peer], create: bool) -> Conf
     }
 }
 fn peers(n: u16) -> Vec<Peer> {
-    let listeners = (1..=n)
-        .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect::<Vec<_>>();
-    listeners
-        .iter()
-        .enumerate()
-        .map(|(i, l)| Peer {
-            id: i as u16 + 1,
-            address: l.local_addr().unwrap().to_string(),
+    (1..=n)
+        .map(|id| Peer {
+            id,
+            address: mako_test_ports::address(),
             endpoint: String::new(),
         })
         .collect()
@@ -932,25 +927,28 @@ fn until(mut predicate: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+fn current_leader(hosts: &[Option<Host>]) -> Option<(usize, u64)> {
+    let statuses = hosts
+        .iter()
+        .map(|host| host.as_ref().map(Host::status))
+        .collect::<Vec<_>>();
+    statuses.iter().enumerate().find_map(|(index, status)| {
+        let status = status.as_ref()?;
+        let id = index as u16 + 1;
+        (status.is_leader
+            && statuses.iter().flatten().all(|peer| {
+                peer.failure.is_none() && peer.term == status.term && peer.leader == Some(id)
+            }))
+        .then_some((index, status.term))
+    })
+}
 fn leader(hosts: &[Option<Host>]) -> usize {
     let mut result = None;
     until(|| {
-        let statuses = hosts
-            .iter()
-            .map(|host| host.as_ref().map(Host::status))
-            .collect::<Vec<_>>();
-        result = statuses.iter().enumerate().find_map(|(index, status)| {
-            let status = status.as_ref()?;
-            let id = index as u16 + 1;
-            (status.is_leader
-                && statuses.iter().flatten().all(|peer| {
-                    peer.failure.is_none() && peer.term == status.term && peer.leader == Some(id)
-                }))
-            .then_some(index)
-        });
+        result = current_leader(hosts);
         result.is_some()
     });
-    result.unwrap()
+    result.unwrap().0
 }
 
 /// `wait` reports stepdown uncertainty immediately; uncertainty is not a final
@@ -1624,7 +1622,7 @@ fn check_move_against_original_commit(direct: bool) {
     let machine = Machine::open(root.0.join("rows"));
     let mut cfg = config(&root.0, 0, 1, &peers(1), true);
     cfg.namespace = Some(5);
-    cfg.listen = "127.0.0.1:0".into();
+    cfg.listen = mako_test_ports::address();
     let open =
         |cfg, machine| LocalHost::start_singleton(cfg, machine, &JournalPlacement::Local, None);
     let before = open(cfg.clone(), machine.clone()).unwrap().status();
@@ -1894,7 +1892,7 @@ fn first_add_expires_while_the_checkpoint_owns_the_disk() {
         let result = host.transfer(
             before.term,
             before.membership.index,
-            "127.0.0.1:0".into(),
+            mako_test_ports::address(),
             peers[0].endpoint.clone(),
             peers[1].clone(),
             Some(Arc::new(HandoffDeadline::new(deadline))),
@@ -1930,7 +1928,7 @@ fn a_lone_founder_moves_before_and_after_a_checkpoint_and_keeps_the_direct_write
         let blank = Peer { id: 1, address: String::new(), endpoint: String::new() };
         let mut cfg = config(&root.0, 0, 1, &[address.unwrap_or(blank)], create);
         cfg.namespace = Some(5);
-        cfg.listen = "127.0.0.1:0".into();
+        cfg.listen = mako_test_ports::address();
         LocalHost::start_singleton(cfg, machine.clone(), &JournalPlacement::Local, None).unwrap()
     };
     let write = |host: &LocalHost, bytes: &[u8]| {
@@ -1965,7 +1963,7 @@ fn a_lone_founder_moves_before_and_after_a_checkpoint_and_keeps_the_direct_write
     let stale = host.add_first_learner(
         s.term,
         0,
-        "127.0.0.1:0".into(),
+        mako_test_ports::address(),
         at(7100).endpoint,
         learner.clone(),
     );
@@ -1973,14 +1971,14 @@ fn a_lone_founder_moves_before_and_after_a_checkpoint_and_keeps_the_direct_write
     let changed = host.add_first_learner(
         s.term,
         s.membership.index,
-        "127.0.0.1:0".into(),
+        mako_test_ports::address(),
         at(7000).endpoint,
         learner.clone(),
     );
     assert!(matches!(changed, Err(raft_host::HostError::Unavailable(_))));
     assert!(host.raft().is_none());
     assert_eq!(host.status().durable_sequence, s.durable_sequence);
-    let raft = host.add_first_learner(s.term, s.membership.index, "127.0.0.1:0".into(), at(7100).endpoint, learner.clone()).unwrap();
+    let raft = host.add_first_learner(s.term, s.membership.index, mako_test_ports::address(), at(7100).endpoint, learner.clone()).unwrap();
     assert_eq!(raft.status().membership.voters, [at(7100)]);
     drop(raft);
     drop(host);

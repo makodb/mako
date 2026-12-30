@@ -19,3 +19,6 @@ serde_bytes = "0.11"
 bincode = "1.3"
 sha2 = "0.10"
 parking_lot = "0.12"
+
+[dev-dependencies]
+mako-test-ports = { path = "../mako-test-ports" }

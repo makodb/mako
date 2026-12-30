@@ -23,9 +23,12 @@ class Selection(unittest.TestCase):
                      'scripts/check_masstree_tx_component.py'):
             result=select([path])
             for name in ('components','masstree_tx','integration'): self.assertTrue(result[name])
+    def test_runtime_changes_select_the_hooks_suite(self):
+        for path in ('crates/mako-runtime/src/log.rs', 'crates/mako-runtime/tests/rebuild.rs'):
+            self.assertEqual({k for k,v in select([path]).items() if v}, {'replication','integration'})
     def test_moved_canonical_sources_keep_their_upper_proofs_and_scenarios(self):
         for path in ('crates/mako-runtime/src/gateway_protocol.rs', 'crates/mako-runtime/tests/support/gateway_contract.rs'):
-            self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','integration'})
+            self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','replication','integration'})
         for path in ('src/deptran/raft/core/src/retention.rs', 'src/deptran/raft/core/src/lib.rs'):
             self.assertEqual({k for k,v in select([path]).items() if v}, {'upper','replication','integration','raft_proofs'})
     def test_shared_clock_and_occ_contract_check_both_storage_adapters(self):

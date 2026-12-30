@@ -210,20 +210,8 @@ fn replicated_mixed_engines_migrate_after_control_leader_failover() {
 fn replicated_case(source_rocks: bool, pause: Option<&str>) {
     use mako_runtime::node::{ReplicaConfig, ReplicaPeer};
     let root = tempfile::tempdir().unwrap();
-    let apps: Vec<_> = (0..6)
-        .map(|_| manager_process::listener())
-        .collect();
-    let rafts: Vec<_> = (0..6)
-        .map(|_| manager_process::listener())
-        .collect();
-    let endpoints: Vec<_> = apps
-        .iter()
-        .map(|s| s.local_addr().unwrap().to_string())
-        .collect();
-    let raft_endpoints: Vec<_> = rafts
-        .iter()
-        .map(|s| s.local_addr().unwrap().to_string())
-        .collect();
+    let endpoints = mako_test_ports::addresses(6);
+    let raft_endpoints = mako_test_ports::addresses(6);
     let groups: BTreeMap<_, _> = (0..2)
         .map(|owner| {
             (
@@ -299,8 +287,6 @@ fn replicated_case(source_rocks: bool, pause: Option<&str>) {
             }
         })
         .collect();
-    drop(apps);
-    drop(rafts);
     let marker = root.path().join("raft-crash-boundary");
     let mut manager=manager_process::Manager::for_node(&configs[0]);
     for config in &mut configs {config.manager=Some(manager.connection.clone());}
@@ -450,13 +436,8 @@ fn local_configs(
     source_rocks: bool,
     destination_rocks: bool,
 ) -> Vec<Config> {
-    let sockets: Vec<_> = (0..2)
-        .map(|_| manager_process::listener())
-        .collect();
-    let peers: BTreeMap<_, _> = sockets
-        .iter()
-        .enumerate()
-        .map(|(owner, s)| (owner as u32, s.local_addr().unwrap().to_string()))
+    let peers: BTreeMap<_, _> = (0..2)
+        .map(|owner| (owner, mako_test_ports::address()))
         .collect();
     let tables = vec![
         TableSpec {
@@ -511,7 +492,6 @@ fn local_configs(
             }),
         })
         .collect();
-    drop(sockets);
     configs
 }
 

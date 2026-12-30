@@ -1,9 +1,9 @@
 from contextlib import ExitStack
 from dataclasses import replace
-import socket
 import struct
 import unittest
 
+from ports import listener as reserve_listener
 import bsoncodec
 import contract
 from mongo80 import partition_source as model, replica, voters
@@ -130,9 +130,8 @@ class PartitionTests(unittest.TestCase):
 
     def test_closed_pair_and_live_third_node(self):
         with ExitStack() as stack:
-            servers = [stack.enter_context(socket.socket()) for _ in range(3)]
+            servers = [stack.enter_context(reserve_listener()) for _ in range(3)]
             for listener in servers:
-                listener.bind(("127.0.0.1", 0))
                 listener.listen()
                 listener.settimeout(3)
             ports = tuple(s.getsockname()[1] for s in servers)

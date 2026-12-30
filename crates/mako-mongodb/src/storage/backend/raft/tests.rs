@@ -2,18 +2,12 @@ use super::*;
 use crate::storage::Store;
 use bson::{doc, Bson};
 use raft_host::Peer;
-use std::net::TcpListener;
 
 fn configs(root: &Path) -> Vec<Config> {
-    let sockets: Vec<_> = (0..3)
-        .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
-        .collect();
-    let peers: Vec<_> = sockets
-        .iter()
-        .enumerate()
-        .map(|(i, s)| Peer {
-            id: i as u16,
-            address: s.local_addr().unwrap().to_string(),
+    let peers: Vec<_> = (0..3)
+        .map(|id| Peer {
+            id,
+            address: mako_test_ports::address(),
             endpoint: String::new(),
         })
         .collect();
@@ -138,11 +132,7 @@ fn stopped_history_application_recovers_the_exact_committed_entry() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let address = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .to_string();
+        let address = mako_test_ports::address();
         let stopped = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact","storage::backend::raft::tests::stopped_history_application_recovers_the_exact_committed_entry","--nocapture"])
             .env(CHILD,root).env(LISTEN,&address).env("STO_ROCKS_ADOPTION_CRASH",step)
@@ -657,11 +647,7 @@ fn interrupted_document_journal_resumes_before_table_bootstrap() {
     }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
-    let address = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .to_string();
+    let address = mako_test_ports::address();
     let marker = path.join("documents.mako/ADOPTING");
     let check_marker = || {
         // An unusable document intent must fail before opening member-local

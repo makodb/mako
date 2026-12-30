@@ -765,19 +765,32 @@ TEST_F(MasstreeMultiInstanceTest, RebindAcrossContextsKeepsBothConsistent) {
 // the SIGABRT documented in docs/masstree-sanitizer-findings.md
 // (Finding 6); see repro_finding6.cc.
 TEST_F(MasstreeMultiInstanceTest, PureMasstreeAcceptsUnboundedEphemeralThreads) {
+    constexpr int kEphemerals = 5000;       // ~10× Mako's NMAXCORES cap
+    constexpr int kOpsPerThread = 16;
+    constexpr uint64_t kBase = 1ull << 30;
     PureTable tree;
+    uint64_t padding = 0;
     {
-        // Initialize the tree under a setup threadinfo bound to ctx1_.
-        auto init = rusty::thread::spawn([this, &tree]() {
+        auto init = rusty::thread::spawn([this, &tree, &padding]() {
             MasstreeContext::BindCurrentThread(ctx1_);
             threadinfo* ti = threadinfo::make(threadinfo::TI_PROCESS, 50000);
             tree.initialize(*ti);
+
+            // A split allocates a 2 MiB pool on the inserting thread. Split
+            // leaves here, leaving every third key absent for the workers.
+            // The high key makes these interior splits, so the leaves have
+            // room to grow instead of filling to capacity on the right edge.
+            ti->rcu_start();
+            pure_insert(tree, *ti, be_u64(UINT64_MAX), &padding);
+            for (int i = 0; i < kEphemerals * kOpsPerThread; ++i) {
+                const uint64_t key = 3 * (kBase + i);
+                pure_insert(tree, *ti, be_u64(key + 1), &padding);
+                pure_insert(tree, *ti, be_u64(key + 2), &padding);
+            }
+            ti->rcu_stop();
         });
         auto _ = init.join();
     }
-
-    constexpr int kEphemerals = 5000;       // ~10× Mako's NMAXCORES cap
-    constexpr int kOpsPerThread = 16;
 
     rusty::sync::atomic::Atomic<int> completed{0};
     rusty::sync::atomic::Atomic<int> failures{0};
@@ -795,17 +808,20 @@ TEST_F(MasstreeMultiInstanceTest, PureMasstreeAcceptsUnboundedEphemeralThreads) 
 
             // Each ephemeral writes to its own key stripe so we
             // don't fight for the same leaf with previous gens.
-            const uint64_t base = (1ull << 30) + static_cast<uint64_t>(gen) * kOpsPerThread;
+            const uint64_t base = kBase + static_cast<uint64_t>(gen) * kOpsPerThread;
             for (int i = 0; i < kOpsPerThread; ++i) {
                 // Encode the value into the pointer itself — no
                 // per-op heap allocation distorting the measurement.
                 auto* v = reinterpret_cast<uint64_t*>(
                     static_cast<uintptr_t>(base + i));
-                pure_insert(tree, *ti, be_u64(base + i), v);
+                if (!pure_insert(tree, *ti, be_u64(3 * (base + i)), v))
+                    failures.fetch_add(1);
             }
             for (int i = 0; i < kOpsPerThread; ++i) {
                 uint64_t* out = nullptr;
-                if (!pure_search(tree, *ti, be_u64(base + i), &out)) failures.fetch_add(1);
+                if (!pure_search(tree, *ti, be_u64(3 * (base + i)), &out)
+                    || reinterpret_cast<uintptr_t>(out) != base + i)
+                    failures.fetch_add(1);
             }
 
             ti->rcu_stop();
@@ -816,6 +832,15 @@ TEST_F(MasstreeMultiInstanceTest, PureMasstreeAcceptsUnboundedEphemeralThreads) 
 
     EXPECT_EQ(completed.load(), kEphemerals);
     EXPECT_EQ(failures.load(), 0);
+    // Each lifetime registered its own threadinfo, even if the OS reused
+    // a thread ID. The setup thread is the oldest entry in the list.
+    threadinfo* ti = ctx1_->get_allthreads();
+    for (int gen = kEphemerals; gen >= 0; --gen) {
+        ASSERT_NE(ti, nullptr);
+        EXPECT_EQ(ti->index(), 50000 + gen);
+        ti = ti->next();
+    }
+    EXPECT_EQ(ti, nullptr);
 }
 
 // Test 9: Context teardown / leak check.

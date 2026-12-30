@@ -46,7 +46,7 @@ fn failed_checkpoint_keeps_the_old_authority_and_committed_tail() {
     let mut cfg: Config = serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":dir.join("data")},
         "persistence":{"directory":dir,"create":true,"sync_writes":true},
-        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "owner":0,"nodes":1,"listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
     }))
     .unwrap();

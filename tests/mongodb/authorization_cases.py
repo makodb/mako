@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import socket
+from contract import ports
 import tempfile
 
 from bson import Binary, Int64
@@ -335,9 +335,7 @@ def node(addr):
 
 @contextmanager
 def endpoint(binary, data, log, reference, extra=(), ready=wait_ready):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+    port = ports.available_port()
     address = f"127.0.0.1:{port}"
     bind = ["--bind_ip", "127.0.0.1", "--port", str(port), "--nounixsocket"] if reference else ["--bind", address]
     with process([str(binary), "--dbpath", str(data), *bind, "--auth", *extra], stdout=log, stderr=log) as child:

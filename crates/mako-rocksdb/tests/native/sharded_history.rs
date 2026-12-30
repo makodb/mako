@@ -2,27 +2,8 @@ use super::*;
 use mako_rocksdb::{HistoryLimit, HistoryWindow, MakoTimestamp};
 use retention::wait;
 
-// Each stopped child starts with the same static port cursor. Spread those
-// children across the runner's reserved range, including concurrent suites.
-fn listeners(count: usize) -> Vec<String> {
-    let offset = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .subsec_nanos()
-        % 20_000;
-    let sockets: Vec<_> = (41_000 + offset..64_000)
-        .filter_map(|port| std::net::TcpListener::bind(("127.0.0.1", port as u16)).ok())
-        .take(count)
-        .collect();
-    assert_eq!(sockets.len(), count);
-    sockets
-        .iter()
-        .map(|s| s.local_addr().unwrap().to_string())
-        .collect()
-}
-
 fn pair(root: &Path, accelerated: bool, create: bool) -> [DB; 2] {
-    let peers = listeners(2)
+    let peers = addresses(2)
         .into_iter()
         .enumerate()
         .map(|(i, a)| (i as u32, a))
@@ -269,6 +250,7 @@ fn two_shards_reopen_after_kill_during_remote_advance() {
 #[test]
 fn an_empty_moved_range_keeps_its_copy_boundary_after_restart() {
     use mako_runtime::wire::{Message, Reply};
+    use std::io::{Read, Write};
     let verify = |db: &DB, earlier, copied, phase| {
         assert_eq!(db.history_status().unwrap().cutoff, MakoTimestamp::ZERO);
         let prior = db.snapshot_at(earlier).unwrap();
@@ -286,6 +268,10 @@ fn an_empty_moved_range_keeps_its_copy_boundary_after_restart() {
         let (config, earlier, copied): (Config, MakoTimestamp, MakoTimestamp) =
             serde_json::from_str(config.to_str().unwrap()).unwrap();
         let db = open_config(config);
+        // Both shards must open before either can become ready. Our own
+        // readiness only implies that the other shard answered HELLO.
+        // Wait for the parent to confirm it can serve the historical read.
+        std::io::stdin().read_exact(&mut [0]).unwrap();
         let route = mako_sharding::runtime::runtime()
             .node(0)
             .unwrap()
@@ -300,7 +286,7 @@ fn an_empty_moved_range_keeps_its_copy_boundary_after_restart() {
         return;
     }
     let root = Directory::new();
-    let peers: BTreeMap<_, _> = listeners(2)
+    let peers: BTreeMap<_, _> = addresses(2)
         .into_iter()
         .enumerate()
         .map(|(i, address)| (i as u32, address))
@@ -353,9 +339,11 @@ fn an_empty_moved_range_keeps_its_copy_boundary_after_restart() {
             RECOVER,
             serde_json::to_string(&(local, earlier, copied)).unwrap(),
         )
+        .stdin(Stdio::piped())
         .spawn()
         .unwrap();
     peer.wait_ready();
+    caller.stdin.take().unwrap().write_all(&[1]).unwrap();
     assert!(caller.wait().unwrap().success());
     match call(Message::History {
         owner: 1,
@@ -373,7 +361,7 @@ fn independent_shard_checkpoints_reach_new_voters_and_survive_elections() {
     use mako_runtime::wire::{Message, ReplicaSet, Reply};
     const WAIT: Duration = Duration::from_secs(30);
     let dir = Directory::new();
-    let addrs = listeners(12);
+    let addrs = addresses(12);
     let apps = [&addrs[..3], &addrs[3..6]];
     let raft = [&addrs[6..9], &addrs[9..12]];
     let path = |shard, i| dir.0.join(format!("shard-{shard}-{i}"));

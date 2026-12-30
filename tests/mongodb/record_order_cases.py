@@ -1,7 +1,7 @@
 """Equal-key scans and partial writes across restarts and record replacement."""
 from itertools import product
 from pathlib import Path
-import socket
+from contract import ports
 import subprocess
 import tempfile
 
@@ -62,9 +62,7 @@ def record_order_suite(binary, mongod, results, client, process, wait_ready,
             data = Path(directory) / 'data'
             data.mkdir()
             for phase in range(4):
-                with socket.socket() as reservation:
-                    reservation.bind(('127.0.0.1', 0))
-                    port = reservation.getsockname()[1]
+                port = ports.available_port()
                 if engine == 'reference':
                     arguments = [str(mongod), '--dbpath', str(data), '--bind_ip', '127.0.0.1',
                                  '--port', str(port), '--nounixsocket']

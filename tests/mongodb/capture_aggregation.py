@@ -6,7 +6,7 @@ import importlib
 import json
 import os
 from pathlib import Path
-import socket
+from contract import ports
 import subprocess
 import tempfile
 
@@ -60,9 +60,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=destination) as temporary:
         staging = Path(temporary)
         with tempfile.TemporaryDirectory(prefix="mongodb-reference-") as data:
-            with socket.socket() as reservation:
-                reservation.bind(("127.0.0.1", 0))
-                port = reservation.getsockname()[1]
+            port = ports.available_port()
             reference = f"127.0.0.1:{port}"
             args = [paths["mongod"], "--dbpath", data, "--bind_ip", "127.0.0.1",
                     "--port", str(port), "--nounixsocket"]

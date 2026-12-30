@@ -1196,16 +1196,11 @@ mod tests {
     #[test]
     fn membership_deadline_covers_health_and_final_status_during_a_disk_stall() {
         let root = std::env::temp_dir().join(format!("rocks-membership-{}", std::process::id()));
-        let sockets: Vec<_> = (0..4)
-            .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
-            .collect();
-        let peers: Vec<_> = sockets
-            .chunks_exact(2)
-            .enumerate()
-            .map(|(i, pair)| ReplicaPeer {
-                id: i as u16 + 1,
-                raft_address: pair[0].local_addr().unwrap().to_string(),
-                transaction_address: pair[1].local_addr().unwrap().to_string(),
+        let peers: Vec<_> = (1..=2)
+            .map(|id| ReplicaPeer {
+                id,
+                raft_address: mako_test_ports::address(),
+                transaction_address: mako_test_ports::address(),
             })
             .collect();
         let mut options = Options::default();
@@ -1237,7 +1232,6 @@ mod tests {
                     .collect(),
             },
         );
-        drop(sockets);
         let (owner, node) = NodeOwner::start(config.clone()).unwrap();
         let db = Native(Arc::new(Shared {
             node,

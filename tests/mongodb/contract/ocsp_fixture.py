@@ -9,6 +9,7 @@ import subprocess
 from threading import Thread
 from urllib.parse import unquote
 
+from ports import available_port
 from mongo80.terms import Violation
 
 
@@ -183,7 +184,7 @@ class StatusServer(HTTPServer):
 @contextmanager
 def responder(root, fixture):
     # Keep an unavailable endpoint bound but never listening. Nothing else can claim it.
-    with StatusServer(("127.0.0.1", 0), StatusHandler, bind_and_activate=False) as server:
+    with StatusServer(("127.0.0.1", available_port()), StatusHandler, bind_and_activate=False) as server:
         server.server_bind()
         server.serial, server.response = issue(root, fixture, server.server_port)
         if server.response is None:

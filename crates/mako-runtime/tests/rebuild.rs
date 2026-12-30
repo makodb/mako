@@ -32,7 +32,7 @@ fn config(root: &Path) -> Config {
     serde_json::from_value(serde_json::json!({
         "engine":{"kind":"rocksdb","directory":root.join("data")},
         "persistence":{"directory":root,"create":false,"sync_writes":true},
-        "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+        "owner":0,"nodes":1,"listen":mako_test_ports::address(),
         "tables":[{"id":1,"name":"rows","kind":"governed","warehouse":false,"initial_owner":0}]
     }))
     .unwrap()
@@ -69,9 +69,7 @@ fn start(root: &Path, create: bool, raft: bool) -> (Arc<Log<Mode>>, Arc<Store>) 
         tx.commit().unwrap();
     }
     let mode = if raft {
-        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = socket.local_addr().unwrap().to_string();
-        drop(socket);
+        let address = mako_test_ports::address();
         Mode::Raft(raft_host::Config {
             group: 91,
             node: 3,
@@ -679,7 +677,7 @@ fn stopped_raft_replica_replays_its_own_log_and_rejoins() {
         id: 3,
         peers: vec![],
         address: None,
-        listen: "127.0.0.1:0".into(),
+        listen: mako_test_ports::address(),
         create: false,
         sync_writes: true,
     });
@@ -815,7 +813,7 @@ fn unfinished_votes_survive_the_first_add_and_the_learners_checkpoint() {
     assert_eq!(committed.decision, Some(Outcome::Commit));
     log.checkpoint().unwrap();
 
-    let [raft, endpoint] = [(); 2].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let [raft, endpoint] = [(); 2].map(|_| mako_test_ports::listener());
     let address = raft.local_addr().unwrap().to_string();
     let mut second = config(&root.path().join("second"));
     second.listen = endpoint.local_addr().unwrap().to_string();
@@ -1323,7 +1321,7 @@ fn checkpoint_during_local_install(case: CheckpointCase) {
     #[cfg(not(feature = "masstree-engine"))]
     let accelerated = false;
     let tmp = tempfile::tempdir().unwrap();
-    let sockets = [(); 3].map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let sockets = [(); 3].map(|_| mako_test_ports::listener());
     let peers: Vec<_> = sockets
         .iter()
         .enumerate()
@@ -1865,7 +1863,7 @@ fn check_failed_rollback(via_commit: bool) {
     writer(&node, b"old");
     // Lose the rollback reply after an explicit abort or a rejected lock.
     // The real local participant completes its abort in both cases.
-    let server = RpcServer::start(&node.network, "127.0.0.1:0", |msg, respond| match msg {
+    let server = RpcServer::start(&node.network, &mako_test_ports::address(), |msg, respond| match msg {
         Message::OpenNumberedStream { id, .. } => {
             assert_ne!(id.token, [0; 2]);
             assert_eq!(id.attempt, 1);
@@ -2111,7 +2109,7 @@ fn runtime_snapshot_rechecks_lease_on_receiving_a_slow_reply() {
             ..Default::default()
         }))
         .unwrap();
-    let server = RpcServer::start(&node.network, "127.0.0.1:0", |msg, respond| match msg {
+    let server = RpcServer::start(&node.network, &mako_test_ports::address(), |msg, respond| match msg {
         Message::OpenNumberedStream { id, .. } => {
             assert_ne!(id.token, [0; 2]);
             assert_eq!(id.attempt, 1);

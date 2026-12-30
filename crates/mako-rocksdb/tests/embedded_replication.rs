@@ -6,7 +6,6 @@ use mako_rocksdb::{
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
-    net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
@@ -338,16 +337,10 @@ fn replica_addresses() -> (PathBuf, Vec<u16>) {
             .as_nanos()
     ));
     std::fs::create_dir(&root).unwrap();
-    // This band is reserved from automatic ephemeral allocation by the runner.
-    let sockets: Vec<_> = (41000..64000)
-        .filter_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
-        .take(8)
+    let ports: Vec<_> = (0..8)
+        .map(|_| mako_test_ports::socket_addr().port())
         .collect();
-    assert_eq!(sockets.len(), 8);
-    let ports: Vec<_> = sockets
-        .iter()
-        .map(|s| s.local_addr().unwrap().port())
-        .collect();
+    assert_eq!(ports.len(), 8);
     (root, ports)
 }
 

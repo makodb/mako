@@ -17,12 +17,15 @@ from moto.server import ThreadedMotoServer
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import s3_sim_cleanup as gc
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "crates" / "mako-test-ports"))
+from mako_test_ports import available_port
+
 
 class Cleanup(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         logging.getLogger("werkzeug").setLevel(logging.ERROR)
-        cls.server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
+        cls.server = ThreadedMotoServer(ip_address="127.0.0.1", port=available_port(), verbose=False)
         cls.server.start()
         cls.addClassCleanup(cls.server.stop)
         cls.endpoint = "http://127.0.0.1:" + str(cls.server.get_host_and_port()[1])

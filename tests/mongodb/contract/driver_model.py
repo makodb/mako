@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 
+from ports import available_port
 import bsoncodec
 import client_frames
 import contract
@@ -356,7 +357,7 @@ class Unreachable(socketserver.BaseRequestHandler):
 
 @contextmanager
 def closed_seed(case):
-    with socketserver.TCPServer(("127.0.0.1", 0), Unreachable) as peer:
+    with socketserver.TCPServer(("127.0.0.1", available_port()), Unreachable) as peer:
         peer.handshake = case.greeting()
         peer.closed, peer.errors = 0, []
         server = threading.Thread(target=peer.serve_forever, args=(0.01,))
@@ -446,7 +447,7 @@ def selection_boundary(binary, case, plan, replies):
     from mongo80.terms import same_pattern
     if case not in retry_selection.CASES or not same_pattern((plan, replies), case.compile()):
         raise Violation("unregistered selection boundary")
-    with socketserver.TCPServer(("127.0.0.1", 0), SelectionBoundary) as peer:
+    with socketserver.TCPServer(("127.0.0.1", available_port()), SelectionBoundary) as peer:
         peer.case, peer.plan = case, plan
         peer.failure = replies[0] if replies else None
         peer.dispatched = peer.closed = 0
@@ -498,7 +499,7 @@ def exercise(binary, case, plan, replies):
     if isinstance(case, (selection_outage.Case, heartbeat_outage.Case)):
         return unreachable(binary, case, plan, replies)
     events = [e for step in plan.steps for e in step.expect.fields["events"]]
-    with socketserver.TCPServer(("127.0.0.1", 0), Peer) as peer:
+    with socketserver.TCPServer(("127.0.0.1", available_port()), Peer) as peer:
         peer.exhaust = isinstance(case, client_exhaust.Case)
         peer.transaction = isinstance(case, client_commit.Case)
         peer.concern = isinstance(case, monitored_concern.Case)

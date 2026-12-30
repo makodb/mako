@@ -208,7 +208,7 @@ pub(super) fn gateway_with_workers(store: &Arc<Store>, workers: usize) -> Runnin
     RunningShard::start_with_gateway(
         store.clone(),
         Arc::new(Network::default()),
-        "127.0.0.1:0",
+        &mako_test_ports::address(),
         1,
         1,
         16,

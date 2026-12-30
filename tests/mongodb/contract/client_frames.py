@@ -12,6 +12,7 @@ import socketserver
 import struct
 import threading
 
+from ports import available_port
 from bsoncodec import Reader, encode
 import loss
 from message_codec import OP_COMPRESSED, OP_MSG, unwrap
@@ -138,7 +139,7 @@ class Connection(socketserver.BaseRequestHandler):
 def observe(port, *, balance=False, service=False, environment=False, updates=False, sections=False, ping=False):
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError("one private observer port required")
-    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", available_port()), Connection) as server:
         server.port = port
         server.balance = balance
         server.service = service

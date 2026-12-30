@@ -1,8 +1,8 @@
 from dataclasses import replace
-import socket
 import unittest
 from uuid import uuid4
 
+from ports import listener as reserve_listener
 import bsoncodec
 import contract
 import driver
@@ -15,9 +15,8 @@ from mongo80.terms import Binary, Violation, check
 class InterruptedTransaction(unittest.TestCase):
     def test_connection_closes_only_before_the_first_matching_request(self):
         request = wire.frame(7, {"find": "items", "$db": "contract"})
-        with socket.socket() as listener:
+        with reserve_listener() as listener:
             listener.settimeout(3)
-            listener.bind(("127.0.0.1", 0))
             listener.listen()
             with loss.discard_first(listener.getsockname()[1], "find", before=True) as relay:
                 with wire.connect(relay.server_address[1]) as client, listener.accept()[0] as upstream:

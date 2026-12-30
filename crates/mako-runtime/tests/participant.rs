@@ -189,7 +189,7 @@ fn prepared_participant_commits_once_and_old_decision_cannot_touch_a_new_attempt
     provision(&store);
     let network = Arc::new(Network::default());
     let server =
-        RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 1, 1, 8).unwrap();
+        RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
     let peer = Peer::new(network, server.address());
     peer.ordinary(1, 1, write(b"first")).unwrap();
     let transaction = peer.prepare(&store, 1);
@@ -307,7 +307,7 @@ fn a_worker_may_finish_its_transaction_while_a_new_leader_recovers_it() {
     provision(&store);
     let network = Arc::new(Network::default());
     let server =
-        RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 1, 1, 8).unwrap();
+        RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
     let peer = Peer::new(network, server.address());
     peer.ordinary(1, 1, write(b"first")).unwrap();
     let transaction = peer.prepare(&store, 1);
@@ -348,7 +348,7 @@ fn prepared_work_survives_listener_teardown_and_recovers_saved_commit_without_ab
     provision(&store);
     let network = Arc::new(Network::default());
     let server =
-        RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 1, 1, 8).unwrap();
+        RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
     let mut peer = Peer::new(network.clone(), server.address());
     peer.ordinary(1, 1, write(b"committed later")).unwrap();
     let transaction = peer.prepare(&store, 1);
@@ -362,7 +362,7 @@ fn prepared_work_survives_listener_teardown_and_recovers_saved_commit_without_ab
     drop(server);
     assert!(!store.epochs.drained(cut).unwrap());
     assert!(log.lookup(transaction.id).unwrap().unwrap().unresolved());
-    let restarted = RunningShard::start(store.clone(), network, "127.0.0.1:0", 1, 1, 8).unwrap();
+    let restarted = RunningShard::start(store.clone(), network, &mako_test_ports::address(), 1, 1, 8).unwrap();
     peer.endpoint = restarted.address().into();
     assert!(peer.ordinary(1, 2, Action::Abort).is_err());
     assert!(peer.ordinary(2, 1, write(b"forbidden")).is_err());
@@ -395,7 +395,7 @@ fn frozen_prepare_rejects_new_writes_terms_and_changed_intent_and_retains_migrat
     provision(&store);
     let network = Arc::new(Network::default());
     let server =
-        RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 1, 1, 8).unwrap();
+        RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
     let peer = Peer::new(network, server.address());
     peer.ordinary(1, 1, write(b"prepared")).unwrap();
     let transaction = peer.prepare(&store, 1);
@@ -446,7 +446,7 @@ fn new_attempt_cannot_steal_execution_and_delayed_abort_cannot_cancel_its_succes
     let store = Store::new(0, false, Arc::new(MemoryLog::new(0))).unwrap();
     provision(&store);
     let network = Arc::new(Network::default());
-    let server = RunningShard::start(store, network.clone(), "127.0.0.1:0", 1, 1, 8).unwrap();
+    let server = RunningShard::start(store, network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
     let peer = Peer::new(network, server.address());
     peer.ordinary(1, 1, write(b"old")).unwrap();
     assert_eq!(
@@ -512,7 +512,7 @@ fn durable_native_prepare_restores_commit_abort_and_absent_tombstone_after_resta
         let store = persistent_store(root.path());
         let network = Arc::new(Network::default());
         let server =
-            RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 1, 1, 8).unwrap();
+            RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
         let mut peer = Peer::new(network.clone(), server.address());
         peer.ordinary(1, 1, write(b"saved intent")).unwrap();
         if tombstone {
@@ -550,7 +550,7 @@ fn durable_native_prepare_restores_commit_abort_and_absent_tombstone_after_resta
             .unwrap()
             .unresolved());
         let server =
-            RunningShard::start(recovered.clone(), network.clone(), "127.0.0.1:0", 1, 1, 8)
+            RunningShard::start(recovered.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8)
                 .unwrap();
         peer.endpoint = server.address().into();
         let outcome = outcome.unwrap_or(Outcome::Abort);
@@ -633,7 +633,7 @@ fn prepared_worker_panic_fences_admission_and_preserves_decision_and_migration_p
     provision(&store);
     let network = Arc::new(Network::default());
     let server =
-        RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 1, 2, 8).unwrap();
+        RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 2, 8).unwrap();
     let peer = Peer::new(network.clone(), server.address());
     peer.ordinary(1, 1, write(b"saved intent")).unwrap();
     let transaction = peer.prepare(&store, 1);
@@ -708,11 +708,11 @@ fn shard_removal_preserves_a_prepared_vote_and_completes_its_saved_commit() {
     provision(&store);
     let network = Arc::new(Network::default());
     let server =
-        RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 2, 1, 8).unwrap();
+        RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 2, 1, 8).unwrap();
     let other = Store::new(1, true, Arc::new(MemoryLog::new(1))).unwrap();
     provision(&other);
     let other_server =
-        RunningShard::start(other.clone(), network.clone(), "127.0.0.1:0", 2, 1, 8).unwrap();
+        RunningShard::start(other.clone(), network.clone(), &mako_test_ports::address(), 2, 1, 8).unwrap();
     let endpoints = BTreeMap::from([
         (0, server.address().to_owned()),
         (1, other_server.address().to_owned()),
@@ -844,7 +844,7 @@ fn historical_participant_rejects_writes_and_two_phase_prepare() {
     provision(&store);
     let network = Arc::new(Network::default());
     let server =
-        RunningShard::start(store.clone(), network.clone(), "127.0.0.1:0", 1, 1, 8).unwrap();
+        RunningShard::start(store.clone(), network.clone(), &mako_test_ports::address(), 1, 1, 8).unwrap();
     let peer = Peer::new(network, server.address());
     let historical = Action::SnapshotGet {
         access: access(),

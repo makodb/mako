@@ -1,5 +1,5 @@
 use super::*;
-use raft_host::{LocalConfig, LocalHost, Proposal, Status};
+use raft_host::{HostError, LocalConfig, LocalHost, Proposal, Status};
 
 enum Writer {
     Direct(LocalHost),
@@ -249,6 +249,77 @@ fn pending_shrink_limits_admission_before_application() {
     }
 }
 
+// Use the term from the same observation as the leader. Only a definite
+// rejection permits another admission attempt. Once accepted, follow the
+// original Proposal through any elections, including an Unknown status.
+fn on_leader<T>(
+    hosts: &[Option<Host>],
+    deadline: Instant,
+    mut attempt: impl FnMut(&Host, u64) -> Result<T, HostError>,
+) -> (usize, T) {
+    loop {
+        if let Some((i, term)) = current_leader(hosts) {
+            match attempt(hosts[i].as_ref().unwrap(), term) {
+                Ok(value) => return (i, value),
+                Err(HostError::NotLeader) => {}
+                Err(error) => panic!("leader {} term {term}: {error:?}", i + 1),
+            }
+        }
+        assert!(Instant::now() < deadline, "leader admission timed out");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+// A new election appends a no-op and invalidates a former leader's
+// in-flight snapshot. Keep just the exact crash cut or the one-copy
+// transfer in one term. The other voter still votes and replicates.
+// Each of these groups is shut down at the end of the observation.
+fn defer_other_voter(hosts: &[Option<Host>]) -> usize {
+    on_leader(hosts, Instant::now() + Duration::from_secs(30), |host, term| {
+        for other in hosts.iter().flatten().filter(|h| !std::ptr::eq(*h, host)) {
+            match other.defer_election(Instant::now() + Duration::from_secs(30), false) {
+                Err(HostError::Unavailable(_)) if other.status().is_leader => {
+                    return Err(HostError::NotLeader);
+                }
+                result => result?,
+            }
+        }
+        if host.leader_term() != Some(term) {
+            return Err(HostError::NotLeader);
+        }
+        Ok(())
+    }).0
+}
+
+fn set_limit(hosts: &[Option<Host>], limit: u64) -> (usize, Position) {
+    // The setter waits internally. If it loses its term after admission,
+    // it can return Unknown without a Proposal we could follow.
+    defer_other_voter(hosts);
+    on_leader(hosts, Instant::now() + Duration::from_secs(30), |host, _| {
+        host.set_checkpoint_bytes(limit)?;
+        Ok(host.status().applied)
+    })
+}
+
+fn submit(hosts: &[Option<Host>], deadline: Instant, data: &[u8]) -> (usize, Proposal) {
+    on_leader(hosts, deadline, |host, term| {
+        match host.propose(term, data.to_vec()) {
+            Ok(proposal) => Ok(proposal),
+            Err(AdmissionError::NotLeader { .. }) => Err(HostError::NotLeader),
+            Err(error) => panic!("proposal admission failed: {error:?}"),
+        }
+    })
+}
+
+fn wait_applied(proposal: &Proposal, deadline: Instant) {
+    let mut result = proposal.wait_until(deadline);
+    while result == ProposalStatus::Unknown && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        result = proposal.wait_until(deadline);
+    }
+    assert_eq!(result, ProposalStatus::Applied, "{:?}", proposal.position);
+}
+
 // Recreate the two durable cuts produced by versions which admitted X and Y
 // while the setting was pending. Both voters have applied L. A saved X and Y,
 // B saved either neither or only X, and no acknowledgement advanced commit.
@@ -265,10 +336,7 @@ fn restart_with_inherited_suffix(y_len: usize, follower_has_x: bool) {
         (Some(host), machine)
     }).unzip::<_, _, Vec<_>, Vec<_>>();
     let (hosts, _) = open(true);
-    let a = leader(&hosts);
-    let host = hosts[a].as_ref().unwrap();
-    host.set_checkpoint_bytes(4096).unwrap();
-    let setting = host.status().applied;
+    let (a, setting) = set_limit(&hosts, 4096);
     until(|| hosts.iter().flatten().all(|h| h.status().applied == setting));
     for host in hosts.into_iter().flatten() {
         host.shutdown();
@@ -302,13 +370,18 @@ fn restart_with_inherited_suffix(y_len: usize, follower_has_x: bool) {
     assert!(host.status().log.full());
     host.campaign().unwrap();
     until(|| host.status().is_leader);
-    let term = host.status().term;
-    assert!(term > setting.term);
-    host.read_barrier(term, Duration::from_secs(10)).unwrap();
+    assert!(host.status().term > setting.term);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (_, barrier) = on_leader(&hosts, deadline, |leader, term| {
+        leader.read_barrier(term, deadline.saturating_duration_since(Instant::now()))
+    });
+    assert!(barrier.index >= setting.index + 3);
+    until(|| current_leader(&hosts).is_some_and(|(_, term)| {
+        hosts.iter().flatten().all(|h| h.status().applied.term == term && !h.status().log.full())
+    }));
     assert!(host.status().applied.index >= setting.index + 3);
-    until(|| hosts.iter().flatten().all(|h| h.status().applied.term == term && !h.status().log.full()));
-    host.set_checkpoint_bytes(8 << 20).unwrap();
-    let more = host.propose(term, b"after restart".to_vec()).unwrap();
+    set_limit(&hosts, 8 << 20);
+    let (_, more) = submit(&hosts, Instant::now() + Duration::from_secs(30), b"after restart");
     applied(&more, &hosts);
     until(|| hosts.iter().flatten().all(|h| h.status().applied == more.position));
     let expected = [x, y, b"after restart".to_vec()].concat();
@@ -368,44 +441,43 @@ fn catch_up_during_cuts(learner: bool) {
         }
     }
     assert!(!machines[target].path.join("large-file").exists());
-    let creator = hosts[leader(&hosts)].as_ref().unwrap();
-    creator.set_checkpoint_bytes(4096).unwrap();
-    let write = |host: &Host, n| {
-        let p = host.propose(host.status().term, vec![n; 8192]).unwrap();
-        assert_eq!(p.wait(Duration::from_secs(8)), ProposalStatus::Applied);
+    set_limit(&hosts, 4096);
+    let write = |n| {
+        let (sender, p) = submit(&hosts, Instant::now() + Duration::from_secs(30), &[n; 8192]);
+        wait_applied(&p, Instant::now() + Duration::from_secs(8));
+        let host = hosts[sender].as_ref().unwrap();
         until(|| host.status().checkpoint == p.position && !host.status().log.checkpointing);
-        p.position
+        (sender, p.position)
     };
-    let first = write(creator, 0);
+    let (creator, first) = write(0);
     let (resume, pause) = std::sync::mpsc::channel();
     *machines[target].pause_validation.lock() = Some(pause);
-    let receiving = open(target, learner, creator.status().group);
+    let current = defer_other_voter(&hosts);
+    let receiving = open(target, learner, hosts[creator].as_ref().unwrap().status().group);
     until(|| machines[target].pause_validation.lock().is_none());
     assert_eq!(receiving.status().log.receiving_snapshot, Some(first));
-    let current = leader(&hosts);
     let host = hosts[current].as_ref().unwrap();
     assert_eq!(host.status().checkpoint, first);
     // The first gap crosses the 64-entry capture boundary while remaining
     // below the next automatic cut until the large command arrives.
     // Keep a steady stream of proposals in flight. Check every position
     // and give the entire stream one application deadline.
-    let term = host.status().term;
     let deadline = Instant::now() + Duration::from_secs(8);
     let pending: Vec<_> = (0..65)
-        .map(|_| host.propose(term, vec![19]).unwrap())
+        .map(|_| submit(&hosts, deadline, &[19]).1)
         .collect();
     assert!(pending[0].position.index > first.index);
     for (offset, p) in pending.iter().enumerate() {
         assert_eq!(p.position.index, pending[0].position.index + offset as u64);
-        assert_eq!(
-            p.wait(deadline.saturating_duration_since(Instant::now())),
-            ProposalStatus::Applied
-        );
+        wait_applied(p, deadline);
     }
     assert_eq!(host.status().checkpoint, first);
+    let mut expected = vec![0; 8192];
+    expected.extend([19; 65]);
     let mut end = first;
     for n in 1..=4 {
-        end = write(host, n);
+        end = write(n).1;
+        expected.extend([n; 8192]);
     }
     resume.send(()).unwrap();
     until(|| {
@@ -415,6 +487,7 @@ fn catch_up_during_cuts(learner: bool) {
     });
     assert_eq!(receiving.status().log.last_installed_snapshot, Some(first));
     assert_eq!(machines[target].bytes(), machines[current].bytes());
+    assert_eq!(machines[target].bytes(), expected);
     assert!(fs::read(machines[target].path.join("large-file")).unwrap() == large);
     let journal = root.0.join(format!("raft-{}", current + 1));
     until(|| {

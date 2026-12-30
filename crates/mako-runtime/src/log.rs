@@ -2069,13 +2069,13 @@ mod handoff_tests {
         node::{Handle, RunningNode},
         replication::ReplicaChange,
     };
-    use std::{net::TcpListener, thread};
+    use std::thread;
 
     fn singleton(root: &Path, window: Option<wire::HistoryWindow>) -> RunningNode {
         RunningNode::start(serde_json::from_value(serde_json::json!({
             "engine":{"kind":"rocksdb","directory":root.join("rows"),"history":{"window":window}},
             "persistence":{"directory":root,"create":true},
-            "owner":0,"nodes":1,"listen":"127.0.0.1:0",
+            "owner":0,"nodes":1,"listen":mako_test_ports::address(),
             "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
         })).unwrap()).unwrap()
     }
@@ -2157,7 +2157,7 @@ mod handoff_tests {
     }
 
     fn learner() -> ReplicaChange {
-        let [raft, endpoint] = [(); 2].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
+        let [raft, endpoint] = [(); 2].map(|_| mako_test_ports::listener());
         ReplicaChange::AddLearner {
             id: 2,
             raft: raft.local_addr().unwrap().to_string(),

@@ -14,6 +14,7 @@ import tempfile
 import time
 from urllib.parse import quote
 
+from ports import listener as reserve_listener
 import bsoncodec
 import session_retirement
 from mongo80 import session_retire
@@ -451,8 +452,7 @@ def _invoke_direct(binary, plan, mode, label, *, cwd=None, env=None, timeout=10)
 def invoke_local(binary, plan):
     # Never accept. A queued connection remains visible even if the
     # application closes the socket before we inspect the listener.
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        listener.bind(("127.0.0.1", 0))
+    with reserve_listener() as listener:
         listener.listen(1)
         try:
             return invoke(binary, listener.getsockname()[1], plan)

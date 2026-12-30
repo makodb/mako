@@ -13,11 +13,11 @@ import socket
 import subprocess
 import tarfile
 import tempfile
-from threading import Lock
 import time
 
 from sources import CACHE, HOME, obtain
 import transport
+from ports import address, available_port, listener
 from mongo80 import catalog_storage, external_pipes, index_forms, query_telemetry, search_service
 import pipe_target
 import search_target
@@ -112,29 +112,11 @@ def port_for_mako(proc, role="LISTEN"):
     return port
 
 
-_port_lock = Lock()
-_assigned_ports = set()
-
-
 @contextmanager
 def reserved_port():
-    """Keep the kernel reservation until the caller is ready to launch."""
-    for _ in range(64):
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-            with _port_lock:
-                if port in _assigned_ports:
-                    continue
-                _assigned_ports.add(port)
-            yield port
-            return
-    raise RuntimeError("could not allocate a distinct loopback port")
-
-
-def available_port():
-    with reserved_port() as port:
-        return port
+    """Keep the TCP reservation until the caller is ready to launch."""
+    with listener() as sock:
+        yield sock.getsockname()[1]
 
 
 MONGO_START_SECONDS = 40
@@ -536,17 +518,15 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
                                                   or oplog_mb not in (None, 1024)))):
         raise ValueError("unexpected startup oplog size outside a replica restart")
     log = data / "startup.log"
+    port = replica_port or available_port()
     if target == "mongodb":
-        port = replica_port or available_port()
         args = [binary, "--bind_ip", "127.0.0.1", "--port", str(port),
                 "--dbpath", data, "--logpath", data / "mongod.log", "--logappend",
                 "--wiredTigerCacheSizeGB", "1" if large_transaction else "0.25", "--nounixsocket"]
     elif target == "durable":
-        args = [binary, "--bind", f"127.0.0.1:{replica_port or 0}", "--dbpath", data / "mako"]
+        args = [binary, "--bind", f"127.0.0.1:{port}", "--dbpath", data / "mako"]
     elif target == "memory":
-        args = [binary]
-        if replica_port:
-            args.extend(["--bind", f"127.0.0.1:{replica_port}"])
+        args = [binary, "--bind", f"127.0.0.1:{port}"]
     else:
         raise ValueError("unknown target")
     if api_fixture:
@@ -589,9 +569,9 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
                 if target != "mongodb":
                     raise ValueError("preset router requires the private MongoDB fixture")
                 args.extend(["--setParameter", "enableTestCommands=1"])
-            args.extend(["--configsvr"] if target == "mongodb" else ["--makoRouter", "127.0.0.1:0"])
+            args.extend(["--configsvr"] if target == "mongodb" else ["--makoRouter", address()])
             if profile in server_routers.PAIRS and target != "mongodb":
-                args.extend(["--makoSecondRouter", "127.0.0.1:0"])
+                args.extend(["--makoSecondRouter", address()])
                 if profile == server_routers.PROFILE:
                     args.extend(["--setParameter", "enableTestCommands=1"])
             if profile in replica.MULTI_SHARD and target != "mongodb":
