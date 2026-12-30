@@ -166,6 +166,49 @@ pub open spec fn image<C>(core:&RaftCore<C>,prefix:Seq<LLogEntry>,
     }
 }
 
+pub open spec fn commit_message(info: CommitInfo) -> LRaftMessage {
+    LRaftMessage::CommitInfo { term: info.term as int, commit: info.index as int,
+        commit_term: info.entry_term as int }
+}
+
+/// The position a retired voter reports comes from its committed prefix.
+/// The sender may already have compacted exactly through this position.
+pub proof fn share_commit_refines<C>(core:&RaftCore<C>,info:CommitInfo,
+    prefix:Seq<LLogEntry>,meaning:spec_fn(C)->(int,LConfChange),conf:int,
+    votes:Set<int>,matched:Map<u64,u64>,next:Map<u64,u64>,c:LConstants)
+    requires core.inv(),core.log_entries_ok(),core.snapterm_>=0,shared(core,info),
+        prefix.len()==core.snapidx_,prefix.len()>0 ==> prefix.last().term==core.snapterm_,
+    ensures ({
+        let s=image(core,prefix,meaning,conf,votes,matched,next);
+        cert::valid(cert::local(s,s,c,ActionLabel::ShareCommit {
+            commit:info.index as int,commit_term:info.entry_term as int},seq![commit_message(info)]))
+    }),
+{
+    core.raft_log_.lemma_wf_bounds();
+    let i=info.index as int;
+    if i==core.snapidx_ {
+        assert(contents(core,prefix,meaning)[i-1]==prefix.last());
+    } else {
+        assert(core.raft_log_.view()[i-core.raft_log_.spec_base()].spec_term()>=0);
+    }
+}
+
+/// The receive certificate consumes that exact message. No election or
+/// replication evidence is attributed to the peer that refused the vote.
+pub proof fn learn_commit_refines<C>(pre:&RaftCore<C>,post:&RaftCore<C>,source:int,info:CommitInfo,
+    prefix:Seq<LLogEntry>,meaning:spec_fn(C)->(int,LConfChange),conf:int,
+    votes:Set<int>,matched:Map<u64,u64>,next:Map<u64,u64>,c:LConstants)
+    requires pre.inv(),pre.log_entries_ok(),prefix.len()==pre.snapidx_,
+        can_learn(pre,info,true),*post==(RaftCore {commit_index_:info.index,..*pre}),
+    ensures cert::valid(cert::incoming(image(pre,prefix,meaning,conf,votes,matched,next),
+        image(post,prefix,meaning,conf,votes,matched,next),c,ActionLabel::LearnCommit {
+            info_term:info.term as int,commit:info.index as int,commit_term:info.entry_term as int},
+        Seq::empty(),source,commit_message(info))),
+{
+    pre.raft_log_.lemma_wf_bounds();
+    assert(pre.raft_log_.view()[info.index as int-pre.raft_log_.spec_base()].spec_term()>=0);
+}
+
 /// The actual install_voters postcondition refines the pinned apply action,
 /// followed by StepAside when installation cancels a campaign or removes the
 /// leader. It preserves the *physical* log, term, saved vote and commit index.

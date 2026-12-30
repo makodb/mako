@@ -292,8 +292,9 @@ pub(crate) enum Response {
     SnapshotCurrent {
         term: u64,
     },
-    /// A follower with a later compacted cut cannot prove an earlier
-    /// position. Only credit the RPC if the sender proves this later cut.
+    /// A committed prefix. For replication, a later compacted cut can
+    /// cover only the correlated RPC. For a vote request, a retired peer
+    /// reports its commit without voting. Both require a local match.
     Covered {
         term: u64,
         cut: Position,

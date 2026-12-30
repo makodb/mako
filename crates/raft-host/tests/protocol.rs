@@ -21,6 +21,22 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 #[path = "support/retention.rs"]
 mod retention;
 
+// A paused link or log write must not change the sender in tests of one
+// specific term or log prefix. The peer still handles Appends and votes.
+#[cfg(feature = "test-hooks")]
+fn keep_follower(peer: &Host) {
+    peer.defer_election(Instant::now() + Duration::from_secs(30), false)
+        .unwrap();
+}
+
+fn resume_followers(hosts: &[Option<Host>], leader: usize) {
+    for (i, host) in hosts.iter().enumerate() {
+        if let Some(h) = host.as_ref().filter(|_| i != leader) {
+            h.defer_election(Instant::now(), false).unwrap();
+        }
+    }
+}
+
 fn change(host: &Host, request: MembershipChange) -> raft_host::Proposal {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -100,7 +116,14 @@ fn idle_heartbeats_renew_contact_and_unsuccessful_campaigns_do_not() {
             )
         })
         .collect::<Vec<_>>();
+    // Finish the election and its durable no-op before timing idle contact.
     let current = leader(&hosts);
+    until(|| {
+        hosts.iter().flatten().all(|h| {
+            let s = h.status();
+            s.applied.term == s.term && s.healthy() && s.contact_age_ms.is_some()
+        })
+    });
     std::thread::sleep(Duration::from_millis(1200));
     for host in hosts.iter().flatten() {
         let status = host.status();
@@ -373,6 +396,7 @@ fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
     first
         .read_barrier(old_term, Duration::from_secs(10))
         .unwrap();
+    until(|| first.status().learners.iter().any(|p| p.id == 2 && p.ready));
     second.set_isolated(true);
     let promotion = change(&first, MembershipChange::Promote(2));
     until(|| first.status().applied == promotion.position);
@@ -391,6 +415,9 @@ fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
         !write.is_committed(),
         "learner must not leave cached quorum authority"
     );
+    // Keep this leader through its own removal. Let the surviving voter
+    // campaign immediately afterwards, even if the notice is still in flight.
+    keep_follower(&second);
     second.set_isolated(false);
     applied(&promotion, &hosts);
     applied(&write, &hosts);
@@ -402,18 +429,92 @@ fn live_membership_new_quorum_fences_old_read_authority_and_removes_leader() {
     });
     let removal = change(&first, MembershipChange::Remove(1));
     applied(&removal, &hosts);
+    second.defer_election(Instant::now(), false).unwrap();
     until(|| second.status().is_leader);
     assert!(!first.status().is_leader);
+    assert_eq!(second.status().membership, first.status().membership);
+    assert_eq!(second.status().membership.index, removal.position.index);
     let write = second
         .propose(second.status().term, b"-one-left".to_vec())
         .unwrap();
     applied(&write, &hosts);
+    assert_eq!(machines[1].bytes(), b"new-quorum-one-left");
     assert!(matches!(
         second.change_membership(second.status().term, MembershipChange::Remove(2)),
         Err(AdmissionError::InvalidMembership(_))
     ));
     first.shutdown();
     second.shutdown();
+}
+
+#[cfg(feature = "test-hooks")]
+#[test]
+fn a_lost_final_notice_is_recovered_from_a_retired_voters_committed_prefix() {
+    let root = Directory::new();
+    let voters = peers(2);
+    let open = |i: usize, create| {
+        Host::start(
+            config(&root.0, 414, i as u16 + 1, &voters, create),
+            Machine::open(root.0.join(format!("app-{i}"))),
+        )
+        .unwrap()
+    };
+    let hosts = [Some(open(0, true)), Some(open(1, true))];
+    let old = leader(&hosts);
+    let departing = hosts[old].as_ref().unwrap();
+    let survivor = hosts[1 - old].as_ref().unwrap();
+    let term = departing.status().term;
+    let before = departing
+        .read_barrier(term, Duration::from_secs(10))
+        .unwrap();
+    until(|| survivor.status().applied == before);
+    keep_follower(survivor);
+    let lost = Arc::new(AtomicBool::new(false));
+    let dropped = lost.clone();
+    departing.set_replication_hook(move |_, _, rpc, reply| {
+        if !reply
+            && matches!(rpc, raft_host::ReplicationRpc::Append { commit, .. }
+            if commit > before.index)
+        {
+            dropped.store(true, Ordering::Release);
+            return false;
+        }
+        true
+    });
+    let removal = change(departing, MembershipChange::Remove(old as u16 + 1));
+    applied(&removal, &hosts);
+    until(|| lost.load(Ordering::Acquire));
+    let after = departing.status().membership;
+    assert_eq!(after.index, removal.position.index);
+    assert_eq!(after.voters, vec![voters[1 - old].clone()]);
+    assert!(!departing.status().is_leader);
+    assert_eq!(survivor.status().committed, before);
+    assert_eq!(survivor.status().membership.voters, voters);
+
+    // The saved removal alone cannot authorize changing quorum. Even after
+    // a checkpoint and restart the departing host can report the decision.
+    assert_eq!(departing.checkpoint().unwrap(), removal.position);
+    departing.shutdown();
+    survivor.defer_election(Instant::now(), false).unwrap();
+    survivor.campaign().unwrap();
+    until(|| survivor.status().term > term);
+    assert!(!survivor.status().is_leader);
+    assert_eq!(survivor.status().committed, before);
+    let retired = open(old, false);
+    until(|| survivor.status().is_leader);
+    assert_eq!(retired.status().term, term, "retired peer voted");
+    assert_eq!(survivor.status().membership, after);
+    assert!(survivor.status().term >= term + 2, "old campaign won");
+    let write = survivor
+        .propose(survivor.status().term, b"survivor".to_vec())
+        .unwrap();
+    applied(&write, &hosts);
+    retired.shutdown();
+    survivor.shutdown();
+    let reopened = open(1 - old, false);
+    assert_eq!(reopened.status().membership, after);
+    assert_eq!(reopened.status().applied, write.position);
+    reopened.shutdown();
 }
 
 #[cfg(feature = "test-hooks")]
@@ -510,7 +611,9 @@ fn live_membership_removal_requires_the_old_quorum_and_survives_removed_restart(
             )
         })
         .collect::<Vec<_>>();
-    let elected = leader(&hosts);
+    // Hold the old roles only until the removal is durable. The restarted
+    // peer below must abstain without any election holdoff.
+    let elected = retention::defer_other_voter(&hosts);
     let removed = 1 - elected;
     let host = hosts[elected].as_ref().unwrap();
     host.read_barrier(host.status().term, Duration::from_secs(10))
@@ -591,6 +694,125 @@ fn removed_leader_restarts_with_its_saved_vote_intact() {
 
 #[test]
 fn live_membership_grows_to_five_during_writes_and_new_nodes_elect() {
+    use raft_host::{HostError, Proposal, Status};
+    use std::sync::mpsc;
+
+    // Unadmitted replicas cannot identify the leader yet. Use the most
+    // recent leader that has applied an entry from its own term. The term
+    // and membership index fence each actual admission in the owner loop.
+    fn active(hosts: &[Option<Host>]) -> Option<(&Host, Status)> {
+        hosts
+            .iter()
+            .flatten()
+            .filter_map(|h| {
+                let s = h.status();
+                assert!(s.failure.is_none(), "{s:?}");
+                (s.is_leader && s.applied.term == s.term).then_some((h, s))
+            })
+            .max_by_key(|(_, s)| s.term)
+    }
+
+    enum Request {
+        Write(u8),
+        Change(MembershipChange),
+    }
+
+    struct Attempt {
+        proposal: Proposal,
+        previous: u64,
+        origin: u16,
+    }
+
+    fn admit(hosts: &[Option<Host>], request: &Request, deadline: Instant) -> Attempt {
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "no admission from current leader"
+            );
+            if let Some((host, s)) = active(hosts) {
+                let previous = s.membership.index;
+                let result = match request {
+                    Request::Write(byte) => host.propose(s.term, vec![*byte]),
+                    Request::Change(c) => host.change_membership_at(s.term, previous, c.clone()),
+                };
+                match result {
+                    Ok(proposal) => {
+                        return Attempt {
+                            proposal,
+                            previous,
+                            origin: s.node,
+                        }
+                    }
+                    Err(AdmissionError::NotLeader { .. }) => {}
+                    Err(
+                        AdmissionError::MembershipPending | AdmissionError::LearnerNotCaughtUp(_),
+                    ) if matches!(request, Request::Change(_)) => {}
+                    Err(error) => panic!("admission: {error:?}, {s:?}"),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn finish(hosts: &[Option<Host>], request: Request, mut attempt: Attempt) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let p = &attempt.proposal;
+            let status = p.status();
+            let mut retry = false;
+            match (&status, &request) {
+                (ProposalStatus::Applied, _) => return,
+                (ProposalStatus::Discarded, _) => retry = true,
+                (ProposalStatus::StorageFailed(error), _) => {
+                    panic!("proposal {:?}: {error}", p.position)
+                }
+                (ProposalStatus::Unknown, Request::Change(change)) => {
+                    // Promotion confirmation is leader-local. No other changes
+                    // run concurrently. After applying its own no-op, a later
+                    // leader still on the prior configuration rules out the
+                    // old proposal. Otherwise require both local application
+                    // and confirmation by a majority of the new voters.
+                    if let Some((_, s)) = active(hosts).filter(|(_, s)| s.term > p.position.term) {
+                        retry = s.membership.index == attempt.previous;
+                        if !retry {
+                            assert_eq!(s.membership.index, p.position.index);
+                            assert!(match change {
+                                MembershipChange::AddLearner(peer) =>
+                                    s.membership.learners.contains(peer),
+                                MembershipChange::Promote(id) => s.membership.is_voter(*id),
+                                MembershipChange::Remove(id) => s.membership.removed.contains(id),
+                            });
+                            let origin = hosts[attempt.origin as usize - 1]
+                                .as_ref()
+                                .unwrap()
+                                .status();
+                            if origin.membership == s.membership
+                                && origin.applied.index >= p.position.index
+                                && s.membership_confirmed > s.membership.voters.len() / 2
+                                && s.membership_confirmation_index >= p.position.index
+                            {
+                                return;
+                            }
+                        }
+                    }
+                }
+                // Unknown data writes may yet apply. Never resubmit them.
+                _ => {}
+            }
+            assert!(
+                Instant::now() < deadline,
+                "unresolved {:?}: {status:?}",
+                p.position
+            );
+            if retry {
+                assert!(!p.is_committed());
+                attempt = admit(hosts, &request, deadline);
+            } else {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
     let root = Directory::new();
     let all = peers(5);
     let machines = (1..=5)
@@ -612,50 +834,70 @@ fn live_membership_grows_to_five_during_writes_and_new_nodes_elect() {
     until(|| host.status().is_leader);
     host.read_barrier(host.status().term, Duration::from_secs(10))
         .unwrap();
-    let writing = Arc::new(AtomicBool::new(true));
-    let writer = {
-        let writing = writing.clone();
-        let host = host.clone();
-        std::thread::spawn(move || {
+    let execute = |hosts: &[Option<Host>], request| {
+        let attempt = admit(hosts, &request, Instant::now() + Duration::from_secs(15));
+        finish(hosts, request, attempt);
+    };
+    let writes = std::thread::scope(|scope| {
+        let (done, stop) = mpsc::channel::<()>();
+        let nodes = &hosts;
+        let writer = scope.spawn(move || {
             let mut writes = Vec::new();
-            while writing.load(Ordering::Acquire) {
-                writes.push(host.propose(host.status().term, vec![42]).unwrap());
+            while matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                writes.push(admit(nodes, &Request::Write(42), deadline));
                 std::thread::sleep(Duration::from_millis(10));
             }
             writes
-        })
-    };
-    for peer in &all[1..] {
-        let addition = change(&host, MembershipChange::AddLearner(peer.clone()));
-        applied(&addition, &hosts);
-        let promotion = change(&host, MembershipChange::Promote(peer.id));
-        applied(&promotion, &hosts);
-    }
-    writing.store(false, Ordering::Release);
-    let writes = writer.join().unwrap();
+        });
+        for peer in &all[1..] {
+            execute(
+                nodes,
+                Request::Change(MembershipChange::AddLearner(peer.clone())),
+            );
+            execute(nodes, Request::Change(MembershipChange::Promote(peer.id)));
+        }
+        drop(done);
+        writer.join().unwrap()
+    });
     assert!(!writes.is_empty());
-    for write in &writes {
-        applied(write, &hosts);
+    let count = writes.len();
+    for write in writes {
+        finish(&hosts, Request::Write(42), write);
     }
     until(|| {
         hosts
             .iter()
             .flatten()
-            .all(|h| h.status().membership.voters.len() == 5)
+            .all(|h| h.status().membership.voters == all)
     });
-    until(|| machines.iter().all(|m| m.bytes() == vec![42; writes.len()]));
+    until(|| machines.iter().all(|m| m.bytes() == vec![42; count]));
+    let (old, term) = agreed_leader(&hosts);
     hosts[0].take().unwrap().shutdown();
     hosts[1].take().unwrap().shutdown();
-    let elected = leader(&hosts);
+    // A new node may already have won during growth. Still require the
+    // three survivors to win an election without either founder.
+    if let Some(host) = &hosts[old] {
+        match host.step_down(term, Instant::now()) {
+            Ok(()) | Err(HostError::NotLeader) => {}
+            Err(e) => panic!("step down before survivor election: {e:?}"),
+        }
+    }
+    let (elected, new_term) = agreed_leader(&hosts);
     assert!(elected >= 2);
-    let survivor = hosts[elected].as_ref().unwrap();
-    let write = survivor.propose(survivor.status().term, vec![99]).unwrap();
-    applied(&write, &hosts);
-    let removal = change(survivor, MembershipChange::Remove(1));
-    applied(&removal, &hosts);
-    let removal = change(survivor, MembershipChange::Remove(2));
-    applied(&removal, &hosts);
-    assert_eq!(survivor.status().membership.voters.len(), 3);
+    assert!(new_term > term);
+    execute(&hosts, Request::Write(99));
+    execute(&hosts, Request::Change(MembershipChange::Remove(1)));
+    execute(&hosts, Request::Change(MembershipChange::Remove(2)));
+    let mut expected = vec![42; count];
+    expected.push(99);
+    until(|| {
+        hosts
+            .iter()
+            .flatten()
+            .all(|h| h.status().membership.voters == all[2..])
+    });
+    until(|| machines[2..].iter().all(|m| m.bytes() == expected));
     for h in hosts.iter().flatten() {
         h.shutdown();
     }
@@ -676,17 +918,18 @@ fn live_membership_promoted_node_can_help_elect_before_learning_its_promotion() 
             Some(Host::start(cfg, machines[n as usize - 1].clone()).unwrap())
         })
         .collect::<Vec<_>>();
-    until(|| hosts[..2].iter().flatten().any(|h| h.status().is_leader));
-    let old = hosts[..2]
-        .iter()
-        .position(|h| h.as_ref().unwrap().status().is_leader)
-        .unwrap();
+    let old = retention::defer_other_voter(&hosts[..2]);
     let host = hosts[old].as_ref().unwrap().clone();
     let addition = change(&host, MembershipChange::AddLearner(all[2].clone()));
     applied(&addition, &hosts);
     until(|| hosts[2].as_ref().unwrap().status().applied.index >= addition.position.index);
-    // Wait for the leader to consume the learner's catch-up acknowledgement.
-    std::thread::sleep(Duration::from_millis(100));
+    // Local application can precede receipt of the catch-up acknowledgement.
+    until(|| {
+        host.status()
+            .learners
+            .iter()
+            .any(|p| p.id == 3 && p.ready && p.matched >= addition.position.index)
+    });
     hosts[2].as_ref().unwrap().set_isolated(true);
     let promotion = change(&host, MembershipChange::Promote(3));
     applied(&promotion, &hosts);
@@ -706,6 +949,7 @@ fn live_membership_promoted_node_can_help_elect_before_learning_its_promotion() 
         2
     );
     hosts[old].take().unwrap().shutdown();
+    resume_followers(&hosts[..2], old);
     hosts[2].as_ref().unwrap().set_isolated(false);
     let deadline = Instant::now() + Duration::from_secs(5);
     while !hosts[survivor].as_ref().unwrap().status().is_leader {
@@ -744,7 +988,7 @@ impl Drop for Directory {
 }
 
 #[cfg(feature = "test-hooks")]
-type RetirementHook = Box<dyn FnOnce(Position) + Send>;
+type PositionHook = Box<dyn FnOnce(Position) + Send>;
 
 /// An actual durable append state machine used only by the protocol tests.
 /// Position plus content are published by a synced atomic rename.
@@ -755,7 +999,9 @@ struct Machine {
     block_apply: AtomicBool,
     pause_checkpoint: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     #[cfg(feature = "test-hooks")]
-    pause_retirement: Mutex<Option<RetirementHook>>,
+    pause_retirement: Mutex<Option<PositionHook>>,
+    #[cfg(feature = "test-hooks")]
+    pause_apply_reply: Mutex<Option<PositionHook>>,
     pause_seal: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     fail_seal: AtomicBool,
     seal_started: Mutex<Option<std::sync::mpsc::Sender<Instant>>>,
@@ -777,6 +1023,8 @@ impl Machine {
             pause_checkpoint: Mutex::new(None),
             #[cfg(feature = "test-hooks")]
             pause_retirement: Mutex::new(None),
+            #[cfg(feature = "test-hooks")]
+            pause_apply_reply: Mutex::new(None),
             pause_seal: Mutex::new(None),
             fail_seal: AtomicBool::new(false),
             seal_started: Mutex::new(None),
@@ -841,6 +1089,11 @@ impl StateMachine for Machine {
         }
         self.save(position, &bytes)?;
         *state = (position, bytes);
+        drop(state);
+        #[cfg(feature = "test-hooks")]
+        if let Some(pause) = self.pause_apply_reply.lock().take() {
+            pause(position);
+        }
         Ok(())
     }
     fn create_checkpoint(&self, destination: &Path, position: Position) -> Result<(), String> {
@@ -942,13 +1195,16 @@ fn current_leader(hosts: &[Option<Host>]) -> Option<(usize, u64)> {
         .then_some((index, status.term))
     })
 }
-fn leader(hosts: &[Option<Host>]) -> usize {
+fn agreed_leader(hosts: &[Option<Host>]) -> (usize, u64) {
     let mut result = None;
     until(|| {
         result = current_leader(hosts);
         result.is_some()
     });
-    result.unwrap().0
+    result.unwrap()
+}
+fn leader(hosts: &[Option<Host>]) -> usize {
+    agreed_leader(hosts).0
 }
 
 /// `wait` reports stepdown uncertainty immediately; uncertainty is not a final
@@ -1174,7 +1430,7 @@ fn snapshot_over_single_frame_recovers_lagging_replica_after_compaction() {
     let current = leader(&hosts);
     let offline = (current + 1) % 3;
     hosts[offline].take().unwrap().shutdown();
-    let current = leader(&hosts);
+    let current = retention::defer_other_voter(&hosts);
     let host = hosts[current].as_ref().unwrap();
     let term = host.status().term;
     applied(
@@ -1216,6 +1472,7 @@ fn snapshot_over_single_frame_recovers_lagging_replica_after_compaction() {
         &host.propose(term, b"after-snapshot".to_vec()).unwrap(),
         &hosts,
     );
+    resume_followers(&hosts, current);
     let restored = Machine::open(root.0.join(format!("app-{}", offline + 1)));
     hosts[offline] = Some(
         Host::start(
@@ -1225,7 +1482,9 @@ fn snapshot_over_single_frame_recovers_lagging_replica_after_compaction() {
         .unwrap(),
     );
     let deadline = Instant::now() + Duration::from_secs(30);
-    while restored.bytes() != b"checkpoint-rowafter-snapshot" {
+    while restored.bytes() != b"checkpoint-rowafter-snapshot"
+        || hosts[offline].as_ref().unwrap().status().applied.index <= cut.index
+    {
         assert!(
             Instant::now() < deadline,
             "large snapshot catchup timed out; replicas: {:?}",
@@ -1274,6 +1533,8 @@ fn concurrent_fresh_reads_do_not_wait_for_periodic_heartbeat() {
     let host = hosts[current].as_ref().unwrap();
     let term = host.status().term;
     let initial = host.read_barrier(term, Duration::from_secs(10)).unwrap();
+    // Persist the initial election on every replica outside the timed reads.
+    until(|| hosts.iter().flatten().all(|h| h.status().applied == initial));
     let sequence = host.status().durable_sequence;
     // Later callers cannot join the first caller's already-launched generation.
     // Retiring those pre-admission RPCs must promptly launch a fresh quorum,
@@ -1888,11 +2149,12 @@ fn first_add_expires_while_the_checkpoint_owns_the_disk() {
     std::thread::scope(|threads| {
         let checkpoint = threads.spawn(|| host.checkpoint().unwrap());
         until(|| machine.pause_checkpoint.lock().is_none());
+        let address = mako_test_ports::address();
         let deadline = Instant::now() + Duration::from_millis(250);
         let result = host.transfer(
             before.term,
             before.membership.index,
-            mako_test_ports::address(),
+            address,
             peers[0].endpoint.clone(),
             peers[1].clone(),
             Some(Arc::new(HandoffDeadline::new(deadline))),

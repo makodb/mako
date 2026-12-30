@@ -856,6 +856,7 @@ fn heartbeat_select_payload<C: Clone>(core: &mut RaftCore<C>, ord: usize, site_i
 // had, and `if let` is not an option here: the emitter renders its binding
 // with a dot where the C++ needs an arrow.
 #[allow(clippy::too_many_arguments, clippy::unnecessary_unwrap)]
+#[verifier::spinoff_prover] // Keep the tick independent of earlier queries in this module.
 #[verifier::rlimit(40)]  // [M12] the tick and its per-follower proof, one query
 pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
                       snapshot_configured: bool, batching: bool,
@@ -1164,6 +1165,10 @@ pub fn heartbeat_tick<C: Clone>(core: &mut RaftCore<C>, is_leader: bool,
                 } else {
                     send.prev_log_term_ = instance.unwrap().term() as u64;
                 }
+            }
+            proof {
+                assert(!skip_follower ==> send.prev_log_term_ ==
+                    crate::send_refinement::previous_term(&mid, prev_log_index));
             }
             if !skip_follower && !deferred {
                 let entries = if cap < max_batch_entries { cap } else { max_batch_entries };

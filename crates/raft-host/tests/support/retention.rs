@@ -136,8 +136,32 @@ fn stalled_voter_rejects_new_bytes_then_installs_a_later_checkpoint() {
     let hosts: Vec<_> = (0..3).map(|i| {
         Some(Host::start(config(&root.0, 165, i as u16 + 1, &members, true), machines[i].clone()).unwrap())
     }).collect();
-    let current = leader(&hosts);
+    // The large write may outlast the sender's term. Follow the original
+    // proposal unless a durable replacement proves it cannot take effect.
+    let data = vec![7; (1 << 20) + 65536];
+    let (_, mut first) = submit(&hosts, Instant::now() + Duration::from_secs(30), &data);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match decision(&first, deadline) {
+            ProposalStatus::Applied => break,
+            ProposalStatus::Discarded => {
+                assert!(!first.is_committed() && Instant::now() < deadline);
+                first = submit(&hosts, deadline, &data).1;
+            }
+            status => panic!("initial write {:?}: {status:?}", first.position),
+        }
+    }
+    // An intervening election may have added a no-op. Establish one exact
+    // common prefix, then keep the same sender and failed sealer throughout
+    // the match-index and retained-byte comparisons.
+    let current = defer_other_voter(&hosts);
     let host = hosts[current].as_ref().unwrap();
+    let prefix = host.read_barrier(host.status().term, Duration::from_secs(10)).unwrap();
+    assert!(prefix.index >= first.position.index);
+    until(|| hosts.iter().flatten().all(|h| h.status().applied == prefix));
+    for machine in &machines {
+        assert_eq!(machine.bytes(), data);
+    }
     let lag = (current + 1) % 3;
     let voter = hosts[lag].as_ref().unwrap();
     let id = lag as u16 + 1;
@@ -147,11 +171,9 @@ fn stalled_voter_rejects_new_bytes_then_installs_a_later_checkpoint() {
         applied(&p, &hosts);
         p.position
     };
-    let first = write(vec![7; (1 << 20) + 65536]);
-    until(|| hosts.iter().flatten().all(|h| h.status().applied == first));
     // All three have exactly the same prefix when the new limit commits.
     host.set_checkpoint_bytes(4096).unwrap();
-    until(|| host.status().checkpoint.index > first.index && voter.status().log.checkpoint_error.is_some());
+    until(|| host.status().checkpoint.index > prefix.index && voter.status().log.checkpoint_error.is_some());
     let blocked = voter.status();
     assert!(blocked.log.full() && blocked.stalled.as_ref().unwrap().contains("log limit"));
     let suffix = write(b"small".to_vec());
@@ -228,7 +250,8 @@ fn pending_shrink_limits_admission_before_application() {
         Some(Host::start(config(&root.0, 166, n, &voters, true),
             Machine::open(root.0.join(format!("app-{n}")))).unwrap())
     }).collect();
-    let host = hosts[leader(&hosts)].as_ref().unwrap();
+    // Observe both admissions against this paused application and term.
+    let host = hosts[defer_other_voter(&hosts)].as_ref().unwrap();
     let term = host.status().term;
     host.read_barrier(term, Duration::from_secs(10)).unwrap();
     let paused = host.pause_application(Duration::from_secs(10)).unwrap();
@@ -271,10 +294,10 @@ fn on_leader<T>(
 }
 
 // A new election appends a no-op and invalidates a former leader's
-// in-flight snapshot. Keep just the exact crash cut or the one-copy
-// transfer in one term. The other voter still votes and replicates.
-// Each of these groups is shut down at the end of the observation.
-fn defer_other_voter(hosts: &[Option<Host>]) -> usize {
+// in-flight snapshot. Keep observations that depend on a particular
+// sender and log prefix in one term. Other voters still vote and replicate.
+// Release the holdoff before testing failover or shut down the group.
+pub(super) fn defer_other_voter(hosts: &[Option<Host>]) -> usize {
     on_leader(hosts, Instant::now() + Duration::from_secs(30), |host, term| {
         for other in hosts.iter().flatten().filter(|h| !std::ptr::eq(*h, host)) {
             match other.defer_election(Instant::now() + Duration::from_secs(30), false) {
@@ -311,13 +334,17 @@ fn submit(hosts: &[Option<Host>], deadline: Instant, data: &[u8]) -> (usize, Pro
     })
 }
 
-fn wait_applied(proposal: &Proposal, deadline: Instant) {
+fn decision(proposal: &Proposal, deadline: Instant) -> ProposalStatus {
     let mut result = proposal.wait_until(deadline);
     while result == ProposalStatus::Unknown && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
         result = proposal.wait_until(deadline);
     }
-    assert_eq!(result, ProposalStatus::Applied, "{:?}", proposal.position);
+    result
+}
+
+pub(super) fn wait_applied(proposal: &Proposal, deadline: Instant) {
+    assert_eq!(decision(proposal, deadline), ProposalStatus::Applied, "{:?}", proposal.position);
 }
 
 // Recreate the two durable cuts produced by versions which admitted X and Y

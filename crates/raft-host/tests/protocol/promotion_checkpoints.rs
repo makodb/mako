@@ -1,7 +1,12 @@
 //! Exercise both sides of promotion admission with automatic cuts enabled.
 use super::*;
 
-fn defer_cut(leader: &Host, joining: &Host, deadline: Instant) -> (Position, Position) {
+fn defer_cut(
+    leader: &Host,
+    joining: &Host,
+    machine: &Machine,
+    timeout: Duration,
+) -> (Position, Position, Instant) {
     leader
         .set_promotion_limits(PromotionLimits {
             max_entries: 0,
@@ -17,23 +22,37 @@ fn defer_cut(leader: &Host, joining: &Host, deadline: Instant) -> (Position, Pos
             .any(|p| p.id == id && p.ready)
     });
     let before = leader.status();
-    joining.set_isolated(true);
-    let row = leader.propose(before.term, b"retained".to_vec()).unwrap();
-    assert_eq!(row.wait(Duration::from_secs(5)), ProposalStatus::Applied);
-    let refused = leader.change_membership_before(
-        before.term,
-        before.membership.index,
-        MembershipChange::Promote(id),
-        deadline,
-    );
-    assert!(matches!(refused, Err(AdmissionError::LearnerNotCaughtUp(p))
-        if !p.offline && p.entries_behind > 0 && !p.snapshot_required));
-    leader.set_checkpoint_bytes(1).unwrap();
+    // Hold the application reply after the setting has been saved. Neither
+    // journal nor application I/O should consume the promotion wait itself.
+    let (hold, applied, release) = pause();
+    let deadline = std::thread::scope(|scope| {
+        let setter = stage_gap(leader, joining, || {
+            let row = leader.propose(before.term, b"retained".to_vec()).unwrap();
+            assert_eq!(row.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+            *machine.pause_apply_reply.lock() = Some(Box::new(move |_| hold()));
+            let setter = scope.spawn(|| leader.set_checkpoint_bytes(1));
+            wait_for_worker(&applied);
+            setter
+        });
+        let deadline = Instant::now() + timeout;
+        let refused = leader.change_membership_before(
+            before.term,
+            before.membership.index,
+            MembershipChange::Promote(id),
+            deadline,
+        );
+        assert!(matches!(refused, Err(AdmissionError::LearnerNotCaughtUp(p))
+            if !p.offline && p.entries_behind > 0 && !p.snapshot_required));
+        release.send(()).unwrap();
+        setter.join().unwrap().unwrap();
+        deadline
+    });
     let due = leader.status();
     assert!(Instant::now() < deadline && due.log.due());
+    assert_eq!(due.log.checkpoint_bytes, 1);
     assert_eq!(due.checkpoint, before.checkpoint);
     assert!(!due.log.checkpointing);
-    (before.checkpoint, due.applied)
+    (before.checkpoint, due.applied, deadline)
 }
 
 #[test]
@@ -42,8 +61,7 @@ fn an_abandoned_promotion_wait_releases_the_automatic_cut() {
     let (first, second, [machine, _]) = pair_with_machines(&root.0, 456, Duration::from_secs(3));
     let (seal, observed) = mpsc::channel();
     *machine.seal_started.lock() = Some(seal);
-    let deadline = Instant::now() + Duration::from_secs(1);
-    let (_, due) = defer_cut(&first, &second, deadline);
+    let (_, due, deadline) = defer_cut(&first, &second, &machine, Duration::from_secs(1));
     let started = observed.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(
         started >= deadline,
@@ -70,19 +88,22 @@ fn a_second_learner_cannot_force_a_cut_through_a_promotion_wait() {
     let status = leader.status();
     all[0] = status.membership.voters[0].clone();
     all[1] = status.membership.learners[0].clone();
+    // Open the blank learner before starting the promotion clock. It
+    // cannot request its admission image until the link is restored.
+    let mut cfg = config(&root.0, status.group, 3, &all, true);
+    cfg.peers = all[..1].to_vec();
+    let third = Host::start(cfg, Machine::open(root.0.join("app-3"))).unwrap();
+    third.set_isolated(true);
     let add = change(&leader, MembershipChange::AddLearner(all[2].clone()));
     assert_eq!(add.wait(Duration::from_secs(5)), ProposalStatus::Applied);
     assert!(leader.status().checkpoint.index < add.position.index);
     let (seal, observed) = mpsc::channel();
     *machine.seal_started.lock() = Some(seal);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let (before, due) = defer_cut(&leader, &waiting, deadline);
+    let (before, due, deadline) = defer_cut(&leader, &waiting, &machine, Duration::from_secs(2));
 
     // The blank learner needs a new image containing its admission.
     // Its request must respect the same hold as a size-triggered cut.
-    let mut cfg = config(&root.0, status.group, 3, &all, true);
-    cfg.peers = all[..1].to_vec();
-    let third = Host::start(cfg, Machine::open(root.0.join("app-3"))).unwrap();
+    third.set_isolated(false);
     until(|| {
         let status = leader.status();
         status
@@ -114,8 +135,8 @@ fn a_second_learner_cannot_force_a_cut_through_a_promotion_wait() {
 #[test]
 fn a_saved_promotion_releases_the_cut_once_its_learner_has_the_entries() {
     let root = Directory::new();
-    let [leader, old, joining] = two_voters_and_learner(&root.0, 457);
-    let (before, due) = defer_cut(&leader, &joining, Instant::now() + Duration::from_secs(2));
+    let ([leader, old, joining], machine) = two_voters_with_machine(&root.0, 457);
+    let (before, due, _) = defer_cut(&leader, &joining, &machine, Duration::from_secs(2));
     old.set_isolated(true);
     leader
         .set_promotion_limits(PromotionLimits::default())
@@ -148,7 +169,7 @@ fn a_saved_promotion_releases_the_cut_once_its_learner_has_the_entries() {
 #[test]
 fn a_saved_promotion_cannot_starve_a_blank_replacement_of_its_admission_image() {
     let root = Directory::new();
-    let [leader, old, joining] = two_voters_and_learner(&root.0, 460);
+    let ([leader, old, joining], machine) = two_voters_with_machine(&root.0, 460);
     let initial = leader.status();
     let mut peers_at_start = initial.membership.voters.clone();
     peers_at_start.push(initial.membership.learners[0].clone());
@@ -163,7 +184,7 @@ fn a_saved_promotion_cannot_starve_a_blank_replacement_of_its_admission_image() 
             .iter()
             .any(|p| p.id == 3 && p.ready)
     });
-    let (before, due) = defer_cut(&leader, &joining, Instant::now() + Duration::from_secs(2));
+    let (before, due, _) = defer_cut(&leader, &joining, &machine, Duration::from_secs(2));
     old.set_isolated(true);
     leader
         .set_promotion_limits(PromotionLimits::default())
@@ -254,12 +275,13 @@ fn restart_at_every_checkpoint_step_before_the_new_majority_confirms() {
             .set_checkpoint_bytes(previous.log.retained_bytes + 64)
             .unwrap();
         until(|| learner(&leader).entries_behind == 0 && learner(&leader).ready);
-        leader.set_replication_hook(|_, _, _, _| false);
         let ready = leader.status();
         assert!(!ready.log.due());
         assert_eq!(ready.checkpoint, previous.checkpoint);
         let expected = ready.applied.index + 1;
         fs::write(root.join("promotion"), expected.to_le_bytes()).unwrap();
+        until(|| learner(&leader).entries_behind == 0 && learner(&leader).ready);
+        leader.set_replication_hook(|_, _, _, _| false);
         let promotion = leader
             .change_membership(ready.term, MembershipChange::Promote(2))
             .unwrap();

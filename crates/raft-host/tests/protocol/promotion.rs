@@ -39,6 +39,35 @@ fn learner(host: &Host) -> LearnerStatus {
     status.learners[0]
 }
 
+// Populate the gap before starting the learner's freshness interval. Let
+// one empty user write through after setup, even if persisting the gap took
+// several election intervals. Real batch backoff splits the marker from the
+// withheld suffix. The leader must receive an actual current-term reply.
+fn stage_gap<T>(leader: &Host, joining: &Host, append: impl FnOnce() -> T) -> T {
+    let id = joining.status().node;
+    joining.set_isolated(true);
+    let marker = leader.propose(leader.status().term, Vec::new()).unwrap();
+    assert_eq!(marker.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    let through = marker.position.index;
+    leader.set_replication_hook(move |peer, _, rpc, _| {
+        peer != id
+            || matches!(rpc, raft_host::ReplicationRpc::Append { previous, entries, .. }
+            if previous.index + entries as u64 <= through)
+    });
+    let result = append();
+    joining.set_isolated(false);
+    until(|| {
+        leader
+            .status()
+            .learners
+            .iter()
+            .any(|p| p.id == id && p.matched == through && !p.offline && p.entries_behind > 0)
+    });
+    joining.set_isolated(true);
+    leader.set_replication_hook(|_, _, _, _| true);
+    result
+}
+
 #[test]
 fn silent_learner_expires_even_at_the_tip_and_deadline_does_not_enqueue_a_promotion() {
     let root = Directory::new();
@@ -75,17 +104,19 @@ fn entry_and_byte_limits_apply_live_to_the_same_confirmed_prefix() {
     let root = Directory::new();
     let (first, second, _) = pair(&root.0, 422, Duration::from_secs(3));
     let status = first.status();
-    second.set_isolated(true);
-    for n in [1, 7, 13] {
-        assert_eq!(
-            first
-                .propose(status.term, vec![42; n])
-                .unwrap()
-                .wait(Duration::from_secs(5)),
-            ProposalStatus::Applied
-        );
-    }
+    stage_gap(&first, &second, || {
+        for n in [1, 7, 13] {
+            assert_eq!(
+                first
+                    .propose(status.term, vec![42; n])
+                    .unwrap()
+                    .wait(Duration::from_secs(5)),
+                ProposalStatus::Applied
+            );
+        }
+    });
     let gap = learner(&first);
+    assert!(!gap.offline);
     assert_eq!((gap.entries_behind, gap.bytes_behind), (3, 21));
     assert_eq!(gap.last - gap.matched, 3);
     for (max_entries, max_bytes, ready) in [
@@ -302,7 +333,7 @@ fn a_learner_installing_a_snapshot_is_not_ready_for_a_new_leader() {
         .map(|n| Some(start(n, Machine::open(root.0.join(format!("app-{n}"))))))
         .collect::<Vec<_>>();
     let fourth = start(4, machine.clone());
-    let original = leader(&hosts);
+    let original = retention::defer_other_voter(&hosts);
     let old = hosts[original].as_ref().unwrap();
     let addition = change(old, MembershipChange::AddLearner(all[3].clone()));
     applied(&addition, &hosts);
@@ -320,6 +351,7 @@ fn a_learner_installing_a_snapshot_is_not_ready_for_a_new_leader() {
     assert!(fourth.status().applied.index < write.position.index);
     old.step_down(term, Instant::now() + Duration::from_secs(30))
         .unwrap();
+    resume_followers(&hosts, original);
     let elected = leader(&hosts);
     assert_ne!(elected, original);
     let current = hosts[elected].as_ref().unwrap();
@@ -362,7 +394,9 @@ fn waiting_for_a_learner_is_fenced_by_the_leader_term_and_membership_index() {
         Host::start(cfg, Machine::open(root.0.join(format!("app-{node}")))).unwrap()
     };
     let hosts = (1..=3).map(|n| Some(start(n))).collect::<Vec<_>>();
-    let original = leader(&hosts);
+    let fourth = start(4);
+    fourth.set_isolated(true);
+    let original = retention::defer_other_voter(&hosts);
     let old = hosts[original].as_ref().unwrap();
     let addition = change(old, MembershipChange::AddLearner(all[3].clone()));
     applied(&addition, &hosts);
@@ -392,6 +426,7 @@ fn waiting_for_a_learner_is_fenced_by_the_leader_term_and_membership_index() {
             Err(AdmissionError::NotLeader { .. })
         ));
     });
+    resume_followers(&hosts, original);
     let elected = leader(&hosts);
     assert_ne!(elected, original);
     let current = hosts[elected].as_ref().unwrap();
@@ -402,7 +437,7 @@ fn waiting_for_a_learner_is_fenced_by_the_leader_term_and_membership_index() {
         current.change_membership_at_until(term, index - 1, MembershipChange::Promote(4), deadline),
         Err(AdmissionError::InvalidMembership(_))
     ));
-    let fourth = start(4);
+    fourth.set_isolated(false);
     let promotion = current
         .change_membership_at_until(term, index, MembershipChange::Promote(4), deadline)
         .unwrap();
@@ -425,6 +460,7 @@ fn reelected_leader_must_earn_new_learner_credit() {
         .unwrap();
     until(|| second.status().applied == row.position && learner(&first).entries_behind == 0);
     assert_eq!(second.checkpoint().unwrap(), row.position);
+    until(|| learner(&first).ready && learner(&first).matched == row.position.index);
     let old = first.status();
     assert!(old.checkpoint.index < row.position.index);
     let start = Instant::now();

@@ -946,6 +946,7 @@ adapter into a verified function.
 | Pending voter appends | `recorded` ties each tick send to its occupied slot by peer, term, round, previous index and end. `record_send` preserves earlier slots. `credit_for_send` connects the slot to `credit_within`, bounding match credit by that send's actual end |
 | Promotion readiness | `membership_core::learner_ready`: never ready when `needs_snapshot` holds, at any gap. The host supplies the compacted index, including the cut of a checkpoint in progress. `confirms_append` keeps an installing learner silent |
 | Learner catch-up and outgoing-peer notification | Executable `send_capture::capture` and `notice`, then `capture_refines`; successful capture is required when eligible |
+| A retired voter's commit report on a refused vote | `membership_coupling::share_commit_refines` and `learn_commit_refines` bind the durable position and term to the pinned `ShareCommit` and `LearnCommit` actions. Only the commit index advances |
 | Append/snapshot replies and commit advance | `response_refinement`; only current-term accepted prefixes earn credit, and actual current-voter quorum establishes commit |
 | Global `observe_term` before tag handling | `term_refinement::observation_refines`; higher terms step down even after a request tag retires |
 | Snapshot send/contact/install/already-covered acknowledgement | `send_refinement`, `snapshot_refinement`; replacement or retained suffix, exact boundary, contact before install |
@@ -956,9 +957,14 @@ A failed/contact-only snapshot reply is a term notice with zero certified commit
 prefix, represented by the pinned model's `ShareCommit(0,0)`. Chunk receipts are
 not installation acknowledgements. Snapshot transport reports successful install
 only after the final durable stage; an already-covered boundary can acknowledge
-that boundary. A covered reply requires a matching cumulative fingerprint
-and credits at most the end of its own request. It cannot confirm membership
-installation. A compacted-prefix hint only redirects the next probe. A full
+that boundary. A covered reply requires a matching cumulative fingerprint.
+For replication it credits at most the end of its own request and cannot
+confirm membership installation. On a vote RPC, the candidate checks the
+peer and campaign against its current voter set and term. Its own saved
+pending change must remove that peer and retain the candidate. The report
+provides no vote, match credit or read authority. The host persists the
+commit before applying membership and starting another election.
+A compacted-prefix hint only redirects the next probe. A full
 follower's pressure reply carries its term and grants zero replication credit,
 even if it persisted an inherited prefix and an election no-op. The leader
 halves the entry count of a multi-entry voter batch on pressure. A successful

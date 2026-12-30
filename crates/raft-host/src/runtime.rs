@@ -1690,23 +1690,42 @@ impl Group {
                 }));
             }
             Request::Vote { term, last } => {
+                if term >= RAFT_INDEX_LIMIT
+                    || last.term >= RAFT_INDEX_LIMIT
+                    || last.index >= RAFT_INDEX_LIMIT
+                {
+                    token.send(Response::Error("Raft position out of range".into()));
+                    return Ok(());
+                }
                 // A candidate may already have committed this learner's
                 // promotion while the learner missed the commit notification.
                 // Persist a normal vote for an eligible candidate; only the
                 // candidate's committed voter set decides whether to count it.
                 // Never grant votes after learning that we were removed.
                 if !self.membership.peers().any(|p| p.id == self.cfg.node) {
+                    // The survivor may have saved our removal but missed the
+                    // last heartbeat. A new term makes that heartbeat stale.
+                    // Report the durable cut instead of participating in the
+                    // election. This also works after a lost reply or restart.
+                    if self.membership.removed.contains(&self.cfg.node)
+                        && self.membership.is_voter(sender)
+                        && envelope.membership_index < self.membership.index
+                        && last.index >= self.core.commit_index_
+                    {
+                        let info = self.core.share_commit().ok_or("missing removal commit")?;
+                        let cut = Position {
+                            index: info.index,
+                            term: info.entry_term,
+                        };
+                        let fingerprint = self.disk.cumulative_fingerprint(cut)
+                            .ok_or("missing removal fingerprint")?;
+                        token.send(Response::Covered { term: info.term, cut, fingerprint });
+                        return Ok(());
+                    }
                     token.send(Response::Vote {
                         term: self.core.current_term_,
                         granted: false,
                     });
-                    return Ok(());
-                }
-                if term >= RAFT_INDEX_LIMIT
-                    || last.term >= RAFT_INDEX_LIMIT
-                    || last.index >= RAFT_INDEX_LIMIT
-                {
-                    token.send(Response::Error("Raft position out of range".into()));
                     return Ok(());
                 }
                 let (term, granted) = self
@@ -2381,6 +2400,39 @@ impl Group {
         self.reset_timer();
         Ok(())
     }
+
+    /// A refusal from the departing voter can establish that the old quorum
+    /// committed its removal. It cannot stand in for a vote or an Append.
+    fn learn_removal(
+        &mut self,
+        peer: u16,
+        term: u64,
+        cut: Position,
+        fingerprint: [u8; 32],
+    ) -> Result<(), String> {
+        if !self.membership.is_voter(peer) || !self.pending_change().is_some_and(|next| {
+            next.index <= cut.index && next.removed.contains(&peer) && next.is_voter(self.cfg.node)
+        }) {
+            return Ok(());
+        }
+        let same_prefix = self.disk.cumulative_fingerprint(cut) == Some(fingerprint);
+        let info = raft_core::membership::CommitInfo {
+            term,
+            index: cut.index,
+            entry_term: cut.term,
+        };
+        let mut output = CoreOutput::new();
+        if self.core.learn_commit(info, same_prefix, &mut output) {
+            // Persist before installing the configuration and cancelling
+            // this campaign. The remaining voters must hold a new election.
+            self.finish_output(&mut output, None)?;
+        } else if !same_prefix {
+            self.peer_errors
+                .insert(peer, "Raft removal prefix fingerprint mismatch".into());
+        }
+        Ok(())
+    }
+
     fn network(
         &mut self,
         peer: u16,
@@ -2446,9 +2498,14 @@ impl Group {
             // Append or Snapshot credit. Higher terms were handled above.
             result
         } else if let Ok(Response::Covered { term, cut, fingerprint }) = result {
-            // Never grant credit beyond the correlated RPC. Compare the
-            // follower's newer boundary against our own independent chain.
+            // A vote refusal can report a commit, but earns no replication
+            // credit. For a replication request only credit its own end.
             let (end, snapshot) = match tag {
+                Tag::Vote { campaign, peer: voter } if voter == peer
+                    && campaign == self.core.current_term_ && self.core.election_in_progress_
+                    && self.campaign.as_ref().is_some_and(|c| c.term == campaign) => {
+                    return self.learn_removal(peer, term, cut, fingerprint);
+                }
                 Tag::Append { end, .. } | Tag::LearnerAppend { end, .. }
                     | Tag::CatchUp { end, .. } => (end, false),
                 Tag::Snapshot { position, .. } | Tag::LearnerSnapshot { position, .. } =>

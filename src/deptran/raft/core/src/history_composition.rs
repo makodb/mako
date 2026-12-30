@@ -41,7 +41,7 @@ pub open spec fn supported(label:ActionLabel)->bool {
         ActionLabel::StepDown {..} | ActionLabel::GrantVote {..} | ActionLabel::RejectVote {..}
         | ActionLabel::ReceiveVoteGranted {..} | ActionLabel::HandleAppendResponse {..}
         | ActionLabel::RejectAppendEntries {..} | ActionLabel::FollowerAppendEntries {..}
-        | ActionLabel::InstallSnapshot {..} => true,
+        | ActionLabel::InstallSnapshot {..} | ActionLabel::LearnCommit {..} => true,
         _=>false,
     }
 }
@@ -90,6 +90,7 @@ pub proof fn bound_message(a:Atom,pkt:LRaftPacket,label:ActionLabel)
         ActionLabel::RejectAppendEntries {..}=>{},
         ActionLabel::FollowerAppendEntries {..}=>{},
         ActionLabel::InstallSnapshot {..}=>{},
+        ActionLabel::LearnCommit {..}=>{},
         _=>{},
     }
 }

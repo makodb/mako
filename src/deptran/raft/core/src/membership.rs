@@ -10,6 +10,73 @@ pub struct MemberProgress {
     pub matched: u64,
 }
 
+// [fix, F33] (whole item) A commit report on a refused vote.
+/// The sender's term and a committed position, independent of a vote grant.
+pub struct CommitInfo {
+    pub term: u64,
+    pub index: u64,
+    pub entry_term: u64,
+}
+
+pub open spec fn shared<C>(core: &RaftCore<C>, info: CommitInfo) -> bool {
+    &&& info.term == core.current_term_
+    &&& 0 < info.index == core.commit_index_
+    &&& info.entry_term == crate::send_refinement::previous_term(core, info.index)
+}
+
+pub open spec fn can_learn<C>(core: &RaftCore<C>, info: CommitInfo, same_prefix: bool) -> bool {
+    &&& same_prefix && !core.is_leader_ && info.term <= core.current_term_
+    &&& core.commit_index_ < info.index <= core.raft_log_.spec_last_index()
+    &&& info.entry_term == crate::send_refinement::previous_term(core, info.index)
+}
+
+// [fix, F33] (whole item) Recover a lost removal notice after a change of term.
+impl<C: Clone> RaftCore<C> {
+    /// A retired voter can still report its durable commit, including at a
+    /// checkpoint boundary. It does not participate in another election.
+    pub fn share_commit(&self) -> (r: Option<CommitInfo>)
+        requires self.inv(),
+        ensures r is Some <==> self.commit_index_ > 0,
+            r is Some ==> shared(self, r->0),
+    {
+        let index = self.commit_index_;
+        if index == 0 { return None; }
+        let entry_term = if index == self.snapidx_ {
+            self.snapterm_ as u64
+        } else {
+            self.raft_log_.get(index)?.term() as u64
+        };
+        Some(CommitInfo { term: self.current_term_, index, entry_term })
+    }
+
+    /// Learn only an already saved, matching prefix. No vote, role, term,
+    /// match index or heartbeat evidence comes from the commit receipt.
+    pub fn learn_commit(&mut self, info: CommitInfo, same_prefix: bool, out: &mut CoreOutput) -> (yes: bool)
+        requires old(self).inv(), old(out).unmarked(),
+        ensures
+            final(self).inv(),
+            yes <==> can_learn(old(self), info, same_prefix),
+            !yes ==> *final(self) == *old(self) && *final(out) == *old(out),
+            yes ==> *final(self) == (RaftCore { commit_index_: info.index, ..*old(self) }),
+            yes ==> final(out).spec_persist() == Some(PersistNote {
+                hard_: true, term_: old(self).current_term_, vote_: old(self).vote_for_,
+                commit_: info.index, log_from_: 0, snap_: None,
+            }),
+    {
+        if !same_prefix || self.is_leader_ || info.term > self.current_term_
+            || info.index <= self.commit_index_ {
+            return false;
+        }
+        let Some(entry) = self.raft_log_.get(info.index) else { return false; };
+        if entry.term() as u64 != info.entry_term { return false; }
+        out.push(CoreAction::apply_range(self.commit_index_, info.index));
+        self.commit_index_ = info.index;
+        out.finish_persist(true, self.current_term_, self.vote_for_, info.index);
+        proof { reveal(finished_note); }
+        true
+    }
+}
+
 pub open spec fn installation_frame<C>(pre: &RaftCore<C>, post: &RaftCore<C>, members: Seq<u16>) -> bool {
     &&& post.config_members_@ == members
     &&& *post == (RaftCore {

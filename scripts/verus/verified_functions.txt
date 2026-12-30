@@ -347,7 +347,9 @@ lib::membership_coupling::fresh_image
 lib::membership_coupling::ids_facts
 lib::membership_coupling::initial_configuration_refines
 lib::membership_coupling::installed_progress_is_covered
+lib::membership_coupling::learn_commit_refines
 lib::membership_coupling::metadata_installation_refines
+lib::membership_coupling::share_commit_refines
 lib::node::AppendReport::accepted
 lib::node::AppendReport::conflict_index
 lib::node::AppendReport::index_ok
@@ -367,6 +369,7 @@ lib::node::RaftCore::enter_gates
 lib::node::RaftCore::install_snapshot
 lib::node::RaftCore::install_voters
 lib::node::RaftCore::is_config_member
+lib::node::RaftCore::learn_commit
 lib::node::RaftCore::log_term_change
 lib::node::RaftCore::message_admitted
 lib::node::RaftCore::new
@@ -386,6 +389,7 @@ lib::node::RaftCore::restore_saved_state
 lib::node::RaftCore::restore_with_membership_history
 lib::node::RaftCore::set_identity
 lib::node::RaftCore::set_is_leader
+lib::node::RaftCore::share_commit
 lib::node::RaftCore::snapshot_point
 lib::node::RaftCore::start_election
 lib::node::RaftCore::step

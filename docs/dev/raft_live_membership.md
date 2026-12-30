@@ -122,8 +122,18 @@ correlations. Old worker replies carry the old configuration index and cannot
 advance new quorum evidence. Removing a leader makes it step down. Removed IDs
 cannot be reused, and the last voter cannot be removed. There is no force-remove
 operation without the old quorum. Both voters are needed to shrink a two-voter
-group; prefer removing a follower. Losing a departing leader before the survivor
-learns the committed removal can leave that survivor waiting for the old quorum.
+group. Prefer removing a follower.
+
+A survivor can save a leader's removal and start a new term before receiving
+the last commit notification. The old heartbeat can no longer establish
+leadership. When the survivor asks for a vote under the old configuration,
+a reachable retired host can report its durable commit, even at a checkpoint
+boundary. It grants no vote. The candidate must already have the pending
+removal and match the reported position, term and cumulative fingerprint.
+It saves the commit before installing the configuration, cancels the old
+campaign and runs a fresh election. If the departing leader is gone before
+the survivor learns the decision, the survivor can still be left waiting
+for the old quorum.
 
 The notice to the departing server is best effort. An offline server can
 reopen with its last local membership. A learner cannot campaign, even if

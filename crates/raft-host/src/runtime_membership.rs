@@ -228,7 +228,7 @@ impl Group {
         }
     }
 
-    fn pending_change(&self) -> Option<&Membership> {
+    pub(super) fn pending_change(&self) -> Option<&Membership> {
         (self.core.commit_index_ + 1..=self.core.raft_log_.last_index()).find_map(
             |index| match self.core.raft_log_.get(index)?.cmd() {
                 Command::Membership(next) => Some(next),

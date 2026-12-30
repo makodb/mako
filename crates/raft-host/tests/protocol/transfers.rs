@@ -62,7 +62,11 @@ fn retiring_the_first_learner_image_does_not_interrupt_leader_contact() {
     assert_eq!(second.status().term, term);
     release.send(()).unwrap();
     let write = first.propose(term, b"after retirement".to_vec()).unwrap();
-    assert_eq!(write.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+    // The contact check above must hold in the promotion term. A slow
+    // journal write after release can outlast that term. Follow the same
+    // proposal, then observe unlink on its independent retirement worker.
+    retention::wait_applied(&write, Instant::now() + Duration::from_secs(5));
+    until(|| !image(old).exists());
     assert!(!image(old).exists() && image(current).is_file());
     first.shutdown();
     second.shutdown();
@@ -418,6 +422,7 @@ fn repeatedly_lost_multi_entry_batches_shrink_and_recover_for_learners_and_voter
             let p = change(&first, MembershipChange::Promote(2));
             assert_eq!(p.wait(Duration::from_secs(5)), ProposalStatus::Applied);
             until(|| second.status().membership.is_voter(2));
+            keep_follower(&second);
         }
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sizes = seen.clone();
@@ -473,7 +478,12 @@ fn a_full_voter_can_confirm_an_election_entry_batched_with_a_new_write() {
         [1, 2].map(|id| {
             let mut cfg = config(&root.0, 460, id, &voters, create);
             cfg.election_timeout = Duration::from_secs(3);
-            Host::start(cfg, Machine::open(root.0.join(format!("app-{id}")))).unwrap()
+            let host = Host::start(cfg, Machine::open(root.0.join(format!("app-{id}")))).unwrap();
+            if id == 2 {
+                // Only the leader with the shorter prefix can admit the tail.
+                keep_follower(&host);
+            }
+            host
         })
     };
     let [first, second] = open(true);
@@ -501,10 +511,8 @@ fn a_full_voter_can_confirm_an_election_entry_batched_with_a_new_write() {
 
     let [first, second] = open(false);
     let (lose, sent, release) = pause();
-    let (hold, retrying, retry) = pause();
     let initial = AtomicBool::new(true);
-    let offers = Arc::new(Mutex::new(Vec::new()));
-    let seen = offers.clone();
+    let (offers, attempts) = mpsc::channel();
     first.set_replication_hook(move |_, _, rpc, reply| {
         if let ReplicationRpc::Append {
             previous, entries, ..
@@ -515,10 +523,10 @@ fn a_full_voter_can_confirm_an_election_entry_batched_with_a_new_write() {
                     lose();
                     return false;
                 }
-                if !seen.lock().is_empty() {
-                    hold();
+                let (resume, held) = mpsc::channel();
+                if offers.send((previous, entries, resume)).is_ok() {
+                    let _ = held.recv_timeout(Duration::from_secs(15));
                 }
-                seen.lock().push((previous, entries));
             }
         }
         true
@@ -527,10 +535,43 @@ fn a_full_voter_can_confirm_an_election_entry_batched_with_a_new_write() {
     wait_for_worker(&sent);
     let term = first.status().term;
     let before = first.voter_match_index(2).unwrap();
+    let retained = second.status().log.retained_bytes;
     let tail = first.propose(term, b"new term".to_vec()).unwrap();
     release.send(()).unwrap();
-    wait_for_worker(&retrying);
-    assert_eq!(&*offers.lock(), &[(inherited.position, 2)]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let next = || {
+        attempts
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap()
+    };
+    let (previous, entries, send) = next();
+    assert_eq!((previous, entries), (inherited.position, 2));
+    send.send(()).unwrap();
+    let mut retry = next();
+    if retry.1 == 2 {
+        // A timeout can hide the pressure reply. Hold the identical retry
+        // until the voter has saved the no-op. Two consecutive misses also
+        // shrink a batch, which would bypass the pressure path under test.
+        assert_eq!(retry.0, inherited.position);
+        assert_eq!(first.voter_match_index(2), Some(before));
+        let status = first.status();
+        assert_eq!(status.committed, prefix.position);
+        assert!(
+            status
+                .peer_errors
+                .get(&2)
+                .is_some_and(|s| s.contains("SRPC response unavailable")),
+            "{status:?}"
+        );
+        while second.status().log.retained_bytes == retained {
+            assert!(Instant::now() < deadline, "voter did not save the no-op");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        retry.2.send(()).unwrap();
+        retry = next();
+    }
+    assert_eq!((retry.0, retry.1), (inherited.position, 1));
+    assert_eq!(first.voter_match_index(2), Some(before));
     let stalled = first.status();
     assert!(
         stalled
@@ -540,20 +581,19 @@ fn a_full_voter_can_confirm_an_election_entry_batched_with_a_new_write() {
         "{stalled:?}"
     );
     assert_eq!(stalled.committed, prefix.position);
-    assert_eq!(first.voter_match_index(2), Some(before));
     assert!(first.voter_match_index(2).unwrap() <= inherited.position.index);
+    assert!(second.status().log.retained_bytes > retained);
     // The full voter saved the no-op, but its pressure response did not
     // acknowledge it. A shorter retry must commit it to unblock the cut.
-    retry.send(()).unwrap();
+    drop(attempts);
+    retry.2.send(()).unwrap();
     assert_eq!(
         tail.wait(Duration::from_secs(5)),
         ProposalStatus::Applied,
-        "leader {:?}, follower {:?}, attempts {:?}",
+        "leader {:?}, follower {:?}",
         first.status(),
-        second.status(),
-        offers.lock()
+        second.status()
     );
-    assert_eq!(offers.lock()[1], (inherited.position, 1));
     until(|| second.status().applied == tail.position);
     assert!(second.status().checkpoint.index >= inherited.position.index);
     assert_eq!(first.status().term, term);
@@ -562,12 +602,23 @@ fn a_full_voter_can_confirm_an_election_entry_batched_with_a_new_write() {
 }
 
 fn two_voters_and_learner(root: &Path, group: u64) -> [Host; 3] {
+    two_voters_with_machine(root, group).0
+}
+
+fn two_voters_with_machine(root: &Path, group: u64) -> ([Host; 3], Arc<Machine>) {
     let all = peers(3);
+    let machines = [1, 2, 3].map(|node| Machine::open(root.join(format!("app-{node}"))));
     let hosts = [1, 2, 3].map(|node| {
         let mut cfg = config(root, group, node, &all, true);
         cfg.peers = all[..2].to_vec();
         cfg.election_timeout = Duration::from_secs(3);
-        Host::start(cfg, Machine::open(root.join(format!("app-{node}")))).unwrap()
+        let host = Host::start(cfg, machines[node as usize - 1].clone()).unwrap();
+        // These tests need node 1 to send the initial admission image and
+        // the subsequent batches, even if saving the admission itself stalls.
+        if node == 2 {
+            keep_follower(&host);
+        }
+        host
     });
     hosts[0].campaign().unwrap();
     until(|| hosts[0].status().is_leader);
@@ -577,7 +628,7 @@ fn two_voters_and_learner(root: &Path, group: u64) -> [Host; 3] {
         ProposalStatus::Applied
     );
     until(|| learner(&hosts[0]).ready);
-    hosts
+    (hosts, machines[0].clone())
 }
 
 #[test]
@@ -623,6 +674,7 @@ fn elect_after_promotion(joiner_confirms: bool) {
     );
     assert_eq!(leader.status().membership_confirmed, 2);
     leader.shutdown();
+    survivor.defer_election(Instant::now(), false).unwrap();
     let (candidate, other) = if joiner_confirms {
         (&joining, &survivor)
     } else {
@@ -647,10 +699,13 @@ fn promotion_confirmation_covers_a_later_write_saved_in_the_old_batch() {
     let root = Directory::new();
     let [leader, old, joining] = two_voters_and_learner(&root.0, 441);
     let term = leader.status().term;
-    joining.set_isolated(true);
-    let gap = leader.propose(term, vec![1; 2 << 20]).unwrap();
-    assert_eq!(gap.wait(Duration::from_secs(5)), ProposalStatus::Applied);
-    until(|| old.status().applied == gap.position);
+    let gap = stage_gap(&leader, &joining, || {
+        let gap = leader.propose(term, vec![1; 2 << 20]).unwrap();
+        assert_eq!(gap.wait(Duration::from_secs(5)), ProposalStatus::Applied);
+        until(|| old.status().applied == gap.position);
+        gap
+    });
+    assert_eq!(learner(&leader).bytes_behind, 2 << 20);
     let before = gap.position.index;
     let promotion_index = before + 1;
     let write_index = promotion_index + 1;
@@ -750,6 +805,7 @@ fn promotion_confirmation_covers_a_later_write_saved_in_the_old_batch() {
     );
     assert_eq!(leader.status().membership_confirmed, 2);
     leader.shutdown();
+    old.defer_election(Instant::now(), false).unwrap();
     // B still knows only the old voters. If its vote reply is lost, let C
     // campaign again as soon as the previous election finishes.
     until(|| {

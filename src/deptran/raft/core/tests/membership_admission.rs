@@ -93,3 +93,64 @@ fn restored_historical_vote_prevents_double_voting_in_the_same_term() {
     assert_eq!(core.step_checked(request(5), &mut CoreOutput::new()).unwrap().into_vote(), (5, 1));
     assert_eq!(core.vote_for_, 2);
 }
+
+#[test]
+fn a_commit_report_can_only_advance_an_already_saved_matching_prefix() {
+    use raft_core::membership::CommitInfo;
+    let mut core = configured();
+    assert!(core.share_commit().is_none());
+    append(&mut core, 4, 2, (0, 0), &[(2, 11), (3, 22), (4, 33)], 1);
+    let report = core.share_commit().unwrap();
+    assert_eq!((report.term, report.index, report.entry_term), (4, 1, 2));
+    let (campaign, _) = step::<Batch>(
+        &mut core,
+        Event::StartElection {
+            timer_guarded: false,
+            expected_generation: 0,
+            now: 0,
+            stopped: false,
+        },
+    );
+    assert_eq!(campaign.into_campaign().term_, 5);
+    let before = saved(&core);
+    for (term, index, entry_term, same_prefix) in [
+        (4, 2, 3, false), // different cumulative fingerprint
+        (4, 2, 2, true),  // different entry term
+        (6, 2, 3, true),  // sender term not yet observed
+        (4, 4, 4, true),  // missing entry
+        (4, 1, 2, true),  // already committed
+    ] {
+        let info = CommitInfo {
+            term,
+            index,
+            entry_term,
+        };
+        let mut out = CoreOutput::new();
+        assert!(!core.learn_commit(info, same_prefix, &mut out));
+        assert!(out.is_empty());
+        assert!(out.take_persist().is_none());
+        assert_eq!(saved(&core), before);
+    }
+    let info = CommitInfo {
+        term: 4,
+        index: 2,
+        entry_term: 3,
+    };
+    let mut out = CoreOutput::new();
+    assert!(core.learn_commit(info, true, &mut out));
+    assert_eq!(out.len(), 1);
+    assert!(matches!(out.at(0).kind(), CoreActionKind::APPLY_RANGE));
+    assert_eq!((out.at(0).from(), out.at(0).to()), (1, 2));
+    let note = out.take_persist();
+    let after = saved(&core);
+    assert_eq!(applied(&before, &note, &after), after);
+    assert_eq!(
+        after,
+        Saved {
+            commit: 2,
+            ..before
+        }
+    );
+    assert!(core.election_in_progress_ && !core.is_leader_);
+    assert_eq!(core.vote_for_, 1);
+}
