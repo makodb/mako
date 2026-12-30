@@ -54,21 +54,36 @@ impl Cluster {
         self.leader().sessions().unwrap()
     }
     fn compare(&self) {
-        let wanted = self.leader().host().unwrap().status().applied;
+        let leader = self.leader().host().unwrap();
         wait(|| {
-            self.replicas
-                .iter()
-                .flatten()
+            let wanted = leader.status().applied;
+            let replicas = self.replicas.iter().flatten();
+            if !replicas
+                .clone()
                 .all(|r| r.log.host().unwrap().status().applied == wanted)
+            {
+                return false;
+            }
+            // The expiry timer can advance the log between two flushes.
+            // Compare bytes only for images bracketed by the same durable position.
+            let mut expected = None;
+            for r in replicas {
+                r.log.flush().unwrap();
+                if r.log.materialized_position().unwrap() != wanted {
+                    return false;
+                }
+                let image = r.backing.metadata().unwrap();
+                if r.log.materialized_position().unwrap() != wanted {
+                    return false;
+                }
+                if let Some(first) = &expected {
+                    assert_eq!(&image, first, "metadata at {wanted:?}");
+                } else {
+                    expected = Some(image);
+                }
+            }
+            true
         });
-        let mut snapshots = self.replicas.iter().flatten().map(|r| {
-            r.log.flush().unwrap();
-            r.backing.metadata().unwrap()
-        });
-        let expected = snapshots.next().unwrap();
-        for image in snapshots {
-            assert_eq!(image, expected);
-        }
     }
     fn rotate(&mut self) {
         self.compare();

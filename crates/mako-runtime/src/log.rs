@@ -1,7 +1,8 @@
 //! Shared local and Raft log application. The pluggable Masstree path derives
 //! its protocol index and data from RocksDB plus the committed log.
 //! A locally installed proposal is identified by owned bytes and is never
-//! replayed into its own retained locks. Unknown outcomes fence the shard.
+//! replayed into its own retained locks. An internal writer keeps ownership
+//! through resolution, even when its successor delivers the terminal record.
 use crate::{
     application::Index,
     migration::Schema,
@@ -24,7 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 use sto_core::clock::{distributed::CommitTime, MakoTimestamp};
-use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
+use sto_core::protocol::journal::{self, Entry, Journal, Record, Transaction, TransactionId};
 use sto_core::protocol::sessions::{self, Sessions, Stamp};
 #[path = "log_session.rs"]
 mod session;
@@ -33,6 +34,9 @@ mod session;
 pub(crate) mod group;
 #[path = "log_history.rs"]
 pub(crate) mod history;
+#[cfg(all(test, feature = "rocksdb-engine"))]
+#[path = "log_internal_tests.rs"]
+mod internal_tests;
 mod materialization;
 #[path = "log_seed.rs"]
 mod seed;
@@ -68,6 +72,9 @@ enum Operation {
 }
 fn storage(error: impl std::fmt::Display) -> Error {
     Error::new(ErrorCode::Fatal, error.to_string())
+}
+fn changed_leader() -> Error {
+    storage("leadership changed with active prepared transactions; recovery required")
 }
 
 fn stored_table_id(id: u64) -> Result<u16> {
@@ -260,6 +267,24 @@ struct PendingCommand {
     bytes: Vec<u8>,
     vote: Option<MakoTimestamp>,
 }
+struct InternalWrite {
+    transaction: Transaction,
+    term: u64,
+    resolving: bool,
+    proposals: Vec<(u64, u64)>,
+}
+impl InternalWrite {
+    fn can_resolve(&self, record: &Record) -> bool {
+        record.transaction() == &self.transaction
+            && matches!(
+                record,
+                Record::Decide {
+                    outcome: journal::Outcome::Abort,
+                    ..
+                } | Record::Complete { .. }
+            )
+    }
+}
 #[derive(Default)]
 struct Gate {
     active: usize,
@@ -279,6 +304,10 @@ struct State {
     owner: u32,
     durable_transactions: bool,
     gate: Mutex<Gate>,
+    /// Live ownership across a change of authority. Mutate under the gate,
+    /// then this lock. Readiness takes only this lock, so a leader challenge
+    /// never waits for an unrelated disk flush. Never hold it across I/O.
+    internal: Mutex<BTreeMap<TransactionId, InternalWrite>>,
     idle: parking_lot::Condvar,
     /// Nonblocking status for the entire host. A failed member fences every
     /// application sharing the same checkpoint and journal.
@@ -324,6 +353,7 @@ impl State {
             accelerated: store.database.persistent().is_none(),
             limits,
             gate: Mutex::new(Gate::default()),
+            internal: Mutex::default(),
             idle: parking_lot::Condvar::new(),
             faulted,
             persistent,
@@ -491,6 +521,48 @@ impl State {
         self.faulted.store(true, Ordering::Release);
     }
 
+    fn recovering(&self, term: u64) -> bool {
+        self.writer_epochs.is_some()
+            && self
+                .internal
+                .lock()
+                .values()
+                .any(|w| w.resolving || w.term != term)
+    }
+
+    /// Only a still-retained, single-owner writer can publish a successor's
+    /// completion on its original worker. Other active transactions still
+    /// require recovery before accepting a foreign journal operation.
+    fn retained_writer(
+        &self,
+        gate: &mut parking_lot::MutexGuard<'_, Gate>,
+        record: &Record,
+    ) -> Result<bool> {
+        let internal = self.internal.lock();
+        if let Some(write) = internal.get(&record.transaction().id) {
+            if !write.can_resolve(record) {
+                return Err(storage("unexpected record for a retained internal writer"));
+            }
+            return Ok(true);
+        }
+        if gate.active != internal.len() {
+            return Err(changed_leader());
+        }
+        drop(internal);
+        // A successor may start new work immediately after completing ours.
+        // Let the old worker publish before replaying a later row update.
+        if matches!(
+            record,
+            Record::Complete {
+                outcome: journal::Outcome::Commit,
+                ..
+            }
+        ) {
+            self.wait_for_install(gate, true)?;
+        }
+        Ok(false)
+    }
+
     fn apply_payload(
         &self,
         p: Position,
@@ -533,12 +605,10 @@ impl State {
                 .get(&(command.incarnation, command.sequence))
                 .is_some_and(|pending| pending.bytes == bytes);
             let foreign = !local && gate.active != 0;
-            let changed_leader = || {
-                storage("leadership changed with active prepared transactions; recovery required")
+            let retained = match &command.operation {
+                Operation::Record(record) if foreign => self.retained_writer(&mut gate, record)?,
+                _ => false,
             };
-            if foreign && matches!(command.operation, Operation::Record(_)) {
-                return Err(changed_leader());
-            }
             let mut index = self.index.lock();
             // Client preflight is separate. A pure validation failure in a
             // committed record cannot be fixed by retrying the disk read.
@@ -582,7 +652,7 @@ impl State {
                 return Err(changed_leader());
             }
             self.persist(&mut gate, index.position, &change)?;
-            if self.accelerated && !local && !change.rows.is_empty() {
+            if self.accelerated && !local && !retained && !change.rows.is_empty() {
                 self.replay.apply(change.rows.clone())?;
             }
             index.publish(change);
@@ -1528,10 +1598,67 @@ struct Permit {
     state: Arc<State>,
     host: Driver,
     term: u64,
+    internal: Option<TransactionId>,
     historical: bool,
     writer: Option<crate::epoch::Pin>,
 }
 impl CommitPermit for Permit {
+    fn own_internal(&mut self, transaction: &Transaction) -> Result<()> {
+        transaction.validate()?;
+        let gate = self.state.gate.lock();
+        self.state.ensure(&gate)?;
+        if self.historical
+            || self.internal.is_some()
+            || self.state.writer_epochs.is_none()
+            || transaction.id.coordinator != self.state.owner
+            || transaction.id.worker < u32::MAX - 2
+            || transaction.id.token != [0; 2]
+            || transaction.members.len() != 1
+            || self.state.internal.lock().contains_key(&transaction.id)
+            || self
+                .state
+                .index
+                .lock()
+                .transactions
+                .contains_key(&transaction.id)
+        {
+            return Err(storage("invalid internal transaction ownership"));
+        }
+        self.internal = Some(transaction.id);
+        self.state.internal.lock().insert(
+            transaction.id,
+            InternalWrite {
+                transaction: transaction.clone(),
+                term: self.term,
+                resolving: false,
+                proposals: Vec::new(),
+            },
+        );
+        Ok(())
+    }
+    fn internal_entry(&self) -> Result<Option<Entry>> {
+        let id = self
+            .internal
+            .ok_or_else(|| storage("no internal transaction"))?;
+        let gate = self.state.gate.lock();
+        self.state.ensure(&gate)?;
+        let index = self.state.index.lock();
+        let mut internal = self.state.internal.lock();
+        let write = internal.get_mut(&id).expect("live internal permit");
+        write.resolving = true;
+        // A timeout and even a new leader flag leave the old suffix in
+        // doubt. Wait for exact application, definitive discard, or an
+        // applied higher term, which cannot be followed by an older command.
+        if write.proposals.iter().any(|key| {
+            gate.pending
+                .get(key)
+                .is_some_and(|p| p.term >= index.position.term)
+        }) {
+            return Err(Error::new(ErrorCode::Busy, "internal proposal outstanding"));
+        }
+        drop(internal);
+        Ok(index.transactions.get(&id).cloned())
+    }
     fn check_read_time(&self, at: MakoTimestamp) -> Result<()> {
         // The locked read has no first vote. Apply both of its time checks
         // under the same gate without publishing a pending proposal.
@@ -1549,7 +1676,7 @@ impl CommitPermit for Permit {
         self.close_sharded_history(at)
     }
     fn historical(&mut self) {
-        if !self.historical {
+        if !self.historical && self.internal.is_none() {
             let mut gate = self.state.gate.lock();
             gate.handoff_readers += 1;
             self.release_active(&mut gate);
@@ -1561,20 +1688,28 @@ impl CommitPermit for Permit {
         Some(self.term)
     }
     fn check(&self) -> Result<()> {
-        self.state.ensure(&self.state.gate.lock())?;
-        if self.host.leader_term() == Some(self.term) {
-            Ok(())
-        } else {
+        let gate = self.state.gate.lock();
+        self.state.ensure(&gate)?;
+        let recovering = self.internal.is_none() && self.state.recovering(self.term);
+        drop(gate);
+        if self.host.leader_term() != Some(self.term) {
             Err(Error::new(
                 ErrorCode::RouteChanged,
                 "transaction log authority changed",
             ))
+        } else if recovering {
+            Err(Error::new(ErrorCode::Busy, "internal write resolving"))
+        } else {
+            Ok(())
         }
     }
 }
 impl Drop for Permit {
     fn drop(&mut self) {
         let mut gate = self.state.gate.lock();
+        if let Some(id) = self.internal {
+            self.state.internal.lock().remove(&id);
+        }
         if self.historical {
             gate.handoff_readers -= 1;
         } else {
@@ -1655,7 +1790,25 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
     }
 
     fn apply_at(&self, record: &Record, term: u64) -> Result<Entry> {
-        self.apply_record(record, Some(term))
+        let result = self.apply_record(record, Some(term));
+        #[cfg(all(test, feature = "rocksdb-engine"))]
+        let result = result.and_then(|entry| internal_tests::reply(record).map(|()| entry));
+        // Prepare can lose its reply before the driver attempts Abort.
+        // Close admission throughout that interval, even in the same term.
+        if matches!(&result, Err(error) if error.code == ErrorCode::Unknown) {
+            if let Some(binding) = self.binding.get() {
+                let _gate = binding.state.gate.lock();
+                if let Some(write) = binding
+                    .state
+                    .internal
+                    .lock()
+                    .get_mut(&record.transaction().id)
+                {
+                    write.resolving = true;
+                }
+            }
+        }
+        result
     }
     fn persistent(&self) -> bool {
         true
@@ -1687,6 +1840,7 @@ impl<C: Into<Mode>> CommitLog for Log<C> {
                 && status.leader.is_some()
                 && status.applied.index > 0
                 && status.applied.term == status.term
+                && !binding.state.recovering(status.term)
         })
     }
     fn health(&self) -> Result<()> {
@@ -1807,10 +1961,22 @@ impl Binding {
         }
     }
 
-    fn permit(&self, term: u64, deadline: Option<Instant>) -> Result<Box<dyn CommitPermit>> {
+    fn admission_gate(
+        &self,
+        term: u64,
+        deadline: Option<Instant>,
+    ) -> Result<parking_lot::MutexGuard<'_, Gate>> {
         let mut gate = self.gate_until(deadline)?;
         self.leads(&gate, term)?;
         history::check_pending(&mut gate, term)?;
+        Ok(gate)
+    }
+
+    fn permit(&self, term: u64, deadline: Option<Instant>) -> Result<Box<dyn CommitPermit>> {
+        let mut gate = self.admission_gate(term, deadline)?;
+        if self.state.recovering(term) {
+            return Err(Error::new(ErrorCode::Busy, "internal write resolving"));
+        }
         gate.active = gate
             .active
             .checked_add(1)
@@ -1819,6 +1985,7 @@ impl Binding {
             state: self.state.clone(),
             host: self.host.clone(),
             term,
+            internal: None,
             historical: false,
             writer: self
                 .state
@@ -1882,6 +2049,46 @@ impl<C: Into<Mode>> Log<C> {
     }
 
     fn apply_record(&self, record: &Record, expected: Option<u64>) -> Result<Entry> {
+        // The original internal permit is still active. A resolving worker
+        // must be able to order a CAS Abort or finish a saved decision even
+        // while new admissions (including another restore) are closed.
+        if let Some(term) = expected {
+            let _enter = self.admission.read();
+            let (binding, authority) = self.authority()?;
+            if authority != term {
+                return Err(Error::new(
+                    ErrorCode::RouteChanged,
+                    "internal authority changed",
+                ));
+            }
+            let gate = binding.admission_gate(term, None)?;
+            let internal = binding.state.internal.lock();
+            if let Some(write) = internal.get(&record.transaction().id) {
+                if record.transaction() != &write.transaction
+                    || (write.resolving || write.term != term) && !write.can_resolve(record)
+                {
+                    return Err(Error::new(
+                        ErrorCode::RouteChanged,
+                        "internal write resolving",
+                    ));
+                }
+                let resolving = write.resolving;
+                drop(internal);
+                if resolving {
+                    // A new barrier may itself have applied the answer.
+                    let saved = binding
+                        .state
+                        .transaction(record.transaction().id)?
+                        .ok_or_else(|| storage("internal registration disappeared"))?;
+                    if journal::acknowledge(record, &saved).is_ok() {
+                        return Ok(saved);
+                    }
+                }
+                drop(gate);
+                drop(_enter);
+                return self.apply_authorized(record, term);
+            }
+        }
         let permit = <Self as CommitLog>::admit(self)?;
         self.apply_admitted(record, &*permit, expected)
     }
@@ -1899,6 +2106,10 @@ impl<C: Into<Mode>> Log<C> {
                 "journal operation authority changed",
             ));
         }
+        self.apply_authorized(record, authority)
+    }
+
+    fn apply_authorized(&self, record: &Record, authority: u64) -> Result<Entry> {
         let binding = self
             .binding
             .get()
@@ -1974,6 +2185,10 @@ impl<C: Into<Mode>> Log<C> {
         stamp: Stamp,
     ) -> Result<u64> {
         let expiry = operation.ends_session();
+        let transaction = match &operation {
+            Operation::Record(record) => Some(record.transaction().id),
+            Operation::Session(_) => None,
+        };
         let vote = match &operation {
             Operation::Record(record) if matches!(**record, Record::Prepare { .. }) => {
                 let tx = record.transaction();
@@ -2036,6 +2251,12 @@ impl<C: Into<Mode>> Log<C> {
                         ErrorCode::Conflict,
                         "snapshot already closed this time",
                     ));
+                }
+            }
+            if let Some(id) = transaction {
+                if let Some(write) = binding.state.internal.lock().get_mut(&id) {
+                    write.proposals.retain(|key| gate.pending.contains_key(key));
+                    write.proposals.push((self.incarnation, sequence));
                 }
             }
             gate.pending.insert(

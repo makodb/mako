@@ -2540,15 +2540,28 @@ fn a_shared_wire_version_still_requires_matching_durability() {
         let machine = Machine::open(root.0.join(format!("machine-{id}")));
         Host::start(cfg, machine).unwrap()
     });
+    let mismatch = "wrong Raft version or durability policy";
+    // Incompatible voters never establish contact. After three election
+    // timeouts the public status prefixes the rejection with the contact diagnostic.
+    let expired = format!(
+        "no contact with a leader for three election timeouts (none since startup). {mismatch}"
+    );
     until(|| {
-        hosts.iter().all(|host| {
+        let mut both_rejected = true;
+        for host in &hosts {
             let status = host.status();
             assert!(
-                !status.is_leader && status.committed.index == 0,
+                !status.is_leader && status.committed.index == 0 && status.applied.index == 0,
                 "{status:?}"
             );
-            status.stalled.as_deref() == Some("wrong Raft version or durability policy")
-        })
+            let expected = if status.contact_expired {
+                expired.as_str()
+            } else {
+                mismatch
+            };
+            both_rejected &= status.stalled.as_deref() == Some(expected);
+        }
+        both_rejected
     });
     for host in hosts {
         host.shutdown();

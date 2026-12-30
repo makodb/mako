@@ -351,9 +351,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 43 accounting units across 4,836 owned source files:
-**887,728 nonblank lines**
-and 958,878 physical lines including blanks. Excluded
+Counted 43 accounting units across 4,837 owned source files:
+**888,699 nonblank lines**
+and 959,880 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -368,7 +368,7 @@ and 958,878 physical lines including blanks. Excluded
 | `mako-rocksdb` | 17,851 | 3,671 | 14,151 | 0 | 29 | 0 | 3 / 0 | 196 |
 | `mako-rocksdb-cloud` | 1,932 | 979 | 649 | 0 | 304 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,161 | 2,145 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
-| `mako-runtime` | 50,709 | 27,750 | 22,367 | 0 | 592 | 0 | 9 / 2 | 410 |
+| `mako-runtime` | 51,650 | 28,141 | 22,917 | 0 | 592 | 0 | 9 / 2 | 410 |
 | `mako-sharding` | 31,859 | 16,119 | 2,587 | 13,047 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
@@ -385,7 +385,7 @@ and 958,878 physical lines including blanks. Excluded
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,926 | 0 | 0 | 18,245 | 681 | 0 | 0 / 0 | 0 |
 | `raft-core` | 17,496 | 10,330 | 1,170 | 5,996 | 0 | 0 | 0 / 2 | 523 |
-| `raft-host` | 18,678 | 12,590 | 5,315 | 773 | 0 | 0 | 3 / 2 | 246 |
+| `raft-host` | 18,691 | 12,590 | 5,328 | 773 | 0 | 0 | 3 / 2 | 246 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,074 | 4,542 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
 | `repository-tooling` | 24,488 | 0 | 2,175 | 0 | 22,313 | 0 | 0 / 0 | 0 |
@@ -395,13 +395,13 @@ and 958,878 physical lines including blanks. Excluded
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 40,671 | 25,638 | 12,834 | 1,294 | 905 | 0 | 0 / 9 | 932 |
+| `sto-core` | 40,688 | 25,655 | 12,834 | 1,294 | 905 | 0 | 0 / 9 | 932 |
 | `sto-masstree` | 5,970 | 2,572 | 3,081 | 0 | 317 | 0 | 2 / 1 | 115 |
 | `sto-masstree-api` | 2,054 | 1,130 | 913 | 0 | 11 | 0 | 3 / 1 | 57 |
 | `sto-rocksdb` | 12,422 | 7,897 | 3,804 | 721 | 0 | 0 | 2 / 3 | 296 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **887,728** | **368,853** | **344,458** | **51,365** | **122,936** | **116** | | |
+| **Total** | **888,699** | **369,261** | **345,021** | **51,365** | **122,936** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -462,7 +462,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 21 |
-| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 5 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 7 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 6 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 35 |
@@ -496,9 +496,9 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,006 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,659 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,442 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
 | [`crates/mako-mongodb/src/aggregate.rs`](../crates/mako-mongodb/src/aggregate.rs) | 2,342 |
 | [`crates/sto-core/src/trans_item.rs`](../crates/sto-core/src/trans_item.rs) | 2,257 |
@@ -1274,10 +1274,19 @@ and abort after 30 seconds without progress. Preparing and Prepared work instead
 ask the coordinator to resolve the decision. Recovery retries preserve the
 same ID and intent; no timeout authorizes an autonomous prepared abort.
 
-A former leader with active native transactions can fail closed when a different
-leader's committed prefix reaches it. Restart reconstructs its state from the
-durable authority. This is a conservative availability limit of the native
-adapter, not a second way to choose transaction outcomes.
+When an internal migration write needs resolution, the server logs the type
+of write, transaction ID, term, phase and error. It keeps the worker and any
+prepared locks. Admission stays closed while the answer is in doubt. If the
+group has lost quorum, restore quorum so the log can advance. A new leader
+can settle the same transaction. The original worker publishes a saved Commit
+once at its original timestamp. A leader that is still restoring its migration
+view reports busy to new data requests.
+
+A former leader can still fail closed when a new prefix conflicts with other
+active native transactions. Damaged journal evidence or failed native
+installation also requires recovery. Look for `shard requires recovery` or
+`migration storage requires restart`. The latter stops the process. Preserve
+the durable directory and restart from it so recovery can run before serving.
 
 Closing an RPC listener preserves prepared workers in the `Store`. Explicit
 shard shutdown joins those workers and closes their native scopes. Durable

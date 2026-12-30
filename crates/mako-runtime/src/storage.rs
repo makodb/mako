@@ -43,6 +43,17 @@ pub fn shard_error(status: Status) -> Error {
         format!("sharding: {status:?}"),
     )
 }
+// Leader discovery also serves control traffic. A current leader can
+// answer HELLO while its migration actor is still restoring the data view.
+fn admission_error(permit: &dyn CommitPermit, status: Status) -> Error {
+    if status == Status::Retry && permit.authority().is_some() {
+        return permit
+            .check()
+            .err()
+            .unwrap_or_else(|| Error::new(ErrorCode::Busy, "migration admission not ready"));
+    }
+    shard_error(status)
+}
 fn check(status: Status) -> Result<()> {
     if status == Status::Ok {
         Ok(())
@@ -292,7 +303,7 @@ impl Store {
                 runtime()
                     .node(self.owner)
                     .and_then(|node| node.admission_view())
-                    .map_err(shard_error)?,
+                    .map_err(|status| admission_error(&*permit, status))?,
             )
         } else {
             None
@@ -621,4 +632,36 @@ impl Protection {
         }
         Ok(())
     }
+}
+
+#[test]
+fn recovering_admission_preserves_authority_errors() {
+    struct Authority(Result<()>);
+    impl CommitPermit for Authority {
+        fn authority(&self) -> Option<u64> {
+            Some(1)
+        }
+        fn check(&self) -> Result<()> {
+            self.0.clone()
+        }
+    }
+    let busy = admission_error(&Authority(Ok(())), Status::Retry);
+    assert_eq!(busy.code, ErrorCode::Busy);
+    assert_eq!(
+        crate::gateway_protocol::read_error(busy).code,
+        ErrorCode::Busy
+    );
+    let stale = Error::new(ErrorCode::RouteChanged, "replaced leader");
+    assert_eq!(
+        admission_error(&Authority(Err(stale.clone())), Status::Retry),
+        stale
+    );
+    assert_eq!(
+        admission_error(&(), Status::Retry),
+        shard_error(Status::Retry)
+    );
+    assert_eq!(
+        admission_error(&Authority(Ok(())), Status::Io),
+        shard_error(Status::Io)
+    );
 }
