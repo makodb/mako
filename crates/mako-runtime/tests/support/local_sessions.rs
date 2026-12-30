@@ -930,7 +930,7 @@ fn a_read_beyond_the_seal_window_defers_the_prefix_until_a_write() {
     assert!(log.lookup(read_id).unwrap().is_none());
     for seal in [false, true] {
         let error = sessions.never_began(read_id, seal).unwrap_err();
-        assert_eq!(error.code, ErrorCode::Transport);
+        assert_eq!(error.code, ErrorCode::RouteChanged);
         assert!(error.message.contains("try again"));
     }
     assert_eq!(
@@ -969,7 +969,7 @@ fn looking_up_a_read_never_seals_it_or_hides_a_later_write() {
     let id = client.last_attempt_id();
     let before = log.status().unwrap().durable_sequence;
     let error = client.resolve(store.clone(), id).unwrap_err();
-    assert_eq!(error.code, ErrorCode::Transport);
+    assert_eq!(error.code, ErrorCode::RouteChanged);
     assert!(error.message.contains("try again"));
     assert_eq!(log.status().unwrap().durable_sequence, before);
     assert_eq!(metadata(&store, 5), 0);

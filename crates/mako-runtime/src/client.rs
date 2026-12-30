@@ -23,6 +23,11 @@ pub use crate::wire::Target;
 mod session;
 pub use session::ClientSession;
 
+enum Standalone {
+    Scan(Instant),
+    Point(Instant),
+}
+
 pub struct Client {
     network: Arc<Network>,
     endpoints: Arc<BTreeMap<u32, String>>,
@@ -114,6 +119,7 @@ impl Client {
             ));
         }
         if self.last_read {
+            self.check_read_fence()?;
             // Preserve the session refusals, but never seal a read. Even
             // after failover a status question must not create a decision.
             if let Some(sessions) = store
@@ -124,7 +130,7 @@ impl Client {
                 sessions.never_began(id, false).map_err(read_error)?;
             }
             return Err(Error::new(
-                ErrorCode::Transport,
+                ErrorCode::RouteChanged,
                 "read not saved, try again",
             ));
         }
@@ -162,12 +168,30 @@ impl Client {
         self.begin_inner(store, worker, Some(lease), None)
     }
 
+    /// A fresh embedded lane can certify a batch of current point reads
+    /// without opening a session or promising an outcome by ID. The caller
+    /// owns retries and supplies the original deadline on every attempt.
+    pub fn begin_read_until<'a, 'worker>(
+        &'a mut self,
+        store: Arc<Store>,
+        worker: &'worker mut sto::Worker,
+        deadline: Instant,
+    ) -> Result<Transaction<'a, 'worker>> {
+        if self.attempt != 0 || !matches!(self.allocation, session::Allocation::Local(_)) {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "read needs a fresh local client",
+            ));
+        }
+        self.begin_inner(store, worker, None, Some(Standalone::Point(deadline)))
+    }
+
     fn begin_inner<'a, 'worker>(
         &'a mut self,
         store: Arc<Store>,
         worker: &'worker mut sto::Worker,
         lease: Option<Arc<crate::history::SnapshotLease>>,
-        scan_deadline: Option<Instant>,
+        standalone: Option<Standalone>,
     ) -> Result<Transaction<'a, 'worker>> {
         self.check_fence()?;
         if store.owner != self.stream.node {
@@ -182,12 +206,16 @@ impl Client {
                 "worker belongs to another database",
             ));
         }
-        let timeout = if scan_deadline.is_some() {
+        let plain = matches!(standalone, Some(Standalone::Point(_)));
+        let read_deadline = standalone.map(|read| match read {
+            Standalone::Scan(end) | Standalone::Point(end) => end,
+        });
+        let timeout = if read_deadline.is_some() {
             (self.timeout / 2).max(Duration::from_nanos(1))
         } else {
             self.timeout
         };
-        let protection = match scan_deadline {
+        let protection = match read_deadline {
             Some(end) => store.protect_coordinator_until(end.min(Instant::now() + timeout))?,
             None => store.protect_coordinator()?,
         };
@@ -198,7 +226,8 @@ impl Client {
             network: self.network.clone(),
             endpoint: endpoint.clone(),
             owner: store.owner,
-            deadline: scan_deadline,
+            deadline: read_deadline,
+            plain,
         });
         let registry = store.membership.get().map(|m| m.snapshot());
         let mut endpoints = registry
@@ -224,9 +253,8 @@ impl Client {
             replicas
         };
         endpoints.insert(store.owner, endpoint);
-        let ticket = self.take_number(&store, &protection)?;
-        // Only a standalone scan is known to be a read before the body.
-        self.last_read = scan_deadline.is_some();
+        let ticket = self.take_number(&store, &protection, read_deadline.filter(|_| plain))?;
+        self.last_read = read_deadline.is_some();
         let mut remotes = Remotes::new(
             transport,
             Arc::new(endpoints),
@@ -266,6 +294,7 @@ impl Client {
             failed: None,
             receipt: None,
             handoff: matches!(self.allocation, session::Allocation::Handoff(_)),
+            plain,
             retain_snapshot: false,
             read_snapshot: None,
             wrote: false,
@@ -279,7 +308,7 @@ impl Client {
         Ok(attempt)
     }
 
-    fn check_scan_fence(&self) -> Result<()> {
+    fn check_read_fence(&self) -> Result<()> {
         if self.fenced && self.last_read {
             return Err(Error::new(
                 ErrorCode::Transport,
@@ -301,7 +330,7 @@ impl Client {
         reverse: bool,
         limit: usize,
     ) -> Result<Vec<Row>> {
-        self.check_scan_fence()?;
+        self.check_read_fence()?;
         let deadline = Instant::now()
             .checked_add(self.timeout)
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "scan deadline overflow"))?;
@@ -309,12 +338,17 @@ impl Client {
         loop {
             if Instant::now() >= deadline {
                 return Err(Error::new(
-                    ErrorCode::Transport,
+                    ErrorCode::RouteChanged,
                     "scan timed out, try again",
                 ));
             }
             let result = self
-                .begin_inner(store.clone(), worker, None, Some(deadline))
+                .begin_inner(
+                    store.clone(),
+                    worker,
+                    None,
+                    Some(Standalone::Scan(deadline)),
+                )
                 .and_then(|mut tx| {
                     let rows =
                         tx.scan(target, bounds.0.clone(), bounds.1.clone(), reverse, limit)?;
@@ -322,9 +356,9 @@ impl Client {
                     Ok(rows)
                 });
             let Err(error) = result else { return result };
-            self.check_scan_fence()?;
+            self.check_read_fence()?;
             let error = read_error(error);
-            if !matches!(error.code, ErrorCode::Transport | ErrorCode::Busy)
+            if !matches!(error.code, ErrorCode::RouteChanged | ErrorCode::Busy)
                 || deadline.saturating_duration_since(Instant::now()) <= delay
             {
                 return Err(error);
@@ -352,15 +386,30 @@ impl Client {
                 let interrupted_read = transaction.failed.is_some()
                     && transaction.read_snapshot.is_none()
                     && transaction.read_only();
-                let error = transaction.abort().err().unwrap_or(error);
-                Err(if interrupted_read {
-                    read_error(error)
-                } else {
-                    error
-                })
+                Err(after_abort(error, interrupted_read, transaction.abort()))
             }
         }
     }
+}
+
+// A repeatable body still needs a usable stream. A failed release takes
+// precedence over the original error, even on a read that published nothing.
+fn after_abort(error: Error, read: bool, cleanup: Result<()>) -> Error {
+    match (read, cleanup) {
+        (true, Ok(())) => read_error(error),
+        (true, Err(failure)) => read_cleanup_error(failure),
+        (false, result) => result.err().unwrap_or(error),
+    }
+}
+
+fn read_cleanup_error(error: Error) -> Error {
+    Error::new(
+        ErrorCode::Transport,
+        format!(
+            "read cleanup unconfirmed ({}), try again on a new stream",
+            error.message
+        ),
+    )
 }
 
 /// Complete a saved coordinator decision without the original Client object.
@@ -433,6 +482,7 @@ fn resolve(
         endpoint: endpoint.clone(),
         owner: store.owner,
         deadline: None,
+        plain: false,
     };
     let mut failure = None;
     for member in &transaction.members {
@@ -512,6 +562,7 @@ pub struct Transaction<'client, 'worker> {
     receipt: Option<GatewayReceipt>,
     // An outer API can promise resolution by ID even for an empty write set.
     handoff: bool,
+    plain: bool,
     retain_snapshot: bool,
     read_snapshot: Option<Arc<crate::history::SnapshotLease>>,
     wrote: bool,
@@ -554,7 +605,8 @@ impl Transaction<'_, '_> {
         &mut self,
         snapshot: Arc<crate::history::SnapshotLease>,
     ) -> Result<()> {
-        if !snapshot.belongs_to(&self.store)
+        if self.plain
+            || !snapshot.belongs_to(&self.store)
             || !sto_core::protocol::verified::admission::historical_attempt(
                 self.wrote,
                 snapshot.timestamp.is_valid(),
@@ -864,11 +916,8 @@ impl Transaction<'_, '_> {
         key: &[u8],
         value: &[u8],
     ) -> Result<()> {
-        if self.read_snapshot.is_some() {
-            return Err(Error::new(
-                ErrorCode::Invalid,
-                "snapshot attempt is read-only",
-            ));
+        if self.plain || self.read_snapshot.is_some() {
+            return Err(Error::new(ErrorCode::Invalid, "attempt is read-only"));
         }
         let first_write = !self.wrote;
         self.wrote = true;
@@ -947,8 +996,7 @@ impl Transaction<'_, '_> {
         let read_only = self.read_only();
         *self.client_last_read = read_only;
         if let Some(error) = self.failed.take() {
-            let error = self.abort_inner().err().unwrap_or(error);
-            return Err(if read_only { read_error(error) } else { error });
+            return Err(after_abort(error, read_only, self.abort_inner()));
         }
         self.finished = true;
         // Keep the stream fenced through protocol execution and cleanup.
@@ -967,10 +1015,7 @@ impl Transaction<'_, '_> {
             match commit::read_only(&mut effects) {
                 Err(commit::ReadFailure::Cleanup(error)) => {
                     self.fence_after_failure(false);
-                    return Err(Error::new(
-                        ErrorCode::Transport,
-                        format!("read cleanup unconfirmed ({}), try again", error.message),
-                    ));
+                    return Err(read_cleanup_error(error));
                 }
                 Err(commit::ReadFailure::Validation(error)) => {
                     *self.client_fenced = false;

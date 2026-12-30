@@ -117,6 +117,10 @@ pub trait Backend: Send + Sync {
     fn validate_write(&self, options: &WriteOptions) -> Result<()>;
     /// Either return one exclusively owned attempt or fail without starting work.
     fn begin(&self) -> Result<Box<dyn Session>>;
+    /// A current point read has no externally recoverable identity. Commit
+    /// must certify all observations together, without saving a decision.
+    /// The deadline covers the entire call, including any previous attempts.
+    fn begin_read(&self, deadline: std::time::Instant) -> Result<Box<dyn Session>>;
     /// Allow a backend to avoid starting an unused write transaction.
     /// The caller still checks admission and binds this same lease before
     /// reading. Other backends can use an ordinary session.
@@ -127,8 +131,9 @@ pub trait Backend: Send + Sync {
     fn resolve(&self, id: TransactionId) -> Result<Outcome>;
 }
 
-/// Methods record read/range dependencies and see their own writes. Commit must
-/// use global write-lock acquisition followed by read validation and durable 2PC.
+/// Methods record read/range dependencies and see their own writes. Commit uses
+/// global write-lock acquisition followed by read validation. Except for
+/// `begin_read`, current transactions also require durable 2PC.
 /// Unconfirmed cleanup prevents stream reuse. Keep protection for uncertain
 /// writes. A read that can no longer publish may release its coordinator hold.
 pub trait Session: Send {

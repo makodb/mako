@@ -48,10 +48,31 @@ impl Backend for Model {
         Ok(())
     }
     fn begin(&self) -> Result<Box<dyn Session>> {
+        self.start(false)
+    }
+    fn begin_read(&self, deadline: Instant) -> Result<Box<dyn Session>> {
+        assert!(Instant::now() < deadline);
+        self.start(true)
+    }
+    fn resolve(&self, id: TransactionId) -> Result<Outcome> {
+        self.state
+            .lock()
+            .unwrap()
+            .outcomes
+            .get(&id)
+            .copied()
+            .ok_or_else(|| {
+                Error::new(ErrorKind::UnknownCommit, "missing decision").with_transaction(id)
+            })
+    }
+}
+impl Model {
+    fn start(&self, plain: bool) -> Result<Box<dyn Session>> {
         let mut state = self.state.lock().unwrap();
         state.calls.push("begin");
         Ok(Box::new(Attempt {
             model: self.clone(),
+            plain,
             authority: match self.authority.load(Ordering::Acquire) {
                 0 => None,
                 term => Some(term),
@@ -69,20 +90,10 @@ impl Backend for Model {
             snapshot: None,
         }))
     }
-    fn resolve(&self, id: TransactionId) -> Result<Outcome> {
-        self.state
-            .lock()
-            .unwrap()
-            .outcomes
-            .get(&id)
-            .copied()
-            .ok_or_else(|| {
-                Error::new(ErrorKind::UnknownCommit, "missing decision").with_transaction(id)
-            })
-    }
 }
 struct Attempt {
     model: Model,
+    plain: bool,
     authority: Option<u64>,
     id: TransactionId,
     rows: Rows,
@@ -181,6 +192,9 @@ impl Session for Attempt {
         if state.version != self.version {
             return Err(Error::new(ErrorKind::Busy, "model conflict"));
         }
+        if self.plain {
+            assert!(!self.changed && self.snapshot.is_none());
+        }
         if self.changed {
             state.version += 1;
             state.rows = self.rows;
@@ -188,7 +202,9 @@ impl Session for Attempt {
             let rows = state.rows.clone();
             state.history.insert(version, rows);
         }
-        state.outcomes.insert(self.id, Outcome::Commit);
+        if !self.plain {
+            state.outcomes.insert(self.id, Outcome::Commit);
+        }
         if self.model.unknown_commit.swap(false, Ordering::Relaxed) {
             return Err(Error::new(ErrorKind::UnknownCommit, "lost acknowledgement")
                 .with_transaction(self.id));
@@ -198,7 +214,9 @@ impl Session for Attempt {
     fn rollback(self: Box<Self>) -> Result<()> {
         let mut state = self.model.state.lock().unwrap();
         state.calls.push("abort");
-        state.outcomes.insert(self.id, Outcome::Abort);
+        if !self.plain {
+            state.outcomes.insert(self.id, Outcome::Abort);
+        }
         if self.model.unknown_abort.swap(false, Ordering::Relaxed) {
             return Err(
                 Error::new(ErrorKind::UnknownCommit, "abort acknowledgement lost")
@@ -450,6 +468,59 @@ fn multiget_preserves_order_duplicates_and_missing() {
         ]
     );
 }
+
+#[test]
+fn an_interrupted_multiget_discards_the_whole_answer_and_recaptures_authority() {
+    let (model, base) = fixture();
+    base.put(b"a", b"old").unwrap();
+    model.authority.store(7, Ordering::Release);
+    let count = Arc::new(AtomicU64::new(0));
+    let calls = count.clone();
+    let writer = base.clone();
+    let fault = model.clone();
+    let db = base.with_transaction_admission(Arc::new(move |term| {
+        let check = calls.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(term, Some(if check < 3 { 7 } else { 8 }));
+        if check == 2 {
+            fault.authority.store(8, Ordering::Release);
+            writer.put(b"a", b"new").unwrap();
+            writer.put(b"b", b"added").unwrap();
+            fault.unknown_abort.store(true, Ordering::Release);
+            return Err(Error::new(ErrorKind::TryAgain, "lost authority"));
+        }
+        Ok(())
+    }));
+    let mut iterated = 0;
+    let keys = [b"a", b"b"].into_iter().inspect(|_| iterated += 1);
+    assert_eq!(
+        db.multi_get(keys),
+        [Ok(Some(b"new".to_vec())), Ok(Some(b"added".to_vec()))]
+    );
+    assert_eq!(iterated, 2);
+    assert_eq!(count.load(Ordering::Relaxed), 6);
+    assert_eq!(model.state.lock().unwrap().outcomes.len(), 3);
+    assert!(db.pending_transactions().is_empty());
+}
+
+#[test]
+fn only_explicit_reads_keep_their_result_on_lost_delivery() {
+    let (model, db) = fixture();
+    model.unknown_commit.store(true, Ordering::Relaxed);
+    assert_eq!(db.get(b"a").unwrap(), None);
+    assert_eq!(model.sequence.load(Ordering::Relaxed), 2);
+    assert!(db.pending_transactions().is_empty());
+    assert!(model.state.lock().unwrap().outcomes.is_empty());
+    let tx = db.transaction();
+    assert_eq!(tx.get(b"a").unwrap(), None);
+    let id = tx.transaction_id().unwrap();
+    model.unknown_commit.store(true, Ordering::Relaxed);
+    let error = tx.commit().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownCommit);
+    assert_eq!(error.transaction_id(), Some(id));
+    assert_eq!(db.pending_transactions(), [id]);
+    assert_eq!(db.resolve(id).unwrap(), Outcome::Commit);
+}
+
 #[test]
 fn transaction_and_database_send_contract() {
     fn send<T: Send>() {}

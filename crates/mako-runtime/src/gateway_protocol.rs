@@ -8,8 +8,9 @@ use std::{
 };
 use sto_core::protocol::sessions::{numbered, Limits, SessionKey};
 
-/// A lost read has no durable decision to recover. Preserve permanent errors
-/// and the distinct session refusal codes.
+/// Only for an unsaved read that can start over. A failed leader challenge
+/// must remain retryable by existing clients. Never apply this to a pending
+/// mutation or to an unconfirmed release on the caller's own stream.
 pub(crate) fn read_error(error: Error) -> Error {
     match error.code {
         ErrorCode::Transport
@@ -17,7 +18,7 @@ pub(crate) fn read_error(error: Error) -> Error {
         | ErrorCode::RouteChanged
         | ErrorCode::Unknown
         | ErrorCode::CommittedFailure => {
-            Error::new(ErrorCode::Transport, "read interrupted, try again")
+            Error::new(ErrorCode::RouteChanged, "read interrupted, try again")
         }
         ErrorCode::Busy => Error::new(ErrorCode::Busy, "read busy, try again"),
         _ => error,
@@ -31,7 +32,7 @@ pub(crate) fn read_reply(reply: Reply) -> Reply {
             Reply::Error(Error::new(ErrorCode::Busy, "read in flight, try again"))
         }
         Reply::Gateway(r) if matches!(r.outcome, core::UNKNOWN | core::ABORTED) => Reply::Error(
-            Error::new(ErrorCode::Transport, "read interrupted, try again"),
+            Error::new(ErrorCode::RouteChanged, "read interrupted, try again"),
         ),
         other => other,
     }
@@ -497,7 +498,7 @@ impl GatewayClient {
             let error = read_error(error);
             attempt.first_delivery = None;
             if self.session == 0
-                && matches!(error.code, ErrorCode::Transport | ErrorCode::Busy)
+                && matches!(error.code, ErrorCode::RouteChanged | ErrorCode::Busy)
                 && self.remaining(&attempt).is_ok_and(|left| left > delay)
             {
                 std::thread::sleep(delay);

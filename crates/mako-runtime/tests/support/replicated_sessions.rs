@@ -800,7 +800,7 @@ fn standalone_scan_bounds_the_initial_majority_wait_by_its_call_deadline() {
     let elapsed = start.elapsed();
     host.set_isolated(false);
     let error = result.unwrap_err();
-    assert_eq!(error.code, ErrorCode::Transport);
+    assert_eq!(error.code, ErrorCode::RouteChanged);
     assert!(error.message.contains("try again"));
     // Leave room for scheduling while distinguishing the five-second
     // replica deadline from the scan's shared 200 ms call budget.
@@ -890,10 +890,10 @@ fn a_read_losing_quorum_after_observation_cannot_return_its_old_value() {
     let retry = get(&server);
     host.set_isolated(false);
     let error = result.unwrap_err();
-    assert_eq!(error.code, ErrorCode::Transport);
+    assert_eq!(error.code, ErrorCode::RouteChanged);
     assert!(error.message.contains("try again"));
     assert!(matches!(retry, Reply::Error(e)
-        if e.code == ErrorCode::Transport && e.message.contains("try again")));
+        if e.code == ErrorCode::RouteChanged && e.message.contains("try again")));
     drop((server, worker));
     // The isolated host can still claim its old term immediately after
     // healing. Wait for the replacement leader's entry before taking a cut.
@@ -911,7 +911,7 @@ fn a_read_losing_quorum_after_observation_cannot_return_its_old_value() {
     let error = client
         .resolve(current.store.clone(), client.last_attempt_id())
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::Transport);
+    assert_eq!(error.code, ErrorCode::RouteChanged);
     assert!(error.message.contains("try again"));
     assert_eq!(current.log.host().unwrap().status().applied, before);
     current.put(b"k", b"second");

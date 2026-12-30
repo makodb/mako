@@ -251,6 +251,24 @@ fn two_shards_reopen_after_kill_during_remote_advance() {
 fn an_empty_moved_range_keeps_its_copy_boundary_after_restart() {
     use mako_runtime::wire::{Message, Reply};
     use std::io::{Read, Write};
+    let check_current = |db: &DB| {
+        // The suffix starting at "m" moved to owner 1. A single current
+        // batch now needs both owners, including absence at the boundary.
+        let before = db.replica_status().unwrap().committed_index;
+        eprintln!("start current multi_get over both owners");
+        let batch = db.multi_get([b"z", b"a", b"m", b"z"]);
+        eprintln!("end current multi_get over both owners");
+        assert_eq!(
+            batch,
+            [
+                Ok(Some(b"new owner".to_vec())),
+                Ok(Some(b"still here".to_vec())),
+                Ok(None),
+                Ok(Some(b"new owner".to_vec())),
+            ]
+        );
+        assert_eq!(db.replica_status().unwrap().committed_index, before);
+    };
     let verify = |db: &DB, earlier, copied, phase| {
         assert_eq!(db.history_status().unwrap().cutoff, MakoTimestamp::ZERO);
         let prior = db.snapshot_at(earlier).unwrap();
@@ -283,6 +301,7 @@ fn an_empty_moved_range_keeps_its_copy_boundary_after_restart() {
         assert!(route.grant.ownership_version > 0);
         verify(&db, earlier, copied, "after restart");
         assert_eq!(db.get(b"z").unwrap().unwrap(), b"new owner");
+        check_current(&db);
         return;
     }
     let root = Directory::new();
@@ -314,6 +333,7 @@ fn an_empty_moved_range_keeps_its_copy_boundary_after_restart() {
     let copied = db.snapshot().timestamp().unwrap();
     verify(&db, earlier, copied, "after cutover");
     db.put(b"z", b"new owner").unwrap();
+    check_current(&db);
     let call = |request| {
         Network::default()
             .call(&peers[&1], request, Duration::from_secs(30))

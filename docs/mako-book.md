@@ -351,9 +351,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 43 accounting units across 4,832 owned source files:
-**885,216 nonblank lines**
-and 956,245 physical lines including blanks. Excluded
+Counted 43 accounting units across 4,833 owned source files:
+**886,565 nonblank lines**
+and 957,640 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -365,10 +365,10 @@ and 956,245 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 16,913 | 3,469 | 13,415 | 0 | 29 | 0 | 3 / 0 | 196 |
+| `mako-rocksdb` | 17,851 | 3,671 | 14,151 | 0 | 29 | 0 | 3 / 0 | 196 |
 | `mako-rocksdb-cloud` | 1,932 | 979 | 649 | 0 | 304 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,161 | 2,145 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
-| `mako-runtime` | 50,540 | 27,603 | 22,345 | 0 | 592 | 0 | 9 / 2 | 408 |
+| `mako-runtime` | 50,709 | 27,750 | 22,367 | 0 | 592 | 0 | 9 / 2 | 410 |
 | `mako-sharding` | 31,857 | 16,119 | 2,587 | 13,045 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
@@ -388,20 +388,20 @@ and 956,245 physical lines including blanks. Excluded
 | `raft-host` | 18,232 | 12,534 | 4,925 | 773 | 0 | 0 | 3 / 2 | 246 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,074 | 4,542 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
-| `repository-tooling` | 23,855 | 0 | 1,768 | 0 | 22,087 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 23,944 | 0 | 1,768 | 0 | 22,176 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 40,518 | 25,561 | 12,758 | 1,294 | 905 | 0 | 0 / 9 | 931 |
+| `sto-core` | 40,671 | 25,638 | 12,834 | 1,294 | 905 | 0 | 0 / 9 | 932 |
 | `sto-masstree` | 5,970 | 2,572 | 3,081 | 0 | 317 | 0 | 2 / 1 | 115 |
 | `sto-masstree-api` | 2,054 | 1,130 | 913 | 0 | 11 | 0 | 3 / 1 | 57 |
 | `sto-rocksdb` | 12,422 | 7,897 | 3,804 | 721 | 0 | 0 | 2 / 3 | 296 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **885,216** | **368,304** | **342,767** | **51,319** | **122,710** | **116** | | |
+| **Total** | **886,565** | **368,730** | **343,601** | **51,319** | **122,799** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -455,7 +455,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/cluster/host.rs`](../src/cluster/host.rs) | `ManagerClient` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeLocks` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeGuard` | 3 |
-| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 17 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 18 |
 | [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 11 |
 | [`crates/sto-core/src/protocol/commit.rs`](../crates/sto-core/src/protocol/commit.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/verified/driver.rs`](../crates/sto-core/src/protocol/verified/driver.rs) | `Effects` | 7 |
@@ -870,7 +870,7 @@ source links for signatures, error variants and proof preconditions.
 
 | Consumer and provider | Interface and responsibility |
 | --- | --- |
-| Application → `mako-rocksdb` → runtime | `DB`, `Transaction`, CF handles and batches use [`backend::Backend` and `Session`](../crates/mako-rocksdb/src/backend.rs). Sessions preserve attempt identity, record point/range observations and resolve Unknown through the distributed coordinator. See [Rust RocksDB compatibility](#rust-rocksdb-compatibility). |
+| Application → `mako-rocksdb` → runtime | `DB`, `Transaction`, CF handles and batches use [`backend::Backend` and `Session`](../crates/mako-rocksdb/src/backend.rs). Sessions record point and range observations. DB point reads certify them without a saved result. Writes and explicit commits retain an identity for resolution through the coordinator. See [Rust RocksDB compatibility](#rust-rocksdb-compatibility). |
 | Runtime → distributed STO | [`commit::Effects`](../crates/sto-core/src/protocol/commit.rs) separates locking, registration, prepare, decision and completion. STO's verified module decides legal transitions. The runtime performs effects and owns native lifetimes. |
 | Protocol/runtime → storage plugins | [`mako-storage-api`](../crates/mako-storage-api/src/lib.rs) defines database, worker, table, local transaction and retained participant contracts. Masstree and RocksDB adapters must track absence/range reads, lock before validation, retain uncertain prepares and install only the saved decision. |
 | Transaction manager OCC machinery → transactional objects | [`sto-core::TObject`](../crates/sto-core/src/object.rs) defines object-local state, locking, point/predicate validation, installation and cleanup. `sto-masstree` and test datatypes implement these obligations. `sto-core` must remain independent of Masstree. |
@@ -1087,19 +1087,20 @@ participant must not treat a lost prepare acknowledgement as proof that it never
 voted Yes. Higher terms, new stream claims, delayed ordinary Abort messages and
 listener teardown cannot discard Preparing or Prepared work.
 
-`Transaction::id()` exposes the stable ID. `Client::resolve(store, id)` resolves
-the client's last registered attempt, reads or establishes the authoritative
-decision, and retries completion without running the transaction body again.
-The client can resume after every participant acknowledges the outcome or
-the database confirms session expiry. If a numbered transaction never reached
-the log, resolving it closes the number there and returns Abort. A start which
-arrives later is refused. An unavailable authority remains Unknown, and so
-does a missing registration of a transaction without a number.
+For recoverable work, `Transaction::id()` exposes the stable ID. The runtime
+client's `resolve(store, id)` reads or establishes the authoritative decision
+for its last attempt and retries completion without rerunning the body.
+The client can resume after all acknowledgements or confirmed session expiry.
+If a recoverable number never reached the log, resolution seals it as Abort
+and prevents a late start. Unavailable authority or a missing registration
+without a number leaves the outcome Unknown. For an unsaved read the client
+can only check the session and ask the caller to try again.
 
 ### Numbered transactions
 
-For one database and its replicas, the first transaction opens a session
-through the log. The gateway SDK opens a session by RPC. Each session
+Embedded writes, explicit transactions and snapshot reads open a session
+through the log if necessary. Snapshot reads still save no decision.
+The gateway SDK opens a session by RPC. Each session
 numbers transactions starting at one. Workers sharing the session may finish
 in any order. A later request acknowledges the contiguous prefix of delivered
 results and unused numbers. When a logged operation advances the prefix it
@@ -1129,6 +1130,15 @@ the prefix into the journal. After a leader change the client must keep
 sending its contiguous prefix, including the reads. Never reuse a read
 number for a different operation.
 
+Plain embedded `DB` point reads and `multi_get` leave no result to look up.
+With a live session they use its token, number window and result budget.
+The handle accounts for each read in the contiguous prefix, even if it has
+to discard the answer and try again. A read cannot acknowledge an earlier
+write whose result is still missing. Before a session opens, or when an
+idle session is due for expiry, a read checks capacity and uses a fresh
+worker lease. It issues no session ID and logs no Open, Touch or Expire.
+Session retirement still requires a logged command.
+
 A session ends after `idle_ms` without a transaction. A new transaction
 can open another session before it gets a number. The gateway SDK checks
 its own session before assigning that number. A resumed session or an
@@ -1136,8 +1146,8 @@ already numbered request can report `SessionExpired` even on its first
 delivery over this connection. Another copy may have committed. The caller
 decides whether to start new work.
 
-Dropping the last `DB` handle closes its session, except
-during a panic, and so does `mako_client` at the end of its input. Call
+Dropping the last `DB` handle closes an open session except during a panic.
+`mako_client` closes its session at the end of its input. Call
 `GatewayClient::close` or `Client::close` in other programs. Closing is
 refused while a transaction has no known result. Dropping a `GatewayClient`
 only disconnects, so that its key can still be resumed.
@@ -1403,17 +1413,30 @@ request to recover its result after a lost reply or failover. Reusing a gateway
 write identity with another payload is rejected. A pending prepared gateway operation
 returns Unknown and cannot be executed as a fresh operation.
 
-GET and read-only runtime transactions lock the participants, choose the common
+Gateway GET, embedded DB point reads and read-only runtime transactions
+without a result handoff lock the participants, choose the common
 read time, validate point and range observations, and confirm current leader
 authority before releasing the locks. They write no transaction or result
-record. An interrupted read reports `try again`. A repeat reads again and can
-see newer data. The gateway SDK retries a standalone GET within the original
+record. An interrupted read can be repeated and can see newer data.
+The gateway SDK retries a standalone GET within the original
 call deadline. The runtime's `Client::scan` does the same for a standalone
 scan after confirming cleanup of the previous attempt. If a second cleanup
 reply is lost, the stream stays fenced and the caller needs a new stream.
 Neither API replays a read inside a longer transaction. Retry that whole
 transaction only when its outcome permits it. Opening a session and changing
 the session group still use the log.
+
+| What happened | Runtime and gateway | Embedded DB point reads and `multi_get` | Caller action |
+|---|---|---|---|
+| No leader confirmed a quorum, the route changed, or a repeatable read lost its reply | `RouteChanged` | `TryAgain`, no transaction ID | Rediscover the leader and repeat the whole read or transaction. |
+| The read conflicted with an update or the worker was busy | `Conflict` or `Busy` | `Busy` | Back off and repeat the whole operation. |
+| Cleanup of the caller's runtime stream is unconfirmed | `Transport` on that stream, including a lookup of that read | The handle fences the stream and retries on an available one. An interrupted call returns `TryAgain` without an ID. | Use a new stream for the runtime read. Do not reuse a fenced one. |
+| A write or an explicit embedded commit may have taken effect | A transport error or uncertain result can leave the original request pending. | Plain reads never enter this case. Explicit transactions can return `UnknownCommit`. | Keep the original request or transaction ID and resolve it before starting fresh. |
+
+The runtime's `Client::run` returns the retry code to the application. It
+does not repeat application code. A grouped gateway GET also returns the
+error to its caller without replaying the group. A pending mutation or an
+implicit session BEGIN keeps its identity even when a GET is attempted.
 
 The native SDK accepts owned keys and values. Routed requests include the table,
 owner and ownership generation. Paged scans verify cursor identity, ordering,
@@ -1624,12 +1647,13 @@ conversion work.
 
 | API | Behavior |
 | --- | --- |
-| DB `get`, `put`, `delete`, and their `_cf` / `_opt` variants | Ordinary calls are certified distributed transactions. Snapshot read options select read-only historical access. Deleting an absent key succeeds. |
-| `transaction`, `transaction_opt` | Shared-reference transaction methods with consuming `commit`. A transaction starts on its first operation. |
+| DB `get`, `get_opt`, `get_cf`, `get_cf_opt` | Certify current values without saving a result. Snapshot options select historical access. |
+| DB `put`, `delete`, and their `_cf` / `_opt` variants | Commit through the distributed transaction log. Deleting an absent key succeeds. |
+| `transaction`, `transaction_opt` | A transaction starts on its first operation. The consuming `commit` saves a decision even if the transaction only read. |
 | Transaction `get`, `get_cf`, read-option variants, `get_for_update`, `get_for_update_cf` | Reads include staged writes. Both exclusive settings record OCC dependencies; write locks are acquired at prepare. |
 | Transaction `put`, `put_cf`, `delete`, `delete_cf` | Stage work until commit. An operation error poisons the attempt even if the application ignores it. |
 | `rollback` and Drop | Abort staged work. Successful explicit rollback allows reuse as a new attempt. Uncertain cleanup stays fenced. |
-| `multi_get` on DB or transaction | Preserve key order, duplicates and missing values. DB multi-get returns errors for all keys if final certification fails. |
+| `multi_get` on DB or transaction | Preserve order, duplicates and missing values. DB certifies the entire batch at one read time and repeats it as a unit. A failure applies to every key. Transaction reads join the enclosing transaction. |
 | `WriteBatch`, `write`, `write_opt` | Ordered puts and deletes commit atomically across families and shards. A foreign handle or invalid batch rejects the batch. |
 | `iterator`, `iterator_opt`, `iterator_cf`, `iterator_cf_opt` | Bytewise Start, End and From seek modes, forward or reverse. ReadOptions provide inclusive lower and exclusive upper bounds. |
 | `snapshot`, `SnapshotWithThreadMode`, `Snapshot` | Read-only HLC snapshots with gets, CF reads, multi-gets and iterators. Each touched shard must admit the selected timestamp. |
@@ -1979,7 +2003,27 @@ All Mako transaction reads, absence observations and ranges participate in OCC
 validation after the global write-lock barrier. This differs from plain reads in
 RocksDB's optimistic transaction API. It does not provide an MVCC view fixed at
 transaction creation. Values read during a transaction become certified only
-when commit succeeds. The facade adds no automatic transaction retry.
+when commit succeeds. The facade never replays an explicit transaction.
+
+Without a snapshot, a DB point read or `multi_get` returns current committed
+data. A successful write has finished installing on every participant before
+it returns. A later read sees that write or a later change, including from
+another thread or on a new leader. Each owner validates the current versions
+and missing keys at the common read time under the transaction locks. It
+confirms its original authority with a fresh majority check before release.
+A new leader must apply the committed log and recover outstanding work
+before admitting reads.
+
+These calls write no log entry and return no transaction ID. If authority
+or a reply is lost, the handle discards the buffered answer and retries
+within the original ten-second limit. If the local replica cannot serve the
+read in time, the call returns `TryAgain`. Read again on the current leader.
+The new answer can include intervening writes. A failed plain read adds
+nothing to `pending_transactions()`. A demoted server can release its own
+read without waiting for another election. If a participant cannot confirm
+release, that coordinator stream stays fenced. Other free streams can
+serve retries. If none remain, recover the unavailable participant and
+reopen the database.
 
 DB is Send + Sync. A transaction is Send and not Sync. Internal threads own
 native workers and SRPC listeners, and the handle joins them during cleanup.
@@ -1988,8 +2032,9 @@ result is received. Exhausting the limit returns Busy rather than waiting while
 the same caller may hold another transaction.
 
 Busy reports a conflict or occupied stream. TryAgain reports changed routing or
-unavailable authority. An UnknownCommit error carries `transaction_id()` when an
-attempt exists. Save that identity and call `db.resolve(id)` against its
+unavailable authority. For writes and explicit transactions an UnknownCommit
+error carries `transaction_id()` when an attempt exists. Save that identity
+and call `db.resolve(id)` against its
 coordinator. Resolution completes the recorded Commit or Abort at every
 participant and never reruns application code. It also works after reopening
 the coordinator with the same durable data while the result is retained. If the

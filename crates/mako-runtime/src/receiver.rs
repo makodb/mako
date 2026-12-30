@@ -40,6 +40,9 @@ struct Actor {
 }
 struct Dispatch {
     message: Option<Message>,
+    // Private to this process. A peer cannot request the local read worker's
+    // release path through the wire protocol.
+    local_read_release: bool,
     respond: Respond,
 }
 struct Listener {
@@ -154,6 +157,16 @@ impl ParticipantService {
                         // A status observation never replaces the blocking
                         // health check above or a read barrier.
                         if !status.leader {
+                            // A demotion must not strand the embedded worker's
+                            // own unprepared read. Only its terminal Abort can
+                            // reach the original participant here. The lane
+                            // still checks the lease, sequence and phase.
+                            if work.local_read_release
+                                && matches!(&work.message, Some(Message::Participant(r))
+                                    if r.stream.node == store.owner && r.action == Action::Abort)
+                            {
+                                return Ok(());
+                            }
                             // On the leader the participant lane must consume
                             // the sequence even when the read has expired.
                             if let Some(Message::Participant(Request {
@@ -497,6 +510,7 @@ impl ParticipantService {
     pub(crate) fn dispatch(&self, message: Message, respond: Respond) {
         self.send(Dispatch {
             message: Some(message),
+            local_read_release: false,
             respond,
         });
     }
@@ -504,6 +518,7 @@ impl ParticipantService {
         let (send, receive) = mpsc::sync_channel(1);
         self.send(Dispatch {
             message: None,
+            local_read_release: false,
             respond: Box::new(move |reply| {
                 let _ = send.send(reply);
             }),
@@ -588,6 +603,7 @@ pub(crate) struct LocalTransport {
     pub(crate) endpoint: String,
     pub(crate) owner: u32,
     pub(crate) deadline: Option<std::time::Instant>,
+    pub(crate) plain: bool,
 }
 impl LocalTransport {
     fn remaining(&self, timeout: Duration) -> Duration {
@@ -597,17 +613,31 @@ impl LocalTransport {
     }
 
     fn deliver(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
-        let timeout = self.remaining(timeout);
+        // The embedded caller stops waiting at its deadline. Its worker
+        // still owns the stream and must collect the release acknowledgement.
+        // Give only that Abort the normal RPC timeout. No late data request
+        // or new attempt can use it.
+        let release = self.plain
+            && matches!(&message, Message::Participant(r) if matches!(r.action, Action::Abort));
+        let timeout = if release {
+            timeout
+        } else {
+            self.remaining(timeout)
+        };
+        if self.plain && timeout.is_zero() {
+            return Err(Error::new(ErrorCode::Transport, "read deadline elapsed"));
+        }
         if endpoint != self.endpoint {
             return self.network.call(endpoint, message, timeout);
         }
         let (send, receive) = mpsc::sync_channel(1);
-        self.service.dispatch(
-            message,
-            Box::new(move |reply| {
+        self.service.send(Dispatch {
+            message: Some(message),
+            local_read_release: release,
+            respond: Box::new(move |reply| {
                 let _ = send.send(reply);
             }),
-        );
+        });
         receive
             .recv_timeout(timeout)
             .map_err(|_| Error::new(ErrorCode::Transport, "local participant deadline elapsed"))
@@ -623,9 +653,8 @@ impl Transport for LocalTransport {
         }
     }
     fn call(&self, endpoint: &str, message: Message, timeout: Duration) -> Result<Reply> {
-        // Only a standalone scan has a call deadline. If its release reply
-        // was lost, the same participant can replay the exact Abort. Never
-        // start a fresh scan until cleanup has been confirmed.
+        // Standalone scans and embedded reads have a call deadline. If a
+        // release reply was lost, the participant can replay the exact Abort.
         if self.deadline.is_some()
             && matches!(&message, Message::Participant(r) if matches!(r.action, Action::Abort))
         {

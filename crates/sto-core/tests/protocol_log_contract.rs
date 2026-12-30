@@ -64,6 +64,84 @@ fn an_unlogged_read_refreshes_idle_time_without_changing_the_book() {
 }
 
 #[test]
+fn embedded_read_admission_checks_live_limits_and_leaves_idle_sessions_in_the_book() {
+    use sto_core::protocol::{
+        journal::TransactionId,
+        sessions::{issued_id, now_ms, Book, Command, Kind, Limits, Running, Stamp},
+        wire::ErrorCode,
+    };
+    let mut book = Book::for_database(true);
+    let entries = Default::default();
+    let running = Running::default();
+    let token = [11, 12];
+    let open = Command::Open {
+        kind: Kind::Client,
+        token,
+    };
+    let now = now_ms().unwrap();
+    book.header.limits.max_sessions = 1;
+    assert!(running
+        .reserve_read(&book, &entries, None, 0, 1)
+        .unwrap()
+        .is_none());
+    let change = book.command(&entries, &open, Stamp::at(now), 1, 1).unwrap();
+    book.publish(change, None);
+    let id = TransactionId {
+        coordinator: 0,
+        worker: 0,
+        incarnation: issued_id(1).unwrap(),
+        attempt: u64::from(Limits::MAX_WINDOW) + 1,
+        token,
+    };
+    let logged = book.clone();
+    let reserve = |id, ack| running.reserve_read(&book, &entries, id, ack, 1);
+    assert_eq!(reserve(None, 0).err().unwrap().code, ErrorCode::SessionBusy);
+    assert_eq!(
+        reserve(Some(id), 0).err().unwrap().code,
+        ErrorCode::SessionBusy
+    );
+    let wrong = TransactionId {
+        token: [12, 11],
+        ..id
+    };
+    assert_eq!(
+        reserve(Some(wrong), id.attempt - 1).err().unwrap().code,
+        ErrorCode::SessionExpired
+    );
+    let pin = reserve(Some(id), id.attempt - 1).unwrap().unwrap();
+    assert!(pin.needs_prefix);
+    pin.finish_read().unwrap();
+    drop(pin);
+    assert!(book == logged);
+
+    let mut idle = Book::for_database(true);
+    idle.header.limits.max_sessions = 1;
+    let change = idle.command(&entries, &open, Stamp::at(1), 1, 1).unwrap();
+    idle.publish(change, None);
+    let saved = idle.clone();
+    let fresh = Running::default();
+    assert!(fresh
+        .reserve_read(&idle, &entries, Some(id), id.attempt - 1, 2)
+        .unwrap()
+        .is_none());
+    // A delayed read that passed the old leader check can reach the
+    // book after a newer term. It must retry even when capacity is free.
+    assert_eq!(
+        fresh
+            .reserve_read(&idle, &entries, None, 0, 1)
+            .err()
+            .unwrap()
+            .code,
+        ErrorCode::RouteChanged
+    );
+    assert!(fresh
+        .reserve_read(&idle, &entries, None, 0, 2)
+        .unwrap()
+        .is_none());
+    assert!(idle == saved);
+}
+
+#[test]
 fn every_client_reservation_is_sealable_even_when_the_prefix_moves_one_place_at_a_time() {
     use sto_core::protocol::{
         journal::TransactionId,
