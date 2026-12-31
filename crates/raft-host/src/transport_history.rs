@@ -8,6 +8,33 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 
+#[test]
+fn disconnected_peer_does_not_queue_raft_requests_for_replay() {
+    let poll = PollThread::create();
+    let client = Client::create(poll.clone());
+    // Exercise both the initial connection and a replacement on the same client.
+    for _ in 0..2 {
+        let listener = mako_test_ports::listener();
+        let address = CString::new(listener.local_addr().unwrap().to_string()).unwrap();
+        assert_eq!(connect_peer(&client, &address), 0);
+        let (stream, _) = listener.accept().unwrap();
+        drop(listener);
+        drop(stream);
+        let end = Instant::now() + Duration::from_secs(5);
+        while client.connected() {
+            assert!(Instant::now() < end, "peer close was not observed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // A disconnect can race the worker between checking the connection
+        // and submitting its request. There must be no queued future to wait on.
+        let result = client.request(wire::RPC, &FutureAttr::default(), |_| {});
+        assert_eq!(result.err(), Some(srpc::client::CLIENT_ERR_NOT_CONNECTED));
+        client.close();
+    }
+    drop(client);
+    poll.shutdown();
+}
+
 fn with_follower(group: u64, check: impl FnOnce(&Host, &dyn Fn(Request) -> Response)) {
     let root = std::env::temp_dir().join(format!("raft-follower-prefix-{group}-{}", std::process::id()));
     let sender = mako_test_ports::listener();

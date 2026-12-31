@@ -4,8 +4,9 @@ use crate::{
     wire::{self, Envelope, Request as WireRequest, Response},
     Config, Peer, Position,
 };
-use srpc::client::{deserialize_from, Client, FutureAttr};
+use srpc::client::{deserialize_from, BufferingConfig, Client, FutureAttr};
 use srpc::reactor::PollThread;
+use srpc::reconnect_policy::ReconnectPolicy;
 use srpc::request_options::RequestOptions;
 use srpc::request_queue::BytePermit;
 use srpc::serializable::{BufferSource, Serialize};
@@ -174,6 +175,19 @@ pub(crate) enum Job {
         permit: BytePermit,
     },
 }
+
+fn connect_peer(client: &Client, address: &CString) -> i32 {
+    // Raft schedules the next probe. Queuing an RPC for SRPC reconnect
+    // would keep the peer in flight until replay or the RPC timeout.
+    client.set_reconnect_policy(&ReconnectPolicy::no_retry());
+    let code = client.connect(address.as_ptr(), true);
+    if code == 0 {
+        // SRPC stores the buffering policy on each new connection.
+        client.set_buffering_config(&BufferingConfig::disabled());
+    }
+    code
+}
+
 pub(crate) fn peer_thread(
     config: Config,
     peer: Peer,
@@ -195,7 +209,6 @@ pub(crate) fn peer_thread(
                 Ok(a) => a,
                 Err(_) => return,
             };
-            let mut connected = false;
             // One snapshot worker per destination and membership generation.
             // The receiver orders generations before these worker-local IDs.
             let mut transfers = 0u64;
@@ -205,8 +218,9 @@ pub(crate) fn peer_thread(
                     Job::Inspect(reply) => (None, Some(reply.clone())),
                 };
                 let started = std::time::Instant::now();
+                let mut connected = client.connected();
                 let connect_error = if !connected && !isolation.active() {
-                    let code = client.connect(address.as_ptr(), true);
+                    let code = connect_peer(&client, &address);
                     connected = code == 0;
                     code
                 } else {
@@ -262,7 +276,6 @@ pub(crate) fn peer_thread(
                         );
                     }
                     client.close();
-                    connected = false;
                 }
                 if let Some(tag) = tag {
                     let msg = Message::Network(membership_index, peer.id, tag, result, started);
