@@ -5,6 +5,17 @@
 use vstd::prelude::*;
 verus! {
 
+/// A session-enabled single database can recover the entire decision from
+/// one log. A control has zero participants. Every independent-shard 2PC
+/// record must retain the force-before-apply contract, even on one machine.
+pub fn local_transaction(single_database: bool, participants: usize) -> (eligible: bool)
+    ensures eligible <==> single_database && participants == 1,
+        participants != 1 ==> !eligible,
+        !single_database ==> !eligible,
+{
+    single_database && participants == 1
+}
+
 pub fn checkpoint_ready(
     applied: u64, row_cut: u64, metadata_cut: u64,
     required_prepares: u64, saved_prepares: u64, paused: bool,

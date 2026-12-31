@@ -302,7 +302,7 @@ specializations of `mako_runtime::log::Log<C>` and share one command codec and
 state machine with either `LocalHost` or Raft authority/read barriers. Both ordering drivers persist the
 same RocksDB log format through `raft_store::journal`; a local append saves its
 commit prefix atomically, while Raft controls that prefix through consensus.
-Both adapters use a common RocksDB data image. Direct application persists every
+Both adapters use a common RocksDB data image. Direct application installs every
 committed effect immediately. Masstree keeps a full RAM image and batches the
 same committed effects into RocksDB. The log covers any materialization gap.
 Prepare remains private intent. A participant in either engine holds its write
@@ -334,6 +334,10 @@ The recovery core verifies contiguous materialization beginning at D + 1,
 materialization ending no later than A, checkpoint equality D = A, and rejection
 of a durable position beyond log commitment C. It also verifies prepare-count
 coverage, publication before trimming and replay from restored durable progress.
+For an embedded writer the live materialization position includes memtables.
+Checkpoint creation forces the journal and flushes the families through that
+position. On restart D comes from the surviving receipt, which can be earlier
+than the last live position.
 The runtime and storage adapters establish the inputs to these policies. Verus
 does not prove native WriteBatch atomicity, serialization, checksums, filesystem
 persistence, timer scheduling or reconstruction of physical locks. Separate
@@ -587,7 +591,9 @@ separate from Raft position, routing generation, transaction ID and cache HLC.
 observations and sees its staged writes. All current reads require the
 global lock barrier and validation. `Backend::begin_read` uses the read-only
 driver for DB point reads and batches. Mutations and explicit commits use
-durable 2PC. Abort must release unprepared protection or
+logged 2PC. An embedded single-journal transaction can acknowledge after
+the OS write. A synchronous commit also waits for a disk barrier covering
+the entire preceding prefix. Abort must release unprepared protection or
 report uncertainty and retain the stream. Resolution must use the saved identity,
 finish every participant and never reexecute the body. Production uses the
 runtime coordinator, not the storage adapter's local transaction entry point.
@@ -597,8 +603,9 @@ ordered atomic batches, poisoning, rollback and Drop, iterator bounds and
 explicit overflow errors, and unknown-result identities without native backends.
 The in-memory model is a test adapter, not a proof of engine serializability.
 Separate native tests cover both storage modes, affine thread ownership,
-cross-shard conflicts, migration routing, synchronous local/Raft logs, lost
-commit replies and saved-ID resolution after a process crash. The existing OCC
+cross-shard conflicts, migration routing, both local sync choices, synchronous
+Raft logs, torn WAL tails, lost commit replies and saved-ID resolution after
+a process crash. The existing OCC
 and 2PC proofs continue to cover protocol policy; the facade adds no new protocol.
 
 ## Evidence and remaining trust
@@ -661,6 +668,34 @@ The adapter supplies that suffix from the same open handle, in order, and
 checks continuity and the reconstructed cumulative receipt. The allocation
 accounting, wakeups, RocksDB iterator, WAL barrier and receipt point reads
 remain trusted and have concrete tests.
+
+For embedded local writes, `verified::recovery::local_transaction` excludes
+controls and multi-owner votes. `retention::defer_sync` also requires an
+unshared voter and a bound application. The journal hands the complete batch
+to the OS before applying it. A process stop retains that prefix. A successful
+sync covers all preceding completed transactions. A machine stop can discard
+only a suffix after the last disk barrier. `retention::wal_rotation` shows
+that independent file cuts preserve a prefix when the previous file was
+forced before the next append. `retention::local_recovery` proves
+replay from every covered row receipt, including zero, yields the same state
+and query results as replay from the seed. `commit_history` checks decision
+stability across such a cut and exact effects for the surviving prefix.
+Replicated groups and transactions across independent journals still require
+disk persistence before applying each record. For that ordering,
+`commit_history::independent_row_cuts` shows that participants recovered
+at different positions cannot have conflicting final outcomes.
+
+The journal adapter forces the current WAL before rotating a full memtable.
+While a checkpoint worker may switch WALs, appends use synchronous writes.
+The trusted row adapter serializes unlogged batches with all flush paths.
+It forces the journal before atomically publishing rows and metadata. This
+relies on RocksDB's ordered write queue checking memtable switches before
+the next write, arena accounting across families, and disabled destructor
+and automatic error-recovery flushes. Native tests cross the switch threshold
+in one batch and inject a failing barrier. These arguments assume successful
+syncs persist the preceding bytes and an interrupted WAL ends in a prefix
+that may include part of the next record. Recovery rejects interior
+corruption, gaps and divergent history.
 
 The obsolete scalar coordinator
 remains a historical proof/test target under `sto-core/verification`, outside

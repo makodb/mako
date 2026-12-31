@@ -40,6 +40,11 @@ pub trait Base: Send {
         self.write(ops)?;
         self.flush()
     }
+    /// An ordinary direct append may return after writing the OS WAL.
+    /// Other bases retain their stronger barrier.
+    fn append_unforced(&mut self, ops: &[Op]) -> io::Result<()> {
+        self.persist(ops)
+    }
     /// Makes every write so far durable.
     fn flush(&mut self) -> io::Result<()>;
     /// Persist a journal cut before retiring any previous image. A base
@@ -50,6 +55,11 @@ pub trait Base: Send {
     /// A weak journal may have to sync its WAL before cache eviction.
     #[cfg(feature = "rocksdb")]
     fn pending_wal(&self) -> Option<crate::rocks::WalBarrier> {
+        None
+    }
+    /// Acquire a barrier for a local writer using per-transaction sync.
+    #[cfg(feature = "rocksdb")]
+    fn local_wal(&mut self) -> Option<crate::rocks::WalBarrier> {
         None
     }
     fn get(&self, key: &[u8]) -> io::Result<Option<Vec<u8>>>;
@@ -315,6 +325,11 @@ impl MemBase {
 }
 
 impl Base for MemBase {
+    fn append_unforced(&mut self, ops: &[Op]) -> io::Result<()> {
+        // Model the OS cache. Reopening keeps current, power loss keeps durable.
+        self.write(ops)
+    }
+
     fn write(&mut self, ops: &[Op]) -> io::Result<()> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         Self::spend(&mut g)?;

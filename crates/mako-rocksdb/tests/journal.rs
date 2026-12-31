@@ -693,6 +693,47 @@ fn cut_wal(file: &Path, size: usize) {
     writer.sync_all().unwrap();
 }
 
+// The server path still uses the original synchronous working WAL.
+// Keep exercising recovery of that format through the embedded API.
+fn synchronous_rows(
+    cfg: mako_runtime::node::Config,
+    writes: &[(&[u8], &[u8])],
+) -> mako_runtime::node::RunningNode {
+    use mako_runtime::{
+        client::Client,
+        node::RunningNode,
+        wire::{Mutation, Stream, TableKey},
+    };
+    let node = RunningNode::start(cfg).unwrap();
+    let mut client = Client::new(
+        node.network.clone(),
+        BTreeMap::new(),
+        Stream { node: 0, worker: 0 },
+        0,
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    let mut worker = node.store.database.worker().unwrap();
+    for &(key, value) in writes {
+        client
+            .run(node.store.clone(), &mut worker, |tx| {
+                tx.mutate_routed(
+                    &node.schema,
+                    TableKey {
+                        table: 1,
+                        warehouse: 0,
+                    },
+                    Mutation::Put,
+                    key,
+                    value,
+                )
+            })
+            .unwrap();
+    }
+    drop(worker);
+    node
+}
+
 #[test]
 fn incomplete_working_wal_replays_only_with_its_own_journal() {
     let dir = Directory::new();
@@ -703,7 +744,7 @@ fn incomplete_working_wal_replays_only_with_its_own_journal() {
     // WAL fragments would no longer model a power loss.
     fork_seed(&source, b"base");
     checkpoint(&source);
-    create(&source, Some(&value));
+    drop(synchronous_rows(config(&source), &[(b"shared", &value)]));
     for delta in [0, 3, 7, WAL_BLOCK / 2, WAL_BLOCK - 1] {
         let root = dir.0.join(delta.to_string());
         copy(&source, &root);
@@ -805,11 +846,19 @@ fn middle_wal_damage_is_refused_before_writable_recovery() {
         create(&root, Some(b"earlier"));
         let prior = dir.0.join("prior");
         copy(&root, &prior);
-        {
+        let value = vec![LARGE; 7 * WAL_BLOCK];
+        let writes: &[(&[u8], &[u8])] = &[
+            (b"before", b"saved"),
+            (b"shared", &value),
+            (b"after", b"intact"),
+        ];
+        if journal {
             let db = DB::open_default(data(&root)).unwrap();
-            db.put(b"before", b"saved").unwrap();
-            db.put(b"shared", vec![LARGE; 7 * WAL_BLOCK]).unwrap();
-            db.put(b"after", b"intact").unwrap();
+            for &(key, value) in writes {
+                db.put(key, value).unwrap();
+            }
+        } else {
+            drop(synchronous_rows(config(&root), writes));
         }
         let folder = if journal {
             log(&root).join("base")
@@ -1934,3 +1983,6 @@ fn direct_open_streams_a_long_suffix_to_an_older_working_generation() {
         }
     }
 }
+
+#[path = "journal/power.rs"]
+mod power;

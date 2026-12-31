@@ -271,6 +271,7 @@ impl RocksBlobs {
             family_options: rows,
             families: Mutex::new(names),
             write,
+            local: None,
             #[cfg(feature = "test-hooks")]
             write_batch_observer: None,
         })

@@ -79,6 +79,9 @@ pub struct WriteOptions {
     pub(crate) disable_wal: bool,
 }
 impl WriteOptions {
+    /// Force this transaction and all earlier writes to disk before success.
+    /// The local default (false) writes the journal to the OS. A power loss
+    /// can lose the newest writes. Replicated groups always force.
     pub fn set_sync(&mut self, value: bool) {
         self.sync = value;
     }

@@ -702,6 +702,24 @@ impl State {
     }
 }
 impl StateMachine for State {
+    fn bind_local_journal(
+        &self,
+        sync: raft_host::SyncJournal,
+    ) -> std::result::Result<bool, raft_host::HostError> {
+        self.persistent
+            .bind_local_journal(sync)
+            .map_err(engine)
+            .map_err(ownership::application_error)
+    }
+
+    fn flush_local(&self, retire: bool) -> std::result::Result<(), raft_host::HostError> {
+        self.flush().map_err(ownership::application_error)?;
+        self.persistent
+            .flush_local(retire)
+            .map_err(engine)
+            .map_err(ownership::application_error)
+    }
+
     fn complete_bootstrap(
         &self,
         journal: [u8; 32],
@@ -1005,8 +1023,10 @@ impl Driver {
         &self,
         term: u64,
         bytes: Vec<u8>,
+        local_transaction: bool,
     ) -> std::result::Result<raft_host::Proposal, raft_host::AdmissionError> {
         match self {
+            Self::Local(host) if local_transaction => host.propose_transaction(term, bytes),
             Self::Local(host) => host.propose(term, bytes),
             Self::Raft(host) => host.propose(term, bytes),
         }
@@ -1348,6 +1368,40 @@ impl<C: Into<Mode>> Log<C> {
             Driver::Local(host) => Some(host),
             Driver::Raft(_) => None,
         }
+    }
+    /// Resolve a cut within a single-journal transaction before opening
+    /// admission. Replicated and multi-owner recovery keeps its own driver.
+    pub(crate) fn recover_local(
+        &self,
+        store: &Arc<Store>,
+        network: &Arc<crate::rpc::Network>,
+    ) -> Result<()> {
+        let Some(host) = self.local_host().filter(|h| h.unforced_writes()) else {
+            return Ok(());
+        };
+        let binding = self.binding.get().expect("local host has a binding");
+        let unfinished: Vec<_> = binding
+            .state
+            .index
+            .lock()
+            .transactions
+            .values()
+            .filter(|e| e.begun && e.participant.as_ref().is_none_or(|p| p.outcome.is_none()))
+            .map(|e| e.transaction.clone())
+            .collect();
+        for transaction in &unfinished {
+            // The surviving Prepare may itself have filled the journal.
+            // Join or finish the due cut before ordering the decision and
+            // completion. The selected image retains the pending intent.
+            if host.status().log.due() {
+                host.checkpoint().map_err(ownership::host_error)?;
+            }
+            crate::prepared::recover_local(store, network.clone(), transaction)?;
+        }
+        if !unfinished.is_empty() {
+            host.sync_wal().map_err(ownership::host_error)?;
+        }
+        Ok(())
     }
     pub fn host(&self) -> Result<&Host> {
         self.binding
@@ -1752,6 +1806,17 @@ impl Permit {
     }
 }
 impl<C: Into<Mode>> CommitLog for Log<C> {
+    fn sync_wal(&self) -> Result<()> {
+        let binding = self
+            .binding
+            .get()
+            .ok_or_else(|| storage("log not started"))?;
+        match &binding.host {
+            Driver::Local(host) => host.sync_wal().map_err(ownership::host_error),
+            Driver::Raft(_) => Ok(()),
+        }
+    }
+
     fn sessions(&self) -> Option<&dyn Sessions> {
         self.binding.get()?.state.running.as_ref()?;
         Some(self)
@@ -2211,6 +2276,13 @@ impl<C: Into<Mode>> Log<C> {
         stamp: Stamp,
     ) -> Result<u64> {
         let expiry = operation.ends_session();
+        let local_transaction = sto_core::protocol::verified::recovery::local_transaction(
+            binding.state.running.is_some(),
+            match &operation {
+                Operation::Record(record) => record.transaction().members.len(),
+                Operation::Session(_) => 0,
+            },
+        );
         let transaction = match &operation {
             Operation::Record(record) => Some(record.transaction().id),
             Operation::Session(_) => None,
@@ -2299,7 +2371,7 @@ impl<C: Into<Mode>> Log<C> {
         if self.isolate_next.swap(false, Ordering::AcqRel) {
             binding.host.raft().expect("replicated log").set_isolated(true);
         }
-        let proposal = binding.host.propose(authority, command).map_err(|error| {
+        let proposal = binding.host.propose(authority, command, local_transaction).map_err(|error| {
             if !matches!(error, raft_host::AdmissionError::Unknown) {
                 rejected();
                 binding

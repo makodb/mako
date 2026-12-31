@@ -116,8 +116,8 @@ fn leader(servers: &[Server]) -> &Server {
 #[derive(Debug, PartialEq)]
 struct Counts {
     records: u64,
-    journal_syncs: u64,
-    application_syncs: u64,
+    journal_batches: u64,
+    application_batches: u64,
     results: mako_storage_api::Metadata,
 }
 
@@ -143,8 +143,8 @@ fn counts(servers: &[Server]) -> Vec<Counts> {
                 let status = s.node.raft_status().unwrap();
                 assert!(status.healthy());
                 if status.applied.index >= target && status.committed == status.applied {
-                    // One WAL sync per durable_sequence, one synchronous RocksDB
-                    // application batch per applied index. Also compare actual
+                    // Count journal and application batches even when the
+                    // embedded writer defers the disk barrier. Also compare
                     // transaction, gateway receipt and control reply keys/values.
                     let db = s.node.store.database.persistent().unwrap();
                     assert!(db.durable());
@@ -152,8 +152,8 @@ fn counts(servers: &[Server]) -> Vec<Counts> {
                     assert_eq!(at, status.applied.index);
                     return Counts {
                         records: status.applied.index,
-                        journal_syncs: status.durable_sequence,
-                        application_syncs: at,
+                        journal_batches: status.durable_sequence,
+                        application_batches: at,
                         results: db
                             .metadata()
                             .unwrap()
@@ -180,10 +180,10 @@ fn quiet(servers: &[Server], label: &str, read: impl FnOnce()) {
     let after = counts(servers);
     for (a, b) in before.iter().zip(&after) {
         eprintln!(
-            "{label} records={} journal_syncs={} application_syncs={} saved_results={}->{}",
+            "{label} records={} journal_batches={} application_batches={} saved_results={}->{}",
             b.records - a.records,
-            b.journal_syncs - a.journal_syncs,
-            b.application_syncs - a.application_syncs,
+            b.journal_batches - a.journal_batches,
+            b.application_batches - a.application_batches,
             a.results.len(),
             b.results.len()
         );
@@ -268,8 +268,8 @@ fn exercise(label: &str, shards: u32, voters: u16) {
         eprintln!("end explicit");
         let after = counts(&servers).remove(0);
         assert_eq!(after.records - before.records, 4);
-        assert_eq!(after.journal_syncs - before.journal_syncs, 4);
-        assert_eq!(after.application_syncs - before.application_syncs, 4);
+        assert_eq!(after.journal_batches - before.journal_batches, 4);
+        assert_eq!(after.application_batches - before.application_batches, 4);
         assert_ne!(after.results, before.results);
         assert_eq!(after.results.len(), 1);
     }

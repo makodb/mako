@@ -115,6 +115,10 @@ pub trait Backend: Send + Sync {
     }
     fn column_families(&self) -> Vec<(String, u64)>;
     fn validate_write(&self, options: &WriteOptions) -> Result<()>;
+    /// An empty synchronous batch is a barrier for earlier writes.
+    fn sync_wal(&self) -> Result<()> {
+        Err(crate::Error::unsupported("journal barrier unavailable"))
+    }
     /// Either return one exclusively owned attempt or fail without starting work.
     fn begin(&self) -> Result<Box<dyn Session>>;
     /// A current point read has no externally recoverable identity. Commit
@@ -133,7 +137,8 @@ pub trait Backend: Send + Sync {
 
 /// Methods record read/range dependencies and see their own writes. Commit uses
 /// global write-lock acquisition followed by read validation. Except for
-/// `begin_read`, current transactions also require durable 2PC.
+/// `begin_read`, current transactions also require logged 2PC. A successful
+/// synchronous commit must cover all preceding writes in the same journal.
 /// Unconfirmed cleanup prevents stream reuse. Keep protection for uncertain
 /// writes. A read that can no longer publish may release its coordinator hold.
 pub trait Session: Send {
@@ -178,5 +183,9 @@ pub trait Session: Send {
         self.scan(table, lower, upper, reverse, 64)
     }
     fn commit(self: Box<Self>) -> Result<()>;
+    /// Backends which always commit synchronously can use this default.
+    fn commit_with_sync(self: Box<Self>, _sync: bool) -> Result<()> {
+        self.commit()
+    }
     fn rollback(self: Box<Self>) -> Result<()>;
 }

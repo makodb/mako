@@ -1,4 +1,4 @@
-//! Timestamped data families and plain application metadata in one atomic WAL batch.
+//! Timestamped data families and plain application metadata in one atomic batch.
 //! User keys are passed to RocksDB without the trailing 16-byte timestamp.
 use super::*;
 use rocksdb::{
@@ -250,7 +250,10 @@ impl RocksBlobs {
         let existing = path.join("CURRENT").try_exists()?;
         // Only reopen_working_rows accepts an inspected generation.
         let inspect = matches!(recovery, DBRecoveryMode::AbsoluteConsistency);
-        let (options, write) = Self::open_options(durability, recovery, create)?;
+        let (mut options, write) = Self::open_options(durability, recovery, create)?;
+        let local = (durability == Durability::Journal)
+            .then(|| local::Rows::configure(&mut options))
+            .transpose()?;
         let families = if existing {
             Self::inspection_families(&options, &path)?
         } else if create {
@@ -258,8 +261,13 @@ impl RocksBlobs {
         } else {
             return Err(BlobError::corruption("missing row database".into()));
         };
-        let plain = layout.family_options()?;
+        let mut plain = layout.family_options()?;
         let mut rows = row_options(layout)?;
+        if local.is_some() {
+            // Keep the flush gate independent of changes to RocksDB defaults.
+            plain.set_write_buffer_size(local::Rows::FAMILY_BYTES);
+            rows.set_write_buffer_size(local::Rows::FAMILY_BYTES);
+        }
         install(&mut rows);
         let descriptors = descriptors(&families, metadata, &plain, &rows);
         if existing && inspect {
@@ -275,6 +283,7 @@ impl RocksBlobs {
             family_options: rows,
             families: Mutex::new(families),
             write,
+            local,
             #[cfg(feature = "test-hooks")]
             write_batch_observer: None,
         })
@@ -295,6 +304,7 @@ impl RocksBlobs {
     }
 
     pub fn advance_history(&self, family: &str, low: Timestamp) -> Result<(), BlobError> {
+        let _journal = self.before_flush()?;
         self.db
             .increase_full_history_ts_low(&self.family(family)?, low)
             .map_err(error)
@@ -329,6 +339,9 @@ impl RocksBlobs {
     /// family need not keep a shared WAL live. New tables and later writes
     /// can wait for the next pass. No family lock spans the native wait.
     pub fn flush_history(&self, metadata: &str) -> Result<(), BlobError> {
+        if self.local.is_some() {
+            return self.flush();
+        }
         let mut options = FlushOptions::default();
         options.set_wait(true);
         let rows = self.row_families(metadata);
@@ -359,6 +372,9 @@ impl RocksBlobs {
 
     /// The per-family MANIFEST edits cannot join the application batch.
     pub fn sync_wal(&self) -> Result<(), BlobError> {
+        if self.local.is_some() {
+            return self.flush();
+        }
         self.db.flush_wal(true).map_err(error)
     }
 
@@ -374,6 +390,7 @@ impl RocksBlobs {
         start: Option<&[u8]>,
         end: Option<&[u8]>,
     ) -> Result<(), BlobError> {
+        let _journal = self.before_flush()?;
         let cf = self.family(family)?;
         let mut options = rocksdb::CompactOptions::default();
         options.set_bottommost_level_compaction(rocksdb::BottommostLevelCompaction::Force);
@@ -384,7 +401,11 @@ impl RocksBlobs {
     }
 
     pub fn ensure_metadata(&self, name: &str, layout: BlockLayout) -> Result<(), BlobError> {
-        self.ensure_family_with(name, &layout.family_options()?)
+        let mut options = layout.family_options()?;
+        if self.local.is_some() {
+            options.set_write_buffer_size(local::Rows::FAMILY_BYTES);
+        }
+        self.ensure_family_with(name, &options)
     }
 
     /// Include tombstones and all physical user families, even a family
@@ -442,7 +463,8 @@ impl RocksBlobs {
         for (key, value) in markers {
             batch.put_cf(&cf, key, value);
         }
-        self.submit_batch(batch, ranges.len() + markers.len())
+        self.submit_batch(batch, ranges.len() + markers.len())?;
+        self.flush_local(false)
     }
 
     /// Logical deletions are puts too. The caller includes their row header.

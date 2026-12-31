@@ -52,6 +52,10 @@ pub struct Position {
     pub term: u64,
 }
 
+/// A local application must call this before making any of its volatile
+/// effects persistent. Does not acquire the host or application lock.
+pub type SyncJournal = Arc<dyn Fn() -> std::io::Result<()> + Send + Sync>;
+
 /// Binds the old local selector to one authorized incoming installation. This
 /// value is recorded by the receiver only, never taken from the sending peer.
 pub fn install_key(member: u64, at: Position, digest: [u8; 32]) -> [u8; 32] {
@@ -72,6 +76,18 @@ pub fn install_key(member: u64, at: Position, digest: [u8; 32]) -> [u8; 32] {
 /// between durable Raft authority and publication of the application generation.
 pub trait StateMachine: Send + Sync + 'static {
     fn applied_position(&self) -> Result<Position, String>;
+    /// Called only on an unshared voter after bootstrap and replay. Opting
+    /// in requires a single atomic, journal-backed application prefix.
+    fn bind_local_journal(&self, _sync: SyncJournal) -> Result<bool, HostError> {
+        Ok(false)
+    }
+    /// Force the working prefix. Retiring also restores synchronous application
+    /// before the first membership record can transfer ownership to Raft.
+    fn flush_local(&self, _retire: bool) -> Result<(), HostError> {
+        Err(HostError::Storage(
+            "missing local application barrier".into(),
+        ))
+    }
     /// Let the protocol suite hold retirement I/O after the last lease leaves.
     #[cfg(feature = "test-hooks")]
     fn before_retire_checkpoint(&self, _position: Position) {}
@@ -324,6 +340,8 @@ pub struct Status {
     pub applied_bytes_since_checkpoint: u64,
     /// Encoded log usage, automatic checkpoint work and replica catch-up.
     pub log: CheckpointStatus,
+    /// Sequence stored with the last journal batch. A direct writer can
+    /// report a batch here before its optional disk barrier.
     pub durable_sequence: u64,
     pub failure: Option<String>,
 }

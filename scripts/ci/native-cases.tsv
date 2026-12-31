@@ -198,6 +198,18 @@ journal::newer_checkpoint_must_cover_the_same_applied_history	debug,release,regu
 journal::offline_rebuild_rejects_a_fork_before_writing_source_or_destination	debug,release,regular	debug,regular	tmpfs	-	-
 journal::overwrites_and_deletes_reopen_after_clean_and_sudden_stops	debug,release,regular	debug,release,regular	disk-crash	signal handling or native exit callback	-
 journal::pending_install_must_match_the_selected_journal_image	debug,release,regular	debug,regular	tmpfs	-	-
+journal::power::concurrent_decisions_recover_in_one_order	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::empty_sync_batch_forces_an_earlier_transaction	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::first_unforced_transaction_can_disappear_entirely	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::full_journal_recovers_a_prepare_during_the_first_checkpoint	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::independent_shards_after_checkpoint	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::independent_shards_during_checkpoint	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::independent_shards_force_each_phase_across_power_cuts	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::journal_prefix_after_first_checkpoint	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::journal_prefix_before_first_checkpoint	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::journal_prefix_during_first_checkpoint	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::shared_journal_forces_every_member_before_checkpoint_publication	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
+journal::power::sync_on_one_member_covers_the_shared_prefix	debug,release,regular	debug,release,regular	disk-wal	signal handling or native exit callback	-
 journal::repeated_identical_settings_do_not_hide_a_fork_in_a_single_or_shared_log	debug,release,regular	debug,release,regular	tmpfs	clock, lease or expiry behavior	-
 journal::retained::equal_final_history_commands_keep_their_real_predecessor_across_rebuild	debug,release,regular	debug,regular	tmpfs	-	-
 journal::retained::equal_position_restore_checks_rows_results_and_live_sessions_before_writing	debug,release,regular	debug,regular	tmpfs	-	-
@@ -245,6 +257,7 @@ mako_rocksdb::tests::raw_snapshot_iterator_retains_errors_and_intersects_bounds	
 mako_rocksdb::tests::rollback_drop_and_reuse_do_not_publish	debug,release,regular	debug,regular	tmpfs	-	-
 mako_rocksdb::tests::snapshot_admission_and_uncertain_cleanup_errors_are_preserved	debug,release,regular	debug,regular	tmpfs	-	-
 mako_rocksdb::tests::snapshot_gets_cf_options_and_raw_seek_keep_earlier_versions	debug,release,regular	debug,regular	tmpfs	-	-
+mako_rocksdb::tests::sync_option_is_captured_per_transaction_and_per_batch	debug,release,regular	debug,regular	tmpfs	-	-
 mako_rocksdb::tests::transaction_and_database_send_contract	debug,release,regular	debug,regular	tmpfs	-	-
 mako_rocksdb::tests::uncertain_rollback_cannot_be_cleared_by_repeating_rollback	debug,release,regular	debug,regular	tmpfs	-	-
 mako_rocksdb::tests::unknown_commit_resolves_without_reexecution_and_drop_retains_id	debug,release,regular	debug,regular	tmpfs	-	-

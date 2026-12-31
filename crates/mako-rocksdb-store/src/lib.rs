@@ -16,6 +16,7 @@ mod cloud;
 pub use mako_rocksdb_cloud::Simulator;
 
 mod bytes;
+mod local;
 mod options;
 pub use bytes::{BlobError, BlobOp, Blobs, BoundedEntryVisitor, EntryVisitor};
 pub mod versioned;
@@ -38,6 +39,9 @@ fn error(error: rocksdb::Error) -> BlobError {
 pub enum Durability {
     /// WAL enabled, with an fsync before acknowledging the batch.
     Sync,
+    /// Synchronous until a local transaction journal takes responsibility
+    /// for replay. The journal must be forced before any memtable flush.
+    Journal,
     /// WAL enabled, with asynchronous disk persistence.
     Wal,
     /// WAL disabled. Requires another durable authority for recovery.
@@ -129,6 +133,7 @@ pub struct RocksBlobs {
     family_options: Options,
     families: Mutex<Vec<String>>,
     write: WriteOptions,
+    local: Option<local::Rows>,
     #[cfg(feature = "test-hooks")]
     write_batch_observer: Option<Arc<dyn Fn(WriteBatchHookPoint) + Send + Sync + 'static>>,
 }
@@ -174,6 +179,7 @@ impl RocksBlobs {
             family_options: Options::default(),
             families: Mutex::new(families),
             write: WriteOptions::default(),
+            local: None,
             #[cfg(feature = "test-hooks")]
             write_batch_observer: None,
         }
@@ -228,7 +234,7 @@ impl RocksBlobs {
         options.create_if_missing(create);
         options.set_wal_recovery_mode(recovery);
         let mut write = WriteOptions::default();
-        write.set_sync(durability == Durability::Sync);
+        write.set_sync(matches!(durability, Durability::Sync | Durability::Journal));
         write.disable_wal(durability == Durability::None);
         Ok((options, write))
     }
@@ -264,6 +270,7 @@ impl RocksBlobs {
             family_options,
             families: Mutex::new(families),
             write,
+            local: None,
             #[cfg(feature = "test-hooks")]
             write_batch_observer: None,
         })
@@ -306,6 +313,7 @@ impl RocksBlobs {
 
     /// Flush all user and metadata families, waiting for their SST files.
     pub fn flush(&self) -> Result<(), BlobError> {
+        let _journal = self.before_flush()?;
         let result = self.flush_families();
         #[cfg(feature = "s3-sim")]
         if let Some(lease) = &self.cloud {
@@ -358,6 +366,7 @@ impl RocksBlobs {
 
     /// Create a consistent native checkpoint at a nonexistent destination.
     pub fn checkpoint(&self, destination: &Path) -> Result<(), BlobError> {
+        let _journal = self.before_flush()?;
         #[cfg(feature = "s3-sim")]
         if let Some(lease) = &self.cloud {
             return mako_rocksdb_cloud::checkpoint_rows(&self.db, destination, &lease.metadata)
@@ -390,6 +399,11 @@ impl RocksBlobs {
     }
 
     fn ensure_family_with(&self, name: &str, options: &Options) -> Result<(), BlobError> {
+        let _journal = if self.has_family(name) {
+            None
+        } else {
+            self.before_flush()?
+        };
         let mut families = self.families.lock().unwrap();
         if !self.has_family(name) {
             let result = self.db.create_cf(name, options);
@@ -409,7 +423,7 @@ impl RocksBlobs {
         self.db.get_cf(&self.family(family)?, key).map_err(error)
     }
 
-    /// One atomic WAL batch, including operations in different column families.
+    /// One atomic batch, including operations in different column families.
     pub fn write_families(&self, ops: &[(&str, BlobOp<'_>)]) -> Result<(), BlobError> {
         let mut batch = WriteBatch::default();
         for (name, op) in ops {
@@ -436,7 +450,10 @@ impl RocksBlobs {
         self.observe_write_batch(WriteBatchHookPoint::BatchConstructed);
         #[cfg(feature = "test-hooks")]
         self.observe_write_batch(WriteBatchHookPoint::BeforeWrite);
-        let result = self.db.write_opt(batch, &self.write);
+        let result = match &self.local {
+            Some(local) => local.write(self, batch),
+            None => self.db.write_opt(batch, &self.write).map_err(error),
+        };
         #[cfg(feature = "s3-sim")]
         if result.is_err() {
             if let Some(lease) = &self.cloud {
@@ -445,7 +462,7 @@ impl RocksBlobs {
         }
         #[cfg(feature = "test-hooks")]
         self.observe_write_batch(WriteBatchHookPoint::AfterWrite);
-        result.map_err(error)
+        result
     }
 }
 
@@ -574,6 +591,7 @@ impl Snapshot {
     ) -> Result<(), BlobError> {
         if start < end {
             let owner = self.lease.borrow_owner();
+            let _journal = owner.before_flush()?;
             owner
                 .db
                 .compact_range_cf(&owner.family(family)?, Some(start), Some(end));

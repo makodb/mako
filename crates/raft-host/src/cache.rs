@@ -189,6 +189,7 @@ impl Pool {
 pub(super) struct Cache {
     pool: &'static Pool,
     owner: Arc<Owner>,
+    forcing: Mutex<()>,
     waiting: AtomicUsize,
     // A failed apply fences this journal. Do not evict its command or
     // make another database wait forever for an apply that cannot finish.
@@ -208,12 +209,28 @@ impl Cache {
                 synced: AtomicU64::new(0),
             }),
             waiting: AtomicUsize::new(0),
+            forcing: Mutex::new(()),
             failed: Mutex::new(None),
         }
     }
 
     pub fn waiting(&self) -> bool {
         self.waiting.load(Ordering::Acquire) != 0
+    }
+
+    /// Snapshot the requested prefix before joining the queue. A single
+    /// SyncWAL covers all the callers already waiting when it starts. New
+    /// appends can proceed during the sync and join the next one.
+    pub fn force(&self) -> std::io::Result<()> {
+        let wanted = self.owner.applied.load(Ordering::Acquire);
+        let _forcing = self.forcing.lock();
+        if self.owner.synced.load(Ordering::Acquire) < wanted {
+            let applied = self.owner.applied.load(Ordering::Acquire);
+            let wal = self.owner.wal.as_ref().expect("deferred journal");
+            wal.sync_live()?;
+            self.owner.synced.fetch_max(applied, Ordering::Release);
+        }
+        Ok(())
     }
 
     pub fn reserve(&self, bytes: usize) -> Result<Reservation<'_>, AdmissionError> {
@@ -487,6 +504,51 @@ mod tests {
         drop(a);
         write(&b, 1, 113);
         assert_eq!(pool.ring.lock().pinned, 0);
+    }
+
+    #[test]
+    fn concurrent_barriers_cover_one_prefix_and_never_credit_a_failed_sync() {
+        use raft_store::{
+            base::{Base, Op},
+            rocks::RocksBase,
+        };
+        static POOL: OnceLock<Pool> = OnceLock::new();
+        let path = std::env::temp_dir().join(format!("raft-local-sync-{}", std::process::id()));
+        let mut disk = RocksBase::open_journal(&path, true, true).unwrap();
+        let mut cache = Cache::new(1, disk.local_wal());
+        cache.pool = POOL.get_or_init(|| {
+            Pool::new(Limits {
+                bytes: 4096,
+                entries: 16,
+            })
+        });
+        for i in 1..=8 {
+            disk.append_unforced(&[Op::Put(vec![i], vec![i; 32])])
+                .unwrap();
+            write(&cache, u64::from(i), 32);
+        }
+        assert_eq!(cache.owner.synced.load(Ordering::Acquire), 0);
+        let ready = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    ready.wait();
+                    cache.force().unwrap();
+                    assert_eq!(cache.owner.synced.load(Ordering::Acquire), 8);
+                });
+            }
+        });
+
+        disk.append_unforced(&[Op::Put(vec![9], vec![9; 32])])
+            .unwrap();
+        write(&cache, 9, 32);
+        drop(disk);
+        // Cache eviction can release a closed owner's memory. A writer
+        // waiting for a newer acknowledgement must still get an error.
+        assert!(cache.force().is_err());
+        assert_eq!(cache.owner.synced.load(Ordering::Acquire), 8);
+        drop(cache);
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     #[test]

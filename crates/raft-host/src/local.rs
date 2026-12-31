@@ -41,6 +41,7 @@ impl LocalConfig {
 }
 struct Inner {
     cache: crate::cache::Cache,
+    deferred: bool,
     disk: Mutex<Option<Opened>>,
     status: RwLock<Status>,
     raft: OnceLock<Host>,
@@ -282,8 +283,19 @@ impl LocalHost {
             let _ = raft.set(host);
             (None, status)
         };
+        let mut direct = direct;
+        let mut wal = direct.as_ref().and_then(|o| o.log.journal.pending_wal());
+        let mut deferred = false;
+        if let Some(barrier) = direct.as_mut().and_then(|o| o.log.journal.local_wal()) {
+            let live = barrier.clone();
+            if machine.bind_local_journal(Arc::new(move || live.sync_live()))? {
+                wal = Some(barrier);
+                deferred = true;
+            }
+        }
         let inner = Arc::new(Inner {
-            cache: crate::cache::Cache::new(cfg.group, direct.as_ref().and_then(|o| o.log.journal.pending_wal())),
+            cache: crate::cache::Cache::new(cfg.group, wal),
+            deferred,
             checkpoint: Mutex::new(()),
             disk: Mutex::new(direct),
             status: RwLock::new(status),
@@ -297,6 +309,10 @@ impl LocalHost {
 
     pub fn raft(&self) -> Option<&Host> {
         self.0.raft.get()
+    }
+
+    pub fn unforced_writes(&self) -> bool {
+        self.0.deferred && self.raft().is_none()
     }
 
     pub fn status(&self) -> Status {
@@ -465,9 +481,8 @@ impl LocalHost {
                 return Err(HostError::Timeout);
             }
             started.store(true, Ordering::Release);
-            let mut opened = slot.take().expect("direct writer holds the journal");
-            // A caller may time out before the Raft host is ready. Don't
-            // advertise the retired direct writer during that interval.
+            // Close admission before retiring any row writer. A failed
+            // barrier partway through a group also requires a restart.
             {
                 let mut status = this.0.status.write();
                 cfg.promotion = status.promotion;
@@ -476,6 +491,10 @@ impl LocalHost {
                 status.membership_confirmed = 0;
                 status.membership_confirmation_index = 0;
             }
+            // Under the same lock as append. No local write can slip between
+            // the barrier and transfer of the still-synchronous journal.
+            this.0.finish_local()?;
+            let mut opened = slot.take().expect("direct writer holds the journal");
             let suffix = this.0.cache.take(status.applied.index)?;
             opened.log.journal.materialize(suffix)?;
             opened.checked.history.for_raft(&opened.log.journal.state).map_err(HostError::Corruption)?;
@@ -561,13 +580,43 @@ impl LocalHost {
         Ok(status.applied)
     }
     pub fn propose(&self, expected_term: u64, bytes: Vec<u8>) -> Result<Proposal, AdmissionError> {
+        self.propose_direct(expected_term, bytes, false)
+    }
+
+    /// The application has checked that the whole transaction belongs to
+    /// this journal. Never propagate the weaker acknowledgement into Raft.
+    pub fn propose_transaction(
+        &self,
+        expected_term: u64,
+        bytes: Vec<u8>,
+    ) -> Result<Proposal, AdmissionError> {
+        self.propose_direct(expected_term, bytes, true)
+    }
+
+    fn propose_direct(
+        &self,
+        expected_term: u64,
+        bytes: Vec<u8>,
+        transaction: bool,
+    ) -> Result<Proposal, AdmissionError> {
         if bytes.len() > crate::MAX_COMMAND_BYTES {
             return Err(AdmissionError::TooLarge);
         }
         if let Some(host) = self.raft() {
             return host.propose(expected_term, bytes);
         }
-        self.append(expected_term, encode_command(Some(&bytes)))
+        self.append(expected_term, encode_command(Some(&bytes)), transaction)
+    }
+
+    /// Force all transactions applied before this call, including a caller
+    /// that raced a handoff. The new driver forces before every application.
+    pub fn sync_wal(&self) -> Result<(), HostError> {
+        if self.unforced_writes() {
+            self.0.cache.force().inspect_err(|error| {
+                self.0.status.write().failure = Some(error.to_string());
+            })?;
+        }
+        Ok(())
     }
 
     /// A caller explicitly choosing the local default also chooses it for
@@ -594,12 +643,12 @@ impl LocalHost {
         }
         let mut command = Vec::new();
         crate::wire::CommandCodec.encode(&crate::wire::Command::CheckpointBytes(limit), &mut command);
-        let proposal = self.append(self.status().term, command)
+        let proposal = self.append(self.status().term, command, false)
             .map_err(crate::setting_error)?;
         crate::wait_setting(proposal)
     }
 
-    fn append(&self, expected_term: u64, command: Vec<u8>)
+    fn append(&self, expected_term: u64, command: Vec<u8>, transaction: bool)
         -> Result<Proposal, AdmissionError> {
         // No disk, application, status or other budget lock is held while
         // waiting for capacity. Recheck authority after admission.
@@ -630,12 +679,17 @@ impl LocalHost {
             .filter(|i| *i < raft_core::RAFT_INDEX_LIMIT - 1)
             .ok_or_else(|| AdmissionError::Unavailable("local log exhausted".into()))?;
         let position = Position { index, term: status.term };
+        let defer = crate::retention::defer_sync(
+            self.0.deferred,
+            status.membership.unshared(self.0.config.node),
+            transaction,
+        );
         drop(status);
-        let (result, raw) = disk.journal.append(Hard {
+        let (result, raw) = disk.journal.append_direct(Hard {
             term: position.term,
             vote: disk.journal.state.hard.vote,
             commit: index,
-        }, command);
+        }, command, defer);
         if let Err(error) = result {
             self.0.status.write().failure = Some(error);
             reservation.fence(raw);
@@ -660,6 +714,12 @@ impl LocalHost {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let result = self.0.machine.apply_ordered(position, entry).map_err(|e| e.to_string());
             result.and_then(|()| {
+                if self.0.deferred && !defer {
+                    self.0
+                        .machine
+                        .flush_local(false)
+                        .map_err(|e| e.to_string())?;
+                }
                 if self.0.machine.applied_position()? == position {
                     Ok(())
                 } else {
@@ -708,13 +768,25 @@ impl LocalHost {
             return host.shutdown();
         }
         let _gate = self.0.disk.lock();
+        let result = self.0.finish_local();
         let mut status = self.0.status.write();
         status.is_leader = false;
+        if let Err(error) = result {
+            status.failure = Some(error.to_string());
+        }
         status.failure.get_or_insert("local log closed".into());
     }
 }
 
 impl Inner {
+    fn finish_local(&self) -> Result<(), HostError> {
+        if self.deferred {
+            self.cache.force()?;
+            self.machine.flush_local(true)?;
+        }
+        Ok(())
+    }
+
     fn needs_cut(&self, status: &Status) -> bool {
         self.cache.needs_cut(status.log.retained_bytes, status.applied.index - status.checkpoint.index)
     }
@@ -740,6 +812,9 @@ impl Inner {
         let cut = status.applied;
         if cut == status.checkpoint || automatic && !status.log.due() {
             return Ok(status.checkpoint);
+        }
+        if self.deferred {
+            self.cache.force()?;
         }
         let seal = opened.checked.history.freeze(cut.index).map_err(HostError::Corruption)?;
         let previous = opened.checked.image.clone();

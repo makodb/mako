@@ -697,7 +697,17 @@ fn lane_loop(
     if ready.send(Ok(())).is_err() {
         return;
     }
+    #[cfg(feature = "logging")]
+    let mut restored: Option<(TransactionId, std::time::Instant)> = None;
     while !stopped.load(Ordering::Acquire) {
+        // The coordinator can open after this participant. Recheck a
+        // restored local-shard vote even if reads never leave the lane idle.
+        // The control thread has already received the restore reply.
+        #[cfg(feature = "logging")]
+        if let Some((id, _)) = restored.filter(|(_, at)| std::time::Instant::now() >= *at) {
+            restored = prepared::retry_restored(&mut lane, id)
+                .then(|| (id, std::time::Instant::now() + Duration::from_secs(1)));
+        }
         match receive.recv_timeout(Duration::from_millis(100)) {
             Ok(work) => {
                 let packet = match &work.request {
@@ -738,6 +748,18 @@ fn lane_loop(
                         // open for its next one.
                         if matches!(result, Ok(true)) {
                             lane.seal_external();
+                            #[cfg(feature = "logging")]
+                            if weak.upgrade().is_some_and(|store| {
+                                !store.migration
+                                    && store.log.sessions().is_none()
+                                    && store
+                                        .local
+                                        .get()
+                                        .and_then(|log| log.local_host())
+                                        .is_some_and(|host| host.raft().is_none())
+                            }) {
+                                restored = Some((id, std::time::Instant::now()));
+                            }
                         }
                         Reply::OpenStream(result.map(|_| 0))
                     }

@@ -257,7 +257,7 @@ def verification_steps(workers, host, core, proof, scenarios):
         control = core.Control(name, filename, before, after, *target, 'src/cluster/lib.rs', sources)
         yield negative(control, during_load=True)
 
-    yield positive('distributed-sto-decisions', core.ENTRY, 155)
+    yield positive('distributed-sto-decisions', core.ENTRY, 167)
     yield Step('scenarios', scenarios)
     yield positive('resumable-bootstrap', core.BOOTSTRAP_ENTRY, 23)
     yield positive('storage-host-core', host.ENTRY, 40)
@@ -265,7 +265,7 @@ def verification_steps(workers, host, core, proof, scenarios):
     yield positive('historical-version-policy', core.HISTORY_ENTRY, 55)
     yield positive('historical-scalar-coordinator', core.LEGACY_ENTRY, 10)
     yield from map(negative, core.bootstrap_controls())
-    yield positive('raft-log-retention', core.RETENTION_ENTRY, 16)
+    yield positive('raft-log-retention', core.RETENTION_ENTRY, 19)
     yield from map(negative, core.history_controls())
     sources = {str(p.relative_to(ROOT)): p for p in (host.CRATE/'src').iterdir()}
     for i in (0, 3):

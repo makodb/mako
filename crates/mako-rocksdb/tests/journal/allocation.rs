@@ -112,6 +112,35 @@ fn small_ssts_and_wals_do_not_reserve_space_on_btrfs() {
         db.put(b"k", b"first").unwrap();
         db.put_cf(db.cf_handle("other").unwrap(), b"k", b"second")
             .unwrap();
+        // Ordinary embedded batches leave only the journal WAL. Keep the
+        // live and closed WAL allocation checks for both policies.
+        let no_row_wal = || {
+            assert!(fs::read_dir(&dirs[0])
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|ext| ext == "log"))
+                .all(|p| p.metadata().unwrap().len() == 0));
+        };
+        no_row_wal();
+        if btrfs {
+            check_extents(&dirs[1], "log");
+        }
+        drop(db);
+        no_row_wal();
+        for dir in &dirs {
+            check_options(dir);
+        }
+        if btrfs {
+            check_extents(&dirs[1], "log");
+        }
+
+        // Generate a real row WAL using the synchronous server path.
+        let mut cfg = super::config(&root.0);
+        let mut other = cfg.tables[0].clone();
+        other.id = 2;
+        other.name = "other".into();
+        cfg.tables.push(other);
+        let db = super::synchronous_rows(cfg, &[(b"server", b"wal")]);
         if btrfs {
             // A live WAL still exposes the reservation that close truncates.
             for dir in &dirs {
@@ -128,6 +157,7 @@ fn small_ssts_and_wals_do_not_reserve_space_on_btrfs() {
         // Recover the small WALs into SSTs in both databases.
         let db = open();
         assert_eq!(db.get(b"k").unwrap().unwrap(), b"first");
+        assert_eq!(db.get(b"server").unwrap().unwrap(), b"wal");
         assert_eq!(
             db.get_cf(db.cf_handle("other").unwrap(), b"k")
                 .unwrap()

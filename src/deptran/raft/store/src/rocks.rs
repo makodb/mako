@@ -24,7 +24,7 @@ fn read_error(error: rocksdb::Error) -> io::Error {
     }
 }
 
-/// A memory-pressure sync must not take another direct writer's lock.
+/// Cache eviction and application flushes must not take a direct writer's lock.
 /// Closing the base revokes this handle and waits out an in-flight sync
 /// before releasing the journal directory lease.
 #[derive(Clone)]
@@ -38,6 +38,16 @@ impl WalBarrier {
         }
         Ok(())
     }
+
+    /// Unlike a cache eviction racing close, a row flush needs positive
+    /// evidence that its journal was still present and synced.
+    pub fn sync_live(&self) -> io::Result<()> {
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let db = guard
+            .as_ref()
+            .ok_or_else(|| io::Error::other("journal closed"))?;
+        db.flush_wal(true).map_err(io::Error::other)
+    }
 }
 
 /// A RocksDB base. Not `Sync`; one owner (the applier, or recovery).
@@ -45,6 +55,7 @@ pub struct RocksBase {
     db: Arc<DB>,
     wal: Option<WalBarrier>,
     rotation: Option<thread::JoinHandle<io::Result<()>>>,
+    unforced_tail: bool,
     wopts: WriteOptions,
     sync_writes: bool,
     journal: bool,
@@ -114,6 +125,13 @@ impl RocksBase {
         options.set_max_write_buffer_number(4);
         options.set_compression_type(DBCompressionType::None);
         if journal && matches!(bound, JournalPlacement::Local) {
+            // Write must always drain the user-space WAL buffer. On a
+            // restart, persist recovered records before replay can publish
+            // their effects into a different database.
+            options = options
+                .get_options_from_string("avoid_flush_during_recovery=false")
+                .map_err(read_error)?;
+            options.set_manual_wal_flush(false);
             // Discard an incomplete final batch after a crash. The default
             // point-in-time mode can also silently lose intact later commits.
             options.set_paranoid_checks(true);
@@ -149,6 +167,7 @@ impl RocksBase {
         Ok(Self {
             db, wal,
             rotation: None,
+            unforced_tail: false,
             wopts,
             sync_writes,
             journal,
@@ -165,6 +184,25 @@ impl RocksBase {
         {
             self.finish_rotation()?;
         }
+        // A power cut can keep different lengths of two WAL files. Never
+        // start a second unsynced suffix. The single journal CF uses a
+        // 64 MiB skiplist. ShouldFlushNow publishes its allocated bytes
+        // before scheduling a switch in the *next* PreprocessWrite. Rotate
+        // early under the writer lock, even after an oversized batch.
+        if self.unforced_tail
+            && self
+                .db
+                .property_int_value(rocksdb::properties::CUR_SIZE_ACTIVE_MEM_TABLE)
+                .map_err(io::Error::other)?
+                .ok_or_else(|| io::Error::other("missing journal memtable size"))?
+                >= 32 << 20
+        {
+            self.db.flush_wal(true).map_err(io::Error::other)?;
+            self.unforced_tail = false;
+            let mut options = FlushOptions::default();
+            options.set_wait(false);
+            self.db.flush_opt(&options).map_err(io::Error::other)?;
+        }
         Ok(())
     }
 
@@ -175,6 +213,17 @@ impl RocksBase {
                 .map_err(|_| io::Error::other("journal flush worker panicked"))??;
         }
         Ok(())
+    }
+
+    fn batch(ops: &[Op]) -> WriteBatch {
+        let mut batch = WriteBatch::default();
+        for op in ops {
+            match op {
+                Op::Put(key, value) => batch.put(key, value),
+                Op::DeleteRange(start, end) => batch.delete_range(start, end),
+            }
+        }
+        batch
     }
 }
 
@@ -201,16 +250,42 @@ impl Base for RocksBase {
 
     fn write(&mut self, ops: &[Op]) -> io::Result<()> {
         self.check_rotation()?;
-        let mut batch = WriteBatch::default();
-        for op in ops {
-            match op {
-                Op::Put(key, value) => batch.put(key, value),
-                Op::DeleteRange(start, end) => batch.delete_range(start, end),
-            }
-        }
+        let batch = Self::batch(ops);
         self.db
             .write_opt(batch, &self.wopts)
-            .map_err(io::Error::other)
+            .map_err(io::Error::other)?;
+        self.unforced_tail = false;
+        Ok(())
+    }
+
+    fn local_wal(&mut self) -> Option<WalBarrier> {
+        if !self.local_journal || !self.sync_writes {
+            return None;
+        }
+        Some(
+            self.wal
+                .get_or_insert_with(|| {
+                    WalBarrier(Arc::new(std::sync::Mutex::new(Some(self.db.clone()))))
+                })
+                .clone(),
+        )
+    }
+
+    fn append_unforced(&mut self, ops: &[Op]) -> io::Result<()> {
+        if !self.local_journal || !self.sync_writes || self.wal.is_none() {
+            return Err(io::Error::other("missing local journal barrier"));
+        }
+        // The checkpoint worker can switch files at any time. Keep making
+        // progress with sync writes until it has initiated the switch.
+        self.check_rotation()?;
+        if self.rotation.is_some() {
+            return self.write(ops);
+        }
+        // The default WriteOptions keep the WAL enabled. manual_wal_flush
+        // stays false, so Write has handed the entire batch to the OS.
+        self.db.write(Self::batch(ops)).map_err(io::Error::other)?;
+        self.unforced_tail = true;
+        Ok(())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -227,8 +302,9 @@ impl Base for RocksBase {
         // A local journal always has a WAL. A sync write has already
         // persisted the atomic image reference and range deletion. Even in
         // async mode, sync that WAL here before the old image is retired.
-        if !self.sync_writes {
+        if !self.sync_writes || self.unforced_tail {
             self.db.flush_wal(true).map_err(io::Error::other)?;
+            self.unforced_tail = false;
         }
         // Rotation saves work at the next open. Even wait=false can block
         // *before* rotation while RocksDB waits for L0 compaction. Coalesce
@@ -291,6 +367,55 @@ impl Base for RocksBase {
 mod tests {
     use super::*;
     use std::{sync::mpsc, time::Duration};
+
+    #[test]
+    fn direct_journal_only_exposes_one_unforced_wal_tail() {
+        let dir = std::env::temp_dir().join(format!("raft-tail-{}", std::process::id()));
+        let mut base = RocksBase::open_journal(&dir, true, true).unwrap();
+        let latest = || {
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "log"))
+                .max()
+                .unwrap()
+        };
+        let entry = [Op::Put(b"later".to_vec(), vec![2])];
+        assert!(base.append_unforced(&entry).is_err());
+        let wal = base.local_wal().unwrap();
+        base.append_unforced(&[Op::Put(b"first".to_vec(), vec![1; 33 << 20])])
+            .unwrap();
+        let old = latest();
+        assert!(base.unforced_tail);
+        base.append_unforced(&entry).unwrap();
+        assert!(latest() > old, "rotate before the native switch");
+        assert!(base.unforced_tail);
+        base.checkpoint_barrier().unwrap();
+        assert!(!base.unforced_tail);
+        base.finish_rotation().unwrap();
+
+        // Hold the rotation worker before it can switch. Appends can
+        // progress, but each must use the synchronous path in this window.
+        let (release, pause) = mpsc::channel();
+        base.rotation = Some(thread::spawn(move || {
+            pause.recv_timeout(Duration::from_secs(10)).unwrap();
+            Ok(())
+        }));
+        base.append_unforced(&entry).unwrap();
+        assert!(!base.unforced_tail);
+        release.send(()).unwrap();
+        base.finish_rotation().unwrap();
+        base.append_unforced(&entry).unwrap();
+        assert!(base.unforced_tail);
+        wal.sync_live().unwrap();
+        drop(base);
+        assert!(wal.sync_live().is_err());
+        let reopened = RocksBase::open_journal(&dir, false, true).unwrap();
+        assert_eq!(reopened.get(b"first").unwrap().unwrap().len(), 33 << 20);
+        assert_eq!(reopened.get(b"later").unwrap(), Some(vec![2]));
+        drop(reopened);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn checkpoint_publication_and_following_writes_do_not_wait_for_compaction() {

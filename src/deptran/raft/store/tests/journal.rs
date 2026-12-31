@@ -331,6 +331,60 @@ fn streamed_append_rebuilds_every_split_from_the_same_ordered_bytes() {
 }
 
 #[test]
+fn direct_process_and_power_cuts_obey_every_barrier() {
+    // Four steps chosen independently. A reopen keeps every acknowledged
+    // atomic batch. A power cut can discard all batches since the last force.
+    for mut schedule in 0..4u32.pow(4) {
+        let base = MemBase::new();
+        let mut log = Journal::create(Box::new(base.clone()), &ID, b"direct").unwrap();
+        log.stream();
+        let mut expected = Vec::new();
+        let mut forced = 0;
+        let mut hard = Hard {
+            term: 1,
+            vote: 1,
+            commit: 0,
+        };
+        for index in 1..=5 {
+            let action = if index == 1 {
+                3
+            } else {
+                let action = schedule % 4;
+                schedule /= 4;
+                action
+            };
+            hard.commit = index;
+            if action == 3 {
+                hard.term += 1;
+                hard.vote += 1;
+            }
+            let raw = encode_command(Some(&[index as u8]));
+            expected.push((hard.term, raw.clone()));
+            // Ordinary, ordinary + explicit barrier, structural, change of
+            // authority (must force even when the caller requests deferral).
+            log.append_direct(hard, raw, action != 2).0.unwrap();
+            if action == 1 {
+                log.flush().unwrap();
+            }
+            if action != 0 {
+                forced = expected.len();
+            }
+        }
+        drop(log);
+        let killed = Journal::open(Box::new(base.clone()), &ID, b"direct").unwrap();
+        assert_eq!(killed.state.entries, expected);
+        assert_eq!(killed.state.hard, hard);
+        drop(killed);
+        base.crash();
+        let recovered = Journal::open(Box::new(base), &ID, b"direct").unwrap();
+        assert_eq!(recovered.state.entries, expected[..forced]);
+        assert_eq!(recovered.state.hard.commit, forced as u64);
+        assert_eq!(recovered.state.hard.term, hard.term);
+        assert_eq!(recovered.state.hard.vote, hard.vote);
+    }
+}
+
+#[test]
 fn direct_uncertain_commit_returns_the_pinned_bytes_and_fences_retries() {
     for budget in 0..=2 {
         let base = MemBase::new();

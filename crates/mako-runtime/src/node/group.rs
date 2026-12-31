@@ -466,6 +466,18 @@ impl RunningGroup {
     }
 
     pub fn start(members: Vec<Member>, journal: StoragePlacement) -> Result<Self> {
+        Self::start_inner(members, journal, false)
+    }
+
+    pub fn start_embedded(members: Vec<Member>, journal: StoragePlacement) -> Result<Self> {
+        Self::start_inner(members, journal, true)
+    }
+
+    fn start_inner(
+        members: Vec<Member>,
+        journal: StoragePlacement,
+        embedded: bool,
+    ) -> Result<Self> {
         let Plan {
             root,
             mut mode,
@@ -557,6 +569,22 @@ impl RunningGroup {
         } else {
             None
         };
+        // Every member of this group has the same ordered journal.
+        if embedded
+            && matches!(mode, Mode::Local(_))
+            && matches!(journal, JournalPlacement::Local)
+            && checked.as_ref().is_none_or(|p| p.direct())
+            && sorted
+                .values()
+                .all(|m| matches!(m.placement, StoragePlacement::Local))
+        {
+            for (directory, _) in fresh.values_mut() {
+                directory.enable_local_journal();
+            }
+            for data in inspected.values_mut() {
+                data.enable_local_journal();
+            }
+        }
         let publication = pending.then_some(Publication {
             root,
             record: manifest,

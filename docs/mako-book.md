@@ -351,9 +351,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 43 accounting units across 4,842 owned source files:
-**892,650 nonblank lines**
-and 964,097 physical lines including blanks. Excluded
+Counted 43 accounting units across 4,844 owned source files:
+**894,813 nonblank lines**
+and 966,355 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -365,15 +365,15 @@ and 964,097 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 18,502 | 3,680 | 14,793 | 0 | 29 | 0 | 3 / 0 | 198 |
+| `mako-rocksdb` | 19,491 | 3,736 | 15,726 | 0 | 29 | 0 | 3 / 0 | 198 |
 | `mako-rocksdb-cloud` | 1,944 | 988 | 649 | 0 | 307 | 0 | 0 / 2 | 14 |
-| `mako-rocksdb-store` | 3,319 | 2,303 | 1,016 | 0 | 0 | 0 | 1 / 1 | 77 |
-| `mako-runtime` | 51,906 | 28,340 | 22,974 | 0 | 592 | 0 | 9 / 2 | 411 |
+| `mako-rocksdb-store` | 3,598 | 2,582 | 1,016 | 0 | 0 | 0 | 1 / 1 | 80 |
+| `mako-runtime` | 52,111 | 28,545 | 22,974 | 0 | 592 | 0 | 9 / 2 | 413 |
 | `mako-sharding` | 31,862 | 16,122 | 2,587 | 13,047 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
-| `mako-storage-api` | 1,656 | 572 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
+| `mako-storage-api` | 1,667 | 583 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
 | `mako-storage-masstree` | 376 | 376 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 1,441 | 1,441 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
+| `mako-storage-rocksdb` | 1,450 | 1,450 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
 | `mako-test-ports` | 361 | 186 | 112 | 0 | 63 | 0 | 0 / 0 | 4 |
 | `mako-workloads` | 4,299 | 2,955 | 1,271 | 0 | 73 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
@@ -384,24 +384,24 @@ and 964,097 physical lines including blanks. Excluded
 | `native-masstree-rows` | 807 | 807 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,926 | 0 | 0 | 18,245 | 681 | 0 | 0 / 0 | 0 |
-| `raft-core` | 17,539 | 10,373 | 1,170 | 5,996 | 0 | 0 | 0 / 2 | 526 |
-| `raft-host` | 20,145 | 13,941 | 5,431 | 773 | 0 | 0 | 3 / 2 | 282 |
+| `raft-core` | 17,597 | 10,431 | 1,170 | 5,996 | 0 | 0 | 0 / 2 | 529 |
+| `raft-host` | 20,295 | 14,091 | 5,431 | 773 | 0 | 0 | 3 / 2 | 288 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 6,597 | 4,908 | 1,689 | 0 | 0 | 0 | 1 / 1 | 232 |
-| `repository-tooling` | 25,024 | 0 | 2,593 | 0 | 22,431 | 0 | 0 / 0 | 0 |
+| `raft-store` | 6,809 | 5,067 | 1,742 | 0 | 0 | 0 | 1 / 1 | 235 |
+| `repository-tooling` | 25,135 | 0 | 2,593 | 0 | 22,542 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
 | `srpc-native` | 954 | 954 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `srpc-rust-source-audit` | 279 | 0 | 0 | 0 | 279 | 0 | 0 / 0 | 0 |
 | `srpc-verify` | 502 | 0 | 0 | 502 | 0 | 0 | 0 / 0 | 0 |
-| `sto-core` | 40,688 | 25,655 | 12,834 | 1,294 | 905 | 0 | 0 / 9 | 932 |
+| `sto-core` | 40,791 | 25,669 | 12,834 | 1,383 | 905 | 0 | 0 / 9 | 933 |
 | `sto-masstree` | 5,970 | 2,572 | 3,081 | 0 | 317 | 0 | 2 / 1 | 115 |
 | `sto-masstree-api` | 2,054 | 1,130 | 913 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 12,512 | 7,987 | 3,804 | 721 | 0 | 0 | 2 / 3 | 301 |
+| `sto-rocksdb` | 12,548 | 8,023 | 3,804 | 721 | 0 | 0 | 2 / 3 | 305 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **892,650** | **371,578** | **346,514** | **51,365** | **123,077** | **116** | | |
+| **Total** | **894,813** | **372,555** | **347,500** | **51,454** | **123,188** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -455,17 +455,17 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/cluster/host.rs`](../src/cluster/host.rs) | `ManagerClient` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeLocks` | 2 |
 | [`src/cluster/range_lock.rs`](../src/cluster/range_lock.rs) | `RangeGuard` | 3 |
-| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 18 |
-| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 11 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Backend` | 19 |
+| [`crates/mako-rocksdb/src/backend.rs`](../crates/mako-rocksdb/src/backend.rs) | `Session` | 12 |
 | [`crates/sto-core/src/protocol/commit.rs`](../crates/sto-core/src/protocol/commit.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/verified/driver.rs`](../crates/sto-core/src/protocol/verified/driver.rs) | `Effects` | 7 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `Transport` | 2 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `ParticipantEngine` | 5 |
-| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 21 |
+| [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitLog` | 22 |
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 7 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 6 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 37 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 39 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `WorkerBackend` | 7 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `LocalTransaction` | 7 |
@@ -476,7 +476,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelConnectionBase` | 9 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelListenerBase` | 6 |
 | [`src/srpc/rpc/channel.rs`](../src/srpc/rpc/channel.rs) | `ChannelFactoryBase` | 3 |
-| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 18 |
+| [`crates/raft-host/src/lib.rs`](../crates/raft-host/src/lib.rs) | `StateMachine` | 20 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Source` | 1 |
 | [`src/cluster/storage.rs`](../src/cluster/storage.rs) | `Store` | 4 |
 | [`src/cluster/transfer.rs`](../src/cluster/transfer.rs) | `RawStore` | 3 |
@@ -496,7 +496,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,006 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,683 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,752 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
@@ -1212,24 +1212,26 @@ Each participating shard chooses one journal policy:
 | Policy | Journal acknowledgement | Restart guarantee |
 | --- | --- | --- |
 | Volatile | In-memory transition | None |
-| Local persistent | Synchronous RocksDB log append and committed state-machine application | Local process restart |
+| Embedded local, one journal | RocksDB WAL written to the operating system and command applied. Optional disk barrier per transaction. | All acknowledged writes on process restart. A machine failure can lose recent writes after the last barrier. |
+| Local servers and independent shards | Synchronous RocksDB log append and committed state-machine application | Recovery from the forced log on each shard |
 | Replicated | Current Raft authority and applied committed record, with synchronous durable storage | Recovery from the surviving committed replica prefix |
 
-A configuration with synchronous writes disabled cannot advertise durable
-transactions. All members of a transaction must agree on the durability policy.
+The separate runtime setting `sync_writes: false` cannot advertise durable
+transactions. All participants must agree on the journal policy. The embedded
+API uses `sync_writes: true` and chooses the barrier for each transaction.
 
 Both production modes use `<log-root>/log/base` for the ordered RocksDB log.
 The configured `engine.directory` holds the common applied RocksDB state.
 The `kind: masstree` compatibility spelling derives `<log-root>/data`. The log stores index/term/payload
-entries, hard state, committed prefix, durable sequence, snapshot boundary and
+entries, hard state, committed prefix, journal sequence, snapshot boundary and
 exact authority metadata in one versioned format. The creation batch binds the
 group ID, local server ID, original voters, initial row identity and routing
 namespace to the private journal and data identity, durability policy and initial
-hard state. RocksDB WAL is enabled. Synchronous atomic batches supply the
-default durability barrier.
+hard state. The journal WAL stays enabled. Structural changes and all Raft
+entries use synchronous atomic batches.
 
 The common keys are `f` (format version), `a` (exact authority and sync policy),
-`i` (store identity), `h` (term, vote and committed index), `c` (durable transition
+`i` (store identity), `h` (term, vote and committed index), `c` (transition
 sequence), `s` (snapshot boundary/reference), and `e` followed by a big-endian
 index (entry). Entry values contain a little-endian term and a tagged payload.
 Tag `0` means no-op, `1` precedes application bytes, `2` precedes the
@@ -1316,6 +1318,11 @@ sync or application. One larger command can run alone. An entry can leave
 the cache once durable and applied. It remains in the journal until a
 checkpoint covers it. Open validates the journal as a stream. Adding the
 first replica can take a checkpoint first to bound the suffix passed to Raft.
+Before the first membership entry the direct writer stops admission, forces
+the journal, flushes all working databases and restores their synchronous
+row WALs. A voter must remember its vote and acknowledged entries after
+restart for other servers to rely on its replies. Replicated groups always
+force, even if membership later shrinks to one voter.
 
 The log byte counters include entry keys, terms, tags and payloads. Physical disk use
 also depends on RocksDB compaction and checkpoint files. Use
@@ -1503,8 +1510,57 @@ As with plain RocksDB, close the database before ending the process. Finish
 transactions, release iterators and snapshots, then drop all database handles
 and any owning `DatabaseGroup`. Calling `std::process::exit` with the database
 open can run native exit handlers while RocksDB threads are still working.
-If the process ends abruptly, reopening follows the same recovery path as
-after a process kill. The synced log and checkpoints preserve acknowledged writes.
+Clean close forces the journal and working data.
+
+### Local write durability
+
+**Killing the process preserves every acknowledged write. A power failure
+or kernel crash can lose the newest writes.** By default, an ordinary write
+to a local database returns after the operating system has accepted the
+journal WAL bytes and Mako has applied the transaction. No acknowledged
+write depends only on a buffer in the process. There is no fixed bound in
+seconds or transactions on how much a machine failure can lose.
+
+To persist a transaction and everything before it in the same journal, use
+`WriteOptions::set_sync(true)` with `put_opt`, `write_opt` or
+`transaction_opt`. A successful empty synchronous batch also forces earlier
+writes. For example, after this succeeds both keys survive a machine failure.
+
+```rust,ignore
+db.put(b"first", b"one")?;
+let mut options = mako_rocksdb::WriteOptions::default();
+options.set_sync(true);
+db.put_opt(b"second", b"two", &options)?;
+```
+
+One journal barrier covers the transaction. Concurrent callers can share it.
+The same rule covers all members of an all-local `DatabaseGroup` that share
+one journal. Transactions across independent shard journals keep synchronous
+two-phase commit on every shard. If a participant restarts before the
+coordinator, it keeps prepared keys locked and retries the decision lookup.
+Reads of those keys can return `Busy` until the coordinator is available.
+Replicated groups always force. MongoDB and Redis keep their existing
+server durability settings. A SQL adapter using the embedded API must
+request `set_sync(true)` if it promises durable commits.
+
+On restart, the local database automatically recovers a consistent prefix.
+RocksDB discards an incomplete final WAL batch. Recovery starts at the
+working receipt or selected checkpoint, using the original seed before the
+first checkpoint. It replays the surviving commands and finishes any
+interrupted transaction according to its saved decision. A transaction
+without a surviving decision aborts. Each transaction is complete or absent.
+
+The journal contains the row changes. The direct writer applies them to
+memory without a second WAL, forces the journal before flushing rows, then
+flushes row families and their receipt atomically. A row can never outlast
+its journal entry or the checkpoint that covers it. Creation, conversion,
+settings, membership, checkpoint files, selection and trimming still wait
+for disk. Recovery assumes the disk honors a successful sync and a torn
+WAL ends partway through its last record. A foreign journal, a journal
+behind the saved rows or damage inside the log still fails ownership or
+integrity checks.
+
+### Opening an embedded database
 
 Enable the `rocksdb-engine` Cargo feature. Enable `masstree-engine` as well to
 allow `Options::set_masstree(true)`. With default features disabled, the crate
@@ -1529,7 +1585,7 @@ tx.commit()?;
 assert_eq!(db.get(b"account:alice")?, Some(b"100".to_vec()));
 ```
 
-`open` starts a durable single-shard node with four concurrent transaction
+`open` starts a local single-shard node with four concurrent transaction
 streams by default. `open_default` enables creation. `open_cf` accepts the full
 set of column-family names and includes `default` automatically. Reopening must
 supply the same family set; order does not matter. Names map to stable raw table
@@ -1547,8 +1603,10 @@ forms. `ready()` reports recovered coordinator authority on this handle;
 `wait_ready(Duration)` waits with a deadline. Followers stay open and replicate
 while not ready to coordinate transactions. Single-node `open` waits for readiness. Configure
 all shard peers, the same schema and worker count on every shard, and local
-persistence or Raft with synchronous durability. Warehouse tables and the
-runtime's origin-local `replicated` table kind are rejected by this API. The
+persistence or Raft with `sync_writes: true`. A standalone local node opened
+with `open_config` has the same per-write choice as `open`. Data migration,
+managed nodes and independent shards retain synchronous writes. This API
+rejects warehouse tables and the runtime's origin-local `replicated` table kind. The
 `replication` node setting still enables the normal Raft log. Point operations
 and scans use the transaction's captured migration routing epoch.
 
@@ -1675,8 +1733,11 @@ through transactional migration.
 
 This file layout preserves Mako's OCC+2PC semantics. Distributed timestamps,
 ownership and recovery records remain Mako metadata. Managed data uses
-`STORDB04` for synchronous writes and `STORDBA4` for asynchronous writes, even
-before the first entry applies. Both drivers use `mako-rocks-log/1` with a
+`STORDB04` for the synchronous-capable journal policy and `STORDBA4` for the
+separate asynchronous runtime configuration, even before the first entry
+applies. Existing `STORDB04` databases with the `sync` journal policy open in
+place. The per-write option leaves both markers intact. Both drivers use
+`mako-rocks-log/1` with a
 `raft-host/4` header. Raft peer envelopes use version 9. Older databases,
 checkpoints and recovery descriptors are refused without conversion.
 All replicas must agree on the version and on the separate durability flag. See the [implementation plan](plans/native-rocksdb-layout.md).
@@ -1703,7 +1764,7 @@ conversion work.
 | `set_history_window`, `set_max_snapshot_age_seconds` | Set startup values on `Options` or change them live on the leader's `DB`. Use `DB::set_history` to change both together. |
 | `ReadOptions::set_snapshot` | Applies a DB-bound snapshot to DB gets and iterators. Using it inside a transaction returns NotSupported. |
 | `raw_iterator`, `_opt`, `_cf`, `_cf_opt` on DB or snapshot | Paged traversal with seek, seek-for-prev, next/prev, valid, item/key/value and status. Each page is bounded; a range can exceed the collected iterator limits. |
-| `WriteOptions::set_sync` | Both values use synchronous durability. The facade does not weaken the configured durable log. |
+| `WriteOptions::set_sync` | `false` (default) writes the local journal to the OS. `true` forces this transaction and all earlier writes in that journal to disk before success. Replicated groups and independent shards always force. See [local write durability](#local-write-durability). |
 | `WriteOptions::disable_wal` | `false` is accepted; `true` returns NotSupported before work starts. |
 | `OptimisticTransactionOptions::set_snapshot` | `false` is accepted; `true` returns NotSupported. |
 | `Options::set_max_transactions` | Mako extension for the single-node coordinator stream limit. Distributed configuration uses `workers`. |
@@ -2081,8 +2142,11 @@ coordinator. Resolution completes the recorded Commit or Abort at every
 participant and never reruns application code. It also works after reopening
 the coordinator with the same durable data while the result is retained. If the
 transaction never reached the log, resolution makes that final and returns
-Abort. A number which this handle has not used yet stays unknown. A lost commit reply holds its stream until
-resolution or confirmed retirement. `OldNumber` means the session acknowledged
+Abort. A number which this handle has not used yet stays unknown. A lost
+commit reply holds its stream until resolution or confirmed retirement.
+When resolving a pending commit on this handle, Mako forces the journal
+before confirming the result, since the original sync request may have been
+lost with the reply. `OldNumber` means the session acknowledged
 the number. `SessionExpired` means the database retired the session. Neither
 error tells you whether the transaction committed. Never repeat the body on
 the strength of either answer.

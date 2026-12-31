@@ -1,6 +1,17 @@
 //! Durable checkpoint publication bounds log trimming.
 use vstd::prelude::*;
 verus! {
+// [fix, F35] (whole item) Limit per-write sync to one bound direct journal.
+/// Only the founding, never-shared voter can acknowledge an ordinary
+/// transaction at the OS WAL boundary. Structural entries and a voter
+/// which once had peers retain the disk-before-apply rule.
+pub fn defer_sync(bound: bool, unshared: bool, transaction: bool) -> (yes: bool)
+    ensures yes <==> bound && unshared && transaction,
+            (!bound || !unshared || !transaction) ==> !yes,
+{
+    bound && unshared && transaction
+}
+
 /// The journal writes its selector and range tombstone atomically. The
 /// adapter supplies their actual offsets and reads the selector back after
 /// the durability barrier. Only the image it names can authorize cleanup.
@@ -175,6 +186,56 @@ pub proof fn preserves_recovery<S, E, Answer>(
 {
     if cut < end {
         preserves_recovery(prior, log, base, cut, applied, committed, end - 1, step, ask);
+    }
+}
+
+/// At rotation each file may end at a different complete batch. Forcing
+/// the previous WAL before writing the next one makes their concatenation
+/// a single prefix, even if the first batch of the new WAL tears.
+pub proof fn wal_rotation<E>(old: Seq<E>, new: Seq<E>, old_cut: int, new_cut: int)
+    requires
+        0 <= old_cut <= old.len(), 0 <= new_cut <= new.len(),
+        new.len() > 0 ==> old_cut == old.len(),
+    ensures
+        old.take(old_cut) + new.take(new_cut) == (old + new).take(old_cut + new_cut),
+{
+    let recovered = old.take(old_cut) + new.take(new_cut);
+    assert forall|i: int| 0 <= i < recovered.len() implies
+        #[trigger] recovered[i] == (old + new)[i] by {
+        if i < old_cut {
+            assert(old.take(old_cut)[i] == old[i]);
+        } else {
+            assert(new.take(new_cut)[i - old_cut] == new[i - old_cut]);
+        }
+    }
+    assert(recovered =~= (old + new).take(old_cut + new_cut));
+}
+
+/// Positions are relative to the last selected checkpoint (zero also
+/// models the founding seed). Every atomic row flush forces through its
+/// receipt. A process stop preserves all written batches. A machine stop
+/// can lose only a suffix after the last barrier. The input log here is
+/// the surviving complete WAL prefix, excluding any incomplete last batch.
+pub proof fn local_recovery<S, E, Answer>(
+    seed: S, log: Seq<E>, rows: int, forced: int, written: int,
+    acknowledged: int, sync: bool, process_stop: bool,
+    step: spec_fn(S, E) -> S, ask: spec_fn(S) -> Answer,
+)
+    requires
+        0 <= rows <= forced <= log.len() <= written,
+        0 <= acknowledged <= written,
+        sync ==> acknowledged <= forced,
+        process_stop ==> log.len() == written,
+    ensures
+        rows <= log.len(),
+        (sync || process_stop) ==> acknowledged <= log.len(),
+        replay(replay(seed, log, 0, rows, step), log, rows, log.len() as int, step)
+            == replay(seed, log, 0, log.len() as int, step),
+        ask(replay(replay(seed, log, 0, rows, step), log, rows, log.len() as int, step))
+            == ask(replay(seed, log, 0, log.len() as int, step)),
+{
+    if rows > 0 {
+        preserves_recovery(seed, log, 0, rows, forced, log.len() as int, log.len() as int, step, ask);
     }
 }
 

@@ -456,9 +456,14 @@ impl Database {
             };
             let (name, rocks) = match &self.placement {
                 crate::Placement::Local => {
-                    let rocks = Arc::new(open_image(
+                    let writes = if self.rocks().native.supports_local_journal() {
+                        mako_rocksdb_store::Durability::Journal
+                    } else {
+                        durability(self.sync_writes)
+                    };
+                    let rocks = Arc::new(RocksBlobs::open_existing_strict(
                         &self.root.join(&name),
-                        self.sync_writes,
+                        writes,
                         self.block_layout,
                     )?);
                     (name, rocks)

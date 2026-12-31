@@ -141,6 +141,11 @@ impl std::ops::Deref for PlannedJournal {
 }
 
 impl PlannedJournal {
+    /// The persisted membership decides, including on a plain local reopen.
+    pub fn direct(&self) -> bool {
+        self.request.direct() && self.verified.membership.unshared(self.verified.header.node)
+    }
+
     /// Check for an address change under the journal lease, before a
     /// managed server opens its application and journal for writing.
     pub fn moves_singleton(&self, config: &Config) -> bool {

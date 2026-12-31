@@ -231,7 +231,13 @@ ADAPTERS = {
     'crates/mako-storage-api/src/lib.rs': ['fn bootstrap_pending(&self) -> Result<bool>', 'fn complete_bootstrap('],
     'crates/mako-storage-rocksdb/src/persistent.rs': ['.visit_distributed_metadata(visit)', '.distributed_metadata_value(key)', '.bootstrap_distributed(', '.apply_distributed_batch(', 'fn complete_bootstrap(', 'fn bootstrap_pending(',
         '.record_history(', 'self.0.refresh_history()', 'self.0.flush_history()'],
-    'crates/mako-rocksdb-store/src/lib.rs': ['write.set_sync(durability == Durability::Sync)', 'write.disable_wal(durability == Durability::None)', 'path.join("CURRENT").try_exists()?', 'options.set_wait(true)'],
+    'crates/mako-rocksdb-store/src/lib.rs': ['Some(local) => local.write(self, batch)', 'let _journal = self.before_flush()?',
+        'self.db.flush_cfs_opt(', 'write.set_sync(matches!(durability, Durability::Sync | Durability::Journal))', 'write.disable_wal(durability == Durability::None)', 'path.join("CURRENT").try_exists()?', 'options.set_wait(true)'],
+    'crates/mako-rocksdb-store/src/local.rs': ['options.set_atomic_flush(true)', 'options.set_max_total_wal_size(u64::MAX)',
+        'const FAMILY_BYTES: usize = 64 << 20', 'const DRAIN: usize = Self::FAMILY_BYTES / 2',
+        'WriteBufferManager::new_write_buffer_manager(4 * Self::FAMILY_BYTES, false)',
+        'avoid_flush_during_shutdown=true;max_bgerror_resume_count=0', 'options.set_write_buffer_manager(&buffers)',
+        'self.flush_families()?', 'state.barrier = Some(barrier)', 'state.barrier = None'],
     'crates/mako-rocksdb-store/src/cloud.rs': ['Lease::acquire(', 'mark_dirty(&dirty)?', 'cloud.flush()?', 'Self::reopen_s3(root, &name, base, metadata)?', 'compare_families(families, found)?', 'rows.next().transpose()?.is_some()', 'sync(&cloud.path)?', 'sync(root)?'],
     'crates/sto-rocksdb/src/recovery.rs': ['directory::check_adoption(',
         'crate::distributed::has_rows(&self.rocks)', 'crate::checkpoint::validate_contents(',
@@ -247,7 +253,10 @@ ADAPTERS = {
         'validate_command(raw).map_err(invalid)?', 'state.hard.commit < state.snap_index || state.hard.commit > last',
         'rows.next().ok_or_else(|| invalid("short journal range"))??', 'if base.rows()?.next().transpose()?.is_some()',
         'Op::Put(KEY_DATABASE.to_vec(), database.to_vec())', 'base::ops_for(&initial, 0, &mut 0, &mut ops)', 'base.persist(&ops)?',
-        'validate_record(&self.state, last, record)?', 'self.base.persist(&ops)'],
+        'validate_record(&self.state, last, record)?', 'self.base.persist(&ops)',
+        'self.save(&mut record, CheckpointMarkers::default(), false)', 'self.save(&mut record, markers, false)',
+        'self.save(&mut record, CheckpointMarkers::default(), defer)',
+        'let result = if defer { self.base.append_unforced(&ops) } else { self.base.persist(&ops) }'],
     'src/deptran/raft/store/src/journal/staging.rs': ['fs::read(&owner)? != id', 'pin(&item.path().join("IDENTITY"))? != Some(id)',
         'if !discard_private(&side, id)?', 'File::create_new(side.join(OWNER))?', 'fs::remove_file(side.join(OWNER))?', 'fs::rename(side, path)'],
     'src/deptran/raft/store/src/base.rs': ['Op::Put(KEY_HARD.to_vec(), v)', 'Op::Put(entry_key(from + k as u64), v)',
@@ -255,6 +264,8 @@ ADAPTERS = {
         'base.entries(&start)?', "if k.len() != 9 || k[0] != b'e'", 'if index != expect'],
     'src/deptran/raft/store/src/rocks.rs': ['wopts.disable_wal(sync_writes && !journal)', 'wopts.set_sync(sync_writes && journal)',
         'self.db.write_opt(batch, &self.wopts)', 'options.set_wait(self.sync_writes || self.journal)', 'iterator.status().map_err(read_error)?',
+        'options.set_manual_wal_flush(false)', 'avoid_flush_during_recovery=false',
+        'if !self.local_journal || !self.sync_writes || self.wal.is_none()', 'self.db.write(Self::batch(ops))',
         'fn checkpoint_barrier(', 'self.db.flush_wal(true)', 'options.set_iterate_upper_bound(b"f")',
         'self.db.iterator_opt(mode, options)', 'db.flush_wal(true).map_err(io::Error::other)?'],
     'src/deptran/raft/store/src/journal/placement.rs': ['fn publish(', 'f.write_all(FORMAT)?', 'publish_file(path, BINDING, &marker)?', 'file.sync_all()?', 'fs::rename(tmp, root.join(name))?'],
@@ -316,6 +327,8 @@ ADAPTERS = {
         '.read_at(', '.scan_at::<Error>(', 'Version::from_entry_at(bytes, at, suffix, allowed)', 'self.decode_entry(bytes, at, suffix)?', 'if suffix == [0; 16] { self.published_cutoff() } else { self.cutoff }', 'self.anchor(table, key)', 'self.reconcile(cutoff, true)', 'self.native.sync_wal()?', 'self.native.advance_history(name, low)?', 'self.reconcile_family(family(&names, id)?, cutoff, true)?', 'self.native.write_versioned(&puts, META, ops)',
         'history.1 != 0 && native.get_cf(META, crate::distributed::IMPORTING)?.is_some()'],
     'crates/mako-rocksdb-store/src/versioned.rs': ['rows.set_comparator_with_ts(', 'batch.put_cf_with_ts(', 'options.set_timestamp(time)', 'bt.cmp(at)',
+        'plain.set_write_buffer_size(local::Rows::FAMILY_BYTES)', 'rows.set_write_buffer_size(local::Rows::FAMILY_BYTES)',
+        'options.set_write_buffer_size(local::Rows::FAMILY_BYTES)',
         'rocksdb::properties::NUM_ENTRIES_ACTIVE_MEM_TABLE, rocksdb::properties::NUM_IMMUTABLE_MEM_TABLE,',
         'if store.db.property_int_value_cf(&cf, property).ok()? != Some(0) { return None; }',
         'if store.db.latest_sequence_number() != self.lease.borrow_dependent().sequence_number() { return None; }',
@@ -390,6 +403,82 @@ ADAPTERS = {
 # The native adapters provide the evidence for may_trim. Check the order
 # inside each adapter in addition to the regular call-site inventory.
 CHECKPOINT_STEPS = [
+    ('crates/mako-runtime/src/node.rs', (
+        'pub fn start_embedded(config: Config)',
+        'if embedded && sync && config.nodes == 1 && !config.migration && config.manager.is_none() && matches!(mode, crate::log::Mode::Local(_))',
+        'Open::Fresh(directory, _) => directory.enable_local_journal()',
+        'Open::Selected(data, plan) if plan.as_ref().is_none_or(|p| p.direct())',
+        'data.enable_local_journal()', 'log.recover_local(store, &node.network)?')),
+    ('crates/mako-runtime/src/node/group.rs', (
+        'Self::start_inner(members, journal, false)', 'Self::start_inner(members, journal, true)',
+        'if embedded && matches!(mode, Mode::Local(_)) && matches!(journal, JournalPlacement::Local)',
+        '&& checked.as_ref().is_none_or(|p| p.direct()) && sorted.values().all(|m| matches!(m.placement, StoragePlacement::Local))',
+        'directory.enable_local_journal()', 'data.enable_local_journal()')),
+    ('crates/raft-host/src/local.rs', (
+        'opened.log.journal.stream()', 'let mut deferred = false',
+        'if let Some(barrier) = direct.as_mut().and_then(|o| o.log.journal.local_wal())',
+        'if machine.bind_local_journal(Arc::new(move || live.sync_live()))?',
+        'wal = Some(barrier); deferred = true')),
+    ('crates/mako-rocksdb-store/src/local.rs', (
+        'pub fn bind_local_journal(', 'self.flush_families()?; state.barrier = Some(barrier)',
+        'pub fn flush_local(', 'state.drain(self)?; if retire { state.barrier = None; }')),
+    ('src/deptran/raft/store/src/journal.rs', (
+        'pub fn append_direct(', 'let defer = defer && hard.term == self.state.hard.term',
+        '&& hard.vote == self.state.hard.vote && self.state.hard.commit == self.view().last()',
+        'self.save(&mut record, CheckpointMarkers::default(), defer)',
+        'if defer { self.base.append_unforced(&ops) } else { self.base.persist(&ops) }')),
+    ('src/deptran/raft/store/src/rocks.rs', (
+        'if self.unforced_tail && self.db.property_int_value(rocksdb::properties::CUR_SIZE_ACTIVE_MEM_TABLE)',
+        'self.db.flush_wal(true).map_err(io::Error::other)?; self.unforced_tail = false; let mut options',
+        'options.set_wait(false); self.db.flush_opt(&options).map_err(io::Error::other)?',
+        'fn append_unforced(', 'self.check_rotation()?; if self.rotation.is_some() { return self.write(ops); }',
+        'self.db.write(Self::batch(ops)).map_err(io::Error::other)?; self.unforced_tail = true')),
+    ('crates/mako-rocksdb-store/src/local.rs', (
+        'if self.dirty {', 'let sync = self.barrier.as_ref()', 'sync()?',
+        'rows.flush_families()?', 'self.dirty = false')),
+    ('crates/mako-rocksdb-store/src/local.rs', (
+        'if state.barrier.is_none()', 'return rows.db.write_opt(batch, &rows.write)',
+        'if self.buffers.get_usage() >= Self::DRAIN', 'state.drain(rows)?',
+        'state.dirty = true', 'rows.db.write_without_wal(batch)')),
+    ('crates/mako-runtime/src/log.rs', (
+        'Self::Local(host) if local_transaction => host.propose_transaction(term, bytes)',
+        'Self::Local(host) => host.propose(term, bytes)', 'Self::Raft(host) => host.propose(term, bytes)',
+        'let local_transaction = sto_core::protocol::verified::recovery::local_transaction(',
+        'Operation::Record(record) => record.transaction().members.len(), Operation::Session(_) => 0',
+        'binding.host.propose(authority, command, local_transaction)')),
+    ('crates/mako-runtime/src/prepared.rs', (
+        'pub(crate) fn retry_restored(', 'engine.id == Some(id) && matches!(engine.phase, Phase::Preparing | Phase::Prepared) && !resolve_prepared(lane)',
+        'fn resolve_prepared(', 'if let Ok(Some(outcome)) = decision(&store, &engine.network, &transaction, true)',
+        'if engine.complete(&transaction, outcome).is_ok()', 'lane.finish_external(outcome)')),
+    ('crates/mako-runtime/src/receiver.rs', (
+        'let result = lane.engine_mut().restore(id)', 'if matches!(result, Ok(true)) { lane.seal_external()',
+        '!store.migration && store.log.sessions().is_none() && store.local.get().and_then(|log| log.local_host()).is_some_and(|host| host.raft().is_none())',
+        'restored = Some((id, std::time::Instant::now()))')),
+    ('crates/mako-runtime/src/prepared.rs', (
+        'pub(crate) fn recover_local(', 'participant.restore(transaction.id)?',
+        'let outcome = local_decision(store, transaction, true)?', 'participant.complete(transaction, outcome)?')),
+    ('crates/mako-runtime/src/log.rs', (
+        'self.local_host().filter(|h| h.unforced_writes())', 'for transaction in &unfinished',
+        'if host.status().log.due() { host.checkpoint().map_err(ownership::host_error)?; }',
+        'crate::prepared::recover_local(store, network.clone(), transaction)?',
+        'if !unfinished.is_empty() { host.sync_wal().map_err(ownership::host_error)?; }')),
+    ('crates/raft-host/src/local.rs', (
+        'if let Some(host) = self.raft() { return host.propose(expected_term, bytes); }',
+        'self.append(expected_term, encode_command(Some(&bytes)), transaction)')),
+    ('crates/raft-host/src/local.rs', (
+        'fn finish_local(&self)', 'self.cache.force()?; self.machine.flush_local(true)?')),
+    ('crates/raft-host/src/cache.rs', (
+        'let wanted = self.owner.applied.load(Ordering::Acquire)', 'let _forcing = self.forcing.lock()',
+        'if self.owner.synced.load(Ordering::Acquire) < wanted', 'wal.sync_live()?',
+        'self.owner.synced.fetch_max(applied, Ordering::Release)')),
+    ('crates/mako-rocksdb/src/runtime.rs', (
+        'client::resolve_transaction(network, store.clone(), id, TIMEOUT)',
+        'if previously_pending && outcome == Outcome::Commit { store.log.sync_wal()?; }',
+        'if result.is_ok() { self.0.session.acknowledge(id); }')),
+    ('crates/mako-rocksdb/src/runtime.rs', (
+        'let result = self.call(command).and_then(', 'if sync { self.shared.node.store.log.sync_wal()',
+        'self.shared.session.acknowledge(self.id)')),
+
     ('crates/mako-runtime/src/storage.rs', (
         'pub(crate) fn historical(&mut self)', 'self.permit.historical()',
         'if self.snapshot.is_none()', 'self.pin.take()')),
@@ -475,7 +564,7 @@ CHECKPOINT_STEPS = [
     ('crates/mako-runtime/src/log.rs', (
         'if let Some((id, time)) = vote', 'sto_rocksdb::history::above_cutoff(gate.closed, time)',
         'gate.pending.insert((self.incarnation, sequence), PendingCommand',
-        'binding.host.propose(authority, command)')),
+        'binding.host.propose(authority, command, local_transaction)')),
     ('crates/mako-runtime/src/history/shard.rs', (
         'protection.close_history(at)?', 'let id = self.history.0.lock().register(Pin',
         'protection.check()?', 'book.verify_remote(at, pin)?; if book.active_term(')),
@@ -564,9 +653,11 @@ CHECKPOINT_STEPS = [
         'self.barrier(true)?', 'self.read_selection(order)', 'self.base.get(base::KEY_SNAP)',
         'Ok(SelectedCheckpoint {')),
     ('crates/raft-host/src/local.rs', (
-        'let reservation = self.0.cache.reserve(command.capacity())?', 'let (result, raw) = disk.journal.append(Hard {',
+        'let reservation = self.0.cache.reserve(command.capacity())?', 'let defer = crate::retention::defer_sync(self.0.deferred, status.membership.unshared(self.0.config.node), transaction,)',
+        'let (result, raw) = disk.journal.append_direct(Hard {', '}, command, defer)',
         'let saved = match opened.checked.history.append(position, &raw)', 'status.committed = position',
-        'self.0.machine.apply_ordered(position, entry)', 'self.0.machine.applied_position()? == position',
+        'self.0.machine.apply_ordered(position, entry)', 'if self.0.deferred && !defer { self.0.machine.flush_local(false)',
+        'self.0.machine.applied_position()? == position',
         'status.applied = position', 'reservation.applied(position, raw, digest)', 'proposal.set(ProposalStatus::Applied)')),
     ('src/deptran/raft/store/src/journal.rs', (
         'let through = last.checked_sub(suffix.len() as u64)', 'self.view().entries(self.state.snap_index, through)?',
@@ -577,7 +668,8 @@ CHECKPOINT_STEPS = [
         'if !crate::retention::may_evict(slot.at.index, durable, applied)', 'let old = ring.ready.pop_front().unwrap()',
         'ring.payload -= old.raw.capacity()')),
     ('crates/raft-host/src/local.rs', (
-        'let policy = opened.checked.history.policy_change(self.config.group, cut.index)',
+        'if self.deferred { self.cache.force()?; }',
+        'let frozen = crate::snapshot::freeze(', 'let policy = opened.checked.history.policy_change(self.config.group, cut.index)',
         'disk.journal.persist_checkpoint(Record { snapshot: Some(SnapRef',
         '}, policy).inspect_err(fence)?',
         'let selected = disk.journal.checkpoint_barrier().inspect_err(fence)?',
@@ -1112,6 +1204,25 @@ CONTROLS = [
     ('checkpoint ignores row cut', 'recovery.rs', '    paused && row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', '    paused && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', 'recovery', 'checkpoint_ready'),
     ('checkpoint forgets prepared obligations', 'recovery.rs', '    paused && row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', '    paused && row_cut == applied && metadata_cut == applied\n}', 'recovery', 'checkpoint_ready'),
     ('checkpoint runs across publication', 'recovery.rs', '    paused && row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', '    row_cut == applied && metadata_cut == applied\n        && saved_prepares == required_prepares\n}', 'recovery', 'checkpoint_ready'),
+    ('shared voter defers journal sync', 'retention.rs', '    bound && unshared && transaction\n}',
+     '    bound && transaction\n}', 'retention', 'defer_sync'),
+    ('structural append defers journal sync', 'retention.rs', '    bound && unshared && transaction\n}',
+     '    bound && unshared\n}', 'retention', 'defer_sync'),
+    ('rows may exceed forced journal', 'retention.rs', '0 <= rows <= forced <= log.len() <= written',
+     '0 <= rows <= written, 0 <= forced <= log.len() <= written', 'retention', 'local_recovery'),
+    ('new WAL can survive a hole in the old one', 'retention.rs',
+     'new.len() > 0 ==> old_cut == old.len(),', 'old_cut <= old.len(),', 'retention', 'wal_rotation'),
+    ('one shard can apply beyond forced history', 'commit_history.rs',
+     '0 <= a_cut <= through, 0 <= b_cut <= through,',
+     '0 <= a_cut < states.len(), 0 <= b_cut <= through,', 'commit_history', 'independent_row_cuts'),
+    ('sync acknowledges beyond forced prefix', 'retention.rs', 'sync ==> acknowledged <= forced,',
+     'sync ==> acknowledged <= written,', 'retention', 'local_recovery'),
+    ('defer independent participant votes', 'recovery.rs', '    single_database && participants == 1\n}',
+     '    participants == 1\n}', 'recovery', 'local_transaction'),
+    ('defer settings without a transaction', 'recovery.rs', '    single_database && participants == 1\n}',
+     '    single_database && participants <= 1\n}', 'recovery', 'local_transaction'),
+    ('replicated acknowledgement can exceed durable commit', 'commit_history.rs',
+     'always_force ==> ack <= forced,', 'always_force ==> ack <= written,', 'commit_history', 'retained_ack'),
     ('checkpoint cuts beyond application', 'retention.rs',
      'same_prefix && base < cut && cut <= applied && applied <= committed',
      'same_prefix && base < cut && applied <= committed', 'retention', 'publish_cut'),

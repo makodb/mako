@@ -767,6 +767,20 @@ impl RunningNode {
             sto_rocksdb::Placement::Local,
             #[cfg(feature = "logging")]
             raft_host::JournalPlacement::Local,
+            #[cfg(feature = "logging")]
+            false,
+        )
+    }
+
+    /// The embedded API can request a disk barrier per transaction. Server
+    /// front ends keep their existing per-record durability contract.
+    #[cfg(feature = "logging")]
+    pub fn start_embedded(config: Config) -> Result<Self> {
+        Self::start_inner(
+            config,
+            sto_rocksdb::Placement::Local,
+            raft_host::JournalPlacement::Local,
+            true,
         )
     }
 
@@ -784,7 +798,7 @@ impl RunningNode {
     ) -> Result<Self> {
         let placement = application_placement(&config, application)?;
         let journal = journal_placement(&config, journal)?;
-        Self::start_inner(config, placement, journal)
+        Self::start_inner(config, placement, journal, false)
     }
 
     fn start_inner(
@@ -792,6 +806,7 @@ impl RunningNode {
         #[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
         placement: sto_rocksdb::Placement,
         #[cfg(feature = "logging")] journal: raft_host::JournalPlacement,
+        #[cfg(feature = "logging")] embedded: bool,
     ) -> Result<Self> {
         crate::manager::configure(&mut config)?;
         let schema = config.schema()?;
@@ -875,6 +890,23 @@ impl RunningNode {
             {
                 if plan.moves_singleton(cfg) {
                     manager.check_replica_move(config.owner)?;
+                }
+            }
+            let mut open = open;
+            // Independent shard journals cannot share a power-loss cut.
+            if embedded
+                && sync
+                && config.nodes == 1
+                && !config.migration
+                && config.manager.is_none()
+                && matches!(mode, crate::log::Mode::Local(_))
+            {
+                match &mut open {
+                    Open::Fresh(directory, _) => directory.enable_local_journal(),
+                    Open::Selected(data, plan) if plan.as_ref().is_none_or(|p| p.direct()) => {
+                        data.enable_local_journal()
+                    }
+                    _ => {}
                 }
             }
             let (db, binding) = open.database(
@@ -1062,6 +1094,7 @@ impl RunningNode {
                     .local
                     .set(log.clone())
                     .map_err(|_| Error::new(ErrorCode::Invalid, "duplicate singleton control"))?;
+                log.recover_local(store, &node.network)?;
             }
         }
         let network = &node.network;

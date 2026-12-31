@@ -47,6 +47,10 @@ impl Backend for Model {
     fn validate_write(&self, _: &WriteOptions) -> Result<()> {
         Ok(())
     }
+    fn sync_wal(&self) -> Result<()> {
+        self.state.lock().unwrap().calls.push("sync");
+        Ok(())
+    }
     fn begin(&self) -> Result<Box<dyn Session>> {
         self.start(false)
     }
@@ -211,6 +215,14 @@ impl Session for Attempt {
         }
         Ok(())
     }
+    fn commit_with_sync(self: Box<Self>, sync: bool) -> Result<()> {
+        let model = self.model.clone();
+        self.commit()?;
+        if sync {
+            model.sync_wal()?;
+        }
+        Ok(())
+    }
     fn rollback(self: Box<Self>) -> Result<()> {
         let mut state = self.model.state.lock().unwrap();
         state.calls.push("abort");
@@ -321,6 +333,32 @@ fn batch_cross_family_order_and_atomic_failure() {
     assert!(db.write(bad).is_err());
     assert_eq!(db.get(b"key").unwrap(), Some(b"last".to_vec()));
 }
+#[test]
+fn sync_option_is_captured_per_transaction_and_per_batch() {
+    let (model, db) = fixture();
+    db.put(b"default", b"v").unwrap();
+    let mut write = WriteOptions::default();
+    write.set_sync(true);
+    let tx = db.transaction_opt(&write, &Default::default());
+    write.set_sync(false);
+    tx.put(b"tx", b"v").unwrap();
+    tx.commit().unwrap();
+    db.delete_opt(b"default", &write).unwrap();
+    write.set_sync(true);
+    let mut batch = WriteBatch::default();
+    batch.put(b"first", b"one");
+    batch.put(b"second", b"two");
+    db.write_opt(batch, &write).unwrap();
+    db.write_opt(WriteBatch::default(), &write).unwrap();
+    assert_eq!(
+        model.state.lock().unwrap().calls,
+        [
+            "begin", "commit", "begin", "commit", "sync", "begin", "commit", "begin", "commit",
+            "sync", "sync"
+        ]
+    );
+}
+
 #[test]
 fn unsupported_options_fail_before_backend_and_survive_rollback() {
     let (model, db) = fixture();

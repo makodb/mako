@@ -1,8 +1,9 @@
 //! Storage boundary for the distributed STO protocol.
 //!
 //! Implementations own concurrency control and private transaction state. The
-//! caller locks every participant before validation, durably saves prepared
-//! intent, then installs only the authoritative decision. Log commitment is
+//! caller locks every participant before validation, logs prepared intent,
+//! then installs only the authoritative decision. Independent shards and
+//! replicas force each record before application. Log commitment is
 //! not permission to expose a Prepare's rows. A worker and every borrowed
 //! participant stay on their creating thread.
 #![forbid(unsafe_code)]
@@ -180,6 +181,16 @@ pub type HistoryMark = (MakoTimestamp, u64);
 pub type HistoryEvidence = (HistoryMark, Option<(u64, [u8; 32])>);
 
 pub trait PersistentApplication: Send + Sync {
+    /// Opt in only if all row publication paths can force this journal first.
+    fn bind_local_journal(
+        &self,
+        _barrier: Arc<dyn Fn() -> std::io::Result<()> + Send + Sync>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+    fn flush_local(&self, _retire: bool) -> Result<()> {
+        Err(Error::invalid("no local journal binding"))
+    }
     fn property_int_value(&self, _name: &str) -> Result<Option<u64>> {
         Err(Error::invalid("storage properties unavailable"))
     }

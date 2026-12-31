@@ -13,6 +13,15 @@ fn external(p: sto::Position) -> api::LogPosition {
     }
 }
 impl api::PersistentApplication for Application {
+    fn bind_local_journal(
+        &self,
+        barrier: Arc<dyn Fn() -> std::io::Result<()> + Send + Sync>,
+    ) -> api::Result<bool> {
+        self.0.bind_local_journal(barrier).map_err(error)
+    }
+    fn flush_local(&self, retire: bool) -> api::Result<()> {
+        self.0.flush_local(retire).map_err(error)
+    }
     fn property_int_value(&self, name: &str) -> api::Result<Option<u64>> {
         self.0.property_int_value(name).map_err(error)
     }

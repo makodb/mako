@@ -489,8 +489,10 @@ lib::retention::checkpoint_due
 lib::retention::checkpoint_preserves
 lib::retention::collapse
 lib::retention::covered_reply
+lib::retention::defer_sync
 lib::retention::discarded
 lib::retention::drain_count
+lib::retention::local_recovery
 lib::retention::may_evict
 lib::retention::may_trim
 lib::retention::preserves_recovery
@@ -499,6 +501,7 @@ lib::retention::replay
 lib::retention::replay_cached_suffix
 lib::retention::suffix_replay
 lib::retention::valid_span
+lib::retention::wal_rotation
 lib::send_capture::capture
 lib::send_capture::capture_meaning
 lib::send_capture::capture_refines

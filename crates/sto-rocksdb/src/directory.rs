@@ -142,6 +142,7 @@ pub struct Directory {
     pub(crate) creation: Option<Creation>,
     // A checked working reader can be handed to the writer under this lease.
     pub(crate) inspected: Option<Arc<RocksBlobs>>,
+    local_journal: bool,
 }
 
 // NFS requires a writable descriptor for an exclusive flock, even on an empty file.
@@ -208,6 +209,7 @@ pub(crate) fn lock(path: &Path, create: bool) -> Result<Directory> {
         lock,
         creation: None,
         inspected: None,
+        local_journal: false,
     })
 }
 
@@ -375,6 +377,12 @@ pub fn check_unpublished(
 }
 
 impl Directory {
+    /// Prepare the working generation for a possible direct journal binding.
+    /// The native writer stays synchronous until that binding succeeds.
+    pub fn enable_local_journal(&mut self) {
+        self.local_journal = true;
+    }
+
     /// Retain this very lease through all remaining sibling inspections and
     /// into the creation of the private generation.
     pub fn check_unpublished(
@@ -420,7 +428,14 @@ pub(crate) fn open(
         lock,
         creation,
         inspected,
+        local_journal,
     } = directory;
+    let writes = if local_journal && durable && distributed && matches!(placement, Placement::Local)
+    {
+        mako_rocksdb_store::Durability::Journal
+    } else {
+        durability(durable)
+    };
     let resuming = pending(&root)?;
     let record = if resuming {
         let layout = adoption_identity(group, durable, distributed, tables, placement)?;
@@ -469,12 +484,12 @@ pub(crate) fn open(
         };
         let rocks = Arc::new(match placement {
             Placement::Local if resuming => {
-                Store::open_existing_strict(&root.join(&name), durability(durable), block_layout)?
+                Store::open_existing_strict(&root.join(&name), writes, block_layout)?
             }
             Placement::Local => Store::from_native(Arc::new(RocksBlobs::reopen_working_rows::<crate::row::Collapsed>(
                 &path,
                 META,
-                durability(durable),
+                writes,
                 block_layout,
                 reader.as_deref().expect("local generation inspected"),
             )?))?,
@@ -611,7 +626,7 @@ pub(crate) fn open(
     let native = Arc::new(RocksBlobs::open_rows_with_filter::<crate::row::Collapsed>(
         &generation,
         META,
-        durability(durable),
+        writes,
         block_layout,
         true,
     )?);

@@ -282,6 +282,10 @@ pub struct Inspection {
 }
 
 impl Inspection {
+    pub fn enable_local_journal(&mut self) {
+        self.directory.enable_local_journal();
+    }
+
     pub fn bootstrap_pending(&self) -> Result<bool> {
         directory::pending(&self.directory.root)
     }

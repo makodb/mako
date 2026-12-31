@@ -1,4 +1,4 @@
-//! Shared local and replicated log format. A durable atomic batch saves entries,
+//! Shared local and replicated log format. One atomic WAL batch saves entries,
 //! hard state and sequence together. Authority is an exact, immutable identity;
 //! the ordering driver is independent of that immutable identity.
 use crate::{
@@ -327,6 +327,11 @@ impl Journal {
     pub fn pending_wal(&self) -> Option<crate::rocks::WalBarrier> {
         self.base.pending_wal()
     }
+    #[cfg(feature = "rocksdb")]
+    pub fn local_wal(&mut self) -> Option<crate::rocks::WalBarrier> {
+        self.streamed_last?;
+        self.base.local_wal()
+    }
 
     pub fn view(&self) -> View<'_> {
         View { state: &self.state, base: &*self.base, streamed_last: self.streamed_last }
@@ -356,7 +361,7 @@ impl Journal {
     }
 
     pub fn persist(&mut self, mut record: Record<Vec<u8>>) -> Result<(), String> {
-        self.save(&mut record, CheckpointMarkers::default())
+        self.save(&mut record, CheckpointMarkers::default(), false)
     }
 
     /// Replace the checkpoint marker in the selector's atomic batch.
@@ -367,24 +372,41 @@ impl Journal {
         if record.snapshot.is_none() {
             return Err("missing checkpoint selector".into());
         }
-        self.save(&mut record, markers)
+        self.save(&mut record, markers, false)
     }
 
     /// Return the very bytes that were persisted so the caller can pin them
     /// through application without duplicating the command.
     pub fn append(&mut self, hard: Hard, bytes: Vec<u8>) -> (Result<(), String>, Vec<u8>) {
+        self.append_direct(hard, bytes, false)
+    }
+
+    /// Only the append-only direct driver may defer the WAL sync. Structural
+    /// records including votes, snapshot selection and trim always use persist.
+    pub fn append_direct(
+        &mut self,
+        hard: Hard,
+        bytes: Vec<u8>,
+        defer: bool,
+    ) -> (Result<(), String>, Vec<u8>) {
         if self.streamed_last.is_none() || self.view().last().checked_add(1) != Some(hard.commit) {
             return (Err("invalid direct journal append".into()), bytes);
         }
+        // A disk barrier is mandatory for a new term, a vote or the
+        // commitment of any earlier pending entries, even on the direct path.
+        let defer = defer
+            && hard.term == self.state.hard.term
+            && hard.vote == self.state.hard.vote
+            && self.state.hard.commit == self.view().last();
         let mut record = Record {
             hard: Some(hard), replace_from: Some(hard.commit),
             entries: vec![(hard.term, bytes)], ..Record::default()
         };
-        let result = self.save(&mut record, CheckpointMarkers::default());
+        let result = self.save(&mut record, CheckpointMarkers::default(), defer);
         (result, record.entries.pop().expect("one direct entry").1)
     }
 
-    fn save(&mut self, record: &mut Record<Vec<u8>>, markers: CheckpointMarkers)
+    fn save(&mut self, record: &mut Record<Vec<u8>>, markers: CheckpointMarkers, defer: bool)
         -> Result<(), String>
     {
         if self.failed {
@@ -413,7 +435,12 @@ impl Journal {
             ops.push(Op::Put(descriptor_key(&key), vec![1]));
         }
         let order = record.snapshot.as_ref().map(|cut| checkpoint_order(&ops, cut)).transpose()?;
-        if let Err(error) = self.base.persist(&ops) {
+        let result = if defer {
+            self.base.append_unforced(&ops)
+        } else {
+            self.base.persist(&ops)
+        };
+        if let Err(error) = result {
             self.failed = true;
             return Err(error.to_string());
         }

@@ -325,7 +325,7 @@ impl DB {
                     && !config.replica_groups.contains_key(&owner)
             })
         {
-            return Err(Error::invalid("RocksDB API requires durable synchronous logging, raw tables including default, and complete peer routing"));
+            return Err(Error::invalid("RocksDB API requires a sync-capable journal, raw tables including default, and complete peer routing"));
         }
         let (owner, node) = NodeOwner::start(config.clone())?;
         Self::from_running(Owner::Standalone(owner), node, config, replica_peers)
@@ -520,7 +520,7 @@ impl NodeOwner {
         let published = status.clone();
         let thread = thread::Builder::new()
             .name("rocks-api-node".into())
-            .spawn(move || match RunningNode::start(config).map_err(convert) {
+            .spawn(move || match RunningNode::start_embedded(config).map_err(convert) {
                 Ok(node) => {
                     if ready
                         .send(Ok(mako_runtime::node::Handle::from(&node)))
@@ -759,7 +759,10 @@ impl Backend for Native {
     }
     fn validate_write(&self, _: &WriteOptions) -> Result<()> {
         Ok(())
-    } // All configured logs sync.
+    }
+    fn sync_wal(&self) -> Result<()> {
+        self.0.node.store.log.sync_wal().map_err(convert)
+    }
     fn begin(&self) -> Result<Box<dyn Session>> {
         self.start_session(Mode::Transaction)
     }
@@ -828,6 +831,15 @@ impl Backend for Native {
         } else {
             client::resolve_transaction(network, store.clone(), id, TIMEOUT)
         }
+        .and_then(|outcome| {
+            // A lost reply can also lose the per-call sync request. This is
+            // the first confirmation of that commit. Keep the lane fenced
+            // through the barrier, including on a retry after a sync error.
+            if previously_pending && outcome == Outcome::Commit {
+                store.log.sync_wal()?;
+            }
+            Ok(outcome)
+        })
         .map_err(unresolved);
         // Asking about an unseen number is not evidence that this lane
         // has sent a commit. A real lost reply still fences its own lane.
@@ -979,8 +991,18 @@ impl NativeSession {
         )
         .with_transaction(self.id)
     }
-    fn finish(&mut self, command: Command) -> Result<()> {
-        let result = self.call(command).map(|_| ());
+    fn finish(&mut self, command: Command, sync: bool) -> Result<()> {
+        // The completed transaction is in the ordered journal. Share one
+        // barrier with overlapping callers before freeing its session lane.
+        let result = self.call(command).and_then(|_| {
+            if sync {
+                self.shared.node.store.log.sync_wal().map_err(|error| {
+                    Error::new(ErrorKind::UnknownCommit, error.to_string())
+                        .with_transaction(self.id)
+                })?;
+            }
+            Ok(())
+        });
         if let Some(thread) = self.thread.take() {
             // On a timeout, dropping the sender asks the worker to abort.
             // It owns the read slot through cleanup, even after we return.
@@ -1066,20 +1088,23 @@ impl Session for NativeSession {
             _ => unreachable!(),
         }
     }
-    fn commit(mut self: Box<Self>) -> Result<()> {
+    fn commit(self: Box<Self>) -> Result<()> {
+        self.commit_with_sync(false)
+    }
+    fn commit_with_sync(mut self: Box<Self>, sync: bool) -> Result<()> {
         self.finish(Command::Commit {
             #[cfg(test)]
             drop_reply: DROP_COMMIT_REPLY.replace(false),
-        })
+        }, sync)
     }
     fn rollback(mut self: Box<Self>) -> Result<()> {
-        self.finish(Command::Abort)
+        self.finish(Command::Abort, false)
     }
 }
 impl Drop for NativeSession {
     fn drop(&mut self) {
         if self.thread.is_some() {
-            let _ = self.finish(Command::Abort);
+            let _ = self.finish(Command::Abort, false);
         }
     }
 }
@@ -1511,6 +1536,17 @@ mod tests {
         assert_eq!(db.resolve(id).unwrap_err().kind(), ErrorKind::OldNumber);
         assert_eq!(db.resolve(pending).unwrap(), Outcome::Commit);
         assert_eq!(db.get(b"second").unwrap(), Some(b"recover".to_vec()));
+        let mut write = WriteOptions::default();
+        write.set_sync(true);
+        let tx = db.transaction_opt(&write, &Default::default());
+        tx.put(b"forced", b"lost").unwrap();
+        let forced = tx.transaction_id().unwrap();
+        DROP_COMMIT_REPLY.set(true);
+        assert_eq!(tx.commit().unwrap_err().kind(), ErrorKind::UnknownCommit);
+        assert_eq!(db.pending_transactions(), [forced]);
+        assert_eq!(db.resolve(forced).unwrap(), Outcome::Commit);
+        assert!(db.pending_transactions().is_empty());
+        assert_eq!(db.get(b"forced").unwrap(), Some(b"lost".to_vec()));
         drop(db);
         // Share the single fault hook with the other lost replies above.
         // Group lookups normally preflight the registration before taking a

@@ -1,8 +1,9 @@
 //! Storage effects decided by an external distributed transaction protocol.
 //!
 //! Native conflict generations and distributed logical times are independent.
-//! Rows, tombstones, protocol metadata and the applied log prefix share one WAL
-//! batch. The caller owns decision authority; this module never revalidates it.
+//! Rows, tombstones, protocol metadata and the applied log prefix share one
+//! atomic batch. A bound local journal must cover it before a row flush.
+//! The caller owns decision authority.
 use crate::database::*;
 use crate::history::stamp;
 use crate::history_core::{self, Install};
@@ -102,6 +103,21 @@ pub(crate) fn has_rows(rocks: &crate::layout::Store) -> Result<bool> {
 }
 
 impl Database {
+    pub fn bind_local_journal(
+        &self,
+        barrier: std::sync::Arc<dyn Fn() -> std::io::Result<()> + Send + Sync>,
+    ) -> Result<bool> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        Ok(self.rocks().native.bind_local_journal(barrier)?)
+    }
+
+    pub fn flush_local(&self, retire: bool) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        Ok(self.rocks().native.flush_local(retire)?)
+    }
+
     /// Identity of adopted initial data, retained through updates/checkpoints.
     /// Empty newly created databases use the ordinary empty Raft baseline.
     pub fn initial_state_id(&self) -> Result<[u8; 32]> {

@@ -312,7 +312,7 @@ fn durable_decision_without_registration_is_corruption_only_on_replay() {
         // Bypass preflight to put the impossible transition on the real log.
         let proposal = binding
             .host
-            .propose(1, wire::encode(&command).unwrap())
+            .propose(1, wire::encode(&command).unwrap(), false)
             .unwrap();
         assert!(matches!(
             proposal.status(),

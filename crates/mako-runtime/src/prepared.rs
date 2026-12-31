@@ -745,18 +745,53 @@ pub(crate) fn resolve_idle(lane: &mut Lane<NativeEngine>) {
     if !matches!(engine.phase, Phase::Preparing | Phase::Prepared) {
         return;
     }
+    resolve_prepared(lane);
+}
+
+/// Only the restored vote can retry without waiting for an idle lease.
+/// A lane that has moved on to a new attempt must keep its usual timeout.
+#[cfg(feature = "logging")]
+pub(crate) fn retry_restored(lane: &mut Lane<NativeEngine>, id: TransactionId) -> bool {
+    let engine = lane.engine();
+    engine.id == Some(id)
+        && matches!(engine.phase, Phase::Preparing | Phase::Prepared)
+        && !resolve_prepared(lane)
+}
+
+fn resolve_prepared(lane: &mut Lane<NativeEngine>) -> bool {
+    let engine = lane.engine_mut();
     engine.last_progress = Instant::now();
     let Some(transaction) = engine.transaction.clone() else {
-        return;
+        return false;
     };
     let Ok(store) = engine.store() else {
-        return;
+        return false;
     };
     if let Ok(Some(outcome)) = decision(&store, &engine.network, &transaction, true) {
         if engine.complete(&transaction, outcome).is_ok() {
             lane.finish_external(outcome);
+            return true;
         }
     }
+    false
+}
+
+/// No participant worker or foreground request has started yet. A power
+/// cut can leave even an acknowledged direct transaction between records.
+/// Recover its locks, preserve an existing decision (or CAS Pending to Abort)
+/// and publish its effects through the normal participant completion path.
+#[cfg(feature = "logging")]
+pub(crate) fn recover_local(
+    store: &Arc<Store>,
+    network: Arc<Network>,
+    transaction: &Transaction,
+) -> Result<()> {
+    let mut participant = NativeEngine::new(store, network)?;
+    participant.restore(transaction.id)?;
+    let outcome = local_decision(store, transaction, true)?
+        .ok_or_else(|| Error::new(ErrorCode::Unknown, "missing recovery decision"))?;
+    participant.complete(transaction, outcome)?;
+    Ok(())
 }
 
 /// Only the coordinator's authoritative journal may turn Pending into Abort.

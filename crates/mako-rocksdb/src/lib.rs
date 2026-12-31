@@ -3,7 +3,7 @@
 //! `masstree-engine` for the optional Masstree transaction adapter.
 //!
 //! Ordinary reads are OCC dependencies. DB point reads certify them without
-//! saving a result. Writes and explicit transaction commits use durable 2PC,
+//! saving a result. Writes and explicit transaction commits use logged 2PC,
 //! even for an explicit transaction that only read. Snapshots select versions at a
 //! retained HLC, pinning each logged shard touched. Unmanaged seeds must use
 //! Mako's timestamped row format.
@@ -12,8 +12,11 @@
 //! transactions and drop snapshots, iterators and all database handles first.
 //! Calling `std::process::exit` with a live database can run native exit handlers
 //! while RocksDB background threads still use shared state.
-//! After an abrupt exit, Mako recovers acknowledged writes from the synced
-//! log and checkpoints, just as it does after a process kill.
+//! A process kill preserves every acknowledged write. By default a local
+//! database writes its journal to the OS before replying. Power or kernel
+//! failure can lose a suffix of recent transactions. Use
+//! [`WriteOptions::set_sync`] to force this write and all its predecessors
+//! to disk. Replicated groups and independent shards always force.
 #![forbid(unsafe_code)]
 
 pub mod backend;
@@ -682,7 +685,11 @@ impl Transaction<'_> {
                 Err(cleanup) => Err(cleanup),
             }
         } else {
-            state.session.take().map_or(Ok(()), |s| s.commit())
+            match state.session.take() {
+                Some(session) => session.commit_with_sync(state.options.sync),
+                None if state.options.sync => self.db.backend.sync_wal(),
+                None => Ok(()),
+            }
         };
         self.db.remember(&result);
         result

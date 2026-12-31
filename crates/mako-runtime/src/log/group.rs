@@ -48,6 +48,29 @@ struct Machine {
 }
 
 impl StateMachine for Machine {
+    fn bind_local_journal(
+        &self,
+        sync: raft_host::SyncJournal,
+    ) -> std::result::Result<bool, HostError> {
+        let mut bound = None;
+        for state in self.states.values() {
+            let current = state.bind_local_journal(sync.clone())?;
+            if bound.replace(current).is_some_and(|old| old != current) {
+                return Err(HostError::Storage(
+                    "inconsistent group journal binding".into(),
+                ));
+            }
+        }
+        Ok(bound == Some(true))
+    }
+
+    fn flush_local(&self, retire: bool) -> std::result::Result<(), HostError> {
+        for state in self.states.values() {
+            state.flush_local(retire)?;
+        }
+        Ok(())
+    }
+
     fn complete_bootstrap(&self, journal: [u8; 32]) -> std::result::Result<(), HostError> {
         let (mut publication, ids) = self
             .publication
@@ -488,6 +511,9 @@ pub(crate) fn start(
     }).and_then(|()| {
         // Driver::start seals every member and publishes GROUP before
         // any expiry work can acquire a binding to the shared journal.
+        for app in applications.values() {
+            app.log.recover_local(&app.handle.store, &app.handle.network)?;
+        }
         let timer = session::Timer::start(applications.values().map(|app| &app.handle.store.log))?;
         for app in applications.values() {
             let binding = app.log.binding.get().expect("all group members bound");

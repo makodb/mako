@@ -292,7 +292,7 @@ impl<C: Into<Mode>> Log<C> {
             gate.history_pending = Some(term);
             command
         };
-        let proposal = binding.host.propose(term, bytes).map_err(|e| {
+        let proposal = binding.host.propose(term, bytes, false).map_err(|e| {
             if !matches!(e, raft_host::AdmissionError::Unknown) {
                 state.gate.lock().history_pending = None;
             }

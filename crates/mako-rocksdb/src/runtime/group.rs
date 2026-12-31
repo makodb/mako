@@ -125,7 +125,8 @@ impl DatabaseGroup {
     pub fn open(group: GroupOptions, applications: Vec<ApplicationOptions>) -> Result<Self> {
         let members = group.members(applications)?;
         let configs: Vec<_> = members.iter().map(|m| (m.id, m.config.clone())).collect();
-        let owner = Arc::new(RunningGroup::start(members, group.journal).map_err(convert)?);
+        let owner =
+            Arc::new(RunningGroup::start_embedded(members, group.journal).map_err(convert)?);
         // A local group has one direct writer and no ReplicaConfig.
         if group.replication.is_none() && group.promotion != crate::PromotionLimits::default() {
             owner

@@ -406,6 +406,98 @@ pub proof fn terminal_decision_survives(states: Seq<State>, events: Seq<Event>, 
     }
 }
 
+/// The OS preserves every append across a process stop. At a machine
+/// stop every replicated or explicitly forced acknowledgement is covered
+/// by a completed disk barrier, including all its predecessors.
+pub proof fn retained_ack(
+    prior: int, ack: int, forced: int, surviving: int, written: int,
+    always_force: bool, sync: bool, process_stop: bool,
+)
+    requires
+        0 <= prior <= ack <= written, 0 <= forced <= surviving <= written,
+        always_force ==> ack <= forced,
+        sync ==> ack <= forced,
+        process_stop ==> surviving == written,
+    ensures
+        (always_force || sync || process_stop || ack <= forced) ==> ack <= surviving,
+        (always_force || sync || process_stop) ==> prior <= surviving,
+{}
+
+/// A local machine loss selects a prefix of complete journal events,
+/// possibly between Prepare, Decide and Complete. A barrier covers the
+/// entire earlier history. A process stop or replicated journal preserves
+/// every acknowledged event. Here recovery starts at the actual row cut,
+/// never at the previous in-memory application watermark.
+pub proof fn recover_acknowledged_prefix(
+    states: Seq<State>, events: Seq<Event>, replayed: Seq<State>,
+    rows: int, forced: int, surviving: int, ack: int, always_force: bool, sync: bool, process_stop: bool,
+)
+    requires
+        history(states, events),
+        0 <= rows <= forced <= surviving < states.len(),
+        0 <= ack < states.len(), states[ack].acknowledged,
+        (always_force || sync) ==> ack <= forced,
+        process_stop ==> surviving == states.len() - 1,
+        replayed.len() == surviving - rows + 1,
+        replayed[0] == states[rows],
+        forall|i: int| 0 <= i < replayed.len() - 1 ==>
+            step(#[trigger] replayed[i], replayed[i + 1], events[rows + i]),
+    ensures ({
+        let end = replayed[surviving - rows];
+        end == states[surviving] && inv(end)
+        && ((always_force || sync || process_stop || ack <= forced) ==>
+            (ack <= surviving && end.journals[0].decision == states[ack].journals[0].decision))
+        && (end.effects[0].len() == 1 ==>
+            (end.journals[0].decision == super::two_phase::Decision::Commit
+                && end.effects[0][0] == end.intents[0]->Some_0))
+    }),
+{
+    retained_ack(0, ack, forced, surviving, states.len() - 1, always_force, sync, process_stop);
+    replay_matches_committed_history(states, events, rows, replayed, surviving - rows);
+    history_invariant(states, events, ack);
+    atomic_outcomes_and_exact_effects(states, events, surviving, 0, 0);
+    if ack <= surviving {
+        terminal_decision_survives(states, events, ack, surviving);
+    }
+}
+
+/// Independent shard journals force every decision before participants
+/// install it. The two durable row images can lag the forced history by
+/// different amounts. Neither can disagree with its terminal decision.
+pub proof fn independent_row_cuts(
+    states: Seq<State>, events: Seq<Event>, through: int,
+    a: int, a_cut: int, b: int, b_cut: int,
+)
+    requires
+        history(states, events), 0 <= through < states.len(),
+        0 <= a_cut <= through, 0 <= b_cut <= through,
+        0 <= a < states[a_cut].journals.len(), 0 <= b < states[b_cut].journals.len(),
+    ensures ({
+        let decision = states[through].journals[0].decision;
+        let left = states[a_cut].journals[a].outcome;
+        let right = states[b_cut].journals[b].outcome;
+        let pending = super::two_phase::Decision::Pending;
+        (left != pending ==> left == decision)
+        && (right != pending ==> right == decision)
+        && (left != pending && right != pending ==> left == right)
+        && (states[a_cut].effects[a].len() > 0 || states[b_cut].effects[b].len() > 0
+            ==> decision == super::two_phase::Decision::Commit && all_prepared(states[through]))
+    }),
+{
+    assert(a_cut <= through && b_cut <= through);
+    history_invariant(states, events, through);
+    history_invariant(states, events, a_cut);
+    history_invariant(states, events, b_cut);
+    assert(j::wf(states[a_cut].journals[a]));
+    assert(j::wf(states[b_cut].journals[b]));
+    if states[a_cut].journals[0].decision != super::two_phase::Decision::Pending {
+        terminal_decision_survives(states, events, a_cut, through);
+    }
+    if states[b_cut].journals[0].decision != super::two_phase::Decision::Pending {
+        terminal_decision_survives(states, events, b_cut, through);
+    }
+}
+
 /// Trimming any prefix through the published checkpoint is safe for this
 /// transaction if the complete suffix remains. Publication atomicity must leave
 /// either the old checkpoint with its suffix or this new checkpoint with its
