@@ -432,9 +432,7 @@ impl Inspection {
                     // Never open this generation for writing or remove its
                     // fence. Exclude its writer while taking the private copy
                     // and keep both leases through the replacement rename.
-                    let lease =
-                        fs::File::open(path.with_extension("lease")).map_err(Error::required)?;
-                    lease.try_lock().map_err(std::io::Error::from)?;
+                    let lease = directory::lock_generation(&path)?;
                     let fence = fs::symlink_metadata(path.with_extension("dirty"))
                         .map_err(Error::required)?;
                     if !fence.is_file() || fence.len() != 0 {

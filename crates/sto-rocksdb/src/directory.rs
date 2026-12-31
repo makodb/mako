@@ -144,14 +144,19 @@ pub struct Directory {
     pub(crate) inspected: Option<Arc<RocksBlobs>>,
 }
 
+// NFS requires a writable descriptor for an exclusive flock, even on an empty file.
+fn open_lock_file(path: &Path) -> std::io::Result<File> {
+    File::options().read(true).write(true).open(path)
+}
+
 /// Backups can omit the empty controller LOCK. Restoring just that file
 /// before inspection is allowed. Never truncate an existing lock, follow a
 /// dangling link to create its target, or create the parent on reopen.
 pub fn lock_controller(root: &Path) -> Result<File> {
     let path = root.join("LOCK");
-    let file = match File::open(&path) {
+    let file = match open_lock_file(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => match File::create_new(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => File::open(path)?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => open_lock_file(&path)?,
             result => result?,
         },
         result => result?,
@@ -784,6 +789,13 @@ impl Directory {
     }
 }
 
+#[cfg(feature = "s3-sim")]
+pub(crate) fn lock_generation(path: &Path) -> Result<File> {
+    let file = open_lock_file(&path.with_extension("lease")).map_err(Error::required)?;
+    file.try_lock().map_err(std::io::Error::from)?;
+    Ok(file)
+}
+
 /// Exclusive access to the dirty generation selected by a group member.
 /// The caller keeps the group directory and its journal locked during replay.
 #[cfg(feature = "s3-sim")]
@@ -798,15 +810,6 @@ pub struct DirtyGeneration {
 impl DirtyGeneration {
     /// Check the local fences without attempting to open the dirty database.
     pub fn lock(public: &Path, base: &crate::Simulator) -> Result<Option<Self>> {
-        fn lock_existing(path: PathBuf) -> Result<File> {
-            let file = File::options()
-                .read(true)
-                .write(true)
-                .open(path)
-                .map_err(Error::required)?;
-            file.try_lock().map_err(std::io::Error::from)?;
-            Ok(file)
-        }
         let public = std::path::absolute(public)?;
         let root = control_path(&public);
         let controller = lock_controller(&root)?;
@@ -818,7 +821,7 @@ impl DirtyGeneration {
             return Err(Error::Corruption("invalid cloud generation".into()));
         }
         let path = root.join(&name);
-        let lease = lock_existing(path.with_extension("lease"))?;
+        let lease = lock_generation(&path)?;
         let scope = base.child(&name).map_err(Error::Corruption)?;
         if path.with_extension("retired").try_exists()?
             || fs::read_to_string(path.with_extension("location")).map_err(Error::required)?
@@ -893,6 +896,12 @@ fn publish_import(
     publish(&root, public, &next)
 }
 
+#[cfg(test)]
+fn assert_read_write(file: &File) {
+    use rustix::fs::{fcntl_getfl, OFlags};
+    assert_eq!(fcntl_getfl(file).unwrap() & OFlags::ACCMODE, OFlags::RDWR);
+}
+
 #[cfg(all(test, feature = "s3-sim"))]
 #[test]
 fn dirty_generation_requires_both_locks_and_matching_scope() {
@@ -926,8 +935,16 @@ fn dirty_generation_requires_both_locks_and_matching_scope() {
     File::create_new(path.with_extension("dirty")).unwrap();
     assert!(DirtyGeneration::lock(&public, &base.child("other").unwrap()).is_err());
     let guard = lock().unwrap().unwrap();
-    assert!(controller.try_lock().is_err());
-    assert!(lease.try_lock().is_err());
+    assert_read_write(&guard._controller);
+    assert_read_write(&guard._lease);
+    assert!(matches!(
+        controller.try_lock(),
+        Err(fs::TryLockError::WouldBlock)
+    ));
+    assert!(matches!(
+        lease.try_lock(),
+        Err(fs::TryLockError::WouldBlock)
+    ));
     assert!(guard.replace(dir.path(), Default::default()).is_err());
     assert_eq!(selector(&root).unwrap(), name);
     assert!(path.with_extension("dirty").is_file());
@@ -940,6 +957,32 @@ fn dirty_generation_requires_both_locks_and_matching_scope() {
 mod startup_tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn controller_lock_is_read_write_on_creation_and_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("LOCK");
+        assert_read_write(&lock_controller(root).unwrap());
+        fs::write(&path, b"preserve").unwrap();
+        let held = lock_controller(root).unwrap();
+        assert_read_write(&held);
+        assert!(matches!(lock_controller(root), Err(Error::Busy(_))));
+        assert_eq!(fs::read(path).unwrap(), b"preserve");
+    }
+
+    #[test]
+    fn controller_lock_never_creates_a_parent_or_dangling_link_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        assert!(lock_controller(&missing).is_err());
+        assert!(!missing.exists());
+        let lock = dir.path().join("LOCK");
+        symlink(&missing, &lock).unwrap();
+        assert!(lock_controller(dir.path()).is_err());
+        assert_eq!(fs::read_link(lock).unwrap(), missing);
+        assert!(!missing.exists());
+    }
 
     #[test]
     fn controller_iteration_reports_the_original_error() {

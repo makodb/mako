@@ -131,6 +131,13 @@ fn data(root: &Path) -> PathBuf {
 fn log(root: &Path) -> PathBuf {
     root.join("data.mako/node/log")
 }
+fn open_lock(path: impl AsRef<Path>) -> fs::File {
+    fs::File::options()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap()
+}
 fn create(root: &Path, value: Option<&[u8]>) {
     let db = DB::open_default(data(root)).unwrap();
     if let Some(v) = value {
@@ -294,7 +301,10 @@ fn a_stopped_backup_can_omit_only_the_empty_controller_lock_on_reopen() {
     {
         let db = DB::open_default(data(&restored)).unwrap();
         assert_eq!(db.get(b"shared").unwrap().unwrap(), b"saved");
-        assert!(fs::File::open(&lock).unwrap().try_lock().is_err());
+        assert!(matches!(
+            open_lock(&lock).try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
     }
     assert!(fs::read(&lock).unwrap().is_empty());
     create(&other, Some(b"foreign"));
@@ -352,7 +362,11 @@ fn journal_link_honors_the_target_lease_even_in_a_backup_without_a_lock_file() {
     symlink(log(&b), log(&a)).unwrap();
     let lease = log(&b).with_file_name(".log.lock");
     for path in [&lease, &log(&b)] {
-        let lock = fs::File::open(path).unwrap();
+        let lock = if path == &lease {
+            open_lock(path)
+        } else {
+            fs::File::open(path).unwrap()
+        };
         lock.try_lock().unwrap();
         refused(&dir, ErrorKind::Busy, "log directory is locked", || {
             DB::open_default(data(&a))
@@ -372,7 +386,7 @@ fn controller_busy_read_error_and_invalid_selector_are_distinct() {
     let root = dir.0.join("db");
     create(&root, Some(b"saved"));
     let control = root.join("data.mako");
-    let lease = fs::File::open(control.join("LOCK")).unwrap();
+    let lease = open_lock(control.join("LOCK"));
     lease.try_lock().unwrap();
     let busy = unchanged(&dir, || DB::open_default(data(&root)));
     assert_eq!(busy.kind(), ErrorKind::Busy, "{busy}");
@@ -1072,7 +1086,7 @@ fn group_and_offline_inspection_preserve_lock_and_selector_errors() {
     let root = dir.0.join("group");
     drop(group(&root, true).unwrap());
     let member = root.join("databases/33.mako");
-    let lease = fs::File::open(member.join("LOCK")).unwrap();
+    let lease = open_lock(member.join("LOCK"));
     lease.try_lock().unwrap();
     let busy = unchanged(&dir, || group(&root, false));
     assert_eq!(busy.kind(), ErrorKind::Busy, "{busy}");
@@ -1089,7 +1103,7 @@ fn group_and_offline_inspection_preserve_lock_and_selector_errors() {
     create(&source, Some(b"saved"));
     checkpoint(&source);
     let cfg = config(&source);
-    let lease = fs::File::open(source.join("data.mako/LOCK")).unwrap();
+    let lease = open_lock(source.join("data.mako/LOCK"));
     lease.try_lock().unwrap();
     let busy = unchanged(&dir, || recovery_identity(&cfg));
     assert_eq!(busy.code, ErrorCode::Busy, "{busy}");

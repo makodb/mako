@@ -352,23 +352,23 @@ controls separately from active HLC controls.
 <!-- component-inventory:start -->
 
 Counted 43 accounting units across 4,837 owned source files:
-**888,699 nonblank lines**
-and 959,880 physical lines including blanks. Excluded
+**888,837 nonblank lines**
+and 960,030 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `historical-models` | 12,119 | 0 | 0 | 10,787 | 1,332 | 0 | 0 / 0 | 0 |
 | `mako-history` | 4,856 | 3,549 | 1,307 | 0 | 0 | 0 | 0 / 0 | 80 |
-| `mako-mongodb` | 197,965 | 179,267 | 18,458 | 0 | 240 | 0 | 6 / 0 | 1,131 |
+| `mako-mongodb` | 197,969 | 179,267 | 18,462 | 0 | 240 | 0 | 6 / 0 | 1,131 |
 | `mako-mongodb-calendar` | 1,417 | 1,369 | 0 | 0 | 48 | 0 | 0 / 1 | 29 |
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 17,851 | 3,671 | 14,151 | 0 | 29 | 0 | 3 / 0 | 196 |
+| `mako-rocksdb` | 17,865 | 3,671 | 14,165 | 0 | 29 | 0 | 3 / 0 | 196 |
 | `mako-rocksdb-cloud` | 1,932 | 979 | 649 | 0 | 304 | 0 | 0 / 2 | 14 |
-| `mako-rocksdb-store` | 3,161 | 2,145 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
-| `mako-runtime` | 51,650 | 28,141 | 22,917 | 0 | 592 | 0 | 9 / 2 | 410 |
+| `mako-rocksdb-store` | 3,184 | 2,168 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
+| `mako-runtime` | 51,654 | 28,141 | 22,921 | 0 | 592 | 0 | 9 / 2 | 410 |
 | `mako-sharding` | 31,859 | 16,119 | 2,587 | 13,047 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
@@ -387,7 +387,7 @@ and 959,880 physical lines including blanks. Excluded
 | `raft-core` | 17,496 | 10,330 | 1,170 | 5,996 | 0 | 0 | 0 / 2 | 523 |
 | `raft-host` | 18,691 | 12,590 | 5,328 | 773 | 0 | 0 | 3 / 2 | 246 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 6,074 | 4,542 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
+| `raft-store` | 6,131 | 4,599 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
 | `repository-tooling` | 24,488 | 0 | 2,175 | 0 | 22,313 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
@@ -398,10 +398,10 @@ and 959,880 physical lines including blanks. Excluded
 | `sto-core` | 40,688 | 25,655 | 12,834 | 1,294 | 905 | 0 | 0 / 9 | 932 |
 | `sto-masstree` | 5,970 | 2,572 | 3,081 | 0 | 317 | 0 | 2 / 1 | 115 |
 | `sto-masstree-api` | 2,054 | 1,130 | 913 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 12,422 | 7,897 | 3,804 | 721 | 0 | 0 | 2 / 3 | 296 |
+| `sto-rocksdb` | 12,458 | 7,933 | 3,804 | 721 | 0 | 0 | 2 / 3 | 296 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **888,699** | **369,261** | **345,021** | **51,365** | **122,936** | **116** | | |
+| **Total** | **888,837** | **369,377** | **345,043** | **51,365** | **122,936** | **116** | | |
 
 #### Declared local production dependencies
 

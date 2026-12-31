@@ -110,6 +110,31 @@ impl Lease {
 }
 
 #[test]
+fn writer_lease_is_read_write_on_creation_and_reopen() {
+    use std::os::fd::AsRawFd;
+
+    let root = std::env::temp_dir().join(format!("mako-lease-{}", std::process::id()));
+    let path = root.join("generation");
+    let scope = Simulator::new(1, "test", "lease").unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&path).unwrap();
+    File::create_new(path.join("CURRENT")).unwrap();
+    File::create_new(path.join("IDENTITY")).unwrap();
+    // Keep the adapter audit's direct call unique to production.
+    let acquire = Lease::acquire;
+    for fresh in [true, false] {
+        let lease = acquire(&path, &scope, fresh, "meta").unwrap();
+        let fd = lease._lock.as_raw_fd();
+        let info = fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).unwrap();
+        let flags = info.lines().find_map(|s| s.strip_prefix("flags:")).unwrap();
+        // Linux O_ACCMODE is 3 and O_RDWR is 2.
+        assert_eq!(u32::from_str_radix(flags.trim(), 8).unwrap() & 3, 2);
+        lease.failed.store(false, Ordering::Release);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn dirty_marker_creation_error_allows_retry_and_preserves_an_existing_fence() {
     let parent = std::env::temp_dir().join(format!("mako-dirty-{}", std::process::id()));
     let path = parent.join("generation.dirty");

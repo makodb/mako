@@ -27,16 +27,23 @@ fn lock(path: &Path, new: bool) -> io::Result<File> {
         .file_name()
         .ok_or_else(|| invalid("journal needs a name"))?;
     let lease = path.with_file_name(format!(".{}.lock", name.to_string_lossy()));
+    // Exclusive flock needs write access on NFS. Only create a new sidecar
+    // with create_new so a dangling link cannot create its target.
+    let open_existing = || File::options().read(true).write(true).open(&lease);
     let file = if new {
-        File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(lease)?
+        match File::create_new(&lease) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => open_existing()?,
+            other => other?,
+        }
     } else {
-        match File::open(lease) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => File::open(path)?,
+        match open_existing() {
+            // Use the directory only for an omitted sidecar. A dangling
+            // link must fail before we can switch lock identities.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match lease.symlink_metadata() {
+                Err(missing) if missing.kind() == io::ErrorKind::NotFound => File::open(path)?,
+                Err(error) => return Err(error),
+                Ok(_) => return Err(e),
+            },
             other => other?,
         }
     };
@@ -45,6 +52,61 @@ fn lock(path: &Path, new: bool) -> io::Result<File> {
         io::Error::new(e.kind(), format!("log directory is locked: {e}"))
     })?;
     Ok(file)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn exclusive_file_locks_are_read_write() {
+    use crate::{RealFs, StoreFs};
+    use std::os::fd::AsRawFd;
+
+    fn check(file: &File) {
+        let info = fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd())).unwrap();
+        let flags = info.lines().find_map(|s| s.strip_prefix("flags:")).unwrap();
+        let flags = i32::from_str_radix(flags.trim(), 8).unwrap();
+        assert_eq!(flags & libc::O_ACCMODE, libc::O_RDWR);
+    }
+
+    let root = std::env::temp_dir().join(format!("raft-lock-{}", std::process::id()));
+    let journal = root.join("log");
+    let lease = root.join(".log.lock");
+    fs::create_dir(&root).unwrap();
+    check(&lock(&journal, true).unwrap());
+    fs::write(&lease, b"preserve").unwrap();
+    check(&lock(&journal, true).unwrap());
+    fs::create_dir(&journal).unwrap();
+    check(&lock(&journal, false).unwrap());
+    assert_eq!(fs::read(&lease).unwrap(), b"preserve");
+    fs::remove_file(&lease).unwrap();
+    assert!(lock(&journal, false).unwrap().metadata().unwrap().is_dir());
+    assert!(!lease.exists());
+
+    let wal_lock = root.join("LOCK");
+    let disk = RealFs::new();
+    assert!(disk.lock(&wal_lock).is_err());
+    assert!(!wal_lock.exists());
+    fs::write(&wal_lock, b"preserve").unwrap();
+    let held = disk.lock(&wal_lock).unwrap();
+    check(held.downcast_ref::<File>().unwrap());
+    assert_eq!(fs::read(&wal_lock).unwrap(), b"preserve");
+    drop(held);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn journal_lock_does_not_create_a_dangling_link_target() {
+    let root = std::env::temp_dir().join(format!("raft-lock-link-{}", std::process::id()));
+    let journal = root.join("log");
+    assert!(lock(&journal, true).is_err());
+    assert!(!root.exists());
+    fs::create_dir(&root).unwrap();
+    let target = root.join("missing");
+    std::os::unix::fs::symlink(&target, root.join(".log.lock")).unwrap();
+    assert!(lock(&journal, true).is_err());
+    fs::create_dir(&journal).unwrap();
+    assert!(lock(&journal, false).is_err());
+    assert!(!target.exists());
+    fs::remove_dir_all(root).unwrap();
 }
 
 struct Checked {

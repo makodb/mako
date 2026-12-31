@@ -424,7 +424,11 @@ fn recovery_of_a_selected_cloud_database_can_itself_be_interrupted() {
     let marker = fs::read(controller.join("ADOPTING")).unwrap();
     restart(&mut cfg, &root.join("data"), false);
     // A writer lease still held by another opener is not a crash.
-    let lease = fs::File::open(original.with_extension("lease")).unwrap();
+    let lease = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(original.with_extension("lease"))
+        .unwrap();
     lease.try_lock().unwrap();
     let error = node::RunningNode::start_s3(cfg.clone(), sim).err().unwrap();
     assert_eq!(error.code, ErrorCode::Busy, "{error}");

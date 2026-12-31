@@ -556,7 +556,11 @@ fn foreign_journal_is_refused_before_touching_member_local_or_documents() {
     files(dir.path(), &mut after);
     assert_eq!(before, after);
     cfg.directory = a.join("raft");
-    let lease = fs::File::open(a.join("documents.mako/LOCK")).unwrap();
+    let lease = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(a.join("documents.mako/LOCK"))
+        .unwrap();
     lease.try_lock().unwrap();
     let busy = Store::open_group(&a, cfg.clone())
         .err()
