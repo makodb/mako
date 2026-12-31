@@ -15,18 +15,22 @@ fn stop_first_publication() {
         return;
     };
     let address = std::env::var("M5_FIRST_ADDRESS").unwrap();
-    let _founder = open_session_founder(Path::new(&path), &address, true);
+    let raft = std::env::var("M5_FIRST_RAFT").unwrap();
+    let _founder = open_founder_engine(Path::new(&path), &address, Some(&raft), true, false);
     panic!("missed the journal pin");
 }
 
 fn first(root: &Directory, resume: bool, masstree: bool) -> (DB, String) {
-    let address = peer(1).transaction_address;
+    let founder = peer(1);
+    let address = founder.transaction_address;
+    let raft = founder.raft_address;
     let ctl = root.0.join("db-1.mako");
     let pinned = if resume {
         let child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "retained::stop_first_publication", "--nocapture"])
             .env("M5_FIRST_PATH", root.path(1))
             .env("M5_FIRST_ADDRESS", &address)
+            .env("M5_FIRST_RAFT", &raft)
             .env("STO_ROCKS_ADOPTION_CRASH", "journal-pinned")
             .output()
             .unwrap();
@@ -44,13 +48,15 @@ fn first(root: &Directory, resume: bool, masstree: bool) -> (DB, String) {
     } else {
         None
     };
-    let db = open_founder_engine(&root.path(1), &address, !resume, masstree);
+    let db = open_founder_engine(&root.path(1), &address, Some(&raft), !resume, masstree);
     assert!(!ctl.join("ADOPTING").exists());
     let created = fs::read(ctl.join("CREATED")).unwrap();
     if let Some(record) = pinned {
         assert_eq!(record, created);
     }
     let status = db.replica_status().unwrap();
+    assert_eq!(status.peers[0].raft_address, raft);
+    assert_eq!(status.peers[0].transaction_address, address);
     assert_eq!((status.applied_index, status.committed_index), (1, 1));
     assert_eq!(status.checkpoint_index, 0);
     (db, address)
@@ -191,7 +197,7 @@ fn exercise(resume: bool, masstree: bool) {
 
     // Give the learner authority for its image but stop before publication.
     // With no live follower read, the next cutoff can now pass the pin.
-    stop(&root, &two, "snapshot.authority", true);
+    stop(&root, two.group_id.unwrap(), "snapshot.authority", Stop::Open(2, &two.peers));
     drop(pin);
     let after = cleaned(&first, time);
     let second = join(&two, &root.path(2), 2);
@@ -256,6 +262,7 @@ fn exercise(resume: bool, masstree: bool) {
         join(&two, &root.path(2), 2),
         join(&three, &root.path(3), 3),
     ];
+    assert_eq!(voters[0].replica_status().unwrap().peers[0], two.peers[0]);
     let until = Instant::now() + WAIT;
     let leader = loop {
         if let Some(db) = voters

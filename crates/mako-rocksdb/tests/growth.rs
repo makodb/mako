@@ -60,6 +60,23 @@ fn peer(id: u16) -> ReplicaPeer {
     }
 }
 
+// A direct writer normally gets a kernel-assigned Raft port at first add.
+// If the founder will restart, have the test process reserve both addresses
+// before any child can publish them. Plain reopens use the saved pair.
+fn founder_options(founder: &ReplicaPeer) -> Options {
+    let mut options = Options::default();
+    options.create_if_missing(true);
+    options
+        .set_replication(mako_rocksdb::ReplicationOptions {
+            group_id: 77,
+            replica_id: 1,
+            initial_voters: vec![1],
+            peers: vec![founder.clone()],
+        })
+        .unwrap();
+    options
+}
+
 fn join(status: &ReplicaStatus, path: &Path, id: u16) -> DB {
     join_engine(status, path, id, false)
 }
@@ -145,8 +162,13 @@ fn promote(db: &DB, id: u16) -> ReplicaStatus {
 }
 
 fn add(db: &DB, id: u16) -> ReplicaStatus {
+    add_peer(db, peer(id))
+}
+
+fn add_peer(db: &DB, learner: ReplicaPeer) -> ReplicaStatus {
+    let id = learner.id;
     let s = db.replica_status().unwrap();
-    let next = db.change_membership(s.term, s.membership_index, MembershipChange::AddPeer(peer(id)), WAIT)
+    let next = db.change_membership(s.term, s.membership_index, MembershipChange::AddPeer(learner), WAIT)
         .unwrap_or_else(|e| panic!("add {id}: {e}, {:?}", db.replica_status()));
     assert!(next.learners.contains(&id), "{next:?}");
     assert_eq!(next.group_id, s.group_id);
@@ -328,8 +350,14 @@ fn grow(initial: InitialRows) {
             DB::open(&options, root.path(server)).unwrap()
         }
     };
+    let founder = peer(1);
     let (id, group) = {
-        let db = open(1, None);
+        let db = DB::open_cf(
+            &founder_options(&founder),
+            root.path(1),
+            multiple_families.then_some("other"),
+        )
+        .unwrap();
         let status = db.replica_status().unwrap();
         assert_eq!(status.voters, [1]);
         assert_eq!(status.replica_id, Some(1));
@@ -377,6 +405,7 @@ fn grow(initial: InitialRows) {
     let first = open(1, None);
     let original = first.replica_status().unwrap();
     assert_eq!(original.group_id, Some(group));
+    assert_eq!(original.peers, std::slice::from_ref(&founder));
     assert_eq!(original.checkpoint_index, 0);
     let view = first.snapshot();
     first.put(b"key", b"latest").unwrap();
@@ -506,6 +535,7 @@ fn grow(initial: InitialRows) {
     let isolated = open(1, None);
     let status = isolated.replica_status().unwrap();
     assert_eq!(status.group_id, Some(group));
+    assert_eq!(status.peers[0], founder);
     assert_eq!(status.voters, [1, 2, 3]);
     assert!(!status.serving);
     assert!(isolated.check_authority(Duration::from_millis(250)).is_err());
@@ -591,8 +621,12 @@ fn plain_open_keeps_live_limits_and_waits_for_each_promotion_during_growth_to_fi
         ..Default::default()
     };
     options.set_promotion_limits(exact);
+    // Seed only the addresses. Both opens testing promotion limits stay plain.
+    let founder = peer(1);
+    drop(DB::open(&founder_options(&founder), root.path(1)).unwrap());
     let first = DB::open(&options, root.path(1)).unwrap();
     let initial = first.replica_status().unwrap();
+    assert_eq!(initial.peers, std::slice::from_ref(&founder));
     let group = initial.group_id.unwrap();
     assert_eq!(initial.promotion, Some(exact));
     assert_eq!(initial.membership_confirmed, 1);
@@ -676,6 +710,7 @@ fn plain_open_keeps_live_limits_and_waits_for_each_promotion_during_growth_to_fi
     let status = reopened.replica_status().unwrap();
     assert_eq!(status.group_id, Some(group));
     assert_eq!(status.voters, [1, 2, 3, 4, 5]);
+    assert_eq!(status.peers[0], founder);
     assert_eq!(status.promotion, Some(exact));
 }
 
@@ -723,18 +758,31 @@ fn session_founder(root: &Directory) -> (DB, String) {
 }
 
 fn open_session_founder(path: &Path, address: &str, create: bool) -> DB {
-    open_founder_engine(path, address, create, false)
+    open_founder_engine(path, address, None, create, false)
 }
 
-fn open_founder_engine(path: &Path, address: &str, create: bool, masstree: bool) -> DB {
-    let config = serde_json::from_value(serde_json::json!({
+fn open_founder_engine(
+    path: &Path,
+    address: &str,
+    raft: Option<&str>,
+    create: bool,
+    masstree: bool,
+) -> DB {
+    let mut config = serde_json::json!({
         "engine":{"kind":"rocksdb","directory":path,"masstree":masstree},
-        "persistence":{"directory":path.with_extension("mako").join("node"),"create":create},
         "owner":0,"nodes":1,"listen":address,
         "tables":[{"id":1,"name":"default","kind":"governed","warehouse":false,"initial_owner":0}]
-    }))
-    .unwrap();
-    let first = DB::open_config(config).unwrap();
+    });
+    let directory = path.with_extension("mako").join("node");
+    if let Some(raft) = raft {
+        config["replication"] = serde_json::json!({
+            "directory":directory,"create":create,"group":0,"id":1,"listen":raft,
+            "peers":[{"id":1,"address":raft,"endpoint":address}]
+        });
+    } else {
+        config["persistence"] = serde_json::json!({"directory":directory,"create":create});
+    }
+    let first = DB::open_config(serde_json::from_value(config).unwrap()).unwrap();
     first.wait_ready(WAIT).unwrap();
     first
 }
@@ -1475,7 +1523,7 @@ fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
     let root = Directory::new();
     let path = root.path(1);
     let (id, expired, floor) = {
-        let db = DB::open_default(&path).unwrap();
+        let db = DB::open(&founder_options(&peer(1)), &path).unwrap();
         db.set_history_window(mako_rocksdb::HistoryWindow::KeepAll)
             .unwrap();
         db.put(b"key", b"old").unwrap();
@@ -1543,6 +1591,7 @@ fn a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal() {
     reopened.wait_ready(WAIT).unwrap();
     let after = reopened.replica_status().unwrap();
     assert_eq!(after.group_id, removed.group_id);
+    assert_eq!(after.peers, removed.peers);
     assert!(after.term > removed.term, "a real election is required after removal");
     assert_eq!(after.membership_index, removed.membership_index);
     assert_eq!(after.removed, [2]);
@@ -1734,12 +1783,7 @@ fn a_server_that_is_alone_reopens_at_a_new_address_across_a_crash() {
         let path = root.path(id);
         let founder = peer(1);
         let transaction = {
-            let mut options = Options::default();
-            options.create_if_missing(true);
-            options.set_replication(mako_rocksdb::ReplicationOptions {
-                group_id: 77, replica_id: 1, initial_voters: vec![1], peers: vec![founder.clone()],
-            }).unwrap();
-            let db = DB::open(&options, root.path(1)).unwrap();
+            let db = DB::open(&founder_options(&founder), root.path(1)).unwrap();
             let tx = db.transaction();
             tx.put(b"key", b"at the old address").unwrap();
             let transaction = tx.transaction_id().unwrap();
@@ -1768,10 +1812,10 @@ fn a_server_that_is_alone_reopens_at_a_new_address_across_a_crash() {
             s
         };
         assert_ne!(old.peers[0], new);
-        stop_opening(&root, &path, group, "readdress.before-save", Some((id, 1, &given(&new))));
+        stop(&root, group, "readdress.before-save", Stop::Open(id, &given(&new)));
         let before = saved(&old.peers[0]);
         assert_eq!(before.membership_index, old.membership_index, "{case}: nothing was saved");
-        stop_opening(&root, &path, group, "readdress.saved", Some((id, 1, &given(&new))));
+        stop(&root, group, "readdress.saved", Stop::Open(id, &given(&new)));
         // The next open keeps the new pair and needs no second record.
         let after = saved(&new);
         assert!(after.membership_index > before.membership_index && after.term > before.term, "{case}: {after:?}");
@@ -1842,7 +1886,7 @@ fn a_database_group_of_one_can_move_but_not_grow() {
 fn a_learner_removed_while_offline_can_reopen_but_cannot_serve() {
     for installed in [false, true] {
         let root = Directory::new();
-        let first = DB::open_default(root.path(1)).unwrap();
+        let first = DB::open(&founder_options(&peer(1)), root.path(1)).unwrap();
         first.put(b"key", b"before").unwrap();
         let added = add(&first, 2);
         let first = if installed {
@@ -1861,6 +1905,7 @@ fn a_learner_removed_while_offline_can_reopen_but_cannot_serve() {
             first
         };
         let s = first.check_authority(WAIT).unwrap();
+        assert_eq!(s.peers, added.peers);
         let removed = first
             .change_membership(
                 s.term,
@@ -1909,7 +1954,7 @@ fn a_learner_removed_while_offline_can_reopen_but_cannot_serve() {
 fn a_removed_server_is_told_that_it_needs_an_empty_directory() {
     for keep in [1, 2] {
         let root = Directory::new();
-        drop(DB::open_default(root.path(1)).unwrap());
+        drop(DB::open(&founder_options(&peer(1)), root.path(1)).unwrap());
         let s = shrink_to(&root, keep);
         let gone = 3 - keep;
         let [removed, founder] = [gone, 1].map(peer);
@@ -2207,13 +2252,13 @@ fn stopped_child() {
     let Some(path) = std::env::var_os("GROWTH_STOP_PATH") else { return };
     if let Ok(saved) = std::env::var("GROWTH_STOP_PEERS") {
         type Peers = Vec<(u16, String, String)>;
-        let (replica_id, voter, peers): (u16, u16, Peers) = serde_json::from_str(&saved).unwrap();
+        let (replica_id, peers): (u16, Peers) = serde_json::from_str(&saved).unwrap();
         let mut options = Options::default();
         options.create_if_missing(true);
         options.set_replication(mako_rocksdb::ReplicationOptions {
             group_id: std::env::var("RAFT_HOST_CRASH_GROUP").unwrap().parse().unwrap(),
             replica_id,
-            initial_voters: vec![voter],
+            initial_voters: vec![1],
             peers: peers.into_iter().map(|(id, raft_address, transaction_address)| ReplicaPeer {
                 id, raft_address, transaction_address,
             }).collect(),
@@ -2222,29 +2267,41 @@ fn stopped_child() {
         thread::sleep(WAIT);
     } else {
         let db = DB::open_default(path).unwrap();
-        add(&db, 2);
+        let learner = ReplicaPeer {
+            id: 2,
+            raft_address: std::env::var("GROWTH_STOP_RAFT").unwrap(),
+            transaction_address: std::env::var("GROWTH_STOP_TRANSACTION").unwrap(),
+        };
+        add_peer(&db, learner);
     }
     panic!("did not reach requested stop");
 }
 
-fn stop(root: &Directory, status: &ReplicaStatus, point: &str, joining: bool) {
-    let path = root.path(if joining {2} else {1});
-    stop_opening(root, &path, status.group_id.unwrap(), point, joining.then_some((2, 1, &status.peers[..])));
+enum Stop<'a> {
+    Open(u16, &'a [ReplicaPeer]),
+    Add(&'a ReplicaPeer),
 }
 
-fn stop_opening(root: &Directory, path: &Path, group: u64, point: &str, given: Option<(u16, u16, &[ReplicaPeer])>) {
+fn stop(root: &Directory, group: u64, point: &str, action: Stop<'_>) {
     use std::{os::unix::process::ExitStatusExt, process::{Command, Stdio}};
     let log = root.0.join("child.log");
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args(["--exact", "stopped_child", "--nocapture"])
-        .env("GROWTH_STOP_PATH", path)
         .env("RAFT_HOST_CRASH_POINT", point)
         .env("RAFT_HOST_CRASH_GROUP", group.to_string())
         .stdout(Stdio::null()).stderr(fs::File::create(&log).unwrap());
-    if let Some((replica, voter, peers)) = given {
-        let pairs: Vec<_> = peers.iter()
-            .map(|p| (p.id, &p.raft_address, &p.transaction_address)).collect();
-        command.env("GROWTH_STOP_PEERS", serde_json::to_string(&(replica, voter, pairs)).unwrap());
+    match action {
+        Stop::Open(replica, peers) => {
+            let pairs: Vec<_> = peers.iter()
+                .map(|p| (p.id, &p.raft_address, &p.transaction_address)).collect();
+            command.env("GROWTH_STOP_PATH", root.path(replica))
+                .env("GROWTH_STOP_PEERS", serde_json::to_string(&(replica, pairs)).unwrap());
+        }
+        Stop::Add(learner) => {
+            command.env("GROWTH_STOP_PATH", root.path(1))
+                .env("GROWTH_STOP_RAFT", &learner.raft_address)
+                .env("GROWTH_STOP_TRANSACTION", &learner.transaction_address);
+        }
     }
     let mut child = command.spawn().unwrap();
     let start = Instant::now();
@@ -2268,25 +2325,30 @@ fn stops_across_direct_add_and_election_preserve_the_same_log() {
         "handoff.replayed", "handoff.voted", "handoff.elected", "handoff.applied"]
     {
         let root = Directory::new();
-        let db = DB::open_default(root.path(1)).unwrap();
+        let [founder, learner] = [1, 2].map(peer);
+        let db = DB::open(&founder_options(&founder), root.path(1)).unwrap();
         let tx = db.transaction();
         tx.put(b"before", point).unwrap();
         let id = tx.transaction_id().unwrap();
         tx.commit().unwrap();
         let original = db.replica_status().unwrap();
+        assert_eq!((original.term, original.membership_index), (1, 0));
+        assert_eq!(original.peers, std::slice::from_ref(&founder));
         crash_handle(db);
-        stop(&root, &original, point, false);
+        stop(&root, original.group_id.unwrap(), point, Stop::Add(&learner));
         let recovered = DB::open_default(root.path(1)).unwrap();
         recovered.wait_ready(WAIT).unwrap();
         let s = recovered.replica_status().unwrap();
         assert_eq!(s.group_id, original.group_id);
         assert_eq!(s.voters, [1]);
+        assert_eq!(s.peers[0], founder);
         if point.starts_with("handoff.before") {
             assert!(s.learners.is_empty());
             assert_eq!((s.term, s.committed_index), (original.term, original.committed_index));
-            add(&recovered, 2);
+            assert_eq!(add_peer(&recovered, learner.clone()).peers[1], learner);
         } else {
             assert_eq!(s.learners, [2]);
+            assert_eq!(s.peers[1], learner);
             assert_eq!(s.membership_index, original.committed_index + 1);
             assert!(s.committed_index > s.membership_index && s.term > original.term);
         }
@@ -2311,7 +2373,7 @@ fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
         let first = DB::open_default(root.path(1)).unwrap();
         first.put(b"before", point).unwrap();
         let s = add(&first, 2);
-        stop(&root, &s, point, true);
+        stop(&root, s.group_id.unwrap(), point, Stop::Open(2, &s.peers));
         let data = root.path(2).with_extension("mako");
         let log = data.join("node/log");
         let creating = point == "bootstrap.empty";
