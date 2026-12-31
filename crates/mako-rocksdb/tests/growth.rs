@@ -135,9 +135,12 @@ fn caught_up(first: &DB, added: &DB, member_index: u64) {
     loop {
         let s = added.replica_status().unwrap();
         if s.checkpoint_index >= member_index && s.applied_index >= target {
-            assert!(s.healthy && !s.serving, "{s:?}");
+            assert!(!s.serving, "{s:?}");
             assert_eq!(s.peers, first.replica_status().unwrap().peers);
-            return;
+            // A slow install can publish the image with expired leader contact.
+            if s.healthy {
+                return;
+            }
         }
         assert!(start.elapsed() < WAIT, "learner {s:?}, source {:?}", first.replica_status());
         thread::sleep(Duration::from_millis(20));

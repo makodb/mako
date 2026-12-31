@@ -257,10 +257,13 @@ fn exercise_cut(root: &Path, point: &str, case: Case) {
     let deadline = Instant::now() + WAIT;
     loop {
         let state = learner.replica_status().unwrap();
+        assert!(!state.serving, "{state:?}");
+        // Installing the image can outlast the contact from SnapshotFinish.
+        // In that case the next heartbeat restores health after publication.
         if state.checkpoint_index >= added.membership_index
             && state.applied_index >= added.committed_index
+            && state.healthy
         {
-            assert!(state.healthy && !state.serving, "{state:?}");
             break;
         }
         assert!(Instant::now() < deadline, "{point}: {state:?}");
