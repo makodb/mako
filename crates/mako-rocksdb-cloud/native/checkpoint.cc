@@ -117,6 +117,8 @@ Status Capture(DB* db, const fs::path& dest) {
   std::iter_swap(files.begin(), descriptor);
   std::set<std::string> names;
   std::vector<char> buffer(1024 * 1024);
+  rocksdb::EnvOptions local;
+  local.allow_fallocate = false;
   for (const auto& file : files) {
     const auto& name = file.relative_filename;
     if (name.empty() || name == "." || name == ".." ||
@@ -126,7 +128,7 @@ Status Capture(DB* db, const fs::path& dest) {
     }
     std::unique_ptr<rocksdb::WritableFile> output;
     s = rocksdb::Env::Default()->NewWritableFile((dest / name).string(),
-                                                 &output, {});
+                                                 &output, local);
     if (!s.ok()) return s;
     s = CopyContents(db->GetFileSystem(), file, output.get(), buffer);
     if (s.ok()) s = output->Fsync();
@@ -151,6 +153,7 @@ Status Validate(DB* source, rocksdb::SequenceNumber expected,
   // No cloud handles, caches or Env from the source. An OK from
   // RocksDB's own Checkpoint is insufficient for remapped cloud files.
   rocksdb::DBOptions options;
+  options.allow_fallocate = false;
   options.create_if_missing = false;
   options.paranoid_checks = true;
   options.track_and_verify_wals_in_manifest = true;

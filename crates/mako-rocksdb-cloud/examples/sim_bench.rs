@@ -4,6 +4,10 @@
 fn main() {}
 
 #[cfg(feature = "s3-sim")]
+#[path = "../../mako-rocksdb-store/src/options.rs"]
+mod options;
+
+#[cfg(feature = "s3-sim")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     bench::run()?;
     // Linux wait4 may include the Python parent's resident pages between
@@ -52,8 +56,8 @@ mod bench {
         Ok(())
     }
 
-    fn options() -> Options {
-        let mut o = Options::default();
+    fn options() -> Result<Options> {
+        let mut o = super::options::database()?;
         o.set_use_fsync(true);
         o.set_paranoid_checks(true);
         o.set_track_and_verify_wals_in_manifest(true);
@@ -61,7 +65,7 @@ mod bench {
         o.set_atomic_flush(true);
         o.set_max_manifest_file_size(4 * 1024 * 1024);
         o.enable_statistics();
-        o
+        Ok(o)
     }
 
     fn key(i: usize, missing: bool) -> [u8; 8] {
@@ -160,7 +164,7 @@ mod bench {
             .collect();
         let mut write = WriteOptions::default();
         write.set_sync(true);
-        let mut opts = options();
+        let mut opts = options()?;
         opts.create_if_missing(true);
         opts.set_error_if_exists(true);
         let db = match &s3 {
@@ -221,8 +225,8 @@ mod bench {
         let mut reader = None;
         measure("cold_open", 1, |_| {
             reader = Some(match &s3 {
-                Some(sim) => sim.open(&root.join("cold"), options(), false)?,
-                None => DB::open_cf(&options(), &path, ["default"])?,
+                Some(sim) => sim.open(&root.join("cold"), options()?, false)?,
+                None => DB::open_cf(&options()?, &path, ["default"])?,
             });
             Ok(())
         })?;
@@ -231,7 +235,7 @@ mod bench {
         measure("warm_pass", count, |i| read(&reader, &values, i, false))?;
         measure("missing", count, |i| read(&reader, &values, i, true))?;
         drop(reader);
-        let copy = DB::open_for_read_only(&options(), &saved, false)?;
+        let copy = DB::open_for_read_only(&options()?, &saved, false)?;
         for i in 0..count {
             read(&copy, &values, i, false)?;
             read(&copy, &values, i, true)?;

@@ -8,8 +8,11 @@ use crate::{
     base::{Base, Op},
     journal::JournalPlacement,
 };
-use rocksdb::{DBCompressionType, FlushOptions, Options, WriteBatch, WriteOptions, DB};
+use rocksdb::{DBCompressionType, FlushOptions, WriteBatch, WriteOptions, DB};
 use std::{cell::Cell, io, marker::PhantomData, path::Path, sync::Arc, thread};
+
+#[path = "../../../../../crates/mako-rocksdb-store/src/options.rs"]
+mod options;
 
 fn read_error(error: rocksdb::Error) -> io::Error {
     match error.kind() {
@@ -86,7 +89,7 @@ impl RocksBase {
         bound: &JournalPlacement,
         read_only: bool,
     ) -> io::Result<Self> {
-        let mut options = Options::default();
+        let mut options = options::database().map_err(read_error)?;
         options.create_if_missing(create);
         options.set_error_if_exists(create);
         // Preserve the ingest policy: 64 MiB buffers, four buffers, no compression.
@@ -256,7 +259,7 @@ mod tests {
             let mut base = RocksBase::open_journal(&dir.join("journal"), true, sync).unwrap();
             let (entered, compacting) = mpsc::channel();
             let (release, pause) = mpsc::channel();
-            let mut opts = Options::default();
+            let mut opts = options::database().unwrap();
             opts.create_if_missing(true);
             opts.set_level_zero_file_num_compaction_trigger(2);
             opts.set_level_zero_slowdown_writes_trigger(3);
@@ -309,7 +312,7 @@ mod tests {
                 );
             }
             drop(base);
-            let db = DB::open_default(dir.join("blocked")).unwrap();
+            let db = DB::open(&options::database().unwrap(), dir.join("blocked")).unwrap();
             assert_eq!(db.get(b"cut").unwrap(), Some(vec![8]));
             drop(db);
             std::fs::remove_dir_all(&dir).unwrap();

@@ -25,6 +25,9 @@ use std::marker::PhantomData;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+#[path = "../../crates/mako-rocksdb-store/src/options.rs"]
+mod options;
+
 const WRITER_LOCK: &str = "MAKO_METADATA_WRITER_LOCK";
 
 // Best-effort diagnostics must not panic after an uncertain native submission.
@@ -119,7 +122,8 @@ impl RocksKv {
         let directory = File::open(&root)
             .map_err(|error| filesystem_error("opening metadata directory for sync", error))?;
         // Reject unsupported WAL verification options; never silently weaken recovery.
-        let mut options = Options::default()
+        let mut options = options::database()
+            .map_err(|error| native_error("configuring metadata storage", error))?
             .get_options_from_string("track_and_verify_wals_in_manifest=true")
             .map_err(|error| native_error("configuring metadata WAL verification", error))?;
         options.create_if_missing(initialize);

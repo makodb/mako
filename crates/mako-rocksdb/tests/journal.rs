@@ -1832,6 +1832,10 @@ fn group_receipts_include_membership_before_and_after_trimming() {
     membership_fork(true);
 }
 
+#[cfg(target_os = "linux")]
+#[path = "journal/allocation.rs"]
+mod allocation;
+
 #[cfg(feature = "native-fixtures")]
 #[path = "journal/bootstrap.rs"]
 mod bootstrap;

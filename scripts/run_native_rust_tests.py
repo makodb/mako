@@ -383,6 +383,9 @@ def run_cases(cases, jobs, timeout, environment, failures, data):
                         print(f"FAIL {case}: {reason}\n{stdout}{stderr}", file=sys.stderr, flush=True)
                     data.finish(case, failed=bool(reason))
                     if not reason:
+                        # Surface partial skips while keeping other output private.
+                        for notice in re.findall(r"^SKIP .+", stderr, re.MULTILINE):
+                            print(f"{case}: {notice}", file=sys.stderr, flush=True)
                         print(f"PASS {case}", flush=True)
                         passed += 1
         finally:

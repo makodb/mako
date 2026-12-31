@@ -126,6 +126,9 @@ if case in ("broken", "stalled", "overlap"):
     print("stderr " + case, file=sys.stderr, flush=True)
 if case == "broken":
     sys.exit(7)
+if case == "partial":
+    print("private output", file=sys.stderr)
+    print("SKIP btrfs FIEMAP checks", file=sys.stderr)
 if case == "stalled":
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     Path("child").write_text(str(child.pid))
@@ -176,6 +179,13 @@ print(f"test result: ok. {count} passed; 0 failed; 0 ignored")
         self.assertEqual(len(set(directories)), len(cases))
         for name in directories:
             self.assertFalse(Path(name).exists())
+
+    def test_filesystem_skip_is_visible_even_when_the_options_check_passes(self):
+        result = self.run_tests(["partial"])
+        self.assertEqual(result.returncode, 0, result)
+        self.assertIn("PASS suite-abc::partial", result.stdout)
+        self.assertIn("suite-abc::partial: SKIP btrfs FIEMAP checks", result.stderr)
+        self.assertNotIn("private output", result.stderr)
 
     def test_required_case_does_not_filter_or_repeat(self):
         result = self.run_tests(["x", "y"], "--require-case", "suite", "x")

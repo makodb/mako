@@ -147,7 +147,7 @@ impl RocksBlobs {
         metadata: &str,
         layout: BlockLayout,
     ) -> Result<Self, BlobError> {
-        Self::inspect_rows_with(path, metadata, layout, strict())
+        Self::inspect_rows_with(path, metadata, layout, strict()?)
     }
 
     /// Inspect a selected working generation under its controller lease.
@@ -158,7 +158,7 @@ impl RocksBlobs {
         metadata: &str,
         layout: BlockLayout,
     ) -> Result<Self, BlobError> {
-        let mut options = strict();
+        let mut options = strict()?;
         options.set_wal_recovery_mode(DBRecoveryMode::TolerateCorruptedTailRecords);
         Self::inspect_rows_with(path, metadata, layout, options)
     }
@@ -250,7 +250,7 @@ impl RocksBlobs {
         let existing = path.join("CURRENT").try_exists()?;
         // Only reopen_working_rows accepts an inspected generation.
         let inspect = matches!(recovery, DBRecoveryMode::AbsoluteConsistency);
-        let (options, write) = Self::open_options(durability, recovery, create);
+        let (options, write) = Self::open_options(durability, recovery, create)?;
         let families = if existing {
             Self::inspection_families(&options, &path)?
         } else if create {

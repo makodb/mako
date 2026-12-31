@@ -140,7 +140,9 @@ IOStatus Publish(CloudFileSystem& cloud, const std::string& path,
   const auto dir = slash == std::string::npos ? "." : path.substr(0, slash + 1);
   const auto tmp = dir + "/.mako-ref-" + Hex(bytes.data() + 16);
   std::unique_ptr<FSWritableFile> ref;
-  s = local->NewWritableFile(tmp, {}, &ref, nullptr);
+  FileOptions opts;
+  opts.allow_fallocate = false;
+  s = local->NewWritableFile(tmp, opts, &ref, nullptr);
   if (!s.ok()) return s;
   s = ref->Append(bytes, {}, nullptr);
   if (s.ok()) s = ref->Fsync({}, nullptr);

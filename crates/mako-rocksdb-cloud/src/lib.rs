@@ -151,6 +151,10 @@ impl Simulator {
         if raw.is_null() {
             return Err(io::Error::other("missing cloud environment"));
         }
+        // Direct simulator users can supply their own options. Update them
+        // in place so caller-owned callbacks and caches retain their lifetimes.
+        // SAFETY: the setter borrows the exclusively held options for this call.
+        unsafe { librocksdb_sys::rocksdb_options_set_allow_fallocate(options.as_raw_ptr(), 0) };
         // SAFETY: single ownership transfer, Options::set_env retains a clone for DB.
         let env = unsafe { Env::from_raw(raw) };
         options.set_env(&env);

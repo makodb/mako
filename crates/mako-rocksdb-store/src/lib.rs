@@ -16,6 +16,7 @@ mod cloud;
 pub use mako_rocksdb_cloud::Simulator;
 
 mod bytes;
+mod options;
 pub use bytes::{BlobError, BlobOp, Blobs, BoundedEntryVisitor, EntryVisitor};
 pub mod versioned;
 
@@ -132,14 +133,14 @@ pub struct RocksBlobs {
     write_batch_observer: Option<Arc<dyn Fn(WriteBatchHookPoint) + Send + Sync + 'static>>,
 }
 
-fn strict() -> Options {
-    let mut o = Options::default();
+fn strict() -> Result<Options, BlobError> {
+    let mut o = options::database().map_err(error)?;
     o.set_use_fsync(true);
     o.set_paranoid_checks(true);
     o.set_track_and_verify_wals_in_manifest(true);
     o.set_wal_recovery_mode(DBRecoveryMode::AbsoluteConsistency);
     o.set_unordered_write(false);
-    o
+    Ok(o)
 }
 
 impl RocksBlobs {
@@ -147,7 +148,7 @@ impl RocksBlobs {
     /// pending WAL records. A normal native open can roll the manifest, write
     /// OPTIONS, rotate LOG or recover a WAL into an SST even without a put.
     pub fn inspect_checkpoint(path: &Path) -> Result<Self, BlobError> {
-        let options = strict();
+        let options = strict()?;
         let families = Self::inspection_families(&options, path)?;
         let db = DB::open_cf_for_read_only(&options, path, &families, false).map_err(error)?;
         Ok(Self::inspection(path, db, families))
@@ -221,15 +222,15 @@ impl RocksBlobs {
         durability: Durability,
         recovery: DBRecoveryMode,
         create: bool,
-    ) -> (Options, WriteOptions) {
+    ) -> Result<(Options, WriteOptions), BlobError> {
         // Keep the existing buffer, cache and background-thread defaults.
-        let mut options = strict();
+        let mut options = strict()?;
         options.create_if_missing(create);
         options.set_wal_recovery_mode(recovery);
         let mut write = WriteOptions::default();
         write.set_sync(durability == Durability::Sync);
         write.disable_wal(durability == Durability::None);
-        (options, write)
+        Ok((options, write))
     }
 
     fn open_with_recovery(
@@ -246,7 +247,7 @@ impl RocksBlobs {
         } else {
             DBRecoveryMode::PointInTime
         };
-        let (options, write) = Self::open_options(durability, mode, create);
+        let (options, write) = Self::open_options(durability, mode, create)?;
         let families = if path.join("CURRENT").try_exists()? {
             DB::list_cf(&options, &path).map_err(error)?
         } else {
@@ -370,7 +371,7 @@ impl RocksBlobs {
 
     /// Discover native families without creating or modifying a database.
     pub fn list_families(path: &Path) -> Result<Vec<String>, BlobError> {
-        DB::list_cf(&Options::default(), path).map_err(error)
+        DB::list_cf(&options::database().map_err(error)?, path).map_err(error)
     }
 
     pub fn has_family(&self, name: &str) -> bool {

@@ -231,7 +231,9 @@ impl RocksBlobs {
     pub fn inspect_s3(path: &Path, scope: &Simulator, metadata: &str) -> Result<Self, BlobError> {
         let rows = versioned::row_options(BlockLayout::Default)?;
         let (db, families) = scope
-            .inspect_with_options(path, strict(), |name| family_options(name, metadata, &rows))
+            .inspect_with_options(path, strict()?, |name| {
+                family_options(name, metadata, &rows)
+            })
             .map_err(BlobError::from)?;
         Ok(Self::inspection(path, db, families))
     }
@@ -254,7 +256,7 @@ impl RocksBlobs {
         let lease = Lease::acquire(&path, &scope, fresh, metadata)?;
         let rows = versioned::row_options(BlockLayout::Default)?;
         let (db, names) = scope
-            .open_with_options(&path, strict(), fresh, |name| {
+            .open_with_options(&path, strict()?, fresh, |name| {
                 family_options(name, metadata, &rows)
             })
             .map_err(BlobError::from)?;

@@ -109,6 +109,7 @@ growth::stops_across_direct_add_and_election_preserve_the_same_log	debug,release
 growth::wrong_group_and_nonempty_learner_cannot_acquire_the_log	debug,release,regular	debug,regular	tmpfs	-	-
 journal::a_stopped_backup_can_omit_only_the_empty_controller_lock_on_reopen	debug,release,regular	debug,regular	disk-lock	-	-
 journal::a_stopped_restore_resumes_the_original_voter_and_transaction_history	debug,release,regular	debug,regular	tmpfs	-	-
+journal::allocation::small_ssts_and_wals_do_not_reserve_space_on_btrfs	debug,release,regular	debug,release,regular	disk-wal	Linux FIEMAP ioctl	-
 journal::an_uncommitted_raft_tail_cannot_cover_applied_data	debug,release,regular	debug,regular	tmpfs	-	-
 journal::bootstrap::a_foreign_allocation_cannot_create_the_first_group_member	debug,release,regular	debug,regular	disk-crash	-	-
 journal::bootstrap::a_foreign_allocation_cannot_select_a_private_generation	debug,release,regular	debug,regular	disk-crash	-	-
