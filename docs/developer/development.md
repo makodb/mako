@@ -170,7 +170,7 @@ recompilation. Plain `cmake --build` and Cargo compilation run no test suites.
 | `components` | Shared OCC, support libraries, tree/ABI and the separately owned Masstree transaction suite |
 | `storage` | C++ Masstree and storage runtime tests; C11 ABI header checks |
 | `quality` | Runtime/adapter Clippy and compile-fail API doctests |
-| `runtime` | Native services and fresh-process integration in debug and release |
+| `runtime` | Native services, full debug integration and build-sensitive release cases |
 | `workloads` | Sharded/colocated transactions, TPC-C, persistence and throttling |
 | `audit` | Source/header closure, Cargo archives and all production executable links |
 | `srpc` | Native kernel pins, negative controls and copied Cargo-only independence |
@@ -184,6 +184,12 @@ poison process-global state.
 `./docker_build.sh ci replication` runs shared storage/Raft component tests and
 the distributed RocksDB runtime suite, including one-shard transactions, leader
 loss, uncertain outcomes, snapshots and restart.
+Both runtime gates check full discovery against the
+[case inventory](../../scripts/ci/native-cases.tsv). See
+[Choosing test storage and builds](../mako-book.md#choosing-test-storage-and-builds)
+for the two build pairs, disk exceptions, `MAKO_TEST_TMPDIR` and the
+`MAKO_TEST_TMPFS_MIB` budget.
+
 For sanitizer qualification, use `scripts/ci/run_rust_sto_sanitizer.sh` and
 its checked-in workflow. Sanitizer builds require fresh output directories.
 Rust sanitizer targets use optimization level 1 with debug assertions and

@@ -221,19 +221,19 @@ add_custom_target(rust_workload_tests
 add_custom_target(rust_shard_integration_tests
     COMMAND "${CMAKE_COMMAND}" -E env ${MAKO_NATIVE_CARGO_ENV}
         "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/run_native_rust_tests.py"
-        --cargo "${MAKO_NATIVE_CARGO}" --manifest "${_cargo_manifest}"
+        --cargo "${MAKO_NATIVE_CARGO}" --manifest "${_cargo_manifest}" --plan debug
         --package mako-runtime --package mako-rocksdb --package mako-workloads --features mako-runtime/replication,mako-runtime/rocksdb-engine,mako-rocksdb/masstree-engine,mako-rocksdb/native-fixtures,mako-workloads/replication,mako-workloads/rocksdb-engine
     DEPENDS mako_native_storage
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" USES_TERMINAL VERBATIM)
 add_test(NAME rust_shard_integration
     COMMAND "${CMAKE_COMMAND}" -E env ${MAKO_NATIVE_CARGO_ENV}
         "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/run_native_rust_tests.py"
-        --cargo "${MAKO_NATIVE_CARGO}" --manifest "${_cargo_manifest}"
+        --cargo "${MAKO_NATIVE_CARGO}" --manifest "${_cargo_manifest}" --plan debug
         --package mako-runtime --package mako-rocksdb --package mako-workloads --features mako-runtime/replication,mako-runtime/rocksdb-engine,mako-rocksdb/masstree-engine,mako-rocksdb/native-fixtures,mako-workloads/replication,mako-workloads/rocksdb-engine)
 add_custom_target(rust_runtime_release_tests
     COMMAND "${CMAKE_COMMAND}" -E env ${MAKO_NATIVE_CARGO_ENV}
         "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/run_native_rust_tests.py"
-        --cargo "${MAKO_NATIVE_CARGO}" --manifest "${_cargo_manifest}"
+        --cargo "${MAKO_NATIVE_CARGO}" --manifest "${_cargo_manifest}" --plan release
         --package mako-runtime --package mako-rocksdb --package mako-workloads --features mako-runtime/replication,mako-runtime/rocksdb-engine,mako-rocksdb/masstree-engine,mako-rocksdb/native-fixtures,mako-workloads/replication,mako-workloads/rocksdb-engine --release
     DEPENDS mako_native_storage
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" USES_TERMINAL VERBATIM)

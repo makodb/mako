@@ -155,7 +155,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
-      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
+      options: --shm-size=5120m --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -177,7 +177,7 @@ jobs:
         run: bash scripts/ci/prepare_checkout.sh
       - name: Install pinned Rust toolchain
         run: bash scripts/ci/install_rust_toolchain.sh 1.97.1 /opt/rust
-      - name: Qualify shared storage, replication and the distributed runtime
+      - name: Qualify shared storage, replication and both runtime feature sets
         run: bash ci/replication.sh
       - name: Retain test diagnostics
         if: always()
@@ -188,6 +188,7 @@ jobs:
             build_replication/components.log
             build_replication/runtime.log
             build_replication/runtime-hooks.log
+            build_replication/mako-failure-*/
             build_replication/rocks-runtime-audit.json
 
   mongodb:
@@ -234,7 +235,7 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/makodb/mako-ci-ubuntu24:latest
-      options: --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
+      options: --shm-size=5120m --sysctl net.ipv4.ip_local_reserved_ports=32768-35100,37000-37400,40000-64999
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -285,7 +286,7 @@ jobs:
         run: bash ci/native_rust.sh compile
       - name: Native Rust API checks
         run: bash ci/native_rust.sh quality
-      - name: Runtime and process regression suites in debug and release
+      - name: Check both inventories and run debug plus build-sensitive release cases
         run: bash ci/native_rust.sh runtime
       - name: Compile manager release qualification without test hooks or Masstree
         run: python3 scripts/qualify_manager.py --bootstrap --cpus 4 --seconds 1800

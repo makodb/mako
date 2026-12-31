@@ -20,6 +20,7 @@ set(_common --locked --manifest-path "${_manifest}" --package mako-runtime
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(_profile debug)
     set(_profile_flags)
+    set(_test_plan --plan regular)
 else()
     set(_profile release)
     set(_profile_flags --release)
@@ -55,6 +56,6 @@ add_custom_target(rust_runtime_tests
     COMMAND "${CMAKE_COMMAND}" -E env ${_cargo_env}
         "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/run_native_rust_tests.py"
         --cargo "${MAKO_CARGO_EXECUTABLE}" --manifest "${_manifest}"
-        --package mako-runtime --package mako-rocksdb --features mako-runtime/logging,mako-runtime/rocksdb-engine,mako-rocksdb/native-fixtures ${_profile_flags}
+        --package mako-runtime --package mako-rocksdb --features mako-runtime/logging,mako-runtime/rocksdb-engine,mako-rocksdb/native-fixtures ${_profile_flags} ${_test_plan}
     USES_TERMINAL VERBATIM)
 message(STATUS "ROCKSDB_RUNTIME: distributed STO/OCC+2PC, local/Raft logs and Rust SRPC; no Masstree compiler or archive")

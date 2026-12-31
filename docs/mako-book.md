@@ -351,9 +351,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 43 accounting units across 4,837 owned source files:
-**888,837 nonblank lines**
-and 960,030 physical lines including blanks. Excluded
+Counted 43 accounting units across 4,838 owned source files:
+**889,545 nonblank lines**
+and 960,811 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -365,7 +365,7 @@ and 960,030 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 17,865 | 3,671 | 14,165 | 0 | 29 | 0 | 3 / 0 | 196 |
+| `mako-rocksdb` | 17,932 | 3,671 | 14,232 | 0 | 29 | 0 | 3 / 0 | 196 |
 | `mako-rocksdb-cloud` | 1,932 | 979 | 649 | 0 | 304 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,184 | 2,168 | 1,016 | 0 | 0 | 0 | 1 / 1 | 75 |
 | `mako-runtime` | 51,654 | 28,141 | 22,921 | 0 | 592 | 0 | 9 / 2 | 410 |
@@ -374,7 +374,7 @@ and 960,030 physical lines including blanks. Excluded
 | `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
 | `mako-storage-masstree` | 376 | 376 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
 | `mako-storage-rocksdb` | 1,435 | 1,435 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
-| `mako-test-ports` | 151 | 108 | 0 | 0 | 43 | 0 | 0 / 0 | 4 |
+| `mako-test-ports` | 361 | 186 | 112 | 0 | 63 | 0 | 0 / 0 | 4 |
 | `mako-workloads` | 4,299 | 2,955 | 1,271 | 0 | 73 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
 | `mongodb-spec` | 92,552 | 0 | 0 | 0 | 92,552 | 0 | 0 / 0 | 0 |
@@ -388,7 +388,7 @@ and 960,030 physical lines including blanks. Excluded
 | `raft-host` | 18,691 | 12,590 | 5,328 | 773 | 0 | 0 | 3 / 2 | 246 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
 | `raft-store` | 6,131 | 4,599 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
-| `repository-tooling` | 24,488 | 0 | 2,175 | 0 | 22,313 | 0 | 0 / 0 | 0 |
+| `repository-tooling` | 24,919 | 0 | 2,581 | 0 | 22,338 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -401,7 +401,7 @@ and 960,030 physical lines including blanks. Excluded
 | `sto-rocksdb` | 12,458 | 7,933 | 3,804 | 721 | 0 | 0 | 2 / 3 | 296 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **888,837** | **369,377** | **345,043** | **51,365** | **122,936** | **116** | | |
+| **Total** | **889,545** | **369,455** | **345,628** | **51,365** | **122,981** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -3157,6 +3157,59 @@ checks include real SRPC, cross-shard write skew, prepared teardown, RocksDB
 restart, Raft failover and gateway receipt recovery. Storage, RPC and Raft
 component suites remain separate. Sanitizers use the repository's dedicated
 instrumented builds and fresh processes for poison/fail-stop cases.
+
+### Choosing test storage and builds
+
+Run the two process suites with the same settings locally and in CI.
+
+```sh
+./docker_build.sh ci nativeRuntime 4
+./docker_build.sh ci replication 4
+```
+
+The [case inventory](../scripts/ci/native-cases.tsv) identifies each case by
+Cargo target and exact libtest name. `available` lists every build that must
+discover it. `run` lists the builds that execute it. Each gate checks the
+complete discovery list before filtering. A new, missing or duplicate name
+fails the check. Review the case and its helpers when updating a row.
+
+* Native integration runs the debug inventory. Release repeats tests sensitive
+  to timing, optimization, debug assertions, unsafe code, FFI or races.
+* Replication builds the RocksDB runtime twice in debug. The regular build
+  runs the runtime and API tests. The runtime with `test-hooks` runs its unique
+  cases and cases affected by the hooks. The last two inventory columns explain
+  repeats. The two gates stay independent because the same test can use
+  different storage engines.
+
+For an individual reproduction, omit `--plan` from
+`scripts/run_native_rust_tests.py`. An explicit `--test` or `--case` runs in
+the requested build, including with `--release`. The runner still starts a
+fresh process per case and observes the same timeouts and exclusive cases.
+
+Each process tree gets a private `TMPDIR` under `/dev/shm` by default. Set
+`MAKO_TEST_TMPDIR` to an existing directory **inside the container** to choose
+another tmpfs or to force all cases onto disk. For example,
+`MAKO_TEST_TMPDIR=/var/tmp ./docker_build.sh ci replication 4` uses disk.
+The `disk-*` rows always use real storage. They cover process death, file
+locks and leases, syncs, torn or damaged WALs and filesystem links. A clean
+close and reopen can still check logical recovery on tmpfs.
+
+Replication also runs standalone Cargo suites for the storage adapters,
+Raft host, sharding metadata and Raft store. These keep their original
+libtest processes on disk for physical file sizes, writer exclusion,
+checkpoint publication, WAL recovery and filesystem-specific checks. The
+script skips RAM-backed paths when choosing their `TMPDIR`.
+
+The runner checks free space before every tmpfs launch. It reserves 512 MiB
+per case or 1,536 MiB for a `large` row and leaves 256 MiB free. When
+classifying a case, count allocated blocks across the whole process tree.
+RocksDB can preallocate a WAL for each replica even for a small write. Set
+`MAKO_TEST_TMPFS_MIB` to change the shared reservation limit (default 5,120,
+range 0–5,722). CI and local containers cap `/dev/shm` at 5,120 MiB.
+An unavailable or busy tmpfs, a full budget or insufficient space produces
+a diagnostic and a disk run. The runner removes each case directory after
+joining its children and saves failed-case logs and configuration on disk.
+The summary distinguishes sampled peak allocated bytes from peak reservations.
 
 Performance belongs to the manual/weekly workflow. Do not run a throughput
 benchmark on every edit or use an old speculative-protocol result as a target

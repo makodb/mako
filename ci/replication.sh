@@ -12,6 +12,18 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$build_dir/cargo}"
 export CARGO_BUILD_JOBS="${CI_BUILD_JOBS:-32}"
 [[ "$CARGO_BUILD_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo 'CI_BUILD_JOBS must be positive' >&2; exit 2; }
 mkdir -p "$build_dir"
+# The standalone Cargo suites exercise physical storage, locks and fsync.
+# Do not inherit a RAM-backed TMPDIR for them or for the runner's disk cases.
+disk=
+for candidate in "${MAKO_TEST_TMPDIR:-}" "${TMPDIR:-}" "$build_dir" /var/tmp; do
+    [[ -d "$candidate" && -w "$candidate" ]] || continue
+    kind="$(stat -f -c %T -- "$candidate")" || continue
+    [[ "$kind" == tmpfs || "$kind" == ramfs ]] && continue
+    disk="$(realpath "$candidate")"
+    break
+done
+[[ -n "$disk" ]] || { echo 'Set TMPDIR to a writable disk directory.' >&2; exit 1; }
+export TMPDIR="$disk"
 # Keep component qualification independent of Masstree/native storage settings.
 unset MAKO_MTREE_NATIVE_INTEGRATION MAKO_MTREE_NATIVE_LIB_DIRS MAKO_MTREE_NATIVE_LIBS
 common=(--locked --manifest-path "$root/crates/Cargo.toml")
@@ -45,10 +57,10 @@ cmake -S "$root" -B "$build_dir" -G Ninja \
 cmake --build "$build_dir" --parallel "$CARGO_BUILD_JOBS" \
     --target rust_runtime_tests rocks_runtime_audit 2>&1 | tee "$build_dir/runtime.log"
 
-# Require the session and quorum cases in their integration target. Run
-# them once as part of the full inventory with hooks, outside the normal audit.
+# Check complete discovery again with hooks. Keep the hook-specific cases
+# and the reviewed repeats, including the required session and quorum tests.
 python3 scripts/run_native_rust_tests.py --manifest "$root/crates/Cargo.toml" \
-    --package mako-runtime --features logging,rocksdb-engine,test-hooks \
+    --package mako-runtime --features logging,rocksdb-engine,test-hooks --plan hooks \
     --require-case rocks_replication contract::discovery_requires_fresh_authority_and_status_expires_without_contact \
     --require-case rocks_replication contract::sessions::an_old_leader_can_apply_a_foreign_record_during_a_gateway_retry \
     --require-case rocks_replication contract::sessions::an_old_leader_can_apply_a_foreign_record_during_orphan_completion \
