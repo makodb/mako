@@ -291,3 +291,165 @@ fn a_barrier_before_any_selection_cannot_authorize_cleanup() {
     assert_eq!(log.state.snap_index, 0);
     assert_eq!(log.state.entries.len(), 1);
 }
+
+#[test]
+fn streamed_append_rebuilds_every_split_from_the_same_ordered_bytes() {
+    let base = MemBase::new();
+    let mut log = Journal::create(Box::new(base.clone()), &ID, b"direct").unwrap();
+    log.stream();
+    let mut expected = Vec::new();
+    for index in 1..=16 {
+        let term = u64::div_ceil(index, 3);
+        let raw = encode_command(Some(&[index as u8; 64]));
+        let (result, saved) = log.append(Hard { term, vote: 1, commit: index }, raw.clone());
+        result.unwrap();
+        assert_eq!(raw, saved);
+        assert!(log.state.entries.is_empty());
+        assert_eq!(log.view().last(), index);
+        expected.push((term, raw));
+    }
+    let hard = log.state.hard;
+    let sequence = log.sequence;
+    for split in 0..=expected.len() {
+        log.materialize(expected[split..].to_vec()).unwrap();
+        assert_eq!(log.state.entries, expected);
+        assert_eq!(log.state.hard, hard);
+        assert_eq!(log.sequence, sequence);
+        log.stream();
+    }
+    assert!(log.persist(record(1, 16, b"rewrite")).is_err());
+    assert_eq!(log.sequence, sequence);
+    assert_eq!(log.view().entry(9).unwrap().command(), expected[8].1);
+    let key = raft_store::base::entry_key(9);
+    let mut end = key.clone();
+    end.push(0);
+    base.clone().write(&[raft_store::base::Op::DeleteRange(key, end)]).unwrap();
+    assert!(log.view().entry(9).is_err());
+    assert!(log.materialize(expected[10..].to_vec()).is_err());
+    assert!(log.state.entries.is_empty());
+    assert!(log.view().streamed());
+}
+
+#[test]
+fn direct_uncertain_commit_returns_the_pinned_bytes_and_fences_retries() {
+    for budget in 0..=2 {
+        let base = MemBase::new();
+        let mut log = Journal::create(Box::new(base.clone()), &ID, b"direct").unwrap();
+        log.stream();
+        let hard = Hard { term: 1, vote: 1, commit: 1 };
+        let raw = encode_command(Some(b"one"));
+        base.set_budget(Some(budget));
+        let (saved, returned) = log.append(hard, raw.clone());
+        assert_eq!(returned, raw);
+        assert_eq!(saved.is_ok(), budget == 2);
+        if saved.is_err() {
+            assert!(log.append(hard, encode_command(Some(b"other"))).0.is_err());
+        }
+        base.crash();
+        let recovered = Journal::open(Box::new(base), &ID, b"direct").unwrap();
+        assert_eq!(recovered.state.hard.commit, u64::from(saved.is_ok()));
+        if saved.is_ok() {
+            assert_eq!(recovered.state.entries, vec![(1, raw)]);
+        }
+    }
+}
+
+#[test]
+fn streamed_conversion_never_opens_a_partial_batch_after_a_crash() {
+    let source = MemBase::new();
+    let mut log = Journal::create(Box::new(source.clone()), &ID, b"direct").unwrap();
+    let mut batch = record(1, 1025, b"row");
+    batch.entries.resize(1025, (1, encode_command(Some(b"row"))));
+    log.persist(batch).unwrap();
+    log.enroll([99; 32]).unwrap();
+    log.stream();
+    // 2 batches, each with write+flush, one intervening and one final flush.
+    for budget in 0..=6 {
+        let dest = MemBase::new();
+        let mut copy = Journal::create(Box::new(dest.clone()), &ID, b"direct").unwrap();
+        dest.set_budget(Some(budget));
+        let result = log.copy_to(&mut copy);
+        assert_eq!(result.is_ok(), budget == 6);
+        if result.is_err() {
+            assert!(copy.persist(record(1, 1, b"more")).is_err());
+        }
+        dest.crash();
+        let reopened = Journal::open(Box::new(dest.clone()), &ID, b"direct");
+        match budget {
+            0 | 1 => assert_eq!(reopened.unwrap().sequence, 0),
+            2..=4 => assert!(reopened.is_err(), "partial copy accepted with budget {budget}"),
+            _ => {
+                assert_eq!(reopened.unwrap().state.hard.commit, 1025);
+                assert_eq!(source.scan(b"").unwrap(), dest.scan(b"").unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_checkpoint_descriptor_and_its_trim_survive_the_same_crashes() {
+    let descriptor = [91; 32];
+    let markers = || raft_store::journal::CheckpointMarkers {
+        previous: None, selected: Some(descriptor),
+    };
+    for budget in 0..=2 {
+        let base = MemBase::new();
+        let mut log = Journal::create(Box::new(base.clone()), &ID, b"direct").unwrap();
+        log.persist(record(1, 1, b"one")).unwrap();
+        log.enroll([90; 32]).unwrap();
+        log.stream();
+        assert!(log.persist_checkpoint(Record::default(), markers()).is_err());
+        assert!(!log.view().enrolled(descriptor).unwrap());
+        base.set_budget(Some(budget));
+        let result = log.persist_checkpoint(Record {
+            snapshot: Some(raft_store::SnapRef {
+                index: 1, term: 1, image: Some("1-1.img".into()), keep: true,
+            }),
+            ..Record::default()
+        }, markers());
+        assert_eq!(result.is_ok(), budget == 2);
+        base.crash();
+        let recovered = Journal::open(Box::new(base), &ID, b"direct").unwrap();
+        assert!(recovered.view().enrolled([90; 32]).unwrap());
+        assert_eq!(recovered.view().enrolled(descriptor).unwrap(), result.is_ok());
+        assert_eq!(recovered.state.snap_index, u64::from(result.is_ok()));
+        assert_eq!(recovered.state.entries.is_empty(), result.is_ok());
+    }
+}
+
+#[test]
+fn marker_replacement_cannot_retire_an_enrollment_or_precede_the_cut() {
+    use raft_store::journal::CheckpointMarkers;
+    let checkpoint = |index| Record {
+        snapshot: Some(raft_store::SnapRef {
+            index, term: 1, image: Some(format!("{index}-1.img")), keep: true,
+        }),
+        ..Record::default()
+    };
+    let previous = [21; 32];
+    let mut enrollment = previous;
+    enrollment[31] += 1;
+    for selected in [None, Some([22; 32])] {
+        for budget in 0..=2 {
+            let base = MemBase::new();
+            let mut log = Journal::create(Box::new(base.clone()), &ID, b"direct").unwrap();
+            log.enroll(enrollment).unwrap();
+            log.persist(record(1, 1, b"one")).unwrap();
+            log.persist_checkpoint(checkpoint(1), CheckpointMarkers {
+                previous: None, selected: Some(previous),
+            }).unwrap();
+            log.persist(record(2, 2, b"two")).unwrap();
+            base.set_budget(Some(budget));
+            let result = log.persist_checkpoint(checkpoint(2), CheckpointMarkers {
+                previous: Some(previous), selected,
+            });
+            assert_eq!(result.is_ok(), budget == 2);
+            base.crash();
+            let reopened = Journal::open(Box::new(base), &ID, b"direct").unwrap();
+            assert!(reopened.view().enrolled(enrollment).unwrap());
+            assert_eq!(reopened.state.snap_index, 1 + u64::from(result.is_ok()));
+            assert_eq!(reopened.view().enrolled(previous).unwrap(), result.is_err());
+            assert_eq!(reopened.view().enrolled([22; 32]).unwrap(), result.is_ok() && selected.is_some());
+        }
+    }
+}

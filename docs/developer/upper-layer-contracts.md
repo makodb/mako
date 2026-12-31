@@ -653,6 +653,15 @@ the operation offsets to the verified trim rule before retiring files or
 pruning working receipts. The source audit checks the order of the adapter
 calls. Process crash and storage tests cover the underlying I/O assumptions.
 
+For the direct writer, the retention policy also requires both application
+and WAL durability before eviction. Its count and byte checks admit an
+oversized command only in isolation. The handoff lemma proves replay
+equivalence for any split into a journal prefix and an equal cached suffix.
+The adapter supplies that suffix from the same open handle, in order, and
+checks continuity and the reconstructed cumulative receipt. The allocation
+accounting, wakeups, RocksDB iterator, WAL barrier and receipt point reads
+remain trusted and have concrete tests.
+
 The obsolete scalar coordinator
 remains a historical proof/test target under `sto-core/verification`, outside
 production exports. Its four negative controls remain in the gate. This

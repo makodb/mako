@@ -51,7 +51,9 @@ fn automatic_checkpoint_applies_suffix_while_sealing_and_replays_both() {
         let path = root.0.join("app");
         let machine = Machine::open(path.clone());
         let log = Writer::open(&root.0, &members, true, machine.clone());
-        assert_eq!(log.status().log.checkpoint_bytes, 256 << 20);
+        let default = if members.is_empty() { 2 << 30 } else { 256 << 20 };
+        assert_eq!(log.status().log.checkpoint_bytes, default);
+        assert_eq!(log.status().log.hard_limit_bytes, 2 * default);
         assert!(log.set(0).is_err());
         log.set(512).unwrap();
         let (resume, pause) = std::sync::mpsc::channel();
@@ -94,6 +96,46 @@ fn automatic_checkpoint_applies_suffix_while_sealing_and_replays_both() {
         assert_eq!(log.status().applied_bytes_since_checkpoint, 10);
         assert!(log.status().log.retained_bytes >= retained);
         log.stop();
+    }
+}
+
+#[test]
+fn direct_checkpoint_preserves_an_explicit_group_default_on_either_side_of_the_cut() {
+    for concurrent in [false, true] {
+        let root = Directory::new();
+        let path = root.0.join("app");
+        let machine = Machine::open(path.clone());
+        let Writer::Direct(log) = Writer::open(&root.0, &[], true, machine.clone()) else { unreachable!() };
+        let explicit = 256 << 20;
+        assert_eq!(log.status().log.checkpoint_bytes, 2 << 30);
+        if concurrent {
+            let frozen = log.status().applied;
+            let (resume, pause) = std::sync::mpsc::channel();
+            *machine.pause_seal.lock() = Some(pause);
+            let writer = log.clone();
+            let cut = std::thread::spawn(move || writer.checkpoint());
+            until(|| log.status().log.checkpointing && machine.pause_seal.lock().is_none());
+            log.set_checkpoint_bytes(explicit).unwrap();
+            assert!(log.status().applied.index > frozen.index);
+            resume.send(()).unwrap();
+            assert_eq!(cut.join().unwrap().unwrap(), frozen);
+        } else {
+            // Same unmarked seal as a pre-upgrade checkpoint. There is no
+            // surviving setting command to distinguish it from a default.
+            log.set_checkpoint_bytes(explicit).unwrap();
+            assert_eq!(log.checkpoint().unwrap(), log.status().applied);
+        }
+        let end = log.status().applied;
+        assert_eq!(log.status().log.checkpoint_bytes, explicit);
+        log.shutdown();
+        drop((log, machine));
+        for _ in 0..2 {
+            let Writer::Direct(log) = Writer::open(&root.0, &[], false, Machine::open(path.clone())) else { unreachable!() };
+            assert_eq!(log.status().applied, end);
+            assert_eq!(log.status().log.checkpoint_bytes, explicit);
+            assert_eq!(log.checkpoint().unwrap(), end);
+            log.shutdown();
+        }
     }
 }
 
@@ -775,4 +817,67 @@ fn raft_raising_the_limit_clears_a_checkpoint_error() {
     for during in [false, true] {
         cancel_checkpoint_retry(peers(1), during);
     }
+}
+
+#[test]
+fn direct_databases_wait_for_each_other_then_enroll_an_evicted_prefix() {
+    // Limit only this child. Other protocol cases use the process defaults.
+    const ISOLATED: &str = "MAKO_TEST_DIRECT_LOG_CACHE";
+    if std::env::var_os(ISOLATED).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "retention::direct_databases_wait_for_each_other_then_enroll_an_evicted_prefix", "--nocapture"])
+            .env(ISOLATED, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    assert!(raft_host::set_log_cache_limits(0, 1).is_err());
+    assert!(raft_host::set_log_cache_limits(1024, 0).is_err());
+    raft_host::set_log_cache_limits(1024, 1).unwrap();
+    let root = Directory::new();
+    let other = Directory::new();
+    let first = Machine::open(root.0.join("app"));
+    let second = Machine::open(other.0.join("app"));
+    let Writer::Direct(a) = Writer::open(&root.0, &[], true, first.clone()) else { unreachable!() };
+    let Writer::Direct(b) = Writer::open(&other.0, &[], true, second.clone()) else { unreachable!() };
+    let beginning = a.status().applied;
+    assert_eq!(beginning.index, 1);
+    first.block_apply.store(true, Ordering::SeqCst);
+    let writer = a.clone();
+    let blocked = std::thread::spawn(move || writer.propose(beginning.term, b"first".to_vec()).unwrap());
+    until(|| a.status().committed.index == beginning.index + 1);
+    assert_eq!(a.status().applied, beginning);
+    let waiting = b.clone();
+    let prior = b.status().committed;
+    let next = std::thread::spawn(move || waiting.propose(prior.term, vec![3; 4096]).unwrap());
+    until(|| b.status().stalled.as_deref().is_some_and(|s| s.contains("waiting for durable application")));
+    assert_eq!(b.status().committed, prior);
+    first.block_apply.store(false, Ordering::SeqCst);
+    let saved = blocked.join().unwrap();
+    assert_eq!(saved.wait(Duration::from_secs(8)), ProposalStatus::Applied);
+    assert_eq!(next.join().unwrap().wait(Duration::from_secs(8)), ProposalStatus::Applied);
+    assert_eq!(second.bytes(), vec![3; 4096]);
+    assert!(b.status().stalled.is_none());
+    // The second database's oversized entry evicted the only cached point.
+    let anchor = raft_host::OrderedEntry::local(None).fingerprint(beginning, [0; 32]);
+    let digest = raft_host::OrderedEntry::local(Some(b"first")).fingerprint(saved.position, anchor);
+    let tail = vec![7; 96 * 1024];
+    let end = a.propose(beginning.term, tail.clone()).unwrap();
+    assert_eq!(end.wait(Duration::from_secs(8)), ProposalStatus::Applied);
+    assert!(a.enroll(saved.position, [0; 32], [1; 32]).is_err());
+    let wrong_term = Position { index: saved.position.index, term: saved.position.term + 1 };
+    assert!(a.enroll(wrong_term, digest, [2; 32]).is_err());
+    a.enroll(saved.position, digest, [3; 32]).unwrap();
+    a.shutdown();
+    b.shutdown();
+    drop((a, b, first, second));
+    // Neither the lost working generation nor the old cache can seed replay.
+    fs::remove_dir_all(root.0.join("app")).unwrap();
+    let restored = Machine::open(root.0.join("app"));
+    let Writer::Direct(a) = Writer::open(&root.0, &[], false, restored.clone()) else { unreachable!() };
+    assert_eq!(a.status().applied, end.position);
+    assert_eq!(restored.bytes(), [b"first".as_slice(), &tail].concat());
+    a.enroll(saved.position, digest, [4; 32]).unwrap();
+    a.shutdown();
 }

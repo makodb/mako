@@ -287,6 +287,19 @@ impl Database {
         self.ensure_distributed()?;
         read_metadata(&self.rocks())
     }
+    pub fn visit_distributed_metadata(
+        &self,
+        visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+    ) -> Result<()> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        visit_metadata(&self.rocks(), visit)
+    }
+    pub fn distributed_metadata_value(&self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        let _gate = mutex(&self.apply_gate);
+        self.ensure_distributed()?;
+        Ok(self.rocks().get(&[METADATA, key].concat())?)
+    }
     pub fn distributed_durable(&self) -> bool {
         self.sync_writes
     }
@@ -922,12 +935,19 @@ pub(crate) fn read_import(rocks: &crate::layout::Store) -> Result<Option<[u8; 32
 
 pub(crate) fn read_metadata(rocks: &crate::layout::Store) -> Result<Metadata> {
     let mut rows = Vec::new();
-    rocks.for_each_entry_from(METADATA, usize::MAX, &mut |key, value| {
-        if !key.starts_with(METADATA) {
-            return Ok(false);
-        }
-        rows.push((key[2..].to_vec(), value.to_vec()));
-        Ok(true)
+    visit_metadata(rocks, &mut |key, value| {
+        rows.push((key.to_vec(), value.to_vec()));
+        true
     })?;
     Ok(rows)
+}
+
+pub(crate) fn visit_metadata(
+    rocks: &crate::layout::Store,
+    visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
+) -> Result<()> {
+    rocks.for_each_entry_from(METADATA, usize::MAX, &mut |key, value| {
+        Ok(key.strip_prefix(METADATA).is_some_and(|k| visit(k, value)))
+    })?;
+    Ok(())
 }

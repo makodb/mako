@@ -396,8 +396,8 @@ impl Handle {
         if let Some(host) = self.store.raft.get() {
             return host.checkpoint_bytes_on_open(limit).map_err(crate::log::ownership::setting_error);
         }
-        if self.raft_status().is_some_and(|s| s.log.checkpoint_bytes == limit) {
-            return Ok(());
+        if let Some(host) = self.store.local.get().and_then(|log| log.local_host()) {
+            return host.checkpoint_bytes_on_open(limit).map_err(crate::log::ownership::setting_error);
         }
         self.set_checkpoint_bytes(limit)
     }

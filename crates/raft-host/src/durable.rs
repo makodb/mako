@@ -123,7 +123,12 @@ impl Opened {
                 &cfg.directory,
                 cfg.sync_writes,
                 placement,
+                cfg.group == 0 && cfg.namespace.is_some(),
                 resolve_authority,
+            )
+        } else if cfg.group == 0 && cfg.namespace.is_some() {
+            RocksLog::open_direct(
+                &cfg.directory, cfg.create, cfg.sync_writes, placement, binding, resolve_authority,
             )
         } else {
             RocksLog::open_bound(
@@ -143,7 +148,7 @@ impl Opened {
         let checked = match verified {
             Some(checked) if checked.header == header => checked,
             Some(_) => return Err(crate::inspection::invalid("journal header changed during open")),
-            None => crate::inspection::Verified::read(cfg, &log.journal.state, header)?,
+            None => crate::inspection::Verified::read(cfg, log.journal.view(), header)?,
         };
         Ok(Self { log, checked })
     }
@@ -152,7 +157,7 @@ impl Opened {
         let state = &self.log.journal.state;
         policy::Prefix {
             term: state.hard.term, vote: state.hard.vote,
-            commit: state.hard.commit, last: state.last(),
+            commit: state.hard.commit, last: self.log.journal.view().last(),
         }
     }
 
@@ -169,8 +174,11 @@ impl Opened {
             return Ok(());
         };
         let state = &self.log.journal.state;
-        let tail = (state.hard.commit - state.snap_index) as usize;
-        let pending = state.entries[tail..].iter().any(|(_, bytes)| bytes.first() == Some(&2));
+        let view = self.log.journal.view();
+        let mut pending = false;
+        for row in view.entries(state.hard.commit, view.last())? {
+            pending |= row?.command().first() == Some(&2);
+        }
         let next = policy::readdress(
             self.prefix(), cfg.node, membership.voters.len(), membership.is_voter(cfg.node),
             membership.learners.len(), pending, raft_core::RAFT_INDEX_LIMIT - 2,
@@ -181,7 +189,7 @@ impl Opened {
         )))?;
         // The move commits the retained tail and one new entry. Compare
         // the application with the original commit before saving either.
-        self.checked.check_position(state, machine)?;
+        self.checked.check_position(view, machine)?;
         let position = Position { index: next.commit, term: next.term };
         let members = membership.readdress(position.index, owner).map_err(HostError::Unavailable)?;
         membership.successor(&members, position).map_err(HostError::Corruption)?;
@@ -189,9 +197,9 @@ impl Opened {
         CommandCodec.encode(&Command::Membership(members.clone()), &mut bytes);
         let mut usage = crate::CheckpointStatus::default();
         self.checked.history.update(&mut usage, state.hard.commit);
-        if !self.checked.history.control_fits(
-            usage.retained_bytes, usage.hard_limit_bytes, crate::history::ENTRY_BYTES - 1 + bytes.len() as u64,
-        ) {
+        if !self.checked.history.admit_control(
+            view, &usage, crate::history::ENTRY_BYTES - 1 + bytes.len() as u64,
+        )? {
             return Err(HostError::Unavailable(
                 "log limit reached, reopen at the saved address to finish checkpointing".into()
             ));
@@ -222,7 +230,7 @@ impl Disk {
     pub(crate) fn replay(&self, checked: &crate::inspection::Verified, machine: &dyn crate::StateMachine)
         -> Result<Position, crate::HostError>
     {
-        checked.replay(&self.log.journal.state, &self.history, machine)
+        checked.replay(self.log.journal.view(), &self.history, machine)
     }
     #[cfg(test)]
     fn open(cfg: &Config) -> Result<Self, String> {
@@ -251,8 +259,9 @@ impl Disk {
         cfg: &Config,
         opened: Opened,
     ) -> std::io::Result<(Self, crate::inspection::Verified)> {
-        let Opened { log, checked: mut verified } = opened;
-        verified.history.extend(&log.journal.state, None).map_err(crate::inspection::invalid)?;
+        let Opened { mut log, checked: mut verified } = opened;
+        log.journal.materialize(Vec::new())?;
+        verified.history.for_raft(&log.journal.state).map_err(crate::inspection::invalid)?;
         // Image references are recovery authority even with async proposals.
         let fs: Arc<dyn StoreFs> = Arc::new(RealFs::with_sync_writes(true));
         let bootstrap = verified.header.bootstrap.clone();

@@ -40,6 +40,7 @@ impl LocalConfig {
     }
 }
 struct Inner {
+    cache: crate::cache::Cache,
     disk: Mutex<Option<Opened>>,
     status: RwLock<Status>,
     raft: OnceLock<Host>,
@@ -213,7 +214,7 @@ impl LocalHost {
             }
             let applied = opened
                 .checked
-                .replay(&opened.log.journal.state, &opened.checked.history, &*machine)?;
+                .replay(opened.log.journal.view(), &opened.checked.history, &*machine)?;
             crate::runtime::crash_point(&cfg, "bootstrap.applied");
             machine.complete_bootstrap(crate::journal_identity(&cfg.directory)?)?;
             Some(applied)
@@ -221,17 +222,24 @@ impl LocalHost {
             None
         };
         opened.readdress(&cfg, &*machine)?;
-        opened.checked.history.extend(&opened.log.journal.state, None).map_err(HostError::Corruption)?;
         let membership = opened.checked.membership.clone();
-        let state = &opened.log.journal.state;
+        let view = opened.log.journal.view();
+        let state = view.state;
         let p = opened.prefix();
-        let term = inspection::term(state, p.commit).ok_or_else(||
+        // Creation and a readdress may have appended controls since inspection.
+        let history = &mut opened.checked.history;
+        for row in view.entries(history.last(), p.last)? {
+            let row = row?;
+            history.append(Position { index: row.index, term: row.term }, row.command())
+                .map_err(HostError::Corruption)?;
+        }
+        let term = inspection::term_at(view, p.commit)?.ok_or_else(||
             HostError::Corruption("missing committed entry".into()))?;
         let raft = OnceLock::new();
         let (direct, status) = if policy::direct(p, node, membership.unshared(node), term) {
             let applied = match bootstrapped {
                 Some(applied) if applied.index == p.commit => applied,
-                _ => opened.checked.replay(state, &opened.checked.history, &*machine)?,
+                _ => opened.checked.replay(view, &opened.checked.history, &*machine)?,
             };
             collect_artifacts(
                 &cfg.directory,
@@ -251,13 +259,12 @@ impl LocalHost {
                 committed: applied,
                 applied,
                 checkpoint: Position { index: state.snap_index, term: state.snap_term },
-                applied_bytes_since_checkpoint: state.entries.iter()
-                    .filter_map(|(_, bytes)| bytes.strip_prefix(&[1]))
-                    .map(|payload| payload.len() as u64)
-                    .fold(0, u64::saturating_add),
+                applied_bytes_since_checkpoint: opened.checked.payload_bytes,
                 durable_sequence: opened.log.journal.sequence,
                 ..Status::default()
             };
+            opened.checked.history.direct();
+            opened.log.journal.stream();
             opened.checked.history.update(&mut status.log, applied.index);
             status.stalled = status.log.stall();
             (Some(opened), status)
@@ -276,6 +283,7 @@ impl LocalHost {
             (None, status)
         };
         let inner = Arc::new(Inner {
+            cache: crate::cache::Cache::new(cfg.group, direct.as_ref().and_then(|o| o.log.journal.pending_wal())),
             checkpoint: Mutex::new(()),
             disk: Mutex::new(direct),
             status: RwLock::new(status),
@@ -292,7 +300,13 @@ impl LocalHost {
     }
 
     pub fn status(&self) -> Status {
-        self.raft().map_or_else(|| self.0.status.read().clone(), Host::status)
+        self.raft().map_or_else(|| {
+            let mut status = self.0.status.read().clone();
+            if self.0.cache.waiting() && status.failure.is_none() {
+                status.stalled = Some(crate::cache::WAITING.into());
+            }
+            status
+        }, Host::status)
     }
 
     /// The same lock publishes both limits and retires direct leadership.
@@ -397,6 +411,11 @@ impl LocalHost {
             avoid,
             deadline: deadline.as_ref().map(|limit| limit.expires),
         };
+        // The Raft implementation still restores a dense suffix. Bound that
+        // allocation before claiming the journal, while admission is paused.
+        if self.0.needs_cut(&status) && !status.log.full() {
+            self.0.checkpoint_locked(false, deadline.as_ref().map(|d| d.expires))?;
+        }
         let this = self.clone();
         let taken = Arc::new(AtomicBool::new(false));
         let started = taken.clone();
@@ -421,6 +440,11 @@ impl LocalHost {
             }
             if status.log.full() {
                 return Err(HostError::Busy(status.log.stall().expect("log pressure")));
+            }
+            // Raw host clients can bypass the runtime's admission guard.
+            // Refuse a raced long suffix instead of allocating it.
+            if this.0.needs_cut(&status) {
+                return Err(HostError::Busy("log advanced during handoff checkpoint".into()));
             }
             let next = policy::handoff(
                 opened.prefix(), cfg.node, status.membership.unshared(cfg.node),
@@ -452,6 +476,9 @@ impl LocalHost {
                 status.membership_confirmed = 0;
                 status.membership_confirmation_index = 0;
             }
+            let suffix = this.0.cache.take(status.applied.index)?;
+            opened.log.journal.materialize(suffix)?;
+            opened.checked.history.for_raft(&opened.log.journal.state).map_err(HostError::Corruption)?;
             opened.log.journal.persist(Record {
                 hard: Some(Hard { term: next.term, vote: next.vote, commit: next.commit }),
                 replace_from: Some(next.commit),
@@ -486,9 +513,17 @@ impl LocalHost {
         }
         let mut guard = self.0.disk.lock();
         let opened = guard.as_mut().ok_or(HostError::NotLeader)?;
-        let state = &opened.log.journal.state;
-        if p.index == 0 || p.index > state.hard.commit || inspection::term(state, p.index) != Some(p.term)
-            || opened.checked.history.seal(p.index).map(|s| s.fingerprint).ok() != Some(digest) {
+        let view = opened.log.journal.view();
+        let found = if p.index == 0 || p.index < view.state.snap_index || p.index > view.state.hard.commit {
+            None
+        } else if let Some(saved) = self.0.cache.fingerprint(p) {
+            Some(saved)
+        } else if inspection::term_at(view, p.index)? == Some(p.term) {
+            Some(opened.checked.history.fingerprint(view, p.index)?)
+        } else {
+            None
+        };
+        if found != Some(digest) {
             return Err(HostError::Unavailable("recovery floor changed during enrollment".into()));
         }
         opened.log.journal.enroll(key).map_err(HostError::Storage)
@@ -535,6 +570,21 @@ impl LocalHost {
         self.append(expected_term, encode_command(Some(&bytes)))
     }
 
+    /// A caller explicitly choosing the local default also chooses it for
+    /// any future replica group. Order that first choice even if equal.
+    pub fn checkpoint_bytes_on_open(&self, limit: u64) -> Result<(), HostError> {
+        if let Some(host) = self.raft() {
+            return host.checkpoint_bytes_on_open(limit);
+        }
+        if let Some(opened) = self.0.disk.lock().as_ref() {
+            let status = self.0.status.read();
+            if status.log.checkpoint_bytes == limit && !opened.checked.history.local_default(status.applied.index) {
+                return Ok(());
+            }
+        }
+        self.set_checkpoint_bytes(limit)
+    }
+
     pub fn set_checkpoint_bytes(&self, limit: u64) -> Result<(), HostError> {
         if let Some(host) = self.raft() {
             return host.set_checkpoint_bytes(limit);
@@ -551,6 +601,9 @@ impl LocalHost {
 
     fn append(&self, expected_term: u64, command: Vec<u8>)
         -> Result<Proposal, AdmissionError> {
+        // No disk, application, status or other budget lock is held while
+        // waiting for capacity. Recheck authority after admission.
+        let reservation = self.0.cache.reserve(command.capacity())?;
         let mut guard = self.0.disk.lock();
         let opened = guard.as_mut().ok_or_else(|| AdmissionError::Unavailable("Raft handoff".into()))?;
         let disk = &mut opened.log;
@@ -571,31 +624,32 @@ impl LocalHost {
         }
         let index = disk
             .journal
-            .state
+            .view()
             .last()
             .checked_add(1)
             .filter(|i| *i < raft_core::RAFT_INDEX_LIMIT - 1)
             .ok_or_else(|| AdmissionError::Unavailable("local log exhausted".into()))?;
         let position = Position { index, term: status.term };
         drop(status);
-        if let Err(error) = disk.journal.persist(Record {
-            hard: Some(Hard {
-                term: position.term,
-                vote: disk.journal.state.hard.vote,
-                commit: index,
-            }),
-            replace_from: Some(index),
-            entries: vec![(position.term, command)],
-            ..Record::default()
-        }) {
+        let (result, raw) = disk.journal.append(Hard {
+            term: position.term,
+            vote: disk.journal.state.hard.vote,
+            commit: index,
+        }, command);
+        if let Err(error) = result {
             self.0.status.write().failure = Some(error);
+            reservation.fence(raw);
             return Err(AdmissionError::Unknown);
         }
-        let raw = &disk.journal.state.entries.last().expect("persisted entry").1;
-        let saved = opened.checked.history.append(position, raw).map_err(|error| {
-            self.0.status.write().failure = Some(error);
-            AdmissionError::Unknown
-        })?;
+        crate::runtime::crash_point(&self.0.config, "direct.persisted");
+        let saved = match opened.checked.history.append(position, &raw) {
+            Ok(saved) => saved,
+            Err(error) => {
+                self.0.status.write().failure = Some(error);
+                reservation.fence(raw);
+                return Err(AdmissionError::Unknown);
+            }
+        };
         let entry = saved.ordered();
         let proposal = Proposal::new(position, ProposalStatus::Committed);
         {
@@ -629,10 +683,20 @@ impl LocalHost {
                 if status.log.due() {
                     let _ = self.1.notify.try_send(());
                 }
+                drop(status);
+                crate::runtime::crash_point(&self.0.config, "direct.applied");
+                let digest = saved.digest();
+                if let Err(error) = reservation.applied(position, raw, digest) {
+                    self.0.status.write().failure = Some(error.clone());
+                    proposal.set(ProposalStatus::StorageFailed(error));
+                    return Ok(proposal);
+                }
+                crate::runtime::crash_point(&self.0.config, "direct.cached");
                 proposal.set(ProposalStatus::Applied);
             }
             Err(error) => {
                 self.0.status.write().failure = Some(error.clone());
+                reservation.fence(raw);
                 proposal.set(ProposalStatus::StorageFailed(error));
             }
         }
@@ -651,13 +715,24 @@ impl LocalHost {
 }
 
 impl Inner {
+    fn needs_cut(&self, status: &Status) -> bool {
+        self.cache.needs_cut(status.log.retained_bytes, status.applied.index - status.checkpoint.index)
+    }
+
     /// Serialize checkpoint publication with a direct-to-Raft handoff.
     /// Writers only need the disk lock at freeze and while saving the new
     /// authority. No file hashing, metadata compaction or GC under that lock.
     fn checkpoint(&self, automatic: bool) -> Result<Position, HostError> {
         let _checkpoint = self.checkpoint.lock();
-        let guard = self.disk.lock();
-        let opened = guard.as_ref().ok_or(HostError::NotLeader)?;
+        self.checkpoint_locked(automatic, None)
+    }
+
+    fn checkpoint_locked(&self, automatic: bool, deadline: Option<Instant>) -> Result<Position, HostError> {
+        let mut guard = match deadline {
+            Some(end) => self.disk.try_lock_until(end).ok_or(HostError::Timeout)?,
+            None => self.disk.lock(),
+        };
+        let opened = guard.as_mut().ok_or(HostError::NotLeader)?;
         let status = self.status.read().clone();
         if status.failure.is_some() || !status.is_leader {
             return Err(HostError::Unavailable("local checkpoint unavailable".into()));
@@ -666,7 +741,7 @@ impl Inner {
         if cut == status.checkpoint || automatic && !status.log.due() {
             return Ok(status.checkpoint);
         }
-        let seal = opened.checked.history.seal(cut.index).map_err(HostError::Corruption)?;
+        let seal = opened.checked.history.freeze(cut.index).map_err(HostError::Corruption)?;
         let previous = opened.checked.image.clone();
         self.status.write().log.checkpointing = true;
         let frozen = crate::snapshot::freeze(
@@ -710,10 +785,11 @@ impl Inner {
                     status.failure = Some(e.clone());
                     status.is_leader = false;
                 };
-                disk.journal.persist(Record {
+                let policy = opened.checked.history.policy_change(self.config.group, cut.index);
+                disk.journal.persist_checkpoint(Record {
                     snapshot: Some(SnapRef { index: cut.index, term: cut.term, image: Some(name.clone()), keep: true }),
                     ..Record::default()
-                }).inspect_err(fence)?;
+                }, policy).inspect_err(fence)?;
                 crate::runtime::crash_point(&self.config, "checkpoint.trimmed");
                 let selected = disk.journal.checkpoint_barrier().inspect_err(fence)?;
                 if !raft_core::retention::may_trim(
@@ -727,6 +803,7 @@ impl Inner {
                 }
                 crate::runtime::crash_point(&self.config, "snapshot.authority");
                 opened.checked.history.compact(cut.index, seal, true)?;
+                self.cache.trim(cut.index);
                 opened.checked.image = Some(image.clone());
                 let mut updated = self.status.write();
                 updated.checkpoint = cut;

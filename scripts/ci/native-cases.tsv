@@ -85,6 +85,7 @@ growth::a_trimmed_singleton_can_grow_and_cannot_revert_to_direct_after_removal	d
 growth::a_waiter_during_the_first_add_counts_toward_the_transaction_limit	debug,release,regular	debug,release,regular	tmpfs	admission under concurrent load	-
 growth::adopted_learner_restarts_during_each_stage_of_snapshot_installation	debug,release,regular	debug,release,regular	disk-crash	apply or install races with publication	-
 growth::adopted_rows_grow_during_writes_and_survive_founder_loss	debug,release,regular	debug,release,regular	tmpfs	handoff or promotion under writes	-
+growth::checkpoint_defaults_follow_the_driver_and_explicit_choices_follow_the_database	debug,release,regular	debug,regular	tmpfs	-	-
 growth::configured_singletons_resolve_their_own_group_on_creation_and_reopen	debug,release,regular	debug,regular	tmpfs	-	-
 growth::duplicate_founder_addresses_are_refused_before_the_first_add	debug,release,regular	debug,regular	tmpfs	-	-
 growth::every_version_and_commit_time_matches_after_growth_failover_and_reopen	debug,release,regular	debug,release,regular	tmpfs	handoff or promotion under writes	-
@@ -95,6 +96,7 @@ growth::handoff_waits_for_existing_transactions_and_respects_deadlines	debug,rel
 growth::identical_singleton_bootstrap_labels_allocate_different_groups	debug,release,regular	debug,regular	tmpfs	-	-
 growth::invalid_membership_is_final_on_the_first_and_subsequent_adds	debug,release,regular	debug,regular	tmpfs	-	-
 growth::learner_and_isolated_leader_stop_reporting_healthy_after_contact_expires	debug,release,regular	debug,release,regular	tmpfs	leader change during active operations	-
+growth::long_direct_log_checkpoints_before_adding_the_first_learner	debug,release,regular	debug,release,regular	large	handoff after log eviction	-
 growth::masstree_handoff_preserves_snapshots_at_exact_checkpoint_tip	debug,release	debug,release	tmpfs	native row, iterator or comparator boundary	-
 growth::open_sessions_follow_the_direct_log_to_an_empty_server	debug,release,regular	debug,regular	tmpfs	-	-
 growth::plain_open_keeps_live_limits_and_waits_for_each_promotion_during_growth_to_five	debug,release,regular	debug,release,regular	large	handoff or promotion under writes	-
@@ -165,6 +167,8 @@ journal::checkpoints::inventory_and_lengths_are_checked_even_with_applied_suffix
 journal::checkpoints::unused_damage_is_rejected_before_restore_or_enrollment	debug,release,regular	debug,regular	tmpfs	-	-
 journal::controller_busy_read_error_and_invalid_selector_are_distinct	debug,release,regular	debug,regular	disk-lock	-	-
 journal::corrupt_checkpoint_with_a_retained_head_is_refused_before_recovery	debug,release,regular	debug,regular	tmpfs	-	-
+journal::direct_log_crashes_between_persist_apply_cache_and_eviction	debug,release,regular	debug,release,regular	disk-crash	signal handling or native exit callback	-
+journal::direct_open_streams_a_long_suffix_to_an_older_working_generation	debug,release,regular	debug,regular	tmpfs	-	-
 journal::diverged_copies_match_ids_but_not_history	debug,release,regular	debug,regular	tmpfs	-	-
 journal::divergent_snapshot_settings_at_equal_checkpoint_positions_do_not_match	debug,release,regular	debug,regular	tmpfs	-	-
 journal::foreign_journal_shorter_equal_longer_and_empty	debug,release,regular	debug,regular	tmpfs	-	-
@@ -201,6 +205,7 @@ journal::retained::idle_group_member_and_its_unapplied_image_require_the_current
 journal::retained::matching_fingerprints_cannot_publish_a_different_staged_row	debug,release,regular	debug,regular	tmpfs	-	-
 journal::retained::offline_enrollment_checks_reconstructed_rows_after_a_committed_suffix	debug,release,regular	debug,regular	tmpfs	-	-
 journal::retained::old_data_or_authority_cannot_replay_a_committed_first_entry	debug,release,regular	debug,regular	disk-crash	-	-
+journal::retained::streamed_open_rejects_bad_early_entries_and_interior_receipts_before_writing	debug,release,regular	debug,regular	tmpfs	-	-
 journal::retained_gap_before_an_intact_head_is_refused_before_writing	debug,release,regular	debug,regular	tmpfs	-	-
 journal::routed_history_cannot_hide_a_later_setting_or_change_members	debug,release,regular	debug,regular	tmpfs	-	-
 journal::stale_journal_refused_but_old_data_accepts_its_suffix	debug,release,regular	debug,regular	tmpfs	-	-
@@ -270,6 +275,7 @@ mako_runtime::application::tests::sessions::four_thousand_overwrites_keep_one_re
 mako_runtime::application::tests::sessions::gateway_receipt_result_and_session_move_atomically_across_each_batch_fault	hooks	hooks	tmpfs	-	-
 mako_runtime::application::tests::sessions::multi_owner_journals_keep_the_full_legacy_incarnation_space	debug,release,regular,hooks	debug,regular	tmpfs	-	-
 mako_runtime::application::tests::sessions::replay_stutters_on_stale_expiry_or_late_commands_across_a_cut	debug,release,regular,hooks	debug,regular	tmpfs	-	-
+mako_runtime::application::tests::streamed_receipts_validate_the_whole_span_and_fetch_evicted_predecessors	debug,release,regular,hooks	debug,regular	tmpfs	-	-
 mako_runtime::client::native_client_canonicalizes_participants_before_an_attempt_can_save_them	debug,release,regular,hooks	debug,regular	tmpfs	-	-
 mako_runtime::configuration::tests::replica_configuration_validates_both_addresses_before_open	debug,release,regular,hooks	debug,regular	tmpfs	-	-
 mako_runtime::gateway_client::tests::native_gateway_validates_seeds_before_opening_or_resuming_a_session	debug,release,regular,hooks	debug,regular	tmpfs	-	-

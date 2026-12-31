@@ -132,10 +132,17 @@ impl Head {
             return Err(corrupt("history record without applied position"));
         }
         let history = history.unwrap_or_default();
+        let base = data.receipt_base().map_err(data_error)?;
+        // Reject malformed or missing interior receipts before a writable
+        // open, even when a trailing data command authenticates the head.
+        let mut reader = application::MetadataReader::default();
+        data.visit_metadata(&mut |k, v| !k.starts_with(&[1]) || reader.visit(k, v))
+            .map_err(data_error)?;
+        reader.check_receipts(base, position.into()).map_err(corrupt)?;
         history.check(
             data.history_evidence().map_err(data_error)?,
             position,
-            data.receipt_base().map_err(data_error)?,
+            base,
             |index| receipt(data, index),
         )?;
         Self::at(position, history, |index| receipt(data, index))
@@ -210,11 +217,10 @@ impl Head {
             // Find the last change in the authenticated suffix. A valid older
             // receipt is insufficient if a later setting was lost or replaced.
             let mut latest = None;
-            for index in (cut + 1..=self.position.index).rev() {
-                let (at, command) = journal.command(index).map_err(journal_error)?;
+            for row in journal.commands(cut, self.position.index).map_err(journal_error)? {
+                let (at, command) = row.map_err(journal_error)?;
                 if command.data().is_some_and(|bytes| bytes.starts_with(Retained::TAG)) {
                     latest = Some(at);
-                    break;
                 }
             }
             let matches = match latest {
@@ -688,7 +694,7 @@ pub(super) fn bind(
     mode: &mut Mode,
     placement: &JournalPlacement,
     checked: Option<JournalBinding>,
-    application: &dyn PersistentApplication,
+    application: &std::sync::Arc<dyn PersistentApplication>,
     store: &super::Store,
     schema: &super::Schema,
     identity: &[u8],
@@ -696,7 +702,7 @@ pub(super) fn bind(
     let owner = store.owner;
     let id = application.database_id().map_err(engine)?;
     if joining(mode) && application.position().map_err(engine)?.index == 0 {
-        require_empty(application)?;
+        require_empty(&**application)?;
     }
     if let Some(binding) = checked {
         if binding.database() != id {
@@ -753,20 +759,23 @@ pub(super) fn bind(
     }
     let seed = application.initial_state_id().map_err(engine)?;
     let journal = inspect_pair(mode, placement, seed, &id, &bootstrap, p.index, None)?;
-    let index = Index::from_metadata(
-        application.metadata().map_err(engine)?,
+    // A named founding voter also uses the direct driver until the first add.
+    let direct = match mode {
+        Mode::Local(_) => true,
+        Mode::Raft(c) => c.group == 0 && c.namespace.is_some(),
+    };
+    let index = Index::from_live(
+        application,
         p,
         owner,
         sync,
         schema.nodes == 1 && !store.migration,
-    )
-    .map_err(corrupt)?;
+        direct.then_some(1),
+    )?;
     index.check_history(application.history_evidence().map_err(engine)?)?;
     let lookup = |index_number| {
         index
-            .fingerprints
-            .get(&index_number)
-            .copied()
+            .fingerprint(index_number)?
             .ok_or_else(|| corrupt("missing applied journal fingerprint"))
     };
     let head = Head::at(index.position.into(), index.history, lookup)?;

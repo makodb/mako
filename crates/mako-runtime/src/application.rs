@@ -6,6 +6,7 @@ use crate::history::SavedHistory;
 use crate::wire::{Error, ErrorCode, GatewayReceipt, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use sto_core::clock::MakoTimestamp;
 use sto_core::protocol::{
     journal::{self, Entry, Record, TransactionId},
@@ -41,13 +42,20 @@ impl From<Position> for raft_host::Position {
         }
     }
 }
+type Backing = Arc<dyn mako_storage_api::PersistentApplication>;
+type Receipt = (u64, [u8; 32]);
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Index {
     pub position: Position,
     /// Zero for the original untrimmed log, otherwise the cumulative receipt
     /// at this position is the first retained entry.
     pub base: u64,
-    pub fingerprints: BTreeMap<u64, (u64, [u8; 32])>,
+    pub fingerprints: BTreeMap<u64, Receipt>,
+    /// Direct hosts keep the head and any receipts awaiting materialization.
+    /// Earlier receipts remain in the working generation until its atomic trim.
+    #[serde(skip)]
+    backing: Option<(Backing, usize)>,
     pub transactions: BTreeMap<TransactionId, Entry>,
     pub receipts: BTreeMap<(u64, u64), GatewayReceipt>,
     pub history: SavedHistory,
@@ -104,17 +112,36 @@ impl Index {
         Ok(entry.fingerprint(shared, self.predecessor(local)?))
     }
 
+    pub(super) fn fingerprint(&self, index: u64) -> Result<Option<Receipt>> {
+        if let Some(saved) = self.fingerprints.get(&index) {
+            return Ok(Some(*saved));
+        }
+        if let Some((application, _)) = &self.backing {
+            if (self.base.max(1)..=self.position.index).contains(&index) {
+                let bytes = application
+                    .metadata_value(&receipt_key(index))
+                    .map_err(crate::storage::engine)?
+                    .ok_or_else(|| crate::log::ownership::corrupt("missing applied journal fingerprint"))?;
+                return crate::wire::decode(&bytes).map(Some).map_err(crate::log::ownership::corrupt);
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn matches_range(&self, other: &Self, first: u64, last: u64) -> Result<bool> {
+        for index in first.max(1)..=last {
+            let saved = self.fingerprint(index)?;
+            if saved.is_none() || saved != other.fingerprint(index)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn predecessor(&self, local: Position) -> Result<[u8; 32]> {
         if local.index > 1 {
-            let predecessor = local.index - 1;
-            let prior = if self.position.index == predecessor {
-                self.fingerprints.last_key_value()
-                    .filter(|(&i, _)| i == predecessor)
-                    .map(|(_, v)| v)
-            } else {
-                self.fingerprints.get(&predecessor)
-            };
-            prior.map(|receipt| receipt.1)
+            self.fingerprint(local.index - 1)?
+                .map(|receipt| receipt.1)
                 .ok_or_else(|| invalid("missing preceding application receipt"))
         } else {
             Ok([0; 32])
@@ -127,7 +154,7 @@ impl Index {
         }
         let duplicate = position.index <= self.position.index;
         if duplicate {
-            if self.fingerprints.get(&position.index) != Some(&(position.term, fingerprint)) {
+            if self.fingerprint(position.index)? != Some((position.term, fingerprint)) {
                 return Err(invalid("changed command at an applied position"));
             }
         } else if self.position.index.checked_add(1) != Some(position.index)
@@ -265,6 +292,11 @@ impl Index {
             change.position.index,
             (change.position.term, change.fingerprint),
         );
+        if let Some((_, keep)) = &self.backing {
+            if self.fingerprints.len() > *keep {
+                self.fingerprints.pop_first();
+            }
+        }
         self.position = change.position;
     }
     /// Applying never refuses a committed record, so the first claim stays.
@@ -281,9 +313,7 @@ impl Index {
     }
     pub fn check_history(&self, mark: mako_storage_api::HistoryEvidence) -> Result<()> {
         self.history.check(mark, self.position.into(), self.base, |index| {
-            self.fingerprints
-                .get(&index)
-                .copied()
+            self.fingerprint(index)?
                 .ok_or_else(|| Error::new(ErrorCode::Corruption, "missing history receipt"))
         })
     }
@@ -306,26 +336,8 @@ impl Index {
         }
         Ok(())
     }
-    pub fn validate(&self, owner: u32, durable: bool) -> Result<()> {
-        if (self.position.index == 0) != (self.position.term == 0) {
-            return Err(invalid("invalid checkpoint position"));
-        }
-        if !raft_host::retention::valid_span(self.base, self.position.index, self.fingerprints.len() as u64) {
-            return Err(invalid("incomplete checkpoint replay identities"));
-        }
-        let mut previous_term = 0;
-        for (offset, (index, (term, _))) in self.fingerprints.iter().enumerate() {
-            if *index != self.base.max(1) + offset as u64 || *term == 0
-                || *term < previous_term || *term > self.position.term {
-                return Err(invalid("invalid checkpoint replay prefix"));
-            }
-            previous_term = *term;
-        }
-        if self.position.index != 0
-            && self.fingerprints.get(&self.position.index).map(|v| v.0) != Some(self.position.term)
-        {
-            return Err(invalid("checkpoint head term mismatch"));
-        }
+    fn validate(&self, owner: u32, durable: bool, receipts: ReceiptSpan) -> Result<()> {
+        receipts.check(self.base, self.position)?;
         for (id, entry) in &self.transactions {
             entry.validate(owner, durable)?;
             if self.clock_floor < Some(entry.transaction.commit_time.timestamp()) {
@@ -442,13 +454,129 @@ pub(crate) fn decode_head(
     Ok((head, sessions, floor))
 }
 
+/// The big-endian receipt suffix is dense, so checking the first index,
+/// every step, the final term and the exact length needs only the prior row.
+#[derive(Default)]
+struct ReceiptSpan {
+    first: u64,
+    count: u64,
+    last: Option<(u64, Receipt)>,
+}
+
+impl ReceiptSpan {
+    fn push(&mut self, index: u64, receipt: Receipt) -> Result<()> {
+        if index == 0 || receipt.0 == 0 || self.last.is_some_and(|(prior, (term, _))| {
+            prior.checked_add(1) != Some(index) || term > receipt.0
+        }) {
+            return Err(invalid("invalid checkpoint replay prefix"));
+        }
+        if self.last.is_none() {
+            self.first = index;
+        }
+        self.last = Some((index, receipt));
+        self.count += 1;
+        Ok(())
+    }
+
+    fn check(&self, base: u64, position: Position) -> Result<()> {
+        if (position.index == 0) != (position.term == 0) {
+            return Err(invalid("invalid checkpoint position"));
+        }
+        if !raft_host::retention::valid_span(base, position.index, self.count)
+            || (self.count != 0 && self.first != base.max(1))
+        {
+            return Err(invalid("incomplete checkpoint replay identities"));
+        }
+        if self.last.is_some_and(|(index, (term, _))| (index, term) != (position.index, position.term)) {
+            return Err(invalid("checkpoint head term mismatch"));
+        }
+        Ok(())
+    }
+}
+
+/// Consume the receipt run in order. Other keys are the actual transaction,
+/// session and history state needed to resume applying commands.
+#[derive(Default)]
+pub(super) struct MetadataReader {
+    metadata: mako_storage_api::Metadata,
+    receipts: ReceiptSpan,
+    error: Option<Error>,
+}
+
+impl MetadataReader {
+    pub(super) fn visit(&mut self, key: &[u8], value: &[u8]) -> bool {
+        if let Some(suffix) = key.strip_prefix(&[1]) {
+            self.error = (|| {
+                let id = u64::from_be_bytes(suffix.try_into()
+                    .map_err(|_| invalid("invalid persistent prefix key"))?);
+                self.receipts.push(id, crate::wire::decode(value)?)
+            })().err();
+        } else {
+            self.metadata.push((key.to_vec(), value.to_vec()));
+        }
+        self.error.is_none()
+    }
+
+    pub(super) fn check_receipts(self, base: u64, position: Position) -> Result<()> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        self.receipts.check(base, position)
+    }
+
+    pub(super) fn finish(
+        self,
+        position: mako_storage_api::LogPosition,
+        owner: u32,
+        durable: bool,
+        single: bool,
+    ) -> Result<Index> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        Index::decode(self.metadata, position, owner, durable, single, Some(self.receipts))
+    }
+}
+
 impl Index {
+    pub(super) fn from_live(
+        application: &Backing,
+        position: mako_storage_api::LogPosition,
+        owner: u32,
+        durable: bool,
+        single: bool,
+        keep: Option<usize>,
+    ) -> Result<Self> {
+        let Some(keep) = keep else {
+            let metadata = application.metadata().map_err(crate::storage::engine)?;
+            return Self::from_metadata(metadata, position, owner, durable, single)
+                .map_err(crate::log::ownership::corrupt);
+        };
+        let mut reader = MetadataReader::default();
+        application.visit_metadata(&mut |k, v| reader.visit(k, v)).map_err(crate::storage::engine)?;
+        let mut index = reader.finish(position, owner, durable, single)
+            .map_err(crate::log::ownership::corrupt)?;
+        index.backing = Some((application.clone(), keep.max(1)));
+        Ok(index)
+    }
+
     pub fn from_metadata(
         metadata: mako_storage_api::Metadata,
         position: mako_storage_api::LogPosition,
         owner: u32,
         durable: bool,
         single: bool,
+    ) -> Result<Self> {
+        Self::decode(metadata, position, owner, durable, single, None)
+    }
+
+    fn decode(
+        metadata: mako_storage_api::Metadata,
+        position: mako_storage_api::LogPosition,
+        owner: u32,
+        durable: bool,
+        single: bool,
+        streamed: Option<ReceiptSpan>,
     ) -> Result<Self> {
         if position.index == 0 && !metadata.is_empty() {
             return Err(invalid("transaction metadata without an applied position"));
@@ -540,7 +668,22 @@ impl Index {
         result
             .sessions
             .restore(&result.transactions, result.position.index)?;
-        result.validate(owner, durable)?;
+        let receipts = match streamed {
+            Some(span) => {
+                if let Some((index, receipt)) = span.last {
+                    result.fingerprints.insert(index, receipt);
+                }
+                span
+            }
+            None => {
+                let mut span = ReceiptSpan::default();
+                for (&index, &receipt) in &result.fingerprints {
+                    span.push(index, receipt)?;
+                }
+                span
+            }
+        };
+        result.validate(owner, durable, receipts)?;
         let unfinished = result.transactions.iter().filter(|(_, e)| e.unresolved());
         for id in unfinished.map(|(id, _)| *id).collect::<Vec<_>>() {
             result.own(id);

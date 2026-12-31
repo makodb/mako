@@ -23,6 +23,15 @@ mod options;
 mod replication;
 #[cfg(feature = "rocksdb-engine")]
 pub use mako_runtime::replication::{LearnerStatus, PromotionLimits};
+#[cfg(feature = "rocksdb-engine")]
+pub use mako_runtime::log::{DEFAULT_LOG_CACHE_BYTES, DEFAULT_LOG_CACHE_ENTRIES};
+
+/// Adjust the cache shared by this process's local databases. Both limits
+/// must be positive. An in-flight write can make a shrink return Busy.
+#[cfg(feature = "rocksdb-engine")]
+pub fn set_log_cache_limits(bytes: usize, entries: usize) -> Result<()> {
+    mako_runtime::log::set_log_cache_limits(bytes, entries).map_err(runtime::convert)
+}
 pub use replication::{
     MembershipChange, ReplicaPeer, ReplicaStatus, ReplicaWatch, ReplicationOptions,
 };

@@ -130,7 +130,7 @@ impl StateMachine for Machine {
                     let digest = index
                         .ordered_fingerprint(local.into(), p, entry)
                         .map_err(|e| HostError::Corruption(e.to_string()))?;
-                    if index.fingerprints.get(&local.index) != Some(&(local.term, digest)) {
+                    if index.fingerprint(local.index).map_err(ownership::application_error)? != Some((local.term, digest)) {
                         return Err(HostError::Corruption(format!(
                             "database {id} diverges from group log"
                         )));
@@ -321,8 +321,10 @@ pub(crate) fn inspect(
     }
     // Each application advances independently. Check the entire overlap
     // before replaying even the first missing command for any sibling.
-    for index in first..=log.committed_index() {
-        let (p, entry) = log.command(index).map_err(journal_error)?;
+    for row in log.commands(first - 1, log.committed_index()).map_err(journal_error)? {
+        let (p, command) = row.map_err(journal_error)?;
+        let index = p.index;
+        let entry = command.ordered().map_err(journal_error)?;
         let (id, body) = route(entry, ids.keys().next()).map_err(corrupt)?;
         let pos = local
             .get_mut(&id)
@@ -373,6 +375,7 @@ pub(crate) fn inspect(
 }
 
 fn prepare(
+    direct: bool,
     catalog: [u8; 32],
     applications: &BTreeMap<u64, Application>,
     publication: Option<(Publication, DatabaseIds)>,
@@ -395,7 +398,7 @@ fn prepare(
             wire::encode(&(TAG, catalog, id))?,
             app.persistent.clone(),
             MaterializationOptions::default(),
-            false,
+            Load { allow_import: false, direct },
             fault.clone(),
         )?;
         states.insert(id, state);
@@ -453,7 +456,7 @@ pub(crate) fn start(
             plan
         }
     };
-    let machine = prepare(catalog, applications, publication.map(|p| (p, ids)))?;
+    let machine = prepare(binding.direct(), catalog, applications, publication.map(|p| (p, ids)))?;
     let (host, group) = Driver::start(config, seed, machine.clone(), journal, binding)?;
     let result = applications.iter().try_for_each(|(&id, app)| {
         if let Some(raft) = host.raft() {
@@ -575,7 +578,7 @@ pub(crate) fn rebuild_dirty(
             member.open(network.clone(), &JournalPlacement::Local, db)?,
         );
     }
-    let machine = prepare(catalog.digest, &applications, None)?;
+    let machine = prepare(true, catalog.digest, &applications, None)?;
     let committed = log.recover(&*machine).map_err(ownership::host_error)?;
     // Authenticate the whole reconstructed cut before touching any selector.
     // Keep the log locked until the final replacement has been published.

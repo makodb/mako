@@ -67,6 +67,26 @@ pub fn valid_span(base: u64, head: u64, count: u64) -> (ok: bool)
     if base == 0 { count == head } else { base <= head && count == head - base + 1 }
 }
 
+// [fix, F34] (whole item) Direct log eviction needs two independent prefixes.
+/// Replay remains possible from the journal after a cache miss. Both the
+/// durable log and the application must already cover the evicted command.
+pub fn may_evict(index: u64, durable: u64, applied: u64) -> (ok: bool)
+    ensures ok <==> 0 < index <= durable && index <= applied,
+{
+    index != 0 && index <= durable && index <= applied
+}
+
+// [fix, F34] (whole item) Bound the direct log by bytes and entry count.
+/// Count includes in-flight reservations. Byte room is the number of slots
+/// left after charging every payload. Only one outstanding command may
+/// exceed the byte budget, and it still consumes one entry.
+pub fn cache_fits(count: usize, slots: usize, entries: usize, outstanding: bool) -> (ok: bool)
+    ensures ok <==> count <= entries && (count <= slots || (count == 1 && outstanding)),
+            ok && count > slots ==> count == 1 && outstanding,
+{
+    count <= entries && (count <= slots || (count == 1 && outstanding))
+}
+
 /// Unknown is not evidence. The owner calls this after the durable log
 /// update, for a proposal already known to have been appended. A conflicting
 /// shorter suffix also replaces all later entries of the old suffix.
@@ -108,6 +128,32 @@ pub open spec fn replay<S, E>(seed: S, log: Seq<E>, start: int, end: int,
 {
     if end <= start { seed }
     else { step(replay(seed, log, start, end - 1, step), log[end - 1]) }
+}
+
+/// Handoff reads a cold prefix from the journal followed by the newest
+/// entries of this owner in FIFO order. Any split, including an empty
+/// cache, must reproduce every term and command and every replay endpoint.
+pub proof fn replay_cached_suffix<S, E>(
+    seed: S, log: Seq<E>, split: int, cached: Seq<E>, end: int, step: spec_fn(S, E) -> S,
+)
+    requires
+        0 <= split <= log.len(), cached.len() == log.len() - split,
+        forall|j: int| 0 <= j < cached.len() ==> #[trigger] cached[j] == log[split + j],
+        0 <= end <= log.len(),
+    ensures ({
+        let restored = log.take(split) + cached;
+        restored == log && replay(seed, restored, 0, end, step) == replay(seed, log, 0, end, step)
+    }),
+{
+    let restored = log.take(split) + cached;
+    assert forall|i: int| 0 <= i < log.len() implies #[trigger] restored[i] == log[i] by {
+        if i < split {
+            assert(log.take(split)[i] == log[i]);
+        } else {
+            assert(cached[i - split] == log[i]);
+        }
+    }
+    assert(restored =~= log);
 }
 
 /// For every possible later snapshot or restart boundary, the cut plus

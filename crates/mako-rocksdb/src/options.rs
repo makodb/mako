@@ -35,7 +35,8 @@ impl Options {
         self.promotion = limits;
     }
     /// Checkpoint after this many applied journal bytes. Omit to retain the
-    /// saved threshold (256 MiB at creation). Only the leader orders changes.
+    /// saved threshold. Defaults are 2 GiB locally and 256 MiB for Raft.
+    /// An explicit threshold follows the database through its first add.
     pub fn set_checkpoint_bytes(&mut self, limit: u64) -> Result<()> {
         if limit == 0 { return Err(Error::invalid("checkpoint bytes must be positive")); }
         self.checkpoint_bytes = Some(limit);

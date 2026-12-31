@@ -646,3 +646,58 @@ fn commit(p: u64) -> CommitTime {
         DistributedTerm::new(0).unwrap(),
     )
 }
+
+#[test]
+fn streamed_receipts_validate_the_whole_span_and_fetch_evicted_predecessors() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Fixture::open(root.path(), 1, true, b"receipt-stream").unwrap();
+    let restore = || Index::from_live(
+        &db.application, db.application.position().unwrap(), 0, true, true, Some(1),
+    ).unwrap();
+    let mut index = restore();
+    for i in 1..=32 {
+        let at = internal(position(i));
+        let fingerprint = index.ordered_fingerprint(at, at.into(), raft_host::OrderedEntry::local(None)).unwrap();
+        db.save(index.no_op(at, fingerprint).unwrap()).unwrap();
+        index.publish(index.no_op(at, fingerprint).unwrap());
+        assert_eq!(index.fingerprints.len(), 1);
+    }
+    let dense = db.index().unwrap();
+    for index in [index, restore()] {
+        assert_eq!(index.fingerprints.len(), 1);
+        assert_eq!(index.fingerprints.last_key_value().unwrap().0, &32);
+        assert!(dense.matches_range(&index, 1, 32).unwrap());
+        for i in 2..32 {
+            let at = internal(position(i));
+            let digest = index.ordered_fingerprint(at, at.into(), raft_host::OrderedEntry::local(None)).unwrap();
+            assert_eq!(digest, dense.fingerprints[&i].1);
+            assert!(index.no_op(at, digest).unwrap().duplicate);
+            assert!(index.no_op(at, [0; 32]).is_err());
+        }
+    }
+
+    let metadata = db.application.metadata().unwrap();
+    let read = |rows: &mako_storage_api::Metadata| {
+        let mut stream = super::MetadataReader::default();
+        for (key, value) in rows {
+            if !stream.visit(key, value) { break; }
+        }
+        stream.finish(external(position(32)), 0, true, true)
+    };
+    assert_eq!(read(&metadata).unwrap().fingerprints.len(), 1);
+    let at = metadata.iter().position(|(key, _)| *key == super::receipt_key(9)).unwrap();
+    let mut gap = metadata.clone();
+    gap.remove(at);
+    assert!(read(&gap).is_err());
+    for term in [0u64, 2] {
+        let mut changed = metadata.clone();
+        changed[at].1 = crate::wire::encode(&(term, [0u8; 32])).unwrap();
+        assert!(read(&changed).is_err());
+    }
+    let mut repeated = metadata.clone();
+    repeated.insert(at, metadata[at].clone());
+    assert!(read(&repeated).is_err());
+    let mut malformed = metadata;
+    malformed[at].0.push(0);
+    assert!(read(&malformed).is_err());
+}

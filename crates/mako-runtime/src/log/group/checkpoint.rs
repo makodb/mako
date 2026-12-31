@@ -243,11 +243,7 @@ impl Machine {
             let current = state.index.lock();
             let common = current.position.index.min(member.position.index);
             let first = checkpoint.base.max(current.base).max(1);
-            if first <= common && !checkpoint
-                .fingerprints
-                .range(first..=common)
-                .eq(current.fingerprints.range(first..=common))
-            {
+            if first <= common && !checkpoint.matches_range(&current, first, common)? {
                 return Err(ownership::corrupt(format!(
                     "database {} diverges from checkpoint",
                     member.id
@@ -402,7 +398,7 @@ mod tests {
                 id.to_be_bytes().to_vec(),
                 persistent,
                 Default::default(),
-                true,
+                crate::log::Load { allow_import: true, direct: true },
                 fault.clone(),
             )
             .unwrap();

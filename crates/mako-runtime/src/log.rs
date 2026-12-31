@@ -46,6 +46,12 @@ pub(crate) mod startup;
 #[path = "log_ownership.rs"]
 pub(crate) mod ownership;
 pub use materialization::Options as MaterializationOptions;
+pub use raft_host::{DEFAULT_LOG_CACHE_BYTES, DEFAULT_LOG_CACHE_ENTRIES};
+
+/// Set one process-wide byte and entry limit for direct journal entries.
+pub fn set_log_cache_limits(bytes: usize, entries: usize) -> Result<()> {
+    raft_host::set_log_cache_limits(bytes, entries).map_err(ownership::host_error)
+}
 #[cfg(feature = "adoption-test-hooks")]
 pub use raft_host::after_snapshot_file;
 #[path = "log_rebuild.rs"]
@@ -300,7 +306,14 @@ struct Gate {
     materialization: materialization::Pending,
     history_pending: Option<u64>,
 }
+#[derive(Default)]
+struct Load {
+    allow_import: bool,
+    direct: bool,
+}
+
 struct State {
+    direct: bool,
     owner: u32,
     durable_transactions: bool,
     gate: Mutex<Gate>,
@@ -337,12 +350,13 @@ impl State {
         identity: Vec<u8>,
         persistent: Arc<dyn mako_storage_api::PersistentApplication>,
         limits: MaterializationOptions,
-        allow_import: bool,
+        load: Load,
         faulted: Arc<AtomicBool>,
     ) -> Result<Arc<Self>> {
         persistent.bind_identity(&identity).map_err(engine)?;
         let replay = Replay::start(store, schema.clone())?;
         let state = Arc::new(State {
+            direct: load.direct,
             owner: store.owner,
             durable_transactions: persistent.durable(),
             index: Mutex::new(Index::default()),
@@ -364,7 +378,7 @@ impl State {
         if state.accelerated && state.persistent.position().map_err(engine)?.index == 0 {
             state
                 .replay
-                .bootstrap(state.persistent.clone(), allow_import)?;
+                .bootstrap(state.persistent.clone(), load.allow_import)?;
         }
         if state.persistent.pending_import().map_err(engine)?.is_some() {
             return Err(ownership::corrupt(
@@ -376,14 +390,17 @@ impl State {
     }
     fn load_persistent(&self) -> Result<()> {
         let application = &self.persistent;
-        let index = Index::from_metadata(
-            application.metadata().map_err(engine)?,
+        // In the accelerated path the bounded pending batch and its
+        // predecessor may not yet be visible through the backing store.
+        let keep = self.direct.then_some(if self.accelerated { self.limits.records + 1 } else { 1 });
+        let index = Index::from_live(
+            application,
             application.position().map_err(engine)?,
             self.owner,
             self.durable_transactions,
             self.running.is_some(),
-        )
-        .map_err(ownership::corrupt)?;
+            keep,
+        )?;
         let ids = application
             .table_ids()
             .map_err(engine)?
@@ -464,10 +481,10 @@ impl State {
         }
         if image.position == live.position {
             // A sealed image can precede the collapse of the working copy.
-            // Both maps are dense and include the cumulative head. Compare
+            // Both spans are dense and include the cumulative head. Compare
             // the full overlap as well as all non-derived application state.
             let first = image.base.max(live.base);
-            if !image.fingerprints.range(first..).eq(live.fingerprints.range(first..))
+            if !image.matches_range(&live, first, image.position.index)?
                 || image.transactions != live.transactions
                 || image.receipts != live.receipts
                 || image.sessions != live.sessions
@@ -754,7 +771,9 @@ impl StateMachine for State {
     }
     fn validate_frozen(&self, path: &Path, p: Position) -> std::result::Result<(), String> {
         let image = self.checkpoint_index(path, p).map_err(|e| e.to_string())?;
-        if image.base != p.index || image.fingerprints.get(&p.index) != self.index.lock().fingerprints.get(&p.index) {
+        if image.base != p.index
+            || !image.matches_range(&self.index.lock(), p.index, p.index).map_err(|e| e.to_string())?
+        {
             return Err("frozen checkpoint receipt does not match the working prefix".into());
         }
         Ok(())
@@ -767,7 +786,7 @@ impl StateMachine for State {
         let gate = self.gate.lock();
         self.ensure(&gate).map_err(|e| e.to_string())?;
         let mut index = self.index.lock();
-        let present = index.fingerprints.get(&p.index).is_some_and(|r| r.0 == p.term);
+        let present = index.fingerprint(p.index).map_err(|e| e.to_string())?.is_some_and(|r| r.0 == p.term);
         if !raft_host::retention::collapse(index.base, p.index, index.position.index, p.index, present) {
             return Err("journal checkpoint outside materialized receipt history".into());
         }
@@ -1241,7 +1260,7 @@ impl<C: Into<Mode>> Log<C> {
             &mut config,
             &self.placement,
             checked,
-            &*persistent,
+            &persistent,
             store,
             &schema,
             &identity,
@@ -1253,7 +1272,10 @@ impl<C: Into<Mode>> Log<C> {
             identity,
             persistent,
             limits,
-            binding.creating() && !ownership::joining(&config),
+            Load {
+                allow_import: binding.creating() && !ownership::joining(&config),
+                direct: binding.direct(),
+            },
             Default::default(),
         )?;
         if ownership::joining(&config) && state.persistent.position().map_err(engine)?.index == 0 {

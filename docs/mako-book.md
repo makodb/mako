@@ -351,9 +351,9 @@ controls separately from active HLC controls.
 
 <!-- component-inventory:start -->
 
-Counted 43 accounting units across 4,841 owned source files:
-**890,534 nonblank lines**
-and 961,855 physical lines including blanks. Excluded
+Counted 43 accounting units across 4,842 owned source files:
+**892,650 nonblank lines**
+and 964,097 physical lines including blanks. Excluded
 627 tracked source files under documentation or third-party paths.
 
 | Component | Total | Source | Tests | Proofs | Aux | Gen | Out / in | Pub hits |
@@ -365,15 +365,15 @@ and 961,855 physical lines including blanks. Excluded
 | `mako-mongodb-collation` | 326 | 311 | 0 | 0 | 15 | 0 | 0 / 1 | 12 |
 | `mako-mongodb-compression` | 321 | 309 | 0 | 0 | 12 | 0 | 0 / 1 | 8 |
 | `mako-mongodb-decimal` | 262 | 206 | 0 | 0 | 56 | 0 | 0 / 1 | 9 |
-| `mako-rocksdb` | 18,256 | 3,671 | 14,556 | 0 | 29 | 0 | 3 / 0 | 196 |
+| `mako-rocksdb` | 18,502 | 3,680 | 14,793 | 0 | 29 | 0 | 3 / 0 | 198 |
 | `mako-rocksdb-cloud` | 1,944 | 988 | 649 | 0 | 307 | 0 | 0 / 2 | 14 |
 | `mako-rocksdb-store` | 3,319 | 2,303 | 1,016 | 0 | 0 | 0 | 1 / 1 | 77 |
-| `mako-runtime` | 51,691 | 28,178 | 22,921 | 0 | 592 | 0 | 9 / 2 | 410 |
+| `mako-runtime` | 51,906 | 28,340 | 22,974 | 0 | 592 | 0 | 9 / 2 | 411 |
 | `mako-sharding` | 31,862 | 16,122 | 2,587 | 13,047 | 106 | 0 | 0 / 1 | 1,025 |
 | `mako-spec-observer` | 253 | 0 | 253 | 0 | 0 | 0 | 0 / 0 | 0 |
-| `mako-storage-api` | 1,651 | 567 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
+| `mako-storage-api` | 1,656 | 572 | 1,084 | 0 | 0 | 0 | 1 / 5 | 62 |
 | `mako-storage-masstree` | 376 | 376 | 0 | 0 | 0 | 0 | 3 / 1 | 2 |
-| `mako-storage-rocksdb` | 1,435 | 1,435 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
+| `mako-storage-rocksdb` | 1,441 | 1,441 | 0 | 0 | 0 | 0 | 3 / 1 | 9 |
 | `mako-test-ports` | 361 | 186 | 112 | 0 | 63 | 0 | 0 / 0 | 4 |
 | `mako-workloads` | 4,299 | 2,955 | 1,271 | 0 | 73 | 0 | 3 / 0 | 106 |
 | `masstree` | 4,128 | 3,047 | 620 | 0 | 461 | 0 | 1 / 2 | 114 |
@@ -384,11 +384,11 @@ and 961,855 physical lines including blanks. Excluded
 | `native-masstree-rows` | 807 | 807 | 0 | 0 | 0 | 0 | 0 / 0 | 0 |
 | `native-storage-support` | 9,429 | 9,417 | 0 | 0 | 12 | 0 | 0 / 0 | 0 |
 | `protocol-models` | 18,926 | 0 | 0 | 18,245 | 681 | 0 | 0 / 0 | 0 |
-| `raft-core` | 17,496 | 10,330 | 1,170 | 5,996 | 0 | 0 | 0 / 2 | 523 |
-| `raft-host` | 19,092 | 12,991 | 5,328 | 773 | 0 | 0 | 3 / 2 | 251 |
+| `raft-core` | 17,539 | 10,373 | 1,170 | 5,996 | 0 | 0 | 0 / 2 | 526 |
+| `raft-host` | 20,145 | 13,941 | 5,431 | 773 | 0 | 0 | 3 / 2 | 282 |
 | `raft-replay` | 1,307 | 1,167 | 140 | 0 | 0 | 0 | 1 / 0 | 17 |
-| `raft-store` | 6,133 | 4,601 | 1,532 | 0 | 0 | 0 | 1 / 1 | 211 |
-| `repository-tooling` | 24,963 | 0 | 2,593 | 0 | 22,370 | 0 | 0 / 0 | 0 |
+| `raft-store` | 6,597 | 4,908 | 1,689 | 0 | 0 | 0 | 1 / 1 | 232 |
+| `repository-tooling` | 25,024 | 0 | 2,593 | 0 | 22,431 | 0 | 0 / 0 | 0 |
 | `shard-host-core` | 894 | 894 | 0 | 0 | 0 | 0 | 0 / 1 | 66 |
 | `srpc` | 37,742 | 20,040 | 16,358 | 0 | 1,228 | 116 | 0 / 4 | 1,209 |
 | `srpc-bench` | 304 | 0 | 0 | 0 | 304 | 0 | 1 / 0 | 0 |
@@ -398,10 +398,10 @@ and 961,855 physical lines including blanks. Excluded
 | `sto-core` | 40,688 | 25,655 | 12,834 | 1,294 | 905 | 0 | 0 / 9 | 932 |
 | `sto-masstree` | 5,970 | 2,572 | 3,081 | 0 | 317 | 0 | 2 / 1 | 115 |
 | `sto-masstree-api` | 2,054 | 1,130 | 913 | 0 | 11 | 0 | 3 / 1 | 57 |
-| `sto-rocksdb` | 12,489 | 7,964 | 3,804 | 721 | 0 | 0 | 2 / 3 | 298 |
+| `sto-rocksdb` | 12,512 | 7,987 | 3,804 | 721 | 0 | 0 | 2 / 3 | 301 |
 | `sto-test-datatypes` | 2,882 | 1,286 | 1,596 | 0 | 0 | 0 | 1 / 0 | 45 |
 | `system-tests` | 8,048 | 0 | 8,048 | 0 | 0 | 0 | 0 / 0 | 0 |
-| **Total** | **890,534** | **370,073** | **345,964** | **51,365** | **123,016** | **116** | | |
+| **Total** | **892,650** | **371,578** | **346,514** | **51,365** | **123,077** | **116** | | |
 
 #### Declared local production dependencies
 
@@ -465,7 +465,7 @@ in the JSON. These are selected cross-component traits, not every public trait.
 | [`crates/sto-core/src/protocol/contracts.rs`](../crates/sto-core/src/protocol/contracts.rs) | `CommitPermit` | 7 |
 | [`crates/sto-core/src/protocol/journal.rs`](../crates/sto-core/src/protocol/journal.rs) | `Journal` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `Backend` | 6 |
-| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 35 |
+| [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `PersistentApplication` | 37 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `TableBackend` | 4 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `WorkerBackend` | 7 |
 | [`crates/mako-storage-api/src/lib.rs`](../crates/mako-storage-api/src/lib.rs) | `LocalTransaction` | 7 |
@@ -496,7 +496,7 @@ This table uses the Source category, so inline tests and proofs remain included.
 | [`src/srpc/rpc/client.rs`](../src/srpc/rpc/client.rs) | 3,273 |
 | [`src/deptran/raft/core/src/node.rs`](../src/deptran/raft/core/src/node.rs) | 3,006 |
 | [`src/masstree/json.hh`](../src/masstree/json.hh) | 2,900 |
-| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,663 |
+| [`crates/mako-runtime/src/log.rs`](../crates/mako-runtime/src/log.rs) | 2,683 |
 | [`src/mako/storage/mtree_abi.cc`](../src/mako/storage/mtree_abi.cc) | 2,566 |
 | [`crates/sto-core/src/lock.rs`](../crates/sto-core/src/lock.rs) | 2,496 |
 | [`crates/sto-core/src/direct_commit.rs`](../crates/sto-core/src/direct_commit.rs) | 2,357 |
@@ -1296,14 +1296,28 @@ determine which results and gateway receipts must survive a checkpoint.
 
 ### Automatic checkpoints and log size
 
-Each server starts a checkpoint after applying 256 MiB of log by default.
+By default a local database starts a checkpoint after applying 2 GiB of log.
+A replicated group uses 256 MiB. Adding the first replica switches the
+default to 256 MiB. An explicit limit follows the database through that
+switch, even if the value chosen was 2 GiB. A checkpoint from an older
+release keeps its saved limit, including 256 MiB.
 Use `Options::set_checkpoint_bytes` at open or `DB::set_checkpoint_bytes`
 while serving. A database group shares one limit through
 `GroupOptions::checkpoint_bytes` and `DatabaseGroup::set_checkpoint_bytes`.
 The value must be positive. The leader records a change in the log. Omitting
 the option on reopen keeps the saved limit.
 
-The counter includes entry keys, terms, tags and payloads. Physical disk use
+Local databases in a process share one in-memory log cache. It keeps the
+newest entries up to 256 MiB (including slot storage) or 262,144 entries,
+whichever limit comes first. Use `mako_rocksdb::set_log_cache_limits(bytes,
+entries)` to set both positive limits. A shrink can return `Busy` while a
+write is in progress. Writers wait if the oldest entries still need a WAL
+sync or application. One larger command can run alone. An entry can leave
+the cache once durable and applied. It remains in the journal until a
+checkpoint covers it. Open validates the journal as a stream. Adding the
+first replica can take a checkpoint first to bound the suffix passed to Raft.
+
+The log byte counters include entry keys, terms, tags and payloads. Physical disk use
 also depends on RocksDB compaction and checkpoint files. Use
 `DB::replica_status` to compare `applied_log_bytes` and `retained_log_bytes`
 with `checkpoint_bytes` and `hard_log_limit_bytes`. The retained count also

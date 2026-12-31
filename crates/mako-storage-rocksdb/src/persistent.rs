@@ -190,6 +190,12 @@ impl api::PersistentApplication for Application {
     fn metadata(&self) -> api::Result<api::Metadata> {
         self.0.distributed_metadata().map_err(error)
     }
+    fn visit_metadata(&self, visit: &mut dyn FnMut(&[u8], &[u8]) -> bool) -> api::Result<()> {
+        self.0.visit_distributed_metadata(visit).map_err(error)
+    }
+    fn metadata_value(&self, key: &[u8]) -> api::Result<Option<Vec<u8>>> {
+        self.0.distributed_metadata_value(key).map_err(error)
+    }
     fn apply(
         &self,
         p: api::LogPosition,

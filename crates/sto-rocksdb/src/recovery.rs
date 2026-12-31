@@ -221,6 +221,11 @@ impl Evidence {
         Ok(self.rocks.get(&[METADATA, key].concat())?)
     }
 
+    /// Ordered protocol metadata under the read-only lease.
+    pub fn visit_metadata(&self, visit: &mut dyn FnMut(&[u8], &[u8]) -> bool) -> Result<()> {
+        crate::distributed::visit_metadata(&self.rocks, visit)
+    }
+
     /// A composite checkpoint also verifies its complete member prefix.
     pub fn checkpoint_metadata(&self) -> Result<crate::distributed::Metadata> {
         crate::distributed::read_metadata(&self.rocks)

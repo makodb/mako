@@ -8,7 +8,7 @@ use crate::{
 };
 use raft_store::{journal::RocksLog, RealFs, Record, SnapRef};
 use std::path::{Path, PathBuf};
-use crate::inspection::term;
+
 
 #[derive(Clone)]
 pub enum Mode {
@@ -65,7 +65,7 @@ impl Log {
         let index = self.disk.journal.state.hard.commit;
         Position {
             index,
-            term: term(&self.disk.journal.state, index).expect("validated journal commit"),
+            term: self.checked.commit_term,
         }
     }
     /// Offline rebuilds need no network configuration. Restore the original
@@ -110,7 +110,7 @@ impl Log {
 
     /// Restore the published checkpoint and the committed suffix only.
     pub fn recover(&self, machine: &dyn StateMachine) -> Result<Position, HostError> {
-        self.checked.replay(&self.disk.journal.state, &self.checked.history, machine)
+        self.checked.replay(self.disk.journal.view(), &self.checked.history, machine)
     }
     /// The destination must be fresh and private to the converter. It is not
     /// usable until this returns success and the caller publishes its data/config.
@@ -156,7 +156,8 @@ impl Log {
             &crate::wire::encode(&image.reference)?,
         )
         .map_err(|e| e.to_string())?;
-        target.journal.persist(Record {
+        let policy = self.checked.history.policy_change(self.checked.header.group, position.index);
+        target.journal.persist_checkpoint(Record {
             snapshot: Some(SnapRef {
                 index: position.index,
                 term: position.term,
@@ -164,14 +165,19 @@ impl Log {
                 keep: true,
             }),
             ..Record::default()
-        })?;
+        }, policy)?;
         target.journal.flush()?;
-        if target.journal.state.hard != self.disk.journal.state.hard
-            || target.journal.state.entries
-                != self.disk.journal.state.entries
-                    [(position.index - self.disk.journal.state.snap_index) as usize..]
-        {
+        let source = self.disk.journal.view();
+        let copy = target.journal.view();
+        if copy.state.hard != source.state.hard || copy.last() != source.last() {
             return Err("conversion changed log authority or its uncommitted suffix".into());
+        }
+        for i in position.index + 1..=source.last() {
+            let old = source.entry(i).map_err(|e| e.to_string())?;
+            let new = copy.entry(i).map_err(|e| e.to_string())?;
+            if (old.term, old.command()) != (new.term, new.command()) {
+                return Err("conversion changed log authority or its uncommitted suffix".into());
+            }
         }
         Ok(position)
     }
@@ -635,6 +641,71 @@ pub(crate) mod tests {
         assert!(error.to_string().contains("state corrupt"));
         assert!(!called.get());
         drop(inspected);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bounded_direct_log_recovers_and_converts_a_cold_suffix() {
+        use std::sync::Arc;
+        const CHILD: &str = "RAFT_HOST_TEST_CACHE_ACCOUNTING";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "offline::tests::bounded_direct_log_recovers_and_converts_a_cold_suffix", "--nocapture"])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("raft-cold-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let cfg = LocalConfig {
+            group: 85,
+            directory: root.join("log"),
+            create: true,
+            initial_state: [0; 32],
+            sync_writes: true,
+        };
+        crate::set_log_cache_limits(4096, 3).unwrap();
+        let live = Arc::new(Machine::default());
+        let writer = crate::LocalHost::start(cfg.clone(), live.clone()).unwrap();
+        let mut expected = Vec::new();
+        for n in 0..128u8 {
+            let bytes = vec![n; [512, 640, 768, 3584, 8192][n as usize % 5]];
+            expected.extend_from_slice(&bytes);
+            let command = writer.propose(1, bytes).unwrap();
+            assert_eq!(writer.status().applied, command.position);
+            let (charged, count) = crate::cache::occupancy();
+            assert!(charged <= 4096 && count <= 3);
+            assert_eq!(count, [1, 2, 3, 1, 0][n as usize % 5]);
+        }
+        let mut usage = writer.status().log;
+        assert!(usage.retained_bytes > 80 * 4096);
+        assert_eq!(live.0.lock().1, expected);
+        writer.shutdown();
+        drop(writer);
+        assert_eq!(crate::cache::occupancy().1, 0);
+
+        let source = Log::open(Mode::Local(cfg.clone())).unwrap();
+        let view = source.disk.journal.view();
+        assert!(view.streamed() && view.state.entries.is_empty());
+        // A readdress across the hard limit must count the bytes following
+        // the crossing entry, even when its offset is no longer in memory.
+        let control = crate::history::ENTRY_BYTES;
+        usage.hard_limit_bytes = 4096;
+        assert!(!source.checked.history.admit_control(view, &usage, control).unwrap());
+        usage.hard_limit_bytes = usage.retained_bytes;
+        assert!(source.checked.history.admit_control(view, &usage, control).unwrap());
+        let recovered = Machine::default();
+        let tip = source.recover(&recovered).unwrap();
+        assert_eq!(*recovered.0.lock(), *live.0.lock());
+        let directory = root.join("converted");
+        assert_eq!(source.copy_checkpoint(&directory, &recovered).unwrap(), tip);
+        let copy = Log::open(Mode::Local(LocalConfig { directory, ..cfg })).unwrap();
+        let restored = Machine::default();
+        assert_eq!(copy.recover(&restored).unwrap(), tip);
+        assert_eq!(*restored.0.lock(), *live.0.lock());
+        drop((source, copy));
         fs::remove_dir_all(root).unwrap();
     }
 

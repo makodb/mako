@@ -1847,3 +1847,90 @@ mod checkpoints;
 #[cfg(feature = "native-fixtures")]
 #[path = "journal/retained.rs"]
 mod retained;
+
+#[test]
+fn direct_log_crashes_between_persist_apply_cache_and_eviction() {
+    const CHILD: &str = "MAKO_DIRECT_CACHE_CRASH_ROOT";
+    const SAVED: u64 = 333 << 20;
+    if let Some(root) = std::env::var_os(CHILD) {
+        mako_rocksdb::set_log_cache_limits(1024, 1).unwrap();
+        let db = DB::open_default(data(Path::new(&root))).unwrap();
+        db.set_checkpoint_bytes(SAVED).unwrap();
+        // With the first command still cached this must evict it before
+        // saving the next one. No intervening application write is needed.
+        db.set_checkpoint_bytes(SAVED + 1).unwrap();
+        panic!("missed direct log crash point");
+    }
+    for point in ["direct.persisted", "direct.applied", "direct.cached", "direct.evicted"] {
+        let dir = Directory::new();
+        let root = dir.0.join("source");
+        let before = {
+            let db = DB::open_default(data(&root)).unwrap();
+            db.put(b"earlier", vec![42; 128 * 1024]).unwrap();
+            db.replica_status().unwrap().committed_index
+        };
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "direct_log_crashes_between_persist_apply_cache_and_eviction", "--nocapture"])
+            .env(CHILD, &root)
+            .env("RAFT_HOST_CRASH_POINT", point)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{point}: {stderr}");
+        assert!(stderr.contains(&format!("crash point {point}")), "{stderr}");
+        for _ in 0..2 {
+            let db = DB::open_default(data(&root)).unwrap();
+            let s = db.replica_status().unwrap();
+            assert!(s.committed_index > before, "{point}: {s:?}");
+            assert_eq!(s.applied_index, s.committed_index);
+            assert_eq!(s.checkpoint_bytes, SAVED);
+            assert_eq!(db.get(b"earlier").unwrap().unwrap(), vec![42; 128 * 1024]);
+        }
+    }
+}
+
+#[test]
+fn direct_open_streams_a_long_suffix_to_an_older_working_generation() {
+    const CHILD: &str = "MAKO_TINY_DIRECT_LOG_CACHE";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "direct_open_streams_a_long_suffix_to_an_older_working_generation", "--nocapture"])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let dir = Directory::new();
+    let live = dir.0.join("live");
+    let backup = dir.0.join("backup");
+    mako_rocksdb::set_log_cache_limits(4096, 2).unwrap();
+    create(&live, Some(b"old"));
+    copy(&live, &backup);
+    let head = {
+        let db = DB::open_default(data(&live)).unwrap();
+        db.set_max_snapshot_age_seconds(900).unwrap();
+        for n in 0..24u8 {
+            db.put([n], vec![n; 32 * 1024]).unwrap();
+        }
+        for limit in [401, 402, 403] {
+            db.set_checkpoint_bytes(limit << 20).unwrap();
+        }
+        let s = db.replica_status().unwrap();
+        assert_eq!(s.checkpoint_index, 0);
+        assert!(s.retained_log_bytes > 180 * 4096);
+        s.applied_index
+    };
+    replace(&backup, &live);
+    for _ in 0..2 {
+        let db = DB::open_default(data(&backup)).unwrap();
+        let s = db.replica_status().unwrap();
+        assert!(s.applied_index >= head);
+        assert_eq!(s.applied_index, s.committed_index);
+        assert_eq!(s.checkpoint_bytes, 403 << 20);
+        assert_eq!(db.get(b"shared").unwrap().unwrap(), b"old");
+        for n in 0..24u8 {
+            assert_eq!(db.get([n]).unwrap().unwrap(), vec![n; 32 * 1024]);
+        }
+    }
+}

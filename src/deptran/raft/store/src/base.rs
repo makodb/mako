@@ -28,6 +28,9 @@ pub enum Op {
     DeleteRange(Vec<u8>, Vec<u8>),
 }
 
+/// Ordered native rows. A storage error is an item, never end of range.
+pub type Rows<'a> = Box<dyn Iterator<Item = io::Result<(Box<[u8]>, Box<[u8]>)>> + 'a>;
+
 /// A key-value store with atomic batches and a waiting flush.
 pub trait Base: Send {
     /// Applies the batch atomically (all or nothing at a crash).
@@ -44,7 +47,24 @@ pub trait Base: Send {
     fn checkpoint_barrier(&mut self) -> io::Result<()> {
         self.flush()
     }
+    /// A weak journal may have to sync its WAL before cache eviction.
+    #[cfg(feature = "rocksdb")]
+    fn pending_wal(&self) -> Option<crate::rocks::WalBarrier> {
+        None
+    }
     fn get(&self, key: &[u8]) -> io::Result<Option<Vec<u8>>>;
+    /// Seek to the first log key >= start. RocksDB streams the range under
+    /// the journal lease. The in-memory test adapters can use scan.
+    fn entries(&self, start: &[u8]) -> io::Result<Rows<'_>> {
+        let start = start.to_vec();
+        Ok(Box::new(self.scan(b"e")?.into_iter().filter(move |(k, _)| *k >= start)
+            .map(|(key, value)| Ok((key.into(), value.into())))))
+    }
+    /// Stream every namespace for an offline copy under exclusive leases.
+    fn rows(&self) -> io::Result<Rows<'_>> {
+        Ok(Box::new(self.scan(b"")?.into_iter()
+            .map(|(key, value)| Ok((key.into(), value.into())))))
+    }
     /// Every key starting with `prefix`, in key order.
     fn scan(&self, prefix: &[u8]) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>>;
 }
@@ -180,6 +200,19 @@ pub(crate) fn load_checked(
     id: &Identity,
     no_vote: u16,
 ) -> io::Result<(u64, SavedState<Vec<u8>>)> {
+    let (c, mut state) = load_header(base, id, no_vote)?;
+    for row in entries(base, state.snap_index, true)? {
+        let (_, term, value) = row?;
+        state.entries.push((term, value[8..].to_vec()));
+    }
+    Ok((c, state))
+}
+
+pub(crate) fn load_header(
+    base: &dyn Base,
+    id: &Identity,
+    no_vote: u16,
+) -> io::Result<(u64, SavedState<Vec<u8>>)> {
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
     match base.get(KEY_ID)? {
         Some(b) if b == identity_bytes(id) => {}
@@ -194,14 +227,27 @@ pub(crate) fn load_checked(
         Some(b) if b.len() == 8 => u64::from_le_bytes(b.try_into().unwrap()),
         _ => return Err(invalid("base: no record number".into())),
     };
-    let mut state =
+    let state =
         decode_header(base.get(KEY_HARD)?, base.get(KEY_SNAP)?, no_vote).map_err(invalid)?;
-    let mut expect = state
-        .snap_index
-        .checked_add(1)
+    Ok((c, state))
+}
+
+type LogRow = (u64, u64, Box<[u8]>);
+
+/// The first scan includes *all* keys beginning with e, including malformed
+/// keys and any stale entries below the snapshot. Later reads can seek.
+pub(crate) fn entries(
+    base: &dyn Base,
+    after: u64,
+    all: bool,
+) -> io::Result<impl Iterator<Item = io::Result<LogRow>> + '_> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let mut expect = after.checked_add(1)
         .ok_or_else(|| invalid("base: snapshot index exhausted".into()))?;
-    for (k, v) in base.scan(b"e")? {
-        if k.len() != 9 {
+    let start = if all { b"e".to_vec() } else { entry_key(expect) };
+    Ok(base.entries(&start)?.map(move |row| {
+        let (k, v) = row?;
+        if k.len() != 9 || k[0] != b'e' {
             return Err(invalid("base: malformed entry key".into()));
         }
         let index = u64::from_be_bytes(k[1..9].try_into().unwrap());
@@ -210,14 +256,11 @@ pub(crate) fn load_checked(
                 "base: entry {index} where {expect} was expected"
             )));
         }
-        let mut r = Reader::new(&v);
-        let term = r.u64().map_err(invalid)?;
-        state.entries.push((term, v[8..].to_vec()));
-        expect = expect
-            .checked_add(1)
+        let term = Reader::new(&v).u64().map_err(invalid)?;
+        expect = expect.checked_add(1)
             .ok_or_else(|| invalid("base: entry index exhausted".into()))?;
-    }
-    Ok((c, state))
+        Ok((index, term, v))
+    }))
 }
 
 // ------------------------------------------------------------------ MemBase

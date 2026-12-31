@@ -26,6 +26,18 @@ pub const KEY_FORMAT: &[u8] = b"f";
 pub const KEY_AUTHORITY: &[u8] = b"a";
 /// Opaque ownership of the local application(s), separate from Raft identity.
 const KEY_DATABASE: &[u8] = b"d";
+fn descriptor_key(descriptor: &[u8; 32]) -> Vec<u8> {
+    [b"r".as_slice(), descriptor].concat()
+}
+
+/// Only the domain-separated descriptor of the selected checkpoint is
+/// replaceable. Recovery enrollments are independent of this marker.
+#[derive(Default)]
+pub struct CheckpointMarkers {
+    pub previous: Option<[u8; 32]>,
+    pub selected: Option<[u8; 32]>,
+}
+
 /// Opaque application record, including its envelope. Independent of STO.
 pub const MAX_PAYLOAD: usize = (32 << 20) + (64 << 10);
 
@@ -106,26 +118,126 @@ impl SelectedCheckpoint {
 pub struct Journal {
     base: Box<dyn Base>,
     pub sequence: u64,
+    /// Replicated writers own a dense suffix. Direct writers keep just
+    /// this header and use view() for indexed reads and suffix iteration.
     pub state: SavedState<Vec<u8>>,
+    streamed_last: Option<u64>,
     failed: bool,
     checkpoint_order: Option<CheckpointOrder>,
 }
 
-/// The complete retained range belongs to the lease that read it. Do not
-/// repeat the native scan when transferring that lease to the writer.
+/// Both kinds of readers see exactly the same indices under their lease.
+/// A disk row owns its RocksDB value only until its consumer advances.
+pub struct Entry<'a> {
+    pub index: u64,
+    pub term: u64,
+    bytes: std::borrow::Cow<'a, [u8]>,
+}
+impl Entry<'_> {
+    pub fn command(&self) -> &[u8] {
+        match &self.bytes {
+            std::borrow::Cow::Borrowed(raw) => raw,
+            std::borrow::Cow::Owned(row) => &row[8..],
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub struct View<'a> {
+    pub state: &'a SavedState<Vec<u8>>,
+    base: &'a dyn Base,
+    streamed_last: Option<u64>,
+}
+
+impl<'a> View<'a> {
+    pub fn last(self) -> u64 {
+        self.streamed_last.unwrap_or_else(|| self.state.last())
+    }
+
+    pub fn streamed(self) -> bool {
+        self.streamed_last.is_some()
+    }
+
+    /// Look up one descriptor under the same lease as the log.
+    pub fn enrolled(self, descriptor: [u8; 32]) -> io::Result<bool> {
+        Ok(self.base.get(&descriptor_key(&descriptor))?.as_deref() == Some(&[1]))
+    }
+
+    /// Iterate (after, through]. Short reads must fail even on the second
+    /// pass, e.g. if a storage error occurs while replaying missing commits.
+    pub fn entries(self, after: u64, through: u64)
+        -> io::Result<Box<dyn Iterator<Item = io::Result<Entry<'a>>> + 'a>>
+    {
+        let state = self.state;
+        if after < state.snap_index || after > through || through > self.last() {
+            return Err(invalid("journal range outside retained log"));
+        }
+        if self.streamed() {
+            let mut rows = base::entries(self.base, after, false)?;
+            return Ok(Box::new((after + 1..=through).map(move |_| {
+                let (index, term, row) = rows.next().ok_or_else(|| invalid("short journal range"))??;
+                validate_command(&row[8..]).map_err(invalid)?;
+                Ok(Entry { index, term, bytes: std::borrow::Cow::Owned(row.into_vec()) })
+            })));
+        }
+        Ok(Box::new((after + 1..=through).map(move |index| {
+            let (term, raw) = &state.entries[(index - state.snap_index - 1) as usize];
+            Ok(Entry { index, term: *term, bytes: std::borrow::Cow::Borrowed(raw) })
+        })))
+    }
+
+    pub fn entry(self, index: u64) -> io::Result<Entry<'a>> {
+        if index <= self.state.snap_index || index > self.last() {
+            return Err(invalid("journal index outside retained log"));
+        }
+        if self.streamed() {
+            let row = self.base.get(&base::entry_key(index))?.ok_or_else(|| invalid("missing journal entry"))?;
+            let term = crate::bytes::Reader::new(&row).u64().map_err(invalid)?;
+            validate_command(&row[8..]).map_err(invalid)?;
+            return Ok(Entry { index, term, bytes: std::borrow::Cow::Owned(row) });
+        }
+        let (term, raw) = &self.state.entries[(index - self.state.snap_index - 1) as usize];
+        Ok(Entry { index, term: *term, bytes: std::borrow::Cow::Borrowed(raw) })
+    }
+}
+
+/// The checked extent moves with the native lease. A single small page
+/// may be reused during startup, including by offline users. A live direct
+/// writer releases even that page before opening admission.
 struct Recovered {
     sequence: u64,
     state: SavedState<Vec<u8>>,
+    streamed_last: Option<u64>,
 }
 
 impl Recovered {
-    fn read(base: &dyn Base, identity: &Identity) -> io::Result<Self> {
+    fn read(base: &dyn Base, identity: &Identity, stream: bool) -> io::Result<Self> {
         if base.get(base::KEY_HARD)?.is_none_or(|v| v.len() != 18) {
             return Err(invalid("log hard state is missing or malformed"));
         }
-        let (sequence, state) = base::load_checked(base, identity, u16::MAX)?;
-        validate_state(&state).map_err(invalid)?;
-        Ok(Self { sequence, state })
+        let (sequence, mut state) = base::load_header(base, identity, u16::MAX)?;
+        let mut last = state.snap_index;
+        let mut page = 64 * 1024;
+        let mut streamed_last = None;
+        for row in base::entries(base, state.snap_index, true)? {
+            let (index, term, value) = row?;
+            last = index;
+            if term > state.hard.term {
+                return Err(invalid("log has invalid committed prefix or term"));
+            }
+            let raw = &value[8..];
+            validate_command(raw).map_err(invalid)?;
+            if stream && (streamed_last.is_some() || raw.len() > page || state.entries.len() == 64) {
+                state.entries = Vec::new();
+                streamed_last = Some(index);
+            } else {
+                page = page.saturating_sub(raw.len());
+                state.entries.push((term, raw.to_vec()));
+            }
+        }
+        if state.hard.commit < state.snap_index || state.hard.commit > last || state.snap_term > state.hard.term {
+            return Err(invalid("log has invalid committed prefix or term"));
+        }
+        Ok(Self { sequence, state, streamed_last })
     }
 }
 
@@ -143,7 +255,7 @@ impl Journal {
         authority: &[u8],
         database: Option<&[u8]>,
     ) -> io::Result<Self> {
-        if !base.scan(b"")?.is_empty() {
+        if base.rows()?.next().transpose()?.is_some() {
             return Err(invalid("log is not empty"));
         }
         let initial = Record {
@@ -164,7 +276,7 @@ impl Journal {
         }
         base::ops_for(&initial, 0, &mut 0, &mut ops);
         base.persist(&ops)?;
-        Self::open_checked(base, identity, authority, None)
+        Self::open_checked(base, identity, authority, None, false)
     }
     fn database_binding(&self) -> std::io::Result<Option<Vec<u8>>> {
         self.base.get(KEY_DATABASE)
@@ -174,7 +286,7 @@ impl Journal {
         identity: &Identity,
         authority: &[u8],
     ) -> Result<Self, String> {
-        Self::open_checked(base, identity, authority, None).map_err(|e| e.to_string())
+        Self::open_checked(base, identity, authority, None, false).map_err(|e| e.to_string())
     }
 
     fn open_checked(
@@ -182,6 +294,7 @@ impl Journal {
         identity: &Identity,
         authority: &[u8],
         checked: Option<Recovered>,
+        stream: bool,
     ) -> io::Result<Self> {
         if base.get(KEY_FORMAT)?.as_deref() != Some(FORMAT)
             || base.get(KEY_AUTHORITY)?.as_deref() != Some(authority)
@@ -190,7 +303,7 @@ impl Journal {
                 "log format, authority or durability policy mismatch",
             ));
         }
-        let Recovered { sequence, state } = match checked {
+        let Recovered { sequence, state, streamed_last } = match checked {
             Some(saved) => {
                 if base.get(base::KEY_ID)? != Some(base::identity_bytes(identity))
                     || base.get(base::KEY_C)?.as_deref() != Some(&saved.sequence.to_le_bytes())
@@ -199,28 +312,106 @@ impl Journal {
                 }
                 saved
             }
-            None => Recovered::read(&*base, identity)?,
+            None => Recovered::read(&*base, identity, stream)?,
         };
         Ok(Self {
             base,
             sequence,
             state,
+            streamed_last,
             failed: false,
             checkpoint_order: None,
         })
     }
-    pub fn persist(&mut self, record: Record<Vec<u8>>) -> Result<(), String> {
+    #[cfg(feature = "rocksdb")]
+    pub fn pending_wal(&self) -> Option<crate::rocks::WalBarrier> {
+        self.base.pending_wal()
+    }
+
+    pub fn view(&self) -> View<'_> {
+        View { state: &self.state, base: &*self.base, streamed_last: self.streamed_last }
+    }
+
+    /// Only direct, append-only ownership may release the dense suffix.
+    pub fn stream(&mut self) {
+        self.streamed_last = Some(self.view().last());
+        self.state.entries = Vec::new();
+    }
+
+    /// Recover the dense representation before handing the lease to Raft.
+    pub fn materialize(&mut self, suffix: Vec<(u64, Vec<u8>)>) -> io::Result<()> {
+        if let Some(last) = self.streamed_last {
+            let through = last.checked_sub(suffix.len() as u64)
+                .ok_or_else(|| invalid("longer cache than journal"))?;
+            let mut entries = Vec::new();
+            for row in self.view().entries(self.state.snap_index, through)? {
+                let row = row?;
+                entries.push((row.term, row.command().to_vec()));
+            }
+            entries.extend(suffix);
+            self.state.entries = entries;
+            self.streamed_last = None;
+        }
+        Ok(())
+    }
+
+    pub fn persist(&mut self, mut record: Record<Vec<u8>>) -> Result<(), String> {
+        self.save(&mut record, CheckpointMarkers::default())
+    }
+
+    /// Replace the checkpoint marker in the selector's atomic batch.
+    /// A crash cannot detach it from the selector or its covered commands.
+    pub fn persist_checkpoint(&mut self, mut record: Record<Vec<u8>>, markers: CheckpointMarkers)
+        -> Result<(), String>
+    {
+        if record.snapshot.is_none() {
+            return Err("missing checkpoint selector".into());
+        }
+        self.save(&mut record, markers)
+    }
+
+    /// Return the very bytes that were persisted so the caller can pin them
+    /// through application without duplicating the command.
+    pub fn append(&mut self, hard: Hard, bytes: Vec<u8>) -> (Result<(), String>, Vec<u8>) {
+        if self.streamed_last.is_none() || self.view().last().checked_add(1) != Some(hard.commit) {
+            return (Err("invalid direct journal append".into()), bytes);
+        }
+        let mut record = Record {
+            hard: Some(hard), replace_from: Some(hard.commit),
+            entries: vec![(hard.term, bytes)], ..Record::default()
+        };
+        let result = self.save(&mut record, CheckpointMarkers::default());
+        (result, record.entries.pop().expect("one direct entry").1)
+    }
+
+    fn save(&mut self, record: &mut Record<Vec<u8>>, markers: CheckpointMarkers)
+        -> Result<(), String>
+    {
         if self.failed {
             return Err("log requires recovery after an uncertain write".into());
         }
-        validate_record(&self.state, &record)?;
+        let last = self.view().last();
+        if self.streamed_last.is_some() && (record.snapshot.as_ref().is_some_and(|s| !s.keep)
+            || record.replace_from.is_some_and(|from| Some(from) != last.checked_add(1))) {
+            return Err("streamed journal requires an append or retaining checkpoint".into());
+        }
+        validate_record(&self.state, last, record)?;
         let sequence = self
             .sequence
             .checked_add(1)
             .ok_or("log sequence exhausted")?;
-        let mut top = self.state.last();
+        let mut top = last;
         let mut ops = Vec::new();
-        base::ops_for(&record, sequence, &mut top, &mut ops);
+        base::ops_for(record, sequence, &mut top, &mut ops);
+        if let Some(previous) = markers.previous {
+            let marker = descriptor_key(&previous);
+            let mut marker_end = marker.clone();
+            marker_end.push(0);
+            ops.push(Op::DeleteRange(marker, marker_end));
+        }
+        if let Some(key) = markers.selected {
+            ops.push(Op::Put(descriptor_key(&key), vec![1]));
+        }
         let order = record.snapshot.as_ref().map(|cut| checkpoint_order(&ops, cut)).transpose()?;
         if let Err(error) = self.base.persist(&ops) {
             self.failed = true;
@@ -228,7 +419,19 @@ impl Journal {
         }
         // Validation precedes persistence. No validation failure can expose a
         // partially updated in-memory authority after the batch is saved.
-        self.state.apply(record)?;
+        if self.streamed_last.is_some() {
+            if let Some(hard) = record.hard.take() {
+                self.state.hard = hard;
+            }
+            if let Some(snap) = record.snapshot.take() {
+                self.state.snap_index = snap.index;
+                self.state.snap_term = snap.term;
+                self.state.image = snap.image;
+            }
+            self.streamed_last = Some(top);
+        } else {
+            self.state.apply(std::mem::take(record))?;
+        }
         if order.is_some() {
             self.checkpoint_order = order;
         }
@@ -240,7 +443,7 @@ impl Journal {
     /// This namespace is never scanned during open or ordinary checkpointing.
     pub fn enroll(&mut self, descriptor: [u8; 32]) -> Result<(), String> {
         if self.failed { return Err("failed journal".into()); }
-        let key = [b"r".as_slice(), &descriptor].concat();
+        let key = descriptor_key(&descriptor);
         if self.base.get(&key).map_err(|e| e.to_string())?.as_deref() == Some(&[1]) {
             return Ok(());
         }
@@ -259,16 +462,53 @@ impl Journal {
                 return Err("journal copy authority differs".into());
             }
         }
-        let mut ops: Vec<Op> = destination.base.scan(b"").map_err(|e|e.to_string())?
-            .into_iter().map(|(key,_)| {let mut end=key.clone();end.push(0);Op::DeleteRange(key,end)}).collect();
-        ops.extend(self.base.scan(b"").map_err(|e|e.to_string())?.into_iter().map(|(key,value)|Op::Put(key,value)));
-        if let Err(error) = destination.base.persist(&ops).and_then(|()|destination.base.flush()) {
-            destination.failed = true; return Err(error.to_string());
+        if let Err(error) = self.copy_rows(&mut *destination.base) {
+            destination.failed = true;
+            return Err(error.to_string());
         }
         destination.sequence = self.sequence;
         destination.state = self.state.clone();
+        destination.streamed_last = self.streamed_last;
         Ok(())
     }
+
+    // A private converter must not assemble a multi-gigabyte write batch.
+    // Remove the format key in the first batch and restore it only after
+    // persisting every earlier batch. A partial copy cannot pass open.
+    fn copy_rows(&self, destination: &mut dyn Base) -> io::Result<()> {
+        let mut ops = Vec::new();
+        for row in destination.rows()? {
+            let key = row?.0.into_vec();
+            let mut end = key.clone();
+            end.push(0);
+            ops.push(Op::DeleteRange(key, end));
+        }
+        let mut format = None;
+        let mut bytes = 0;
+        let mut staged = false;
+        for row in self.base.rows()? {
+            let (key, value) = row?;
+            if key.as_ref() == KEY_FORMAT {
+                format = Some(value.into_vec());
+                continue;
+            }
+            bytes += key.len() + value.len();
+            ops.push(Op::Put(key.into_vec(), value.into_vec()));
+            if self.streamed_last.is_some() && (bytes >= 4 << 20 || ops.len() >= 1024) {
+                destination.persist(&ops)?;
+                staged = true;
+                ops.clear();
+                bytes = 0;
+            }
+        }
+        if staged {
+            destination.flush()?;
+        }
+        ops.push(Op::Put(KEY_FORMAT.to_vec(), format.ok_or_else(|| invalid("missing log format"))?));
+        destination.persist(&ops)?;
+        destination.flush()
+    }
+
     pub fn flush(&mut self) -> Result<(), String> {
         self.barrier(false)
     }
@@ -306,42 +546,21 @@ impl Journal {
         })
     }
 }
-fn validate_state(state: &SavedState<Vec<u8>>) -> Result<(), String> {
-    let last = state
-        .snap_index
-        .checked_add(state.entries.len() as u64)
-        .ok_or("log index overflow")?;
-    if state.snap_index == u64::MAX
-        || state.hard.commit < state.snap_index
-        || state.hard.commit > last
-        || state.snap_term > state.hard.term
-        || state
-            .entries
-            .iter()
-            .any(|(term, _)| *term > state.hard.term)
-    {
-        return Err("log has invalid committed prefix or term".into());
-    }
-    for (_, bytes) in &state.entries {
-        validate_command(bytes)?;
-    }
-    Ok(())
-}
-fn validate_record(state: &SavedState<Vec<u8>>, record: &Record<Vec<u8>>) -> Result<(), String> {
+fn validate_record(state: &SavedState<Vec<u8>>, last: u64, record: &Record<Vec<u8>>) -> Result<(), String> {
     let hard = record.hard.unwrap_or(state.hard);
     let (snap, last) = if let Some(s) = &record.snapshot {
         if s.index < state.snap_index
             || s.index == u64::MAX
             || s.term > hard.term
             || s.image.is_none()
-            || (s.keep && s.index > state.last())
+            || (s.keep && s.index > last)
             || (!s.keep && s.index < state.hard.commit)
         {
             return Err("invalid log snapshot".into());
         }
-        (s.index, if s.keep { state.last() } else { s.index })
+        (s.index, if s.keep { last } else { s.index })
     } else {
-        (state.snap_index, state.last())
+        (state.snap_index, last)
     };
     let next_last = if let Some(from) = record.replace_from {
         if from <= snap || from > last.checked_add(1).ok_or("log index exhausted")? {
@@ -398,6 +617,8 @@ pub struct RocksLog {
     _lock: std::fs::File,
 }
 #[cfg(feature = "rocksdb")]
+enum Access { Live, Direct, Offline { stream: bool } }
+#[cfg(feature = "rocksdb")]
 impl RocksLog {
     pub fn open(
         path: &std::path::Path,
@@ -450,7 +671,18 @@ impl RocksLog {
         binding: Option<Binding>,
         resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
     ) -> io::Result<Self> {
-        Self::open_inner(path, create, sync, placement, binding, false, resolve)
+        Self::open_inner(path, create, sync, placement, binding, Access::Live, resolve)
+    }
+
+    pub fn open_direct(
+        path: &std::path::Path,
+        create: bool,
+        sync: bool,
+        placement: &JournalPlacement,
+        binding: Option<Binding>,
+        resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
+    ) -> io::Result<Self> {
+        Self::open_inner(path, create, sync, placement, binding, Access::Direct, resolve)
     }
 
     /// Offline conversion may read either kind of authority, without
@@ -459,6 +691,7 @@ impl RocksLog {
         path: &std::path::Path,
         sync: bool,
         placement: &JournalPlacement,
+        stream: bool,
         resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
     ) -> io::Result<Self> {
         Self::open_inner(
@@ -467,7 +700,7 @@ impl RocksLog {
             sync,
             &placement.existing_only(),
             None,
-            true,
+            Access::Offline { stream },
             resolve,
         )
     }
@@ -478,11 +711,13 @@ impl RocksLog {
         sync: bool,
         placement: &JournalPlacement,
         binding: Option<Binding>,
-        offline: bool,
+        access: Access,
         mut resolve: impl FnMut(Option<&[u8]>) -> Result<(Identity, Vec<u8>), String>,
     ) -> io::Result<Self> {
         use crate::base::Base;
         use crate::crash::crash_point;
+        let offline = matches!(access, Access::Offline { .. });
+        let stream = matches!(access, Access::Direct | Access::Offline { stream: true });
         use std::fs;
         let parent = path
             .parent()
@@ -565,7 +800,7 @@ impl RocksLog {
                 .ok_or_else(|| invalid("log durability policy mismatch"))?;
             let (identity, mut authority) = resolve(Some(saved)).map_err(invalid)?;
             authority.extend_from_slice(policy);
-            let journal = Journal::open_checked(Box::new(base), &identity, &authority, checked)?;
+            let journal = Journal::open_checked(Box::new(base), &identity, &authority, checked, stream)?;
             if !offline && journal.database_binding()? != database {
                 return Err(invalid("journal database binding changed during open"));
             }
@@ -599,6 +834,7 @@ impl RocksLog {
             let checked = Recovered {
                 sequence: journal.sequence,
                 state: journal.state,
+                streamed_last: journal.streamed_last,
             };
             drop(journal.base);
             let fresh = placement.fresh()?;

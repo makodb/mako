@@ -1420,6 +1420,53 @@ fn singleton_checkpoint(root: &Directory, path: &Path) -> u64 {
 }
 
 #[test]
+fn checkpoint_defaults_follow_the_driver_and_explicit_choices_follow_the_database() {
+    const LOCAL: u64 = 2 << 30;
+    const RAFT: u64 = 256 << 20;
+    for chosen in [None, Some(LOCAL), Some(RAFT)] {
+        let root = Directory::new();
+        let path = root.path(1);
+        {
+            let db = DB::open_default(&path).unwrap();
+            assert_eq!(db.replica_status().unwrap().checkpoint_bytes, LOCAL);
+            db.put(b"before", b"cut").unwrap();
+        }
+        let first_cut = singleton_checkpoint(&root, &path);
+        let mut options = Options::default();
+        if chosen == Some(LOCAL) {
+            // An explicit open-time choice equal to today's default must
+            // still be replicated after the setting itself is trimmed.
+            options.set_checkpoint_bytes(LOCAL).unwrap();
+        }
+        {
+            let db = DB::open(&options, &path).unwrap();
+            let s = db.replica_status().unwrap();
+            assert_eq!(s.checkpoint_index, first_cut);
+            assert_eq!(s.checkpoint_bytes, LOCAL);
+            if chosen == Some(RAFT) {
+                db.set_checkpoint_bytes(RAFT).unwrap();
+            }
+            db.put(b"after", b"cut").unwrap();
+        }
+        let cut = singleton_checkpoint(&root, &path);
+        assert!(cut > first_cut);
+        let first = DB::open_default(&path).unwrap();
+        let status = first.replica_status().unwrap();
+        assert_eq!(status.checkpoint_bytes, chosen.unwrap_or(LOCAL));
+        assert_eq!(status.hard_log_limit_bytes, 2 * chosen.unwrap_or(LOCAL));
+        assert_eq!(status.checkpoint_index, cut);
+        let added = add(&first, 2);
+        assert_eq!(added.checkpoint_bytes, chosen.unwrap_or(RAFT));
+        assert_eq!(added.hard_log_limit_bytes, 2 * chosen.unwrap_or(RAFT));
+        let second = join(&added, &root.path(2), 2);
+        caught_up(&first, &second, added.membership_index);
+        assert_eq!(second.replica_status().unwrap().checkpoint_bytes, chosen.unwrap_or(RAFT));
+        assert_eq!(first.get(b"before").unwrap().unwrap(), b"cut");
+        assert_eq!(first.get(b"after").unwrap().unwrap(), b"cut");
+    }
+}
+
+#[test]
 fn first_learner_waits_for_a_historical_read_already_in_progress() {
     use std::sync::{mpsc, Arc, Mutex};
     let root = Directory::new();
@@ -2410,5 +2457,38 @@ fn adopted_learner_restarts_during_each_stage_of_snapshot_installation() {
                 point.as_bytes()
             );
         }
+    }
+}
+
+#[test]
+fn long_direct_log_checkpoints_before_adding_the_first_learner() {
+    let root = Directory::new();
+    let path = root.path(1);
+    let before = {
+        let db = DB::open(&founder_options(&peer(1)), &path).unwrap();
+        db.set_checkpoint_bytes(900 << 20).unwrap();
+        // Cross the independent bound on dense handoff materialization.
+        for n in 0..17u8 {
+            db.put([n], vec![n; 1 << 20]).unwrap();
+        }
+        let s = db.replica_status().unwrap();
+        assert!(s.retained_log_bytes > 16 << 20);
+        assert_eq!(s.checkpoint_index, 0);
+        s.applied_index
+    };
+    let first = DB::open_default(&path).unwrap();
+    let start = first.replica_status().unwrap();
+    assert!(start.applied_index >= before);
+    assert_eq!(start.checkpoint_index, 0);
+    let added = add(&first, 2);
+    assert!(added.checkpoint_index >= start.applied_index, "{added:?}");
+    assert_eq!(added.membership_index, start.applied_index + 1);
+    assert_eq!(added.checkpoint_bytes, 900 << 20);
+    let second = join(&added, &root.path(2), 2);
+    caught_up(&first, &second, added.membership_index);
+    assert_eq!(second.replica_status().unwrap().checkpoint_bytes, 900 << 20);
+    promote(&first, 2);
+    for n in 0..17u8 {
+        assert_eq!(first.get([n]).unwrap().unwrap(), vec![n; 1 << 20]);
     }
 }

@@ -265,7 +265,7 @@ def verification_steps(workers, host, core, proof, scenarios):
     yield positive('historical-version-policy', core.HISTORY_ENTRY, 55)
     yield positive('historical-scalar-coordinator', core.LEGACY_ENTRY, 10)
     yield from map(negative, core.bootstrap_controls())
-    yield positive('raft-log-retention', core.RETENTION_ENTRY, 13)
+    yield positive('raft-log-retention', core.RETENTION_ENTRY, 16)
     yield from map(negative, core.history_controls())
     sources = {str(p.relative_to(ROOT)): p for p in (host.CRATE/'src').iterdir()}
     for i in (0, 3):

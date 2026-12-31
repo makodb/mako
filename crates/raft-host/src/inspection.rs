@@ -9,7 +9,7 @@ use crate::{
     Position, StateMachine,
 };
 use raft_store::{
-    journal::{Binding, Inspection},
+    journal::{Binding, Inspection, View},
     RealFs, SavedState,
 };
 use std::{
@@ -79,6 +79,13 @@ impl JournalBinding {
 
     pub fn database(&self) -> &[u8] {
         self.storage.database()
+    }
+
+    /// True for a binding admitted for the direct writer.
+    pub fn direct(&self) -> bool {
+        self.request.direct() && self.checked.as_ref().is_none_or(|checked| {
+            checked.membership.unshared(checked.header.node)
+        })
     }
 
     /// A checked lease is always reopened, never created (even at sequence 0).
@@ -156,7 +163,7 @@ impl PlannedJournal {
             ));
         }
         self.verified
-            .replay(self.reader.state(), &self.verified.history, machine)
+            .replay(self.reader.view(), &self.verified.history, machine)
     }
 
     pub fn into_inspection(self) -> JournalInspection {
@@ -178,6 +185,8 @@ impl PlannedJournal {
 
 pub(crate) struct Verified {
     pub history: crate::history::History,
+    pub payload_bytes: u64,
+    pub commit_term: u64,
     pub image: Option<snapshot::Image>,
     // A paired working store proved it already owns the immutable rows at
     // this exact cut. Never use that fact for an install or a later cut.
@@ -241,7 +250,8 @@ impl JournalInspection {
         }
         let config = &normalized;
         let mut header = None;
-        let reader = Inspection::open(&config.directory, config.sync_writes, placement, |saved| {
+        let direct = config.group == 0 && config.namespace.is_some();
+        let reader = Inspection::open_mode(&config.directory, config.sync_writes, placement, direct, |saved| {
             let (id, bytes, resolved) = durable::authority(config, Some(saved))?;
             header = Some(resolved);
             Ok((id, bytes))
@@ -270,7 +280,7 @@ impl JournalInspection {
         if reader.sequence() == 0 && !same_voters {
             return Err(invalid("empty journal has a different founding authority"));
         }
-        let verified = Verified::read(config, reader.state(), header)?;
+        let verified = Verified::read(config, reader.view(), header)?;
         if reader.sequence() == 0 {
             durable::NewGroup::pending(config, Some(database), Some(&verified.header))?;
         }
@@ -304,7 +314,9 @@ impl JournalInspection {
             ));
         }
         let state = self.reader.state();
-        let first = state.entries.first();
+        let view = self.reader.view();
+        let count = (view.last() - state.snap_index) as usize;
+        let first = (count != 0).then(|| view.entry(state.snap_index + 1)).transpose()?;
         let journal = Journal {
             group: header.group,
             native: &self.native,
@@ -312,13 +324,13 @@ impl JournalInspection {
             id: self.reader.database(),
             sequence: self.reader.sequence(),
             snapshot: state.snap_index != 0 || state.image.is_some(),
-            entries: state.entries.len(),
+            entries: count,
             term: state.hard.term,
             vote: state.hard.vote,
             node: header.node,
             commit: state.hard.commit,
-            first_term: first.map_or(0, |e| e.0),
-            first_noop: first.is_some_and(|e| e.1.as_slice() == [0]),
+            first_term: first.as_ref().map_or(0, |e| e.term),
+            first_noop: first.is_some_and(|e| e.command() == [0]),
         };
         let step = bootstrap.decide(self.requested_create, Some(data), applied, Some(journal))?;
         match step {
@@ -476,10 +488,28 @@ impl JournalInspection {
             Ok(())
         };
         let cut = self.checkpoint().map_or(0, |(p, _)| p.index);
-        for index in (cut + 1..=applied.index).rev() {
-            let (p, entry) = self.command(index).map_err(&error)?;
-            compare(index, p.term, self.prefix(p).map_err(&error)?)?;
-            if entry.data().is_some() {
+        if applied.index > cut {
+            let mut last_data = applied.index;
+            while last_data > cut && self.command(last_data).map_err(&error)?.1.data().is_none() {
+                last_data -= 1;
+            }
+            // A run of controls can be arbitrarily long. Fold it once and
+            // check every receipt, including the preceding data command.
+            if last_data == applied.index {
+                compare(applied.index, applied.term, self.prefix(applied).map_err(&error)?)?;
+            } else {
+                let view = self.reader.view();
+                let after = last_data.saturating_sub(1).max(cut);
+                let mut digest = self.verified.history.fingerprint(view, after).map_err(&error)?;
+                for row in view.entries(after, applied.index).map_err(&error)? {
+                    let row = row.map_err(&error)?;
+                    let p = Position { index: row.index, term: row.term };
+                    let entry = crate::OrderedEntry::decode(row.command()).map_err(invalid).map_err(&error)?;
+                    digest = entry.fingerprint(p, digest);
+                    compare(p.index, p.term, digest)?;
+                }
+            }
+            if last_data > cut {
                 return Ok(());
             }
         }
@@ -504,21 +534,47 @@ impl JournalInspection {
     }
 
     pub fn prefix(&self, p: Position) -> io::Result<[u8; 32]> {
-        if term(self.reader.state(), p.index) != Some(p.term) {
+        let view = self.reader.view();
+        if term_at(view, p.index)? != Some(p.term) {
             return Err(invalid("journal history mismatch at prefix term"));
         }
-        Ok(self.verified.history.seal(p.index).map_err(invalid)?.fingerprint)
+        self.verified.history.fingerprint(view, p.index)
     }
 
-    pub fn command(&self, index: u64) -> io::Result<(Position, crate::OrderedEntry<'_>)> {
-        let (term, command) = self.reader.entry(index)?;
-        let entry = crate::OrderedEntry::decode(command)
-            .map_err(invalid)?;
-        Ok((Position { index, term }, entry))
+    pub fn command(&self, index: u64) -> io::Result<(Position, InspectedCommand<'_>)> {
+        let row = self.reader.entry(index)?;
+        crate::OrderedEntry::decode(row.command()).map_err(invalid)?;
+        Ok((Position { index, term: row.term }, InspectedCommand(row)))
+    }
+
+    pub fn commands(&self, after: u64, through: u64)
+        -> io::Result<impl Iterator<Item = io::Result<(Position, InspectedCommand<'_>)>>>
+    {
+        if through > self.committed_index() {
+            return Err(invalid("journal range exceeds commit"));
+        }
+        Ok(self.reader.view().entries(after, through)?.map(|row| {
+            let row = row?;
+            Ok((Position { index: row.index, term: row.term }, InspectedCommand(row)))
+        }))
     }
 
     pub(crate) fn into_parts(self) -> (Binding, Verified) {
         (self.reader.into_binding(), self.verified)
+    }
+}
+
+/// Borrow the bytes of a small inspected journal or own one RocksDB row.
+/// A decoded entry cannot outlive its backing bytes.
+pub struct InspectedCommand<'a>(raft_store::journal::Entry<'a>);
+
+impl InspectedCommand<'_> {
+    pub fn ordered(&self) -> io::Result<crate::OrderedEntry<'_>> {
+        crate::OrderedEntry::decode(self.0.command()).map_err(invalid)
+    }
+
+    pub fn data(&self) -> Option<&[u8]> {
+        self.0.command().strip_prefix(&[1])
     }
 }
 
@@ -527,9 +583,10 @@ impl Verified {
     /// transfer this value from inspection through the same locked open.
     pub(crate) fn read(
         cfg: &Config,
-        state: &SavedState<Vec<u8>>,
+        view: View<'_>,
         header: durable::Header,
     ) -> io::Result<Self> {
+        let state = view.state;
         let joining = !header.bootstrap.is_voter(header.node);
         let mut origin = header.initial_state;
         let mut membership = header.bootstrap.clone();
@@ -570,7 +627,7 @@ impl Verified {
             joining,
             image.is_some(),
             cfg.initial_state == [0; 32],
-            state.last() == 0 && state.hard.commit == 0 && state.hard.vote == u16::MAX,
+            view.last() == 0 && state.hard.commit == 0 && state.hard.vote == u16::MAX,
             cfg.initial_state == origin,
         );
         if recovery == Recovery::Refuse {
@@ -581,28 +638,57 @@ impl Verified {
         let mut prior = state.snap_term;
         if (state.snap_index == 0) != (state.snap_term == 0)
             || state.hard.term >= raft_core::RAFT_INDEX_LIMIT
-            || state.last() >= raft_core::RAFT_INDEX_LIMIT - 1
+            || view.last() >= raft_core::RAFT_INDEX_LIMIT - 1
             || state.hard.term == 0 && state.hard.vote != u16::MAX
         {
             return Err(invalid("invalid Raft hard state or snapshot boundary"));
         }
-        for (offset, (term, bytes)) in state.entries.iter().enumerate() {
-            if *term == 0 || *term < prior {
+        let mut history = crate::history::History::begin(
+            state.snap_index, seal, view.streamed(),
+        ).map_err(invalid)?;
+        if cfg.group == 0 && cfg.namespace.is_some() && membership.unshared(header.node) {
+            history.local_policy(view, header.group)?;
+        }
+        let mut commit_term = state.snap_term;
+        let mut payload_bytes = 0u64;
+        for row in view.entries(state.snap_index, view.last())? {
+            let row = row?;
+            if row.term == 0 || row.term < prior || row.term > state.hard.term {
                 return Err(invalid("journal entry terms must be positive and monotone"));
             }
-            prior = *term;
+            prior = row.term;
+            if row.index == state.hard.commit {
+                commit_term = row.term;
+            }
+            let at = Position { index: row.index, term: row.term };
+            let bytes = row.command();
             if let Some((&2, payload)) = bytes.split_first() {
                 let next: Membership = crate::wire::decode(payload).map_err(invalid)?;
-                let index = state.snap_index + offset as u64 + 1;
-                if index <= state.hard.commit {
-                    membership.successor(&next, Position { index, term: *term }).map_err(invalid)?;
+                if at.index <= state.hard.commit {
+                    membership.successor(&next, at).map_err(invalid)?;
                     membership = next;
                 }
             }
+            if row.index > state.hard.commit && view.streamed() {
+                history.pending(row.index, crate::OrderedEntry::decode(bytes).map_err(invalid)?.checkpoint_bytes());
+            }
+            let saved = history.append(at, bytes).map_err(invalid)?;
+            if let Some(data) = saved.ordered().data() {
+                payload_bytes = payload_bytes.saturating_add(data.len() as u64);
+            }
         }
-        let history = crate::history::History::recover(state, seal).map_err(invalid)?;
-        Ok(Self { image, header, membership, origin, recovery, history, materialized_tip: None })
+        Ok(Self { image, header, membership, origin, recovery, history, payload_bytes, commit_term, materialized_tip: None })
     }
+}
+
+pub(crate) fn term_at(view: View<'_>, index: u64) -> io::Result<Option<u64>> {
+    if !view.streamed() || index <= view.state.snap_index {
+        return Ok(term(view.state, index));
+    }
+    if index > view.last() {
+        return Ok(None);
+    }
+    Ok(Some(view.entry(index)?.term))
 }
 
 pub(crate) fn term(state: &SavedState<Vec<u8>>, index: u64) -> Option<u64> {
@@ -619,16 +705,17 @@ impl Verified {
     /// position below the retained log can still recover from the image.
     pub(crate) fn check_position(
         &self,
-        state: &SavedState<Vec<u8>>,
+        view: View<'_>,
         machine: &dyn StateMachine,
     ) -> Result<Position, HostError> {
+        let state = view.state;
         let applied = machine.recovery_position()?;
         if !membership_core::may_replay(self.recovery, applied.index, state.hard.commit)
             || applied.index == 0 && applied.term != 0
         {
             return Err(HostError::Corruption("application exceeds committed authority or lacks its origin".into()));
         }
-        if applied.index >= state.snap_index && term(state, applied.index) != Some(applied.term) {
+        if applied.index >= state.snap_index && term_at(view, applied.index)? != Some(applied.term) {
             return Err(HostError::Corruption(
                 "application prefix differs from journal authority".into(),
             ));
@@ -640,11 +727,12 @@ impl Verified {
     /// same authenticated checkpoint, tagged bytes and committed suffix.
     pub(crate) fn replay(
         &self,
-        state: &SavedState<Vec<u8>>,
+        view: View<'_>,
         history: &crate::history::History,
         machine: &dyn StateMachine,
     ) -> Result<Position, HostError> {
-        let mut applied = self.check_position(state, machine)?;
+        let state = view.state;
+        let mut applied = self.check_position(view, machine)?;
         if let Some(image) = &self.image {
             let expected = image.reference.position;
             if applied.index <= expected.index {
@@ -667,13 +755,13 @@ impl Verified {
             }
             machine.checkpoint_committed(&image.directory, expected).map_err(HostError::Storage)?;
         }
-        if term(state, applied.index) != Some(applied.term) {
+        if term_at(view, applied.index)? != Some(applied.term) {
             return Err(HostError::Corruption("application prefix differs from journal authority".into()));
         }
-        for index in applied.index + 1..=state.hard.commit {
-            let (term, bytes) = &state.entries[(index - state.snap_index - 1) as usize];
-            let position = Position { index, term: *term };
-            let entry = crate::OrderedEntry::decode(bytes).map_err(HostError::Corruption)?;
+        for row in view.entries(applied.index, state.hard.commit)? {
+            let row = row?;
+            let position = Position { index: row.index, term: row.term };
+            let entry = crate::OrderedEntry::decode(row.command()).map_err(HostError::Corruption)?;
             machine.apply_ordered(position, entry)?;
             if machine.recovery_position()? != position {
                 return Err(HostError::Corruption("application replay did not advance exactly".into()));

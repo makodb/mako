@@ -24,9 +24,26 @@ fn read_error(error: rocksdb::Error) -> io::Error {
     }
 }
 
+/// A memory-pressure sync must not take another direct writer's lock.
+/// Closing the base revokes this handle and waits out an in-flight sync
+/// before releasing the journal directory lease.
+#[derive(Clone)]
+pub struct WalBarrier(Arc<std::sync::Mutex<Option<Arc<DB>>>>);
+
+impl WalBarrier {
+    pub fn sync(&self) -> io::Result<()> {
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(db) = guard.as_ref() {
+            db.flush_wal(true).map_err(io::Error::other)?;
+        }
+        Ok(())
+    }
+}
+
 /// A RocksDB base. Not `Sync`; one owner (the applier, or recovery).
 pub struct RocksBase {
     db: Arc<DB>,
+    wal: Option<WalBarrier>,
     rotation: Option<thread::JoinHandle<io::Result<()>>>,
     wopts: WriteOptions,
     sync_writes: bool,
@@ -126,8 +143,11 @@ impl RocksBase {
         let mut wopts = WriteOptions::default();
         wopts.disable_wal(sync_writes && !journal);
         wopts.set_sync(sync_writes && journal);
+        let db = Arc::new(db);
+        let wal = (journal && !sync_writes && !read_only)
+            .then(|| WalBarrier(Arc::new(std::sync::Mutex::new(Some(db.clone())))));
         Ok(Self {
-            db: Arc::new(db),
+            db, wal,
             rotation: None,
             wopts,
             sync_writes,
@@ -162,6 +182,9 @@ impl Drop for RocksBase {
     fn drop(&mut self) {
         // A subsequent open must never race a DB handle from the previous
         // owner. Join before the journal directory lease is released.
+        if let Some(wal) = &self.wal {
+            wal.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        }
         let _ = self.finish_rotation();
     }
 }
@@ -225,8 +248,27 @@ impl Base for RocksBase {
         Ok(())
     }
 
+    fn pending_wal(&self) -> Option<WalBarrier> {
+        self.wal.clone()
+    }
+
     fn get(&self, key: &[u8]) -> io::Result<Option<Vec<u8>>> {
         self.db.get(key).map_err(read_error)
+    }
+
+    fn entries(&self, start: &[u8]) -> io::Result<crate::base::Rows<'_>> {
+        let mut options = rocksdb::ReadOptions::default();
+        options.fill_cache(false);
+        options.set_iterate_upper_bound(b"f");
+        let mode = rocksdb::IteratorMode::From(start, rocksdb::Direction::Forward);
+        Ok(Box::new(self.db.iterator_opt(mode, options).map(|row| row.map_err(read_error))))
+    }
+
+    fn rows(&self) -> io::Result<crate::base::Rows<'_>> {
+        let mut options = rocksdb::ReadOptions::default();
+        options.fill_cache(false);
+        let rows = self.db.iterator_opt(rocksdb::IteratorMode::Start, options);
+        Ok(Box::new(rows.map(|row| row.map_err(read_error))))
     }
 
     fn scan(&self, prefix: &[u8]) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>> {

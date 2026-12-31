@@ -5,17 +5,19 @@
 #[path = "../../replica_address.rs"]
 mod address;
 pub mod bootstrap_core;
+mod cache;
+pub use cache::{set_log_cache_limits, DEFAULT_LOG_CACHE_BYTES, DEFAULT_LOG_CACHE_ENTRIES};
 mod creation;
 pub use creation::{journal_identity, Bootstrap, Founding};
 mod durable;
 mod history;
-pub use history::{CheckpointStatus, DEFAULT_CHECKPOINT_BYTES};
+pub use history::{CheckpointStatus, DEFAULT_CHECKPOINT_BYTES, DEFAULT_LOCAL_CHECKPOINT_BYTES};
 pub use raft_core::retention;
 mod inspection;
 mod local;
 pub mod offline;
 pub use durable::NewGroup;
-pub use inspection::{JournalBinding, JournalInspection, PlannedJournal};
+pub use inspection::{InspectedCommand, JournalBinding, JournalInspection, PlannedJournal};
 pub use local::{HandoffDeadline, LocalConfig, LocalHost};
 pub use raft_store::journal::JournalPlacement;
 mod membership;

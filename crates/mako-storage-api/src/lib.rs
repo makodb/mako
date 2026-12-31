@@ -252,6 +252,11 @@ pub trait PersistentApplication: Send + Sync {
     fn bind_identity(&self, identity: &[u8]) -> Result<()>;
     fn position(&self) -> Result<LogPosition>;
     fn metadata(&self) -> Result<Metadata>;
+    /// Visit a stable prefix in key order, stopping when the visitor returns
+    /// false. The visitor must not re-enter the application.
+    fn visit_metadata(&self, visit: &mut dyn FnMut(&[u8], &[u8]) -> bool) -> Result<()>;
+    /// One saved protocol record under the current generation.
+    fn metadata_value(&self, key: &[u8]) -> Result<Option<Vec<u8>>>;
     /// Stable physical IDs in the currently published durable generation.
     fn table_ids(&self) -> Result<Vec<u64>>;
     fn ensure_tables(&self, ids: &[u16]) -> Result<()>;

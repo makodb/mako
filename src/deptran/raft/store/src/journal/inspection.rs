@@ -177,6 +177,16 @@ impl Inspection {
         placement: &JournalPlacement,
         resolve: impl FnOnce(&[u8]) -> Result<(Identity, Vec<u8>), String>,
     ) -> io::Result<Self> {
+        Self::open_mode(path, sync, placement, false, resolve)
+    }
+
+    pub fn open_mode(
+        path: &Path,
+        sync: bool,
+        placement: &JournalPlacement,
+        stream: bool,
+        resolve: impl FnOnce(&[u8]) -> Result<(Identity, Vec<u8>), String>,
+    ) -> io::Result<Self> {
         let path = path.canonicalize()?;
         let lock = lock(&path, false)?;
         if path.join("wal").try_exists()? {
@@ -205,7 +215,7 @@ impl Inspection {
         let database = base
             .get(KEY_DATABASE)?
             .ok_or_else(|| invalid("missing journal database ID (unsupported storage format)"))?;
-        let recovered = Recovered::read(&base, &id)?;
+        let recovered = Recovered::read(&base, &id, stream)?;
         if (recovered.state.snap_index == 0) != recovered.state.image.is_none()
             || recovered.state.snap_index == 0 && base.get(crate::base::KEY_SNAP)?.is_some()
         {
@@ -223,11 +233,18 @@ impl Inspection {
     }
 
     pub fn enrolled(&self, descriptor: [u8; 32]) -> io::Result<bool> {
-        let key = [b"r".as_slice(), &descriptor].concat();
-        Ok(self.base.get(&key)?.as_deref() == Some(&[1]))
+        self.view().enrolled(descriptor)
     }
     pub fn sequence(&self) -> u64 {
         self.checked.recovered.sequence
+    }
+
+    pub fn view(&self) -> super::View<'_> {
+        super::View {
+            state: self.state(),
+            base: &self.base,
+            streamed_last: self.checked.recovered.streamed_last,
+        }
     }
 
     pub fn state(&self) -> &SavedState<Vec<u8>> {
@@ -245,15 +262,13 @@ impl Inspection {
         }
     }
 
-    pub fn entry(&self, index: u64) -> io::Result<(u64, &[u8])> {
+    pub fn entry(&self, index: u64) -> io::Result<super::Entry<'_>> {
         let state = self.state();
         if index <= state.snap_index || index > state.hard.commit {
             return Err(invalid(
                 "journal index outside the retained committed range",
             ));
         }
-        // Recovered::read verified every key and the committed upper bound.
-        let (term, command) = &state.entries[(index - state.snap_index - 1) as usize];
-        Ok((*term, command))
+        self.view().entry(index)
     }
 }

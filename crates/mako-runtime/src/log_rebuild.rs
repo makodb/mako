@@ -84,9 +84,9 @@ pub(super) fn journal_identity(directory: &Path) -> Result<[u8; 32]> {
 }
 
 pub(super) fn prefix(index: &Index, floor: Position) -> Result<[u8; 32]> {
-    index.fingerprints.get(&floor.index)
+    index.fingerprint(floor.index)?
         .filter(|(term, _)| floor.index != 0 && *term == floor.term)
-        .map(|(_, digest)| *digest)
+        .map(|(_, digest)| digest)
         .ok_or_else(|| ownership::corrupt("application does not cover recovery identity"))
 }
 
@@ -261,17 +261,21 @@ pub fn recovery_identity_with_placements(
         index: p.index,
         term: p.term,
     };
-    let index = Index::from_metadata(
-        data.evidence
-            .checkpoint_metadata()
-            .map_err(ownership::data_error)?,
+    let mut reader = crate::application::MetadataReader::default();
+    data.evidence.visit_metadata(&mut |k, v| reader.visit(k, v)).map_err(ownership::data_error)?;
+    let index = reader.finish(
         crate::application::Position::from(floor).into(),
         config.owner,
         true,
         schema.nodes == 1 && !config.migration,
     )
     .map_err(ownership::corrupt)?;
-    index.check_history(data.evidence.history_evidence().map_err(ownership::data_error)?)?;
+    index.history.check(
+        data.evidence.history_evidence().map_err(ownership::data_error)?,
+        floor,
+        index.base,
+        |i| ownership::receipt(&data.evidence, i),
+    )?;
     let token = source.capture(
         journal.group(),
         &identity,
@@ -365,7 +369,8 @@ fn restore(
         config.storage_identity()?,
         persistent,
         Default::default(),
-        false,
+        // Offline replay has one ordered writer, even for a named founder.
+        Load { allow_import: false, direct: true },
         Default::default(),
     )?;
     cut("staging");
@@ -412,16 +417,14 @@ fn restore(
             "strict reopen of recovered database failed",
         ));
     }
-    let index = Index::from_metadata(
-        check
-            .distributed_metadata()
-            .map_err(ownership::data_error)?,
+    let index = Index::from_live(
+        &mako_storage_rocksdb::wrap_backing(check.clone()),
         crate::application::Position::from(committed).into(),
         config.owner,
         true,
         state_is_single,
-    )
-    .map_err(ownership::corrupt)?;
+        Some(1),
+    )?;
     index.check_history(check.history_evidence().map_err(ownership::data_error)?)?;
     if prefix(&index, committed)? != expected_digest {
         return Err(ownership::corrupt(

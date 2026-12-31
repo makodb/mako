@@ -286,3 +286,78 @@ fn idle_group_member_and_its_unapplied_image_require_the_current_format() {
         }
     }
 }
+
+#[test]
+fn streamed_open_rejects_bad_early_entries_and_interior_receipts_before_writing() {
+    let dir = Directory::new();
+    let root = dir.0.join("source");
+    let (at, control) = {
+        let db = DB::open_default(data(&root)).unwrap();
+        db.put(b"first", b"saved").unwrap();
+        let at = db.replica_status().unwrap().applied_index;
+        db.put(b"large", vec![7; 128 * 1024]).unwrap();
+        db.set_checkpoint_bytes(101 << 20).unwrap();
+        let control = db.replica_status().unwrap().applied_index;
+        db.set_checkpoint_bytes(102 << 20).unwrap();
+        assert_eq!(db.replica_status().unwrap().applied_index, control + 1);
+        crash_handle(db);
+        (at, control)
+    };
+    let key = [b"e".as_slice(), &at.to_be_bytes()].concat();
+    let base = log(&root).join("base");
+    let original = rocksdb::DB::open_default(&base).unwrap().get(&key).unwrap().unwrap();
+    let mut invalid = original.clone();
+    invalid[..8].fill(0);
+    let mut bad_tag = original.clone();
+    bad_tag[8] = 0xff;
+    let mut bad_setting = original[..8].to_vec();
+    bad_setting.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let mut bad_members = original[..8].to_vec();
+    bad_members.extend_from_slice(&[2, 0]);
+    for (value, why) in [
+        (None, "was expected"),
+        (Some(invalid), "positive and monotone"),
+        (Some(bad_tag), "invalid log command"),
+        (Some(bad_setting), "invalid log command"),
+        (Some(bad_members), "unexpected end"),
+    ] {
+        {
+            let journal = rocksdb::DB::open_default(&base).unwrap();
+            match value {
+                Some(value) => journal.put(&key, value).unwrap(),
+                None => journal.delete(&key).unwrap(),
+            }
+        }
+        check(&dir, &root, why);
+    }
+    rocksdb::DB::open_default(&base).unwrap().put(&key, original).unwrap();
+    let path = data(&root);
+    let receipt = [&[0, 10, 1][..], &at.to_be_bytes()].concat();
+    let saved = read(&path, &receipt);
+    {
+        let raw = layout::reopen(&path, false);
+        raw.delete_cf(raw.cf_handle(META).unwrap(), &receipt).unwrap();
+    }
+    check(&dir, &root, "replay prefix");
+    {
+        let raw = layout::reopen(&path, false);
+        raw.put_cf(raw.cf_handle(META).unwrap(), &receipt, saved).unwrap();
+    }
+    // Forge both copies of the penultimate control receipt. The head and
+    // the last data receipt still match. Only folding the controls catches it.
+    let flip = || {
+        let raw = layout::reopen(&path, false);
+        let meta = raw.cf_handle(META).unwrap();
+        for prefix in [&[0, 8][..], &[0, 10, 1]] {
+            let key = [prefix, &control.to_be_bytes()].concat();
+            let mut value = raw.get_cf(meta, &key).unwrap().unwrap();
+            *value.last_mut().unwrap() ^= 1;
+            raw.put_cf(meta, key, value).unwrap();
+        }
+    };
+    flip();
+    check(&dir, &root, &format!("journal history mismatch at position {control}"));
+    flip();
+    let db = DB::open_default(path).unwrap();
+    assert_eq!(db.get(b"large").unwrap().unwrap(), vec![7; 128 * 1024]);
+}
