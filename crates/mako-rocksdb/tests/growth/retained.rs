@@ -239,7 +239,14 @@ fn exercise(resume: bool, masstree: bool) {
     assert_eq!(next.get(b"obsolete").unwrap(), None);
     assert_eq!(next.get(b"gap").unwrap().unwrap(), b"after learner stop");
     next.put(b"post-election", b"cleaned").unwrap();
-    let start = next.snapshot().timestamp().unwrap();
+    // An idle leader stops advancing once the cutoff covers every write.
+    // Overwrite a row the snapshot needs so cleanup has work after release.
+    let pin = next.snapshot();
+    let start = pin.timestamp().unwrap();
+    next.put(b"gap", b"after election").unwrap();
+    assert_eq!(pin.get(b"gap").unwrap().unwrap(), b"after learner stop");
+    assert!(next.history_status().unwrap().cutoff <= start);
+    drop(pin);
     cleaned(next, start);
     let changed = next
         .set_history(HistoryOptions {
@@ -276,6 +283,7 @@ fn exercise(resume: bool, masstree: bool) {
     };
     retry(leader, saved);
     assert_eq!(leader.resolve(id).unwrap(), Outcome::Commit);
+    assert_eq!(leader.get(b"gap").unwrap().unwrap(), b"after election");
     assert_eq!(leader.get(b"post-election").unwrap().unwrap(), b"kept");
     let applied = leader.history_status().unwrap();
     assert_eq!(applied.cutoff, changed.cutoff);
